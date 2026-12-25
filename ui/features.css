@@ -1,52 +1,52 @@
 /* Sanitized Markdown and SQL output share generated table and code elements. */
 .document-preview pre,
 .document-preview code {
-	background: #0e1210;
-	padding: 3px;
+  background: #0e1210;
+  padding: 3px;
 }
 .document-preview table {
-	border-collapse: collapse;
+  border-collapse: collapse;
 }
 .document-preview td,
 .document-preview th {
-	border: 1px solid #40554a;
-	padding: 4px 10px;
+  border: 1px solid #40554a;
+  padding: 4px 10px;
 }
 /* Native dialog states and focus indicators need to override global controls. */
 dialog.veil {
-	border: 0;
-	width: 100%;
-	max-width: 100vw;
-	max-height: 100vh;
-	height: 100%;
-	margin: 0;
-	padding-left: 0;
-	padding-right: 0;
-	overflow: hidden;
-	color: inherit;
+  border: 0;
+  width: 100%;
+  max-width: 100vw;
+  max-height: 100vh;
+  height: 100%;
+  margin: 0;
+  padding-left: 0;
+  padding-right: 0;
+  overflow: hidden;
+  color: inherit;
 }
 dialog.veil::backdrop {
-	background: none;
+  background: none;
 }
 dialog.veil:not([open]) {
-	display: none;
+  display: none;
 }
 dialog.veil .toast {
-	position: absolute;
-	bottom: 5vh;
-	right: auto;
+  position: absolute;
+  bottom: 5vh;
+  right: auto;
 }
 .grip:focus-visible {
-	outline: 1px solid #65dca6;
-	background: #25815c;
+  outline: 1px solid #65dca6;
+  background: #25815c;
 }
 .sessions button:focus-visible,
 .tree button:focus-visible {
-	outline-offset: -2px;
+  outline-offset: -2px;
 }
 .palette .hint,
 .activity .hint,
 .tree .hint {
-	color: #acbcb2;
-	padding: 12px;
+  color: #acbcb2;
+  padding: 12px;
 }

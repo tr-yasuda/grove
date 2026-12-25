@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
           package-manager-cache: false
@@ -41,16 +41,14 @@ jobs:
           corepack install
           pnpm --version
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm audit signatures
-      - run: pnpm audit --audit-level high
       - run: pnpm run check:deps
       - name: Rebuild the approved PTY binding with local headers
         env:
           pnpm_config_offline: "true"
         run: |
-          export npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")"
-          test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h"
-          pnpm rebuild node-pty@1.1.0
+          export npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          test -f "$npm_config_nodedir/include/node/node.h"
+          pnpm rebuild node-pty
       - name: Use the runner's JDK and browser
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"

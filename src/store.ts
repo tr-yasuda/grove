@@ -11,135 +11,135 @@ export type { Entry, Point } from "./modules/activity/records.ts";
 
 // One connection owns every session, review and activity transaction.
 export class Store {
-	readonly db: DatabaseSync;
-	private readonly activity: ActivityRepository;
-	private readonly reviews: ReviewRepository;
-	constructor(path: string) {
-		this.db = new DatabaseSync(path);
+  readonly db: DatabaseSync;
+  private readonly activity: ActivityRepository;
+  private readonly reviews: ReviewRepository;
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
 
-		try {
-			migrateAndRecover(this.db);
-			this.activity = new ActivityRepository(this.db);
-			this.reviews = new ReviewRepository(this.db);
-		} catch (error) {
-			this.db.close();
-			throw error;
-		}
-	}
-	atomic(operation: () => void) {
-		atomic(this.db, operation);
-	}
-	transition(id: string, event: SessionEvent) {
-		const phase = this.get(id).state;
-		const nextPhase = advance(phase, event);
-		if (phase !== nextPhase) this.state(id, nextPhase);
-		return nextPhase;
-	}
-	setThread(id: string, thread: string) {
-		this.db.prepare("UPDATE sessions SET thread=? WHERE id=?").run(thread, id);
-	}
-	rename(id: string, name: string) {
-		this.db.prepare("UPDATE sessions SET name=? WHERE id=?").run(name, id);
-	}
-	archive(id: string, archived: boolean) {
-		this.db
-			.prepare("UPDATE sessions SET archived=? WHERE id=?")
-			.run(+archived, id);
-	}
-	add(session: Session) {
-		this.db
-			.prepare(
-				"INSERT INTO sessions(id,name,repo,cwd,base,state,archived,thread) VALUES(?,?,?,?,?,?,?,?)",
-			)
-			.run(
-				session.id,
-				session.name,
-				session.repo,
-				session.cwd,
-				session.base,
-				session.state,
-				session.archived,
-				session.thread ?? null,
-			);
-	}
-	list() {
-		return this.db
-			.prepare("SELECT * FROM sessions ORDER BY rowid DESC")
-			.all()
-			.map((row) => sessionSchema.parse(row));
-	}
-	get(id: string) {
-		const session = this.db
-			.prepare("SELECT * FROM sessions WHERE id=?")
-			.get(id);
-		if (!session) throw Error("セッションが見つかりません。");
-		return sessionSchema.parse(session);
-	}
-	state(id: string, state: Session["state"]) {
-		this.db.prepare("UPDATE sessions SET state=? WHERE id=?").run(state, id);
-	}
-	log(sessionId: string, kind: string, text: string) {
-		return this.activity.log(sessionId, kind, text);
-	}
-	events(sessionId: string, until?: number) {
-		return this.activity.events(sessionId, until);
-	}
-	history(after?: number) {
-		return this.activity.history(after);
-	}
-	point(sessionId: string, rev: string, label: string, time?: number) {
-		this.activity.point(sessionId, rev, label, time);
-	}
-	latestRevision(sessionId: string) {
-		return this.activity.latestRevision(sessionId);
-	}
-	points(sessionId: string) {
-		return this.activity.points(sessionId);
-	}
-	note(sessionId: string, note: Comment) {
-		this.reviews.note(sessionId, note);
-	}
-	notes(sessionId: string) {
-		return this.reviews.notes(sessionId);
-	}
-	discard(sessionId: string, noteId: string) {
-		this.reviews.discard(sessionId, noteId);
-	}
-	beginReview(
-		id: string,
-		notes: Note[],
-		confirmations: string[],
-		rev: string,
-		prompt: string,
-	) {
-		this.atomic(() => {
-			this.reviews.claimForDelivery(id, notes, confirmations, rev);
-			this.point(id, rev, "Before");
-			this.log(id, "user", prompt);
-		});
-	}
-	finish(
-		id: string,
-		state: "completed" | "failed" | "interrupted",
-		reviewIds: string[],
-		error?: string,
-		bufferedOutput?: BufferedOutput,
-	) {
-		this.atomic(() => {
-			const phase = this.get(id).state;
-			if (phase !== "running" && phase !== "waiting")
-				throw Error("セッションは実行中ではありません。");
-			this.reviews.settleDelivery(id, reviewIds, state === "completed");
-			if (bufferedOutput)
-				this.log(id, bufferedOutput.kind, bufferedOutput.text);
-			if (error) this.log(id, "error", error);
-			const terminalEvent = {
-				completed: "complete",
-				failed: "fail",
-				interrupted: "cancel",
-			} as const;
-			if (this.transition(id, terminalEvent[state]) !== state)
-				throw Error("セッションは実行中ではありません。");
-		});
-	}
+    try {
+      migrateAndRecover(this.db);
+      this.activity = new ActivityRepository(this.db);
+      this.reviews = new ReviewRepository(this.db);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+  atomic(operation: () => void) {
+    atomic(this.db, operation);
+  }
+  transition(id: string, event: SessionEvent) {
+    const phase = this.get(id).state;
+    const nextPhase = advance(phase, event);
+    if (phase !== nextPhase) this.state(id, nextPhase);
+    return nextPhase;
+  }
+  setThread(id: string, thread: string) {
+    this.db.prepare("UPDATE sessions SET thread=? WHERE id=?").run(thread, id);
+  }
+  rename(id: string, name: string) {
+    this.db.prepare("UPDATE sessions SET name=? WHERE id=?").run(name, id);
+  }
+  archive(id: string, archived: boolean) {
+    this.db
+      .prepare("UPDATE sessions SET archived=? WHERE id=?")
+      .run(+archived, id);
+  }
+  add(session: Session) {
+    this.db
+      .prepare(
+        "INSERT INTO sessions(id,name,repo,cwd,base,state,archived,thread) VALUES(?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        session.id,
+        session.name,
+        session.repo,
+        session.cwd,
+        session.base,
+        session.state,
+        session.archived,
+        session.thread ?? null,
+      );
+  }
+  list() {
+    return this.db
+      .prepare("SELECT * FROM sessions ORDER BY rowid DESC")
+      .all()
+      .map((row) => sessionSchema.parse(row));
+  }
+  get(id: string) {
+    const session = this.db
+      .prepare("SELECT * FROM sessions WHERE id=?")
+      .get(id);
+    if (!session) throw Error("セッションが見つかりません。");
+    return sessionSchema.parse(session);
+  }
+  state(id: string, state: Session["state"]) {
+    this.db.prepare("UPDATE sessions SET state=? WHERE id=?").run(state, id);
+  }
+  log(sessionId: string, kind: string, text: string) {
+    return this.activity.log(sessionId, kind, text);
+  }
+  events(sessionId: string, until?: number) {
+    return this.activity.events(sessionId, until);
+  }
+  history(after?: number) {
+    return this.activity.history(after);
+  }
+  point(sessionId: string, rev: string, label: string, time?: number) {
+    this.activity.point(sessionId, rev, label, time);
+  }
+  latestRevision(sessionId: string) {
+    return this.activity.latestRevision(sessionId);
+  }
+  points(sessionId: string) {
+    return this.activity.points(sessionId);
+  }
+  note(sessionId: string, note: Comment) {
+    this.reviews.note(sessionId, note);
+  }
+  notes(sessionId: string) {
+    return this.reviews.notes(sessionId);
+  }
+  discard(sessionId: string, noteId: string) {
+    this.reviews.discard(sessionId, noteId);
+  }
+  beginReview(
+    id: string,
+    notes: Note[],
+    confirmations: string[],
+    rev: string,
+    prompt: string,
+  ) {
+    this.atomic(() => {
+      this.reviews.claimForDelivery(id, notes, confirmations, rev);
+      this.point(id, rev, "Before");
+      this.log(id, "user", prompt);
+    });
+  }
+  finish(
+    id: string,
+    state: "completed" | "failed" | "interrupted",
+    reviewIds: string[],
+    error?: string,
+    bufferedOutput?: BufferedOutput,
+  ) {
+    this.atomic(() => {
+      const phase = this.get(id).state;
+      if (phase !== "running" && phase !== "waiting")
+        throw Error("セッションは実行中ではありません。");
+      this.reviews.settleDelivery(id, reviewIds, state === "completed");
+      if (bufferedOutput)
+        this.log(id, bufferedOutput.kind, bufferedOutput.text);
+      if (error) this.log(id, "error", error);
+      const terminalEvent = {
+        completed: "complete",
+        failed: "fail",
+        interrupted: "cancel",
+      } as const;
+      if (this.transition(id, terminalEvent[state]) !== state)
+        throw Error("セッションは実行中ではありません。");
+    });
+  }
 }

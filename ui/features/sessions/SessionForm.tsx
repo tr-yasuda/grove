@@ -5,131 +5,131 @@ import { FolderOpen } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 type Props = {
-	id: string;
-	modal: string;
-	initialRepo: string;
-	initialName: string;
-	close: () => void;
-	created: (id: string) => void;
-	refreshPending?: () => void;
+  id: string;
+  modal: string;
+  initialRepo: string;
+  initialName: string;
+  close: () => void;
+  created: (id: string) => void;
+  refreshPending?: () => void;
 };
 export function SessionForm({
-	id,
-	modal,
-	initialRepo,
-	initialName,
-	close,
-	created,
-	refreshPending,
+  id,
+  modal,
+  initialRepo,
+  initialName,
+  close,
+  created,
+  refreshPending,
 }: Props) {
-	const [repo, setRepository] = useState(initialRepo);
-	const [name, setName] = useState(initialName);
-	const active = useDialogLifetime();
-	const [error, setError] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [choosing, setChoosing] = useState(false);
-	async function chooseRepository() {
-		if (choosing || busy) return;
-		setChoosing(true);
-		setError("");
-		try {
-			const selected = await call("choose");
-			if (active.current && selected) setRepository(selected);
-		} catch (error) {
-			if (active.current) setError(String(error));
-		} finally {
-			if (active.current) setChoosing(false);
-		}
-	}
-	return (
-		<form
-			onSubmit={async (event) => {
-				event.preventDefault();
-				if (busy || choosing) return;
-				setBusy(true);
-				setError("");
-				try {
-					if (modal === "Rename") {
-						await call("rename", id, name);
-						if (active.current) close();
-					} else {
-						const newSession = await call("create", repo, name);
-						if (active.current) created(newSession.id);
-					}
-				} catch (error) {
-					if (active.current) setError(String(error));
-				} finally {
-					if (modal === "New session") refreshPending?.();
-					if (active.current) setBusy(false);
-				}
-			}}
-		>
-			{modal === "New session" && (
-				<>
-					<label htmlFor="repository">
-						{tr("Git リポジトリ", "Git repository")}
-					</label>
-					<div className="bar">
-						<input
-							id="repository"
-							required
-							autoFocus
-							data-testid="repo"
-							placeholder="/path/to/repository"
-							value={repo}
-							readOnly={busy || choosing}
-							onChange={(event) => setRepository(event.target.value)}
-						/>
-						<button
-							type="button"
-							disabled={choosing || busy}
-							onClick={chooseRepository}
-						>
-							<FolderOpen />
-							{tr("参照", "Browse")}
-						</button>
-					</div>
-				</>
-			)}
-			<label htmlFor="sessionName">{tr("セッション名", "Session name")}</label>
-			<input
-				id="sessionName"
-				autoFocus={modal === "Rename"}
-				value={name}
-				readOnly={busy}
-				placeholder={tr("任意", "Optional")}
-				onChange={(event) => setName(event.target.value)}
-			/>
-			{modal === "New session" && (
-				<p>
-					{tr(
-						"信頼できるリポジトリを選択してください。HEAD から専用の作業ツリーを作成します。無視対象を除く未追跡ファイルも履歴に残ります。",
-						"Choose a trusted repository. Grove creates a worktree from HEAD. History includes untracked files unless Git ignores them.",
-					)}
-				</p>
-			)}
-			{error && (
-				<pre className="whitespace-pre-wrap wrap-anywhere" role="alert">
-					{error}
-				</pre>
-			)}
-			<div className="bar">
-				<button type="button" onClick={() => close()}>
-					{busy ? tr("閉じる", "Close") : tr("キャンセル", "Cancel")}
-				</button>
-				<button
-					type="submit"
-					className="primary push"
-					disabled={busy || choosing}
-					data-testid="create"
-				>
-					{busy
-						? tr("処理中…", "Opening…")
-						: modal === "Rename"
-							? tr("保存", "Save")
-							: tr("セッションを作成", "Create session")}
-				</button>
-			</div>
-		</form>
-	);
+  const [repo, setRepository] = useState(initialRepo);
+  const [name, setName] = useState(initialName);
+  const active = useDialogLifetime();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  async function chooseRepository() {
+    if (choosing || busy) return;
+    setChoosing(true);
+    setError("");
+    try {
+      const selected = await call("choose");
+      if (active.current && selected) setRepository(selected);
+    } catch (error) {
+      if (active.current) setError(String(error));
+    } finally {
+      if (active.current) setChoosing(false);
+    }
+  }
+  return (
+    <form
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy || choosing) return;
+        setBusy(true);
+        setError("");
+        try {
+          if (modal === "Rename") {
+            await call("rename", id, name);
+            if (active.current) close();
+          } else {
+            const newSession = await call("create", repo, name);
+            if (active.current) created(newSession.id);
+          }
+        } catch (error) {
+          if (active.current) setError(String(error));
+        } finally {
+          if (modal === "New session") refreshPending?.();
+          if (active.current) setBusy(false);
+        }
+      }}
+    >
+      {modal === "New session" && (
+        <>
+          <label htmlFor="repository">
+            {tr("Git リポジトリ", "Git repository")}
+          </label>
+          <div className="bar">
+            <input
+              id="repository"
+              required
+              autoFocus
+              data-testid="repo"
+              placeholder="/path/to/repository"
+              value={repo}
+              readOnly={busy || choosing}
+              onChange={(event) => setRepository(event.target.value)}
+            />
+            <button
+              type="button"
+              disabled={choosing || busy}
+              onClick={chooseRepository}
+            >
+              <FolderOpen />
+              {tr("参照", "Browse")}
+            </button>
+          </div>
+        </>
+      )}
+      <label htmlFor="sessionName">{tr("セッション名", "Session name")}</label>
+      <input
+        id="sessionName"
+        autoFocus={modal === "Rename"}
+        value={name}
+        readOnly={busy}
+        placeholder={tr("任意", "Optional")}
+        onChange={(event) => setName(event.target.value)}
+      />
+      {modal === "New session" && (
+        <p>
+          {tr(
+            "信頼できるリポジトリを選択してください。HEAD から専用の作業ツリーを作成します。無視対象を除く未追跡ファイルも履歴に残ります。",
+            "Choose a trusted repository. Grove creates a worktree from HEAD. History includes untracked files unless Git ignores them.",
+          )}
+        </p>
+      )}
+      {error && (
+        <pre className="whitespace-pre-wrap wrap-anywhere" role="alert">
+          {error}
+        </pre>
+      )}
+      <div className="bar">
+        <button type="button" onClick={() => close()}>
+          {busy ? tr("閉じる", "Close") : tr("キャンセル", "Cancel")}
+        </button>
+        <button
+          type="submit"
+          className="primary push"
+          disabled={busy || choosing}
+          data-testid="create"
+        >
+          {busy
+            ? tr("処理中…", "Opening…")
+            : modal === "Rename"
+              ? tr("保存", "Save")
+              : tr("セッションを作成", "Create session")}
+        </button>
+      </div>
+    </form>
+  );
 }
