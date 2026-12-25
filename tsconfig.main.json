@@ -1,6 +1,12 @@
 {
 	"extends": "./tsconfig.json",
-	"compilerOptions": { "outDir": "out", "noEmit": false },
+	"compilerOptions": {
+		"rootDir": "src",
+		"types": ["node"],
+		"typeRoots": ["./node_modules/@electron-types"],
+		"outDir": "out",
+		"noEmit": false
+	},
 	"include": ["src"],
 	"exclude": ["src/**/*.test.ts"]
 }

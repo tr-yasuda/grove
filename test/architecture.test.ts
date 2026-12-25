@@ -3,15 +3,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, posix, sep } from "node:path";
 import { test } from "vitest";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 
 // Only explicit type references may cross the renderer / main boundary.
 // Inspect source before TS elides imports, including re-exports and lazy imports.
-function runtimeImports(file: string, source: string) {
+function runtimeImports(api: API, file: string, source: string) {
 	const specifiers: string[] = [];
 	function record(expression: ts.Expression) {
 		assert(
-			ts.isStringLiteralLike(expression),
+			ts.isStringLiteralLikeNode(expression),
 			`${file}: computed import cannot be checked`,
 		);
 		specifiers.push(expression.text.split("?")[0]);
@@ -21,7 +22,7 @@ function runtimeImports(file: string, source: string) {
 			const clause = node.importClause;
 			const bindings = clause?.namedBindings;
 			if (
-				clause?.isTypeOnly ||
+				clause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
 				(!clause?.name &&
 					bindings &&
 					ts.isNamedImports(bindings) &&
@@ -55,9 +56,10 @@ function runtimeImports(file: string, source: string) {
 		) {
 			record(node.arguments[0]);
 		}
-		ts.forEachChild(node, visit);
+		node.forEachChild(visit);
 	}
-	visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+	using parsed = api.createSourceFile(file, source);
+	visit(parsed.sourceFile);
 	return specifiers;
 }
 
@@ -71,12 +73,13 @@ function boundary(file: string) {
 }
 
 function checkBoundaries(sources: Map<string, string>) {
+	using api = new API();
 	const dependencies = new Map<string, Set<string>>();
 	for (const [file, source] of sources) {
 		const owner = boundary(file);
 		const required = new Set(dependencies.get(owner));
 		dependencies.set(owner, required);
-		for (const specifier of runtimeImports(file, source)) {
+		for (const specifier of runtimeImports(api, file, source)) {
 			const target = specifier.startsWith(".")
 				? posix.join(posix.dirname(file), specifier)
 				: specifier;

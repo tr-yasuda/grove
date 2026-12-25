@@ -6,7 +6,7 @@ Linux 向けの開発版。左にセッションとファイル、中央に Code
 
 ## 起動
 
-Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 11.29.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
+Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 12.30.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
 
 ```bash
 node scripts/supply-chain.ts
@@ -27,13 +27,13 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ```bash
 # Node のヘッダーを含むディレクトリを使う。Nix の設定があれば優先する。
-export npm_package_config_node_gyp_nodedir="${npm_package_config_node_gyp_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
-test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h" &&
+export npm_config_nodedir="${npm_config_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
+test -f "$npm_config_nodedir/include/node/node.h" &&
   pnpm install --frozen-lockfile --ignore-scripts &&
   pnpm audit signatures &&
   pnpm audit --audit-level high &&
   pnpm run check:deps &&
-  pnpm_config_offline=true pnpm rebuild node-pty@1.1.0 &&
+  pnpm_config_offline=true pnpm rebuild node-pty &&
   pnpm run build
 ```
 
@@ -47,7 +47,7 @@ pnpm start
 
 Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
 
-NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_package_config_node_gyp_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
+NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_config_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
 
 ## 最初のレビュー
 

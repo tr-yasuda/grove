@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 
 const root = join(import.meta.dirname, "..");
 const read = (name: string) => readFileSync(join(root, name), "utf8");
@@ -76,8 +76,35 @@ test.each([
 	);
 });
 
+test.each(["npm:@types/node@^24", "npm:other@24.19.5", "26.6.12", undefined])(
+	"Electron用のNode型定義を未承認の参照に変更できない（%s）",
+	(version) => {
+		const manifest = JSON.parse(read("package.json"));
+		manifest.devDependencies["@electron-types/node"] = version;
+		assert.match(
+			bootstrap({ "package.json": JSON.stringify(manifest) }).stderr,
+			/Review Electron Node types/,
+		);
+	},
+);
+
 const settings = parse(read("pnpm-workspace.yaml"));
-const lock = parse(read("pnpm-lock.yaml"));
+const documents = parseAllDocuments(read("pnpm-lock.yaml"));
+assert.equal(documents.length, 2);
+for (const document of documents) assert.deepEqual(document.errors, []);
+const [bootstrapLock, lock] = documents.map((document) => document.toJS());
+test("pnpm本体のロックとCorepackが同じ配布物を指定する", () => {
+	const manifest = JSON.parse(read("package.json"));
+	const version =
+		bootstrapLock.importers["."].packageManagerDependencies.pnpm.version;
+	const integrity =
+		bootstrapLock.packages["pnpm@" + version].resolution.integrity;
+	const digest = Buffer.from(
+		integrity.slice("sha512-".length),
+		"base64",
+	).toString("hex");
+	assert.equal(manifest.packageManager, `pnpm@${version}+sha512.${digest}`);
+});
 test("pnpmはスコープ別の転送を使わずHTTPSのレジストリに接続する", () => {
 	assert.equal(settings.registry, "https://registry.npmjs.org/");
 	assert.equal(settings.strictSsl, true);
@@ -127,11 +154,13 @@ test("パッケージの出所に関する信頼性の低下を検査し、レ�
 	);
 });
 test("レジストリの全パッケージにSHA-512の整合性情報があり、代替の取得先がない", () => {
-	assert.ok(Object.keys(lock.packages).length);
-	for (const name of Object.keys(lock.packages)) {
-		const resolution = lock.packages[name].resolution;
-		assert.deepEqual(Object.keys(resolution), ["integrity"], name);
-		assert.match(resolution.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
+	for (const { packages } of [bootstrapLock, lock]) {
+		assert.ok(Object.keys(packages).length);
+		for (const name of Object.keys(packages)) {
+			const resolution = packages[name].resolution;
+			assert.deepEqual(Object.keys(resolution), ["integrity"], name);
+			assert.match(resolution.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
+		}
 	}
 });
 test("pnpmは固定したロックファイルが古い場合にスクリプトを実行せず処理を拒否する", () => {
@@ -170,7 +199,7 @@ test("CIは再ビルド前にレジストリの署名と承認済みのネイテ
 		"pnpm audit signatures",
 		"pnpm audit --audit-level high",
 		"pnpm run check:deps",
-		"pnpm rebuild node-pty@1.1.0",
+		"pnpm rebuild node-pty",
 	]) {
 		const index = commands.indexOf(command);
 		assert.ok(index > previous, command);

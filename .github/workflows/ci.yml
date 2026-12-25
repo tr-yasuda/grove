@@ -48,9 +48,9 @@ jobs:
         env:
           pnpm_config_offline: "true"
         run: |
-          export npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")"
-          test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h"
-          pnpm rebuild node-pty@1.1.0
+          export npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          test -f "$npm_config_nodedir/include/node/node.h"
+          pnpm rebuild node-pty
       - name: Use the runner's JDK and browser
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
