@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import type { Meta } from "../../shared/bridge.ts";
 import { CornerDownLeft, Search } from "../../shared/icons.ts";
@@ -39,6 +39,7 @@ export function Palette({
 		isCurrent,
 		queryChanged,
 	} = usePaletteSearch({ sessions, meta, commands, bindings });
+	const hasScrolled = useRef(false);
 	const [expanded, setExpanded] = useState(false);
 	useEffect(() => {
 		const expand = () => setExpanded(true);
@@ -99,6 +100,7 @@ export function Palette({
 	const title = ja(commands ? "Commands" : "Search everywhere");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a fresh result list can replace the active row without changing its index.
 	useEffect(() => {
+		if (selectedIndex === 0 && !hasScrolled.current) return;
 		document
 			.getElementById(`result-${selectedIndex}`)
 			?.scrollIntoView({ block: "nearest" });
@@ -118,7 +120,6 @@ export function Palette({
 					}
 					autoComplete="off"
 					spellCheck={false}
-					autoFocus
 					data-testid="search"
 					ref={searchInput}
 					placeholder={
@@ -164,7 +165,10 @@ export function Palette({
 			<div
 				className="results"
 				style={{ maxHeight: `${LIST_HEIGHT_VH}vh` }}
-				onScroll={() => setExpanded(true)}
+				onScroll={() => {
+					hasScrolled.current = true;
+					setExpanded(true);
+				}}
 				id="grove-results"
 				role="listbox"
 				aria-label={tr("検索結果", "Results")}

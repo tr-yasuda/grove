@@ -2,7 +2,21 @@ import type { Change, Meta } from "../../shared/bridge.ts";
 
 // Keep inactive views small enough for fast tab switching without retaining large diffs.
 const MAX_INACTIVE_VIEWS = 4;
-const MAX_FILES_PER_VIEW = 100_000;
+// Estimate path storage separately from previews. Charge UTF-16 plus an
+// allowance for each string and array slot. This is not a process RSS cap.
+const PATH_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_VIEW_PATH_BYTES = PATH_CACHE_BYTES / 2;
+const PATH_OVERHEAD_BYTES = 32;
+const UTF16_UNIT_BYTES = 2;
+
+function estimatePathBytes(paths: string[]) {
+	let bytes = 0;
+	for (const path of paths) {
+		bytes += PATH_OVERHEAD_BYTES + path.length * UTF16_UNIT_BYTES;
+		if (bytes > MAX_VIEW_PATH_BYTES) break;
+	}
+	return bytes;
+}
 const MAX_CHANGES_PER_VIEW = 10_000;
 const PREVIEW_LIMIT_UTF16 = 1_500_000;
 
@@ -18,12 +32,20 @@ type SavedView = {
 };
 // Immutable Git previews only. Never use a cached buffer as the base for saving.
 export class Views {
-	private cached = new Map<string, SavedView>();
+	private readonly cached = new Map<
+		string,
+		{ view: SavedView; pathBytes: number }
+	>();
+	// Workspace listings are immutable. A retained listing keeps its estimate.
+	private readonly estimates = new WeakMap<string[], number>();
 	remember(id: string, state: SavedView) {
 		if (!id) return;
 		this.cached.delete(id);
+		const paths = state.meta.files;
+		const pathBytes = this.estimates.get(paths) ?? estimatePathBytes(paths);
+		this.estimates.set(paths, pathBytes);
 		if (
-			state.meta.files.length > MAX_FILES_PER_VIEW ||
+			pathBytes > MAX_VIEW_PATH_BYTES ||
 			(state.comparison?.changes.length ?? 0) > MAX_CHANGES_PER_VIEW
 		)
 			return;
@@ -34,12 +56,22 @@ export class Views {
 			data.before.length + data.after.length < PREVIEW_LIMIT_UTF16
 				? data
 				: undefined;
-		this.cached.set(id, { ...state, preview });
-		if (this.cached.size > MAX_INACTIVE_VIEWS)
-			this.cached.delete([...this.cached.keys()][0]);
+		let totalBytes = pathBytes;
+		for (const cachedView of this.cached.values())
+			totalBytes += cachedView.pathBytes;
+		for (const [sessionId, cachedView] of this.cached) {
+			if (
+				totalBytes <= PATH_CACHE_BYTES &&
+				this.cached.size < MAX_INACTIVE_VIEWS
+			)
+				break;
+			this.cached.delete(sessionId);
+			totalBytes -= cachedView.pathBytes;
+		}
+		this.cached.set(id, { view: { ...state, preview }, pathBytes });
 	}
 	take(id: string) {
-		const view = this.cached.get(id);
+		const view = this.cached.get(id)?.view;
 		this.cached.delete(id);
 		return view;
 	}

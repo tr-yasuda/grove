@@ -112,8 +112,12 @@ export function useWorkspaceKeys({
 				return;
 			}
 			if (event.key === "Shift" && shiftOnly && !modal) {
-				const releasedAt = Date.now();
-				if (releasedAt - previousShiftAt < DOUBLE_SHIFT_WINDOW_MS)
+				// Use input timestamps even if a busy renderer delivers keyups late.
+				const releasedAt = event.timeStamp;
+				if (
+					releasedAt >= previousShiftAt &&
+					releasedAt - previousShiftAt < DOUBLE_SHIFT_WINDOW_MS
+				)
 					runCommand("Search everywhere");
 				previousShiftAt = releasedAt;
 				shiftOnly = false;

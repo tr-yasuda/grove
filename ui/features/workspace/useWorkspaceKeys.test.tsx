@@ -102,3 +102,23 @@ it("honors modified F6 shortcuts and ignores IME events and interrupted Shift pa
 	fireEvent.keyUp(field, { key: "Shift" });
 	expect(action).not.toHaveBeenCalled();
 });
+
+it("uses the time of the physical Shift events when rendering delays event delivery", () => {
+	const action = vi.fn();
+	render(<Harness action={action} />);
+	const editor = screen.getByRole("textbox");
+	const clock = vi.spyOn(Date, "now");
+	function shiftAt(timeStamp: number, deliveredAt: number) {
+		clock.mockReturnValue(deliveredAt);
+		fireEvent.keyDown(editor, { key: "Shift" });
+		const release = new KeyboardEvent("keyup", { key: "Shift", bubbles: true });
+		Object.defineProperty(release, "timeStamp", { value: timeStamp });
+		fireEvent(editor, release);
+	}
+	shiftAt(10, 10);
+	shiftAt(150, 800);
+	expect(action).toHaveBeenCalledExactlyOnceWith("Search everywhere");
+	action.mockClear();
+	shiftAt(900, 901);
+	expect(action).not.toHaveBeenCalled();
+});

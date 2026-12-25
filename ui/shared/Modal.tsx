@@ -14,7 +14,6 @@ export function Modal({
 		const dialog = holder.current;
 		if (!dialog) return;
 		const prior = document.activeElement;
-		dialog.showModal();
 		const field =
 			dialog.querySelector<HTMLElement>(
 				"input:not([disabled]),textarea,select:not([disabled])",
@@ -22,7 +21,11 @@ export function Modal({
 			dialog.querySelector<HTMLElement>(
 				"button:not(.backdrop):not(.toast):not([disabled])",
 			);
-		field?.focus();
+		// Native dialog focus runs synchronously. Set the target before opening
+		// so the backdrop never steals the first keystroke or screen-reader focus.
+		if (field) field.autofocus = true;
+		dialog.showModal();
+		if (field && document.activeElement !== field) field.focus();
 		return () => {
 			dialog.close();
 			if (

@@ -116,8 +116,25 @@ try {
 		await page.evaluate(() => Reflect.get(globalThis, "_VSCODE_NLS_LANGUAGE")),
 		"ja",
 	);
+	await page.evaluate(() => {
+		document.addEventListener("focusin", (event) => {
+			const target = event.target;
+			if (
+				target instanceof HTMLElement &&
+				target.closest("dialog") &&
+				!document.body.dataset.firstDialogFocus
+			)
+				document.body.dataset.firstDialogFocus =
+					target.dataset.testid || target.tagName;
+		});
+	});
 	await page.keyboard.press("Shift");
 	await page.keyboard.press("Shift");
+	await el("search").waitFor();
+	assert.equal(
+		await page.locator("body").getAttribute("data-first-dialog-focus"),
+		"search",
+	);
 	await el("search").fill("ビルド");
 	await waitText(page.locator(".palette .selected"), /ビルド・テスト/);
 	await page.keyboard.press("Escape");

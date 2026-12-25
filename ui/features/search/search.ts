@@ -25,6 +25,11 @@ export function rank(rows: Result[], input: string) {
 }
 export function rankGroups(groups: Group[], input: string) {
 	const query = input.toLowerCase().replace(/\s/g, "");
+	// A fuzzy match must also contain the last two characters at or after their
+	// query offsets. Skip scoring common prefixes of unrelated paths.
+	const lastOffset = query.length - 1;
+	const lastCharacter = query[lastOffset];
+	const penultimate = query[lastOffset - 1];
 	const hits: { result: Result; score: number }[] = [];
 	for (const { rows, keys } of groups) {
 		for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -36,19 +41,28 @@ export function rankGroups(groups: Group[], input: string) {
 			}
 			const candidate = keys?.[rowIndex] ?? searchText(result);
 			if (query.length > candidate.length) continue;
+			if (
+				keys &&
+				lastOffset > 1 &&
+				(candidate.indexOf(lastCharacter, lastOffset) < 0 ||
+					candidate.indexOf(penultimate, lastOffset - 1) < 0)
+			)
+				continue;
 			let cursor = 0,
 				score = 0;
 			for (let queryIndex = 0; queryIndex < query.length; queryIndex++) {
-				const i = candidate.indexOf(query[queryIndex], cursor);
-				if (i < 0) {
+				const matchOffset = candidate.indexOf(query[queryIndex], cursor);
+				if (matchOffset < 0) {
 					cursor = -1;
 					break;
 				}
 				score +=
-					(i === cursor ? CONTIGUOUS_BONUS : 0) +
-					(!i || "/ ._-".includes(candidate[i - 1]) ? WORD_START_BONUS : 0) -
-					Math.min(MAX_GAP_PENALTY, i - cursor);
-				cursor = i + 1;
+					(matchOffset === cursor ? CONTIGUOUS_BONUS : 0) +
+					(!matchOffset || "/ ._-".includes(candidate[matchOffset - 1])
+						? WORD_START_BONUS
+						: 0) -
+					Math.min(MAX_GAP_PENALTY, matchOffset - cursor);
+				cursor = matchOffset + 1;
 			}
 			score -= candidate.length / CHARS_PER_PENALTY_POINT;
 			if (
@@ -57,9 +71,10 @@ export function rankGroups(groups: Group[], input: string) {
 			)
 				continue;
 			// Stable insertion into the bounded top results only.
-			let i = hits.length;
-			while (i && hits[i - 1].score < score) i--;
-			hits.splice(i, 0, { result, score });
+			let insertionIndex = hits.length;
+			while (insertionIndex && hits[insertionIndex - 1].score < score)
+				insertionIndex--;
+			hits.splice(insertionIndex, 0, { result, score });
 			if (hits.length > RESULT_LIMIT) hits.pop();
 		}
 	}

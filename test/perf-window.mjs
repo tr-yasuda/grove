@@ -235,6 +235,16 @@ void app
 		}
 		const forceRefresh = process.env.BENCH_REFRESH === "1";
 		samples.forceRefresh = forceRefresh;
+		const variedQueries = process.env.BENCH_VARIED === "1";
+		samples.variedQueries = variedQueries;
+		// All generated names contain an unpadded decimal suffix.
+		const FIRST_THREE_DIGIT_FILE = 100;
+		if (variedQueries)
+			assert(
+				Number(process.env.BENCH_FILES ?? 10000) >=
+					FIRST_THREE_DIGIT_FILE + cycles,
+				"BENCH_VARIED needs a distinct file for each query",
+			);
 		const trend = performance.now();
 		for (let n = 0; n < cycles; n++) {
 			if (extended && n % 20 === 0) await retained();
@@ -245,7 +255,10 @@ void app
 				await js(
 					"document.querySelector('aside .tabs button:last-child').click()",
 				);
-			await search("entry98", "soak");
+			await search(
+				variedQueries ? `entry${FIRST_THREE_DIGIT_FILE + n}` : "entry98",
+				"soak",
+			);
 			await change(n % 2 ? "Alpha" : "Bravo", "soak");
 		}
 		await sleep(1000);

@@ -1,3 +1,4 @@
+import { createFileIndex } from "./fileIndex.ts";
 import { type Result, rankGroups, searchText } from "./search.ts";
 
 // Match the maximum history window returned by the event store.
@@ -6,7 +7,7 @@ const HISTORY_LIMIT = 5_000;
 function indexResults(rows: Result[] = []) {
 	return { rows, keys: rows.map(searchText) };
 }
-const fileIndexes = new Map<number, ReturnType<typeof indexResults>>();
+const fileIndexes = new Map<number, ReturnType<typeof createFileIndex>>();
 let historyEntries = indexResults(),
 	workspaceEntries = indexResults();
 type Request = {
@@ -21,13 +22,9 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
 	const { id, query } = data;
 	if (data.workspaceEntries)
 		workspaceEntries = indexResults(data.workspaceEntries);
-	if (data.files)
-		fileIndexes.set(
-			data.slot,
-			indexResults(data.files.map((label) => ({ type: "File", label }))),
-		);
-	const files = fileIndexes.get(data.slot);
-	if (!files) throw Error("Missing file search index");
+	if (data.files) fileIndexes.set(data.slot, createFileIndex(data.files));
+	const matchFiles = fileIndexes.get(data.slot);
+	if (!matchFiles) throw Error("Missing file search index");
 	if (data.historyEntries?.length) {
 		const newEntries = indexResults(data.historyEntries);
 		historyEntries = {
@@ -38,6 +35,9 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
 	self.postMessage({
 		id,
 		query,
-		results: rankGroups([workspaceEntries, files, historyEntries], query),
+		results: rankGroups(
+			[workspaceEntries, { rows: matchFiles(query) }, historyEntries],
+			query,
+		),
 	});
 };

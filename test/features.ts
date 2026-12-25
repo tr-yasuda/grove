@@ -34,6 +34,8 @@ export async function features(page: Page, service: Service, id: string) {
 		page.getByRole("button", { name, exact: true });
 	await page.reload();
 	await page.getByTestId("prompt").waitFor();
+	// Do not interleave two separate Playwright key RPCs with Monaco startup.
+	await page.locator(".work .monaco-editor .view-lines").first().waitFor();
 	const open = async (file: string) => {
 		await page.keyboard.press("Shift");
 		await page.keyboard.press("Shift");
