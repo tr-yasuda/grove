@@ -12,7 +12,7 @@ export async function snapshot(cwd: string, repository?: string) {
 		if (repository !== undefined) await assertOwner(cwd, repository);
 		else if ((await root(cwd)) !== resolve(cwd))
 			throw new Error("作業ツリーのルートが移動しました。");
-		return checkpoint(cwd);
+		return checkpoint(cwd, "turn");
 	});
 }
 
@@ -23,7 +23,7 @@ export async function inspectCheckout(cwd: string, repository: string) {
 		// Keep both operations under the same lease until they settle.
 		const [metadata, checkpointResult] = await Promise.allSettled([
 			checkoutRefs(cwd),
-			checkpoint(cwd),
+			checkpoint(cwd, "inspect"),
 		]);
 		if (metadata.status === "rejected") throw metadata.reason;
 		if (checkpointResult.status === "rejected") throw checkpointResult.reason;
@@ -37,7 +37,7 @@ export async function inspectCheckout(cwd: string, repository: string) {
 	});
 }
 
-async function checkpoint(cwd: string) {
+async function checkpoint(cwd: string, purpose: "inspect" | "turn") {
 	const temp = await mkdtemp(join(tmpdir(), "ade-index-"));
 	const index = join(temp, "index");
 	try {
@@ -58,13 +58,10 @@ async function checkpoint(cwd: string) {
 			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 			await git(cwd, ["read-tree", "HEAD"], index);
 		}
-		// Keep background snapshots from fanning out into a pool of stat threads
-		// while the foreground renderer handles keyboard input.
-		await git(
-			cwd,
-			["-c", "core.preloadIndex=false", "add", "-A", "--", "."],
-			index,
-		);
+		// 複数のターンで同時にインデックスを並列読み込みすると、検索と競合する。
+		const indexOptions =
+			purpose === "turn" ? ["-c", "core.preloadIndex=false"] : [];
+		await git(cwd, [...indexOptions, "add", "-A", "--", "."], index);
 		const tree = revision(await gitText(cwd, ["write-tree"], index));
 		await git(cwd, ["update-ref", `refs/ade/checkpoints/${tree}`, tree], index);
 		return tree;
