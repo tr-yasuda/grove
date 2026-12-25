@@ -40,7 +40,7 @@ function reduceFailure(bytes: Buffer, failure: unknown) {
 		size > 0 && budget > 0;
 		size = Math.floor(size / 2)
 	) {
-		for (let start = 0; start + size <= remaining.length && budget-- > 0; ) {
+		for (let start = 0; start + size <= remaining.length && budget-- > 0;) {
 			const shorter = Buffer.concat([
 				remaining.subarray(0, start),
 				remaining.subarray(start + size),
@@ -87,7 +87,7 @@ if (process.env.FUZZ_CASE !== undefined) {
 			"valid seed rejected by decoder",
 		);
 		const initialRanges = Object.fromEntries(coverage.hitRanges);
-		for (let index = 0; index < iterations; ) {
+		for (let index = 0; index < iterations;) {
 			const batch: Buffer[] = [];
 			while (batch.length < batchSize && index < iterations) {
 				const sample = mutate(corpus);

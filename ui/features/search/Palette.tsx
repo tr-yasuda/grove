@@ -62,6 +62,7 @@ export function Palette({
 			results.slice(0, visibleCount).map((result, resultIndex) => (
 				<button
 					type="button"
+					// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Rich results need keyboard-managed selection and a file icon.
 					role="option"
 					aria-setsize={results.length}
 					aria-posinset={resultIndex + 1}
@@ -98,7 +99,7 @@ export function Palette({
 		[results, sessions, selectedIndex, select, bindings, visibleCount],
 	);
 	const title = ja(commands ? "Commands" : "Search everywhere");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a fresh result list can replace the active row without changing its index.
+	// a fresh result list can replace the active row without changing its index.
 	useEffect(() => {
 		if (selectedIndex === 0 && !hasScrolled.current) return;
 		document
@@ -170,6 +171,7 @@ export function Palette({
 					setExpanded(true);
 				}}
 				id="grove-results"
+				// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- A native select cannot virtualize the scrolling result list.
 				role="listbox"
 				aria-label={tr("検索結果", "Results")}
 				aria-busy={pending}
@@ -193,11 +195,11 @@ export function Palette({
 				</div>
 			)}
 			{!results.length && !failure && (
-				<div className="hint" role="status">
+				<output className="hint block">
 					{pending
 						? tr("検索中…", "Searching…")
 						: tr("一致する項目がありません", "No matches")}
-				</div>
+				</output>
 			)}
 		</section>
 	);

@@ -97,7 +97,7 @@ export function exercise(bytes: Buffer) {
 		try {
 			if (!split) frames.push(bytes);
 			else
-				for (let offset = 0; offset < bytes.length; ) {
+				for (let offset = 0; offset < bytes.length;) {
 					const size = 1 + (bytes[offset] % 17);
 					frames.push(bytes.subarray(offset, offset + size));
 					offset += size;

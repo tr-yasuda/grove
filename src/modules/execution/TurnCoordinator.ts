@@ -43,7 +43,7 @@ export class TurnCoordinator {
 	async shutdown() {
 		this.closing = true;
 		for (const id of this.tasks.keys()) this.api.interrupt(id);
-		await Promise.allSettled([...this.pending]);
+		await Promise.allSettled(this.pending);
 	}
 	// Available only to the main-process shutdown handler, never renderer IPC.
 	retryAfterShutdown() {

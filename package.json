@@ -13,7 +13,7 @@
 		"build": "tsc -p tsconfig.main.json && vite build ui --config vite.config.ts --base ./ --outDir ../dist --emptyOutDir && node scripts/workers.ts",
 		"check": "tsc",
 		"test": "npm run test:unit && npm run test:integration",
-		"lint": "biome lint src ui test scripts specs",
+		"lint": "oxlint --deny-warnings --report-unused-disable-directives .",
 		"e2e": "node test/browser.ts",
 		"package:linux": "npm run build && node scripts/stage-linux.ts",
 		"specs:tlc": "node specs/check.ts",
@@ -24,7 +24,9 @@
 		"test:pbt": "vitest run .property.test.ts && node --test test/*.property.test.ts",
 		"fuzz": "node test/fuzz/run.ts",
 		"perf:search": "BENCH_REQUIRE_P95=1 node test/perf.ts",
-		"test:ui": "vitest run ui"
+		"test:ui": "vitest run ui",
+		"format": "oxfmt --write .",
+		"format:check": "oxfmt --check ."
 	},
 	"keywords": [],
 	"author": "",
@@ -48,7 +50,6 @@
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.12",
 		"@informalsystems/quint": "0.35.0",
 		"@tailwindcss/vite": "4.3.5",
 		"@testing-library/dom": "10.4.2",
@@ -62,6 +63,8 @@
 		"esbuild": "0.28.2",
 		"fast-check": "5.0.1",
 		"jsdom": "27.4.0",
+		"oxfmt": "0.83.0",
+		"oxlint": "1.98.0",
 		"playwright": "1.66.1",
 		"pure-rand": "8.4.2",
 		"tailwindcss": "4.3.5",

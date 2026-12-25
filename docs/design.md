@@ -1,11 +1,14 @@
 # Grove / 開発記録
 
 ## 判断
+
 - [IntelliJ](https://www.jetbrains.com/help/idea/searching-everywhere.html) の横断検索、[Conductor](https://www.conductor.build/docs) の独立した作業領域、[VS Code](https://code.visualstudio.com/docs/sourcecontrol/staging-commits) のファイル単位の確認を参考にした。会話とレビューを左右に並べ、依頼したまま対象コードを追えるようにする。
 - Tauri + Rust なら配布サイズを抑えやすい。今回は Rust がなく、Linux WebKit と Chromium の差もあるため Electron + Node を採用。Monaco、PTY、SQLite、プロトコル試験を同じ言語で扱う。代償は配布サイズとChromiumの更新管理。ブラウザ常駐サーバー案はローカルシェルへのネットワーク経路を増やすため避ける。
 - CLI テキスト解析より、承認と thread ID を明示できる App Server を採用。各ターンのプロセスを独立させ、会話継続には保存した ID を使う。
 - 新規作業は必ず HEAD から分岐。元の未コミット差分を持ち込まない。履歴は private ref で保護した tree を参照。archive は表示だけを変更する。
+
 ## 計画
+
 1. 公式仕様照合、Git 隔離、永続化と復旧
 2. セッションから差分、コメント、再依頼までを接続
 3. 検索、キーバインド、ファイル、端末
@@ -21,16 +24,16 @@
 - React は `ui/features` 配下の機能ごとに画面、イベント、テストを配置。共通部品と型付き IPC は `ui/shared`。Tailwind は Vite で CSS を生成し、Monaco と xterm に影響する全体リセットを避ける。日時のタイムゾーン処理は Intl に委ねる。
 - `test/architecture.test.ts` が TypeScript の構文木から実行時の依存を調べ、レンダラーからの Node・バックエンド参照とバックエンドのモジュール間循環を拒否する。診断ログは loglevel を使う。永続化失敗時はセッション ID とエラー種別だけを診断に残す。復旧履歴は別途ローカル DB に保存される。
 
-| 起点 | 契機 | 遷移先と副作用 |
-|---|---|---|
-| 新規 | worktree 作成成功 | ready。cwd は一意 |
-| ready、完了、失敗、中断 | 送信 | running。同一 ID の実行枠を最初の await より前に予約。別 ID は並列 |
-| running | 承認・質問 | waiting。応答は要求 ID とセッション ID を照合 |
-| waiting | 応答・撤回 | 未処理の要求がなくなれば running |
-| 実行中 | turn 完了 | completed。成功時のみレビュー送信済みフラグを更新 |
-| 実行中 | 例外・通信切断 | failed。未送信コメントを残す |
-| 実行中 | 中断確認、次回起動時の復旧 | interrupted。承認は再利用しない |
-| 非実行中 | アーカイブ | 状態と独立したフラグを変更。復元まで実行不可 |
+| 起点                    | 契機                       | 遷移先と副作用                                                     |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------ |
+| 新規                    | worktree 作成成功          | ready。cwd は一意                                                  |
+| ready、完了、失敗、中断 | 送信                       | running。同一 ID の実行枠を最初の await より前に予約。別 ID は並列 |
+| running                 | 承認・質問                 | waiting。応答は要求 ID とセッション ID を照合                      |
+| waiting                 | 応答・撤回                 | 未処理の要求がなくなれば running                                   |
+| 実行中                  | turn 完了                  | completed。成功時のみレビュー送信済みフラグを更新                  |
+| 実行中                  | 例外・通信切断             | failed。未送信コメントを残す                                       |
+| 実行中                  | 中断確認、次回起動時の復旧 | interrupted。承認は再利用しない                                    |
+| 非実行中                | アーカイブ                 | 状態と独立したフラグを変更。復元まで実行不可                       |
 
 この実装では [TLA+ と実装の照合](../specs/README.md) を追加。有限範囲の安全性を検査し、通信と DB の境界は故障注入で補う。
 

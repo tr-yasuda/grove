@@ -12,11 +12,12 @@ export function DraftRecovery({
 	onRestore: () => void;
 	onDiscard: () => Promise<void>;
 }) {
+	const canRestore = backup.base === after || backup.pendingBase === after;
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	return (
 		<div className="recovery max-h-[35%] overflow-auto border-0 border-b border-solid border-[#615132] px-[12px] py-[7px] text-[12px] text-[#f4d5a1]">
-			{backup.base === after
+			{canRestore
 				? tr("未保存の下書きがあります。", "Unsaved draft available.")
 				: tr(
 						"ディスクの内容が変わりました。下書きをコピーしてから現在の内容と照合してください。",
@@ -31,7 +32,7 @@ export function DraftRecovery({
 					value={backup.text}
 				/>
 			</details>
-			{backup.base === after && (
+			{canRestore && (
 				<button
 					className="ml-[4px] inline-flex"
 					type="button"

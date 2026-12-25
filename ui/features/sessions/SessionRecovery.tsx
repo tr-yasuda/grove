@@ -7,21 +7,23 @@ export function usePendingSessions(reportError: (message: string) => void) {
 	const [pending, setPending] = useState<
 		Awaited<ReturnType<typeof call<"pendingSessions">>>
 	>([]);
-	const requestVersion = useRef(0);
+	const latestRequest = useRef<symbol | null>(null);
 	const refresh = useCallback(() => {
-		const version = ++requestVersion.current;
+		const request = Symbol("pending sessions");
+		latestRequest.current = request;
 		void call("pendingSessions")
 			.then((rows) => {
-				if (requestVersion.current === version) setPending(rows);
+				if (latestRequest.current === request) setPending(rows);
 			})
 			.catch((error) => {
-				if (requestVersion.current === version) reportError(String(error));
+				if (latestRequest.current === request) reportError(String(error));
 			});
 	}, [reportError]);
 	useEffect(() => {
 		refresh();
 		return () => {
-			requestVersion.current++;
+			// Invalidate even a manual refresh started after the effect ran.
+			latestRequest.current = null;
 		};
 	}, [refresh]);
 	return { pending, refresh };

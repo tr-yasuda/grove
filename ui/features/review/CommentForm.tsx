@@ -12,19 +12,19 @@ export function readNote(
 	key: string,
 ): { anchor: Anchor; text: string } | undefined {
 	try {
-		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-		const a = saved?.anchor;
+		const savedNote = JSON.parse(localStorage.getItem(key) ?? "null");
+		const savedAnchor = savedNote?.anchor;
 		if (
-			typeof saved?.text === "string" &&
-			saved.text &&
-			typeof a?.code === "string" &&
-			(a.side === "old" || a.side === "new") &&
-			Number.isSafeInteger(a.start) &&
-			a.start > 0 &&
-			Number.isSafeInteger(a.end) &&
-			a.end >= a.start
+			typeof savedNote?.text === "string" &&
+			savedNote.text &&
+			typeof savedAnchor?.code === "string" &&
+			(savedAnchor.side === "old" || savedAnchor.side === "new") &&
+			Number.isSafeInteger(savedAnchor.start) &&
+			savedAnchor.start > 0 &&
+			Number.isSafeInteger(savedAnchor.end) &&
+			savedAnchor.end >= savedAnchor.start
 		)
-			return saved;
+			return savedNote;
 	} catch {
 		/* Storage can be unavailable or contain an invalid draft. */
 	}

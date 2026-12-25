@@ -30,7 +30,7 @@ const changes = z.array(
 		diff: wireString.optional(),
 	}),
 );
-const item = z.object({
+const turnItemSchema = z.object({
 	id: identifier,
 	type: identifier,
 	text: wireString.optional(),
@@ -97,7 +97,7 @@ const params = z.looseObject({
 	threadId: identifier.nullish().transform((id) => id ?? undefined),
 	turnId: identifier.nullish().transform((id) => id ?? undefined),
 	turn: turn.optional(),
-	item: item.optional(),
+	item: turnItemSchema.optional(),
 	itemId: identifier.optional(),
 	changes: changes.optional(),
 	requestId: requestId.optional(),
@@ -181,7 +181,11 @@ export function decodeMessage(line: string): ServerMessage {
 	const parsed = params.safeParse(decoded.data.params);
 	if (!parsed.success) throw new DecodeError();
 	const fields = parsed.data;
-	if (method === "item/fileChange/requestApproval" && fields.grantRoot != null)
+	if (
+		method === "item/fileChange/requestApproval" &&
+		fields.grantRoot !== null &&
+		fields.grantRoot !== undefined
+	)
 		throw new DecodeError(
 			"セッション全体への書き込み権限の付与には対応していません。",
 		);

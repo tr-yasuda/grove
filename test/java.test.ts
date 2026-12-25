@@ -21,41 +21,56 @@ function available(module: string) {
 	}
 }
 const compiler = available("jdk.compiler");
-test("Java syntax check uses UTF-16 columns and does not resolve types", {
-	skip: !compiler,
-	timeout: 50000,
-}, async () => {
-	assert.deepEqual(
-		await diagnose("public class Test { UnknownType value; }"),
-		[],
-	);
-	const code = "class Test {\r\n\tint 変数 = ;\r\n}";
-	const [issue] = await diagnose(code);
-	assert.equal(issue.line, 2);
-	assert.equal(issue.column, code.split("\r\n")[1].indexOf(";") + 1);
-	assert(issue.message);
-});
-test("javap disassembles private methods without initializing the class", {
-	skip: !compiler || !available("jdk.jdeps"),
-	timeout: 30000,
-}, async (t) => {
-	const dir = await realpath(await mkdtemp(join(tmpdir(), "grove-bytecode-")));
-	t.after(() => rm(dir, { recursive: true, force: true }));
-	// Only this fixed test fixture is compiled. A static initializer would fail on load.
-	await writeFile(
-		join(dir, "Demo.java"),
-		"class Demo { static { if (true) throw new Error(); } private int value(){ return 42; } }",
-	);
-	execFileSync(
-		"java",
-		["-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none", "Demo.java"],
-		{ cwd: dir },
-	);
-	const result = await bytecode(dir, "Demo.class");
-	assert.match(result, /private int value\(\)/);
-	assert.match(result, /bipush\s+42/);
-	assert.deepEqual((await readdir(dir)).sort(), ["Demo.class", "Demo.java"]);
-});
+test(
+	"Java syntax check uses UTF-16 columns and does not resolve types",
+	{
+		skip: !compiler,
+		timeout: 50000,
+	},
+	async () => {
+		assert.deepEqual(
+			await diagnose("public class Test { UnknownType value; }"),
+			[],
+		);
+		const code = "class Test {\r\n\tint 変数 = ;\r\n}";
+		const [issue] = await diagnose(code);
+		assert.equal(issue.line, 2);
+		assert.equal(issue.column, code.split("\r\n")[1].indexOf(";") + 1);
+		assert(issue.message);
+	},
+);
+test(
+	"javap disassembles private methods without initializing the class",
+	{
+		skip: !compiler || !available("jdk.jdeps"),
+		timeout: 30000,
+	},
+	async (t) => {
+		const dir = await realpath(
+			await mkdtemp(join(tmpdir(), "grove-bytecode-")),
+		);
+		t.after(() => rm(dir, { recursive: true, force: true }));
+		// Only this fixed test fixture is compiled. A static initializer would fail on load.
+		await writeFile(
+			join(dir, "Demo.java"),
+			"class Demo { static { if (true) throw new Error(); } private int value(){ return 42; } }",
+		);
+		execFileSync(
+			"java",
+			[
+				"-m",
+				"jdk.compiler/com.sun.tools.javac.Main",
+				"-proc:none",
+				"Demo.java",
+			],
+			{ cwd: dir },
+		);
+		const result = await bytecode(dir, "Demo.class");
+		assert.match(result, /private int value\(\)/);
+		assert.match(result, /bipush\s+42/);
+		assert.deepEqual((await readdir(dir)).sort(), ["Demo.class", "Demo.java"]);
+	},
+);
 test("Java viewer rejects paths outside the workspace, symlinks and invalid data", async (t) => {
 	const dir = await realpath(
 		await mkdtemp(join(tmpdir(), "grove-class-path-")),

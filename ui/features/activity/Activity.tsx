@@ -35,6 +35,7 @@ export function Activity({
 }) {
 	const { events, asks, notes } = detail,
 		sessionId = session.id;
+	const viewingHistory = until !== undefined;
 	const [sending, setSending] = useState(false);
 	const [draft, setDraft] = usePref(`draft${sessionId}`, "");
 	const [filter, setFilter] = useState("Activity");
@@ -87,7 +88,7 @@ export function Activity({
 			setSending(false);
 		}
 	}
-	// biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the rendered log or tab changes.
+	// Scroll when the rendered log or tab changes.
 	useEffect(() => {
 		if (followLatest.current)
 			activityViewport.current?.scrollTo(
@@ -156,13 +157,19 @@ export function Activity({
 			>
 				{filter !== "Review" && (
 					<>
-						{events.length === ACTIVITY_PAGE_SIZE && (
+						{events.length === ACTIVITY_PAGE_SIZE && events[0].seq > 1 && (
 							<button type="button" onClick={() => page(events[0].seq - 1)}>
 								{tr("以前の履歴", "Earlier activity")}
 							</button>
 						)}
-						<ActivityLog events={events} filter={filter} />
-						{until && (
+						{viewingHistory && !events.length ? (
+							<div className="hint">
+								{tr("これより前の履歴はありません。", "No earlier activity.")}
+							</div>
+						) : (
+							<ActivityLog events={events} filter={filter} />
+						)}
+						{viewingHistory && (
 							<button type="button" onClick={() => page()}>
 								<ChevronDown /> {tr("最新の履歴", "Latest activity")}
 							</button>
@@ -179,7 +186,8 @@ export function Activity({
 				)}
 				{notes
 					.filter(
-						(reviewNote) => filter === "Review" || (!until && !reviewNote.sent),
+						(reviewNote) =>
+							filter === "Review" || (!viewingHistory && !reviewNote.sent),
 					)
 					.map((reviewNote) => (
 						<article key={reviewNote.id} data-testid="note">
@@ -236,10 +244,7 @@ export function Activity({
 			{pendingNotes.length > 0 && (
 				<>
 					{(hasStaleNotes || unconfirmedNotes.length > 0) && (
-						<small
-							role="status"
-							style={{ paddingInline: 14, color: "#e6b86f" }}
-						>
+						<output style={{ paddingInline: 14, color: "#e6b86f" }}>
 							{hasStaleNotes
 								? tr(
 										"差分が変わりました。旧版の指摘を最新の行に付け直してください。",
@@ -249,7 +254,7 @@ export function Activity({
 										"送信結果不明。再送すると同じ作業が繰り返される可能性があります。",
 										"Delivery unknown. Resending may repeat the work.",
 									)}
-						</small>
+						</output>
 					)}
 					<button
 						type="button"

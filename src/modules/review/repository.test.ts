@@ -32,18 +32,16 @@ afterEach(() => store.db.close());
 
 it("takes delivery state and identity exclusively from SQLite columns", () => {
 	const original = store.notes(reviewSession);
-	store.db
-		.prepare("UPDATE notes SET body=?")
-		.run(
-			JSON.stringify({
-				...comment,
-				id: "forged",
-				sid: "other",
-				delivery: "sent",
-				sent: 100,
-				retryToken: "forged",
-			}),
-		);
+	store.db.prepare("UPDATE notes SET body=?").run(
+		JSON.stringify({
+			...comment,
+			id: "forged",
+			sid: "other",
+			delivery: "sent",
+			sent: 100,
+			retryToken: "forged",
+		}),
+	);
 	expect(store.notes(reviewSession)).toEqual(original);
 });
 

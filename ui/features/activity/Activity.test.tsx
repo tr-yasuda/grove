@@ -72,3 +72,88 @@ it("uses only the configured prompt shortcut to send and leaves reassigned Ctrl+
 	expect(invoke).toHaveBeenCalledExactlyOnceWith("run", "test", "修正して");
 	expect(action).toHaveBeenCalledTimes(1);
 });
+
+const earlier = /以前の履歴|Earlier activity/;
+const latest = /最新の履歴|Latest activity/;
+
+function historyFixture() {
+	HTMLElement.prototype.scrollTo = vi.fn();
+	return {
+		session: {
+			id: "history",
+			repo: "repo",
+			name: "test",
+			cwd: "cwd",
+			base: "base",
+			archived: 0,
+			state: "ready",
+		} as const,
+		detail: {
+			events: [],
+			asks: [],
+			notes: [
+				{
+					sid: "history",
+					id: "draft",
+					delivery: "draft",
+					sent: 0,
+					retryToken: "",
+					path: "main.ts",
+					oldPath: "main.ts",
+					side: "new",
+					start: 1,
+					end: 1,
+					base: "base",
+					target: "revision",
+					code: "",
+					text: "pending review",
+				} as const,
+			],
+			points: [],
+		},
+		rev: "revision",
+		page: vi.fn(),
+		open: vi.fn(),
+	};
+}
+
+it("offers a way back to latest activity at cursor zero without showing current drafts or a numeric zero", () => {
+	const props = historyFixture();
+	const view = render(<Activity {...props} until={0} />);
+	const log = screen.getByRole("log");
+	expect(log.textContent).not.toMatch(/0/);
+	expect(screen.queryByTestId("note")).toBeNull();
+	expect(
+		screen.getByText(/これより前の履歴はありません|No earlier activity/),
+	).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: latest }));
+	expect(props.page).toHaveBeenCalledExactlyOnceWith();
+	view.rerender(<Activity {...props} />);
+	expect(screen.queryByRole("button", { name: latest })).toBeNull();
+	expect(screen.getByText("pending review")).toBeTruthy();
+});
+
+it("stops at sequence one on a full page and recovers when a gap belongs to another session", () => {
+	const props = historyFixture();
+	const fullPage = (start: number) => ({
+		...props.detail,
+		events: Array.from({ length: 150 }, (_, index) => ({
+			seq: start + index,
+			sid: "history",
+			kind: "delta",
+			text: "a",
+			time: 1,
+		})),
+	});
+	const view = render(<Activity {...props} detail={fullPage(1)} />);
+	expect(screen.queryByRole("button", { name: earlier })).toBeNull();
+	view.rerender(<Activity {...props} detail={fullPage(9)} />);
+	fireEvent.click(screen.getByRole("button", { name: earlier }));
+	expect(props.page).toHaveBeenCalledExactlyOnceWith(8);
+	view.rerender(<Activity {...props} until={8} />);
+	expect(
+		screen.getByText(/これより前の履歴はありません|No earlier activity/),
+	).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: latest }));
+	expect(props.page).toHaveBeenLastCalledWith();
+});

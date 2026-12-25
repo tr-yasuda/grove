@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
-import { act, renderHook, waitFor, cleanup } from "@testing-library/react";
-import { it, expect, vi, afterEach } from "vitest";
 import { useWorkspace } from "./useWorkspace.ts";
+
 afterEach(() => {
 	cleanup();
 	localStorage.clear();
@@ -279,24 +281,78 @@ it("blocks navigation and unload during a save, even if undo returned to the pre
 	expect(result.current.id).toBe("alpha");
 });
 
-it("releases navigation after write failure while keeping the original save baseline", async () => {
-	const { result, navigate } = await openTwoReviews();
+it("reconciles a failed directory sync against disk before accepting an undo as the next save", async () => {
+	const { result, navigate, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
+	const diskAfterRename = deferred<string>();
+	const read = vi
+		.fn()
+		.mockResolvedValueOnce("original")
+		.mockReturnValueOnce(diskAfterRename.promise);
+	const write = vi
+		.fn()
+		.mockRejectedValueOnce(new Error("directory sync failed"))
+		.mockResolvedValueOnce(undefined);
 	vi.spyOn(window.grove, "invoke").mockImplementation(
 		async (method, ...args) => {
-			if (method === "read") return "original";
-			if (method === "write") throw new Error("conflict");
+			if (method === "read") return read(...args);
+			if (method === "write") return write(...args);
 			return previousInvoke(method, ...args);
 		},
 	);
 	await act(async () => result.current.openView(true, "index.ts"));
-	await expect(result.current.canvas.saveFile("change")).rejects.toThrow(
-		"conflict",
+	const editorKey = result.current.canvas.key;
+	const saving = result.current.canvas.saveFile("edited");
+	await navigate("alpha");
+	expect(result.current.id).toBe("bravo");
+	expect(read).toHaveBeenNthCalledWith(2, "bravo", "index.ts");
+	expect(preview()).toBe("original");
+	await act(async () => {
+		diskAfterRename.resolve("edited");
+		await saving;
+	});
+	expect(result.current.error).toContain("directory sync failed");
+	expect(preview()).toBe("edited");
+	expect(result.current.canvas.key).toBe(editorKey);
+	await act(async () => result.current.canvas.saveFile("original"));
+	expect(write).toHaveBeenNthCalledWith(
+		2,
+		"bravo",
+		"index.ts",
+		"edited",
+		"original",
 	);
-	expect(result.current.canvas.preview?.after).toBe("original");
+	expect(preview()).toBe("original");
 	await navigate("alpha");
 	expect(result.current.id).toBe("alpha");
 });
+
+it.each(["original", "another edit", undefined])(
+	"preserves the write error and baseline when disk readback yields %s",
+	async (diskText) => {
+		const { result, navigate } = await openTwoReviews();
+		const previousInvoke = window.grove.invoke;
+		const read = vi.fn().mockResolvedValueOnce("original");
+		if (diskText === undefined)
+			read.mockRejectedValueOnce(new Error("read failed"));
+		else read.mockResolvedValueOnce(diskText);
+		vi.spyOn(window.grove, "invoke").mockImplementation(
+			async (method, ...args) => {
+				if (method === "read") return read(...args);
+				if (method === "write") throw new Error("conflict");
+				return previousInvoke(method, ...args);
+			},
+		);
+		await act(async () => result.current.openView(true, "index.ts"));
+		await expect(result.current.canvas.saveFile("change")).rejects.toThrow(
+			"conflict",
+		);
+		expect(read).toHaveBeenNthCalledWith(2, "bravo", "index.ts");
+		expect(result.current.canvas.preview?.after).toBe("original");
+		await navigate("alpha");
+		expect(result.current.id).toBe("alpha");
+	},
+);
 
 it("never remounts an obsolete editor when returning to a file during another read", async () => {
 	const { result, preview } = await openTwoReviews();
@@ -308,9 +364,8 @@ it("never remounts an obsolete editor when returning to a file during another re
 		intermediate.promise,
 		reopened.promise,
 	];
-	vi.spyOn(window.grove, "invoke").mockImplementation(
-		async (method, ...args) =>
-			method === "read" ? reads.shift() : previousInvoke(method, ...args),
+	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+		method === "read" ? reads.shift() : previousInvoke(method, ...args),
 	);
 	await act(async () => result.current.openView(true, "index.ts"));
 	expect(preview()).toBe("original");
@@ -443,9 +498,8 @@ it("closes a completed creation form even if a dirty editor prevents navigation"
 it("reveals search results in their own folder without leaving a dirty file after cancellation", async () => {
 	const { result } = await openTwoReviews();
 	const originalInvoke = window.grove.invoke;
-	vi.spyOn(window.grove, "invoke").mockImplementation(
-		async (method, ...args) =>
-			method === "read" ? "text" : originalInvoke(method, ...args),
+	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+		method === "read" ? "text" : originalInvoke(method, ...args),
 	);
 	await act(async () => result.current.openView(true, "src/core/entry.ts"));
 	expect(result.current.dir).toBe("src/core/");
@@ -458,4 +512,127 @@ it("reveals search results in their own folder without leaving a dirty file afte
 	expect(result.current.dir).toBe("src/core/");
 	expect(result.current.current).toBe("src/core/entry.ts");
 	expect(result.current.canvas.dirty.current).toBe(true);
+});
+
+it("reloads external edits on refresh and reselection, retaining an unchanged model", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	let diskText = "original";
+	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+		method === "read"
+			? diskText
+			: method === "write"
+				? undefined
+				: previousInvoke(method, ...args),
+	);
+	const reselect = () =>
+		act(async () => result.current.openView(true, "index.ts"));
+	await reselect();
+	const originalKey = result.current.canvas.key;
+	await reselect();
+	expect(result.current.canvas.key).toBe(originalKey);
+	diskText = "from terminal";
+	await act(async () => result.current.refreshChanges());
+	expect(preview()).toBe(diskText);
+	expect(result.current.canvas.key).not.toBe(originalKey);
+	diskText = "from Codex";
+	await reselect();
+	expect(preview()).toBe(diskText);
+	await act(async () => result.current.canvas.saveFile("edited"));
+	expect(window.grove.invoke).toHaveBeenCalledWith(
+		"write",
+		"bravo",
+		"index.ts",
+		diskText,
+		"edited",
+	);
+});
+
+it("discards stale reloads when typing, saving or requesting a newer read", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	const duringEdit = deferred<string>();
+	const beforeSave = deferred<string>();
+	const superseded = deferred<string>();
+	const reads = [
+		Promise.resolve("original"),
+		duringEdit.promise,
+		beforeSave.promise,
+		superseded.promise,
+		Promise.resolve("latest"),
+	];
+	vi.spyOn(window.grove, "invoke").mockImplementation(
+		async (method, ...args) => {
+			if (method === "read") return reads.shift();
+			if (method === "write") return;
+			return previousInvoke(method, ...args);
+		},
+	);
+	await act(async () => result.current.openView(true, "index.ts"));
+	const refresh = () => act(async () => result.current.refreshChanges());
+	await refresh();
+	result.current.canvas.dirty.current = true;
+	await act(async () => duringEdit.resolve("stale"));
+	expect(preview()).toBe("original");
+	result.current.canvas.dirty.current = false;
+	await refresh();
+	await act(async () => result.current.canvas.saveFile("edited"));
+	await act(async () => beforeSave.resolve("stale"));
+	expect(preview()).toBe("edited");
+	await refresh();
+	await refresh();
+	await act(async () => superseded.resolve("stale"));
+	expect(preview()).toBe("latest");
+});
+
+it("preserves the editor when a manual reread fails and allows a later retry", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	const read = vi
+		.fn()
+		.mockResolvedValueOnce("original")
+		.mockRejectedValueOnce(new Error("file unavailable"))
+		.mockResolvedValueOnce("recovered");
+	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+		method === "read" ? read() : previousInvoke(method, ...args),
+	);
+	await act(async () => result.current.openView(true, "index.ts"));
+	const firstKey = result.current.canvas.key;
+	await act(async () => result.current.refreshChanges());
+	expect(result.current.error).toContain("file unavailable");
+	expect(result.current.canvas.key).toBe(firstKey);
+	expect(preview()).toBe("original");
+	await act(async () => result.current.refreshChanges());
+	expect(preview()).toBe("recovered");
+});
+
+it("supersedes initial and intermediate reads when refreshing a file that's still opening", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	const initial = deferred<string>();
+	const intermediate = deferred<string>();
+	const latest = deferred<string>();
+	const readFile = vi
+		.fn()
+		.mockReturnValueOnce(
+			initial.promise.then(() => {
+				throw new Error("obsolete error");
+			}),
+		)
+		.mockReturnValueOnce(intermediate.promise)
+		.mockReturnValueOnce(latest.promise);
+	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+		method === "read" ? readFile() : previousInvoke(method, ...args),
+	);
+	await act(async () => result.current.openView(true, "index.ts"));
+	await act(async () => result.current.refreshChanges());
+	await act(async () => result.current.openView(true, "index.ts"));
+	expect(readFile).toHaveBeenCalledTimes(3);
+	await act(async () => intermediate.resolve("outdated"));
+	expect(preview()).toBeUndefined();
+	await act(async () => latest.resolve("current"));
+	expect(preview()).toBe("current");
+	await act(async () => initial.resolve("obsolete"));
+	expect(preview()).toBe("current");
+	expect(result.current.canvas.warning).toBe("");
 });

@@ -36,30 +36,33 @@ NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、
 
 ## キーボード
 
-| 操作 | 初期設定 |
-| --- | --- |
-| 横断検索 | Shift を単独で2回、または Ctrl+K |
-| コマンド | Ctrl+Shift+P |
-| 結果の移動・確定・閉じる | ↑ ↓ / Enter / Esc |
-| 新規セッション | Ctrl+Alt+N |
-| ファイル / 差分 / 再取得 | Ctrl+Alt+F / D / R |
-| ターミナル | Ctrl + バッククォート |
-| 入力欄へ移動 / 送信 | Ctrl+Enter |
-| コメント / 保存 | Alt+C / Ctrl+S |
-| ショートカット設定 | Ctrl+Alt+K |
-| ペイン移動・逆移動 | F6 / Shift+F6 |
-| セッション切り替え | Ctrl+Tab / Ctrl+Shift+Tab |
-| ビルドとテスト | Ctrl+Shift+F10 |
-| 区切り線の調整 | 矢印で12px、Shift併用で1px |
+| 操作                     | 初期設定                         |
+| ------------------------ | -------------------------------- |
+| 横断検索                 | Shift を単独で2回、または Ctrl+K |
+| コマンド                 | Ctrl+Shift+P                     |
+| 結果の移動・確定・閉じる | ↑ ↓ / Enter / Esc                |
+| 新規セッション           | Ctrl+Alt+N                       |
+| ファイル / 差分 / 再取得 | Ctrl+Alt+F / D / R               |
+| ターミナル               | Ctrl + バッククォート            |
+| 入力欄へ移動 / 送信      | Ctrl+Enter                       |
+| コメント / 保存          | Alt+C / Ctrl+S                   |
+| ショートカット設定       | Ctrl+Alt+K                       |
+| ペイン移動・逆移動       | F6 / Shift+F6                    |
+| セッション切り替え       | Ctrl+Tab / Ctrl+Shift+Tab        |
+| ビルドとテスト           | Ctrl+Shift+F10                   |
+| 区切り線の調整           | 矢印で12px、Shift併用で1px       |
 
 設定では変更対象の入力欄を選び、Ctrl か Alt を含むキーを押す。重複する割り当ては拒否する。Shift 連打と Monaco 内のキーは固定。ブランチ検索は先端コミットと内容比較、worktree 検索は対応するセッションへの移動に使う。未登録 worktree はパスを表示する。
 
 ## 開発とテスト
 
+Vite と Vitest は `vite.config.ts` を共有する。編集後は `npm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
+
 ```bash
 npm run check:deps
 npm run check
 npm run lint
+npm run format:check
 npm test
 node scripts/lean-linux.ts "$PWD/node_modules/.grove-lean"
 PATH="$PWD/node_modules/.grove-lean/bin:$PATH" npm run specs

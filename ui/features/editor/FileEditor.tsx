@@ -1,3 +1,4 @@
+import { UnchangedFileError } from "./saveBuffer.ts";
 import {
 	editor,
 	KeyCode,
@@ -35,16 +36,18 @@ export function FileEditor(props: FileEditorProps) {
 	const [dirty, setDirty] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	const [recoveryFailure, setRecoveryFailure] = useState("");
+	const retryRecovery = useRef<() => void>(() => {});
 	const host = useRef<HTMLDivElement>(null);
 	const latest = useRef(props);
 	const save = useRef<() => void>(() => {});
 	const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
 	const tools = useInspection(path, editing);
 	const callbacks = useRef(tools);
-	callbacks.current = tools;
 
 	useLayoutEffect(() => {
 		latest.current = props;
+		callbacks.current = tools;
 	});
 
 	useLayoutEffect(() => {
@@ -73,7 +76,8 @@ export function FileEditor(props: FileEditorProps) {
 		// Remember the original buffer rather than normalizing line endings on open.
 		const normalized = model.getValue(undefined, true) !== expected;
 		let changed = false;
-		let writing = false;
+		let pendingSaveText: string | undefined;
+		let uncertainSaveText: string | undefined;
 		let pending: ReturnType<typeof setTimeout> | undefined;
 		let sequence = 0;
 		function checkpoint() {
@@ -81,13 +85,21 @@ export function FileEditor(props: FileEditorProps) {
 			pending = undefined;
 			const seq = ++sequence;
 			const value = model.getValue(undefined, true);
-			void putDraft(bufferKey, expected, value)
-				.then(() => {
-					if (seq === sequence && !model.isDisposed()) mark(value !== expected);
+			// A write may already have committed when the renderer loses the
+			// acknowledgement. Both versions are valid recovery bases until then.
+			void putDraft(
+				bufferKey,
+				expected,
+				value,
+				pendingSaveText ?? uncertainSaveText,
+			)
+				.then((stored) => {
+					if (seq === sequence && !model.isDisposed()) mark(stored);
 				})
 				.catch((err) => setError(String(err)));
 		}
-		if (latest.current.onSave) {
+		function loadRecovery() {
+			setRecoveryFailure("");
 			pane.updateOptions({ readOnly: true });
 			void getDraft(bufferKey)
 				.then((d) => {
@@ -100,9 +112,20 @@ export function FileEditor(props: FileEditorProps) {
 				})
 				.catch((e) => {
 					if (model.isDisposed()) return;
-					setError(String(e));
-					pane.updateOptions({ readOnly: false });
+					// Never overwrite a recovery copy that we could not inspect.
+					setRecoveryFailure(String(e));
 				});
+		}
+		if (latest.current.onSave) {
+			retryRecovery.current = loadRecovery;
+			loadRecovery();
+		}
+
+		function reportDirty(next: boolean) {
+			if (changed === next) return;
+			changed = next;
+			setDirty(next);
+			latest.current.onDirty?.(next);
 		}
 
 		function update() {
@@ -110,18 +133,17 @@ export function FileEditor(props: FileEditorProps) {
 			mark(false);
 			sequence++;
 			clearTimeout(pending);
-			pending = setTimeout(checkpoint, DRAFT_DEBOUNCE_MS);
-
-			const next = model.getAlternativeVersionId() !== cleanVersion;
-			if (changed === next) return;
-			changed = next;
-			setDirty(next);
-			latest.current.onDirty?.(next);
+			const atCleanVersion = model.getAlternativeVersionId() === cleanVersion;
+			const saveUnconfirmed =
+				pendingSaveText !== undefined || uncertainSaveText !== undefined;
+			if (atCleanVersion && saveUnconfirmed) checkpoint();
+			else pending = setTimeout(checkpoint, DRAFT_DEBOUNCE_MS);
+			reportDirty(!atCleanVersion || saveUnconfirmed);
 		}
 		const listener = model.onDidChangeContent(update);
 		async function persist() {
 			const write = latest.current.onSave;
-			if (!write || writing || !changed) return;
+			if (!write || pendingSaveText !== undefined || !changed) return;
 			if (normalized) {
 				setError(
 					tr(
@@ -140,22 +162,35 @@ export function FileEditor(props: FileEditorProps) {
 				);
 				return;
 			}
+			// Keep subsequent typing out of the saved edit's undo group.
+			model.pushStackElement();
 			const text = model.getValue(undefined, true);
 			const version = model.getAlternativeVersionId();
-			writing = true;
+			pendingSaveText = text;
 			setBusy(true);
 			setError("");
 			try {
 				await write(text);
+				uncertainSaveText = undefined;
+				pendingSaveText = undefined;
 				expected = text;
 				if (model.isDisposed()) return;
 				cleanVersion = version;
 				update();
 				checkpoint();
 			} catch (err) {
-				if (!model.isDisposed()) setError(String(err));
+				uncertainSaveText =
+					err instanceof UnchangedFileError ? undefined : text;
+				pendingSaveText = undefined;
+				if (!model.isDisposed()) {
+					// A rejected receipt cannot prove that the rename never happened.
+					reportDirty(
+						uncertainSaveText !== undefined ||
+							model.getAlternativeVersionId() !== cleanVersion,
+					);
+					setError(String(err));
+				}
 			} finally {
-				writing = false;
 				if (!model.isDisposed()) setBusy(false);
 			}
 		}
@@ -186,12 +221,12 @@ export function FileEditor(props: FileEditorProps) {
 						? written
 							? tr("未保存・下書きあり", "Modified · backed up")
 							: tr("未保存", "Modified")
-						: onSave
+						: onSave && !recoveryFailure && !backup
 							? tr("保存済み", "Saved")
 							: tr("読み取り専用", "Read only")}
 				</span>
 				<span className="gc-spacer flex-1" />
-				{onSave && tools.toolbar}
+				{onSave && !recoveryFailure && !backup && tools.toolbar}
 				{onSave && (
 					<button
 						className={editorAction}
@@ -205,6 +240,22 @@ export function FileEditor(props: FileEditorProps) {
 				)}
 			</div>
 
+			{recoveryFailure && (
+				<div role="alert" className={editorError}>
+					{tr(
+						"下書きの確認に失敗しました。",
+						"Could not check the recovery copy.",
+					)}
+					{recoveryFailure}
+					<button
+						type="button"
+						className={editorAction}
+						onClick={() => retryRecovery.current()}
+					>
+						{tr("下書きを再確認", "Retry recovery")}
+					</button>
+				</div>
+			)}
 			{backup && (
 				<DraftRecovery
 					backup={backup}

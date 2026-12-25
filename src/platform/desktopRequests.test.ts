@@ -2,6 +2,8 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { Service } from "../service.ts";
 import { dispatchDesktopRequest } from "./desktopRequests.ts";
 
+const invalidPath = "作業ツリー内の相対パスを指定してください。";
+const invalidRevision = "Git オブジェクト ID は省略せずに指定してください。";
 const sessionId = "test-session";
 const comment = {
 	path: "src/hello.ts",
@@ -81,6 +83,11 @@ it("checks the full set of desktop handlers before executing any of them", () =>
 		terminalDrained: [sessionId, "wrong"],
 		input: [sessionId, 0],
 	} satisfies Record<keyof typeof handlers, unknown[]>;
+	const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
+		read: invalidPath,
+		indentation: invalidPath,
+		changes: invalidRevision,
+	};
 	for (const operation of Object.keys(
 		invalidRequests,
 	) as (keyof typeof handlers)[]) {
@@ -89,7 +96,7 @@ it("checks the full set of desktop handlers before executing any of them", () =>
 			() =>
 				dispatchDesktopRequest(handlers, operation, invalidRequests[operation]),
 			operation,
-		).toThrow();
+		).toThrow(specificErrors[operation] ?? `引数が不正です（${operation}）。`);
 		expect(invoke, operation).not.toHaveBeenCalled();
 	}
 });
@@ -123,16 +130,17 @@ it("preserves omitted arguments and explicit holes, and never echoes private inp
 
 it("rejects forged review fields and inverted anchors while supporting both Git object formats", () => {
 	const note = vi.spyOn(handlers, "note").mockImplementation(() => {});
-	for (const invalid of [
-		{ ...comment, sent: true },
-		{ ...comment, start: 2, end: 1 },
-		{ ...comment, side: "other" },
-		{ ...comment, oldPath: "../foreign" },
-		{ ...comment, target: "HEAD" },
-	])
+	const invalidNote = "引数が不正です（note）。";
+	for (const [invalid, expectedError] of [
+		[{ ...comment, sent: true }, invalidNote],
+		[{ ...comment, start: 2, end: 1 }, invalidNote],
+		[{ ...comment, side: "other" }, invalidNote],
+		[{ ...comment, oldPath: "../foreign" }, invalidPath],
+		[{ ...comment, target: "HEAD" }, invalidRevision],
+	] as const)
 		expect(() =>
 			dispatchDesktopRequest(handlers, "note", [sessionId, invalid]),
-		).toThrow();
+		).toThrow(expectedError);
 	expect(note).not.toHaveBeenCalled();
 	dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
 	expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);

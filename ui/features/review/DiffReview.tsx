@@ -35,13 +35,59 @@ export type DiffReviewProps = ReviewText & {
 	anchor?: Omit<Anchor, "code">;
 	onComment?: AddComment;
 };
-type DiffHost = {
-	node: HTMLDivElement;
-	view: editor.IStandaloneDiffEditor;
-	comment?: () => void;
-	retained?: Comparison;
-	disposed: boolean;
-};
+// The Monaco instance owns these mutable resources independently of React props.
+class DiffHost {
+	readonly node: HTMLDivElement;
+	readonly view: editor.IStandaloneDiffEditor;
+	private comment?: () => void;
+	private retained?: Comparison;
+	private disposed = false;
+
+	constructor(node: HTMLDivElement, view: editor.IStandaloneDiffEditor) {
+		this.node = node;
+		this.view = view;
+	}
+
+	runComment() {
+		this.comment?.();
+	}
+
+	dropOtherSession(session?: string) {
+		if (this.retained && this.retained.snapshot.session !== session) {
+			this.retained.dispose();
+			this.retained = undefined;
+		}
+	}
+
+	attach(text: ReviewText, language: string, comment: () => void) {
+		this.comment = comment;
+		if (!this.retained?.matches(text, language)) {
+			return new Comparison(this.view, text, language);
+		}
+		const comparison = this.retained;
+		this.retained = undefined;
+		return comparison;
+	}
+
+	detach(comparison: Comparison, complete: boolean) {
+		this.comment = undefined;
+		if (!this.disposed) this.view.setModel(null);
+		// Keep at most one completed comparison after detaching its listeners.
+		if (!this.disposed && comparison.retainable && complete) {
+			this.retained?.dispose();
+			this.retained = comparison;
+		} else comparison.dispose();
+	}
+
+	dispose() {
+		this.disposed = true;
+		this.comment = undefined;
+		this.retained?.dispose();
+		this.retained = undefined;
+		this.view.setModel(null);
+		this.view.dispose();
+	}
+}
 
 // Keep Monaco's two editors mounted. Each revision owns only its comparison,
 // listeners and review controls, including any in-flight form submissions.
@@ -60,7 +106,7 @@ export function DiffReview(props: DiffReviewProps | LoadingReview) {
 			ignoreTrimWhitespace: false,
 			renderOverviewRuler: false,
 		});
-		const binding: DiffHost = { node, view, disposed: false };
+		const binding = new DiffHost(node, view);
 		// addAction scopes the keybinding to its pane and returns a disposer.
 		const commentActions = [
 			view.getOriginalEditor(),
@@ -70,35 +116,25 @@ export function DiffReview(props: DiffReviewProps | LoadingReview) {
 				id: "grove.review.comment",
 				label: tr("コメントを追加", "Add review comment"),
 				keybindings: [KeyMod.Alt | KeyCode.KeyC],
-				run: () => binding.comment?.(),
+				run: () => binding.runComment(),
 			}),
 		);
 		setDiffHost(binding);
 		return () => {
-			binding.disposed = true;
-			binding.retained?.dispose();
-			binding.retained = undefined;
 			for (const action of commentActions) action.dispose();
-			view.setModel(null);
-			view.dispose();
+			binding.dispose();
 		};
 	}, []);
 	useLayoutEffect(() => {
-		if (
-			diffHost?.retained &&
-			diffHost.retained.snapshot.session !== props.session
-		) {
-			diffHost.retained.dispose();
-			diffHost.retained = undefined;
-		}
+		diffHost?.dropOtherSession(props.session);
 	}, [diffHost, props.session]);
 	const loading = "loading" in props;
 	return (
 		<div className={editorFrame} aria-busy={loading}>
 			{loading ? (
-				<div className={editorToolbar} role="status">
+				<output className={editorToolbar}>
 					{tr("読み込み中…", "Loading…")}
-				</div>
+				</output>
 			) : (
 				diffHost && (
 					<RevisionControls
@@ -123,6 +159,11 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 	);
 	const [error, setError] = useState("");
 	const [count, setCount] = useState<number>();
+	const [previousSplit, setPreviousSplit] = useState(split);
+	if (previousSplit !== split) {
+		setPreviousSplit(split);
+		setError("");
+	}
 
 	const active = useRef<Side>("new");
 	const deletedZone = useRef(false);
@@ -157,7 +198,6 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 		setDraft(target);
 	}, [view]);
 	useLayoutEffect(() => {
-		diffHost.comment = comment;
 		const lang = reviewLanguage(language(path));
 		view.updateOptions({
 			hideUnchangedRegions: {
@@ -180,10 +220,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 			else setError("");
 		};
 		node.addEventListener("pointerdown", track, true);
-		const comparison = diffHost.retained?.matches(latest.current, lang)
-			? diffHost.retained
-			: new Comparison(view, latest.current, lang);
-		if (comparison === diffHost.retained) diffHost.retained = undefined;
+		const comparison = diffHost.attach(latest.current, lang, comment);
 		const { modified } = comparison;
 		active.current = modified.getValueLength() ? "new" : "old";
 		const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
@@ -209,24 +246,16 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 		const changesListener = view.onDidUpdateDiff(updateChanges);
 		updateChanges();
 		return () => {
-			diffHost.comment = undefined;
 			node.removeEventListener("pointerdown", track, true);
 			changesListener.dispose();
 			originalFocus.dispose();
 			modifiedFocus.dispose();
-			if (!diffHost.disposed) view.setModel(null);
-			// A detached completed diff can be rebound after Git revalidates the
-			// next request. Never retain an incomplete job or any pane listeners.
-			if (!diffHost.disposed && comparison.retainable && !firstUpdate) {
-				diffHost.retained?.dispose();
-				diffHost.retained = comparison;
-			} else comparison.dispose();
+			diffHost.detach(comparison, !firstUpdate);
 		};
 	}, [path, before, after, comment, node, view, diffHost]);
 	useLayoutEffect(() => {
 		view.updateOptions({ renderSideBySide: split });
 		deletedZone.current = false;
-		setError("");
 		if (!split) active.current = "new";
 	}, [split, view]);
 

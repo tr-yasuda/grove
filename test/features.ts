@@ -109,15 +109,46 @@ export async function features(page: Page, service: Service, id: string) {
 	await page.getByTestId("state").filter({ hasText: "完了" }).waitFor();
 	await open("hello.ts");
 	const line = page.locator(".gc-host .view-line").first();
+	await line.waitFor();
+	write("hello.ts", "// changed outside Grove\n");
+	await page.getByTitle("変更を再読み込み", { exact: true }).click();
+	await line.filter({ hasText: "changed outside Grove" }).waitFor();
+	write("hello.ts", "// changed again\n");
+	await open("hello.ts");
+	await line.filter({ hasText: "changed again" }).waitFor();
 	await line.click();
 	await page.keyboard.press("End");
 	await page.keyboard.type(" // recovery-token");
 	await page.locator(".gc-bar").filter({ hasText: "下書きあり" }).waitFor();
+	await page.evaluate(() => sessionStorage.setItem("failRecoveryOnce", "yes"));
+	await page.addInitScript(() => {
+		if (!sessionStorage.getItem("failRecoveryOnce")) return;
+		const readDraft = IDBObjectStore.prototype.get;
+		IDBObjectStore.prototype.get = function (key) {
+			if (this.name === "buffers") {
+				IDBObjectStore.prototype.get = readDraft;
+				sessionStorage.removeItem("failRecoveryOnce");
+				throw new DOMException("Recovery interrupted", "AbortError");
+			}
+			return readDraft.call(this, key);
+		};
+	});
 	page.once("dialog", (dialog) => dialog.accept());
 	await page.reload();
+	await page
+		.getByRole("alert")
+		.filter({ hasText: "Recovery interrupted" })
+		.waitFor();
+	await line.click();
+	await page.keyboard.type("must-not-replace");
+	assert.doesNotMatch(await line.innerText(), /must-not-replace/);
+	await page.locator(".gc-bar").filter({ hasText: "読み取り専用" }).waitFor();
+	await button("下書きを再確認").click();
 	await button("下書きを復元").click();
 	await line.filter({ hasText: "recovery-token" }).waitFor();
 	write("hello.ts", "// external writer\n");
+	await page.getByTitle("変更を再読み込み", { exact: true }).click();
+	await line.filter({ hasText: "recovery-token" }).waitFor();
 	await button("保存").click();
 	await page.locator(".gc-error").filter({ hasText: "外部" }).waitFor();
 	assert.equal(

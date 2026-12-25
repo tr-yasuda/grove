@@ -5,14 +5,14 @@
 
 ## 検証した範囲
 
-| 試験 | 結果 | 対象 |
-|---|---|---|
-| npm ci / check / lint / build | 成功 | クリーンインストール、TypeScript、Biome、Electron main と Vite renderer。lucide の use client と Monaco の大きな遅延ロードチャンクに関するビルド警告あり |
-| npm test | 17 / 17 | プロセス間契約6、Git5、セッションと端末3、検索2、排他1 |
-| npm run e2e | 成功 | Chromium 158。フォームでリポジトリを指定し、依頼、Monaco 行選択、コメント追加、修正依頼、再差分、SQLite 再接続とページ再読込、履歴、Shift 2回、ファジー検索、編集保存、元の Git 状態を確認 |
-| node test/native.ts | 成功 | Electron の別プロセス2回。preload と IPC、Git、差分の表示、レビュー送信、実 PTY の pwd、終了後に再起動して SQLite 履歴と修正済み差分を確認。リポジトリ作成・コメント登録の一部操作は IPC から実行 |
-| 通常エントリー | ヘッドレス起動 | 専用の空プロファイルで起動し SQLite ファイル生成を確認。手動の画面操作は未実施 |
-| 実 Codex CLI | 一部成功 | 0.172.0-alpha.2 の App Server で initialize 成功。thread/start は bwrap の NETLINK_ROUTE が環境に拒否され -32603。認証済みの実装依頼には到達していない |
+| 試験                          | 結果           | 対象                                                                                                                                                                                              |
+| ----------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm ci / check / lint / build | 成功           | クリーンインストール、TypeScript、Biome、Electron main と Vite renderer。lucide の use client と Monaco の大きな遅延ロードチャンクに関するビルド警告あり                                          |
+| npm test                      | 17 / 17        | プロセス間契約6、Git5、セッションと端末3、検索2、排他1                                                                                                                                            |
+| npm run e2e                   | 成功           | Chromium 158。フォームでリポジトリを指定し、依頼、Monaco 行選択、コメント追加、修正依頼、再差分、SQLite 再接続とページ再読込、履歴、Shift 2回、ファジー検索、編集保存、元の Git 状態を確認        |
+| node test/native.ts           | 成功           | Electron の別プロセス2回。preload と IPC、Git、差分の表示、レビュー送信、実 PTY の pwd、終了後に再起動して SQLite 履歴と修正済み差分を確認。リポジトリ作成・コメント登録の一部操作は IPC から実行 |
+| 通常エントリー                | ヘッドレス起動 | 専用の空プロファイルで起動し SQLite ファイル生成を確認。手動の画面操作は未実施                                                                                                                    |
+| 実 Codex CLI                  | 一部成功       | 0.172.0-alpha.2 の App Server で initialize 成功。thread/start は bwrap の NETLINK_ROUTE が環境に拒否され -32603。認証済みの実装依頼には到達していない                                            |
 
 上記の自動試験で Codex の応答には `test/fixtures/codex` を使用した。固定応答の子プロセスが JSONL を検査し、初回と再開時に実際のファイルを書き換える。モデルの判断、実サービスの承認、利用枠、ストリーミング品質まで保証するものではない。Electron 試験の実行環境では仮想画面のソケットも制限されるため、テスト専用に `--ozone-platform=headless --disable-gpu --no-sandbox` を使用した。通常起動コマンドには付けていない。GitHub Actions の定義は同梱したが、リモートでの実行は未確認。
 

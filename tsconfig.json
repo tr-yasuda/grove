@@ -10,13 +10,5 @@
 		"types": ["node", "vite/client"],
 		"noEmit": true
 	},
-	"include": [
-		"ui",
-		"src",
-		"test",
-		"specs",
-		"scripts",
-		"vitest.config.ts",
-		"vite.config.ts"
-	]
+	"include": ["ui", "src", "test", "specs", "scripts", "vite.config.ts"]
 }

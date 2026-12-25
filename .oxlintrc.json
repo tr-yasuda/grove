@@ -1,0 +1,60 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "react", "jsx-a11y", "unicorn", "oxc", "vitest"],
+	"categories": {
+		"correctness": "error"
+	},
+	"rules": {
+		"no-console": "error",
+		"no-eval": "error",
+		"no-implied-eval": "error",
+		"no-new-func": "error",
+		"typescript/no-explicit-any": "error",
+		"typescript/ban-ts-comment": "error",
+		"react/rules-of-hooks": "error",
+		"react/exhaustive-deps": "error",
+		"jsx-a11y/alt-text": "error",
+		"jsx-a11y/aria-props": "error",
+		"jsx-a11y/aria-proptypes": "error",
+		"jsx-a11y/aria-role": "error",
+		"jsx-a11y/click-events-have-key-events": "error",
+		"jsx-a11y/no-static-element-interactions": "error",
+		"vitest/no-focused-tests": "error",
+		"vitest/valid-expect": [
+			"error",
+			{
+				"maxArgs": 2
+			}
+		],
+		"vitest/require-mock-type-parameters": "off",
+		"no-debugger": "error",
+		"no-duplicate-imports": "error",
+		"no-self-compare": "error",
+		"eqeqeq": "error",
+		"no-throw-literal": "error",
+		"no-unreachable-loop": "error",
+		"no-var": "error",
+		"prefer-const": "error",
+		"typescript/no-empty-object-type": "error",
+		"typescript/no-non-null-asserted-optional-chain": "error",
+		"vitest/no-disabled-tests": "error",
+		"vitest/no-identical-title": "error",
+		"vitest/no-commented-out-tests": "error",
+		"vitest/no-standalone-expect": "error"
+	},
+	"overrides": [
+		{
+			"files": ["ui/features/workspace/Grip.tsx"],
+			"rules": {
+				"jsx-a11y/no-noninteractive-tabindex": "off",
+				"jsx-a11y/no-noninteractive-element-interactions": "off"
+			}
+		},
+		{
+			"files": ["ui/features/sessions/SessionForm.tsx"],
+			"rules": {
+				"jsx-a11y/no-autofocus": "off"
+			}
+		}
+	]
+}

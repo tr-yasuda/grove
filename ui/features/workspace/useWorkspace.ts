@@ -1,11 +1,12 @@
-import { usePreview } from "./usePreview.ts";
+import { saveBuffer } from "../editor/saveBuffer.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
-import type { Detail } from "../activity/Activity.tsx";
 import { call, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
 import { tr } from "../../shared/ja.ts";
+import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
+import { usePreview } from "./usePreview.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
@@ -160,7 +161,7 @@ export function useWorkspace() {
 			window.removeEventListener("unhandledrejection", rejection);
 		};
 	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: sessionVersion tracks coalesced IPC notifications.
+	// sessionVersion tracks coalesced IPC notifications.
 	useEffect(() => {
 		let live = true;
 		void call("list").then((rows) => {
@@ -201,10 +202,10 @@ export function useWorkspace() {
 		if (!known) return;
 		if (paused) {
 			restoredReview.current = undefined;
-			setRefreshing(false);
 			return;
 		}
 		let live = true;
+		// oxlint-disable-next-line react/set-state-in-effect -- Start the busy indicator when an external Git inspection is scheduled, including its settling delay.
 		setRefreshing(true);
 		const refresh = () => {
 			setInspectionFailure("");
@@ -259,7 +260,7 @@ export function useWorkspace() {
 		!!matchingComparison && matchingComparison.error === undefined;
 	const changes = matchingComparison?.changes ?? [];
 	const comparing = !!base && !!rev && !matchingComparison;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: refresh retries a failed comparison even for an unchanged revision.
+	// Refresh retries a failed comparison even for an unchanged revision.
 	useEffect(() => {
 		let live = true;
 		if (base && rev && !comparisonReady)
@@ -296,7 +297,18 @@ export function useWorkspace() {
 		warning,
 		setWarning,
 		retryPreview,
-	} = usePreview({ id, current, previous, editing, base, rev });
+		reloadPreview,
+		cancelReload,
+	} = usePreview({
+		id,
+		current,
+		previous,
+		editing,
+		base,
+		rev,
+		canReload: () => !dirty.current && !saving.current,
+		reportError,
+	});
 	const reviewFailure =
 		!editing && (matchingComparison?.error || (!target && inspectionFailure));
 	function retryCanvas() {
@@ -311,9 +323,11 @@ export function useWorkspace() {
 			throw new Error(
 				tr("現在のファイルを保存できません。", "Cannot save the current file."),
 			);
+		cancelReload();
 		saving.current = true;
 		try {
-			await call("write", id, current, preview.after, text);
+			const warning = await saveBuffer(id, current, preview.after, text);
+			if (warning) reportError(warning);
 			setPreview((currentPreview) =>
 				currentPreview?.key === key
 					? { ...preview, after: text }
@@ -330,7 +344,7 @@ export function useWorkspace() {
 			(path === file || (warning && path === current))
 		) {
 			if (isFile && path) setDirectory(parentDirectory(path));
-			retryPreview();
+			reloadPreview();
 			showModal("");
 			return;
 		}
@@ -400,7 +414,7 @@ export function useWorkspace() {
 		}
 	}
 	function refreshChanges() {
-		retryPreview();
+		reloadPreview();
 		setTargetRevision("");
 		setBaseRevision("");
 		invalidateGit((version) => version + 1);
@@ -430,7 +444,7 @@ export function useWorkspace() {
 		editing,
 		dir,
 		setDirectory,
-		updating: updating || comparing,
+		updating: (!paused && updating) || comparing,
 		navigate,
 		active,
 		current,

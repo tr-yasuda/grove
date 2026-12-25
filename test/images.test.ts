@@ -68,16 +68,20 @@ test("image rejects unsafe paths, oversize files, SVG and type mismatches", asyn
 	await truncate(file, 8 * 1024 * 1024 + 1);
 	await assert.rejects(image(cwd, "photo.png"), /8 MiB/);
 });
-test("image rejects linked files and directories", {
-	skip: process.platform === "win32",
-}, async (t) => {
-	const cwd = await fixture(t);
-	const path = join(cwd, "assets", "photo.png");
-	await writeFile(path, png);
-	await symlink("assets/photo.png", join(cwd, "photo.png"));
-	await symlink("assets", join(cwd, "alias"));
-	await assert.rejects(image(cwd, "photo.png"));
-	await assert.rejects(image(cwd, "alias/photo.png"));
-	await link(path, join(cwd, "copy.png"));
-	await assert.rejects(image(cwd, "copy.png"));
-});
+test(
+	"image rejects linked files and directories",
+	{
+		skip: process.platform === "win32",
+	},
+	async (t) => {
+		const cwd = await fixture(t);
+		const path = join(cwd, "assets", "photo.png");
+		await writeFile(path, png);
+		await symlink("assets/photo.png", join(cwd, "photo.png"));
+		await symlink("assets", join(cwd, "alias"));
+		await assert.rejects(image(cwd, "photo.png"));
+		await assert.rejects(image(cwd, "alias/photo.png"));
+		await link(path, join(cwd, "copy.png"));
+		await assert.rejects(image(cwd, "copy.png"));
+	},
+);

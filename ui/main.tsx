@@ -15,10 +15,9 @@ import {
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
-import { Run } from "./shared/icons.ts";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
 import { BranchComparison } from "./features/review/BranchComparison.tsx";
@@ -31,6 +30,7 @@ import {
 	GitCommitHorizontal,
 	PanelsTopLeft,
 	RefreshCw,
+	Run,
 	Search,
 	Settings2,
 	TerminalSquare,
@@ -98,13 +98,13 @@ function App() {
 		[bottom, setTerminalHeight] = usePref("bottom", terminalPane.initial);
 	const [terminal, toggleTerminal] = usePref("terminal", false),
 		[split, setSplit] = usePref("split", true);
-	const [opened, setOpenedTerminals] = useState<string[]>([]);
-	useEffect(() => {
-		if (terminal && selectedSession?.id)
-			setOpenedTerminals((ids) =>
-				ids.includes(selectedSession.id) ? ids : [...ids, selectedSession.id],
-			);
-	}, [terminal, selectedSession?.id]);
+	const [openedTerminals, setOpenedTerminals] = useState<string[]>([]);
+	if (
+		terminal &&
+		selectedSession &&
+		!openedTerminals.includes(selectedSession.id)
+	)
+		setOpenedTerminals([...openedTerminals, selectedSession.id]);
 	function action(command: Action) {
 		showModal("");
 		switch (command) {
@@ -328,7 +328,7 @@ function App() {
 							max={terminalPane.max}
 						/>
 					)}
-					{opened.map((sid) => (
+					{openedTerminals.map((sid) => (
 						<div
 							key={sid}
 							hidden={!terminal || sid !== id}
@@ -348,7 +348,7 @@ function App() {
 					: meta?.branch}
 				<GitCommitHorizontal />
 				{meta?.head.slice(0, STATUS_HASH_LENGTH)}
-				{updating && <span role="status">{tr("更新中…", "Refreshing…")}</span>}
+				{updating && <output>{tr("更新中…", "Refreshing…")}</output>}
 				<span className="push ellipsis">{selectedSession?.cwd}</span>
 			</footer>
 			{modal && (

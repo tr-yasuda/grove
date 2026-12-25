@@ -40,7 +40,8 @@ test("each session saves exactly once at the first successful attempt, including
 							],
 						),
 					);
-					store.db.exec(`CREATE TEMP TRIGGER block_result BEFORE UPDATE OF state ON sessions WHEN blocked(NEW.id,'result') BEGIN SELECT RAISE(ABORT,'blocked result'); END;
+					store.db
+						.exec(`CREATE TEMP TRIGGER block_result BEFORE UPDATE OF state ON sessions WHEN blocked(NEW.id,'result') BEGIN SELECT RAISE(ABORT,'blocked result'); END;
  CREATE TEMP TRIGGER block_checkpoint BEFORE INSERT ON points WHEN blocked(NEW.sid,'checkpoint') BEGIN SELECT RAISE(ABORT,'blocked checkpoint'); END;`);
 					const writes = new TurnPersistence(store, () => {});
 					const expected = structuredClone(initial);

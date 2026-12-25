@@ -50,14 +50,10 @@ for (const id of ["grove-ts", "grove-js"]) {
 		create: async () =>
 			id === "grove-ts"
 				? (
-						await import(
-							"monaco-editor/languages/definitions/typescript/typescript.js"
-						)
+						await import("monaco-editor/languages/definitions/typescript/typescript.js")
 					).language
 				: (
-						await import(
-							"monaco-editor/languages/definitions/javascript/javascript.js"
-						)
+						await import("monaco-editor/languages/definitions/javascript/javascript.js")
 					).language,
 	});
 }

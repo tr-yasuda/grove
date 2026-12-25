@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FileSlots } from "./fileSlots.ts";
 import type { Session } from "../../../src/store.ts";
 import { call, type Meta } from "../../shared/bridge.ts";
@@ -45,8 +45,12 @@ export function usePaletteSearch({
 		[failure, setFailure] = useState("");
 	const requestLatestSearch = useRef<() => void>(() => {}),
 		searchInput = useRef<HTMLInputElement>(null);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: capture stable sessions and shortcuts at open, refresh when metadata is ready.
+	// Snapshot these on open or metadata refresh. Streaming session updates
+	// must not continually cancel an in-flight search.
+	const readPaletteContext = useEffectEvent(() => ({ bindings, sessions }));
 	useEffect(() => {
+		const { bindings, sessions } = readPaletteContext();
+		// oxlint-disable-next-line react/set-state-in-effect -- Clear errors from the previous worker request before displaying new results.
 		setFailure("");
 		const commandEntries: Result[] = Object.keys(bindings).map((label) => ({
 			type: "Command",

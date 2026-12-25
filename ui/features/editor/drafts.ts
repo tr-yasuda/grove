@@ -1,5 +1,11 @@
 // Recovery copies are isolated by session and path. They never replace worktree files.
-export type Draft = { key: string; base: string; text: string; time: number };
+export type Draft = {
+	key: string;
+	base: string;
+	pendingBase?: string;
+	text: string;
+	time: number;
+};
 const RECOVERY_SCHEMA_VERSION = 1;
 const DRAFT_STORE = "buffers";
 let openingDatabase: Promise<IDBDatabase> | undefined;
@@ -40,18 +46,32 @@ export async function getDraft(key: string) {
 		draftRequest.onerror = () => reject(draftRequest.error);
 	});
 }
-export async function putDraft(key: string, base: string, text: string) {
+export async function putDraft(
+	key: string,
+	base: string,
+	text: string,
+	pendingBase?: string,
+) {
 	const recoveryDatabase = await database();
-	return new Promise<void>((resolve, reject) => {
+	return new Promise<boolean>((resolve, reject) => {
 		const writeTransaction = recoveryDatabase.transaction(
 			DRAFT_STORE,
 			"readwrite",
 			{ durability: "strict" },
 		);
 		const draftStore = writeTransaction.objectStore(DRAFT_STORE);
-		if (text === base) draftStore.delete(key);
-		else draftStore.put({ key, base, text, time: Date.now() });
-		writeTransaction.oncomplete = () => resolve();
+		const needsRecovery =
+			text !== base || (pendingBase !== undefined && text !== pendingBase);
+		if (needsRecovery)
+			draftStore.put({
+				key,
+				base,
+				pendingBase,
+				text,
+				time: Date.now(),
+			} satisfies Draft);
+		else draftStore.delete(key);
+		writeTransaction.oncomplete = () => resolve(needsRecovery);
 		writeTransaction.onabort = () => reject(writeTransaction.error);
 	});
 }

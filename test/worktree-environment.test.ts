@@ -29,82 +29,87 @@ test("worktree variables are matched case-insensitively without losing SSH setti
 	assert.equal(inherited.Git_Dir, "/parent/.git");
 });
 
-test("Codex, build jobs and PTY resolve Git within the session when launched from a hook", {
-	skip: process.platform === "win32",
-	timeout: 30_000,
-}, async (context) => {
-	const root = mkdtempSync(join(tmpdir(), "grove-hook-"));
-	const repo = join(root, "parent");
-	context.after(() => rmSync(root, { recursive: true, force: true }));
-	execFileSync("git", ["init", "-q", repo]);
-	execFileSync("git", [
-		"-C",
-		repo,
-		"-c",
-		"user.name=Test",
-		"-c",
-		"user.email=test@example.org",
-		"commit",
-		"--allow-empty",
-		"-qm",
-		"base",
-	]);
-	const overrides = {
-		PATH: join(import.meta.dirname, "fixtures") + delimiter + process.env.PATH,
-		ADE_WORKTREES: join(root, "trees"),
-		GROVE_FAKE: "1",
-		SHELL: "/bin/sh",
-		GIT_DIR: join(repo, ".git"),
-		GIT_WORK_TREE: repo,
-		GIT_INDEX_FILE: join(repo, ".git", "index"),
-	};
-	for (const [name, value] of Object.entries(overrides)) {
-		const original = process.env[name];
-		context.after(() => {
-			if (original === undefined) delete process.env[name];
-			else process.env[name] = original;
-		});
-		process.env[name] = value;
-	}
+test(
+	"Codex, build jobs and PTY resolve Git within the session when launched from a hook",
+	{
+		skip: process.platform === "win32",
+		timeout: 30_000,
+	},
+	async (context) => {
+		const root = mkdtempSync(join(tmpdir(), "grove-hook-"));
+		const repo = join(root, "parent");
+		context.after(() => rmSync(root, { recursive: true, force: true }));
+		execFileSync("git", ["init", "-q", repo]);
+		execFileSync("git", [
+			"-C",
+			repo,
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.org",
+			"commit",
+			"--allow-empty",
+			"-qm",
+			"base",
+		]);
+		const overrides = {
+			PATH:
+				join(import.meta.dirname, "fixtures") + delimiter + process.env.PATH,
+			ADE_WORKTREES: join(root, "trees"),
+			GROVE_FAKE: "1",
+			SHELL: "/bin/sh",
+			GIT_DIR: join(repo, ".git"),
+			GIT_WORK_TREE: repo,
+			GIT_INDEX_FILE: join(repo, ".git", "index"),
+		};
+		for (const [name, value] of Object.entries(overrides)) {
+			const original = process.env[name];
+			context.after(() => {
+				if (original === undefined) delete process.env[name];
+				else process.env[name] = original;
+			});
+			process.env[name] = value;
+		}
 
-	const service = new Service(":memory:", () => {});
-	const { Shells } = await import("../src/modules/terminal/shell.ts");
-	let output = "";
-	const shells = new Shells(service.store, (_, text) => {
-		output += text;
-	});
-	try {
-		const { id, cwd } = await service.api.create(repo, "Hook");
-		const waitForTurn = async () => {
-			while (service.tasks.has(id)) {
+		const service = new Service(":memory:", () => {});
+		const { Shells } = await import("../src/modules/terminal/shell.ts");
+		let output = "";
+		const shells = new Shells(service.store, (_, text) => {
+			output += text;
+		});
+		try {
+			const { id, cwd } = await service.api.create(repo, "Hook");
+			const waitForTurn = async () => {
+				while (service.tasks.has(id)) {
+					context.signal.throwIfAborted();
+					await sleep(10);
+				}
+				assert.equal(service.store.get(id).state, "completed");
+			};
+			service.api.run(id, "verify checkout");
+			await waitForTurn();
+
+			const verifyCheckout =
+				'test -z "$GIT_INDEX_FILE" && test "$(git rev-parse --show-toplevel)" = "$PWD"';
+			writeFileSync(join(cwd, "build.gradle"), "");
+			writeFileSync(join(cwd, "gradlew"), `#!/bin/sh\n${verifyCheckout}\n`, {
+				mode: 0o700,
+			});
+			const [job] = await service.api.jobs(id);
+			service.api.run(id, "", [], job.key);
+			await waitForTurn();
+
+			await shells.attach(id, 120, 24);
+			shells.input(id, `${verifyCheckout}; printf 'PTY[%s]\\n' "$?"\r`);
+			while (!/PTY\[\d+\]/.test(output)) {
 				context.signal.throwIfAborted();
 				await sleep(10);
 			}
-			assert.equal(service.store.get(id).state, "completed");
-		};
-		service.api.run(id, "verify checkout");
-		await waitForTurn();
-
-		const verifyCheckout =
-			'test -z "$GIT_INDEX_FILE" && test "$(git rev-parse --show-toplevel)" = "$PWD"';
-		writeFileSync(join(cwd, "build.gradle"), "");
-		writeFileSync(join(cwd, "gradlew"), `#!/bin/sh\n${verifyCheckout}\n`, {
-			mode: 0o700,
-		});
-		const [job] = await service.api.jobs(id);
-		service.api.run(id, "", [], job.key);
-		await waitForTurn();
-
-		await shells.attach(id, 120, 24);
-		shells.input(id, `${verifyCheckout}; printf 'PTY[%s]\\n' "$?"\r`);
-		while (!/PTY\[\d+\]/.test(output)) {
-			context.signal.throwIfAborted();
-			await sleep(10);
+			assert.match(output, /PTY\[0\]/);
+		} finally {
+			shells.close();
+			await service.shutdown();
+			service.store.db.close();
 		}
-		assert.match(output, /PTY\[0\]/);
-	} finally {
-		shells.close();
-		await service.shutdown();
-		service.store.db.close();
-	}
-});
+	},
+);

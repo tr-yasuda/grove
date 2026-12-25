@@ -21,7 +21,7 @@ export async function changes(cwd: string, base: string, target: string) {
 		]),
 	);
 	const result: { path: string; oldPath: string; status: string }[] = [];
-	for (let i = 0; i < parts.length; ) {
+	for (let i = 0; i < parts.length;) {
 		const status = parts[i++].charAt(0);
 		const oldPath = parts[i++];
 		const path = status === "R" || status === "C" ? parts[i++] : oldPath;

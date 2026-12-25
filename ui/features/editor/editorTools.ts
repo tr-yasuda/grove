@@ -2,6 +2,7 @@ import { editor, MarkerSeverity } from "monaco-editor/editor/editor.api.js";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import type { Issue } from "./validate.ts";
+import type { ValidationRequest, ValidationResult } from "./validate.worker.ts";
 import ValidationWorker from "./validate.worker.ts?worker";
 
 // Bound diagnostics in Monaco and in the problems panel, including Java reports.
@@ -28,7 +29,7 @@ export function monitor(
 	model: editor.ITextModel,
 	path: string,
 	sessionId: string,
-	report: (list: editor.IMarker[]) => void,
+	report: (markers: editor.IMarker[]) => void,
 ) {
 	const initialVersion = model.getVersionId();
 	const update = () =>
@@ -38,26 +39,26 @@ export function monitor(
 	});
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 	let deadline: ReturnType<typeof setTimeout> | undefined;
-	let validator: Worker | undefined;
+	let validationWorker: Worker | undefined;
 	const supported = /\.(ya?ml|toml|xml|xsd|xsl|pom|svg)$/i.test(path);
 	function validate() {
 		if (!supported) return;
 		clearTimeout(debounceTimer);
 		if (deadline !== undefined) {
 			clearTimeout(deadline);
-			validator?.terminate();
-			validator = undefined;
+			validationWorker?.terminate();
+			validationWorker = undefined;
 			deadline = undefined;
 		}
 		debounceTimer = setTimeout(() => {
-			validator ??= new ValidationWorker();
-			const activeValidator = validator;
+			validationWorker ??= new ValidationWorker();
+			const activeValidationWorker = validationWorker;
 			const failed = () => {
-				if (validator !== activeValidator) return;
+				if (validationWorker !== activeValidationWorker) return;
 				clearTimeout(deadline);
 				deadline = undefined;
-				activeValidator.terminate();
-				validator = undefined;
+				activeValidationWorker.terminate();
+				validationWorker = undefined;
 				showIssues(model, [
 					{
 						line: 1,
@@ -69,24 +70,26 @@ export function monitor(
 					},
 				]);
 			};
-			activeValidator.onerror = failed;
-			activeValidator.onmessage = (e) => {
+			activeValidationWorker.onerror = failed;
+			activeValidationWorker.onmessage = ({
+				data: validation,
+			}: MessageEvent<ValidationResult>) => {
 				if (
-					activeValidator !== validator ||
+					activeValidationWorker !== validationWorker ||
 					model.isDisposed() ||
-					e.data.version !== model.getVersionId()
+					validation.version !== model.getVersionId()
 				)
 					return;
 				clearTimeout(deadline);
 				deadline = undefined;
-				showIssues(model, e.data.issues);
+				showIssues(model, validation.issues);
 			};
 			deadline = setTimeout(failed, VALIDATION_TIMEOUT_MS);
-			activeValidator.postMessage({
+			activeValidationWorker.postMessage({
 				text: model.getValue(),
 				path,
 				version: model.getVersionId(),
-			});
+			} satisfies ValidationRequest);
 		}, VALIDATION_DEBOUNCE_MS);
 	}
 	const change = model.onDidChangeContent(() => {
@@ -108,6 +111,6 @@ export function monitor(
 		clearTimeout(debounceTimer);
 		change.dispose();
 		listener.dispose();
-		validator?.terminate();
+		validationWorker?.terminate();
 	};
 }

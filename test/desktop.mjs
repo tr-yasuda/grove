@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 // The launcher creates a unique profile so the test never touches a real session.
-import { app } from "electron";
+import { app, dialog } from "electron";
 import { start } from "../out/desktop.js";
 import { logger } from "../out/platform/logger.js";
 
@@ -109,6 +109,22 @@ void app.whenReady().then(async () => {
 				"document.querySelector('.modified .view-lines')?.textContent.includes('world!')",
 			);
 			logger.info("PASS Electron restart, SQLite and reviewed diff");
+			// Only automate the user's native dialog choice. Let Electron actually
+			// lose the renderer and require shutdown through the normal close path.
+			let crashPrompts = 0;
+			dialog.showMessageBoxSync = (_parent, options) => {
+				assert.equal(options.type, "error");
+				assert.equal(options.cancelId, 0);
+				assert.match(options.buttons[1], /閉じる|Close/);
+				crashPrompts++;
+				return 1;
+			};
+			win.once("closed", () => {
+				assert.equal(crashPrompts, 1);
+				logger.info("PASS renderer crash closed the window");
+			});
+			wc.forcefullyCrashRenderer();
+			return;
 		}
 		win.close();
 	} catch (e) {

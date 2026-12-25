@@ -70,7 +70,7 @@ it.each(["failed", "interrupted"] as const)(
 			store.finish(sessionId, terminal, [], "original error");
 			expect(() =>
 				store.finish(sessionId, terminal, [], "duplicate error"),
-			).toThrow();
+			).toThrow("セッションは実行中ではありません。");
 			expect(store.get(sessionId).state).toBe(terminal);
 			expect(store.events(sessionId)).toMatchObject([
 				{ kind: "error", text: "original error" },
@@ -120,7 +120,7 @@ it("rolls back partial review confirmation before a successful and final complet
 		store.beginReview(sessionId, notes, [], "snapshot", "Review");
 		expect(() =>
 			store.finish(sessionId, "completed", [noteId, "missing-note"]),
-		).toThrow();
+		).toThrow("レビュー送信の確定に失敗しました。");
 		expect(store.get(sessionId).state).toBe("running");
 		expect(store.notes(sessionId)).toMatchObject([
 			{ id: noteId, delivery: "sending", sent: 0 },
@@ -129,7 +129,9 @@ it("rolls back partial review confirmation before a successful and final complet
 		expect(store.get(sessionId).state).toBe("completed");
 		const confirmed = store.notes(sessionId);
 		expect(confirmed[0].delivery).toBe("sent");
-		expect(() => store.finish(sessionId, "completed", [])).toThrow();
+		expect(() => store.finish(sessionId, "completed", [])).toThrow(
+			"セッションは実行中ではありません。",
+		);
 		expect(store.notes(sessionId)).toEqual(confirmed);
 	} finally {
 		store.db.close();

@@ -36,7 +36,7 @@ export function BranchComparison({
 		};
 	}, [sessionId, name]);
 	if (!lookup || lookup.sessionId !== sessionId || lookup.name !== name)
-		return <p role="status">{tr("ブランチを確認中…", "Checking branch…")}</p>;
+		return <output>{tr("ブランチを確認中…", "Checking branch…")}</output>;
 	if ("error" in lookup) return <pre role="alert">{lookup.error}</pre>;
 	const { tip } = lookup;
 	return (

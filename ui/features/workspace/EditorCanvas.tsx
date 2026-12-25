@@ -30,7 +30,7 @@ export function EditorCanvas({
 		anchor,
 		rev,
 		compiled,
-		dirty,
+		dirty: dirtyRef,
 		editing,
 		saveFile,
 		base,
@@ -88,7 +88,7 @@ export function EditorCanvas({
 							after={preview.after}
 							split={split}
 							onDirty={(isDirty) => {
-								dirty.current = isDirty;
+								dirtyRef.current = isDirty;
 							}}
 							onSave={compiled ? undefined : saveFile}
 							onComment={
@@ -112,7 +112,7 @@ export function EditorCanvas({
 				) : current && !editing ? (
 					<Code loading session={id} />
 				) : (
-					<div className="blank" role="status">
+					<output className="blank">
 						{current || (!editing && comparing) ? (
 							tr("読み込み中…", "Loading…")
 						) : editing ? (
@@ -123,7 +123,7 @@ export function EditorCanvas({
 								{tr("変更はありません", "No changes to review")}
 							</>
 						)}
-					</div>
+					</output>
 				)}
 			</Suspense>
 		</div>

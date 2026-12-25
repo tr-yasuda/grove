@@ -56,3 +56,38 @@ it("requires confirmation and keeps recovery available if deletion fails", async
 			.disabled,
 	).toBe(false);
 });
+it.each([
+	["original", true],
+	["pending write", true],
+	["unrelated disk edit", false],
+] as const)(
+	"checks recovery after a lost write acknowledgement against %s",
+	async (after, canRestore) => {
+		const user = userEvent.setup();
+		const onRestore = vi.fn();
+		const pendingDraft = {
+			...backup,
+			pendingBase: "pending write",
+			text: "subsequent typing",
+		};
+		render(
+			<DraftRecovery
+				backup={pendingDraft}
+				after={after}
+				onRestore={onRestore}
+				onDiscard={vi.fn()}
+			/>,
+		);
+		expect(onRestore).not.toHaveBeenCalled();
+		const restore = screen.queryByRole("button", { name: "下書きを復元" });
+		expect(restore !== null).toBe(canRestore);
+		await user.click(screen.getByText("下書きの内容"));
+		expect(
+			screen.getByRole<HTMLTextAreaElement>("textbox", {
+				name: "下書きの内容",
+			}).value,
+		).toBe(pendingDraft.text);
+		if (restore) await user.click(restore);
+		expect(onRestore).toHaveBeenCalledTimes(Number(canRestore));
+	},
+);

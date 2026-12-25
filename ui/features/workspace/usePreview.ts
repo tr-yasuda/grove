@@ -1,4 +1,11 @@
-import { useEffect, useState } from "react";
+import {
+	useEffect,
+	useEffectEvent,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { call } from "../../shared/bridge.ts";
 
 type PreviewSource = {
@@ -8,6 +15,8 @@ type PreviewSource = {
 	editing: boolean;
 	base: string;
 	rev: string;
+	canReload: () => boolean;
+	reportError: (message: string) => void;
 };
 
 export function usePreview({
@@ -17,6 +26,8 @@ export function usePreview({
 	editing,
 	base,
 	rev,
+	canReload,
+	reportError,
 }: PreviewSource) {
 	const [preview, setPreview] = useState<{
 		key: string;
@@ -27,12 +38,27 @@ export function usePreview({
 	const [attempt, setAttempt] = useState(0);
 	const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
 	const compiled = editing && /\.class$/i.test(current || "");
-	const key = JSON.stringify([
-		id,
-		current,
-		previous,
-		editing ? null : [base, rev],
-	]);
+	const [generation, setGeneration] = useState(0);
+	const reloadRequest = useRef(0);
+	const keyAt = (fileGeneration: number) =>
+		JSON.stringify([
+			id,
+			current,
+			previous,
+			editing ? fileGeneration : [base, rev],
+		]);
+	const key = keyAt(generation);
+	function cancelReload() {
+		reloadRequest.current++;
+	}
+	// Switching files invalidates all pending reads before the next effect.
+	useLayoutEffect(
+		() => () => {
+			reloadRequest.current++;
+		},
+		[key],
+	);
+	if (failure && failure.key !== key) setFailure(undefined);
 	const warning = failure?.key === key ? failure.message : "";
 	function setWarning(message: string) {
 		setFailure({ key, message });
@@ -46,28 +72,61 @@ export function usePreview({
 		setFailure(undefined);
 		setAttempt((previousAttempt) => previousAttempt + 1);
 	}
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the key covers source identity, excluding Git revisions for mutable editor buffers. Retry only failed requests.
-	useEffect(() => {
-		let live = true;
-		setFailure(undefined);
-		if (!current || preview?.key === key) return;
-		const read = isImage
+	function readContent(current: string) {
+		return isImage
 			? call("image", id, current).then((after) => ({ after }))
 			: compiled
 				? call("bytecode", id, current).then((after) => ({ after }))
 				: editing
 					? call("read", id, current).then((after) => ({ after }))
 					: call("diff", id, base, rev, current, previous ?? current);
-		void read
+	}
+	function reloadPreview() {
+		if (!editing || warning || !current) {
+			retryPreview();
+			return;
+		}
+		if (!canReload()) return;
+		if (preview?.key !== key) {
+			// A pending initial read can already hold stale disk content.
+			// Invalidate its response immediately, then start a fresh load.
+			cancelReload();
+			setGeneration((previousGeneration) => previousGeneration + 1);
+			return;
+		}
+		const request = ++reloadRequest.current;
+		const stillClean = () => request === reloadRequest.current && canReload();
+		void readContent(current)
 			.then((content) => {
-				if (live) setPreview({ ...content, key });
+				// Monaco initializes its model on mount. Keep cursor and undo history
+				// unless disk content changed while the editor remained clean.
+				if (!stillClean() || content.after === preview.after) return;
+				const nextGeneration = generation + 1;
+				// Commit before the next keystroke can dirty the old model.
+				flushSync(() => {
+					setGeneration(nextGeneration);
+					setPreview({ ...content, key: keyAt(nextGeneration) });
+				});
 			})
 			.catch((error) => {
-				if (live) setWarning(String(error));
+				if (stillClean()) reportError(String(error));
 			});
-		return () => {
-			live = false;
-		};
+	}
+	// Git revisions can change while editing. Only the source key and an
+	// explicit retry should trigger a load, using the latest preview state.
+	const loadPreview = useEffectEvent(() => {
+		const request = ++reloadRequest.current;
+		if (!current || preview?.key === key) return;
+		void readContent(current)
+			.then((content) => {
+				if (request === reloadRequest.current) setPreview({ ...content, key });
+			})
+			.catch((error) => {
+				if (request === reloadRequest.current) setWarning(String(error));
+			});
+	});
+	useEffect(() => {
+		loadPreview();
 	}, [key, attempt]);
 	return {
 		preview,
@@ -78,5 +137,7 @@ export function usePreview({
 		warning,
 		setWarning,
 		retryPreview,
+		reloadPreview,
+		cancelReload,
 	};
 }

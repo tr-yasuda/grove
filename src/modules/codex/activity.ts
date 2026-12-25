@@ -36,7 +36,8 @@ export class TurnActivity {
 			this.emit({ kind: "delta", text: params.delta });
 		}
 		if (method === "item/started" || method === "item/completed") {
-			if (params.item) this.emitItem(params.item, method === "item/completed");
+			if (params.item)
+				this.emitTurnItem(params.item, method === "item/completed");
 		}
 		if (method === "error" || method === "warning")
 			this.emit({
@@ -54,23 +55,29 @@ export class TurnActivity {
 			);
 	}
 
-	private emitItem(item: TurnItem, completed: boolean) {
-		switch (item.type) {
+	private emitTurnItem(turnItem: TurnItem, completed: boolean) {
+		switch (turnItem.type) {
 			case "agentMessage":
-				if (completed && !this.streamedItemIds.delete(item.id) && item.text)
-					this.emit({ kind: "delta", text: item.text });
+				if (
+					completed &&
+					!this.streamedItemIds.delete(turnItem.id) &&
+					turnItem.text
+				)
+					this.emit({ kind: "delta", text: turnItem.text });
 				if (completed) this.emit({ kind: "delta", text: "\n\n" });
 				break;
 			case "commandExecution":
 				if (!completed)
-					this.emit({ kind: "command", text: item.command ?? "コマンド" });
+					this.emit({ kind: "command", text: turnItem.command ?? "コマンド" });
 				else {
-					const output = item.aggregatedOutput ?? "";
+					const output = turnItem.aggregatedOutput ?? "";
 					this.emit({
 						kind: "output",
 						text: [
-							statusText(item.status),
-							item.exitCode != null ? `終了コード ${item.exitCode}` : "",
+							statusText(turnItem.status),
+							turnItem.exitCode !== null && turnItem.exitCode !== undefined
+								? `終了コード ${turnItem.exitCode}`
+								: "",
 							outputTail(output),
 						]
 							.filter(Boolean)
@@ -79,12 +86,12 @@ export class TurnActivity {
 				}
 				break;
 			case "fileChange":
-				this.updatePatch(item.id, completed ? undefined : item.changes);
+				this.updatePatch(turnItem.id, completed ? undefined : turnItem.changes);
 				this.emit({
 					kind: "file",
 					text: [
-						statusText(item.status),
-						...(item.changes ?? []).map((change) => change.path),
+						statusText(turnItem.status),
+						...(turnItem.changes ?? []).map((change) => change.path),
 					].join("\n"),
 				});
 				break;
@@ -94,7 +101,11 @@ export class TurnActivity {
 			case "webSearch":
 				this.emit({
 					kind: "tool",
-					text: [item.server, item.tool ?? item.type, statusText(item.status)]
+					text: [
+						turnItem.server,
+						turnItem.tool ?? turnItem.type,
+						statusText(turnItem.status),
+					]
 						.filter(Boolean)
 						.join(" "),
 				});

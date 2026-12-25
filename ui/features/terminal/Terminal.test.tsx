@@ -80,8 +80,8 @@ it.each([true, false])(
 		}
 		receive("session", "pending output", "token");
 		await Promise.resolve();
+		expect(terminalWrites.writeln).toHaveBeenCalledTimes(visible ? 1 : 0);
 		if (visible) {
-			expect(terminalWrites.writeln).toHaveBeenCalledOnce();
 			width = 0;
 			resize();
 		}

@@ -72,6 +72,8 @@ try {
 		void page.evaluate((sid) => window.signal(sid), id).catch(() => {});
 	};
 	service = new Service(db, notify);
+	let delayedWriteReceipt: Promise<void> | undefined;
+	let lostResponse: "write" | "read" | undefined;
 	await page.exposeFunction(
 		"invoke",
 		async (key: string, ...args: unknown[]) => {
@@ -82,7 +84,13 @@ try {
 
 			if (typeof operation !== "function")
 				throw Error("Unknown test operation");
-			return Reflect.apply(operation, service.api, args) as unknown;
+			const result: unknown = await Reflect.apply(operation, service.api, args);
+			if (key === lostResponse) {
+				lostResponse = key === "write" ? "read" : undefined;
+				throw new Error("Lost file response");
+			}
+			if (key === "write") await delayedWriteReceipt;
+			return result;
 		},
 	);
 	await page.addInitScript(() => {
@@ -212,7 +220,49 @@ try {
 	await waitText(page.locator(".gc-bar"), /未保存/);
 	await page.keyboard.press("Control+s");
 	await waitText(page.locator(".gc-bar"), /保存済み/);
-	assert.match(await service.api.read(id, "hello.ts"), /local edit/);
+	const savedEdit = await service.api.read(id, "hello.ts");
+	assert.match(savedEdit, /local edit/);
+
+	// Lose the IPC acknowledgement after disk commit. Undo must survive even
+	// when it returns the editor to the previously clean version.
+	let releaseWrite!: () => void;
+	delayedWriteReceipt = new Promise<void>((resolve) => {
+		releaseWrite = resolve;
+	});
+	await editorLine.click();
+	await page.keyboard.press("End");
+	await page.keyboard.insertText("pending");
+	await page.keyboard.press("Control+s");
+	await waitText(page.locator(".gc-bar"), /保存中/);
+	await page.keyboard.press("Control+z");
+	await page.getByTitle("main.ts", { exact: true }).click();
+	await waitText(page.locator(".toast"), /保存が完了してから/);
+	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+	assert.match(await service.api.read(id, "hello.ts"), /pending/);
+	await page.reload();
+	releaseWrite();
+	delayedWriteReceipt = undefined;
+	await page.getByRole("button", { name: "下書きを復元" }).click();
+	await waitText(page.locator(".gc-bar"), /未保存/);
+	await page.keyboard.press("Control+s");
+	await waitText(page.locator(".gc-bar"), /保存済み/);
+	assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+	// Both the write receipt and the read-back fail after the rename.
+	lostResponse = "write";
+	await editorLine.click();
+	await page.keyboard.press("End");
+	await page.keyboard.insertText("uncertain");
+	await page.keyboard.press("Control+s");
+	await waitText(page.locator(".gc-error"), /Lost file response/);
+	assert.equal(lostResponse, undefined);
+	await page.keyboard.press("Control+z");
+	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+	assert.match(await service.api.read(id, "hello.ts"), /uncertain/);
+	await page.reload();
+	await page.getByRole("button", { name: "下書きを復元" }).click();
+	await page.keyboard.press("Control+s");
+	await waitText(page.locator(".gc-bar"), /保存済み/);
+	assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
 	assert.equal(git("status", "--porcelain").toString(), "");
 	const grip = page.locator(".grip").first();
 	await grip.focus();

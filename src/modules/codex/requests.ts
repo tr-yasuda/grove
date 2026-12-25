@@ -49,7 +49,10 @@ export class ServerRequests {
 	// A click on previously rendered text must never approve a revised patch.
 	// Keep the server RPC open, but give each revision a new renderer key.
 	patchChanged(itemId: string, completed: boolean) {
-		for (const { fileRequest, request } of [...this.prompts.values()]) {
+		// handle() inserts replacement prompts. A live Map iterator would revisit
+		// those replacements indefinitely on each patch update.
+		const pendingBeforeUpdate = Array.from(this.prompts.values());
+		for (const { fileRequest, request } of pendingBeforeUpdate) {
 			if (fileRequest?.itemId !== itemId) continue;
 			this.resolve(request);
 			if (!completed && !this.handle(FILE_APPROVAL, fileRequest, request))
@@ -141,7 +144,9 @@ export class ServerRequests {
 				if (isPermissionRequest) {
 					const requestedPermissions = Object.entries(
 						params.permissions ?? {},
-					).filter(([, permission]) => permission != null);
+					).filter(
+						([, permission]) => permission !== null && permission !== undefined,
+					);
 					reply({
 						permissions:
 							value === "accept"

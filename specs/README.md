@@ -30,13 +30,13 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
 
 通常モデルは全不変条件を満たす必要がある。さらに、下記の故障を各1つずつ注入したモデルを探索する。指定した不変条件の反例が出た場合のみ、その故障の検査が成功する。構文エラーや JVM 起動失敗は検出成功に数えない。
 
-| Fault | 発生させる問題 | 破れる不変条件 |
-|---|---|---|
-| share | 同じ worktree を複数セッションへ登録 | UniqueWorktree |
-| duplicate | 同一セッションを二重実行 | OneTurn |
-| foreign | 別セッション宛ての要求に応答 | NoForeignOrStaleReply |
-| replay | 消費または失効した要求を再利用 | NoForeignOrStaleReply |
-| skipRecovery | 再起動時に実行中の表示を残す | Consistent |
+| Fault        | 発生させる問題                       | 破れる不変条件        |
+| ------------ | ------------------------------------ | --------------------- |
+| share        | 同じ worktree を複数セッションへ登録 | UniqueWorktree        |
+| duplicate    | 同一セッションを二重実行             | OneTurn               |
+| foreign      | 別セッション宛ての要求に応答         | NoForeignOrStaleReply |
+| replay       | 消費または失効した要求を再利用       | NoForeignOrStaleReply |
+| skipRecovery | 再起動時に実行中の表示を残す         | Consistent            |
 
 ## 実装との照合
 
@@ -58,24 +58,24 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
 
 [Reviews.tla](Reviews.tla) と [Permissions.tla](Permissions.tla) も同じ `node specs/check.ts` で実行する。状態空間を分け、レビュー送信と権限判定を独立に検査する。3モデルの直積を検査したわけではない。
 
-| 検査 | モデルの範囲 | 生成 / 到達状態 | 深さ | 検出した故障 |
-|---|---|---:|---:|---|
-| Sessions | 2セッションと所有権、消費済みの要求 | 5,673 / 1,816 | 12 | 5 / 5 |
-| Reviews | 1組2コメント、作業ツリー2版、最大2回の送信 | 151 / 66 | 10 | 5 / 5 |
-| Permissions | ネットワークとファイルの権限、許可選択肢、ターンの終了 | 96 / 64 | 3 | 3 / 3 |
+| 検査        | モデルの範囲                                           | 生成 / 到達状態 | 深さ | 検出した故障 |
+| ----------- | ------------------------------------------------------ | --------------: | ---: | ------------ |
+| Sessions    | 2セッションと所有権、消費済みの要求                    |   5,673 / 1,816 |   12 | 5 / 5        |
+| Reviews     | 1組2コメント、作業ツリー2版、最大2回の送信             |        151 / 66 |   10 | 5 / 5        |
+| Permissions | ネットワークとファイルの権限、許可選択肢、ターンの終了 |         96 / 64 |    3 | 3 / 3        |
 
 レビューではコードの内容、対象側、行範囲、パスが整合するかを valid に抽象化し、初回検査から送信直前までの外部更新を Edit として扱う。識別子の epoch は送信試行ごとに変わる確認キーを表す。2件を同時に送るとき、不完全な確定状態を観測しないことを検査する。権限は提示された選択肢、要求された範囲、現在のターンに限定する。ファイル単位の権限解釈と OS サンドボックスはモデルの対象外。
 
-| Fault | 判定 |
-|---|---|
-| lateStart | 中断後の新規送信を Cancellation が検出 |
-| stale | 再開時に作業ツリーの版が異なる場合の送信を ExactTarget が検出 |
-| unconfirmed | 過去の再送確認を使い回した場合に FreshConsent が検出 |
-| splitCommit | 一部だけの送信確定を AtomicDelivery が検出 |
-| forget | 送信中の状態を通常の下書きとして復旧した場合に AtomicDelivery が検出 |
-| unavailable | 提示されていない選択肢を OnlyOffered が検出 |
-| escalation | 要求範囲を超える権限の付与を NoExcess が検出 |
-| sticky | ターンをまたぐ権限の付与を TurnOnly が検出 |
+| Fault       | 判定                                                                 |
+| ----------- | -------------------------------------------------------------------- |
+| lateStart   | 中断後の新規送信を Cancellation が検出                               |
+| stale       | 再開時に作業ツリーの版が異なる場合の送信を ExactTarget が検出        |
+| unconfirmed | 過去の再送確認を使い回した場合に FreshConsent が検出                 |
+| splitCommit | 一部だけの送信確定を AtomicDelivery が検出                           |
+| forget      | 送信中の状態を通常の下書きとして復旧した場合に AtomicDelivery が検出 |
+| unavailable | 提示されていない選択肢を OnlyOffered が検出                          |
+| escalation  | 要求範囲を超える権限の付与を NoExcess が検出                         |
+| sticky      | ターンをまたぐ権限の付与を TurnOnly が検出                           |
 
 ### DB と外部サービスの境界
 
