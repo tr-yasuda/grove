@@ -5,6 +5,7 @@ import { jobs } from "./jobs.ts";
 const OUTPUT_TAIL_CHARS = 32768;
 const OUTPUT_FLUSH_MS = 300;
 const TERMINATION_GRACE_MS = 2000;
+const PIPE_DRAIN_GRACE_MS = 2000;
 export class LocalJob {
 	private child?: ChildProcess;
 	private stopped = false;
@@ -78,13 +79,28 @@ export class LocalJob {
 				});
 			}
 			child.once("error", failed);
+			let inheritedPipes: NodeJS.Timeout | undefined;
 			child.once("exit", () => {
 				// A detached grandchild can retain inherited output pipes after
 				// the entire job group exits. Never target it through those pipes.
 				if (process.platform !== "win32") this.kill(0);
 				this.releaseCancelledPipes();
+				if (this.stopped) return;
+				// A regular job may still have same-group writers after its leader
+				// exits. Only detach from orphaned pipes once that group is gone.
+				inheritedPipes = setInterval(() => {
+					if (this.stopped) return;
+					if (process.platform !== "win32") {
+						this.kill(0);
+						if (!this.groupGone) return;
+					}
+					clearInterval(inheritedPipes);
+					child.stdout.destroy();
+					child.stderr.destroy();
+				}, PIPE_DRAIN_GRACE_MS).unref();
 			});
 			child.once("close", (code, signal) => {
+				clearInterval(inheritedPipes);
 				clearTimeout(this.grace);
 				flush();
 				// A group leader can exit on TERM while silent workers ignore it.

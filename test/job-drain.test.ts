@@ -15,13 +15,13 @@ import { jobs } from "../src/modules/build/jobs.ts";
 
 // The background process owns another process group. It deliberately retains
 // the wrapper's output pipes, but it never writes to the checkout after ready.
-test(
-	"stopping a job drains inherited pipes without killing a detached process",
+test.for(["interrupt", "complete"] as const)(
+	"drain inherited pipes without killing a detached process on %s",
 	{
 		skip: process.platform === "win32",
 		timeout: 15_000,
 	},
-	async (context) => {
+	async (action, context) => {
 		const directory = mkdtempSync(join(tmpdir(), "grove-inherited-"));
 		const checkout = join(directory, "checkout");
 		mkdirSync(checkout);
@@ -40,7 +40,8 @@ test(
 require("node:child_process").spawn(process.execPath, ["helper.cjs"], {
  detached:true, stdio:["ignore","inherit","inherit"]
 }).unref();
-setTimeout(()=>process.exit(),10000);
+process.stdout.write("wrapper ready\\n");
+${action === "interrupt" ? "setTimeout(()=>process.exit(),10000);" : ""}
 `,
 			{ mode: 0o755 },
 		);
@@ -55,8 +56,15 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
 `,
 		);
 		const [definition] = await jobs(checkout);
-		const job = new LocalJob(checkout, definition.key, () => {});
-		const stopped = assert.rejects(job.run(), { name: "AbortError" });
+		let output = "";
+		const job = new LocalJob(checkout, definition.key, (kind, text) => {
+			if (kind === "output") output += text;
+		});
+		const execution = job.run();
+		const done =
+			action === "interrupt"
+				? assert.rejects(execution, { name: "AbortError" })
+				: execution;
 		async function waitFor(marker: string) {
 			const deadline = Date.now() + 5_000;
 			while (!existsSync(join(directory, marker))) {
@@ -68,8 +76,10 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
 			}
 		}
 		await waitFor("ready");
-		job.interrupt();
-		await stopped;
+		if (action === "interrupt") job.interrupt();
+		await done;
+		assert.match(output, /wrapper ready/);
+		if (action === "complete") assert.match(output, /終了コード 0/);
 		assert.equal(existsSync(join(directory, "timed-out")), false);
 		writeFileSync(join(directory, "ping"), "");
 		await waitFor("pong");
