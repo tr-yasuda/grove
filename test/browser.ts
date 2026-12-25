@@ -5,12 +5,12 @@ import { launchChromium } from "./chromium.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-	accessSync,
-	constants,
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-	writeFileSync,
+  accessSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -27,10 +27,10 @@ process.env.PATH = fixture + delimiter + process.env.PATH;
 process.env.GROVE_FAKE = "1";
 const db = join(scratch, "session.sqlite");
 declare global {
-	interface Window {
-		signal: (sessionId: string) => void;
-		invoke: Window["grove"]["invoke"];
-	}
+  interface Window {
+    signal: (sessionId: string) => void;
+    invoke: Window["grove"]["invoke"];
+  }
 }
 let browser: Browser | undefined;
 let currentPage: Page | undefined;
@@ -40,326 +40,326 @@ const CONSOLE_PREVIEW_CHARS = 500;
 const ERROR_PREVIEW_CHARS = 1_300;
 
 try {
-	mkdirSync(repo);
-	const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
-	git("init", "-q");
-	writeFileSync(join(repo, "main.ts"), "// Initial file\n");
-	git("add", "main.ts");
-	git(
-		"-c",
-		"user.name=Test",
-		"-c",
-		"user.email=test@example.org",
-		"commit",
-		"-qm",
-		"Initial",
-	);
-	browser = await launchChromium();
-	const page = await browser.newPage({
-		viewport: { width: 1536, height: 960 },
-	});
-	currentPage = page;
-	page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-	const errors: string[] = [];
-	page.on("pageerror", (err) => errors.push(err.message));
-	page.on("console", (msg) => {
-		if (["error", "warning"].includes(msg.type()))
-			logger.warn(msg.text().slice(0, CONSOLE_PREVIEW_CHARS));
-	});
-	const notify = (id: string) => {
-		void page.evaluate((sid) => window.signal(sid), id).catch(() => {});
-	};
-	service = new Service(db, notify);
-	let delayedWriteReceipt: Promise<void> | undefined;
-	let simulateFullDisk = false;
-	let saveAttempts = 0;
-	let lostResponse: "write" | "read" | undefined;
-	await page.exposeFunction(
-		"invoke",
-		async (key: string, ...args: unknown[]) => {
-			if (key === "choose") return repo;
-			if (key === "write") {
-				saveAttempts++;
-				if (simulateFullDisk) throw new Error("ENOSPC");
-			}
-			if (key === "terminal" || key === "input") return;
-			assert(service && Object.hasOwn(service.api, key), key);
-			const operation: unknown = Reflect.get(service.api, key);
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  writeFileSync(join(repo, "main.ts"), "// Initial file\n");
+  git("add", "main.ts");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "-qm",
+    "Initial",
+  );
+  browser = await launchChromium();
+  const page = await browser.newPage({
+    viewport: { width: 1536, height: 960 },
+  });
+  currentPage = page;
+  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (["error", "warning"].includes(msg.type()))
+      logger.warn(msg.text().slice(0, CONSOLE_PREVIEW_CHARS));
+  });
+  const notify = (id: string) => {
+    void page.evaluate((sid) => window.signal(sid), id).catch(() => {});
+  };
+  service = new Service(db, notify);
+  let delayedWriteReceipt: Promise<void> | undefined;
+  let simulateFullDisk = false;
+  let saveAttempts = 0;
+  let lostResponse: "write" | "read" | undefined;
+  await page.exposeFunction(
+    "invoke",
+    async (key: string, ...args: unknown[]) => {
+      if (key === "choose") return repo;
+      if (key === "write") {
+        saveAttempts++;
+        if (simulateFullDisk) throw new Error("ENOSPC");
+      }
+      if (key === "terminal" || key === "input") return;
+      assert(service && Object.hasOwn(service.api, key), key);
+      const operation: unknown = Reflect.get(service.api, key);
 
-			if (typeof operation !== "function")
-				throw Error("Unknown test operation");
-			const result: unknown = await Reflect.apply(operation, service.api, args);
-			if (key === lostResponse) {
-				lostResponse = key === "write" ? "read" : undefined;
-				throw new Error("Lost file response");
-			}
-			if (key === "write") await delayedWriteReceipt;
-			return result;
-		},
-	);
-	await page.addInitScript(() => {
-		const listeners = new Set<(id: string, data?: string) => void>();
-		window.signal = (id) => {
-			for (const f of listeners) f(id);
-		};
-		window.grove = {
-			invoke: window.invoke,
-			on(cb) {
-				listeners.add(cb);
-				return () => listeners.delete(cb);
-			},
-		};
-	});
-	const el = (id: string) => page.getByTestId(id).first();
-	const waitText = async (locator: Locator, pattern: string | RegExp) => {
-		await locator.filter({ hasText: pattern }).waitFor({ state: "visible" });
-	};
-	await page.goto(new URL("../dist/index.html", import.meta.url).href);
-	assert.equal(await page.locator("html").getAttribute("lang"), "ja");
-	// Fail between checkout and registration, then recover using the same UI
-	// and real SQLite and Git state after reloading the renderer.
-	service.store.db.exec(
-		"CREATE TEMP TRIGGER fail_registration BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'registration fault'); END",
-	);
-	await el("repo").fill(repo);
-	await el("create").click();
-	const recoveryButton = page.getByRole("button", {
-		name: "作業ツリーから復旧",
-		exact: true,
-	});
-	await recoveryButton.waitFor();
-	const [reserved] = service.api.pendingSessions();
-	assert.ok(reserved);
-	service.store.db.exec("DROP TRIGGER fail_registration");
-	await page.reload();
-	await recoveryButton.click();
-	await el("prompt").waitFor();
-	assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
-	assert.equal(service.api.pendingSessions().length, 0);
-	await el("prompt").fill("挨拶のファイルを作ってください");
-	await el("send").click();
-	await waitText(el("state"), /^完了$/);
-	await el("change").click();
-	const line = page.locator(".modified .view-lines .view-line").first();
-	await waitText(line, /Hi/);
-	assert.equal(
-		await page.evaluate(() => Reflect.get(globalThis, "_VSCODE_NLS_LANGUAGE")),
-		"ja",
-	);
-	await page.evaluate(() => {
-		document.addEventListener("focusin", (event) => {
-			const target = event.target;
-			if (
-				target instanceof HTMLElement &&
-				target.closest("dialog") &&
-				!document.body.dataset.firstDialogFocus
-			)
-				document.body.dataset.firstDialogFocus =
-					target.dataset.testid || target.tagName;
-		});
-	});
-	await page.keyboard.press("Shift");
-	await page.keyboard.press("Shift");
-	await el("search").waitFor();
-	assert.equal(
-		await page.locator("body").getAttribute("data-first-dialog-focus"),
-		"search",
-	);
-	await el("search").fill("ビルド");
-	await waitText(page.locator(".palette .selected"), /ビルド・テスト/);
-	await page.keyboard.press("Escape");
-	await line.click();
-	await page.keyboard.press("Home");
-	await page.keyboard.press("Shift+ArrowDown");
-	await page.keyboard.press("Alt+c");
-	const note = "正式な挨拶に変更してください";
-	await page.locator("#gc-comment").fill(note);
-	await page.reload();
-	await page.locator("#gc-comment").waitFor();
-	assert.equal(await page.locator("#gc-comment").inputValue(), note);
-	await page.locator("#gc-comment").focus();
-	await page.keyboard.press("Control+Enter");
-	await waitText(el("note"), note);
-	const [{ id }] = service.api.list();
-	const [anchor] = service.api.detail(id).notes;
-	assert.equal(anchor.side, "new");
-	assert.equal(anchor.start, 1);
-	assert.equal(anchor.end, 1);
-	assert.match(anchor.code, /Hi/);
-	if (process.env.GROVE_SCREENSHOT)
-		await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
-	await el("submit-review").click();
-	await waitText(line, /world!/);
-	await waitText(page.locator(".stream article.user strong"), /修正依頼/);
-	await page.getByLabel("比較元", { exact: true }).selectOption(anchor.target);
-	await waitText(page.locator(".original .view-lines").first(), /Hi/);
-	if (process.env.GROVE_COMPARE)
-		await page.screenshot({ path: process.env.GROVE_COMPARE });
-	await page.getByTitle("統合表示", { exact: true }).click();
-	await page
-		.locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
-		.waitFor();
-	await page.getByTitle("左右に並べる", { exact: true }).click();
-	await waitText(line, /world!/);
-	await waitText(el("state"), /^完了$/);
-	assert(service.api.detail(id).notes[0].sent > 0);
-	service.store.db.close();
-	service = new Service(db, notify);
-	await page.reload();
-	await page.getByRole("button", { name: /^レビュー 1/ }).click();
-	await waitText(el("state"), /^完了$/);
-	await waitText(el("note"), note);
-	await page.keyboard.press("Shift");
-	await page.keyboard.press("Shift");
-	await el("search").fill("hllts");
-	await waitText(page.locator(".palette .selected"), /ファイル\s*hello\.ts/);
-	await page.keyboard.press("Enter");
-	await el("search").waitFor({ state: "hidden" });
-	await page.getByRole("button", { name: "保存", exact: true }).waitFor();
-	const editorLine = page.locator(".grove-code .view-lines .view-line").first();
-	await waitText(editorLine, /world!/);
-	await editorLine.click();
-	await page.keyboard.press("End");
-	await page.keyboard.type(" // local edit");
-	const previousAttempts = saveAttempts;
-	simulateFullDisk = true;
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-error"), /空き容量/);
-	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
-	assert.doesNotMatch(await service.api.read(id, "hello.ts"), /local edit/);
-	assert.equal(saveAttempts, previousAttempts + 1);
-	simulateFullDisk = false;
-	await waitText(page.locator(".gc-bar"), /未保存/);
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-bar"), /保存済み/);
-	const savedEdit = await service.api.read(id, "hello.ts");
-	assert.match(savedEdit, /local edit/);
-	assert.equal(saveAttempts, previousAttempts + 2);
+      if (typeof operation !== "function")
+        throw Error("Unknown test operation");
+      const result: unknown = await Reflect.apply(operation, service.api, args);
+      if (key === lostResponse) {
+        lostResponse = key === "write" ? "read" : undefined;
+        throw new Error("Lost file response");
+      }
+      if (key === "write") await delayedWriteReceipt;
+      return result;
+    },
+  );
+  await page.addInitScript(() => {
+    const listeners = new Set<(id: string, data?: string) => void>();
+    window.signal = (id) => {
+      for (const f of listeners) f(id);
+    };
+    window.grove = {
+      invoke: window.invoke,
+      on(cb) {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    };
+  });
+  const el = (id: string) => page.getByTestId(id).first();
+  const waitText = async (locator: Locator, pattern: string | RegExp) => {
+    await locator.filter({ hasText: pattern }).waitFor({ state: "visible" });
+  };
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  assert.equal(await page.locator("html").getAttribute("lang"), "ja");
+  // Fail between checkout and registration, then recover using the same UI
+  // and real SQLite and Git state after reloading the renderer.
+  service.store.db.exec(
+    "CREATE TEMP TRIGGER fail_registration BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'registration fault'); END",
+  );
+  await el("repo").fill(repo);
+  await el("create").click();
+  const recoveryButton = page.getByRole("button", {
+    name: "作業ツリーから復旧",
+    exact: true,
+  });
+  await recoveryButton.waitFor();
+  const [reserved] = service.api.pendingSessions();
+  assert.ok(reserved);
+  service.store.db.exec("DROP TRIGGER fail_registration");
+  await page.reload();
+  await recoveryButton.click();
+  await el("prompt").waitFor();
+  assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
+  assert.equal(service.api.pendingSessions().length, 0);
+  await el("prompt").fill("挨拶のファイルを作ってください");
+  await el("send").click();
+  await waitText(el("state"), /^完了$/);
+  await el("change").click();
+  const line = page.locator(".modified .view-lines .view-line").first();
+  await waitText(line, /Hi/);
+  assert.equal(
+    await page.evaluate(() => Reflect.get(globalThis, "_VSCODE_NLS_LANGUAGE")),
+    "ja",
+  );
+  await page.evaluate(() => {
+    document.addEventListener("focusin", (event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("dialog") &&
+        !document.body.dataset.firstDialogFocus
+      )
+        document.body.dataset.firstDialogFocus =
+          target.dataset.testid || target.tagName;
+    });
+  });
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await el("search").waitFor();
+  assert.equal(
+    await page.locator("body").getAttribute("data-first-dialog-focus"),
+    "search",
+  );
+  await el("search").fill("ビルド");
+  await waitText(page.locator(".palette .selected"), /ビルド・テスト/);
+  await page.keyboard.press("Escape");
+  await line.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Alt+c");
+  const note = "正式な挨拶に変更してください";
+  await page.locator("#gc-comment").fill(note);
+  await page.reload();
+  await page.locator("#gc-comment").waitFor();
+  assert.equal(await page.locator("#gc-comment").inputValue(), note);
+  await page.locator("#gc-comment").focus();
+  await page.keyboard.press("Control+Enter");
+  await waitText(el("note"), note);
+  const [{ id }] = service.api.list();
+  const [anchor] = service.api.detail(id).notes;
+  assert.equal(anchor.side, "new");
+  assert.equal(anchor.start, 1);
+  assert.equal(anchor.end, 1);
+  assert.match(anchor.code, /Hi/);
+  if (process.env.GROVE_SCREENSHOT)
+    await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
+  await el("submit-review").click();
+  await waitText(line, /world!/);
+  await waitText(page.locator(".stream article.user strong"), /修正依頼/);
+  await page.getByLabel("比較元", { exact: true }).selectOption(anchor.target);
+  await waitText(page.locator(".original .view-lines").first(), /Hi/);
+  if (process.env.GROVE_COMPARE)
+    await page.screenshot({ path: process.env.GROVE_COMPARE });
+  await page.getByTitle("統合表示", { exact: true }).click();
+  await page
+    .locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
+    .waitFor();
+  await page.getByTitle("左右に並べる", { exact: true }).click();
+  await waitText(line, /world!/);
+  await waitText(el("state"), /^完了$/);
+  assert(service.api.detail(id).notes[0].sent > 0);
+  service.store.db.close();
+  service = new Service(db, notify);
+  await page.reload();
+  await page.getByRole("button", { name: /^レビュー 1/ }).click();
+  await waitText(el("state"), /^完了$/);
+  await waitText(el("note"), note);
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await el("search").fill("hllts");
+  await waitText(page.locator(".palette .selected"), /ファイル\s*hello\.ts/);
+  await page.keyboard.press("Enter");
+  await el("search").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "保存", exact: true }).waitFor();
+  const editorLine = page.locator(".grove-code .view-lines .view-line").first();
+  await waitText(editorLine, /world!/);
+  await editorLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" // local edit");
+  const previousAttempts = saveAttempts;
+  simulateFullDisk = true;
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-error"), /空き容量/);
+  await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+  assert.doesNotMatch(await service.api.read(id, "hello.ts"), /local edit/);
+  assert.equal(saveAttempts, previousAttempts + 1);
+  simulateFullDisk = false;
+  await waitText(page.locator(".gc-bar"), /未保存/);
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存済み/);
+  const savedEdit = await service.api.read(id, "hello.ts");
+  assert.match(savedEdit, /local edit/);
+  assert.equal(saveAttempts, previousAttempts + 2);
 
-	// Lose the IPC acknowledgement after disk commit. Undo must survive even
-	// when it returns the editor to the previously clean version.
-	let releaseWrite!: () => void;
-	delayedWriteReceipt = new Promise<void>((resolve) => {
-		releaseWrite = resolve;
-	});
-	await editorLine.click();
-	await page.keyboard.press("End");
-	await page.keyboard.insertText("pending");
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-bar"), /保存中/);
-	await page.keyboard.press("Control+z");
-	await page.getByTitle("main.ts", { exact: true }).click();
-	await waitText(page.locator(".toast"), /保存が完了してから/);
-	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
-	assert.match(await service.api.read(id, "hello.ts"), /pending/);
-	await page.reload();
-	releaseWrite();
-	delayedWriteReceipt = undefined;
-	await page.getByRole("button", { name: "下書きを復元" }).click();
-	await waitText(page.locator(".gc-bar"), /未保存/);
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-bar"), /保存済み/);
-	assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
-	// Both the write receipt and the read-back fail after the rename.
-	lostResponse = "write";
-	await editorLine.click();
-	await page.keyboard.press("End");
-	await page.keyboard.insertText("uncertain");
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-error"), /Lost file response/);
-	assert.equal(lostResponse, undefined);
-	await page.keyboard.press("Control+z");
-	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
-	assert.match(await service.api.read(id, "hello.ts"), /uncertain/);
-	await page.reload();
-	await page.getByRole("button", { name: "下書きを復元" }).click();
-	await page.keyboard.press("Control+s");
-	await waitText(page.locator(".gc-bar"), /保存済み/);
-	assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
-	assert.equal(git("status", "--porcelain").toString(), "");
-	const grip = page.locator(".grip").first();
-	await grip.focus();
-	const width = Number(await grip.getAttribute("aria-valuenow"));
-	await page.keyboard.press("ArrowRight");
-	assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
-	await page.keyboard.press("Shift+ArrowLeft");
-	assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 11));
-	async function switchLanguage(lang: "ja" | "en", state: RegExp) {
-		await el("settings").click();
-		await page
-			.getByLabel("言語 / Language", { exact: true })
-			.selectOption(lang);
-		await waitText(el("state"), state);
-		assert.equal(await page.locator("html").getAttribute("lang"), lang);
-	}
-	await page.keyboard.press("Shift+ArrowRight");
-	assert.equal(await el("search").count(), 0);
-	await page.evaluate(() =>
-		window.dispatchEvent(
-			new PromiseRejectionEvent("unhandledrejection", {
-				promise: Promise.resolve(),
-				reason: "diagnostic",
-			}),
-		),
-	);
-	await page.locator(".toast").waitFor();
-	await page.keyboard.press("Shift");
-	await page.keyboard.press("Shift");
-	await el("search").waitFor();
-	assert(
-		await el("search").evaluate((input) => document.activeElement === input),
-	);
-	await page.keyboard.press("Escape");
-	await switchLanguage("en", /^Completed$/);
-	assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
-	await grip.focus();
-	await page.keyboard.press("Control+Shift+p");
-	await el("search").fill("Build");
-	await waitText(page.locator(".results .selected"), /Build & test/);
-	assert.equal(await page.locator(".results button").count(), 1);
-	await el("search").fill("");
-	await page.locator("#result-1").waitFor();
-	await page.keyboard.press("ArrowDown");
-	assert.equal(
-		await el("search").getAttribute("aria-activedescendant"),
-		"result-1",
-	);
-	await page.keyboard.press("Escape");
-	await page.keyboard.press("Shift");
-	await page.keyboard.press("Shift");
-	await el("search").fill("hello");
-	await page
-		.locator(".results")
-		.getByText("hello.ts", { exact: true })
-		.first()
-		.waitFor();
-	await page.keyboard.press("Escape");
-	await switchLanguage("ja", /^完了$/);
-	await page.locator("dialog").waitFor({ state: "hidden" });
-	const { features, parallel } = await import("./features.ts");
-	await features(page, service, id);
-	await parallel(page, service, repo);
-	const { chooseProject } = await import("./search-journey.ts");
-	await chooseProject(page, service, repo);
-	const { reviewLargeChange } = await import("./large-review-journey.ts");
-	await reviewLargeChange(page, service, repo);
-	assert.deepEqual(errors, []);
-	logger.info(
-		"OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",
-	);
+  // Lose the IPC acknowledgement after disk commit. Undo must survive even
+  // when it returns the editor to the previously clean version.
+  let releaseWrite!: () => void;
+  delayedWriteReceipt = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  await editorLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("pending");
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存中/);
+  await page.keyboard.press("Control+z");
+  await page.getByTitle("main.ts", { exact: true }).click();
+  await waitText(page.locator(".toast"), /保存が完了してから/);
+  await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+  assert.match(await service.api.read(id, "hello.ts"), /pending/);
+  await page.reload();
+  releaseWrite();
+  delayedWriteReceipt = undefined;
+  await page.getByRole("button", { name: "下書きを復元" }).click();
+  await waitText(page.locator(".gc-bar"), /未保存/);
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存済み/);
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  // Both the write receipt and the read-back fail after the rename.
+  lostResponse = "write";
+  await editorLine.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("uncertain");
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-error"), /Lost file response/);
+  assert.equal(lostResponse, undefined);
+  await page.keyboard.press("Control+z");
+  await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+  assert.match(await service.api.read(id, "hello.ts"), /uncertain/);
+  await page.reload();
+  await page.getByRole("button", { name: "下書きを復元" }).click();
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存済み/);
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  assert.equal(git("status", "--porcelain").toString(), "");
+  const grip = page.locator(".grip").first();
+  await grip.focus();
+  const width = Number(await grip.getAttribute("aria-valuenow"));
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
+  await page.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 11));
+  async function switchLanguage(lang: "ja" | "en", state: RegExp) {
+    await el("settings").click();
+    await page
+      .getByLabel("言語 / Language", { exact: true })
+      .selectOption(lang);
+    await waitText(el("state"), state);
+    assert.equal(await page.locator("html").getAttribute("lang"), lang);
+  }
+  await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(await el("search").count(), 0);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PromiseRejectionEvent("unhandledrejection", {
+        promise: Promise.resolve(),
+        reason: "diagnostic",
+      }),
+    ),
+  );
+  await page.locator(".toast").waitFor();
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await el("search").waitFor();
+  assert(
+    await el("search").evaluate((input) => document.activeElement === input),
+  );
+  await page.keyboard.press("Escape");
+  await switchLanguage("en", /^Completed$/);
+  assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
+  await grip.focus();
+  await page.keyboard.press("Control+Shift+p");
+  await el("search").fill("Build");
+  await waitText(page.locator(".results .selected"), /Build & test/);
+  assert.equal(await page.locator(".results button").count(), 1);
+  await el("search").fill("");
+  await page.locator("#result-1").waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(
+    await el("search").getAttribute("aria-activedescendant"),
+    "result-1",
+  );
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await el("search").fill("hello");
+  await page
+    .locator(".results")
+    .getByText("hello.ts", { exact: true })
+    .first()
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await switchLanguage("ja", /^完了$/);
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  const { features, parallel } = await import("./features.ts");
+  await features(page, service, id);
+  await parallel(page, service, repo);
+  const { chooseProject } = await import("./search-journey.ts");
+  await chooseProject(page, service, repo);
+  const { reviewLargeChange } = await import("./large-review-journey.ts");
+  await reviewLargeChange(page, service, repo);
+  assert.deepEqual(errors, []);
+  logger.info(
+    "OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",
+  );
 } catch (error) {
-	const page = currentPage;
-	if (page && !page.isClosed()) {
-		logger.error(
-			(await page.locator("body").innerText()).slice(0, ERROR_PREVIEW_CHARS),
-		);
-		if (process.env.GROVE_SCREENSHOT)
-			await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
-	}
-	throw error;
+  const page = currentPage;
+  if (page && !page.isClosed()) {
+    logger.error(
+      (await page.locator("body").innerText()).slice(0, ERROR_PREVIEW_CHARS),
+    );
+    if (process.env.GROVE_SCREENSHOT)
+      await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
+  }
+  throw error;
 } finally {
-	await browser?.close();
-	if (service) for (const task of service.tasks.values()) task.agent.close();
-	if (service?.store.db.isOpen) service.store.db.close();
-	rmSync(scratch, { recursive: true, force: true });
+  await browser?.close();
+  if (service) for (const task of service.tasks.values()) task.agent.close();
+  if (service?.store.db.isOpen) service.store.db.close();
+  rmSync(scratch, { recursive: true, force: true });
 }
