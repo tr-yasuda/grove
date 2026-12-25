@@ -78,6 +78,28 @@ function LogText({ event }: { event: Entry }) {
 	);
 }
 
+// IPC sends a fresh page on every stream flush. Compare scalar fields so
+// unchanged entries keep their DOM and skip formatting and review parsing.
+const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
+	return (
+		<article className={activityEntry.kind}>
+			<div className="by">
+				{activityEntry.kind === "command" ? (
+					<TerminalSquare />
+				) : activityEntry.kind === "file" ? (
+					<FileCode2 />
+				) : (
+					<i />
+				)}
+				{ja(activityEntry.kind)}
+				{activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
+				<time>{clock(activityEntry.time)}</time>
+			</div>
+			<LogText event={activityEntry} />
+		</article>
+	);
+});
+
 // Prompt edits and search dialogs must not rebuild a page of tool output.
 export const ActivityLog = memo(function ActivityLog({
 	events,
@@ -99,21 +121,7 @@ export const ActivityLog = memo(function ActivityLog({
 	return (
 		<>
 			{visibleEntries.map((activityEntry) => (
-				<article key={activityEntry.seq} className={activityEntry.kind}>
-					<div className="by">
-						{activityEntry.kind === "command" ? (
-							<TerminalSquare />
-						) : activityEntry.kind === "file" ? (
-							<FileCode2 />
-						) : (
-							<i />
-						)}
-						{ja(activityEntry.kind)}
-						{activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
-						<time>{clock(activityEntry.time)}</time>
-					</div>
-					<LogText event={activityEntry} />
-				</article>
+				<ActivityRow key={activityEntry.seq} {...activityEntry} />
 			))}
 			{!visibleEntries.length && (
 				<div className="hint">

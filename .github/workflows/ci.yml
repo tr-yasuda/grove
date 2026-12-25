@@ -75,10 +75,14 @@ jobs:
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
       - run: node scripts/stage-linux.ts
       - run: sh test/staged-linux.sh
-      - name: Measure 120 distinct searches over 10,000 files (p95 ≤ 300 ms)
+      - name: Measure 60 searches during four streams and 120 after completion (p95 ≤ 300 ms)
         env:
           BENCH_SOAK: "1"
+          BENCH_BUSY: "1"
           BENCH_VARIED: "1"
         run: |
           pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
+          echo "### Search during four streams" >> "$GITHUB_STEP_SUMMARY"
+          node -p "JSON.stringify(require(process.argv[1]).busySearchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Search after completion" >> "$GITHUB_STEP_SUMMARY"
           node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"

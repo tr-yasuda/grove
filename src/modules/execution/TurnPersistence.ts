@@ -1,11 +1,11 @@
-import type { Store } from "../../store.ts";
+import type { Store, BufferedOutput } from "../../store.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 
 type Outcome = {
 	state: "completed" | "failed" | "interrupted";
 	reviewIds: string[];
 	error?: string;
-	bufferedOutput?: string;
+	bufferedOutput?: BufferedOutput;
 };
 type WriteKind = "result" | "checkpoint";
 type PendingWrites = Partial<Record<WriteKind, () => void>>;

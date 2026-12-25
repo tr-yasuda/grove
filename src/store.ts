@@ -6,6 +6,7 @@ import { ActivityRepository } from "./modules/activity/repository.ts";
 import { ReviewRepository } from "./modules/review/repository.ts";
 import type { Comment, Note } from "./modules/review/comment.ts";
 export type { Session, Comment, Note };
+export type BufferedOutput = { kind: "delta" | "output"; text: string };
 export type { Entry, Point } from "./modules/activity/records.ts";
 
 // One connection owns every session, review and activity transaction.
@@ -122,14 +123,15 @@ export class Store {
 		state: "completed" | "failed" | "interrupted",
 		reviewIds: string[],
 		error?: string,
-		bufferedOutput?: string,
+		bufferedOutput?: BufferedOutput,
 	) {
 		this.atomic(() => {
 			const phase = this.get(id).state;
 			if (phase !== "running" && phase !== "waiting")
 				throw Error("セッションは実行中ではありません。");
 			this.reviews.settleDelivery(id, reviewIds, state === "completed");
-			if (bufferedOutput) this.log(id, "delta", bufferedOutput);
+			if (bufferedOutput)
+				this.log(id, bufferedOutput.kind, bufferedOutput.text);
 			if (error) this.log(id, "error", error);
 			const terminalEvent = {
 				completed: "complete",

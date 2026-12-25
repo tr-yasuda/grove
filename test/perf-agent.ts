@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 assert(process.env.GROVE_BENCH && process.argv[2] === "app-server");
 const threadId = `bench${process.pid}`;
 const turnId = `turn${process.pid}`;
-const DELTA_COUNT = 250;
+const DELTA_COUNT = process.env.BENCH_BUSY === "1" ? 1000 : 250;
 const DELTA_INTERVAL_MS = 20;
 function emit(method: string, fields: Record<string, unknown>) {
 	process.stdout.write(

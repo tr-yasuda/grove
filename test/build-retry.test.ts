@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, vi } from "vitest";
+import { Service } from "../src/service.ts";
+
+test(
+	"retrying a failed SQLite write saves build output exactly once without rerunning the job",
+	{ timeout: 30000, skip: process.platform === "win32" },
+	async ({ onTestFinished }) => {
+		const root = mkdtempSync(join(tmpdir(), "grove-build-retry-"));
+		const repo = join(root, "repo");
+		const service = new Service(join(root, "state.sqlite"), () => {});
+		onTestFinished(async () => {
+			try {
+				await service.shutdown();
+			} finally {
+				service.store.db.close();
+				vi.unstubAllEnvs();
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+		vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+		mkdirSync(repo);
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+		git("init", "-q");
+		const marker = "grove-build-output-7281";
+		writeFileSync(
+			join(repo, "Makefile"),
+			`all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n`,
+		);
+		git("add", "Makefile");
+		git(
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.org",
+			"-c",
+			"commit.gpgSign=false",
+			"commit",
+			"-qm",
+			"base",
+		);
+		const { id, cwd } = await service.api.create(repo, "Build");
+		const job = (await service.api.jobs(id)).find(
+			(definition) => definition.command === "make all",
+		);
+		assert.ok(job);
+		const runs = () => readFileSync(join(cwd, "runs.txt"), "utf8");
+		const output = () =>
+			service.api
+				.detail(id)
+				.events.filter((e) => e.kind === "output")
+				.map((e) => e.text)
+				.join("");
+		const { db } = service.store;
+		db.exec(`CREATE TEMP TRIGGER block_output BEFORE INSERT ON events
+			WHEN NEW.kind = 'output'
+			BEGIN SELECT RAISE(ABORT, 'build output blocked'); END;`);
+		service.api.run(id, "", [], job.key);
+		await vi.waitFor(() => assert(!service.tasks.has(id)), { timeout: 15000 });
+		assert.equal(runs(), "ran\n");
+		assert.equal(output(), "");
+		assert.equal(service.api.detail(id).pendingOutcome, true);
+		assert.throws(() => service.api.retryOutcome(id), /build output blocked/);
+		assert.equal(service.api.detail(id).pendingOutcome, true);
+		db.exec("DROP TRIGGER block_output");
+		service.api.retryOutcome(id);
+		assert.ok(!service.api.detail(id).pendingOutcome);
+		assert.equal(service.store.get(id).state, "failed");
+		assert.ok(
+			service.api
+				.detail(id)
+				.events.some(
+					(event) =>
+						event.kind === "error" &&
+						event.text.includes("build output blocked"),
+				),
+		);
+		assert.throws(() => service.api.retryOutcome(id));
+		assert.equal(output().split(marker).length - 1, 1);
+		assert.equal(runs(), "ran\n");
+		assert.equal(service.tasks.size, 0);
+	},
+);

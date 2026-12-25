@@ -41,8 +41,19 @@ const { Service }: typeof import("../src/service.ts") = await import(
 const size = Number(process.env.BENCH_FILES ?? REFERENCE_FILE_COUNT);
 if (!Number.isSafeInteger(size) || size < 100 || size > 100000)
 	throw Error("BENCH_FILES: 100..100000");
-const tmp = mkdtempSync(join(tmpdir(), "grove-perf-"));
 const searchOnly = process.env.BENCH_SEARCH_ONLY === "1";
+const parallelTrialCount = 60;
+const firstParallelFile = 100;
+if (
+	!searchOnly &&
+	process.env.BENCH_BUSY === "1" &&
+	size < firstParallelFile + parallelTrialCount
+)
+	throw Error(
+		"BENCH_BUSY requires BENCH_FILES >= " +
+			(firstParallelFile + parallelTrialCount),
+	);
+const tmp = mkdtempSync(join(tmpdir(), "grove-perf-"));
 for (const key of Object.keys(process.env)) {
 	if (/^GIT_/i.test(key)) delete process.env[key];
 }
@@ -50,6 +61,8 @@ const env = {
 	...process.env,
 	BENCH_ROOT: root,
 	BENCH_CYCLES: String(plan.cycles),
+	BENCH_PARALLEL_TRIALS: String(parallelTrialCount),
+	BENCH_FIRST_PARALLEL_FILE: String(firstParallelFile),
 	BENCH_INTERVAL_MS: String(plan.intervalMs),
 	BENCH_FIRST_CHANGE: String(CHANGE_OFFSET),
 	GROVE_BENCH: tmp,
@@ -143,15 +156,26 @@ try {
 		);
 	}
 	const data = JSON.parse(readFileSync(join(tmp, "result.json"), "utf8"));
+	const busySearchBudget =
+		process.env.BENCH_BUSY === "1" && !searchOnly
+			? summarizeWorkflow(data.busyopen, data.busytyped, size)
+			: undefined;
 	const searchBudget = searchOnly
 		? undefined
 		: summarizeWorkflow(data.soakopen, data.soaktyped, size);
-	if (process.env.BENCH_REQUIRE_P95 === "1" && !searchBudget?.passed) {
-		logger.error("Search latency budget failed", searchBudget);
+	if (
+		process.env.BENCH_REQUIRE_P95 === "1" &&
+		(!searchBudget?.passed || busySearchBudget?.passed === false)
+	) {
+		logger.error(
+			"Search latency budget failed",
+			searchBudget,
+			busySearchBudget,
+		);
 		process.exitCode = 1;
 	}
 	process.stdout.write(
-		`${JSON.stringify({ files: size, searchOnly, ...data, searchBudget }, null, 2)}\n`,
+		`${JSON.stringify({ files: size, searchOnly, ...data, searchBudget, busySearchBudget }, null, 2)}\n`,
 	);
 	// Preserve measurements for diagnosis, but never pass after a focus recovery.
 	if (Object.keys(data).some((key) => key.endsWith("miss"))) {

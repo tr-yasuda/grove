@@ -61,7 +61,10 @@ test(
 							writes.settle(id, {
 								state: results[id],
 								reviewIds: [],
-								bufferedOutput: id,
+								bufferedOutput: {
+									kind: id === "alpha" ? "delta" : "output",
+									text: id,
+								},
 							});
 							writes.checkpoint(id, id, capturedAt);
 						}
@@ -78,8 +81,10 @@ test(
 									pending.result ? "running" : results[id],
 								);
 								assert.deepEqual(
-									store.events(id).map((event) => event.text),
-									pending.result ? [] : [id],
+									store.events(id).map(({ kind, text }) => ({ kind, text })),
+									pending.result
+										? []
+										: [{ kind: id === "alpha" ? "delta" : "output", text: id }],
 								);
 								assert.deepEqual(
 									store.points(id),

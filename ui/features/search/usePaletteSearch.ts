@@ -141,7 +141,8 @@ export function usePaletteSearch({
 			const queryStillCurrent = data.query === searchInput.current?.value;
 			if (queryStillCurrent && !historyEntries)
 				publishResults(data.query, data.results);
-			if (!queryStillCurrent || historyEntries) scheduleSearch();
+			// The completed request already coalesced intervening keystrokes.
+			if (!queryStillCurrent || historyEntries) requestSearch();
 		};
 		const failSearch = () => {
 			isSearchActive = false;

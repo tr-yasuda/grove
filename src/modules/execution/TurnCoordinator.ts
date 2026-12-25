@@ -3,7 +3,7 @@ import * as git from "../../git.ts";
 
 import { Codex } from "../../codex.ts";
 import { LocalJob } from "../build/LocalJob.ts";
-import type { Store, Session } from "../../store.ts";
+import type { Store, Session, BufferedOutput } from "../../store.ts";
 import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 // Coalesce streaming tokens into at most ~8 UI notifications per second.
@@ -61,6 +61,10 @@ export class TurnCoordinator {
 		const { id, cwd } = session,
 			db = this.store;
 		let streamFailure: Error | undefined;
+		let pendingBuildOutput: BufferedOutput | undefined;
+		const bufferedOutput = (): BufferedOutput | undefined =>
+			pendingBuildOutput ??
+			(pendingTokens ? { kind: "delta", text: pendingTokens } : undefined);
 		let pendingTokens = "",
 			timer: ReturnType<typeof setTimeout> | undefined;
 		const flush = () => {
@@ -77,7 +81,10 @@ export class TurnCoordinator {
 			asks: [],
 			agent: job
 				? new LocalJob(cwd, job, (kind, text) => {
+						// Retain a failed flush for the same atomic retry as the terminal state.
+						if (kind === "output") pendingBuildOutput = { kind, text };
 						db.log(id, kind, text);
+						pendingBuildOutput = undefined;
 						this.notify(id);
 					})
 				: new Codex(
@@ -133,7 +140,7 @@ export class TurnCoordinator {
 			this.persistence.settle(id, {
 				state: "completed",
 				reviewIds,
-				bufferedOutput: pendingTokens,
+				bufferedOutput: bufferedOutput(),
 			});
 			finalized = true;
 			task.asks = [];
@@ -213,7 +220,7 @@ export class TurnCoordinator {
 					state,
 					reviewIds,
 					error: String(streamFailure ?? e),
-					bufferedOutput: pendingTokens,
+					bufferedOutput: bufferedOutput(),
 				});
 				finalized = true;
 			}

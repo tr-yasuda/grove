@@ -207,7 +207,25 @@ void app
 		);
 		const busy = cpu(),
 			busyT = performance.now();
-		for (let n = 0; n < 3; n++) await search("entry98", "busy");
+		const measureBusy = process.env.BENCH_BUSY === "1";
+		const busyTrials = measureBusy
+			? Number(process.env.BENCH_PARALLEL_TRIALS)
+			: 3;
+		for (let trial = 0; trial < busyTrials; trial++) {
+			await search(
+				measureBusy
+					? "entry" + (Number(process.env.BENCH_FIRST_PARALLEL_FILE) + trial)
+					: "entry98",
+				"busy",
+			);
+			if (measureBusy)
+				assert.equal(
+					(await rpc("list")).filter((session) => session.state === "running")
+						.length,
+					4,
+					"All four streams must remain active throughout the sample",
+				);
+		}
 		memory("busyMB");
 		while ((await rpc("list")).some((s) => s.state === "running")) {
 			if (elapsed(parallelStart) > 30000)
