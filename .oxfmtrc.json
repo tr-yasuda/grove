@@ -1,22 +1,22 @@
 {
-	"$schema": "./node_modules/oxfmt/configuration_schema.json",
-	"useTabs": true,
-	"tabWidth": 2,
-	"printWidth": 80,
-	"semi": true,
-	"singleQuote": false,
-	"jsxSingleQuote": false,
-	"arrowParens": "always",
-	"trailingComma": "all",
-	"bracketSpacing": true,
-	"endOfLine": "lf",
-	"embeddedLanguageFormatting": "off",
-	"sortPackageJson": false,
-	"ignorePatterns": [
-		"docs/measurements/**",
-		"pnpm-lock.yaml",
-		"dist/**",
-		"release/**",
-		"out/**"
-	]
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "useTabs": false,
+  "tabWidth": 2,
+  "printWidth": 80,
+  "semi": true,
+  "singleQuote": false,
+  "jsxSingleQuote": false,
+  "arrowParens": "always",
+  "trailingComma": "all",
+  "bracketSpacing": true,
+  "endOfLine": "lf",
+  "embeddedLanguageFormatting": "off",
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "docs/measurements/**",
+    "pnpm-lock.yaml",
+    "dist/**",
+    "release/**",
+    "out/**"
+  ]
 }

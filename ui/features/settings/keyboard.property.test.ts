@@ -6,29 +6,29 @@ import { restoreBindings, shortcuts } from "./keyboard.ts";
 const reserved = ["Ctrl+S", "Alt+C", "Ctrl+Tab", "Ctrl+Shift+Tab"];
 const commands = Object.keys(shortcuts);
 const savedBinding = fc.constantFrom(
-	...reserved,
-	...Object.values(shortcuts),
-	"Ctrl+Alt+Y",
-	"Ctrl+Shift+L",
+  ...reserved,
+  ...Object.values(shortcuts),
+  "Ctrl+Alt+Y",
+  "Ctrl+Shift+L",
 );
 test.prop(
-	[fc.dictionary(fc.constantFrom(...commands), savedBinding)],
-	propertySettings(200),
+  [fc.dictionary(fc.constantFrom(...commands), savedBinding)],
+  propertySettings(200),
 )(
-	"以前の設定に予約キーや重複が混ざっていても復元後の割り当ては一意で再起動しても変わらない",
-	(saved) => {
-		const restored = restoreBindings(saved);
-		const assigned = Object.values(restored);
-		expect(new Set(assigned).size).toBe(commands.length);
-		expect(assigned.filter((binding) => reserved.includes(binding))).toEqual(
-			[],
-		);
-		expect(restoreBindings(restored)).toEqual(restored);
-		if (
-			new Set(Object.values({ ...shortcuts, ...saved })).size ===
-				commands.length &&
-			Object.values(saved).every((binding) => !reserved.includes(binding))
-		)
-			expect(restored).toEqual({ ...shortcuts, ...saved });
-	},
+  "以前の設定に予約キーや重複が混ざっていても復元後の割り当ては一意で再起動しても変わらない",
+  (saved) => {
+    const restored = restoreBindings(saved);
+    const assigned = Object.values(restored);
+    expect(new Set(assigned).size).toBe(commands.length);
+    expect(assigned.filter((binding) => reserved.includes(binding))).toEqual(
+      [],
+    );
+    expect(restoreBindings(restored)).toEqual(restored);
+    if (
+      new Set(Object.values({ ...shortcuts, ...saved })).size ===
+        commands.length &&
+      Object.values(saved).every((binding) => !reserved.includes(binding))
+    )
+      expect(restored).toEqual({ ...shortcuts, ...saved });
+  },
 );

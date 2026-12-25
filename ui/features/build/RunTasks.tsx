@@ -6,76 +6,76 @@ import { Run } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 export function RunTasks({
-	id,
-	busy,
-	done,
+  id,
+  busy,
+  done,
 }: {
-	id: string;
-	busy: boolean;
-	done: () => void;
+  id: string;
+  busy: boolean;
+  done: () => void;
 }) {
-	const active = useDialogLifetime();
-	const [jobs, setJobs] = useState<Job[]>(),
-		[selectedJob, setSelectedJob] = useState<Job>(),
-		[error, setError] = useState("");
-	useEffect(() => {
-		void call("jobs", id)
-			.then(setJobs)
-			.catch((e) => setError(String(e)));
-	}, [id]);
-	return (
-		<section className="dialog run-tasks">
-			<h3>{tr("ビルド・テスト", "Build and test")}</h3>
-			{error && <pre role="alert">{error}</pre>}
-			{!error && !jobs && tr("実行可能なタスクを検索中…", "Looking for tasks…")}
-			{jobs?.length === 0 &&
-				tr(
-					"この作業ツリーのルートには対応する設定がありません。",
-					"No supported build files at the worktree root.",
-				)}
-			{jobs?.map((job) => (
-				<button
-					type="button"
-					className={`w-full p-[8px] ${selectedJob === job ? "selected" : ""}`}
-					key={job.key}
-					onClick={() => setSelectedJob(job)}
-				>
-					<small className="w-[100px] flex-none">{job.group}</small>
-					<code>{job.command}</code>
-				</button>
-			))}
-			{selectedJob && (
-				<div className="task-confirm mt-[10px] border-0 border-t border-solid border-grove-line pt-[10px]">
-					<pre>
-						{selectedJob.command}
-						{selectedJob.script ? `\n${selectedJob.script}` : ""}
-					</pre>
-					<p>
-						{tr(
-							"作業ツリー内でローカルユーザーの権限で実行します。フックやビルド定義を含め、信頼できるプロジェクトでのみ実行してください。",
-							"Runs locally with your user permissions. Only run trusted build files and hooks.",
-						)}
-					</p>
-					<button
-						className="primary"
-						type="button"
-						disabled={busy}
-						onClick={async () => {
-							try {
-								await call("run", id, "", [], selectedJob.key);
-								if (active.current) done();
-							} catch (e) {
-								setError(String(e));
-							}
-						}}
-					>
-						<Run />
-						{busy
-							? tr("現在は実行できません", "Not available")
-							: tr("実行する", "Run")}
-					</button>
-				</div>
-			)}
-		</section>
-	);
+  const active = useDialogLifetime();
+  const [jobs, setJobs] = useState<Job[]>(),
+    [selectedJob, setSelectedJob] = useState<Job>(),
+    [error, setError] = useState("");
+  useEffect(() => {
+    void call("jobs", id)
+      .then(setJobs)
+      .catch((e) => setError(String(e)));
+  }, [id]);
+  return (
+    <section className="dialog run-tasks">
+      <h3>{tr("ビルド・テスト", "Build and test")}</h3>
+      {error && <pre role="alert">{error}</pre>}
+      {!error && !jobs && tr("実行可能なタスクを検索中…", "Looking for tasks…")}
+      {jobs?.length === 0 &&
+        tr(
+          "この作業ツリーのルートには対応する設定がありません。",
+          "No supported build files at the worktree root.",
+        )}
+      {jobs?.map((job) => (
+        <button
+          type="button"
+          className={`w-full p-[8px] ${selectedJob === job ? "selected" : ""}`}
+          key={job.key}
+          onClick={() => setSelectedJob(job)}
+        >
+          <small className="w-[100px] flex-none">{job.group}</small>
+          <code>{job.command}</code>
+        </button>
+      ))}
+      {selectedJob && (
+        <div className="task-confirm mt-[10px] border-0 border-t border-solid border-grove-line pt-[10px]">
+          <pre>
+            {selectedJob.command}
+            {selectedJob.script ? `\n${selectedJob.script}` : ""}
+          </pre>
+          <p>
+            {tr(
+              "作業ツリー内でローカルユーザーの権限で実行します。フックやビルド定義を含め、信頼できるプロジェクトでのみ実行してください。",
+              "Runs locally with your user permissions. Only run trusted build files and hooks.",
+            )}
+          </p>
+          <button
+            className="primary"
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              try {
+                await call("run", id, "", [], selectedJob.key);
+                if (active.current) done();
+              } catch (e) {
+                setError(String(e));
+              }
+            }}
+          >
+            <Run />
+            {busy
+              ? tr("現在は実行できません", "Not available")
+              : tr("実行する", "Run")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
 }

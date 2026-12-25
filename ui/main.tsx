@@ -1,6 +1,6 @@
 import {
-	SessionRecovery,
-	usePendingSessions,
+  SessionRecovery,
+  usePendingSessions,
 } from "./features/sessions/SessionRecovery.tsx";
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
@@ -8,10 +8,10 @@ import { SessionList } from "./features/sessions/SessionList.tsx";
 import { Settings } from "./features/settings/Settings.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import {
-	activityPane,
-	columns,
-	sidebar,
-	terminalPane,
+  activityPane,
+  columns,
+  sidebar,
+  terminalPane,
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
@@ -24,24 +24,24 @@ import { BranchComparison } from "./features/review/BranchComparison.tsx";
 import { Grip } from "./features/workspace/Grip.tsx";
 import { short, usePref } from "./shared/common.tsx";
 import {
-	Command,
-	FolderOpen,
-	GitBranch,
-	GitCommitHorizontal,
-	PanelsTopLeft,
-	RefreshCw,
-	Run,
-	Search,
-	Settings2,
-	TerminalSquare,
+  Command,
+  FolderOpen,
+  GitBranch,
+  GitCommitHorizontal,
+  PanelsTopLeft,
+  RefreshCw,
+  Run,
+  Search,
+  Settings2,
+  TerminalSquare,
 } from "./shared/icons.ts";
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
 import {
-	type Action,
-	restoreBindings,
-	shortcuts,
+  type Action,
+  restoreBindings,
+  shortcuts,
 } from "./features/settings/keyboard.ts";
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
@@ -53,395 +53,395 @@ const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
 const STATUS_HASH_LENGTH = 8;
 
 function App() {
-	const {
-		sessions,
-		id,
-		selectedSession,
-		modal,
-		showModal,
-		error,
-		reportError,
-		archive,
-		showArchive,
-		activateSession,
-		detail,
-		historyCursor,
-		setHistoryCursor,
-		meta,
-		tip,
-		setTip,
-		baseRevision,
-		setBaseRevision,
-		target,
-		setTargetRevision,
-		changes,
-		editing,
-		dir,
-		setDirectory,
-		updating,
-		navigate,
-		active,
-		current,
-		openView,
-		files,
-		cycleSession,
-		compare,
-		openNote,
-		refreshChanges,
-		canvas,
-	} = useWorkspace();
-	const registration = usePendingSessions(reportError);
-	const [name, setDialogName] = useState("");
-	const [savedBindings, setBindings] = usePref("bindings", shortcuts);
-	const bindings = useMemo(
-		() => restoreBindings(savedBindings),
-		[savedBindings],
-	);
-	const [left, setSidebarWidth] = usePref("left", sidebar.initial),
-		[middle, setActivityWidth] = usePref("middle", activityPane.initial),
-		[bottom, setTerminalHeight] = usePref("bottom", terminalPane.initial);
-	const [terminal, toggleTerminal] = usePref("terminal", false),
-		[split, setSplit] = usePref("split", true);
-	const [openedTerminals, setOpenedTerminals] = useState<string[]>([]);
-	if (
-		terminal &&
-		selectedSession &&
-		!openedTerminals.includes(selectedSession.id)
-	)
-		setOpenedTerminals([...openedTerminals, selectedSession.id]);
-	function action(command: Action) {
-		showModal("");
-		switch (command) {
-			case "Run tasks":
-				showModal(command);
-				break;
-			case "Refresh changes":
-				refreshChanges();
-				break;
-			case "New session":
-				setDialogName("");
-				showModal(command);
-				break;
-			case "Focus prompt":
-				requestAnimationFrame(() => document.getElementById("prompt")?.focus());
-				break;
-			case "Toggle terminal":
-				toggleTerminal((visible) => !visible);
-				break;
-			case "Files":
-			case "Review":
-				openView(command === "Files");
-				break;
-			default:
-				showModal(command);
-		}
-	}
+  const {
+    sessions,
+    id,
+    selectedSession,
+    modal,
+    showModal,
+    error,
+    reportError,
+    archive,
+    showArchive,
+    activateSession,
+    detail,
+    historyCursor,
+    setHistoryCursor,
+    meta,
+    tip,
+    setTip,
+    baseRevision,
+    setBaseRevision,
+    target,
+    setTargetRevision,
+    changes,
+    editing,
+    dir,
+    setDirectory,
+    updating,
+    navigate,
+    active,
+    current,
+    openView,
+    files,
+    cycleSession,
+    compare,
+    openNote,
+    refreshChanges,
+    canvas,
+  } = useWorkspace();
+  const registration = usePendingSessions(reportError);
+  const [name, setDialogName] = useState("");
+  const [savedBindings, setBindings] = usePref("bindings", shortcuts);
+  const bindings = useMemo(
+    () => restoreBindings(savedBindings),
+    [savedBindings],
+  );
+  const [left, setSidebarWidth] = usePref("left", sidebar.initial),
+    [middle, setActivityWidth] = usePref("middle", activityPane.initial),
+    [bottom, setTerminalHeight] = usePref("bottom", terminalPane.initial);
+  const [terminal, toggleTerminal] = usePref("terminal", false),
+    [split, setSplit] = usePref("split", true);
+  const [openedTerminals, setOpenedTerminals] = useState<string[]>([]);
+  if (
+    terminal &&
+    selectedSession &&
+    !openedTerminals.includes(selectedSession.id)
+  )
+    setOpenedTerminals([...openedTerminals, selectedSession.id]);
+  function action(command: Action) {
+    showModal("");
+    switch (command) {
+      case "Run tasks":
+        showModal(command);
+        break;
+      case "Refresh changes":
+        refreshChanges();
+        break;
+      case "New session":
+        setDialogName("");
+        showModal(command);
+        break;
+      case "Focus prompt":
+        requestAnimationFrame(() => document.getElementById("prompt")?.focus());
+        break;
+      case "Toggle terminal":
+        toggleTerminal((visible) => !visible);
+        break;
+      case "Files":
+      case "Review":
+        openView(command === "Files");
+        break;
+      default:
+        showModal(command);
+    }
+  }
 
-	useWorkspaceKeys({
-		modal,
-		bindings,
-		action,
-		cycleSession,
-		dismiss: () => {
-			showModal("");
-			reportError("");
-		},
-	});
-	function pick(result: Result) {
-		showModal("");
-		if (result.type === "Command") action(result.label as Action);
-		else if (result.id) navigate(result.id, result.seq);
-		else if (result.type === "File") openView(true, result.label);
-		else {
-			const matchingSession =
-				result.type === "Worktree" &&
-				sessions.find((session) => session.cwd === result.label);
-			if (matchingSession) navigate(matchingSession.id);
-			else {
-				setDialogName(result.label);
-				showModal(result.type);
-			}
-		}
-	}
-	return (
-		<main className="grid h-screen grid-rows-[47px_1fr_26px] overflow-hidden">
-			<header className="bar border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px]">
-				<div className="brand">
-					<PanelsTopLeft /> Grove
-				</div>
-				<button
-					type="button"
-					onClick={() => action("New session")}
-					title={selectedSession?.repo}
-				>
-					<FolderOpen />
-					{selectedSession
-						? short(selectedSession.repo)
-						: tr("リポジトリを開く", "Open repository")}
-				</button>
-				{registration.pending.length > 0 && (
-					<button type="button" onClick={() => action("New session")}>
-						{tr("復旧", "Recovery")} ({registration.pending.length})
-					</button>
-				)}
-				<button
-					type="button"
-					className="search"
-					onClick={() => showModal("Search everywhere")}
-				>
-					<Search /> {ja("Search everywhere")} <kbd>⇧ ⇧</kbd>
-				</button>
-				<button
-					type="button"
-					title={ja("Run tasks")}
-					data-testid="run-tasks"
-					disabled={!selectedSession}
-					onClick={() => showModal("Run tasks")}
-				>
-					<Run />
-				</button>
-				<button
-					type="button"
-					title={ja("Commands")}
-					onClick={() => showModal("Commands")}
-				>
-					<Command />
-				</button>
-				<button
-					type="button"
-					title={ja("Toggle terminal")}
-					className={terminal ? "selected" : ""}
-					onClick={() => toggleTerminal(!terminal)}
-				>
-					<TerminalSquare />
-				</button>
-				<button
-					type="button"
-					title={ja("Key bindings")}
-					data-testid="settings"
-					onClick={() => showModal("Key bindings")}
-				>
-					<Settings2 />
-				</button>
-			</header>
-			<div
-				className="layout grid min-h-0"
-				style={{
-					gridTemplateColumns: columns(left, middle),
-				}}
-			>
-				<aside>
-					<SessionList
-						sessions={sessions}
-						id={id}
-						archive={archive}
-						showArchive={showArchive}
-						navigate={navigate}
-						create={() => action("New session")}
-						rename={(name) => {
-							setDialogName(name);
-							showModal("Rename");
-						}}
-					/>
-					<div className="tabs">
-						<button
-							type="button"
-							className={!editing ? "active" : ""}
-							onClick={() => openView(false)}
-						>
-							{tr("変更", "Changes")} {changes.length}
-						</button>
-						<button
-							type="button"
-							className={editing ? "active" : ""}
-							onClick={() => openView(true)}
-						>
-							{tr("ファイル", "Files")}
-						</button>
-						<button
-							type="button"
-							title={ja("Refresh changes")}
-							onClick={() => action("Refresh changes")}
-						>
-							<RefreshCw />
-						</button>
-					</div>
-					<Tree
-						key={JSON.stringify([id, editing])}
-						editing={editing}
-						changes={changes}
-						files={files}
-						current={current}
-						dir={dir}
-						folder={setDirectory}
-						view={openView}
-					/>
-				</aside>
-				<Grip
-					value={left}
-					set={setSidebarWidth}
-					min={sidebar.min}
-					max={sidebar.max}
-				/>
-				{selectedSession ? (
-					<Activity
-						promptShortcut={bindings["Focus prompt"]}
-						key={id}
-						detail={detail}
-						session={selectedSession}
-						until={historyCursor}
-						page={setHistoryCursor}
-						rev={meta?.rev || ""}
-						open={(note) => {
-							if (openNote(note) && note.side === "old") setSplit(true);
-						}}
-					/>
-				) : (
-					<div />
-				)}
-				<Grip
-					value={middle}
-					set={setActivityWidth}
-					min={activityPane.min}
-					max={activityPane.max}
-				/>
-				<section className="panel work">
-					<ReviewToolbar
-						editing={editing}
-						current={current}
-						sessionName={selectedSession?.name}
-						base={selectedSession?.base}
-						worktree={meta?.rev}
-						split={split}
-						divide={setSplit}
-						old={baseRevision}
-						target={target}
-						from={setBaseRevision}
-						to={setTargetRevision}
-						tip={tip}
-						points={detail.points}
-						open={(path) => openView(true, path)}
-					/>
-					<EditorCanvas split={split} canvas={canvas} />
-					{selectedSession && terminal && (
-						<Grip
-							vertical
-							value={bottom}
-							set={setTerminalHeight}
-							min={terminalPane.min}
-							max={terminalPane.max}
-						/>
-					)}
-					{openedTerminals.map((sid) => (
-						<div
-							key={sid}
-							hidden={!terminal || sid !== id}
-							style={{ height: bottom, maxHeight: terminalPane.cap }}
-						>
-							<Suspense>
-								<Shell id={sid} />
-							</Suspense>
-						</div>
-					))}
-				</section>
-			</div>
-			<footer className="bar">
-				<GitBranch />
-				{meta?.branch === "(detached)"
-					? tr("ブランチ未選択", "Detached HEAD")
-					: meta?.branch}
-				<GitCommitHorizontal />
-				{meta?.head.slice(0, STATUS_HASH_LENGTH)}
-				{updating && <output>{tr("更新中…", "Refreshing…")}</output>}
-				<span className="push ellipsis">{selectedSession?.cwd}</span>
-			</footer>
-			{modal && (
-				<Modal key={modal} title={ja(modal)} close={() => showModal("")}>
-					{error && (
-						<button
-							type="button"
-							className="toast"
-							onClick={() => reportError("")}
-						>
-							{error} ×
-						</button>
-					)}
-					{modal === "Run tasks" ? (
-						selectedSession ? (
-							<RunTasks
-								key={id}
-								id={id}
-								busy={active || !!selectedSession.archived}
-								done={() => {
-									setHistoryCursor(undefined);
-									showModal("");
-								}}
-							/>
-						) : (
-							<section className="dialog">
-								{tr("セッションを選んでください", "Choose a session")}
-							</section>
-						)
-					) : ["Commands", "Search everywhere"].includes(modal) ? (
-						<Palette
-							sessions={sessions}
-							meta={meta}
-							select={pick}
-							commands={modal === "Commands"}
-							bindings={bindings}
-						/>
-					) : (
-						<section className="dialog">
-							<h3>{ja(modal)}</h3>
-							{modal === "Key bindings" ? (
-								<Settings
-									dirty={canvas.dirty.current}
-									bindings={bindings}
-									bind={setBindings}
-									fail={reportError}
-								/>
-							) : ["Rename", "New session"].includes(modal) ? (
-								<>
-									<SessionForm
-										key={modal === "Rename" ? id : modal}
-										modal={modal}
-										id={id}
-										initialRepo={selectedSession?.repo ?? ""}
-										initialName={name}
-										close={() => showModal("")}
-										created={activateSession}
-										refreshPending={registration.refresh}
-									/>
-									{modal === "New session" && (
-										<SessionRecovery
-											registration={registration}
-											created={activateSession}
-										/>
-									)}
-								</>
-							) : modal === "Branch" ? (
-								<BranchComparison
-									sessionId={id}
-									name={name}
-									compare={(branch) => {
-										setTip(branch);
-										compare(branch.hash);
-									}}
-								/>
-							) : (
-								<pre>{name}</pre>
-							)}
-						</section>
-					)}
-				</Modal>
-			)}
-			{error && !modal && (
-				<button type="button" className="toast" onClick={() => reportError("")}>
-					{error} ×
-				</button>
-			)}
-		</main>
-	);
+  useWorkspaceKeys({
+    modal,
+    bindings,
+    action,
+    cycleSession,
+    dismiss: () => {
+      showModal("");
+      reportError("");
+    },
+  });
+  function pick(result: Result) {
+    showModal("");
+    if (result.type === "Command") action(result.label as Action);
+    else if (result.id) navigate(result.id, result.seq);
+    else if (result.type === "File") openView(true, result.label);
+    else {
+      const matchingSession =
+        result.type === "Worktree" &&
+        sessions.find((session) => session.cwd === result.label);
+      if (matchingSession) navigate(matchingSession.id);
+      else {
+        setDialogName(result.label);
+        showModal(result.type);
+      }
+    }
+  }
+  return (
+    <main className="grid h-screen grid-rows-[47px_1fr_26px] overflow-hidden">
+      <header className="bar border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px]">
+        <div className="brand">
+          <PanelsTopLeft /> Grove
+        </div>
+        <button
+          type="button"
+          onClick={() => action("New session")}
+          title={selectedSession?.repo}
+        >
+          <FolderOpen />
+          {selectedSession
+            ? short(selectedSession.repo)
+            : tr("リポジトリを開く", "Open repository")}
+        </button>
+        {registration.pending.length > 0 && (
+          <button type="button" onClick={() => action("New session")}>
+            {tr("復旧", "Recovery")} ({registration.pending.length})
+          </button>
+        )}
+        <button
+          type="button"
+          className="search"
+          onClick={() => showModal("Search everywhere")}
+        >
+          <Search /> {ja("Search everywhere")} <kbd>⇧ ⇧</kbd>
+        </button>
+        <button
+          type="button"
+          title={ja("Run tasks")}
+          data-testid="run-tasks"
+          disabled={!selectedSession}
+          onClick={() => showModal("Run tasks")}
+        >
+          <Run />
+        </button>
+        <button
+          type="button"
+          title={ja("Commands")}
+          onClick={() => showModal("Commands")}
+        >
+          <Command />
+        </button>
+        <button
+          type="button"
+          title={ja("Toggle terminal")}
+          className={terminal ? "selected" : ""}
+          onClick={() => toggleTerminal(!terminal)}
+        >
+          <TerminalSquare />
+        </button>
+        <button
+          type="button"
+          title={ja("Key bindings")}
+          data-testid="settings"
+          onClick={() => showModal("Key bindings")}
+        >
+          <Settings2 />
+        </button>
+      </header>
+      <div
+        className="layout grid min-h-0"
+        style={{
+          gridTemplateColumns: columns(left, middle),
+        }}
+      >
+        <aside>
+          <SessionList
+            sessions={sessions}
+            id={id}
+            archive={archive}
+            showArchive={showArchive}
+            navigate={navigate}
+            create={() => action("New session")}
+            rename={(name) => {
+              setDialogName(name);
+              showModal("Rename");
+            }}
+          />
+          <div className="tabs">
+            <button
+              type="button"
+              className={!editing ? "active" : ""}
+              onClick={() => openView(false)}
+            >
+              {tr("変更", "Changes")} {changes.length}
+            </button>
+            <button
+              type="button"
+              className={editing ? "active" : ""}
+              onClick={() => openView(true)}
+            >
+              {tr("ファイル", "Files")}
+            </button>
+            <button
+              type="button"
+              title={ja("Refresh changes")}
+              onClick={() => action("Refresh changes")}
+            >
+              <RefreshCw />
+            </button>
+          </div>
+          <Tree
+            key={JSON.stringify([id, editing])}
+            editing={editing}
+            changes={changes}
+            files={files}
+            current={current}
+            dir={dir}
+            folder={setDirectory}
+            view={openView}
+          />
+        </aside>
+        <Grip
+          value={left}
+          set={setSidebarWidth}
+          min={sidebar.min}
+          max={sidebar.max}
+        />
+        {selectedSession ? (
+          <Activity
+            promptShortcut={bindings["Focus prompt"]}
+            key={id}
+            detail={detail}
+            session={selectedSession}
+            until={historyCursor}
+            page={setHistoryCursor}
+            rev={meta?.rev || ""}
+            open={(note) => {
+              if (openNote(note) && note.side === "old") setSplit(true);
+            }}
+          />
+        ) : (
+          <div />
+        )}
+        <Grip
+          value={middle}
+          set={setActivityWidth}
+          min={activityPane.min}
+          max={activityPane.max}
+        />
+        <section className="panel work">
+          <ReviewToolbar
+            editing={editing}
+            current={current}
+            sessionName={selectedSession?.name}
+            base={selectedSession?.base}
+            worktree={meta?.rev}
+            split={split}
+            divide={setSplit}
+            old={baseRevision}
+            target={target}
+            from={setBaseRevision}
+            to={setTargetRevision}
+            tip={tip}
+            points={detail.points}
+            open={(path) => openView(true, path)}
+          />
+          <EditorCanvas split={split} canvas={canvas} />
+          {selectedSession && terminal && (
+            <Grip
+              vertical
+              value={bottom}
+              set={setTerminalHeight}
+              min={terminalPane.min}
+              max={terminalPane.max}
+            />
+          )}
+          {openedTerminals.map((sid) => (
+            <div
+              key={sid}
+              hidden={!terminal || sid !== id}
+              style={{ height: bottom, maxHeight: terminalPane.cap }}
+            >
+              <Suspense>
+                <Shell id={sid} />
+              </Suspense>
+            </div>
+          ))}
+        </section>
+      </div>
+      <footer className="bar">
+        <GitBranch />
+        {meta?.branch === "(detached)"
+          ? tr("ブランチ未選択", "Detached HEAD")
+          : meta?.branch}
+        <GitCommitHorizontal />
+        {meta?.head.slice(0, STATUS_HASH_LENGTH)}
+        {updating && <output>{tr("更新中…", "Refreshing…")}</output>}
+        <span className="push ellipsis">{selectedSession?.cwd}</span>
+      </footer>
+      {modal && (
+        <Modal key={modal} title={ja(modal)} close={() => showModal("")}>
+          {error && (
+            <button
+              type="button"
+              className="toast"
+              onClick={() => reportError("")}
+            >
+              {error} ×
+            </button>
+          )}
+          {modal === "Run tasks" ? (
+            selectedSession ? (
+              <RunTasks
+                key={id}
+                id={id}
+                busy={active || !!selectedSession.archived}
+                done={() => {
+                  setHistoryCursor(undefined);
+                  showModal("");
+                }}
+              />
+            ) : (
+              <section className="dialog">
+                {tr("セッションを選んでください", "Choose a session")}
+              </section>
+            )
+          ) : ["Commands", "Search everywhere"].includes(modal) ? (
+            <Palette
+              sessions={sessions}
+              meta={meta}
+              select={pick}
+              commands={modal === "Commands"}
+              bindings={bindings}
+            />
+          ) : (
+            <section className="dialog">
+              <h3>{ja(modal)}</h3>
+              {modal === "Key bindings" ? (
+                <Settings
+                  dirty={canvas.dirty.current}
+                  bindings={bindings}
+                  bind={setBindings}
+                  fail={reportError}
+                />
+              ) : ["Rename", "New session"].includes(modal) ? (
+                <>
+                  <SessionForm
+                    key={modal === "Rename" ? id : modal}
+                    modal={modal}
+                    id={id}
+                    initialRepo={selectedSession?.repo ?? ""}
+                    initialName={name}
+                    close={() => showModal("")}
+                    created={activateSession}
+                    refreshPending={registration.refresh}
+                  />
+                  {modal === "New session" && (
+                    <SessionRecovery
+                      registration={registration}
+                      created={activateSession}
+                    />
+                  )}
+                </>
+              ) : modal === "Branch" ? (
+                <BranchComparison
+                  sessionId={id}
+                  name={name}
+                  compare={(branch) => {
+                    setTip(branch);
+                    compare(branch.hash);
+                  }}
+                />
+              ) : (
+                <pre>{name}</pre>
+              )}
+            </section>
+          )}
+        </Modal>
+      )}
+      {error && !modal && (
+        <button type="button" className="toast" onClick={() => reportError("")}>
+          {error} ×
+        </button>
+      )}
+    </main>
+  );
 }
 const host = document.getElementById("root");
 if (host) createRoot(host).render(<App />);

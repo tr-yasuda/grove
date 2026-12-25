@@ -15,241 +15,241 @@ import { Store } from "../src/store.ts";
 
 // モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
-	Submission: {
-		distinct: 54,
-		generated: 108,
-		depth: 6,
-		faults: {
-			samePage: "OriginViewOnly",
-			late: "OriginViewOnly",
-			sameText: "SubmittedDraftOnly",
-			unmount: "SubmittedDraftOnly",
-			review: "SubmittedDraftOnly",
-			lost: "SubmittedDraftOnly",
-		},
-	},
-	TerminalFlow: {
-		distinct: 9,
-		generated: 34,
-		depth: 5,
-		faults: {
-			stuck: "Reconnect",
-			cross: "Independent",
-			foreign: "CurrentReceipt",
-			stale: "CurrentReceipt",
-			reattach: "CurrentReceipt",
-		},
-	},
-	Reload: {
-		distinct: 8,
-		generated: 12,
-		depth: 4,
-		faults: { overtake: "PreserveUndo", discard: "PreserveUndo" },
-	},
-	SearchGesture: {
-		distinct: 62,
-		generated: 112,
-		depth: 3,
-		faults: {
-			ime: "OnlyDoubleShift",
-			blur: "OnlyDoubleShift",
-			modified: "OnlyDoubleShift",
-			other: "OnlyDoubleShift",
-			reverse: "OnlyDoubleShift",
-			inclusive: "OnlyDoubleShift",
-			disabled: "OnlyDoubleShift",
-		},
-	},
-	Recovery: {
-		distinct: 768,
-		generated: 1154,
-		depth: 12,
-		faults: {
-			prompt: "ExactDrafts",
-			review: "ExactDrafts",
-			editor: "ExactDrafts",
-			sticky: "SessionIsolation",
-			foreign: "SessionIsolation",
-			skip: "InterruptBoth",
-			replay: "RejectOldReplies",
-			revive: "ExpireApprovals",
-			wrongSelection: "RestoreSelection",
-			autoSubmit: "NoImplicitSubmission",
-		},
-	},
-	EditorSave: {
-		distinct: 66,
-		generated: 176,
-		depth: 7,
-		faults: {
-			blind: "ReadBackRequired",
-			forgetUndo: "NoLostEdit",
-			autoRetry: "ExplicitRetry",
-		},
-	},
-	AnswerOwnership: {
-		distinct: 48,
-		generated: 97,
-		depth: 5,
-		faults: {
-			trustGit: "SameCheckout",
-			skipOwner: "SameCheckout",
-			reuseId: "ExactRequest",
-			lateReply: "NoLateReply",
-			doubleReply: "SingleDecision",
-			stopForeign: "NoForeignStop",
-		},
-	},
-	ReviewAnchor: {
-		distinct: 60,
-		generated: 96,
-		depth: 5,
-		faults: {
-			anyLine: "ExactExcerpt",
-			relocate: "FixedLine",
-			fileOnly: "ExactTree",
-			followTip: "PinnedBase",
-			rejectMove: "AcceptPinned",
-			skipRecheck: "ExactTree",
-		},
-	},
-	Sessions: {
-		distinct: 1816,
-		generated: 5673,
-		depth: 12,
-		faults: {
-			share: "UniqueWorktree",
-			duplicate: "OneTurn",
-			foreign: "NoForeignOrStaleReply",
-			replay: "NoForeignOrStaleReply",
-			skipRecovery: "Consistent",
-		},
-	},
-	Reviews: {
-		distinct: 66,
-		generated: 151,
-		depth: 10,
-		faults: {
-			lateStart: "Cancellation",
-			stale: "ExactTarget",
-			unconfirmed: "FreshConsent",
-			splitCommit: "AtomicDelivery",
-			forget: "AtomicDelivery",
-		},
-	},
-	Permissions: {
-		distinct: 64,
-		generated: 96,
-		depth: 3,
-		faults: {
-			unavailable: "OnlyOffered",
-			escalation: "NoExcess",
-			sticky: "TurnOnly",
-		},
-	},
+  Submission: {
+    distinct: 54,
+    generated: 108,
+    depth: 6,
+    faults: {
+      samePage: "OriginViewOnly",
+      late: "OriginViewOnly",
+      sameText: "SubmittedDraftOnly",
+      unmount: "SubmittedDraftOnly",
+      review: "SubmittedDraftOnly",
+      lost: "SubmittedDraftOnly",
+    },
+  },
+  TerminalFlow: {
+    distinct: 9,
+    generated: 34,
+    depth: 5,
+    faults: {
+      stuck: "Reconnect",
+      cross: "Independent",
+      foreign: "CurrentReceipt",
+      stale: "CurrentReceipt",
+      reattach: "CurrentReceipt",
+    },
+  },
+  Reload: {
+    distinct: 8,
+    generated: 12,
+    depth: 4,
+    faults: { overtake: "PreserveUndo", discard: "PreserveUndo" },
+  },
+  SearchGesture: {
+    distinct: 62,
+    generated: 112,
+    depth: 3,
+    faults: {
+      ime: "OnlyDoubleShift",
+      blur: "OnlyDoubleShift",
+      modified: "OnlyDoubleShift",
+      other: "OnlyDoubleShift",
+      reverse: "OnlyDoubleShift",
+      inclusive: "OnlyDoubleShift",
+      disabled: "OnlyDoubleShift",
+    },
+  },
+  Recovery: {
+    distinct: 768,
+    generated: 1154,
+    depth: 12,
+    faults: {
+      prompt: "ExactDrafts",
+      review: "ExactDrafts",
+      editor: "ExactDrafts",
+      sticky: "SessionIsolation",
+      foreign: "SessionIsolation",
+      skip: "InterruptBoth",
+      replay: "RejectOldReplies",
+      revive: "ExpireApprovals",
+      wrongSelection: "RestoreSelection",
+      autoSubmit: "NoImplicitSubmission",
+    },
+  },
+  EditorSave: {
+    distinct: 66,
+    generated: 176,
+    depth: 7,
+    faults: {
+      blind: "ReadBackRequired",
+      forgetUndo: "NoLostEdit",
+      autoRetry: "ExplicitRetry",
+    },
+  },
+  AnswerOwnership: {
+    distinct: 48,
+    generated: 97,
+    depth: 5,
+    faults: {
+      trustGit: "SameCheckout",
+      skipOwner: "SameCheckout",
+      reuseId: "ExactRequest",
+      lateReply: "NoLateReply",
+      doubleReply: "SingleDecision",
+      stopForeign: "NoForeignStop",
+    },
+  },
+  ReviewAnchor: {
+    distinct: 60,
+    generated: 96,
+    depth: 5,
+    faults: {
+      anyLine: "ExactExcerpt",
+      relocate: "FixedLine",
+      fileOnly: "ExactTree",
+      followTip: "PinnedBase",
+      rejectMove: "AcceptPinned",
+      skipRecheck: "ExactTree",
+    },
+  },
+  Sessions: {
+    distinct: 1816,
+    generated: 5673,
+    depth: 12,
+    faults: {
+      share: "UniqueWorktree",
+      duplicate: "OneTurn",
+      foreign: "NoForeignOrStaleReply",
+      replay: "NoForeignOrStaleReply",
+      skipRecovery: "Consistent",
+    },
+  },
+  Reviews: {
+    distinct: 66,
+    generated: 151,
+    depth: 10,
+    faults: {
+      lateStart: "Cancellation",
+      stale: "ExactTarget",
+      unconfirmed: "FreshConsent",
+      splitCommit: "AtomicDelivery",
+      forget: "AtomicDelivery",
+    },
+  },
+  Permissions: {
+    distinct: 64,
+    generated: 96,
+    depth: 3,
+    faults: {
+      unavailable: "OnlyOffered",
+      escalation: "NoExcess",
+      sticky: "TurnOnly",
+    },
+  },
 };
 
 async function verify(model: keyof typeof models) {
-	const spec = `specs/${model}.qnt`;
-	const { distinct, generated, depth, faults } = models[model];
-	quint("typecheck", spec);
-	const checks = Object.entries(faults);
-	// REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
-	// 故障時は同じ最短距離で複数の不変条件が同時に破れることがある。
-	const result = quint(
-		"repl",
-		"-q",
-		"--backend=typescript",
-		"-r",
-		`${spec}::${model}`,
-		'val normal = check("none")',
-		"List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
-		...checks.map(
-			([fault, invariant]) =>
-				`check("${fault}").failures.contains("${invariant}")`,
-		),
-		...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
-		...(model === "Submission" ? ["decisions(normal.seen)"] : []),
-		...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
-		...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
-		...(model === "Recovery" ? ["covered(normal.seen)"] : []),
-		...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
-		...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
-	)
-		.trim()
-		.split(/\r?\n/);
-	assert.deepEqual(
-		JSON.parse(result.shift() ?? ""),
-		[distinct, generated, depth, 0, 0],
-		`${model} の探索結果が不一致`,
-	);
-	logger.info(`${model} の全${distinct}状態を検査（深さ${depth}）`);
-	for (const [fault, invariant] of checks) {
-		assert.equal(
-			result.shift(),
-			"true",
-			`${model} で ${fault} に対する ${invariant} の反例がありません`,
-		);
-		logger.info(`故障 ${fault} を検出（${invariant}）`);
-	}
-	if (model === "Sessions") replay(JSON.parse(result.join("\n")));
-	else if (model === "Submission") {
-		const flag = z.boolean();
-		const decisions = z
-			.array(z.tuple([flag, flag, flag, flag, flag, flag]))
-			.parse(JSON.parse(result.join("\n")));
-		assert.equal(
-			new Set(decisions.map((row) => JSON.stringify(row.slice(0, 4)))).size,
-			2 ** 4,
-		);
-		for (const [
-			prompt,
-			accepted,
-			draftUnchanged,
-			viewUnchanged,
-			clearDraft,
-			followLatest,
-		] of decisions)
-			assert.deepEqual(
-				submissionResult(
-					prompt ? "prompt" : "review",
-					accepted,
-					draftUnchanged,
-					viewUnchanged,
-				),
-				{ clearDraft, followLatest },
-			);
-		logger.info("送信完了時の下書き・閲覧位置の16通りでQuintと実装が一致");
-	} else if (model === "TerminalFlow")
-		replayTerminalFlow(JSON.parse(result.join("\n")));
-	else if (model === "ReviewAnchor")
-		await replayReviewAnchors(JSON.parse(result.join("\n")));
-	else if (model === "Recovery" || model === "AnswerOwnership")
-		assert.deepEqual(
-			result,
-			["true"],
-			model + " の必須シナリオに到達できません",
-		);
-	else if (model === "EditorSave") {
-		const receipts = z
-			.array(
-				z.tuple([
-					z.enum(["unknown", "base", "submitted", "external"]),
-					z.string(),
-				]),
-			)
-			.parse(JSON.parse(result.join("\n")));
-		assert.equal(new Set(receipts.map(([observation]) => observation)).size, 4);
-		for (const [observation, receipt] of receipts)
-			assert.equal(
-				classifyFailedWrite(
-					"base",
-					"submitted",
-					observation === "unknown" ? undefined : observation,
-				),
-				receipt,
-			);
-	} else assert.equal(result.length, 0);
+  const spec = `specs/${model}.qnt`;
+  const { distinct, generated, depth, faults } = models[model];
+  quint("typecheck", spec);
+  const checks = Object.entries(faults);
+  // REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
+  // 故障時は同じ最短距離で複数の不変条件が同時に破れることがある。
+  const result = quint(
+    "repl",
+    "-q",
+    "--backend=typescript",
+    "-r",
+    `${spec}::${model}`,
+    'val normal = check("none")',
+    "List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
+    ...checks.map(
+      ([fault, invariant]) =>
+        `check("${fault}").failures.contains("${invariant}")`,
+    ),
+    ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+    ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
+    ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
+    ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
+    ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
+    ...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
+    ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
+  )
+    .trim()
+    .split(/\r?\n/);
+  assert.deepEqual(
+    JSON.parse(result.shift() ?? ""),
+    [distinct, generated, depth, 0, 0],
+    `${model} の探索結果が不一致`,
+  );
+  logger.info(`${model} の全${distinct}状態を検査（深さ${depth}）`);
+  for (const [fault, invariant] of checks) {
+    assert.equal(
+      result.shift(),
+      "true",
+      `${model} で ${fault} に対する ${invariant} の反例がありません`,
+    );
+    logger.info(`故障 ${fault} を検出（${invariant}）`);
+  }
+  if (model === "Sessions") replay(JSON.parse(result.join("\n")));
+  else if (model === "Submission") {
+    const flag = z.boolean();
+    const decisions = z
+      .array(z.tuple([flag, flag, flag, flag, flag, flag]))
+      .parse(JSON.parse(result.join("\n")));
+    assert.equal(
+      new Set(decisions.map((row) => JSON.stringify(row.slice(0, 4)))).size,
+      2 ** 4,
+    );
+    for (const [
+      prompt,
+      accepted,
+      draftUnchanged,
+      viewUnchanged,
+      clearDraft,
+      followLatest,
+    ] of decisions)
+      assert.deepEqual(
+        submissionResult(
+          prompt ? "prompt" : "review",
+          accepted,
+          draftUnchanged,
+          viewUnchanged,
+        ),
+        { clearDraft, followLatest },
+      );
+    logger.info("送信完了時の下書き・閲覧位置の16通りでQuintと実装が一致");
+  } else if (model === "TerminalFlow")
+    replayTerminalFlow(JSON.parse(result.join("\n")));
+  else if (model === "ReviewAnchor")
+    await replayReviewAnchors(JSON.parse(result.join("\n")));
+  else if (model === "Recovery" || model === "AnswerOwnership")
+    assert.deepEqual(
+      result,
+      ["true"],
+      model + " の必須シナリオに到達できません",
+    );
+  else if (model === "EditorSave") {
+    const receipts = z
+      .array(
+        z.tuple([
+          z.enum(["unknown", "base", "submitted", "external"]),
+          z.string(),
+        ]),
+      )
+      .parse(JSON.parse(result.join("\n")));
+    assert.equal(new Set(receipts.map(([observation]) => observation)).size, 4);
+    for (const [observation, receipt] of receipts)
+      assert.equal(
+        classifyFailedWrite(
+          "base",
+          "submitted",
+          observation === "unknown" ? undefined : observation,
+        ),
+        receipt,
+      );
+  } else assert.equal(result.length, 0);
 }
 
 const phase = z.enum(["absent", ...phases]);
@@ -258,83 +258,83 @@ const snapshot = z.tuple([phase, phase, flag, flag]);
 const recoveryCases = z.array(z.tuple([snapshot, snapshot]));
 
 function replay(data: unknown) {
-	const cases = recoveryCases.parse(data);
-	// 1 セッションにつき未作成、4つの休止状態×アーカイブ有無、実行中、入力待ち。
-	const sessionVariants = 1 + 4 * 2 + 2;
-	assert.equal(cases.length, sessionVariants ** 2);
-	assert.equal(
-		new Set(cases.map(([before]) => JSON.stringify(before))).size,
-		cases.length,
-	);
-	const scratch = mkdtempSync(join(tmpdir(), "grove-recovery-"));
-	try {
-		const path = join(scratch, "replay.sqlite");
-		const expected = new Map<string, { state: string; archived: number }>();
-		const proofs = new Set<string>();
-		const before = new Store(path);
-		try {
-			before.atomic(() => {
-				for (const [pairIndex, [source, target]] of cases.entries()) {
-					for (const slot of [0, 1] as const) {
-						const state = source[slot],
-							recovered = target[slot];
-						const archived = Number(source[slot + 2]);
-						assert.equal(target[slot + 2], source[slot + 2]);
-						if (state === "absent") {
-							assert.equal(recovered, "absent");
-							assert.equal(archived, 0);
-							continue;
-						}
-						assert(recovered !== "absent");
-						const id = `${pairIndex}-${slot}`;
-						before.add({
-							id,
-							name: id,
-							repo: "test",
-							cwd: id,
-							base: "HEAD",
-							state,
-							archived,
-						});
-						expected.set(id, { state: recovered, archived });
-						proofs.add(
-							`example : nextState ${phases.indexOf(state)} ${sessionEvents.indexOf("restart")} = ${phases.indexOf(recovered)} := by decide`,
-						);
-					}
-				}
-			});
-		} finally {
-			before.db.close();
-		}
-		const after = new Store(path);
-		try {
-			assert.equal(expected.size, 220);
-			assert.equal(after.list().length, expected.size);
-			for (const [id, record] of expected) {
-				const row = after.get(id);
-				assert.equal(row.state, record.state);
-				assert.equal(row.archived, record.archived);
-				assert.equal(row.cwd, id);
-			}
-		} finally {
-			after.db.close();
-		}
-		assert.equal(proofs.size, phases.length);
-		const agreement = join(scratch, "Recovery.lean");
-		writeFileSync(
-			agreement,
-			[readFileSync("specs/Grove.lean", "utf8"), ...proofs].join("\n"),
-		);
-		execFileSync("lean", ["-DwarningAsError=true", agreement], {
-			stdio: "inherit",
-		});
-		logger.info(
-			`復旧${cases.length}組（SQLite ${expected.size}行）と Lean 4 の復旧遷移が一致`,
-		);
-	} finally {
-		rmSync(scratch, { recursive: true, force: true });
-	}
+  const cases = recoveryCases.parse(data);
+  // 1 セッションにつき未作成、4つの休止状態×アーカイブ有無、実行中、入力待ち。
+  const sessionVariants = 1 + 4 * 2 + 2;
+  assert.equal(cases.length, sessionVariants ** 2);
+  assert.equal(
+    new Set(cases.map(([before]) => JSON.stringify(before))).size,
+    cases.length,
+  );
+  const scratch = mkdtempSync(join(tmpdir(), "grove-recovery-"));
+  try {
+    const path = join(scratch, "replay.sqlite");
+    const expected = new Map<string, { state: string; archived: number }>();
+    const proofs = new Set<string>();
+    const before = new Store(path);
+    try {
+      before.atomic(() => {
+        for (const [pairIndex, [source, target]] of cases.entries()) {
+          for (const slot of [0, 1] as const) {
+            const state = source[slot],
+              recovered = target[slot];
+            const archived = Number(source[slot + 2]);
+            assert.equal(target[slot + 2], source[slot + 2]);
+            if (state === "absent") {
+              assert.equal(recovered, "absent");
+              assert.equal(archived, 0);
+              continue;
+            }
+            assert(recovered !== "absent");
+            const id = `${pairIndex}-${slot}`;
+            before.add({
+              id,
+              name: id,
+              repo: "test",
+              cwd: id,
+              base: "HEAD",
+              state,
+              archived,
+            });
+            expected.set(id, { state: recovered, archived });
+            proofs.add(
+              `example : nextState ${phases.indexOf(state)} ${sessionEvents.indexOf("restart")} = ${phases.indexOf(recovered)} := by decide`,
+            );
+          }
+        }
+      });
+    } finally {
+      before.db.close();
+    }
+    const after = new Store(path);
+    try {
+      assert.equal(expected.size, 220);
+      assert.equal(after.list().length, expected.size);
+      for (const [id, record] of expected) {
+        const row = after.get(id);
+        assert.equal(row.state, record.state);
+        assert.equal(row.archived, record.archived);
+        assert.equal(row.cwd, id);
+      }
+    } finally {
+      after.db.close();
+    }
+    assert.equal(proofs.size, phases.length);
+    const agreement = join(scratch, "Recovery.lean");
+    writeFileSync(
+      agreement,
+      [readFileSync("specs/Grove.lean", "utf8"), ...proofs].join("\n"),
+    );
+    execFileSync("lean", ["-DwarningAsError=true", agreement], {
+      stdio: "inherit",
+    });
+    logger.info(
+      `復旧${cases.length}組（SQLite ${expected.size}行）と Lean 4 の復旧遷移が一致`,
+    );
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 for (const model of Object.keys(models) as (keyof typeof models)[])
-	await verify(model);
+  await verify(model);

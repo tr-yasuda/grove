@@ -8,55 +8,55 @@ import * as git from "../../git.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store) {
-	async function ownedCwd(id: string) {
-		const { cwd, repo } = store.get(id);
-		await git.assertOwner(cwd, repo);
-		return cwd;
-	}
-	return {
-		diagnose,
-		image: async (id: string, path: string) => image(await ownedCwd(id), path),
-		bytecode: async (id: string, path: string) =>
-			bytecode(await ownedCwd(id), path),
-		jobs: async (id: string) => availableJobs(await ownedCwd(id)),
-		indentation: async (id: string, path: string) =>
-			indentation(await ownedCwd(id), path),
-		read: async (id: string, path: string) => {
-			const { cwd, repo } = store.get(id);
-			// 再読み込みが保存を追い越すと、Undo した下書きが保存済みと誤認される。
-			return withWorktreeLock(cwd, async () => {
-				await git.assertOwner(cwd, repo);
-				return git.read(cwd, path);
-			});
-		},
-		write: async (id: string, path: string, expected: string, text: string) => {
-			const { cwd, repo } = store.get(id);
-			await git.write(cwd, path, expected, text, repo);
-		},
-		inspect: async (id: string) => {
-			const session = store.get(id);
-			const checkout = await inspectCheckout(session.cwd, session.repo);
-			if (store.latestRevision(id) !== checkout.rev)
-				store.point(id, checkout.rev, "Snapshot");
-			return checkout;
-		},
-		branch: async (id: string, name: string) =>
-			git.branchTip(await ownedCwd(id), name),
-		changes: async (id: string, base: string, target: string) =>
-			git.changes(await ownedCwd(id), base, target),
-		diff: async (
-			id: string,
-			base: string,
-			target: string,
-			path: string,
-			oldPath: string,
-		) => {
-			const cwd = await ownedCwd(id);
-			const [before, after] = await Promise.all([
-				git.content(cwd, base, oldPath),
-				git.content(cwd, target, path),
-			]);
-			return { before, after };
-		},
-	};
+  async function ownedCwd(id: string) {
+    const { cwd, repo } = store.get(id);
+    await git.assertOwner(cwd, repo);
+    return cwd;
+  }
+  return {
+    diagnose,
+    image: async (id: string, path: string) => image(await ownedCwd(id), path),
+    bytecode: async (id: string, path: string) =>
+      bytecode(await ownedCwd(id), path),
+    jobs: async (id: string) => availableJobs(await ownedCwd(id)),
+    indentation: async (id: string, path: string) =>
+      indentation(await ownedCwd(id), path),
+    read: async (id: string, path: string) => {
+      const { cwd, repo } = store.get(id);
+      // 再読み込みが保存を追い越すと、Undo した下書きが保存済みと誤認される。
+      return withWorktreeLock(cwd, async () => {
+        await git.assertOwner(cwd, repo);
+        return git.read(cwd, path);
+      });
+    },
+    write: async (id: string, path: string, expected: string, text: string) => {
+      const { cwd, repo } = store.get(id);
+      await git.write(cwd, path, expected, text, repo);
+    },
+    inspect: async (id: string) => {
+      const session = store.get(id);
+      const checkout = await inspectCheckout(session.cwd, session.repo);
+      if (store.latestRevision(id) !== checkout.rev)
+        store.point(id, checkout.rev, "Snapshot");
+      return checkout;
+    },
+    branch: async (id: string, name: string) =>
+      git.branchTip(await ownedCwd(id), name),
+    changes: async (id: string, base: string, target: string) =>
+      git.changes(await ownedCwd(id), base, target),
+    diff: async (
+      id: string,
+      base: string,
+      target: string,
+      path: string,
+      oldPath: string,
+    ) => {
+      const cwd = await ownedCwd(id);
+      const [before, after] = await Promise.all([
+        git.content(cwd, base, oldPath),
+        git.content(cwd, target, path),
+      ]);
+      return { before, after };
+    },
+  };
 }

@@ -3,93 +3,93 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 export class Service {
-	readonly store: Store;
-	readonly api: ReturnType<Service["compose"]>;
-	private readonly registration: SessionRegistration;
-	private readonly turns: TurnCoordinator;
-	private readonly notify: (id: string) => void;
-	constructor(path: string, notify: (id: string) => void) {
-		this.store = new Store(path);
-		this.notify = notify;
-		this.registration = new SessionRegistration(this.store);
-		this.turns = new TurnCoordinator(this.store, notify);
-		this.api = this.compose();
-	}
-	get tasks() {
-		return this.turns.tasks;
-	}
-	get hasPendingOutcomes() {
-		return this.turns.hasPendingOutcomes;
-	}
-	retryAfterShutdown() {
-		this.turns.retryAfterShutdown();
-	}
-	shutdown() {
-		return this.turns.shutdown();
-	}
-	async create(path: string, name: string) {
-		if (this.turns.isClosing) throw Error("終了中です");
-		const session = await this.registration.create(path, name);
-		this.notify(session.id);
-		return session;
-	}
+  readonly store: Store;
+  readonly api: ReturnType<Service["compose"]>;
+  private readonly registration: SessionRegistration;
+  private readonly turns: TurnCoordinator;
+  private readonly notify: (id: string) => void;
+  constructor(path: string, notify: (id: string) => void) {
+    this.store = new Store(path);
+    this.notify = notify;
+    this.registration = new SessionRegistration(this.store);
+    this.turns = new TurnCoordinator(this.store, notify);
+    this.api = this.compose();
+  }
+  get tasks() {
+    return this.turns.tasks;
+  }
+  get hasPendingOutcomes() {
+    return this.turns.hasPendingOutcomes;
+  }
+  retryAfterShutdown() {
+    this.turns.retryAfterShutdown();
+  }
+  shutdown() {
+    return this.turns.shutdown();
+  }
+  async create(path: string, name: string) {
+    if (this.turns.isClosing) throw Error("終了中です");
+    const session = await this.registration.create(path, name);
+    this.notify(session.id);
+    return session;
+  }
 
-	private compose() {
-		return {
-			...workspaceApi(this.store),
-			...this.turns.api,
-			pendingSessions: () => this.registration.pending(),
-			recoverSession: async (id: string) => {
-				if (this.turns.isClosing) throw Error("終了中です");
-				const session = await this.registration.recover(id);
-				this.notify(id);
-				return session;
-			},
-			forgetPendingSession: (id: string) => this.registration.forget(id),
-			list: () =>
-				this.store.list().map((session) => {
-					if (this.tasks.has(session.id))
-						return session.state === "waiting"
-							? session
-							: { ...session, state: "running" as const };
-					return this.turns.hasUncommittedResult(session.id)
-						? { ...session, state: "failed" as const }
-						: session;
-				}),
-			create: (path: string, name: string) => this.create(path, name),
-			history: (after?: number) => this.store.history(after),
-			detail: (id: string, until?: number) => ({
-				...(!this.tasks.has(id) &&
-					this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
-				events: this.store.events(id, until),
-				asks: this.tasks.get(id)?.asks ?? [],
-				notes: this.store.notes(id),
-				points: this.store.points(id),
-			}),
-			rename: (id: string, name: string) => {
-				if (!name.trim()) throw Error("名前を入力してください");
-				this.store.rename(id, name.trim());
-				this.notify(id);
-			},
-			archive: (id: string, value: boolean) => {
-				if (this.tasks.has(id)) throw Error("先に実行を停止してください");
-				if (value && this.turns.hasPendingOutcome(id))
-					throw Error("先に実行結果の保存を再試行してください。");
-				this.store.archive(id, value);
-				this.notify(id);
-			},
-			note: (id: string, note: Comment) => {
-				this.store.note(id, note);
-				this.notify(id);
-			},
-			discard: (id: string, key: string) => {
-				if (this.tasks.has(id)) throw Error("実行中です");
-				if (this.turns.hasPendingOutcome(id))
-					throw Error("先に実行結果の保存を再試行してください。");
-				this.store.discard(id, key);
-				this.notify(id);
-			},
-		};
-	}
+  private compose() {
+    return {
+      ...workspaceApi(this.store),
+      ...this.turns.api,
+      pendingSessions: () => this.registration.pending(),
+      recoverSession: async (id: string) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        const session = await this.registration.recover(id);
+        this.notify(id);
+        return session;
+      },
+      forgetPendingSession: (id: string) => this.registration.forget(id),
+      list: () =>
+        this.store.list().map((session) => {
+          if (this.tasks.has(session.id))
+            return session.state === "waiting"
+              ? session
+              : { ...session, state: "running" as const };
+          return this.turns.hasUncommittedResult(session.id)
+            ? { ...session, state: "failed" as const }
+            : session;
+        }),
+      create: (path: string, name: string) => this.create(path, name),
+      history: (after?: number) => this.store.history(after),
+      detail: (id: string, until?: number) => ({
+        ...(!this.tasks.has(id) &&
+          this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
+        events: this.store.events(id, until),
+        asks: this.tasks.get(id)?.asks ?? [],
+        notes: this.store.notes(id),
+        points: this.store.points(id),
+      }),
+      rename: (id: string, name: string) => {
+        if (!name.trim()) throw Error("名前を入力してください");
+        this.store.rename(id, name.trim());
+        this.notify(id);
+      },
+      archive: (id: string, value: boolean) => {
+        if (this.tasks.has(id)) throw Error("先に実行を停止してください");
+        if (value && this.turns.hasPendingOutcome(id))
+          throw Error("先に実行結果の保存を再試行してください。");
+        this.store.archive(id, value);
+        this.notify(id);
+      },
+      note: (id: string, note: Comment) => {
+        this.store.note(id, note);
+        this.notify(id);
+      },
+      discard: (id: string, key: string) => {
+        if (this.tasks.has(id)) throw Error("実行中です");
+        if (this.turns.hasPendingOutcome(id))
+          throw Error("先に実行結果の保存を再試行してください。");
+        this.store.discard(id, key);
+        this.notify(id);
+      },
+    };
+  }
 }
 export type Api = Service["api"];
