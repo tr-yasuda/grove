@@ -1,4 +1,4 @@
-import { test, type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -16,7 +16,7 @@ function fixture(context: TestContext) {
 	const directory = mkdtempSync(join(tmpdir(), "grove journal "));
 	const previous = process.env.ADE_WORKTREES;
 	process.env.ADE_WORKTREES = join(directory, "checkouts");
-	context.after(() => {
+	context.onTestFinished(() => {
 		if (previous === undefined) delete process.env.ADE_WORKTREES;
 		else process.env.ADE_WORKTREES = previous;
 		rmSync(directory, { recursive: true, force: true });
@@ -64,7 +64,7 @@ test("process exit inside session insert preserves registration and the user's c
 	);
 	assert.equal(child.status, exitDuringRegistration, child.stderr);
 	const service = new Service(database, () => {});
-	context.after(() => service.store.db.close());
+	context.onTestFinished(() => service.store.db.close());
 	assert.equal(service.api.list().length, 0);
 	const [pending] = service.api.pendingSessions();
 	assert.equal(pending.name, "recover me");
@@ -87,7 +87,7 @@ test("process exit inside session insert preserves registration and the user's c
 test("a replacement checkout cannot be adopted and forgetting the record never removes the directory", async (context) => {
 	const { repo, database, git } = fixture(context);
 	const service = new Service(database, () => {});
-	context.after(() => service.store.db.close());
+	context.onTestFinished(() => service.store.db.close());
 	service.store.db.exec(
 		"CREATE TEMP TRIGGER fail BEFORE DELETE ON pending_sessions BEGIN SELECT RAISE(ABORT,'storage fault'); END",
 	);
@@ -113,7 +113,7 @@ test("schema v2 migration preserves existing sessions and adds the journal", asy
 	initial.store.db.exec("DROP TABLE pending_sessions; PRAGMA user_version=2");
 	initial.store.db.close();
 	const restarted = new Service(database, () => {});
-	context.after(() => restarted.store.db.close());
+	context.onTestFinished(() => restarted.store.db.close());
 	assert.equal(restarted.api.list()[0].id, created.id);
 	assert.deepEqual(restarted.api.pendingSessions(), []);
 });
@@ -121,7 +121,7 @@ test("schema v2 migration preserves existing sessions and adds the journal", asy
 test("missing or non-commit base leaves the checkout available for recovery", async (context) => {
 	const { repo, database, git } = fixture(context);
 	const service = new Service(database, () => {});
-	context.after(() => service.store.db.close());
+	context.onTestFinished(() => service.store.db.close());
 	service.store.db.exec(
 		"CREATE TEMP TRIGGER fail BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'abort registration'); END",
 	);

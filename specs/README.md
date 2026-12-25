@@ -10,7 +10,7 @@
 
 ```bash
 npm run specs
-node --test test/spec*.ts test/lease.test.ts test/service.test.ts
+node_modules/.bin/vitest run test/spec*.ts test/lease.test.ts test/service.test.ts
 ```
 
 TLC 検査は [TLA+ Tools v1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) から JAR を一時ディレクトリに取得し、固定した SHA-256 と一致した場合のみ実行する。オフラインの場合は同じ JAR を `TLA2TOOLS_JAR` 環境変数で指定する。アプリの起動に Java は不要。反例の調査は、作業用の別ディレクトリに TLA と cfg をコピーし、cfg の Fault を変更して次のように実行できる。

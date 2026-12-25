@@ -38,7 +38,7 @@ jobs:
       - name: Install without lifecycle scripts and compile the reviewed PTY binding
         run: |
           npm ci --ignore-scripts --no-audit
-          npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")" npm rebuild --offline node-pty@1.1.0
+          npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" npm rebuild --offline node-pty@1.1.0
       - run: npm audit --audit-level=high
       - name: Use the runner's JDK and browser
         run: |

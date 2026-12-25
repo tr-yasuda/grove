@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import {
 	mkdir,
 	mkdtemp,
@@ -14,9 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { image } from "../src/modules/preview/images.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(context: TestContext) {
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), "grove-image-")));
-	t.after(() => rm(cwd, { recursive: true, force: true }));
+	context.onTestFinished(() => rm(cwd, { recursive: true, force: true }));
 	await mkdir(join(cwd, "assets"));
 	return cwd;
 }
@@ -24,8 +24,8 @@ const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
 	"base64",
 );
-test("image preserves PNG bytes and maps known signatures to fixed MIME types", async (t) => {
-	const cwd = await fixture(t);
+test("image preserves PNG bytes and maps known signatures to fixed MIME types", async (context) => {
+	const cwd = await fixture(context);
 	const headers: [string, string, Buffer][] = [
 		["png", "png", png],
 		["JPG", "jpeg", Buffer.from("ffd8ffe0", "hex")],
@@ -47,8 +47,8 @@ test("image preserves PNG bytes and maps known signatures to fixed MIME types", 
 		);
 	}
 });
-test("image rejects unsafe paths, oversize files, SVG and type mismatches", async (t) => {
-	const cwd = await fixture(t);
+test("image rejects unsafe paths, oversize files, SVG and type mismatches", async (context) => {
+	const cwd = await fixture(context);
 	const file = join(cwd, "photo.png");
 	await writeFile(file, png);
 	await mkdir(join(cwd, ".git"));
@@ -73,8 +73,8 @@ test(
 	{
 		skip: process.platform === "win32",
 	},
-	async (t) => {
-		const cwd = await fixture(t);
+	async (context) => {
+		const cwd = await fixture(context);
 		const path = join(cwd, "assets", "photo.png");
 		await writeFile(path, png);
 		await symlink("assets/photo.png", join(cwd, "photo.png"));

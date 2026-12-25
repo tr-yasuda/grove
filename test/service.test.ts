@@ -1,4 +1,4 @@
-import { test, after } from "node:test";
+import { afterAll, afterEach, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
@@ -19,13 +19,19 @@ const root = mkdtempSync(join(tmpdir(), "grove-svc-"));
 const repo = join(root, "repo");
 const db = join(root, "app.sqlite");
 const fixture = join(import.meta.dirname, "fixtures");
-after(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+afterAll(() => {
+	vi.unstubAllEnvs();
+	rmSync(root, { recursive: true, force: true });
+});
 const opts = { timeout: 30000, skip: process.platform === "win32" };
 if (!opts.skip) {
 	accessSync(join(fixture, "codex"), constants.X_OK);
-	process.env.PATH = fixture + delimiter + process.env.PATH;
-	process.env.GROVE_FAKE = "1";
-	process.env.ADE_WORKTREES = join(root, "worktrees");
+	vi.stubEnv("PATH", fixture + delimiter + process.env.PATH);
+	vi.stubEnv("GROVE_FAKE", "1");
+	vi.stubEnv("ADE_WORKTREES", join(root, "worktrees"));
 	mkdirSync(repo);
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
 	git("init", "-q");
@@ -191,7 +197,7 @@ test(
 			if (id === s.id) log += data;
 		});
 		const prior = process.env.SHELL;
-		process.env.SHELL = "/bin/sh";
+		vi.stubEnv("SHELL", "/bin/sh");
 		try {
 			await shells.attach(s.id, 90, 20);
 			await shells.attach(s.id, 100, 30);
@@ -200,8 +206,7 @@ test(
 		} finally {
 			shells.close();
 			app.store.db.close();
-			if (prior) process.env.SHELL = prior;
-			else delete process.env.SHELL;
+			vi.stubEnv("SHELL", prior);
 		}
 	},
 );
@@ -228,21 +233,19 @@ test(
 test(
 	"a transient stream storage error survives provider shutdown",
 	opts,
-	async (t) => {
+	async () => {
 		const app = service();
 		try {
 			const { id } = await app.api.create(repo, "Output");
 			const log = app.store.log.bind(app.store);
 			let injected = false;
-			t.mock.method(
-				app.store,
-				"log",
+			vi.spyOn(app.store, "log").mockImplementation(
 				(sid: string, kind: string, text: string) => {
 					if (kind === "delta" && !injected) {
 						injected = true;
 						throw Error("fixture storage write failed");
 					}
-					log(sid, kind, text);
+					return log(sid, kind, text);
 				},
 			);
 			app.api.run(id, "interrupt");

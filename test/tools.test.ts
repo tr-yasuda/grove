@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -8,9 +8,9 @@ import { availableJobs } from "../src/modules/build/jobs.ts";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { indentation } from "../src/modules/editor/indentation.ts";
 
-test("build commands are derived again at execution and never accept arbitrary arguments", async (t) => {
+test("build commands are derived again at execution and never accept arbitrary arguments", async (context) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-jobs-"));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
 	execFileSync("git", ["init", "-q"], { cwd: dir });
 	const file = join(dir, "package.json");
 	const project = (script: string) =>
@@ -45,9 +45,9 @@ test("build commands are derived again at execution and never accept arbitrary a
 	writeFileSync(file, "{");
 	assert(!(await availableJobs(dir)).some((j) => j.group === "npm"));
 });
-test("EditorConfig scopes overrides to the file's ancestors", async (t) => {
+test("EditorConfig scopes overrides to the file's ancestors", async (context) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-indent-"));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
 	mkdirSync(join(dir, "sub"));
 	writeFileSync(
 		join(dir, ".editorconfig"),

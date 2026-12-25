@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -39,7 +39,7 @@ async function wait(done: () => boolean) {
 test(
 	"Reviews.tla: exact anchors, preflight race, cancellation, uncertain retry and completion",
 	opts,
-	async (t) => {
+	async (testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-review-"));
 		const repo = join(dir, "repo");
 		mkdirSync(repo);
@@ -70,7 +70,7 @@ test(
 		);
 		const path = join(dir, "state");
 		let svc = new Service(path, () => {});
-		t.after(async () => {
+		testContext.onTestFinished(async () => {
 			for (const task of svc.tasks.values()) {
 				task.cancelled = true;
 				task.agent.close();
@@ -161,9 +161,11 @@ test(
 test(
 	"Crash at SQL commit boundary never leaves a partially acknowledged batch",
 	opts,
-	(t) => {
+	(testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-crash-"));
-		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		testContext.onTestFinished(() =>
+			rmSync(dir, { recursive: true, force: true }),
+		);
 		for (const mode of ["before", "after"]) {
 			const path = join(dir, mode);
 			const store = new Store(path);
@@ -219,9 +221,11 @@ test(
 		}
 	},
 );
-test("v1 migration preserves sent records and protects interrupted drafts", (t) => {
+test("v1 migration preserves sent records and protects interrupted drafts", (testContext) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-migration-"));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	testContext.onTestFinished(() =>
+		rmSync(dir, { recursive: true, force: true }),
+	);
 	const path = join(dir, "db");
 	const old = new DatabaseSync(path);
 	old.exec(

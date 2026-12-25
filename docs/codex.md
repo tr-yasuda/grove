@@ -18,7 +18,7 @@
 
 ## 検証の境界
 
-`node --test test/codex.test.ts test/service.test.ts` で実プロセス間の JSONL、実 Git、SQLite を確認できる。テストでは一時的に PATH 上で `test/fixtures/codex` を優先する。テスト用の応答は固定であり、モデルには接続しない。実行権限が失われている場合は `chmod +x test/fixtures/codex` を実行する。
+`node_modules/.bin/vitest run test/codex.test.ts test/service.test.ts` で実プロセス間の JSONL、実 Git、SQLite を確認できる。テストでは一時的に PATH 上で `test/fixtures/codex` を優先する。テスト用の応答は固定であり、モデルには接続しない。実行権限が失われている場合は `chmod +x test/fixtures/codex` を実行する。
 
 この環境で CLI 0.172.0-alpha.2 と空の一時 CODEX_HOME を用いて実際のプロバイダーを起動した。初期化に成功し、`thread/start` で bwrap の NETLINK_ROUTE ソケット作成が拒否され、エラー -32603 が伝播した。認証済みモデルの実行、実際の承認と再開は未検証。Linux での受け入れ確認には、使い捨てのリポジトリで新規ファイルの作成を依頼し、変更行にコメントし、再起動後に修正を依頼して同じ thread が使われることと前後の差分を確認する。
 

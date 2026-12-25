@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Service } from "../src/service.ts";
 
@@ -22,7 +22,7 @@ test(
 		skip: process.platform === "win32",
 		timeout: 20000,
 	},
-	async (t) => {
+	async (testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-interrupt-"));
 		const repo = join(dir, "repo");
 		mkdirSync(repo);
@@ -72,7 +72,7 @@ setTimeout(()=>process.exit(),8000)
 				await sleep(20);
 			}
 		}
-		t.after(async () => {
+		testContext.onTestFinished(async () => {
 			for (const task of service.tasks.values()) {
 				task.cancelled = true;
 				task.agent.close();

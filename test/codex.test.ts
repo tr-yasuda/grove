@@ -1,4 +1,4 @@
-import { test, after } from "node:test";
+import { test, afterAll, vi, expect } from "vitest";
 import assert from "node:assert/strict";
 import {
 	accessSync,
@@ -12,7 +12,7 @@ import { delimiter, join } from "node:path";
 import { Codex, type AgentEvent } from "../src/codex.ts";
 
 const cwd = mkdtempSync(join(tmpdir(), "grove-codex-"));
-after(() => rmSync(cwd, { recursive: true, force: true }));
+afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 if (process.platform !== "win32")
 	accessSync(join(import.meta.dirname, "fixtures", "codex"), constants.X_OK);
 process.env.PATH =
@@ -275,7 +275,12 @@ test(
 	"a descendant holding stdio cannot stall a completed turn",
 	opts,
 	async () => {
-		await new Codex(cwd, noop, noop).run("pipe-success");
+		const acknowledgeCompletion = vi.fn<() => void>();
+		await new Codex(cwd, noop, noop).run("pipe-success", undefined, {
+			prepare: async () => noop,
+			success: acknowledgeCompletion,
+		});
+		expect(acknowledgeCompletion).toHaveBeenCalledOnce();
 	},
 );
 test(
@@ -314,6 +319,11 @@ test(
 	"a final completion frame without LF still counts at EOF",
 	opts,
 	async () => {
-		await new Codex(cwd, noop, noop).run("final without newline");
+		const acknowledgeCompletion = vi.fn<() => void>();
+		await new Codex(cwd, noop, noop).run("final without newline", undefined, {
+			prepare: async () => noop,
+			success: acknowledgeCompletion,
+		});
+		expect(acknowledgeCompletion).toHaveBeenCalledOnce();
 	},
 );

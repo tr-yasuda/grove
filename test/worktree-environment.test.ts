@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -38,7 +38,9 @@ test(
 	async (context) => {
 		const root = mkdtempSync(join(tmpdir(), "grove-hook-"));
 		const repo = join(root, "parent");
-		context.after(() => rmSync(root, { recursive: true, force: true }));
+		context.onTestFinished(() =>
+			rmSync(root, { recursive: true, force: true }),
+		);
 		execFileSync("git", ["init", "-q", repo]);
 		execFileSync("git", [
 			"-C",
@@ -64,7 +66,7 @@ test(
 		};
 		for (const [name, value] of Object.entries(overrides)) {
 			const original = process.env[name];
-			context.after(() => {
+			context.onTestFinished(() => {
 				if (original === undefined) delete process.env[name];
 				else process.env[name] = original;
 			});

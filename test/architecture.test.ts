@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, posix, sep } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import ts from "typescript";
 
 // Only explicit type references may cross the renderer / main boundary.

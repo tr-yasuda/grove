@@ -13,14 +13,18 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { afterEach, test, type TestContext, vi } from "vitest";
 import { write } from "../src/modules/git/files.ts";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 const initialContents = "original\n";
 const editedContents = "revised\n";
 async function documentFixture(context: TestContext) {
 	const directory = await mkdtemp(join(tmpdir(), "grove-save-"));
-	context.after(() => rm(directory, { recursive: true, force: true }));
+	context.onTestFinished(() => rm(directory, { recursive: true, force: true }));
 	const name = "file.txt";
 	const path = join(directory, name);
 	await writeFile(path, initialContents, { mode: 0o600 });
@@ -42,15 +46,12 @@ function diskFull() {
 test("a partial write followed by ENOSPC leaves the original intact and the save queue reusable", async (context) => {
 	const { directory, path, name, prototype, save } =
 		await documentFixture(context);
-	context.mock.method(
-		prototype,
-		"writeFile",
-		async function (this: FileHandle) {
-			await this.write("partial");
-			throw diskFull();
-		},
-		{ times: 1 },
-	);
+	vi.spyOn(prototype, "writeFile").mockImplementationOnce(async function (
+		this: FileHandle,
+	) {
+		await this.write("partial");
+		throw diskFull();
+	});
 	await assert.rejects(save(), { code: "ENOSPC" });
 	assert.equal(await readFile(path, "utf8"), initialContents);
 	assert.deepEqual(await readdir(directory), [name]);
@@ -67,15 +68,12 @@ test(
 		const { directory, path, name, prototype, save } =
 			await documentFixture(context);
 		const sync = prototype.sync;
-		context.mock.method(
-			prototype,
-			"sync",
-			async function (this: FileHandle) {
-				await sync.call(this);
-				await chmod(path, 0o700);
-			},
-			{ times: 1 },
-		);
+		vi.spyOn(prototype, "sync").mockImplementationOnce(async function (
+			this: FileHandle,
+		) {
+			await sync.call(this);
+			await chmod(path, 0o700);
+		});
 		await assert.rejects(save(), /外部で変更/);
 		assert.equal(await readFile(path, "utf8"), initialContents);
 		assert.equal((await lstat(path)).mode & 0o777, 0o700);
@@ -93,21 +91,18 @@ test(
 			await documentFixture(context);
 		const sync = prototype.sync;
 		let replacement = "";
-		context.mock.method(
-			prototype,
-			"sync",
-			async function (this: FileHandle) {
-				await sync.call(this);
-				const temporaryName = (await readdir(directory)).find(
-					(entry) => entry !== name,
-				);
-				assert.ok(temporaryName);
-				replacement = join(directory, temporaryName);
-				await rename(replacement, join(directory, "moved"));
-				await writeFile(replacement, "unrelated");
-			},
-			{ times: 1 },
-		);
+		vi.spyOn(prototype, "sync").mockImplementationOnce(async function (
+			this: FileHandle,
+		) {
+			await sync.call(this);
+			const temporaryName = (await readdir(directory)).find(
+				(entry) => entry !== name,
+			);
+			assert.ok(temporaryName);
+			replacement = join(directory, temporaryName);
+			await rename(replacement, join(directory, "moved"));
+			await writeFile(replacement, "unrelated");
+		});
 		await assert.rejects(save(), /一時ファイル/);
 		assert.equal(await readFile(path, "utf8"), initialContents);
 		assert.equal(await readFile(replacement, "utf8"), "unrelated");
@@ -123,7 +118,9 @@ test(
 		const { directory, path, name, prototype, save } =
 			await documentFixture(context);
 		const sync = prototype.sync;
-		context.mock.method(prototype, "sync", async function (this: FileHandle) {
+		vi.spyOn(prototype, "sync").mockImplementation(async function (
+			this: FileHandle,
+		) {
 			if ((await this.stat()).isDirectory()) {
 				assert.equal(await readFile(path, "utf8"), editedContents);
 				throw diskFull();

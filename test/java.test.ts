@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -45,11 +45,11 @@ test(
 		skip: !compiler || !available("jdk.jdeps"),
 		timeout: 30000,
 	},
-	async (t) => {
+	async (context) => {
 		const dir = await realpath(
 			await mkdtemp(join(tmpdir(), "grove-bytecode-")),
 		);
-		t.after(() => rm(dir, { recursive: true, force: true }));
+		context.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 		// Only this fixed test fixture is compiled. A static initializer would fail on load.
 		await writeFile(
 			join(dir, "Demo.java"),
@@ -71,11 +71,11 @@ test(
 		assert.deepEqual((await readdir(dir)).sort(), ["Demo.class", "Demo.java"]);
 	},
 );
-test("Java viewer rejects paths outside the workspace, symlinks and invalid data", async (t) => {
+test("Java viewer rejects paths outside the workspace, symlinks and invalid data", async (context) => {
 	const dir = await realpath(
 		await mkdtemp(join(tmpdir(), "grove-class-path-")),
 	);
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	context.onTestFinished(() => rm(dir, { recursive: true, force: true }));
 	await writeFile(join(dir, "Empty.class"), "not a class");
 	await assert.rejects(bytecode(dir, "Empty.class"), /無効/);
 	await assert.rejects(bytecode(dir, "../Empty.class"), /相対パス/);

@@ -1,5 +1,5 @@
 import { logger } from "../src/platform/logger.ts";
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { rank } from "../ui/features/search/search.ts";
 test("fuzzy search preserves identity and ranks exact file names first", () => {

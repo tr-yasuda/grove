@@ -1,3 +1,4 @@
+import { logger } from "../src/platform/logger.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -14,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import {
 	assertOwner,
 	changes,
@@ -27,12 +28,12 @@ import {
 	write,
 } from "../src/git.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(context: TestContext) {
 	const dir = await mkdtemp(join(tmpdir(), "grove git-"));
 	const cwd = join(dir, "repo");
 	const env = process.env.ADE_WORKTREES;
 	process.env.ADE_WORKTREES = join(dir, "trees");
-	t.after(async () => {
+	context.onTestFinished(async () => {
 		if (env === undefined) delete process.env.ADE_WORKTREES;
 		else process.env.ADE_WORKTREES = env;
 		await rm(dir, { recursive: true, force: true });
@@ -56,8 +57,8 @@ async function fixture(t: TestContext) {
 	return { dir, cwd, git, put };
 }
 
-test("worktrees of the same session id are isolated and leave dirty main alone", async (t) => {
-	const { cwd, put } = await fixture(t);
+test("worktrees of the same session id are isolated and leave dirty main alone", async (context) => {
+	const { cwd, put } = await fixture(context);
 	await put("a", "local");
 	await mkdir(join(cwd, "sub"));
 	assert.equal(await root(join(cwd, "sub")), cwd);
@@ -81,8 +82,8 @@ test("worktrees of the same session id are isolated and leave dirty main alone",
 	await assert.rejects(createTree(cwd, "../bad"));
 });
 
-test("stable A/M/R/D checkpoints also preserve the staging area byte-for-byte", async (t) => {
-	const { cwd, git, put } = await fixture(t);
+test("stable A/M/R/D checkpoints also preserve the staging area byte-for-byte", async (context) => {
+	const { cwd, git, put } = await fixture(context);
 	const base = (await info(cwd)).head;
 	await put("a", "staged");
 	git("add", "a");
@@ -128,8 +129,8 @@ test("stable A/M/R/D checkpoints also preserve the staging area byte-for-byte", 
 	await assert.rejects(content(cwd, before, "../a"));
 });
 
-test("editor preserves BOM, executable bit and rejects stale writes and unsafe paths", async (t) => {
-	const { cwd, dir, put } = await fixture(t);
+test("editor preserves BOM, executable bit and rejects stale writes and unsafe paths", async (context) => {
+	const { cwd, dir, put } = await fixture(context);
 	await put("a", "\uFEFFtest\r\n");
 	await chmod(join(cwd, "a"), 0o755);
 	await write(cwd, "a", "\uFEFFtest\r\n", "new value");
@@ -157,8 +158,8 @@ test("editor preserves BOM, executable bit and rejects stale writes and unsafe p
 	assert.equal(await read(cwd, "a"), "new value");
 });
 
-test("two editor saves based on the same contents cannot both succeed", async (t) => {
-	const { cwd } = await fixture(t);
+test("two editor saves based on the same contents cannot both succeed", async (context) => {
+	const { cwd } = await fixture(context);
 	const [one, two] = await Promise.allSettled([
 		write(cwd, "a", "before\n", "one"),
 		write(cwd, "a", "before\n", "two"),
@@ -170,8 +171,8 @@ test("two editor saves based on the same contents cannot both succeed", async (t
 	assert.equal(await read(cwd, "a"), "three");
 });
 
-test("session requires its canonical checkout and repository registration", async (t) => {
-	const { dir, cwd } = await fixture(t);
+test("session requires its canonical checkout and repository registration", async (context) => {
+	const { dir, cwd } = await fixture(context);
 	const other = join(dir, "other");
 	const tree = await createTree(cwd, "session");
 	await assertOwner(tree, cwd);
@@ -188,9 +189,11 @@ test("session requires its canonical checkout and repository registration", asyn
 	await assert.rejects(assertOwner(clone, cwd), /登録されていません/);
 });
 
-if (process.env.ADE_BENCH === "1") {
-	test("10k file benchmark", async (t) => {
-		const { cwd, git, put } = await fixture(t);
+test.runIf(process.env.ADE_BENCH === "1")(
+	"10k file benchmark",
+	{ timeout: 120_000 },
+	async (context) => {
+		const { cwd, git, put } = await fixture(context);
 		for (let i = 0; i < 100; i++) {
 			await mkdir(join(cwd, `src${i}`));
 			await Promise.all(
@@ -212,15 +215,15 @@ if (process.env.ADE_BENCH === "1") {
 			const end = performance.now();
 			assert.equal(meta.files.length, 10004);
 			assert.equal(rows.length, 1);
-			t.diagnostic(
+			logger.info(
 				`info ${Math.round(listed - start)} ms, snapshot ${Math.round(pinned - listed)} ms, changes ${Math.round(end - pinned)} ms`,
 			);
 		}
-	});
-}
+	},
+);
 
-test("text and class readers share a bounded binary read", async (t) => {
-	const { cwd, put } = await fixture(t);
+test("text and class readers share a bounded binary read", async (context) => {
+	const { cwd, put } = await fixture(context);
 	const { bytecode } = await import("../src/modules/java/java.ts");
 	await put("empty", "");
 	assert.equal(await read(cwd, "empty"), "");
@@ -232,8 +235,8 @@ test("text and class readers share a bounded binary read", async (t) => {
 	await assert.rejects(bytecode(cwd, "Limit.class"), /8 MiB/);
 });
 
-test("session branch and diff queries revalidate checkout ownership", async (t) => {
-	const { cwd, dir } = await fixture(t);
+test("session branch and diff queries revalidate checkout ownership", async (context) => {
+	const { cwd, dir } = await fixture(context);
 	const { Service } = await import("../src/service.ts");
 	const service = new Service(":memory:", () => {});
 	try {
@@ -255,11 +258,11 @@ test("session branch and diff queries revalidate checkout ownership", async (t) 
 	}
 });
 
-test("a new checkout at a previous session path cannot receive the session's writes", async (t) => {
-	const { cwd, git } = await fixture(t);
+test("a new checkout at a previous session path cannot receive the session's writes", async (context) => {
+	const { cwd, git } = await fixture(context);
 	const { Service } = await import("../src/service.ts");
 	const service = new Service(":memory:", () => {});
-	t.after(() => service.store.db.close());
+	context.onTestFinished(() => service.store.db.close());
 	const session = await service.api.create(cwd, "Original");
 	git("worktree", "remove", "--", session.cwd);
 	git("worktree", "add", "--detach", "--", session.cwd, "HEAD");
@@ -269,26 +272,27 @@ test("a new checkout at a previous session path cannot receive the session's wri
 	);
 	assert.equal(await read(session.cwd, "a"), "before\n");
 });
-test("one linked checkout cannot borrow a sibling's Git registration", async (t) => {
-	const { cwd } = await fixture(t);
+test("one linked checkout cannot borrow a sibling's Git registration", async (context) => {
+	const { cwd } = await fixture(context);
 	const first = await createTree(cwd, "first");
 	const second = await createTree(cwd, "second");
 	await writeFile(join(first, ".git"), await readFile(join(second, ".git")));
 	await assert.rejects(assertOwner(first, cwd), /作業ツリー/);
 	await assertOwner(second, cwd);
 });
-test("legacy linked checkouts remain usable across branch changes", async (t) => {
-	const { cwd, git, dir } = await fixture(t);
+test("legacy linked checkouts remain usable across branch changes", async (context) => {
+	const { cwd, git, dir } = await fixture(context);
 	const legacy = join(dir, "abcd1234-legacy");
 	git("worktree", "add", "--detach", "--", legacy, "HEAD");
 	await assertOwner(legacy, cwd);
 	const owned = await createTree(cwd, "fresh");
 	git("-C", owned, "switch", "-qc", "changed");
 	await assertOwner(owned, cwd);
+	assert.equal(git("-C", owned, "branch", "--show-current").trim(), "changed");
 });
 
-test("worktree administration cannot redirect shared storage to another repository", async (t) => {
-	const { cwd, git, dir } = await fixture(t);
+test("worktree administration cannot redirect shared storage to another repository", async (context) => {
+	const { cwd, git, dir } = await fixture(context);
 	const checkout = await createTree(cwd, "linked");
 	const other = join(dir, "other");
 	git("init", "-q", other);
@@ -297,8 +301,8 @@ test("worktree administration cannot redirect shared storage to another reposito
 	await assert.rejects(assertOwner(checkout, cwd), /作業ツリー/);
 });
 
-test("equivalent worktree paths share the same save and checkpoint queue", async (t) => {
-	const { cwd } = await fixture(t);
+test("equivalent worktree paths share the same save and checkpoint queue", async (context) => {
+	const { cwd } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	let release!: () => void;
 	const paused = new Promise<void>((resolve) => {
@@ -319,8 +323,8 @@ test("equivalent worktree paths share the same save and checkpoint queue", async
 	assert.equal(started, true);
 });
 
-test("queued saves recheck ownership when their turn begins", async (t) => {
-	const { cwd, git } = await fixture(t);
+test("queued saves recheck ownership when their turn begins", async (context) => {
+	const { cwd, git } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	const tree = await createTree(cwd, "queued");
 	let pendingSave!: Promise<void>;
@@ -333,8 +337,8 @@ test("queued saves recheck ownership when their turn begins", async (t) => {
 	assert.equal(await read(tree, "a"), "before\n");
 });
 
-test("queued snapshots refuse a replacement worktree before creating private refs", async (t) => {
-	const { cwd, git } = await fixture(t);
+test("queued snapshots refuse a replacement worktree before creating private refs", async (context) => {
+	const { cwd, git } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	const tree = await createTree(cwd, "queued-snapshot");
 	let pendingSnapshot!: Promise<string>;

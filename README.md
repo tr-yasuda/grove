@@ -10,8 +10,8 @@ Node.js 24.24.0、npm 11.21.3、Git、Python 3、make、C++ コンパイラ、�
 node scripts/supply-chain.ts
 npm ci --ignore-scripts --no-audit
 # Node のヘッダーを含むディレクトリを使う。Nix の設定があれば優先する。
-export npm_config_nodedir="${npm_config_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
-test -f "$npm_config_nodedir/include/node/node.h" && npm rebuild --offline node-pty@1.1.0
+export npm_package_config_node_gyp_nodedir="${npm_package_config_node_gyp_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
+test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h" && npm rebuild --offline node-pty@1.1.0
 npm run build
 codex --version
 codex login status
@@ -20,7 +20,7 @@ npm start
 
 Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
 
-NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、上記手順を続ける。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は npm_config_nodedir をその親プレフィックスに設定する。node-gyp のキャッシュでは例として $HOME/.cache/node-gyp/24.24.0 が該当する。
+NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、上記手順を続ける。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は npm_package_config_node_gyp_nodedir をその親プレフィックスに設定する。node-gyp のキャッシュでは例として $HOME/.cache/node-gyp/24.24.0 が該当する。
 
 ## 最初のレビュー
 
@@ -55,6 +55,8 @@ NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、
 設定では変更対象の入力欄を選び、Ctrl か Alt を含むキーを押す。重複する割り当ては拒否する。Shift 連打と Monaco 内のキーは固定。ブランチ検索は先端コミットと内容比較、worktree 検索は対応するセッションへの移動に使う。未登録 worktree はパスを表示する。
 
 ## 開発とテスト
+
+`npm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `npm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 npm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
 
 Vite と Vitest は `vite.config.ts` を共有する。編集後は `npm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
 

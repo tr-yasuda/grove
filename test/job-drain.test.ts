@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { setTimeout as sleep } from "node:timers/promises";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { jobs } from "../src/modules/build/jobs.ts";
@@ -25,7 +25,9 @@ test(
 		const directory = mkdtempSync(join(tmpdir(), "grove-inherited-"));
 		const checkout = join(directory, "checkout");
 		mkdirSync(checkout);
-		context.after(() => rmSync(directory, { recursive: true, force: true }));
+		context.onTestFinished(() =>
+			rmSync(directory, { recursive: true, force: true }),
+		);
 		writeFileSync(join(checkout, "build.gradle"), "");
 		writeFileSync(
 			join(checkout, "gradlew"),

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Service } from "../src/service.ts";
 import { Store } from "../src/store.ts";
@@ -18,7 +18,7 @@ async function workspace(context: TestContext) {
 	process.env.ADE_WORKTREES = join(root, "trees");
 	const database = join(root, "state.sqlite");
 	const service = new Service(database, () => {});
-	context.after(async () => {
+	context.onTestFinished(async () => {
 		await service.shutdown();
 		if (service.store.db.isOpen) service.store.db.close();
 		rmSync(root, { recursive: true, force: true });

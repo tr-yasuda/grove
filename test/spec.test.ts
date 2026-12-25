@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -15,7 +15,7 @@ test(
 		skip: process.platform === "win32",
 		timeout: 30000,
 	},
-	async (t) => {
+	async (testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-model-"));
 		const repo = join(dir, "repo");
 		mkdirSync(repo);
@@ -47,7 +47,7 @@ test(
 				await sleep(10);
 			}
 		}
-		t.after(async () => {
+		testContext.onTestFinished(async () => {
 			for (const task of app.tasks.values()) {
 				task.cancelled = true;
 				task.agent.close();

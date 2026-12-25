@@ -125,3 +125,14 @@ Vitest 95件、Node 106件、型検査、Lint、依存元と完全性の検査�
 Vite と Vitest は vite.config.ts を共有する。Oxlint と Oxfmt は npm の最小公開日数を適用して完全バージョンで固定した。別ディレクトリで npm ci --offline --ignore-scripts と小規模なビルドを実施。型なしの any、console、未使用変数、画像の代替テキスト欠落、限定実行と検証のないテストを含むサンプルで Oxlint が失敗し、整形違反も Oxfmt が拒否した。警告と不要な抑制コメントは CI の失敗とする。
 
 キーボード操作可能なペイン境界、モーダル内での初期フォーカスはファイルを限定してルールを調整。型推論された Vitest のモックに型引数を重複して書く規則は無効。Oxfmt の検査対象からは生成物、計測データと npm ロックファイルを除く。ロックファイルには別途 npm run check:deps と npm ci を使う。
+
+## Vitest 統合と CI の警告
+
+Node のテスト23ファイル120件を Vitest へ移した。Git、SQLite、実プロセス、ファイル障害注入を維持し、テストごとの終了処理とモック復元を Vitest に移行。従来の124件を合わせ、通常実行は55ファイル244件。1万ファイルの任意計測は ADE_BENCH=1 のときだけ追加で実行する。ファイル保存と永続化を繰り返す2つのプロパティには個別の時間制限を設けた。
+
+[依存レビューのログ](https://github.com/tr-yasuda/grove/actions/runs/51728392144/job/159911412367)の警告22件は、すべて OpenSSF Scorecard の評価が3未満のパッケージ。該当する名前を package-lock.json の全エントリーと照合した。
+
+- 実行用の直接依存は react-icons 5.7.0 の1件。
+- 開発用21件は Quint とその依存（antlr4ts、cli-progress、eol、json-bigint、line-column、seedrandom、bignumber.js）、DOM テスト関連（decimal.js、is-potential-custom-element-name、saxes、symbol-tree、require-from-string）、その他の開発ツール（@jridgewell/resolve-uri、color-name、debug、escalade、estree-walker、get-caller-file、progress、require-directory、siginfo）。
+- スコアは依存元の開発手順を評価する指標。npm audit で既知の脆弱性が検出されなくても、供給元の安全性は保証されない。閾値は下げず、更新時には親依存、配布物の変更、インストールスクリプト、固定した integrity を再確認する。
+- Linux ジョブで出た npm の nodedir 設定警告は node-gyp の npm_package_config_node_gyp_nodedir へ移行し、別ディレクトリで Node 24.24.0 のヘッダーを使ったオフラインビルドを確認した。

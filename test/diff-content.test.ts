@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile, mkdir, symlink } from "node:fs/promises";
@@ -13,7 +13,7 @@ test(
 	},
 	async (context) => {
 		const cwd = await mkdtemp(join(tmpdir(), "grove-diff-"));
-		context.after(() => rm(cwd, { recursive: true, force: true }));
+		context.onTestFinished(() => rm(cwd, { recursive: true, force: true }));
 		const git = (...args: string[]) =>
 			execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 		git("init", "-q");

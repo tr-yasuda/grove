@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { propertySettings } from "./properties/settings.ts";
 import * as fc from "fast-check";
 import { migrateAndRecover } from "../src/persistence/migrations.ts";

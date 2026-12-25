@@ -23,7 +23,7 @@
 
 ```bash
 FC_SEED=42 FC_PATH='5:1:0:0:3:1:4:6:5' node_modules/.bin/vitest run ui/features/search/searchIndex.property.test.ts -t 'matches exactly'
-FC_SEED=4242 FC_PATH='0:0:2:2:2:2' node --test test/turn-persistence.property.test.ts
+FC_SEED=4242 FC_PATH='0:0:2:2:2:2' node_modules/.bin/vitest run test/turn-persistence.property.test.ts
 ```
 
 - 検索の旧実装では、異なる2文字 💡🌀 のサロゲートを組み合わせて 🜀 に一致した。固定した回帰試験と通常の生成試験で検査する。
