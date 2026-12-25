@@ -8,6 +8,10 @@ import {
 import { flushSync } from "react-dom";
 import { call } from "../../shared/bridge.ts";
 
+// 比較モデルと同じく、変更前後の本文を合わせて8 MiBまで保持する。
+const PREVIOUS_DIFF_LIMIT_UTF16 = (8 * 1024 * 1024) / 2;
+type Preview = { key: string; before?: string; after: string };
+
 type PreviewSource = {
 	id: string;
 	current?: string;
@@ -29,17 +33,18 @@ export function usePreview({
 	canReload,
 	reportError,
 }: PreviewSource) {
-	const [preview, setPreview] = useState<{
-		key: string;
-		before?: string;
-		after: string;
-	}>();
+	const [preview, setPreview] = useState<Preview>();
+	const previousDiff = useRef<Preview | undefined>(undefined);
+	useLayoutEffect(() => {
+		previousDiff.current = undefined;
+	}, [id, base, rev, editing]);
 	const [failure, setFailure] = useState<{ key: string; message: string }>();
 	const [attempt, setAttempt] = useState(0);
 	const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
 	const compiled = editing && /\.class$/i.test(current || "");
 	const [generation, setGeneration] = useState(0);
 	const reloadRequest = useRef(0);
+	// 編集中に Git の版だけが変わっても、未保存のエディターを作り直さない。
 	const keyAt = (fileGeneration: number) =>
 		JSON.stringify([
 			id,
@@ -72,14 +77,10 @@ export function usePreview({
 		setFailure(undefined);
 		setAttempt((previousAttempt) => previousAttempt + 1);
 	}
-	function readContent(current: string) {
-		return isImage
-			? call("image", id, current).then((after) => ({ after }))
-			: compiled
-				? call("bytecode", id, current).then((after) => ({ after }))
-				: editing
-					? call("read", id, current).then((after) => ({ after }))
-					: call("diff", id, base, rev, current, previous ?? current);
+	function readContent(path: string) {
+		if (!editing) return call("diff", id, base, rev, path, previous ?? path);
+		const method = isImage ? "image" : compiled ? "bytecode" : "read";
+		return call(method, id, path).then((after) => ({ after }));
 	}
 	function reloadPreview() {
 		if (!editing || warning || !current) {
@@ -112,14 +113,26 @@ export function usePreview({
 				if (stillClean()) reportError(String(error));
 			});
 	}
-	// Git revisions can change while editing. Only the source key and an
-	// explicit retry should trigger a load, using the latest preview state.
+	function replacePreview(next: Preview) {
+		const canRetain =
+			!editing &&
+			preview?.before !== undefined &&
+			preview.before.length + preview.after.length <= PREVIOUS_DIFF_LIMIT_UTF16;
+		previousDiff.current = canRetain ? preview : undefined;
+		setPreview(next);
+	}
 	const loadPreview = useEffectEvent(() => {
 		const request = ++reloadRequest.current;
 		if (!current || preview?.key === key) return;
+		const cached = previousDiff.current;
+		if (!editing && cached?.key === key) {
+			replacePreview(cached);
+			return;
+		}
 		void readContent(current)
 			.then((content) => {
-				if (request === reloadRequest.current) setPreview({ ...content, key });
+				if (request !== reloadRequest.current) return;
+				replacePreview({ ...content, key });
 			})
 			.catch((error) => {
 				if (request === reloadRequest.current) setWarning(String(error));

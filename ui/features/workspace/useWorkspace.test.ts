@@ -84,9 +84,13 @@ async function openTwoReviews() {
 	const changes = vi.fn(() => [
 		{ path: "index.ts", oldPath: "index.ts", status: "M" },
 	]);
+	const readDiff = vi.fn((revision: unknown, _path: unknown) => ({
+		before: "original",
+		after: revision,
+	}));
 	window.grove = {
 		on: () => () => {},
-		invoke: async (method, sessionId, _base, revision) => {
+		invoke: async (method, sessionId, _base, revision, path) => {
 			switch (method) {
 				case "list":
 					return Array.from(revisions.keys(), (id) => ({
@@ -108,7 +112,7 @@ async function openTwoReviews() {
 				case "changes":
 					return changes();
 				case "diff":
-					return { before: "original", after: revision };
+					return readDiff(revision, path);
 				default:
 					throw Error(method);
 			}
@@ -124,6 +128,7 @@ async function openTwoReviews() {
 	expect(changes).toHaveBeenCalledTimes(2);
 	inspect.mockClear();
 	changes.mockClear();
+	readDiff.mockClear();
 	vi.useFakeTimers();
 	return {
 		result,
@@ -133,8 +138,18 @@ async function openTwoReviews() {
 		completedAt,
 		inspect,
 		changes,
+		readDiff,
 	};
 }
+
+it("最後に選んだセッションでは150msで外部変更の再検査を始める", async () => {
+	const { navigate, inspect, revisions, preview } = await openTwoReviews();
+	revisions.set("alpha", "alpha-new");
+	await navigate("alpha");
+	await act(async () => vi.advanceTimersByTimeAsync(150));
+	expect(inspect.mock.calls).toEqual([["alpha"]]);
+	expect(preview()).toBe("alpha-new");
+});
 
 it("切り替え途中の走査を取り消し、移動先が決まってからキャッシュ済みのプレビューを再検証する", async () => {
 	const { result, navigate, preview, revisions, inspect, changes } =
@@ -680,4 +695,40 @@ it("検索中の連続通知をまとめ、パレットを閉じなくても最�
 	notify("east");
 	await act(() => vi.advanceTimersByTimeAsync(100));
 	expect(refreshes).toBe(2);
+});
+
+async function openTwoFiles(before = "original") {
+	const workspace = await openTwoReviews();
+	workspace.changes.mockReturnValue(
+		["a.ts", "b.ts"].map((path) => ({ path, oldPath: path, status: "M" })),
+	);
+	workspace.readDiff.mockImplementation((revision, path) => ({
+		before,
+		after: `${revision}/${path}`,
+	}));
+	await act(async () => workspace.result.current.setBaseRevision("another"));
+	const open = (path: string) =>
+		act(async () => workspace.result.current.openView(false, path));
+	return { ...workspace, open };
+}
+
+it("同じ比較で二つの変更を往復しても本文を再取得せず、版が変われば読み直す", async () => {
+	const { result, revisions, preview, readDiff, open } = await openTwoFiles();
+	expect(preview()).toBe("bravo-1/a.ts");
+	await open("b.ts");
+	expect(preview()).toBe("bravo-1/b.ts");
+	await open("a.ts");
+	expect(preview()).toBe("bravo-1/a.ts");
+	expect(readDiff).toHaveBeenCalledTimes(2);
+	revisions.set("bravo", "bravo-2");
+	await act(async () => result.current.refreshChanges());
+	expect(preview()).toBe("bravo-2/a.ts");
+	expect(readDiff).toHaveBeenCalledTimes(3);
+});
+
+it("変更前後の本文がUTF-16で合計8MiBを超える比較は別のファイルから戻るときに読み直す", async () => {
+	const { readDiff, open } = await openTwoFiles("a".repeat(4 * 1024 * 1024));
+	await open("b.ts");
+	await open("a.ts");
+	expect(readDiff).toHaveBeenCalledTimes(3);
 });
