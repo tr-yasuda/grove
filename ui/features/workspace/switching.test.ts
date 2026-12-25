@@ -47,3 +47,52 @@ it("evicts the oldest inactive views first and releases their budget on activati
 	views.remember("new", review(Array<string>(50_000).fill("y".repeat(100))));
 	expect(views.take("third")).toBeDefined();
 });
+
+function deleted(count: number, length: number) {
+	const prefix = "d".repeat(length);
+	return Array.from({ length: count }, (_, i) => {
+		const path = prefix + i;
+		return { status: "D", path, oldPath: path };
+	});
+}
+
+it("rejects 10k long deleted paths even when the target checkout is empty", () => {
+	const views = new Views();
+	const empty = review([]);
+	views.remember("alpha", empty);
+	views.remember("alpha", {
+		...empty,
+		comparison: { key: "deletions", changes: deleted(10_000, 2_000) },
+	});
+	expect(views.take("alpha")).toBeUndefined();
+	views.remember("alpha", empty);
+	expect(views.take("alpha")).toBeDefined();
+});
+
+it("combines listing and both rename paths in the per-view budget", () => {
+	const views = new Views();
+	const changes = Array.from({ length: 5_000 }, (_, i) => ({
+		status: "R",
+		path: "a".repeat(600) + i,
+		oldPath: "b".repeat(600) + i,
+	}));
+	views.remember("alpha", {
+		...review(changes.map((change) => change.path)),
+		comparison: { key: "renames", changes },
+	});
+	expect(views.take("alpha")).toBeUndefined();
+});
+
+it("evicts older listings when comparison paths fill the shared budget", () => {
+	const views = new Views();
+	for (const name of ["first", "second"]) {
+		views.remember(name, review(Array<string>(50_000).fill("x".repeat(130))));
+	}
+	views.remember("third", {
+		...review([]),
+		comparison: { key: "deletions", changes: deleted(5_000, 600) },
+	});
+	expect(views.take("first")).toBeUndefined();
+	expect(views.take("second")).toBeDefined();
+	expect(views.take("third")).toBeDefined();
+});

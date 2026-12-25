@@ -1,8 +1,8 @@
 import { createFileIndex } from "./fileIndex.ts";
 import { type Result, rankGroups, searchText } from "./search.ts";
 
-// Match the maximum history window returned by the event store.
-const HISTORY_LIMIT = 5_000;
+// The SQLite and renderer windows are checked together in test/search.test.ts.
+const SEARCH_HISTORY_LIMIT = 10_000;
 
 function indexResults(rows: Result[] = []) {
 	return { rows, keys: rows.map(searchText) };
@@ -31,10 +31,10 @@ export function createSearchIndex() {
 			historyEntries = {
 				rows: newEntries.rows
 					.concat(historyEntries.rows)
-					.slice(0, HISTORY_LIMIT),
+					.slice(0, SEARCH_HISTORY_LIMIT),
 				keys: newEntries.keys
 					.concat(historyEntries.keys)
-					.slice(0, HISTORY_LIMIT),
+					.slice(0, SEARCH_HISTORY_LIMIT),
 			};
 		}
 		return {

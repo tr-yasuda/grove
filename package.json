@@ -24,6 +24,7 @@
 		"test:pbt": "vitest run .property.test.ts",
 		"fuzz": "node test/fuzz/run.ts",
 		"perf:search": "BENCH_REQUIRE_P95=1 node test/perf.ts",
+		"perf:search-scale": "node test/search-scale.ts",
 		"test:ui": "vitest run ui",
 		"format": "oxfmt --write .",
 		"format:check": "oxfmt --check ."

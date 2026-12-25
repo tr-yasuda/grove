@@ -1,3 +1,5 @@
+import { Store } from "../src/store.ts";
+import { createSearchIndex } from "../ui/features/search/searchIndex.ts";
 import { logger } from "../src/platform/logger.ts";
 import { test } from "vitest";
 import assert from "node:assert/strict";
@@ -23,4 +25,54 @@ test("100k paths return a bounded result set", () => {
 	assert.equal(rank(paths, "idx").length, 60);
 	logger.info("100k broad fuzzy query (ms)", Math.round(performance.now() - t));
 	assert.equal(rank(paths, "99999idx")[0], paths[99999]);
+});
+
+test("the SQLite window and incremental worker index both keep the latest 10,000 messages", () => {
+	const store = new Store(":memory:");
+	try {
+		const sid = "batch";
+		store.add({
+			id: sid,
+			repo: "repo",
+			cwd: "tree",
+			name: "Search",
+			base: "base",
+			state: "ready",
+			archived: 0,
+		});
+		store.atomic(() => {
+			store.log(sid, "user", "先頭の発言");
+			for (let i = 1; i < 10000; i++)
+				store.log(sid, "assistant", "response " + i);
+		});
+		const entries = (after = 0) =>
+			store.history(after).map(({ seq, text, sid }) => ({
+				seq,
+				label: text,
+				id: sid,
+				type: "History",
+			}));
+		const historyEntries = entries();
+		assert.equal(historyEntries.length, 10000);
+		const search = createSearchIndex();
+		const options = { query: "先発", slot: 0 };
+		assert.deepEqual(
+			search({ ...options, id: 1, files: [], historyEntries }).results,
+			[historyEntries.at(-1)],
+		);
+		store.log(sid, "user", "最新の発言");
+		const delta = entries(historyEntries[0].seq);
+		assert.equal(delta.length, 1);
+		assert.equal(entries().at(-1)?.label, "response 1");
+		assert.deepEqual(
+			search({ ...options, id: 2, historyEntries: delta }).results,
+			[],
+		);
+		assert.deepEqual(
+			search({ ...options, id: 3, query: "新発" }).results,
+			delta,
+		);
+	} finally {
+		store.db.close();
+	}
 });

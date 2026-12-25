@@ -1,3 +1,4 @@
+import { sessionContexts } from "../sessions/sessionContext.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import type { Meta } from "../../shared/bridge.ts";
@@ -57,6 +58,17 @@ export function Palette({
 				);
 	// Pending state changes on input. Keep the existing options mounted and
 	// suppress activation until the worker publishes the matching query.
+	const contexts = useMemo(() => sessionContexts(sessions), [sessions]);
+	const historyLabels = useMemo(
+		() =>
+			new Map(
+				sessions.map((session) => [
+					session.id,
+					[contexts.get(session.id), session.name].filter(Boolean).join(" · "),
+				]),
+			),
+		[sessions, contexts],
+	);
 	const options = useMemo(
 		() =>
 			results.slice(0, visibleCount).map((result, resultIndex) => (
@@ -80,12 +92,22 @@ export function Palette({
 				>
 					<small>{ja(result.type)}</small>
 					<span className="ellipsis">{result.alias ?? result.label}</span>
-					{result.type === "History" && (
+					{result.type === "Session" &&
+						result.id &&
+						contexts.has(result.id) && (
+							<small
+								className="ellipsis ml-auto max-w-1/2"
+								title={contexts.get(result.id)}
+							>
+								{contexts.get(result.id)}
+							</small>
+						)}
+					{result.type === "History" && result.id && (
 						<small
-							className="ellipsis"
-							style={{ marginLeft: "auto", maxWidth: "30%" }}
+							className="ellipsis ml-auto max-w-1/2"
+							title={historyLabels.get(result.id)}
 						>
-							{sessions.find((session) => session.id === result.id)?.name}
+							{historyLabels.get(result.id)}
 						</small>
 					)}
 					{result.type === "Command" && (
@@ -96,7 +118,15 @@ export function Palette({
 					)}
 				</button>
 			)),
-		[results, sessions, selectedIndex, select, bindings, visibleCount],
+		[
+			contexts,
+			results,
+			historyLabels,
+			selectedIndex,
+			select,
+			bindings,
+			visibleCount,
+		],
 	);
 	const title = ja(commands ? "Commands" : "Search everywhere");
 	// a fresh result list can replace the active row without changing its index.

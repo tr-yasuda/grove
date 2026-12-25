@@ -326,6 +326,8 @@ try {
 	const { features, parallel } = await import("./features.ts");
 	await features(page, service, id);
 	await parallel(page, service, repo);
+	const { chooseProject } = await import("./search-journey.ts");
+	await chooseProject(page, service, repo);
 	assert.deepEqual(errors, []);
 	logger.info(
 		"OK: create, run, Monaco selection, review, revision, persistence, Shift Shift fuzzy search editor save, keyboard resizing, bilingual settings and palette navigation",

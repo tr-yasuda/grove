@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 // The launcher creates a unique profile so the test never touches a real session.
 import { app, dialog } from "electron";
@@ -62,13 +63,19 @@ void app.whenReady().then(async () => {
 			win.focus();
 			await wait("document.activeElement.matches('.xterm-helper-textarea')");
 			// Use real Chromium key events. No direct PTY setup or input over IPC.
-			for (const keyCode of "pwd") {
-				wc.sendInputEvent({ type: "keyDown", keyCode });
-				wc.sendInputEvent({ type: "char", keyCode });
-				wc.sendInputEvent({ type: "keyUp", keyCode });
-			}
-			wc.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
-			wc.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+			const press = (keyCode, modifiers = []) => {
+				wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+				wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+			};
+			const type = (text) => {
+				for (const keyCode of text) {
+					wc.sendInputEvent({ type: "keyDown", keyCode });
+					wc.sendInputEvent({ type: "char", keyCode });
+					wc.sendInputEvent({ type: "keyUp", keyCode });
+				}
+			};
+			type("pwd");
+			press("Enter");
 			await wait(`window.output.includes(${JSON.stringify(s.cwd)})`);
 			await wait(
 				`document.querySelector('.xterm-rows').textContent.includes(${JSON.stringify(s.cwd)})`,
@@ -97,11 +104,80 @@ void app.whenReady().then(async () => {
 					/無効なターミナルサイズ/,
 				);
 			}
+			// With only two sessions, traversing in the wrong direction also passes.
+			const middle = await rpc("create", join(tmp, "repo"), "Middle session");
+			const other = await rpc("create", join(tmp, "repo"), "Other terminal");
+			await wait("document.querySelectorAll('.sessions button').length === 3");
+			assert.deepEqual(
+				await js(
+					"Array.from(document.querySelectorAll('.sessions button'), b => b.title)",
+				),
+				[other.cwd, middle.cwd, s.cwd],
+			);
+			mkdirSync(join(s.cwd, "alpha"));
+			mkdirSync(join(other.cwd, "beta"));
+			const switchTo = async (target, reverse = false) => {
+				press("Tab", reverse ? ["control", "shift"] : ["control"]);
+				await wait(`document.querySelector('.sessions .selected')?.title === ${JSON.stringify(target.cwd)}
+					&& document.activeElement.matches('.xterm-helper-textarea')
+					&& document.activeElement.getClientRects().length > 0`);
+			};
+			await js(`window.streams = {};
+				window.grove.on((id, data) => {
+					if (data) window.streams[id] = (window.streams[id] ?? "") + data;
+				}); void 0`);
+			const finishPwd = async (session, suffix, folder = "") => {
+				const path = join(session.cwd, folder);
+				const marker = "done" + (folder || "root");
+				// Match consecutive output lines, excluding prompts and command echoes.
+				type(suffix + " && echo " + marker);
+				press("Enter");
+				const lines = JSON.stringify("\r\n" + path + "\r\n" + marker + "\r\n");
+				await wait(
+					`window.streams[${JSON.stringify(session.id)}]?.includes(${lines})`,
+				);
+				await wait(
+					`document.activeElement.closest('.xterm').querySelector('.xterm-rows').textContent.includes(${JSON.stringify(path + marker)})`,
+				);
+			};
+			// Leave separate unfinished commands in each shell. Neither half
+			// should leak into the other session when focus changes.
+			type("cd alpha");
+			press("Enter");
+			type("p");
+			await switchTo(other);
+			// Focus can move before the new shell has attached and emitted its prompt.
+			await wait(`!!window.streams[${JSON.stringify(other.id)}]`);
+			await finishPwd(other, "pwd");
+			type("cd beta");
+			press("Enter");
+			type("pw");
+			await switchTo(s, true);
+			await finishPwd(s, "wd", "alpha");
+			await switchTo(other);
+			await finishPwd(other, "d", "beta");
+			await switchTo(s, true);
+			const streams = await js("window.streams");
+			assert.match(streams[s.id], /cd alpha/);
+			assert.doesNotMatch(streams[s.id], /cd beta/);
+			assert.match(streams[other.id], /cd beta/);
+			assert.doesNotMatch(streams[other.id], /cd alpha/);
+			assert(!streams[s.id].includes(other.cwd));
+			assert(!streams[other.id].includes(s.cwd));
+			logger.info(
+				"PASS Ctrl+Tab and Ctrl+Shift+Tab preserve separate PTY directories and partial commands",
+			);
 			logger.info(
 				"PASS Electron renderer, preload, IPC, worktree, Codex fixture, Monaco, review and PTY",
 			);
 		} else {
-			const [s] = await rpc("list");
+			const s = (await rpc("list")).find(
+				(row) => row.name === "Desktop session",
+			);
+			assert(s);
+			await wait(
+				`document.querySelector('.sessions .selected')?.title === ${JSON.stringify(s.cwd)}`,
+			);
 			assert.equal(s.state, "completed");
 			const d = await rpc("detail", s.id);
 			assert(d.notes[0].sent > 0);

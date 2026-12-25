@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { sessionContexts } from "./sessionContext.ts";
+import { useMemo, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { short } from "../../shared/common.tsx";
@@ -54,6 +55,7 @@ export function SessionList({
 			);
 		}
 	}
+	const contexts = useMemo(() => sessionContexts(sessions), [sessions]);
 	const selectedSession = sessions.find((session) => session.id === id);
 	const active =
 		selectedSession?.state === "running" ||
@@ -97,7 +99,8 @@ export function SessionList({
 							<span className="ellipsis">
 								{session.name}
 								<small>
-									{short(session.repo)} · {ja(session.state)}
+									{contexts.get(session.id) ?? short(session.repo)} ·{" "}
+									{ja(session.state)}
 								</small>
 							</span>
 						</button>

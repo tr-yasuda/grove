@@ -203,8 +203,11 @@ test(
 			await shells.attach(s.id, 100, 30);
 			shells.input(s.id, 'printf "GROVE[%s]\\n" "$PWD"\r');
 			await until(() => log.includes(`GROVE[${s.cwd}]`));
+			await shells.close();
+			assert.match(log, /シェルが終了/);
+			await assert.rejects(shells.attach(s.id, 90, 20), /終了/);
 		} finally {
-			shells.close();
+			await shells.close();
 			app.store.db.close();
 			vi.stubEnv("SHELL", prior);
 		}
@@ -319,10 +322,12 @@ test(
 		try {
 			const { id } = await app.api.create(repo, "history");
 			app.store.atomic(() => {
-				for (let n = 0; n < 5010; n++) app.store.log(id, "delta", `event${n}`);
+				for (let n = 0; n < 10_010; n++)
+					app.store.log(id, "delta", `event${n}`);
 			});
 			const all = app.api.history();
-			assert.equal(all.length, 5000);
+			assert.equal(all.length, 10_000);
+			assert.equal(all.at(-1)?.text, "event10");
 			const cursor = all[0].seq;
 			assert.deepEqual(app.api.history(cursor), []);
 			app.store.log(id, "command", "not a message");

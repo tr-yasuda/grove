@@ -43,6 +43,7 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.equal(method,phase)
     assert.equal(params.threadId,threadId)
     const text=params.input[0].text
+    if(process.env.GROVE_FIXTURE_REVIEW_LOG) writeFileSync(process.env.GROVE_FIXTURE_REVIEW_LOG,JSON.stringify(params.input)+"\n",{flag:"a"})
     if(text==='already completed'){
       notify('item/agentMessage/delta',{turnId:'foreign',itemId:'m',delta:'not ours'})
       notify('item/agentMessage/delta',{itemId:'m',delta:'届いた'})
@@ -77,6 +78,10 @@ for await (const line of createInterface({input:process.stdin})) {
     }
     send({id,result:{turn:{id:turnId,status:'inProgress'}}})
     notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
+    if(text==='append then crash'){
+      writeFileSync('initial.ts','// appended\n',{flag:'a'})
+      process.exit(37) // No item/completed or turn/completed.
+    }
     if(text==='invalid utf8'){
       const event = JSON.stringify({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'m',delta:'placeholder'}})
       const [before, after] = event.split('placeholder')

@@ -3,7 +3,7 @@ import { activitySchema, checkpointSchema } from "./records.ts";
 // Bound each renderer IPC page and the in-memory conversation search index.
 const ACTIVITY_PAGE_SIZE = 150;
 const HISTORY_EXCERPT_CHARS = 4096;
-const SEARCH_HISTORY_LIMIT = 5000;
+const SEARCH_HISTORY_LIMIT = 10_000;
 
 export class ActivityRepository {
 	private readonly database: DatabaseSync;

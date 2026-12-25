@@ -9,10 +9,14 @@ const MAX_VIEW_PATH_BYTES = PATH_CACHE_BYTES / 2;
 const PATH_OVERHEAD_BYTES = 32;
 const UTF16_UNIT_BYTES = 2;
 
+function pathCost(path: string) {
+	return PATH_OVERHEAD_BYTES + path.length * UTF16_UNIT_BYTES;
+}
+
 function estimatePathBytes(paths: string[]) {
 	let bytes = 0;
 	for (const path of paths) {
-		bytes += PATH_OVERHEAD_BYTES + path.length * UTF16_UNIT_BYTES;
+		bytes += pathCost(path);
 		if (bytes > MAX_VIEW_PATH_BYTES) break;
 	}
 	return bytes;
@@ -42,13 +46,17 @@ export class Views {
 		if (!id) return;
 		this.cached.delete(id);
 		const paths = state.meta.files;
-		const pathBytes = this.estimates.get(paths) ?? estimatePathBytes(paths);
+		const changes = state.comparison?.changes ?? [];
+		if (changes.length > MAX_CHANGES_PER_VIEW) return;
+		let pathBytes = this.estimates.get(paths) ?? estimatePathBytes(paths);
 		this.estimates.set(paths, pathBytes);
-		if (
-			pathBytes > MAX_VIEW_PATH_BYTES ||
-			(state.comparison?.changes.length ?? 0) > MAX_CHANGES_PER_VIEW
-		)
-			return;
+		if (pathBytes > MAX_VIEW_PATH_BYTES) return;
+		// A listing can be reused with a different comparison. Budget both
+		// retained fields separately, even when their text matches the listing.
+		for (const { path, oldPath } of changes) {
+			pathBytes += pathCost(path) + pathCost(oldPath);
+			if (pathBytes > MAX_VIEW_PATH_BYTES) return;
+		}
 		const data = state.preview;
 		const preview =
 			!state.editing &&

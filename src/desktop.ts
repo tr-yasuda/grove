@@ -179,34 +179,35 @@ export async function start() {
 	app.on("window-all-closed", () => {});
 	win.on("closed", () => {
 		draining = true;
-		terminals.close();
-		void Promise.allSettled([service.shutdown(), ...pendingMutations]).then(
-			() => {
-				// A cancellation may fail to commit only after the window has gone.
-				// Keep the database and profile lease alive while recovery is possible.
-				while (!discardKnownOutcomes && service.hasPendingOutcomes) {
-					const answer = dialog.showMessageBoxSync({
-						type: "warning",
-						message: dialogText("終了処理中に実行結果を保存できませんでした。"),
-						detail: dialogText(
-							"保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。",
-						),
-						buttons: [dialogText("保存を再試行"), dialogText("保存せずに終了")],
-						defaultId: 0,
-						cancelId: 0,
-					});
-					if (answer === 1) break;
-					try {
-						service.retryAfterShutdown();
-					} catch {
-						// Keep the failed transaction available for another explicit retry.
-					}
+		void Promise.allSettled([
+			terminals.close(),
+			service.shutdown(),
+			...pendingMutations,
+		]).then(() => {
+			// A cancellation may fail to commit only after the window has gone.
+			// Keep the database and profile lease alive while recovery is possible.
+			while (!discardKnownOutcomes && service.hasPendingOutcomes) {
+				const answer = dialog.showMessageBoxSync({
+					type: "warning",
+					message: dialogText("終了処理中に実行結果を保存できませんでした。"),
+					detail: dialogText(
+						"保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。",
+					),
+					buttons: [dialogText("保存を再試行"), dialogText("保存せずに終了")],
+					defaultId: 0,
+					cancelId: 0,
+				});
+				if (answer === 1) break;
+				try {
+					service.retryAfterShutdown();
+				} catch {
+					// Keep the failed transaction available for another explicit retry.
 				}
-				service.store.db.close();
-				draining = false;
-				app.quit();
-			},
-		);
+			}
+			service.store.db.close();
+			draining = false;
+			app.quit();
+		});
 	});
 	await win.loadURL(url);
 	return win;

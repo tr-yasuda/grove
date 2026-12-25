@@ -109,7 +109,7 @@ test(
 			}
 			assert.match(output, /PTY\[0\]/);
 		} finally {
-			shells.close();
+			await shells.close();
 			await service.shutdown();
 			service.store.db.close();
 		}

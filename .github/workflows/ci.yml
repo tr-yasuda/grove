@@ -70,6 +70,8 @@ jobs:
         run: pnpm run fuzz
       - run: pnpm run build
       - run: pnpm run e2e
+      - name: Search 100,000 files and 10,000 messages in Chromium
+        run: pnpm run perf:search-scale
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
       - run: node scripts/stage-linux.ts
       - run: sh test/staged-linux.sh

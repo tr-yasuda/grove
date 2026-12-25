@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	rmSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { test, type TestContext } from "vitest";
@@ -421,6 +427,65 @@ test(
 			assert.equal(reopened.get(second.id).state, "completed");
 		} finally {
 			reopened.db.close();
+		}
+	},
+);
+
+test(
+	"a provider exiting after append but before completion is not replayed on reopen or the next turn",
+	opts,
+	async (context) => {
+		const { service, id, database } = await workspace(context);
+		const { cwd, repo } = service.store.get(id);
+		const file = "initial.ts";
+		const before = "// initial\n";
+		const after = before + "// appended\n";
+		const checkFiles = () => {
+			assert.equal(readFileSync(join(cwd, file), "utf8"), after);
+			assert.equal(readFileSync(join(repo, file), "utf8"), before);
+		};
+		const prompt = "append then crash";
+		service.api.run(id, prompt);
+		await idle(service, id);
+		assert.equal(service.store.get(id).state, "failed");
+		const history = service.api.detail(id);
+		assert.equal(history.events.at(-1)?.kind, "error");
+		assert.match(history.events.at(-1)?.text ?? "", /\b37\b/);
+		checkFiles();
+		await service.shutdown();
+		service.store.db.close();
+
+		const reopened = new Service(database, () => {});
+		try {
+			assert.equal(reopened.api.list()[0].state, "failed");
+			const detail = reopened.api.detail(id);
+			assert.deepEqual(detail, history);
+			const start = detail.points.find((point) => point.label === "Before");
+			const end = detail.points.find((point) => point.label === "After");
+			assert.ok(start && end);
+			assert.equal((await reopened.api.inspect(id)).rev, end.rev);
+			assert.deepEqual(
+				await reopened.api.diff(id, start.rev, end.rev, file, file),
+				{ before, after },
+			);
+			assert.equal(reopened.tasks.size, 0);
+			checkFiles();
+
+			const next = "verify checkout";
+			reopened.api.run(id, next);
+			await idle(reopened, id);
+			assert.equal(reopened.store.get(id).state, "completed");
+			assert.deepEqual(
+				reopened.api
+					.detail(id)
+					.events.filter((e) => e.kind === "user")
+					.map((e) => e.text),
+				[prompt, next],
+			);
+			checkFiles();
+		} finally {
+			await reopened.shutdown();
+			reopened.store.db.close();
 		}
 	},
 );
