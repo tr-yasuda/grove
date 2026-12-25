@@ -99,6 +99,24 @@ for await (const line of createInterface({input:process.stdin})) {
       process.stdout.write('x'.repeat(16*1024*1024+1))
       continue
     }
+    if(text.startsWith('writer-')){
+      const writer=spawn(process.execPath,['writer.cjs'],{
+        detached:text==='writer-detached',stdio:['ignore','pipe','ignore'],
+      })
+      // Complete only after the helper has written once. It has no server pipes.
+      await new Promise((resolve,reject)=>{
+        writer.once('error',reject)
+        writer.stdout.once('data',resolve)
+      })
+      writer.stdout.destroy()
+      writer.unref()
+      if(text==='writer-crash') process.exit(23)
+      if(text==='writer-interrupt'){
+        phase='interrupt'
+        notify('item/commandExecution/requestApproval',{command:'pending'},'pending')
+      }else finish()
+      continue
+    }
     if(text==='pipe-success'||text==='pipe-crash'){
       spawn(process.execPath,['-e','setTimeout(()=>{}, 8000)'],{stdio:['ignore','inherit','inherit']}).unref()
       if(text==='pipe-crash') process.exit(23)

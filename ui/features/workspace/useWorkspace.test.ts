@@ -636,3 +636,46 @@ it("ファイルを開いている途中で更新したら最新の読み込み�
 	expect(preview()).toBe("current");
 	expect(result.current.canvas.warning).toBe("");
 });
+
+it("検索中の連続通知をまとめ、パレットを閉じなくても最新のセッション状態を反映する", async () => {
+	localStorage.setItem("current", JSON.stringify("east"));
+	let notify!: (id: string) => void;
+	let refreshes = 0;
+	let state = "running";
+	window.grove = {
+		on: (listener) => {
+			notify = listener;
+			return () => {};
+		},
+		invoke: async (method) => {
+			if (method === "list") {
+				refreshes++;
+				return [{ id: "east", state }];
+			}
+			if (method === "detail")
+				return { events: [], points: [], notes: [], asks: [] };
+			if (method === "inspect")
+				return { rev: "base", files: [], trees: [], branches: [] };
+			return [];
+		},
+	};
+	const { result } = renderHook(useWorkspace);
+	await waitFor(() =>
+		expect(result.current.selectedSession?.state).toBe("running"),
+	);
+	state = "waiting";
+	refreshes = 0;
+	vi.useFakeTimers();
+	act(() => result.current.showModal("Search everywhere"));
+	for (let burst = 0; burst < 5; burst++) {
+		notify("east");
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		if (burst < 4) expect(refreshes).toBe(0);
+	}
+	expect(refreshes).toBe(1);
+	expect(result.current.selectedSession?.state).toBe("waiting");
+	act(() => result.current.showModal(""));
+	notify("east");
+	await act(() => vi.advanceTimersByTimeAsync(100));
+	expect(refreshes).toBe(2);
+});

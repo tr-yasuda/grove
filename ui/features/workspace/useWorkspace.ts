@@ -1,5 +1,5 @@
 import { saveBuffer } from "../editor/saveBuffer.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import { call, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
@@ -10,6 +10,8 @@ import { usePreview } from "./usePreview.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
+// Keep background updates bounded while the foreground palette owns the keyboard.
+const PALETTE_REFRESH_DELAY_MS = 500;
 // Do not start a full worktree scan for every intermediate Ctrl+Tab stop.
 // Only an immutable, previously loaded comparison may be shown during this
 // interval. Explicit refreshes, saves, first opens and turn changes bypass it.
@@ -138,6 +140,9 @@ export function useWorkspace() {
 		setHistoryCursor(seq);
 		showModal("");
 	}
+	const isSearching = useEffectEvent(
+		() => modal === "Search everywhere" || modal === "Commands",
+	);
 	useEffect(() => {
 		const rejection = (event: PromiseRejectionEvent) =>
 			reportError(String(event.reason));
@@ -145,10 +150,13 @@ export function useWorkspace() {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const off = window.grove.on((_, terminalOutput) => {
 			if (terminalOutput === undefined)
-				timer ??= setTimeout(() => {
-					timer = undefined;
-					invalidateSession((version) => version + 1);
-				}, SESSION_REFRESH_DELAY_MS);
+				timer ??= setTimeout(
+					() => {
+						timer = undefined;
+						invalidateSession((version) => version + 1);
+					},
+					isSearching() ? PALETTE_REFRESH_DELAY_MS : SESSION_REFRESH_DELAY_MS,
+				);
 		});
 		const preventLoss = (event: BeforeUnloadEvent) => {
 			if (dirty.current || saving.current) event.preventDefault();

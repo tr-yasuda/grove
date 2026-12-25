@@ -1,3 +1,4 @@
+import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
 import { replayReviewAnchors } from "./reviewAnchor.ts";
 import assert from "node:assert/strict";
@@ -12,6 +13,18 @@ import { Store } from "../src/store.ts";
 
 // モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
+	TerminalFlow: {
+		distinct: 9,
+		generated: 34,
+		depth: 5,
+		faults: {
+			stuck: "Reconnect",
+			cross: "Independent",
+			foreign: "CurrentReceipt",
+			stale: "CurrentReceipt",
+			reattach: "CurrentReceipt",
+		},
+	},
 	Reload: {
 		distinct: 8,
 		generated: 12,
@@ -147,6 +160,7 @@ async function verify(model: keyof typeof models) {
 				`check("${fault}").failures.contains("${invariant}")`,
 		),
 		...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+		...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
 		...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
 		...(model === "Recovery" ? ["covered(normal.seen)"] : []),
 		...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
@@ -169,6 +183,8 @@ async function verify(model: keyof typeof models) {
 		logger.info(`故障 ${fault} を検出（${invariant}）`);
 	}
 	if (model === "Sessions") replay(JSON.parse(result.join("\n")));
+	else if (model === "TerminalFlow")
+		replayTerminalFlow(JSON.parse(result.join("\n")));
 	else if (model === "ReviewAnchor")
 		await replayReviewAnchors(JSON.parse(result.join("\n")));
 	else if (model === "Recovery" || model === "AnswerOwnership")

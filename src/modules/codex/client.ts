@@ -1,3 +1,4 @@
+import { logger } from "../../platform/logger.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { CodexFrames } from "./framing.ts";
@@ -78,10 +79,14 @@ export class Codex {
 				new Error("この Codex プロセスはすでに使用されています。"),
 			);
 		return new Promise((resolve, reject) => {
+			// Each POSIX server leads a fresh session and process group. Never
+			// send a group signal to a server launched in the application group.
+			const ownProcessGroup = process.platform !== "win32";
 			const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
 				cwd: this.cwd,
 				env: worktreeEnvironment(this.cwd),
 				windowsHide: true,
+				detached: ownProcessGroup,
 			});
 			this.child = child;
 			this.finish = (error) => {
@@ -120,6 +125,19 @@ export class Codex {
 			child.stderr.resume();
 			child.stderr.on("error", (error) => this.finish?.(error));
 			child.once("exit", () => {
+				// Even a silent descendant with no open pipes can keep writing.
+				// The server has had its graceful EOF window. Signal its remaining
+				// group once, at exit, never from a delayed timer or after close.
+				const leaderPid = child.pid;
+				if (ownProcessGroup && leaderPid !== undefined && leaderPid > 1) {
+					try {
+						process.kill(-leaderPid, "SIGKILL");
+					} catch (error) {
+						const code = (error as NodeJS.ErrnoException).code;
+						if (code !== "ESRCH")
+							logger.warn("Could not stop the Codex process group", { code });
+					}
+				}
 				const drainTimeout = setTimeout(() => {
 					child.stdout.destroy();
 					child.stderr.destroy();

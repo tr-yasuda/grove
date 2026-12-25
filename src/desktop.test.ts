@@ -17,6 +17,7 @@ const desktop = vi.hoisted(() => ({
 
 vi.mock("electron", async () => {
 	const { EventEmitter } = await import("node:events");
+	const display = { workArea: { x: 0, y: 0, width: 1440, height: 900 } };
 	const app = Object.assign(new EventEmitter(), {
 		getPath: desktop.userData,
 		quit() {
@@ -26,10 +27,20 @@ vi.mock("electron", async () => {
 	});
 	return {
 		app,
+		screen: Object.assign(new EventEmitter(), {
+			getPrimaryDisplay: () => display,
+			getAllDisplays: () => [display],
+		}),
 		ipcMain: { handle: desktop.handle },
 		dialog: { showMessageBoxSync: desktop.choose },
 		Menu: {},
 		BrowserWindow: class extends EventEmitter {
+			getNormalBounds = () => ({ x: -1250, y: 40, width: 1200, height: 700 });
+			isMaximized = () => false;
+			isMinimized = () => false;
+			isFullScreen = () => false;
+			setBounds = vi.fn();
+			setMinimumSize = vi.fn();
 			webContents = Object.assign(new EventEmitter(), {
 				session: { setPermissionRequestHandler: vi.fn() },
 				setWindowOpenHandler: vi.fn(),
@@ -51,6 +62,15 @@ it("クラッシュ後に同じ画面を再読み込みし、閉じる場合は�
 	desktop.choose.mockReturnValueOnce(0).mockReturnValueOnce(1);
 	const window = await start();
 	try {
+		const { screen } = await import("electron");
+		const displays: EventEmitter = screen;
+		displays.emit("display-removed");
+		expect(window.setBounds).toHaveBeenCalledWith({
+			x: 120,
+			y: 100,
+			width: 1200,
+			height: 700,
+		});
 		const renderer: EventEmitter = window.webContents;
 		renderer.emit("render-process-gone", {}, { reason: "clean-exit" });
 		expect(desktop.choose).not.toHaveBeenCalled();
@@ -60,6 +80,7 @@ it("クラッシュ後に同じ画面を再読み込みし、閉じる場合は�
 		expect(desktop.close).not.toHaveBeenCalled();
 		renderer.emit("render-process-gone", {}, { reason: "oom" });
 		expect(desktop.close).toHaveBeenCalledOnce();
+		expect(displays.listenerCount("display-removed")).toBe(0);
 		await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
 		const release = acquireProfile(join(directory, "grove.lock.sqlite"));
 		expect(release).toBeDefined();
