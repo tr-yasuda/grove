@@ -1,0 +1,14 @@
+{
+	"compilerOptions": {
+		"target": "ES2023",
+		"module": "NodeNext",
+		"strict": true,
+		"skipLibCheck": true,
+		"rewriteRelativeImportExtensions": true,
+		"erasableSyntaxOnly": true,
+		"jsx": "react-jsx",
+		"types": ["node", "vite/client"],
+		"noEmit": true
+	},
+	"include": ["ui", "src", "test"]
+}

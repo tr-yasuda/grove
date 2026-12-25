@@ -1,0 +1,90 @@
+export const english = (() => {
+	try {
+		return localStorage.getItem("grove.locale") === "en";
+	} catch {
+		return false;
+	}
+})();
+export const tr = (ja: string, en: string) => (english ? en : ja);
+
+// Stable identifiers also appear in saved shortcuts and provider messages.
+// Translate only UI labels. Never rewrite the user's text, paths or command output.
+const labels = new Map(
+	Object.entries({
+		"Run tasks": "ビルド・テスト",
+		"Search everywhere": "すべてを検索",
+		Commands: "コマンドパレット",
+		"New session": "新規セッション",
+		"Refresh changes": "変更を再読み込み",
+		"Toggle terminal": "ターミナルの表示切り替え",
+		Files: "ファイル",
+		Review: "レビュー",
+		"Focus prompt": "依頼の入力欄に移動",
+		"Key bindings": "キーボードショートカット",
+		Rename: "名前を変更",
+		File: "ファイル",
+		Worktree: "作業ツリー",
+		Branch: "ブランチ",
+		History: "会話履歴",
+		Session: "セッション",
+		Command: "コマンド",
+		Activity: "履歴",
+		Tools: "ツール",
+		Before: "実行前",
+		After: "実行後",
+		Snapshot: "記録時点",
+		ready: "準備完了",
+		running: "実行中",
+		waiting: "入力待ち",
+		failed: "失敗",
+		completed: "完了",
+		interrupted: "中断",
+		user: "あなた",
+		delta: "Codex",
+		assistant: "Codex",
+		command: "コマンド",
+		output: "出力",
+		file: "ファイル変更",
+		tool: "ツール",
+		warning: "警告",
+		error: "エラー",
+		approval: "承認依頼",
+		input: "入力依頼",
+		accept: "許可",
+		decline: "拒否",
+		cancel: "キャンセル",
+	}),
+);
+const englishLabels = new Map(
+	Object.entries({
+		Commands: "Command palette",
+		"Key bindings": "Keyboard shortcuts",
+		"Run tasks": "Build & test",
+		History: "History",
+		Activity: "Activity",
+		Snapshot: "Snapshot",
+		ready: "Ready",
+		running: "Running",
+		waiting: "Waiting",
+		failed: "Failed",
+		completed: "Completed",
+		interrupted: "Interrupted",
+		user: "You",
+		delta: "Codex",
+		assistant: "Codex",
+		command: "Command",
+		output: "Output",
+		file: "File change",
+		tool: "Tool",
+		warning: "Warning",
+		error: "Error",
+		approval: "Approval required",
+		input: "Input requested",
+		accept: "Allow",
+		decline: "Decline",
+		cancel: "Cancel",
+	}),
+);
+export function ja(key: string) {
+	return (english ? englishLabels : labels).get(key) ?? key;
+}

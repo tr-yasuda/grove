@@ -1,0 +1,10 @@
+{
+	"linter": {
+		"rules": {
+			"preset": "recommended",
+			"correctness": { "useExhaustiveDependencies": "error" },
+			"a11y": { "noAutofocus": "off" },
+			"style": { "noDescendingSpecificity": "off" }
+		}
+	}
+}

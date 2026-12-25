@@ -1,0 +1,30 @@
+name: Grove
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm run specs
+      - run: node scripts/coverage.mjs --check
+      - run: npm run check
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - run: xvfb-run -a node test/native.mjs --no-sandbox --disable-gpu
+      - run: node scripts/stage-linux.mjs
+      - run: sh test/staged-linux.sh

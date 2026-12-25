@@ -1,0 +1,27 @@
+#!/bin/sh
+# Isolated Linux smoke test. The flags are for the disposable CI sandbox only.
+set -eu
+dir=$(mktemp -d)
+trap 'status=$?; if [ "$status" != 0 ];then tail -c 1800 "$dir/packlog";fi; rm -rf "$dir"' EXIT
+app="$PWD/release/grove-$(node -p "require('./package.json').version")-$(node -p process.arch)"
+cp -a "$app" "$dir/app"
+cp -r test "$dir/"
+cd "$dir"
+timeout 5 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu --user-data-dir="$dir/profile" > "$dir/packlog" 2>&1 || test $? = 124
+test -f profile/grove.sqlite
+echo "PASS staged startup"
+sed -i 's@../out/desktop.js@../app/resources/app/out/desktop.js@' test/desktop.mjs
+for phase in run reopen; do
+if [ "$phase" = run ];then
+mkdir repo
+git -C repo init -q
+echo "// base" >repo/main.ts
+git -C repo add main.ts
+git -C repo -c user.name=Test -c user.email=test@example.org commit -qm base
+fi
+cp test/desktop.mjs app/resources/app/probe.mjs
+sed -i 's@../app/resources/app/out/desktop.js@./out/desktop.js@' app/resources/app/probe.mjs
+sed -i 's@out/main.js@probe.mjs@' app/resources/app/package.json
+PATH="$dir/test/fixtures:$PATH" GROVE_TEST_DIR="$dir" ADE_WORKTREES="$dir/trees" SHELL=/bin/sh GROVE_FAKE=1 GROVE_PHASE=$phase timeout 40 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu >>"$dir/packlog" 2>&1
+done
+grep PASS "$dir/packlog"

@@ -1,0 +1,133 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import {
+	accessSync,
+	constants,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { Codex, type AgentEvent } from "../src/codex.ts";
+
+const cwd = mkdtempSync(join(tmpdir(), "grove-codex-"));
+after(() => rmSync(cwd, { recursive: true, force: true }));
+if (process.platform !== "win32")
+	accessSync(join(import.meta.dirname, "fixtures", "codex"), constants.X_OK);
+process.env.PATH =
+	join(import.meta.dirname, "fixtures") + delimiter + process.env.PATH;
+process.env.GROVE_FAKE = "1";
+const opts = { timeout: 6000, skip: process.platform === "win32" };
+function noop() {}
+
+test("start, stream once, persist thread ID, resume", opts, async () => {
+	let thread: string | undefined;
+	const events: AgentEvent[] = [];
+	const start = new Codex(
+		cwd,
+		(e) => events.push(e),
+		(id) => {
+			thread = id;
+		},
+	);
+	await start.run("create file");
+	assert.equal(thread, "fixture-thread");
+	assert.equal(
+		events
+			.filter((e) => e.kind === "delta")
+			.map((e) => e.text)
+			.join("")
+			.trim(),
+		"Working…\n\nCreated hello.ts",
+	);
+	assert(events.some((e) => e.kind === "file" && e.text.includes("hello.ts")));
+	assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hi/);
+	await new Codex(cwd, noop, noop).run("fix", thread);
+	assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hello, world!/);
+});
+
+test(
+	"decline, reject invalid and stale choices, map multi-question requests",
+	opts,
+	async () => {
+		const inputs = ["one", "two"];
+		const agent = new Codex(
+			cwd,
+			(e) => {
+				if (!e.id) return;
+				const id = e.id;
+				if (e.kind === "approval") {
+					assert.deepEqual(e.options, ["decline", "accept"]);
+					assert.throws(() => agent.answer(id, "acceptForSession"));
+					agent.answer(id, "decline");
+					assert.throws(() => agent.answer(id, "accept"));
+				}
+				if (e.kind === "input") agent.answer(id, inputs.shift() ?? "");
+			},
+			noop,
+		);
+		await agent.run("approval");
+		assert.equal(inputs.length, 0);
+	},
+);
+
+test("unknown methods do not implicitly grant access", opts, async () => {
+	const events: AgentEvent[] = [];
+	await new Codex(cwd, (e) => events.push(e), noop).run("unsupported");
+	assert(events.some((e) => e.kind === "warning"));
+});
+
+test("interrupt request reaches the active turn", opts, async () => {
+	const agent = new Codex(
+		cwd,
+		(e) => {
+			if (e.kind === "delta") agent.interrupt();
+		},
+		noop,
+	);
+	await assert.rejects(agent.run("interrupt"), { name: "AbortError" });
+});
+
+test(
+	"turn failure, transport failure and RPC failure are distinct",
+	opts,
+	async () => {
+		await assert.rejects(
+			new Codex(cwd, noop, noop).run("fail"),
+			/実行に失敗しました（failed）/,
+		);
+		await assert.rejects(
+			new Codex(cwd, noop, noop).run("disconnect"),
+			/予期せず終了しました（7）/,
+		);
+		await assert.rejects(new Codex(cwd, noop, noop).run("error"), /Bad turn/);
+	},
+);
+
+test(
+	"patch context, temporary permissions and withdrawn approvals",
+	opts,
+	async () => {
+		let count = 0;
+		let stale = "";
+		const agent = new Codex(
+			cwd,
+			(e) => {
+				if (e.kind === "approval" && e.id) {
+					if (++count === 1) assert.match(e.text, /new line/);
+					if (count <= 2) agent.answer(e.id, "accept");
+					else stale = e.id;
+				}
+				if (e.kind === "resolved") {
+					assert.equal(e.id, stale);
+					assert.throws(() => agent.answer(stale, "accept"));
+					count++;
+				}
+			},
+			noop,
+		);
+		await agent.run("permission");
+		assert.equal(count, 4);
+	},
+);

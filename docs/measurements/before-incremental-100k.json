@@ -1,0 +1,58 @@
+{
+  "files": 100000,
+  "searchOnly": true,
+  "firstFrame": [
+    821
+  ],
+  "firstDiff": [
+    2820
+  ],
+  "reopenFrame": [
+    688
+  ],
+  "reopenDiff": [
+    2402
+  ],
+  "startMB": [
+    478.5
+  ],
+  "startMBRenderer": [
+    182.8
+  ],
+  "idleCorePct": [
+    6.2
+  ],
+  "open": [
+    130.2,
+    34,
+    121.5,
+    55,
+    44.9,
+    41.3
+  ],
+  "typed": [
+    152.7,
+    137.5,
+    127.8,
+    425.6,
+    172.8,
+    131.7
+  ],
+  "historyopen": [
+    52,
+    58.1,
+    40.5
+  ],
+  "historytyped": [
+    188.4,
+    182,
+    150.3
+  ],
+  "afterSearchMB": [
+    605.9
+  ],
+  "afterSearchMBRenderer": [
+    293
+  ],
+  "electron": "45.8.2"
+}

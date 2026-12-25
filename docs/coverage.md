@@ -1,0 +1,177 @@
+# Ultimate 同梱 ID 別の対応計画
+
+対象と数え方は [配布物の確認記録](ultimate.md) を参照。Grove 単体での利用目的を分類した。機能の一部が対応する 26 件も、プラグイン互換性や同等性を示すものではない。同じ Grove の機能が複数行に対応する。未実装には汎用端末や色分けだけで可能な操作も含める。
+
+中核の次の順序は、テスト失敗行への移動、プロジェクト横断の定義と参照、GitHub・GitLab の差分と会話の照合。外部サービスとの連携では明示操作と認証の境界を保つ。現状不要の項目も目的に応じて Electron 向けの代替手段を見直す。
+
+| 同梱 ID | 優先度と状態 | 対応範囲・判断 |
+| --- | --- | --- |
+| AngularJS | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| ByteCodeViewer | 中核・部分対応 | JDK の javap による class 表示 |
+| Coverage | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| Docker | 中核・部分対応 | Docker build と Compose の限定コマンド |
+| Git4Idea | 中核・部分対応 | 差分、履歴比較、worktree 作成とブランチ検索 |
+| HtmlTools | 中核・部分対応 | 単一ファイルの Monaco HTML 支援 |
+| JSIntentionPowerPack | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| JUnit | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| JavaScript | 中核・部分対応 | Monaco の JS・TS 言語サービス。プロジェクト索引なし |
+| JavaScriptDebugger | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| Karma | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Lombook Plugin | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| NodeJS | 中核・部分対応 | package.json scripts の検出と実行 |
+| Refactor-X | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| TestNG-J | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| Tomcat | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| XPathView | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.android.tools.gradle.dcl | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.deadlock.scsyntax | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.intellij.LineProfiler | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.air | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.aop | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.beanValidation | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.bookmarks | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.browserControl | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.builtInBrowser | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.cdi | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.chromeConnect | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.compose | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.configurationScript | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.copyright | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.cron | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.css | 中核・部分対応 | Monaco の CSS 支援 |
+| com.intellij.database | 中核・部分対応 | 使い捨て SQLite。接続管理なし |
+| com.intellij.debugger.collections.visualizer | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.dev | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.dfa.analysis | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.diagram | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.findusages.ml | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.flyway | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.gradle | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.grid | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.groovy.scripting | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.hibernate | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.ide.policies | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.idea.customization | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.intellij.ja | 中核・部分対応 | 日本語 UI と Monaco 翻訳 |
+| com.intellij.java | 中核・部分対応 | JDK による構文診断。型検査なし |
+| com.intellij.java-i18n | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.java.debugger.agent | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.java.ide | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.app.servers.integration | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.el | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.extensions | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.jakarta.data | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.jpa | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.reverseEngineering | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.web | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.jsonpath | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.ko | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.kubernetes | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.liquibase | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.lsp.ui | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.mcpServer | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.mermaid | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.micronaut | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.microservices.jvm | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.microservices.ui | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.modules.asyncProfiler | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.modules.compose | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.modules.jcef | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.intellij.modules.jna | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.intellij.modules.json | 中核・部分対応 | JSON の診断と整形 |
+| com.intellij.modules.pty4j | 中核・部分対応 | node-pty による作業ツリー別端末 |
+| com.intellij.modules.ultimate | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.intellij.navbar | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.persistence | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.charts | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.daemon | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.images | 中核・部分対応 | ローカル画像の表示 |
+| com.intellij.platform.serviceView | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.ssh | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.tasks | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.testRunner | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.platform.vcs | 中核・部分対応 | Git のみ |
+| com.intellij.plugins.eclipsekeymap | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.plugins.netbeanskeymap | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.plugins.visualstudiokeymap | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.plugins.webcomponents | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.problemsView | 中核・部分対応 | 開いているファイルの問題と位置への移動 |
+| com.intellij.properties | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.quarkus | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.react | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.recentFiles | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.searcheverywhere.ml | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.settingsSync | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.boot | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.boot.initializr | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.cloud | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.data | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.messaging | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.modulith | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.mvc | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.security | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.srmi.ijs | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.structuralSearch | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.structureView | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.stylelint | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.swagger | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.tailwindcss | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.thymeleaf | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.todo | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.intellij.xml | 中核・部分対応 | 整形式チェック。スキーマ検証なし |
+| com.intellij.zh | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.gateway | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.performancePlugin | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| com.jetbrains.plugins.webDeployment | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.remoteDevServer | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.remoteDevelopment | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.restClient | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| com.jetbrains.restWebServices | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.sh | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.station | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.coverageMcp | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.debuggerMcp | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.git.commit.modal | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.indexing.shared.core | 現状不要 | IDEA のホスト・計測・索引基盤に依存 |
+| intellij.java.aetherDependencyResolver.plugin | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.javascript.eslint | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| intellij.ktor | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.nextjs | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.prettierJS | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| intellij.vitejs | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.webp | 中核・部分対応 | WebP 表示 |
+| intellij.webpack | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| jshint | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.editorconfig.editorconfigjetbrains | 中核・部分対応 | インデントの形式と幅 |
+| org.intellij.groovy | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.groovy.live.templates | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.plugins.markdown | 中核・部分対応 | 外部リソースを除くプレビュー |
+| org.intellij.plugins.postcss | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.qodana | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.completion.full.line | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.idea.eclipse | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.idea.gradle.dsl | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.idea.maven | 中核・部分対応 | ルートのビルド・テスト実行 |
+| org.jetbrains.java.decompiler | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.kotlin | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| org.jetbrains.plugins.docker.gateway | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.github | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| org.jetbrains.plugins.gitlab | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| org.jetbrains.plugins.gradle | 中核・部分対応 | ルートのビルド・テスト実行 |
+| org.jetbrains.plugins.javaFX | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.less | 中核・部分対応 | Monaco の Less 支援 |
+| org.jetbrains.plugins.node-remote-interpreter | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.remote-run | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.sass | 中核・部分対応 | Monaco の SCSS 支援 |
+| org.jetbrains.plugins.terminal | 中核・部分対応 | xterm.js による入出力 |
+| org.jetbrains.plugins.textmate | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.vue | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.yaml | 中核・部分対応 | 構文診断 |
+| org.jetbrains.security.package-checker | 中核・未実装 | 実装・検査・レビューの往復に必要 |
+| org.toml.lang | 中核・部分対応 | 構文診断 |
+| tanvd.grazi | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| training | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| tslint | 将来・未実装 | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
