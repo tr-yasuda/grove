@@ -124,13 +124,12 @@ export function usePaletteSearch({
 			workspaceEntries = undefined;
 			historyEntries = undefined;
 		};
-		// Bound keyboard bursts to one worker request per animation frame.
-		let scheduledFrame: number | undefined;
+		let searchTimer: number | undefined;
 		function scheduleSearch() {
-			if (!isSearchActive || scheduledFrame !== undefined || activeRequestId)
+			if (!isSearchActive || searchTimer !== undefined || activeRequestId)
 				return;
-			scheduledFrame = requestAnimationFrame(() => {
-				scheduledFrame = undefined;
+			searchTimer = window.setTimeout(() => {
+				searchTimer = undefined;
 				requestSearch();
 			});
 		}
@@ -185,7 +184,7 @@ export function usePaletteSearch({
 			});
 		return () => {
 			isSearchActive = false;
-			if (scheduledFrame !== undefined) cancelAnimationFrame(scheduledFrame);
+			if (searchTimer !== undefined) window.clearTimeout(searchTimer);
 			searchWorker.onmessage = null;
 			searchWorker.onerror = releaseWorker;
 			searchWorker.onmessageerror = releaseWorker;

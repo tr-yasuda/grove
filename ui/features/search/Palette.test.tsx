@@ -100,14 +100,16 @@ it("遅れて届いた更新で候補の順番が変わっても選択したフ�
 	fireEvent.keyDown(field, { key: "Enter" });
 	expect(select).toHaveBeenCalledWith({ type: "File", label: "bravo" });
 });
-it("連続した入力をまとめ、古い検索結果とIMEの確定操作を無視する", () => {
+it("次の描画を待たずに連続入力をまとめ、古い検索結果とIMEの確定操作を無視する", () => {
 	const { peer, select, field } = setup();
 	const post = vi.spyOn(peer, "postMessage");
 	fireEvent.change(field, { target: { value: "a" } });
 	fireEvent.change(field, { target: { value: "ab" } });
-	act(() => vi.advanceTimersByTime(32));
+	act(() => vi.advanceTimersByTime(0));
 	expect(post).toHaveBeenCalledTimes(1);
 	expect(peer.last?.query).toBe("ab");
+	act(() => vi.advanceTimersByTime(32));
+	expect(post).toHaveBeenCalledTimes(1);
 	fireEvent.change(field, { target: { value: "abc" } });
 	act(() => peer.deliver("ab"));
 	fireEvent.keyDown(field, { key: "Enter" });
