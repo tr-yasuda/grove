@@ -3,8 +3,11 @@
 set -eu
 dir=$(mktemp -d)
 trap 'status=$?; if [ "$status" != 0 ];then tail -c 1800 "$dir/packlog";fi; rm -rf "$dir"' EXIT
-app="$PWD/release/grove-$(node -p "require('./package.json').version")-$(node -p process.arch)"
-cp -a "$app" "$dir/app"
+app="grove-$(node -p "require('./package.json').version")-$(node -p process.arch)"
+(cd release/assets && sha256sum --check SHA256SUMS)
+tar -xzf "release/assets/${app%-x64}-linux-x64.tar.gz" -C "$dir"
+mv "$dir/$app" "$dir/app"
+test -s "$dir/app/LICENSE.grove"
 # Bundled runtime dependencies must survive without access to the source tree.
 modules="$dir/app/resources/app/node_modules"
 test -z "$(find "$modules" -type l -print -quit)"

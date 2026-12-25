@@ -15,20 +15,30 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
-if (process.platform !== "linux" || process.env.ELECTRON_OVERRIDE_DIST_PATH)
+const appOnly = process.argv[2] === "--app-only";
+if (
+  process.platform !== "linux" ||
+  (!appOnly && process.env.ELECTRON_OVERRIDE_DIST_PATH)
+)
   throw Error(
     "Run on Linux with pnpm's Electron. On NixOS use pnpm start in nix-shell.",
   );
-// Electron can defer downloading the runtime until its first import.
-const electronBinary: string = require("electron");
 const pkg = require("../package.json");
-const root = `release/grove-${pkg.version}-${process.arch}`;
+const root = appOnly
+  ? "release/app-only"
+  : `release/grove-${pkg.version}-${process.arch}`;
+const electronBinary: string | undefined = appOnly
+  ? undefined
+  : require("electron");
 mkdirSync("release", { recursive: true });
 mkdirSync(root);
-cpSync(dirname(electronBinary), root, { recursive: true });
-renameSync(join(root, "electron"), join(root, "grove"));
+if (electronBinary) {
+  cpSync(dirname(electronBinary), root, { recursive: true });
+  renameSync(join(root, "electron"), join(root, "grove"));
+}
+cpSync("LICENSE", join(root, "LICENSE.grove"));
 const app = join(root, "resources/app");
-mkdirSync(app);
+mkdirSync(app, { recursive: true });
 for (const dir of ["dist", "out"])
   cpSync(dir, join(app, dir), { recursive: true });
 writeFileSync(
@@ -140,4 +150,4 @@ for (const name of Object.keys(pkg.dependencies))
     name,
     runtimePackages.has(name) ? app : undefined,
   );
-logger.info(join(root, "grove"));
+logger.info(appOnly ? app : join(root, "grove"));
