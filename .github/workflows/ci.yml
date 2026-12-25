@@ -41,8 +41,6 @@ jobs:
           corepack install
           pnpm --version
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm audit signatures
-      - run: pnpm audit --audit-level high
       - run: pnpm run check:deps
       - name: Rebuild the approved PTY binding with local headers
         env:

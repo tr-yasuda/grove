@@ -30,8 +30,6 @@ export PATH="$HOME/.local/bin:$PATH"
 export npm_config_nodedir="${npm_config_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
 test -f "$npm_config_nodedir/include/node/node.h" &&
   pnpm install --frozen-lockfile --ignore-scripts &&
-  pnpm audit signatures &&
-  pnpm audit --audit-level high &&
   pnpm run check:deps &&
   pnpm_config_offline=true pnpm rebuild node-pty &&
   pnpm run build

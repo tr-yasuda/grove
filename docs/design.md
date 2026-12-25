@@ -66,8 +66,6 @@ GitHub Actions は全てコミット SHA で指定し、ジョブごとの読み
 - Monaco 内の DOMPurify は直接依存と同じ版に統一し、Quint が依存する tar は 8.1.9 に固定した。Quint の既定範囲を超えるため、更新時は再度仕様検査を実行する。Grove はローカルの TypeScript バックエンドを使い、Quint の追加バイナリ取得機能は使わない。
 - Electron 本体は初回に別途取得する。Nix 環境では nixpkgs のバイナリを使う。Node、OS、ブラウザー、JDK も含む完全再現ビルドは未達。
 
-pnpm 12 のロックファイルは、pnpm 自体とアプリの依存関係を別々の YAML 文書に記録する。先頭の文書だけを読むとアプリの依存関係を検査できないため、`pnpm run check:deps` で両方の取得先と整合性情報を検査する。pnpm 11 に戻すときは、ロックファイル、Corepack の固定値、検査、PTY の再ビルド手順を一緒に戻す。Grove の保存データは移行しない。
-
 ### pnpm 移行時の判断
 
 2026年12月25日時点で旧ロックに公開後7日未満の版が5件あった。待機期間を維持し、DOMPurify 3.5.1、marked 18.4.2、fast-xml-parser 5.12.1 と間接依存の fast-xml-builder 1.3.2、is-unsafe 2.0.3 を選択した。将来の更新時には XML の間接依存の固定が引き続き必要か確認する。

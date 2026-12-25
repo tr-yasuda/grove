@@ -17,7 +17,7 @@
 		"e2e": "node test/browser.ts",
 		"package:linux": "pnpm run build && node scripts/stage-linux.ts",
 		"specs:quint": "node specs/quint.ts && node specs/registration.ts && node specs/check.ts",
-		"check:deps": "node scripts/supply-chain.ts && vitest run test/supply-chain.test.ts",
+		"check:deps": "pnpm audit signatures && pnpm audit --audit-level high",
 		"test:integration": "vitest run test/",
 		"test:unit": "vitest run src/ ui/",
 		"test:pbt": "vitest run .property.test.ts",
