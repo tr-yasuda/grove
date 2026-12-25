@@ -15,7 +15,7 @@ const PALETTE_REFRESH_DELAY_MS = 500;
 // Do not start a full worktree scan for every intermediate Ctrl+Tab stop.
 // Only an immutable, previously loaded comparison may be shown during this
 // interval. Explicit refreshes, saves, first opens and turn changes bypass it.
-const CACHED_REVIEW_SETTLE_MS = 400;
+const CACHED_REVIEW_SETTLE_MS = 150;
 function retainList(previous: string[] | undefined, latest: string[]) {
   return previous?.length === latest.length &&
     previous.every((value, index) => value === latest[index])

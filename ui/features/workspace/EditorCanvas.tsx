@@ -110,11 +110,11 @@ export function EditorCanvas({
               }
             />
           )
-        ) : current && !editing ? (
+        ) : (current || comparing) && !editing ? (
           <Code loading session={id} />
         ) : (
           <output className="blank">
-            {current || (!editing && comparing) ? (
+            {current ? (
               tr("読み込み中…", "Loading…")
             ) : editing ? (
               tr("ファイルを選択してください", "Choose a file")
