@@ -1,0 +1,14 @@
+{
+	"compilerOptions": {
+		"target": "ES2023",
+		"module": "NodeNext",
+		"strict": true,
+		"isolatedModules": true,
+		"rewriteRelativeImportExtensions": true,
+		"erasableSyntaxOnly": true,
+		"jsx": "react-jsx",
+		"types": ["node", "vite/client"],
+		"noEmit": true
+	},
+	"include": ["ui", "src", "test", "specs", "scripts", "vite.config.ts"]
+}

@@ -1,0 +1,491 @@
+import { saveBuffer } from "../editor/saveBuffer.ts";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import type { Session } from "../../../src/store.ts";
+import { call, type Meta } from "../../shared/bridge.ts";
+import { usePref } from "../../shared/common.tsx";
+import { tr } from "../../shared/ja.ts";
+import type { Detail } from "../activity/Activity.tsx";
+import { type Comparison, Views } from "./switching.ts";
+import { usePreview } from "./usePreview.ts";
+
+// Coalesce bursts of streaming notifications before querying the store.
+const SESSION_REFRESH_DELAY_MS = 85;
+// Keep background updates bounded while the foreground palette owns the keyboard.
+const PALETTE_REFRESH_DELAY_MS = 500;
+// Do not start a full worktree scan for every intermediate Ctrl+Tab stop.
+// Only an immutable, previously loaded comparison may be shown during this
+// interval. Explicit refreshes, saves, first opens and turn changes bypass it.
+const CACHED_REVIEW_SETTLE_MS = 400;
+function retainList(previous: string[] | undefined, latest: string[]) {
+	return previous?.length === latest.length &&
+		previous.every((value, index) => value === latest[index])
+		? previous
+		: latest;
+}
+function parentDirectory(path: string) {
+	return path.slice(0, path.lastIndexOf("/") + 1);
+}
+const emptyDetail = { events: [], notes: [], points: [], asks: [] };
+export function useWorkspace() {
+	const [sessions, setSessions] = useState<Session[]>([]),
+		[id, selectSession] = usePref("current", "");
+	const selectedSession = sessions.find((session) => session.id === id);
+	const [modal, showModal] = useState(""),
+		[error, reportError] = useState("");
+	const [archive, showArchive] = usePref("archive", false);
+	// Wait for the initial checkpoint before inspecting. Otherwise the first After
+	// record starts a second full snapshot immediately after switching sessions.
+	const [detailOwner, setDetailOwner] = useState<string>();
+	const [detail, setDetail] = useState<Detail>(emptyDetail),
+		[historyCursor, setHistoryCursor] = useState<number>(),
+		[meta, setMetadata] = useState<Meta>();
+	const [tip, setTip] = useState<{
+		hash: string;
+		subject: string;
+		name: string;
+	}>();
+	const [baseRevision, setBaseRevision] = useState(""),
+		[target, setTargetRevision] = useState(""),
+		[comparison, setComparison] = useState<Comparison>();
+	const [editing, setEditing] = usePref("editing", false),
+		[file, selectFile] = usePref("selected", ""),
+		[dir, setDirectory] = useState(() =>
+			editing ? parentDirectory(file) : "",
+		);
+	const [inspectionFailure, setInspectionFailure] = useState("");
+	const [gitVersion, invalidateGit] = useState(0),
+		[sessionVersion, invalidateSession] = useState(0);
+	const restoredReview = useRef<
+		{ sessionId: string; version: number; lastTurn?: number } | undefined
+	>(undefined);
+
+	const [views] = useState(() => new Views());
+	const [anchor, setAnchor] = useState<{
+		side: "old" | "new";
+		start: number;
+		end: number;
+		path: string;
+		base: string;
+		target: string;
+	}>();
+	const [updating, setRefreshing] = useState(false);
+	const dirty = useRef(false);
+	// Undo can return to the old clean version while a write is still queued.
+	// Only the mounted editor can reconcile that undo with the new disk version.
+	const saving = useRef(false);
+	function canLeaveFile() {
+		if (saving.current) {
+			reportError(
+				tr(
+					"保存が完了してから移動してください。",
+					"Wait for the save to finish before switching.",
+				),
+			);
+			return false;
+		}
+		return (
+			!dirty.current ||
+			confirm(
+				tr(
+					"未保存の変更があります。このファイルを離れますか？",
+					"Leave this file with unsaved changes?",
+				),
+			)
+		);
+	}
+	function activateSession(createdId: string) {
+		// Registration already succeeded. Cancelling navigation must not leave
+		// a completed form open for a second submission.
+		showModal("");
+		showArchive(false);
+		navigate(createdId);
+	}
+	function navigate(next: string, seq?: number) {
+		if (next !== id && !canLeaveFile()) return;
+		if (next !== id) {
+			dirty.current = false;
+			if (meta && !baseRevision && !target)
+				views.remember(id, {
+					comparison: comparisonReady ? comparison : undefined,
+					meta,
+					file,
+					editing,
+					dir,
+					lastTurn,
+					preview:
+						comparisonReady && preview?.key === key ? preview : undefined,
+				});
+			const saved = views.take(next);
+			restoredReview.current =
+				saved?.preview && !saved.editing
+					? { sessionId: next, version: gitVersion, lastTurn: saved.lastTurn }
+					: undefined;
+			setInspectionFailure("");
+			setRefreshing(!!saved);
+			setPreview(saved?.preview);
+			selectSession(next);
+			setTip(undefined);
+			setMetadata(saved?.meta);
+			setBaseRevision("");
+			setTargetRevision("");
+			setDirectory(saved?.dir ?? "");
+			setEditing(saved?.editing ?? false);
+			selectFile(saved?.file ?? "");
+			setAnchor(undefined);
+			setDetailOwner(undefined);
+			setDetail(emptyDetail);
+			setComparison(saved?.comparison);
+		}
+		showArchive(!!sessions.find((session) => session.id === next)?.archived);
+		setHistoryCursor(seq);
+		showModal("");
+	}
+	const isSearching = useEffectEvent(
+		() => modal === "Search everywhere" || modal === "Commands",
+	);
+	useEffect(() => {
+		const rejection = (event: PromiseRejectionEvent) =>
+			reportError(String(event.reason));
+		window.addEventListener("unhandledrejection", rejection);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const off = window.grove.on((_, terminalOutput) => {
+			if (terminalOutput === undefined)
+				timer ??= setTimeout(
+					() => {
+						timer = undefined;
+						invalidateSession((version) => version + 1);
+					},
+					isSearching() ? PALETTE_REFRESH_DELAY_MS : SESSION_REFRESH_DELAY_MS,
+				);
+		});
+		const preventLoss = (event: BeforeUnloadEvent) => {
+			if (dirty.current || saving.current) event.preventDefault();
+		};
+		window.addEventListener("beforeunload", preventLoss);
+		return () => {
+			window.removeEventListener("beforeunload", preventLoss);
+			off();
+			clearTimeout(timer);
+			window.removeEventListener("unhandledrejection", rejection);
+		};
+	}, []);
+	// sessionVersion tracks coalesced IPC notifications.
+	useEffect(() => {
+		let live = true;
+		void call("list").then((rows) => {
+			if (live) {
+				setSessions(rows);
+				if (!rows.length) showModal("New session");
+				else if (!rows.some((session) => session.id === id))
+					selectSession(rows[0].id);
+			}
+		});
+		if (id)
+			void call("detail", id, historyCursor)
+				.then((sessionDetail) => {
+					if (live) {
+						setDetail(sessionDetail);
+						setDetailOwner(id);
+					}
+				})
+				.catch((error) => {
+					if (live) {
+						reportError(String(error));
+						setDetailOwner(id);
+					}
+				});
+		return () => {
+			live = false;
+		};
+	}, [sessionVersion, id, historyCursor, selectSession]);
+	const lastTurn = detail.points.find(
+		(checkpoint) => checkpoint.label === "After",
+	)?.time;
+	const active =
+		selectedSession?.state === "running" ||
+		selectedSession?.state === "waiting";
+	const known = !!selectedSession && detailOwner === id,
+		paused = active && !!meta;
+	useEffect(() => {
+		if (!known) return;
+		if (paused) {
+			restoredReview.current = undefined;
+			return;
+		}
+		let live = true;
+		// oxlint-disable-next-line react/set-state-in-effect -- Start the busy indicator when an external Git inspection is scheduled, including its settling delay.
+		setRefreshing(true);
+		const refresh = () => {
+			setInspectionFailure("");
+			restoredReview.current = undefined;
+			void call("inspect", id)
+				.then((latestMetadata) => {
+					if (live) {
+						setMetadata((previous) => ({
+							...latestMetadata,
+							files: retainList(previous?.files, latestMetadata.files),
+							branches: retainList(previous?.branches, latestMetadata.branches),
+							trees: retainList(previous?.trees, latestMetadata.trees),
+						}));
+						invalidateSession((version) => version + 1);
+					}
+				})
+				.catch((error) => {
+					if (live) {
+						setInspectionFailure(String(error));
+						setMetadata(undefined);
+						setComparison(undefined);
+						reportError(String(error));
+					}
+				})
+				.finally(() => {
+					if (live) setRefreshing(false);
+				});
+		};
+		const restored = restoredReview.current;
+		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+		if (
+			restored?.sessionId === id &&
+			restored.version === gitVersion &&
+			restored.lastTurn === lastTurn &&
+			!active
+		)
+			refreshTimer = setTimeout(refresh, CACHED_REVIEW_SETTLE_MS);
+		else refresh();
+		return () => {
+			live = false;
+			clearTimeout(refreshTimer);
+		};
+	}, [known, id, paused, active, gitVersion, lastTurn]);
+	const base = baseRevision || selectedSession?.base || "",
+		rev = target || meta?.rev || "";
+	// A rename's old path belongs to this exact comparison. Publish the list and
+	// its identity together so earlier rows can never trigger a diff for a new pair.
+	const comparisonKey = JSON.stringify([id, base, rev]);
+	const matchingComparison =
+		comparison?.key === comparisonKey ? comparison : undefined;
+	const comparisonReady =
+		!!matchingComparison && matchingComparison.error === undefined;
+	const changes = matchingComparison?.changes ?? [];
+	const comparing = !!base && !!rev && !matchingComparison;
+	// Refresh retries a failed comparison even for an unchanged revision.
+	useEffect(() => {
+		let live = true;
+		if (base && rev && !comparisonReady)
+			void call("changes", id, base, rev)
+				.then((fileChanges) => {
+					if (live) {
+						setComparison({ key: comparisonKey, changes: fileChanges });
+					}
+				})
+				.catch((error) => {
+					if (live) {
+						setComparison({
+							key: comparisonKey,
+							changes: [],
+							error: String(error),
+						});
+						reportError(String(error));
+					}
+				});
+		return () => {
+			live = false;
+		};
+	}, [base, rev, id, gitVersion, comparisonKey, comparisonReady]);
+	const selectedChange =
+		changes.find((change) => change.path === file) ?? changes[0];
+	const current = editing ? file : selectedChange?.path,
+		previous = editing ? "" : selectedChange?.oldPath;
+	const {
+		preview,
+		setPreview,
+		key,
+		compiled,
+		isImage,
+		warning,
+		setWarning,
+		retryPreview,
+		reloadPreview,
+		cancelReload,
+	} = usePreview({
+		id,
+		current,
+		previous,
+		editing,
+		base,
+		rev,
+		canReload: () => !dirty.current && !saving.current,
+		reportError,
+	});
+	const reviewFailure =
+		!editing && (matchingComparison?.error || (!target && inspectionFailure));
+	function retryCanvas() {
+		if (reviewFailure) {
+			setInspectionFailure("");
+			setComparison(undefined);
+			invalidateGit((version) => version + 1);
+		} else retryPreview();
+	}
+	async function saveFile(text: string) {
+		if (saving.current || !editing || !current || preview?.key !== key)
+			throw new Error(
+				tr("現在のファイルを保存できません。", "Cannot save the current file."),
+			);
+		cancelReload();
+		saving.current = true;
+		try {
+			const warning = await saveBuffer(id, current, preview.after, text);
+			if (warning) reportError(warning);
+			setPreview((currentPreview) =>
+				currentPreview?.key === key
+					? { ...preview, after: text }
+					: currentPreview,
+			);
+			invalidateGit((version) => version + 1);
+		} finally {
+			saving.current = false;
+		}
+	}
+	function openView(isFile: boolean, path = "") {
+		if (
+			editing === isFile &&
+			(path === file || (warning && path === current))
+		) {
+			if (isFile && path) setDirectory(parentDirectory(path));
+			reloadPreview();
+			showModal("");
+			return;
+		}
+		if (!canLeaveFile()) return;
+		dirty.current = false;
+		// Never reuse a mutable buffer across A → B → A while B is loading.
+		if (editing || isFile) setPreview(undefined);
+		if (isFile && path) setDirectory(parentDirectory(path));
+		setEditing(isFile);
+		selectFile(path);
+		showModal("");
+	}
+	const files = useMemo(() => {
+		const files = new Set<string>();
+		if (editing)
+			for (const filePath of meta?.files || [])
+				if (filePath.startsWith(dir)) {
+					const relativePath = filePath.slice(dir.length);
+					files.add(
+						relativePath.includes("/")
+							? `${relativePath.split("/")[0]}/`
+							: relativePath,
+					);
+				}
+		return [...files].sort();
+	}, [dir, editing, meta?.files]);
+
+	function cycleSession(back: boolean) {
+		const visibleSessions = sessions.filter(
+			(session) => !!session.archived === archive,
+		);
+		if (!visibleSessions.length) return;
+		const selectedIndex = visibleSessions.findIndex(
+			(session) => session.id === id,
+		);
+		if (selectedIndex < 0) {
+			navigate(visibleSessions[back ? visibleSessions.length - 1 : 0].id);
+			return;
+		}
+		navigate(
+			visibleSessions[
+				(selectedIndex + (back ? -1 : 1) + visibleSessions.length) %
+					visibleSessions.length
+			].id,
+		);
+	}
+	function compare(branch: string) {
+		if (!canLeaveFile()) return;
+		dirty.current = false;
+		setEditing(false);
+		setBaseRevision(branch);
+		setTargetRevision("");
+		selectFile("");
+		showModal("");
+	}
+	function openNote(note: Detail["notes"][number]) {
+		if (!selectedSession) return;
+		if (canLeaveFile()) {
+			dirty.current = false;
+			setBaseRevision(note.base === selectedSession.base ? "" : note.base);
+			// Keep the reviewed snapshot pinned even if a worktree refresh is in flight.
+			setTargetRevision(note.target);
+			setEditing(false);
+			selectFile(note.path);
+			setAnchor({ ...note });
+			return true;
+		}
+	}
+	function refreshChanges() {
+		reloadPreview();
+		setTargetRevision("");
+		setBaseRevision("");
+		invalidateGit((version) => version + 1);
+	}
+	return {
+		sessions,
+		id,
+		selectedSession,
+		modal,
+		showModal,
+		error,
+		reportError,
+		archive,
+		showArchive,
+		activateSession,
+		detail,
+		historyCursor,
+		setHistoryCursor,
+		meta,
+		tip,
+		setTip,
+		baseRevision,
+		setBaseRevision,
+		target,
+		setTargetRevision,
+		changes,
+		editing,
+		dir,
+		setDirectory,
+		updating: (!paused && updating) || comparing,
+		navigate,
+		active,
+		current,
+		openView,
+		files,
+		cycleSession,
+		compare,
+		openNote,
+		refreshChanges,
+		canvas: {
+			id,
+			current,
+			preview,
+			key,
+			isImage,
+			comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
+			warning: reviewFailure || warning,
+			retryCanvas,
+			setWarning,
+			anchor:
+				anchor?.base === base &&
+				anchor.target === rev &&
+				anchor.path === current
+					? anchor
+					: undefined,
+			rev,
+			compiled,
+			dirty,
+			editing,
+			saveFile,
+			base,
+			previous,
+			modeChange: editing ? undefined : selectedChange?.modeChange,
+		},
+	};
+}

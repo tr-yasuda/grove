@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+} from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Tree } from "./Tree.tsx";
+
+beforeEach(() => {
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			observe() {}
+			disconnect() {}
+		},
+	);
+	HTMLElement.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
+const filePaths = Array.from(
+	{ length: 100_000 },
+	(_, position) => `source-${position}.ts`,
+);
+const treeProps = {
+	editing: true,
+	files: filePaths,
+	changes: [],
+	dir: "",
+	folder: () => {},
+	view: () => {},
+};
+
+it("ほかのペインからフォーカスを奪わずに画面外の検索結果を表示する", () => {
+	const pane = render(
+		<>
+			<button type="button">Agent</button>
+			<Tree {...treeProps} />
+		</>,
+	);
+	const agent = screen.getByText("Agent");
+	agent.focus();
+	pane.rerender(
+		<>
+			<button type="button">Agent</button>
+			<Tree {...treeProps} current="source-90000.ts" />
+		</>,
+	);
+	expect(document.activeElement).toBe(agent);
+	const selected = screen.getByTitle("source-90000.ts");
+	expect(selected.tabIndex).toBe(0);
+	expect(selected.getAttribute("aria-current")).toBe("true");
+	expect(screen.getAllByTestId("file").length).toBeLessThan(50);
+	expect(selected.closest("li")?.getAttribute("aria-setsize")).toBe("100000");
+	expect(selected.closest("li")?.getAttribute("aria-posinset")).toBe("90001");
+});
+
+it("10万件の変更でも末尾にすぐ移動でき、ホイール操作で対象が画面外に出てもフォーカスを保つ", () => {
+	const changes = filePaths.map((path) => ({
+		status: "M",
+		path,
+		oldPath: path,
+	}));
+	const view = vi.fn();
+	render(
+		<Tree
+			{...treeProps}
+			editing={false}
+			files={[]}
+			changes={changes}
+			view={view}
+		/>,
+	);
+	const first = screen.getByTitle(filePaths[0]);
+	act(() => first.focus());
+	fireEvent.keyDown(first, { key: "End" });
+	const last = screen.getByTitle(filePaths[filePaths.length - 1]);
+	expect(document.activeElement).toBe(last);
+	expect(view).not.toHaveBeenCalled();
+	fireEvent.scroll(screen.getByRole("region"), { target: { scrollTop: 0 } });
+	expect(document.activeElement).toBe(last);
+	expect(screen.getAllByTestId("change").length).toBeLessThan(50);
+	fireEvent.keyDown(last, { key: "Home" });
+	expect(document.activeElement).toBe(screen.getByTitle(filePaths[0]));
+	fireEvent.click(screen.getByTitle(filePaths[0]));
+	expect(view).toHaveBeenCalledExactlyOnceWith(false, filePaths[0]);
+});
+
+function Browser() {
+	const [dir, folder] = useState("");
+	return (
+		<Tree
+			{...treeProps}
+			dir={dir}
+			folder={folder}
+			files={dir ? ["nested.ts"] : [...filePaths, "z/"]}
+		/>
+	);
+}
+
+it("フォルダーから戻ると先頭ではなく元のフォルダーの行に移動する", () => {
+	render(<Browser />);
+	const first = screen.getByTitle(filePaths[0]);
+	act(() => first.focus());
+	fireEvent.keyDown(first, { key: "End" });
+	fireEvent.keyDown(screen.getByTitle("z/"), { key: "ArrowRight" });
+	expect(document.activeElement).toBe(screen.getByTitle("z/nested.ts"));
+	fireEvent.keyDown(screen.getByTitle("z/nested.ts"), { key: "Backspace" });
+	expect(document.activeElement).toBe(screen.getByTitle("z/"));
+});
+
+it("IME変換中や修飾キーを押している間はキーボードで項目を移動しない", () => {
+	render(<Tree {...treeProps} />);
+	const first = screen.getByTitle(filePaths[0]);
+	act(() => first.focus());
+	fireEvent.keyDown(first, { key: "ArrowDown", keyCode: 229 });
+	fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true });
+	expect(document.activeElement).toBe(first);
+});
+
+it("メタデータの更新後も選択項目とは独立してキーボードのカーソル位置を維持する", () => {
+	const pane = render(<Tree {...treeProps} current={filePaths[0]} />);
+	const first = screen.getByTitle(filePaths[0]);
+	act(() => first.focus());
+	fireEvent.keyDown(first, { key: "End" });
+	const last = screen.getByTitle(filePaths[filePaths.length - 1]);
+	expect(document.activeElement).toBe(last);
+	pane.rerender(
+		<Tree
+			{...treeProps}
+			files={[...filePaths, "z.ts"]}
+			current={filePaths[0]}
+		/>,
+	);
+	expect(last.tabIndex).toBe(0);
+	expect(document.activeElement).toBe(last);
+});
+
+it.each([true, false])(
+	"項目が挿入されても画面外の同じパスにフォーカスを保つ（編集中＝%s）",
+	(editing) => {
+		const propsFor = (paths: string[]) => ({
+			...treeProps,
+			editing,
+			files: editing ? paths : [],
+			changes: editing
+				? []
+				: paths.map((path) => ({ path, oldPath: path, status: "M" })),
+		});
+		const pane = render(<Tree {...propsFor(filePaths)} />);
+		const first = screen.getByTitle(filePaths[0]);
+		act(() => first.focus());
+		fireEvent.keyDown(first, { key: "End" });
+		const last = screen.getByTitle(filePaths[filePaths.length - 1]);
+		fireEvent.scroll(screen.getByRole("region"), { target: { scrollTop: 0 } });
+		pane.rerender(<Tree {...propsFor(["a.ts", ...filePaths])} />);
+		expect(document.activeElement === last).toBe(true);
+		expect(last.tabIndex).toBe(0);
+		expect(last.dataset.index).toBe(String(filePaths.length));
+	},
+);

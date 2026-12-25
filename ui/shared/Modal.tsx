@@ -1,0 +1,60 @@
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { tr } from "./ja.ts";
+export function Modal({
+	title,
+	close,
+	children,
+}: {
+	title: string;
+	close: () => void;
+	children: ReactNode;
+}) {
+	const holder = useRef<HTMLDialogElement>(null);
+	useLayoutEffect(() => {
+		const dialog = holder.current;
+		if (!dialog) return;
+		const prior = document.activeElement;
+		const field =
+			dialog.querySelector<HTMLElement>(
+				"input:not([disabled]),textarea,select:not([disabled])",
+			) ??
+			dialog.querySelector<HTMLElement>(
+				"button:not(.backdrop):not(.toast):not([disabled])",
+			);
+		// Native dialog focus runs synchronously. Set the target before opening
+		// so the backdrop never steals the first keystroke or screen-reader focus.
+		if (field) field.autofocus = true;
+		dialog.showModal();
+		if (field && document.activeElement !== field) field.focus();
+		return () => {
+			dialog.close();
+			if (
+				prior instanceof HTMLElement &&
+				prior.isConnected &&
+				(!document.activeElement ||
+					document.activeElement === document.body ||
+					dialog.contains(document.activeElement))
+			)
+				prior.focus();
+		};
+	}, []);
+	return (
+		<dialog
+			aria-label={title}
+			ref={holder}
+			className="veil"
+			onCancel={(e) => {
+				e.preventDefault();
+				close();
+			}}
+		>
+			<button
+				type="button"
+				className="backdrop"
+				aria-label={tr("閉じる", "Close")}
+				onClick={close}
+			/>
+			{children}
+		</dialog>
+	);
+}

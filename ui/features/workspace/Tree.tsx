@@ -1,0 +1,206 @@
+import { useMemo } from "react";
+import { isCompositionKey } from "../settings/keyboard.ts";
+import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
+import type { Change } from "../../shared/bridge.ts";
+import { FileCode2, Folder } from "../../shared/icons.ts";
+import { tr } from "../../shared/ja.ts";
+
+type Props = {
+	editing: boolean;
+	changes: Change[];
+	files: string[];
+	current?: string;
+	dir: string;
+	folder: (dir: string) => void;
+	view: (edit: boolean, path: string) => void;
+};
+
+const changeType: Record<string, string> = {
+	A: tr("追加", "Added"),
+	M: tr("変更", "Modified"),
+	D: tr("削除", "Deleted"),
+	R: tr("名前変更", "Renamed"),
+	T: tr("種類変更", "Type changed"),
+};
+export function Tree({
+	editing,
+	changes,
+	files,
+	current,
+	dir,
+	folder,
+	view,
+}: Props) {
+	const count = editing ? files.length : changes.length;
+	const entries = editing ? files : changes;
+	const selectedIndex = useMemo(() => {
+		if (!current) return -1;
+		if (editing && !current.startsWith(dir)) return -1;
+		const name = editing ? current.slice(dir.length) : current;
+		return entries.findIndex(
+			(entry) => (typeof entry === "string" ? entry : entry.path) === name,
+		);
+	}, [entries, editing, current, dir]);
+	const {
+		container,
+		visibleRows,
+		focusRow,
+		setCursor,
+		setOffset,
+		pageStep,
+		move,
+		requestFolder,
+	} = useTreeViewport({
+		entries,
+		selectedIndex,
+		selectedPath: selectedIndex < 0 ? undefined : current,
+		dir,
+		files,
+	});
+	function enter(next: string) {
+		requestFolder(next);
+		folder(next);
+	}
+	const up = () => enter(dir.replace(/[^/]+\/$/, ""));
+	const rows = visibleRows.map((index) => {
+		const change = changes[index],
+			name = editing ? files[index] : change.path;
+		const full = editing ? dir + name : name;
+		const directory = editing && name.endsWith("/");
+		const displayName =
+			!editing && change.status === "R" ? `${change.oldPath} → ${name}` : name;
+		return (
+			<li
+				aria-posinset={index + 1}
+				aria-setsize={count}
+				key={full}
+				style={{
+					position: "absolute",
+					top: index * ROW_HEIGHT_PX,
+					width: "100%",
+				}}
+			>
+				<button
+					type="button"
+					data-testid={editing ? "file" : "change"}
+					title={full}
+					data-index={index}
+					aria-current={current === full ? "true" : undefined}
+					aria-label={
+						directory
+							? `${tr("フォルダー", "Folder")} ${full}`
+							: editing
+								? full
+								: `${changeType[change.status] ?? change.status} ${displayName}`
+					}
+					tabIndex={index === focusRow ? 0 : -1}
+					onFocus={() => setCursor(index)}
+					className={full === current ? "selected" : ""}
+					style={{ height: ROW_HEIGHT_PX }}
+					onKeyDown={(event) => {
+						if (
+							isCompositionKey(event.nativeEvent) ||
+							event.shiftKey ||
+							event.metaKey ||
+							event.ctrlKey ||
+							event.altKey
+						)
+							return;
+
+						switch (event.key) {
+							case "ArrowDown":
+								move(index + 1);
+								break;
+							case "ArrowUp":
+								if (index === 0 && editing && dir)
+									container.current
+										?.querySelector<HTMLButtonElement>(".parent")
+										?.focus();
+								else move(index - 1);
+								break;
+							case "Home":
+								move(0);
+								break;
+							case "End":
+								move(count - 1);
+								break;
+							case "PageUp":
+								move(index - pageStep);
+								break;
+							case "PageDown":
+								move(index + pageStep);
+								break;
+							case "ArrowLeft":
+							case "Backspace":
+								if (editing && dir) up();
+								else return;
+								break;
+							case "ArrowRight":
+								if (directory) enter(full);
+								else return;
+								break;
+							default:
+								return;
+						}
+						event.preventDefault();
+					}}
+					onClick={() => (directory ? enter(full) : view(editing, full))}
+				>
+					{editing ? (
+						directory ? (
+							<Folder />
+						) : (
+							<FileCode2 />
+						)
+					) : (
+						<b className={change.status}>{change.status}</b>
+					)}
+					<span className="ellipsis">{displayName}</span>
+				</button>
+			</li>
+		);
+	});
+	return (
+		<section
+			className="tree flex-1 p-[7px]"
+			aria-label={
+				editing
+					? tr("ファイル一覧", "Files")
+					: tr("変更ファイル", "Changed files")
+			}
+			ref={container}
+			onScroll={(event) => setOffset(event.currentTarget.scrollTop)}
+		>
+			{editing && dir && (
+				<button
+					type="button"
+					className="parent"
+					title={dir}
+					aria-label={tr("親フォルダーに戻る", "Go up one folder")}
+					onClick={up}
+					onKeyDown={(event) => {
+						if (
+							event.key === "ArrowDown" &&
+							!isCompositionKey(event.nativeEvent) &&
+							!event.ctrlKey &&
+							!event.altKey &&
+							!event.metaKey &&
+							!event.shiftKey
+						) {
+							event.preventDefault();
+							move(0);
+						}
+					}}
+				>
+					<span className="ellipsis">‹ {dir}</span>
+				</button>
+			)}
+			<ul
+				className="m-0 list-none p-0"
+				style={{ position: "relative", height: count * ROW_HEIGHT_PX }}
+			>
+				{rows}
+			</ul>
+		</section>
+	);
+}

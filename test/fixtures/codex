@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+// Offline protocol peer. Only run inside a throwaway repository.
+import assert from 'node:assert/strict'
+import { createInterface } from 'node:readline'
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+
+assert.equal(process.env.GROVE_FAKE, '1')
+assert.equal(process.argv[2], 'app-server')
+const send = value => process.stdout.write(JSON.stringify(value)+"\n")
+const threadId = 'fixture-thread'
+const turnId = 'fixture-turn'
+const notify = (method, params, id) => send({method, id, params:{threadId,turnId,...params}})
+const finish = (status='completed') => notify('turn/completed',{turn:{id:turnId,status}})
+let phase = 'initialize'
+let resume = false
+for await (const line of createInterface({input:process.stdin})) {
+  const {method,id,params,result,error}=JSON.parse(line)
+  if(phase==='initialize'){
+    assert.equal(method,'initialize')
+    assert.ok(params.clientInfo.name)
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='early thread'){
+      send({id:2,result:{thread:{id:threadId},cwd:process.cwd()}})
+      continue
+    }
+    send({id,result:{userAgent:'test'}})
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='duplicate initialize'){
+      send({id,result:{userAgent:'test'}})
+    }
+    phase='initialized'
+  }else if(phase==='initialized'){
+    assert.equal(method,'initialized')
+    phase='thread'
+  }else if(phase==='thread'){
+    assert.equal(params.cwd,process.cwd())
+    resume=method==='thread/resume'
+    if(resume) assert.equal(params.threadId,threadId)
+    else assert.equal(method,'thread/start')
+    send({id,result:{thread:{id:threadId},cwd:process.cwd()}})
+    phase='turn/start'
+  }else if(phase==='turn/start'){
+    assert.equal(method,phase)
+    assert.equal(params.threadId,threadId)
+    const text=params.input[0].text
+    if(process.env.GROVE_FIXTURE_REVIEW_LOG) writeFileSync(process.env.GROVE_FIXTURE_REVIEW_LOG,JSON.stringify(params.input)+"\n",{flag:"a"})
+    if(text==='already completed'){
+      notify('item/agentMessage/delta',{turnId:'foreign',itemId:'m',delta:'not ours'})
+      notify('item/agentMessage/delta',{itemId:'m',delta:'届いた'})
+      notify('item/commandExecution/requestApproval',{command:'obsolete'},'early-prompt')
+      notify('item/completed',{item:{type:'agentMessage',id:'m',text:'届いた'}})
+      finish()
+      send({id,result:{turn:{id:turnId,status:'completed'}}})
+      continue
+    }
+    if(text==='duplicate turn response'){
+      send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+      send({id,result:{turn:{id:turnId,status:'completed'}}})
+      continue
+    }
+    if(text==='disconnect') process.exit(7)
+    if(text==='error'){
+      send({id,error:{code:-32603,message:'Bad turn'}})
+      continue
+    }
+    if(text==='isolation'){
+      notify('turn/started',{turnId:'foreign',turn:{id:'foreign',status:'inProgress'}})
+      notify('item/commandExecution/requestApproval',{turnId:'foreign',command:'stale'},'early-foreign')
+      notify('item/started',{turnId:'foreign',item:{id:'old-patch',type:'fileChange',changes:[{path:'foreign.ts',diff:'+foreign'}]}})
+      notify('turn/completed',{turnId:'foreign',turn:{id:'foreign',status:'completed'}})
+      notify('item/commandExecution/requestApproval',{command:'early valid'},'early-valid')
+      send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+      notify('item/tool/requestUserInput',{turnId:undefined,questions:[{id:'old',question:'stale'}]},'missing-turn')
+      notify('item/permissions/requestApproval',{threadId:'foreign',permissions:{}},'wrong-thread')
+      notify('item/fileChange/requestApproval',{itemId:'old-patch'},'missing-patch')
+      phase='isolation'
+      continue
+    }
+    send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+    notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
+    if(text==='append then crash'){
+      writeFileSync('initial.ts','// appended\n',{flag:'a'})
+      process.exit(37) // No item/completed or turn/completed.
+    }
+    if(text==='invalid utf8'){
+      const event = JSON.stringify({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'m',delta:'placeholder'}})
+      const [before, after] = event.split('placeholder')
+      process.stdout.write(Buffer.concat([Buffer.from(before),Buffer.from([0xc3,0x28]),Buffer.from(after+'\n')]))
+      finish()
+      continue
+    }
+    if(text==='final without newline'){
+      const completion = {method:'turn/completed',params:{threadId,turnId,turn:{id:turnId,status:'completed'}}}
+      process.stdout.end(JSON.stringify(completion))
+      break
+    }
+    if(text==='excessive frame'){
+      // No LF or EOF: the reader must fail before a full record is available.
+      process.stdout.write('x'.repeat(16*1024*1024+1))
+      continue
+    }
+    if(text.startsWith('writer-')){
+      const writer=spawn(process.execPath,['writer.cjs'],{
+        detached:text==='writer-detached',stdio:['ignore','pipe','ignore'],
+      })
+      // Complete only after the helper has written once. It has no server pipes.
+      await new Promise((resolve,reject)=>{
+        writer.once('error',reject)
+        writer.stdout.once('data',resolve)
+      })
+      writer.stdout.destroy()
+      writer.unref()
+      if(text==='writer-crash') process.exit(23)
+      if(text==='writer-interrupt'){
+        phase='interrupt'
+        notify('item/commandExecution/requestApproval',{command:'pending'},'pending')
+      }else finish()
+      continue
+    }
+    if(text==='pipe-success'||text==='pipe-crash'){
+      spawn(process.execPath,['-e','setTimeout(()=>{}, 8000)'],{stdio:['ignore','inherit','inherit']}).unref()
+      if(text==='pipe-crash') process.exit(23)
+      finish()
+      continue
+    }
+    notify('item/agentMessage/delta',{itemId:'m',delta:'Working…'})
+    if(text==='verify checkout'){
+      assert.equal(execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(), process.cwd())
+      assert.equal(process.env.GIT_INDEX_FILE, undefined)
+      finish()
+    }else if(text==='approval'){
+      notify('item/commandExecution/requestApproval',{command:'npm test',availableDecisions:['accept','decline']},1)
+      phase='approval'
+    }else if(text==='interrupt approval'){
+      notify('item/commandExecution/requestApproval',{command:'pending'},'pending')
+      phase='interrupt'
+    }else if(text==='interrupt'){
+      phase='interrupt'
+    }else if(text==='unsupported'){
+      notify('unknown/request',{},'unknown')
+      phase='unsupported'
+    }else if(text==='patch updates'){
+      notify('item/started',{item:{id:'patch',type:'fileChange',changes:[{path:'file.ts',diff:'+initial'}]}})
+      const update = diff => notify('item/fileChange/patchUpdated',{itemId:'patch', changes:[{path:'file.ts',diff}]})
+      update('+before prompt')
+      notify('item/fileChange/requestApproval',{itemId:'patch'},'patch-updates')
+      update('+after prompt')
+      update('+after prompt')
+      phase='patch-updates'
+    }else if(text==='duplicate requests'){
+      notify('item/commandExecution/requestApproval',{command:'first'},'repeated')
+      notify('item/commandExecution/requestApproval',{command:'second'},'repeated')
+      finish()
+    }else if(text==='permission'){
+      notify('item/started',{item:{id:'patch',type:'fileChange',changes:[{path:'file.ts',diff:'+new line'}]}})
+      notify('item/fileChange/requestApproval',{itemId:'patch'},'patch')
+      phase='patch'
+    }else if(text==='fail'){
+      finish('failed')
+    }else{
+      writeFileSync('hello.ts',resume?'export const greeting = "Hello, world!"\n':'export const greeting = "Hi"\n',{flag:resume?'w':'wx'})
+      notify('item/completed',{item:{type:'fileChange',id:'f',status:'completed',changes:[{path:'hello.ts'}]}})
+      notify('item/completed',{item:{type:'agentMessage',id:'m',text:'Working…'}})
+      notify('item/completed',{item:{type:'agentMessage',id:'n',text:resume?'Updated hello.ts':'Created hello.ts'}})
+      finish()
+    }
+  }else if(phase==='isolation'){
+    assert.equal(id,'early-foreign')
+    assert.equal(error.code,-32601)
+    phase='early-valid'
+  }else if(phase==='early-valid'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'decline'})
+    phase='missing-turn'
+  }else if(phase==='missing-turn'||phase==='wrong-thread'){
+    assert.equal(id,phase)
+    assert.equal(error.code,-32601)
+    phase=phase==='missing-turn'?'wrong-thread':'missing-patch'
+  }else if(phase==='missing-patch'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'decline'})
+    finish()
+  }else if(phase==='approval'){
+    assert.equal(id,1)
+    assert.deepEqual(result,{decision:'decline'})
+    notify('item/tool/requestUserInput',{questions:[{id:'a',question:'A?'},{id:'b',question:'B?'}]},'ask')
+    phase='input'
+  }else if(phase==='input'){
+    assert.equal(id,'ask')
+    assert.deepEqual(result,{answers:{a:{answers:['one']},b:{answers:['two']}}})
+    finish()
+  }else if(phase==='interrupt'){
+    assert.equal(method,'turn/interrupt')
+    assert.deepEqual(params,{threadId,turnId})
+    send({id,result:{}})
+    finish('interrupted')
+  }else if(phase==='patch-updates'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'accept'})
+    finish()
+  }else if(phase==='patch'){
+    assert.equal(id,'patch')
+    assert.deepEqual(result,{decision:'accept'})
+    notify('item/permissions/requestApproval',{permissions:{network:{enabled:true},fileSystem:null}},'network')
+    phase='network'
+  }else if(phase==='network'){
+    assert.equal(id,'network')
+    assert.deepEqual(result,{scope:'turn',permissions:{network:{enabled:true}}})
+    notify('item/commandExecution/requestApproval',{command:'example'},'stale')
+    notify('serverRequest/resolved',{requestId:'stale'})
+    finish()
+  }else if(phase==='unsupported'){
+    assert.equal(id,'unknown')
+    assert.equal(error.code,-32601)
+    finish()
+  }
+}

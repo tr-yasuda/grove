@@ -1,0 +1,113 @@
+import { z } from "zod";
+import type { Api } from "../service.ts";
+import type { Shells } from "../modules/terminal/shell.ts";
+import { revision, validatePath } from "../modules/git/validation.ts";
+import { commentSchema } from "../modules/review/comment.ts";
+
+type DesktopHandlers = Api & {
+	flushDraftStorage: () => void;
+	setDialogLanguage: (locale: "ja" | "en") => void;
+	choose: () => Promise<string | undefined>;
+	terminal: Shells["attach"];
+	input: Shells["input"];
+	terminalDrained: Shells["acknowledge"];
+};
+
+const sessionId = z.string().min(1);
+const referenceId = z.string().min(1);
+const cursor = z.int().nonnegative().optional();
+const checkoutPath = z.string().transform((path) => {
+	validatePath(path);
+	return path;
+});
+const gitRevision = z.string().transform(revision);
+const sessionRequest = z.tuple([sessionId]);
+const fileRequest = z.tuple([sessionId, checkoutPath]);
+const reviewComment = commentSchema
+	.extend({
+		path: checkoutPath,
+		oldPath: checkoutPath,
+		base: gitRevision,
+		target: gitRevision,
+	})
+	.strict()
+	.refine(
+		(note) =>
+			note.start > 0 && note.end >= note.start && note.text.trim().length > 0,
+	);
+
+// Every operation, including methods with no arguments, needs an exact
+// envelope. Authorization, ownership and size limits remain in the handlers.
+const requestSchemas = {
+	list: z.tuple([]),
+	flushDraftStorage: z.tuple([]),
+	setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
+	choose: z.tuple([]),
+	pendingSessions: z.tuple([]),
+	recoverSession: sessionRequest,
+	forgetPendingSession: sessionRequest,
+	create: z.tuple([z.string().min(1), z.string()]),
+	detail: z.tuple([sessionId, cursor]),
+	history: z.tuple([cursor]),
+	rename: z.tuple([sessionId, z.string()]),
+	archive: z.tuple([sessionId, z.boolean()]),
+	run: z.tuple([
+		sessionId,
+		z.string(),
+		z.array(referenceId).optional(),
+		referenceId.optional(),
+		z.array(referenceId).optional(),
+	]),
+	interrupt: sessionRequest,
+	retryOutcome: sessionRequest,
+	answer: z.tuple([sessionId, referenceId, z.string()]),
+	note: z.tuple([sessionId, reviewComment]),
+	discard: z.tuple([sessionId, referenceId]),
+	diagnose: z.tuple([z.string()]),
+	image: fileRequest,
+	bytecode: fileRequest,
+	indentation: fileRequest,
+	read: fileRequest,
+	write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
+	jobs: sessionRequest,
+	inspect: sessionRequest,
+	branch: z.tuple([sessionId, z.string().min(1)]),
+	changes: z.tuple([sessionId, gitRevision, gitRevision]),
+	diff: z.tuple([
+		sessionId,
+		gitRevision,
+		gitRevision,
+		checkoutPath,
+		checkoutPath,
+	]),
+	terminal: z.tuple([
+		sessionId,
+		z.number(),
+		z.number(),
+		z.boolean().optional(),
+		z.uuid().optional(),
+	]),
+	terminalDrained: z.tuple([sessionId, z.uuid()]),
+	input: z.tuple([sessionId, z.string()]),
+} satisfies {
+	[operation in keyof DesktopHandlers]: z.ZodType<
+		Parameters<DesktopHandlers[operation]>
+	>;
+};
+
+function isOperation(key: unknown): key is keyof DesktopHandlers {
+	return typeof key === "string" && Object.hasOwn(requestSchemas, key);
+}
+
+export function dispatchDesktopRequest(
+	handlers: DesktopHandlers,
+	key: unknown,
+	args: unknown[],
+) {
+	if (!isOperation(key) || !Object.hasOwn(handlers, key))
+		throw Error("無効なリクエストです。");
+	const parsed = requestSchemas[key].safeParse(args);
+	// Do not include rejected prompt text, code or terminal input in IPC errors.
+	if (!parsed.success) throw Error(`引数が不正です（${key}）。`);
+	return Reflect.apply(handlers[key], handlers, parsed.data);
+}

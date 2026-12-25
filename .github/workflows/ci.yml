@@ -1,0 +1,88 @@
+name: Grove
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {}
+concurrency:
+  group: grove-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dependencies:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          comment-summary-in-pr: never
+  linux:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Verify workflow and package manager pins before bootstrap
+        run: node scripts/supply-chain.ts
+      - name: Enable the digest-pinned pnpm
+        run: |
+          corepack enable pnpm
+          corepack install
+          pnpm --version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm audit signatures
+      - run: pnpm audit --audit-level high
+      - run: pnpm run check:deps
+      - name: Rebuild the approved PTY binding with local headers
+        env:
+          pnpm_config_offline: "true"
+        run: |
+          export npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h"
+          pnpm rebuild node-pty@1.1.0
+      - name: Use the runner's JDK and browser
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "CHROMIUM_CHANNEL=chrome" >> "$GITHUB_ENV"
+      - name: Install verified Lean toolchain
+        run: |
+          node scripts/lean-linux.ts "$RUNNER_TEMP/grove-lean"
+          echo "$RUNNER_TEMP/grove-lean/bin" >> "$GITHUB_PATH"
+      - run: pnpm run specs
+      - run: pnpm run check
+      - run: pnpm run lint
+      - run: pnpm run format:check
+      - run: pnpm test
+      - name: Fuzz Codex frames and messages with V8 coverage
+        timeout-minutes: 3
+        run: pnpm run fuzz
+      - run: pnpm run build
+      - run: pnpm run e2e
+      - name: Search 100,000 files and 10,000 messages in Chromium
+        run: pnpm run perf:search-scale
+      - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
+      - run: node scripts/stage-linux.ts
+      - run: sh test/staged-linux.sh
+      - name: Measure 60 searches during four streams and 120 after completion (p95 ≤ 300 ms)
+        env:
+          BENCH_SOAK: "1"
+          BENCH_BUSY: "1"
+          BENCH_VARIED: "1"
+        run: |
+          pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
+          echo "### Search during four streams" >> "$GITHUB_STEP_SUMMARY"
+          node -p "JSON.stringify(require(process.argv[1]).busySearchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Search after completion" >> "$GITHUB_STEP_SUMMARY"
+          node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"

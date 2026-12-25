@@ -1,0 +1,28 @@
+const englishDialogs = {
+	"未保存の変更があります。最後の入力は下書きに残らない場合があります。":
+		"You have unsaved changes. Your draft may be missing your latest edits.",
+	作業に戻る: "Keep working",
+	保存せずに離れる: "Leave without saving",
+	"Git リポジトリを選択": "Choose a Git repository",
+	選択: "Open",
+	"未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。":
+		"Some results are still in memory. Go back and save them before quitting. Once you quit, you won’t be able to retry.",
+	"実行中のタスクを中断して終了しますか？": "Stop running tasks and quit?",
+	"実行結果を保存せずに終了しますか？": "Quit without saving results?",
+	中断して終了: "Stop and quit",
+	保存せずに終了: "Quit without saving",
+	"表示プロセスが終了しました。実行中のタスクは継続しています。":
+		"The window crashed. Your tasks are still running.",
+	"表示プロセスが終了しました。": "The window crashed.",
+	画面を再読み込み: "Reload window",
+	閉じる: "Close",
+	"終了処理中に実行結果を保存できませんでした。":
+		"Couldn’t save results while quitting.",
+	"保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。":
+		"Check your storage and try again. This won’t resend the request to the agent.",
+	保存を再試行: "Retry save",
+} as const;
+export function nativeDialogText(locale: "ja" | "en") {
+	return (label: keyof typeof englishDialogs) =>
+		locale === "en" ? englishDialogs[label] : label;
+}

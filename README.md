@@ -1,2 +1,130 @@
-# grove
-Agentic Development Environment
+# Grove ADE 0.1.0
+
+Linux 向けの開発版。左にセッションとファイル、中央に Codex の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
+
+開発に参加する場合は [AGENTS.md](AGENTS.md) の設計方針、変更範囲ごとの検証手順、レビュー項目を確認する。
+
+## 起動
+
+Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 11.29.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
+
+```bash
+node scripts/supply-chain.ts
+corepack enable pnpm
+corepack install
+pnpm --version
+```
+
+Node のインストール先に書き込めない場合は、上の `corepack enable pnpm` を次の3行に置き換える。
+
+```bash
+mkdir -p "$HOME/.local/bin"
+corepack enable --install-directory "$HOME/.local/bin" pnpm
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+依存関係のインストール時はスクリプトを実行せず、ローカルの Node ヘッダーを指定して PTY だけをビルドする。[依存関係の更新方針](docs/design.md#依存の取得と更新)も参照。
+
+```bash
+# Node のヘッダーを含むディレクトリを使う。Nix の設定があれば優先する。
+export npm_package_config_node_gyp_nodedir="${npm_package_config_node_gyp_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
+test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h" &&
+  pnpm install --frozen-lockfile --ignore-scripts &&
+  pnpm audit signatures &&
+  pnpm audit --audit-level high &&
+  pnpm run check:deps &&
+  pnpm_config_offline=true pnpm rebuild node-pty@1.1.0 &&
+  pnpm run build
+```
+
+ビルドの成功を確認してから起動する。
+
+```bash
+codex --version
+codex login status
+pnpm start
+```
+
+Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
+
+NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_package_config_node_gyp_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
+
+## 最初のレビュー
+
+1. **新規セッション** でコミット済みの信頼できるローカル Git リポジトリを選ぶ。HEAD から新規ブランチと worktree が作られる。元の未コミット変更は元のディレクトリに残る。作業先は下部のパスで確認できる。
+2. 初回は小さな修正を依頼する。例として「README の起動手順にこのプロジェクトのテストコマンドを追記して」。Ctrl+Enter で送信。実行中は 履歴とツール を確認し、承認時はコマンド、パッチ、権限を読んで判断する。
+3. **変更** でファイルを開き、行を選んで Alt+C。コメントを追加し、必要なだけ繰り返す。**修正を依頼** で未送信分をまとめて依頼する。送信直前に再取得した tree が違う場合は送信を止める。古いコメントを確認して 破棄し、最新差分に付け直す。
+4. 比較元を直近の **実行前**、比較先を **作業ツリー** にすると修正分を確認できる。履歴は中央の **レビュー** から開ける。外部エディタや端末で変更した場合は更新ボタンを押す。再起動時には保存されたセッションを選び、続きの依頼を送る。実行中だったターンは自動再送しない。
+5. 作業を採用するときはセッション内のターミナルで差分を確認してコミットし、通常の Git 手順で取り込む。アーカイブは履歴も作業フォルダも削除しない。
+
+**保存範囲に注意**　無視されていない未追跡ファイルも Git のチェックポイントに残る。秘密情報を置く前に除外設定を確認する。全 ref を転送する `git push --mirror` はこれらも送信し得る。ローカルの会話・コード抜粋・ログは暗号化されていない。シェルは通常のユーザー権限で動く。詳細は [Git の保存範囲](docs/git.md)。
+
+セッション作成が途中で止まった場合は、新規セッション画面から[作業ツリーを復旧](docs/git.md#セッション作成が中断されたとき)できる。実行結果を保存できないときは、空き容量や権限を確認して **保存を再試行** を選ぶ。依頼は再送されない。未保存の結果はプロセス内にあるため、保存が終わるまで強制終了しない。
+
+## キーボード
+
+| 操作                     | 初期設定                         |
+| ------------------------ | -------------------------------- |
+| 横断検索                 | Shift を単独で2回、または Ctrl+K |
+| コマンド                 | Ctrl+Shift+P                     |
+| 結果の移動・確定・閉じる | ↑ ↓ / Enter / Esc                |
+| 新規セッション           | Ctrl+Alt+N                       |
+| ファイル / 差分 / 再取得 | Ctrl+Alt+F / D / R               |
+| ターミナル               | Ctrl + バッククォート            |
+| 入力欄へ移動 / 送信      | Ctrl+Enter                       |
+| コメント / 保存          | Alt+C / Ctrl+S                   |
+| ショートカット設定       | Ctrl+Alt+K                       |
+| ペイン移動・逆移動       | F6 / Shift+F6                    |
+| セッション切り替え       | Ctrl+Tab / Ctrl+Shift+Tab        |
+| ビルドとテスト           | Ctrl+Shift+F10                   |
+| 区切り線の調整           | 矢印で12px、Shift併用で1px       |
+
+設定では変更対象の入力欄を選び、Ctrl か Alt を含むキーを押す。重複する割り当ては拒否する。Shift 連打、セッション切り替え、保存（Ctrl+S）、コメント（Alt+C）は固定。以前の設定でこれらと競合する操作と、その復元で重複する操作は初期値に戻る。ブランチ検索は先端コミットと内容比較、worktree 検索は対応するセッションへの移動に使う。未登録 worktree はパスを表示する。
+
+## 開発とテスト
+
+テスト名は日本語で、操作の条件と期待する結果を書く。プロトコルの識別子や外部ツールの出力は原文のまま扱う。
+
+`pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
+
+[本番依存](docs/package-ui.md)と[開発・テスト用依存](docs/package-tools.md)の使い方、公式資料、互換APIを残した理由を記録している。
+
+Vite と Vitest は `vite.config.ts` を共有する。編集後は `pnpm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
+
+```bash
+pnpm run check:deps
+pnpm run check
+pnpm run lint
+pnpm run format:check
+pnpm test
+node scripts/lean-linux.ts "$PWD/node_modules/.grove-lean"
+PATH="$PWD/node_modules/.grove-lean/bin:$PATH" pnpm run specs
+pnpm run build
+export CHROMIUM_CHANNEL=chrome
+pnpm run e2e
+node test/native.ts
+```
+
+通信処理のファジングは `pnpm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
+
+fast-check公式の `@fast-check/vitest` を使ったプロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
+
+形式検査には Quint と Lean 4 を使用する。Lean の取得には curl、tar、zstd を使う。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
+
+テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験はインストール済みのGoogle Chromeを使う例。PlaywrightのChromiumを使う場合は `CHROMIUM_CHANNEL` を設定しない。任意の実行ファイルは `CHROMIUM` で指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
+
+[設計と進捗](docs/design.md) · [検証結果と残課題](docs/quality.md) · [エディタ](docs/editor.md) · [Codex](docs/codex.md) · [Git](docs/git.md)
+
+## エディターと開発ツール
+
+- エディターに戻ったとき「下書きを復元」で未保存の内容を確認する。ディスクの内容も変わっていれば復元で上書きせず、コピーして照合する。入力中のコメントも比較リビジョンとファイルごとに保存する。秘密情報に注意。
+- 「問題」で現在のファイルの診断へ移動する。Java の構文検査と class 表示には [JDK 17 以上](docs/java.md) が必要。[形式検査](specs/README.md)には Java は不要。
+- Markdown の「プレビュー」では外部画像やリンクを無効化。SQL の「一時DBで実行」は実行ごとに空の SQLite から始まり、作業ファイルやセッション DB に接続しない。制限は5秒、10表、各200行、合計5千セル・50万文字まで。長いセルは表示を省略する。
+- ビルドとテストは作業ツリー直下の定義から選ぶ。開いたプロジェクトでは `package.json` の `packageManager` を優先し、指定がなければ `pnpm-lock.yaml` または `pnpm-workspace.yaml` を検出して pnpm を使う。Yarn、Bun、npm のプロジェクトにも対応する。依存パッケージのインストールは自動で行わない。シェルと同じ権限でフックやラッパーも実行する。Codex の承認設定は適用されない。信頼できるプロジェクトでのみ利用する。
+- Shift 2 回の候補は最大60件。履歴は全セッションの直近の会話イベント最大1万件、各先頭4096文字。古い記録は「以前の履歴」から150件ずつ遡る。
+
+## Linux で起動用ディレクトリを作る
+
+通常の Linux で上記の依存導入と PTY ビルドの後に `pnpm run package:linux` を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
+
+[実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [機能調査](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)
