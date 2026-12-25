@@ -1,3 +1,4 @@
+import QueryWorker from "./query.worker.ts?worker";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { useEffect, useRef, useState } from "react";
@@ -57,7 +58,7 @@ export default function Preview({ text, sql }: { text: string; sql: boolean }) {
 			}
 			return;
 		}
-		const sqlWorker = new Worker("./workers/sql.js");
+		const sqlWorker = new QueryWorker();
 		const finish = (response: Query) => {
 			setResult(response);
 			clearTimeout(timer);

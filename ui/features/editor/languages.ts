@@ -1,3 +1,7 @@
+import CssWorker from "monaco-editor/language/css/css.worker.js?worker";
+import HtmlWorker from "monaco-editor/language/html/html.worker.js?worker";
+import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
+import TypeScriptWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import "monaco-editor/language/typescript/monaco.contribution.js";
 import "monaco-editor/language/json/monaco.contribution.js";
@@ -18,17 +22,17 @@ self.MonacoEnvironment = {
 		switch (label) {
 			case "javascript":
 			case "typescript":
-				return new Worker("./workers/typescript.js");
+				return new TypeScriptWorker();
 			case "json":
-				return new Worker("./workers/json.js");
+				return new JsonWorker();
 			case "html":
 			case "razor":
 			case "handlebars":
-				return new Worker("./workers/html.js");
+				return new HtmlWorker();
 			case "css":
 			case "scss":
 			case "less":
-				return new Worker("./workers/css.js");
+				return new CssWorker();
 			default:
 				return new EditorWorker();
 		}
