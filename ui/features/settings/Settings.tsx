@@ -1,5 +1,5 @@
 import { english, ja, tr } from "../../shared/ja.ts";
-import { type Action, chord, shortcuts } from "../search/Palette.tsx";
+import { type Action, chord, isCompositionKey, shortcuts } from "./keyboard.ts";
 
 type Props = {
 	bindings: typeof shortcuts;
@@ -38,6 +38,18 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
 						readOnly
 						value={bindings[action]}
 						onKeyDown={(event) => {
+							if (isCompositionKey(event.nativeEvent) || event.repeat) return;
+							if (event.key === "Tab" && event.ctrlKey) {
+								event.preventDefault();
+								fail(
+									tr(
+										"Ctrl+Tab と Ctrl+Shift+Tab はセッションの切り替えに使用します。",
+										"Ctrl+Tab and Ctrl+Shift+Tab switch sessions.",
+									),
+								);
+								return;
+							}
+
 							if (
 								["Control", "Alt", "Meta", "Shift", "Tab", "Escape"].includes(
 									event.key,
@@ -65,7 +77,13 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
 					/>
 				</label>
 			))}
-			<button type="button" onClick={() => bind(shortcuts)}>
+			<button
+				type="button"
+				onClick={() => {
+					bind(shortcuts);
+					fail("");
+				}}
+			>
 				{tr("初期設定に戻す", "Reset defaults")}
 			</button>
 		</>

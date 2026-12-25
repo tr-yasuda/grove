@@ -1,3 +1,4 @@
+import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useEffect, useState } from "react";
 import type { Job } from "../../../src/modules/build/jobs.ts";
 import { call } from "../../shared/bridge.ts";
@@ -13,6 +14,7 @@ export function RunTasks({
 	busy: boolean;
 	done: () => void;
 }) {
+	const active = useDialogLifetime();
 	const [jobs, setJobs] = useState<Job[]>(),
 		[selectedJob, setSelectedJob] = useState<Job>(),
 		[error, setError] = useState("");
@@ -61,7 +63,7 @@ export function RunTasks({
 						onClick={async () => {
 							try {
 								await call("run", id, "", [], selectedJob.key);
-								done();
+								if (active.current) done();
 							} catch (e) {
 								setError(String(e));
 							}

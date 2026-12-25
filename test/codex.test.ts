@@ -157,3 +157,73 @@ test(
 		assert.equal(count, 4);
 	},
 );
+
+test(
+	"file approvals are bound to the latest patch and invalidate the old prompt",
+	opts,
+	async () => {
+		const seen: string[] = [];
+		let revoked = false;
+		const agent = new Codex(
+			cwd,
+			(event) => {
+				if (event.kind === "resolved") {
+					assert.equal(event.id, seen[0]);
+					assert.throws(() => agent.answer(seen[0], "accept"));
+					revoked = true;
+				}
+				if (event.kind !== "approval") return;
+				assert(event.id);
+				seen.push(event.id);
+				if (seen.length === 1) {
+					assert.match(event.text, /before prompt/);
+					assert.doesNotMatch(event.text, /initial/);
+				} else {
+					assert(revoked);
+					assert.notEqual(event.id, seen[0]);
+					assert.match(event.text, /after prompt/);
+					assert.throws(() => agent.answer(seen[0], "accept"));
+					agent.answer(event.id, "accept");
+				}
+			},
+			noop,
+		);
+		await agent.run("patch updates");
+		assert.equal(seen.length, 2);
+	},
+);
+
+test(
+	"a repeated pending RPC id fails closed instead of presenting conflicting commands",
+	opts,
+	async () => {
+		const approvals: AgentEvent[] = [];
+		const agent = new Codex(
+			cwd,
+			(event) => {
+				if (event.kind === "approval") approvals.push(event);
+			},
+			noop,
+		);
+		await assert.rejects(agent.run("duplicate requests"), /重複/);
+		assert.equal(approvals.length, 1);
+		const promptId = approvals[0].id;
+		assert(promptId);
+		assert.throws(() => agent.answer(promptId, "accept"));
+	},
+);
+
+test(
+	"a descendant holding stdio cannot stall a completed turn",
+	opts,
+	async () => {
+		await new Codex(cwd, noop, noop).run("pipe-success");
+	},
+);
+test(
+	"unexpected exit is reported even with inherited pipes",
+	opts,
+	async () => {
+		await assert.rejects(new Codex(cwd, noop, noop).run("pipe-crash"), /23/);
+	},
+);

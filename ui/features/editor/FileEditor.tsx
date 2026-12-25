@@ -160,12 +160,20 @@ export function FileEditor(props: FileEditorProps) {
 			}
 		}
 		save.current = persist;
-		pane.addCommand(KeyMod.CtrlCmd | KeyCode.KeyS, persist);
+		const saveAction = latest.current.onSave
+			? pane.addAction({
+					id: "grove.file.save",
+					label: tr("保存", "Save"),
+					keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS],
+					run: persist,
+				})
+			: undefined;
 		return () => {
 			if (pending) checkpoint();
 			stop();
 			editing.current = null;
 			listener.dispose();
+			saveAction?.dispose();
 			pane.dispose();
 			model.dispose();
 		};

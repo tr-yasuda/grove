@@ -136,10 +136,14 @@ void app
 			add(`${prefix}open`, elapsed(t));
 			t = performance.now();
 			for (const letter of query) await wc.insertText(letter);
+			const inputMs = elapsed(t);
 			await wait(
 				`document.querySelector('[data-testid=search]')?.value==='${query}' && document.querySelector('.results .selected span')?.textContent.includes('${query}') && !document.querySelector('.results[aria-busy=true]')`,
 			);
-			add(`${prefix}typed`, elapsed(t));
+			const totalMs = elapsed(t);
+			add(`${prefix}typed`, totalMs);
+			add(`${prefix}input`, inputMs);
+			add(`${prefix}results`, totalMs - inputMs);
 			key("Escape");
 			await wait("!document.querySelector('.palette')");
 		}
@@ -223,19 +227,36 @@ void app
 			add("retainedNodes", dom.nodes);
 			add("retainedListeners", dom.jsEventListeners);
 		}
-		if (extended) wc.debugger.attach();
+		const profilePath = process.env.BENCH_PROFILE;
+		if (extended || profilePath) wc.debugger.attach();
+		if (profilePath) {
+			await wc.debugger.sendCommand("Profiler.enable");
+			await wc.debugger.sendCommand("Profiler.start");
+		}
+		const forceRefresh = process.env.BENCH_REFRESH === "1";
+		samples.forceRefresh = forceRefresh;
 		const trend = performance.now();
 		for (let n = 0; n < cycles; n++) {
 			if (extended && n % 20 === 0) await retained();
 			if (n % 5 === 0) memory("soakMB");
+			// Optional stress run. Always request a fresh snapshot even when a
+			// cached immutable preview would coalesce a short session visit.
+			if (forceRefresh)
+				await js(
+					"document.querySelector('aside .tabs button:last-child').click()",
+				);
 			await search("entry98", "soak");
 			await change(n % 2 ? "Alpha" : "Bravo", "soak");
 		}
 		await sleep(1000);
 		if (extended) {
 			await retained();
-			wc.debugger.detach();
 		}
+		if (profilePath) {
+			const { profile } = await wc.debugger.sendCommand("Profiler.stop");
+			writeFileSync(profilePath, JSON.stringify(profile));
+		}
+		if (extended || profilePath) wc.debugger.detach();
 		memory("soakMB");
 		add("soakMs", elapsed(trend));
 		const long = await js("window.benchObserver?window.benchLong:null");

@@ -1,18 +1,43 @@
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { git, gitText } from "./cli.ts";
+import { git, gitText, nulFields } from "./cli.ts";
 import { revision } from "./validation.ts";
-import { root } from "./worktrees.ts";
+import { assertOwner, checkoutRefs, root } from "./worktrees.ts";
 import { withWorktreeLock } from "./serialize.ts";
 
-export async function snapshot(cwd: string) {
-	return withWorktreeLock(cwd, () => checkpoint(cwd));
+export async function snapshot(cwd: string, repository?: string) {
+	return withWorktreeLock(cwd, async () => {
+		// A session checkout can be replaced while a previous save is running.
+		if (repository !== undefined) await assertOwner(cwd, repository);
+		else if ((await root(cwd)) !== resolve(cwd))
+			throw new Error("作業ツリーのルートが移動しました。");
+		return checkpoint(cwd);
+	});
+}
+
+export async function inspectCheckout(cwd: string, repository: string) {
+	return withWorktreeLock(cwd, async () => {
+		await assertOwner(cwd, repository);
+		// If metadata fails, the checkpoint may still be writing its private ref.
+		// Keep both operations under the same lease until they settle.
+		const [metadata, checkpointResult] = await Promise.allSettled([
+			checkoutRefs(cwd),
+			checkpoint(cwd),
+		]);
+		if (metadata.status === "rejected") throw metadata.reason;
+		if (checkpointResult.status === "rejected") throw checkpointResult.reason;
+		// The file list and review must describe one tree. Avoid racing a second
+		// filesystem scan against git add or including paths absent from this revision.
+		const rev = checkpointResult.value;
+		const files = nulFields(
+			await git(cwd, ["ls-tree", "-r", "--name-only", "-z", rev]),
+		);
+		return { ...metadata.value, rev, files };
+	});
 }
 
 async function checkpoint(cwd: string) {
-	if ((await root(cwd)) !== resolve(cwd))
-		throw new Error("作業ツリーのルートが移動しました。");
 	const temp = await mkdtemp(join(tmpdir(), "ade-index-"));
 	const index = join(temp, "index");
 	try {
@@ -29,7 +54,13 @@ async function checkpoint(cwd: string) {
 			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 			await git(cwd, ["read-tree", "HEAD"], index);
 		}
-		await git(cwd, ["add", "-A", "--", "."], index);
+		// Keep background snapshots from fanning out into a pool of stat threads
+		// while the foreground renderer handles keyboard input.
+		await git(
+			cwd,
+			["-c", "core.preloadIndex=false", "add", "-A", "--", "."],
+			index,
+		);
 		const tree = revision(await gitText(cwd, ["write-tree"], index));
 		await git(cwd, ["update-ref", `refs/ade/checkpoints/${tree}`, tree], index);
 		return tree;

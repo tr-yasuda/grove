@@ -2,9 +2,75 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../test/deferred.ts";
 import { DiffReview } from "./DiffReview.tsx";
 
-const commands = vi.hoisted(() => new Map<string, () => void>());
+const monaco = vi.hoisted(() => {
+	const createModel = vi.fn((text: string) => ({
+		dispose: vi.fn(),
+		getValueLength: () => text.length,
+		getLineMaxColumn: () => text.length + 1,
+		getValueInRange: () => text,
+	}));
+	type TextModel = ReturnType<typeof createModel>;
+	function makePane() {
+		const initialSelection = {
+			startLineNumber: 1,
+			endLineNumber: 1,
+			endColumn: 2,
+		};
+		let selection = initialSelection;
+		let model: TextModel | undefined;
+		let comment: (() => void) | undefined;
+		return {
+			getModel: () => model,
+			setModel: (next?: TextModel) => {
+				model = next;
+				selection = initialSelection;
+			},
+			getSelection: () => selection,
+			setSelection: (range: typeof selection) => {
+				selection = range;
+			},
+			revealLineInCenter: vi.fn(),
+			onDidFocusEditorText: vi.fn(() => ({ dispose: vi.fn() })),
+			addAction: vi.fn(({ run }: { run: () => void }) => {
+				comment = run;
+				return {
+					dispose: vi.fn(() => {
+						comment = undefined;
+					}),
+				};
+			}),
+			comment: () => comment?.(),
+		};
+	}
+	const originalPane = makePane(),
+		modifiedPane = makePane();
+	type Comparison = { original: TextModel; modified: TextModel };
+	const view = {
+		getOriginalEditor: () => originalPane,
+		getModifiedEditor: () => modifiedPane,
+		updateOptions: vi.fn(),
+		onDidUpdateDiff: vi.fn(() => ({ dispose: vi.fn() })),
+		createViewModel: vi.fn((comparison: Comparison) => ({
+			...comparison,
+			dispose: vi.fn(),
+		})),
+		setModel: (comparison: Comparison | null) => {
+			originalPane.setModel(comparison?.original);
+			modifiedPane.setModel(comparison?.modified);
+		},
+		getLineChanges: () => null,
+		dispose: vi.fn(),
+	};
+	return {
+		view,
+		originalPane,
+		modifiedPane,
+		editor: { createDiffEditor: vi.fn(() => view), createModel },
+	};
+});
 vi.mock("../editor/monaco.ts", () => ({
 	language: () => "plaintext",
 	options: {},
@@ -12,55 +78,14 @@ vi.mock("../editor/monaco.ts", () => ({
 vi.mock("../editor/languages.ts", () => ({
 	reviewLanguage: () => "plaintext",
 }));
-// Simulate Monaco without a browser layout engine. Selection alone does not emit a focus event.
-vi.mock("monaco-editor/editor/editor.api.js", () => {
-	const pane = (text: string) => {
-		let selection = { startLineNumber: 1, endLineNumber: 1, endColumn: 2 };
-		return {
-			getModel: () => ({
-				getValueLength: () => text.length,
-				getLineMaxColumn: () => text.length + 1,
-				getValueInRange: () => text,
-			}),
-			getSelection: () => selection,
-			setSelection: (range: typeof selection) => {
-				selection = range;
-			},
-			revealLineInCenter: vi.fn(),
-			onDidFocusEditorText: vi.fn(),
-			addCommand: (_: number, command: () => void) =>
-				commands.set(text, command),
-		};
-	};
-	const old = pane("removed"),
-		modified = pane("added");
-	const disposable = { dispose: vi.fn() };
-	const view = {
-		getOriginalEditor: () => old,
-		getModifiedEditor: () => modified,
-		updateOptions: vi.fn(),
-		onDidUpdateDiff: () => disposable,
-		createViewModel: () => disposable,
-		setModel: vi.fn(),
-		getModel: () => null,
-		revealFirstDiff: vi.fn(),
-		...disposable,
-	};
-	return {
-		KeyMod: { Alt: 1 },
-		KeyCode: { KeyC: 2 },
-		editor: {
-			createDiffEditor: () => view,
-			createModel: (text: string) => ({
-				...disposable,
-				getValueLength: () => text.length,
-			}),
-		},
-	};
-});
+vi.mock("monaco-editor/editor/editor.api.js", () => ({
+	KeyMod: { Alt: 1 },
+	KeyCode: { KeyC: 2 },
+	editor: monaco.editor,
+}));
 afterEach(() => {
 	cleanup();
-	commands.clear();
+	vi.clearAllMocks();
 	localStorage.clear();
 });
 it("adds the next review comment to the revealed original lines without requiring a click", async () => {
@@ -78,7 +103,7 @@ it("adds the next review comment to the revealed original lines without requirin
 		/>,
 	);
 	act(() => {
-		commands.get("removed")?.();
+		monaco.originalPane.comment();
 	});
 	const field = screen.getByRole("textbox", { name: /変更前 · L5–7 removed/ });
 	await user.type(field, "残してください");
@@ -90,4 +115,144 @@ it("adds the next review comment to the revealed original lines without requirin
 		"removed",
 		"残してください",
 	);
+});
+
+it("reuses Monaco across sessions but isolates selections, pending submissions and callbacks", async () => {
+	const user = userEvent.setup();
+	const firstSubmission = deferred<void>();
+	const firstComment = vi.fn(() => firstSubmission.promise);
+	const secondComment = vi.fn();
+	const latestComment = vi.fn();
+	const common = { path: "foo.ts", before: "removed", split: true };
+	const { rerender, unmount } = render(
+		<DiffReview
+			{...common}
+			after="one"
+			revisionKey="first"
+			anchor={{ side: "old", start: 5, end: 7 }}
+			onComment={firstComment}
+		/>,
+	);
+	act(() => monaco.originalPane.comment());
+	await user.type(screen.getByRole("textbox"), "first comment");
+	await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+	expect(firstComment).toHaveBeenCalledWith(
+		"old",
+		5,
+		7,
+		"removed",
+		"first comment",
+	);
+	rerender(
+		<DiffReview
+			{...common}
+			after="two"
+			revisionKey="second"
+			onComment={secondComment}
+		/>,
+	);
+	expect(screen.queryByRole("textbox")).toBeNull();
+	const { view, editor, originalPane, modifiedPane } = monaco;
+	const firstComparison = view.createViewModel.mock.results[0].value;
+	expect(firstComparison.dispose).toHaveBeenCalledOnce();
+	expect(firstComparison.original.dispose).toHaveBeenCalledOnce();
+	expect(firstComparison.modified.dispose).toHaveBeenCalledOnce();
+	for (const pane of [originalPane, modifiedPane]) {
+		expect(
+			pane.onDidFocusEditorText.mock.results[0].value.dispose,
+		).toHaveBeenCalledOnce();
+		expect(pane.addAction).toHaveBeenCalledOnce();
+	}
+	for (const listener of view.onDidUpdateDiff.mock.results.slice(0, 2)) {
+		expect(listener.value.dispose).toHaveBeenCalledOnce();
+	}
+	rerender(
+		<DiffReview
+			{...common}
+			after="two"
+			revisionKey="second"
+			onComment={latestComment}
+		/>,
+	);
+	act(() => modifiedPane.comment());
+	const secondDraft = screen.getByRole("textbox", { name: /変更後 · L1 two/ });
+	await user.type(secondDraft, "second comment");
+	await act(async () => {
+		firstSubmission.resolve();
+		await firstSubmission.promise;
+	});
+	expect(screen.getByRole("textbox")).toBe(secondDraft);
+	await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+	expect(secondComment).not.toHaveBeenCalled();
+	expect(latestComment).toHaveBeenCalledWith(
+		"new",
+		1,
+		1,
+		"two",
+		"second comment",
+	);
+	expect(editor.createDiffEditor).toHaveBeenCalledOnce();
+	expect(view.createViewModel).toHaveBeenCalledTimes(2);
+	expect(view.dispose).not.toHaveBeenCalled();
+	unmount();
+	for (const pane of [originalPane, modifiedPane]) {
+		expect(pane.addAction.mock.results[0].value.dispose).toHaveBeenCalledOnce();
+	}
+	expect(view.dispose).toHaveBeenCalledOnce();
+	for (const model of editor.createModel.mock.results)
+		expect(model.value.dispose).toHaveBeenCalledOnce();
+	for (const comparison of view.createViewModel.mock.results)
+		expect(comparison.value.dispose).toHaveBeenCalledOnce();
+});
+
+it("restores drafts only when returning to the matching session even for identical diffs", async () => {
+	const user = userEvent.setup();
+	const identical = {
+		path: "same.ts",
+		before: "one",
+		after: "two",
+		split: true,
+		onComment: vi.fn(),
+	};
+	const { rerender } = render(<DiffReview {...identical} revisionKey="a" />);
+	act(() => monaco.modifiedPane.comment());
+	await user.type(screen.getByRole("textbox"), "my draft");
+	rerender(<DiffReview {...identical} revisionKey="b" />);
+	expect(screen.queryByRole("textbox")).toBeNull();
+	rerender(<DiffReview {...identical} revisionKey="a" />);
+	expect(screen.getByDisplayValue("my draft")).toBe(
+		screen.getByRole("textbox"),
+	);
+	expect(monaco.editor.createDiffEditor).toHaveBeenCalledOnce();
+	expect(monaco.view.createViewModel).toHaveBeenCalledTimes(3);
+});
+
+it("preserves a newer draft when the original submission completes after returning to that session", async () => {
+	const user = userEvent.setup();
+	const submission = deferred<void>();
+	const props = {
+		path: "same.ts",
+		before: "one",
+		after: "two",
+		split: true,
+		onComment: () => submission.promise,
+	};
+	const first = <DiffReview {...props} revisionKey="first" />;
+	const second = <DiffReview {...props} revisionKey="second" />;
+	const { rerender } = render(first);
+	act(() => monaco.modifiedPane.comment());
+	await user.type(screen.getByRole("textbox"), "earlier");
+	await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+	rerender(second);
+	rerender(first);
+	const draft = screen.getByRole("textbox");
+	await user.clear(draft);
+	await user.type(draft, "updated");
+	await act(async () => {
+		submission.resolve();
+		await submission.promise;
+	});
+	rerender(second);
+	rerender(first);
+	expect(screen.getByDisplayValue("updated")).toBe(screen.getByRole("textbox"));
 });

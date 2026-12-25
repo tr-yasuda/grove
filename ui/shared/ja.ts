@@ -19,7 +19,7 @@ const labels = new Map(
 		"Toggle terminal": "ターミナルの表示切り替え",
 		Files: "ファイル",
 		Review: "レビュー",
-		"Focus prompt": "依頼の入力欄に移動",
+		"Focus prompt": "依頼欄へ移動・送信",
 		"Key bindings": "キーボードショートカット",
 		Rename: "名前を変更",
 		File: "ファイル",
@@ -57,6 +57,7 @@ const labels = new Map(
 );
 const englishLabels = new Map(
 	Object.entries({
+		"Focus prompt": "Focus prompt or send",
 		Commands: "Command palette",
 		"Key bindings": "Keyboard shortcuts",
 		"Run tasks": "Build & test",

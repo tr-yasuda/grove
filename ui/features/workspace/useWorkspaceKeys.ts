@@ -1,5 +1,10 @@
 import { useEffect, useEffectEvent } from "react";
-import { type Action, chord, type shortcuts } from "../search/Palette.tsx";
+import {
+	type Action,
+	chord,
+	isCompositionKey,
+	type shortcuts,
+} from "../settings/keyboard.ts";
 
 const DOUBLE_SHIFT_WINDOW_MS = 400;
 type Options = {
@@ -22,24 +27,27 @@ export function useWorkspaceKeys({
 	useEffect(() => {
 		let previousShiftAt = Number.NEGATIVE_INFINITY,
 			shiftOnly = false;
+		function clearShiftPair() {
+			shiftOnly = false;
+			previousShiftAt = Number.NEGATIVE_INFINITY;
+		}
 		function captureNavigation(event: KeyboardEvent) {
-			if (event.key !== "Shift") {
-				shiftOnly = false;
-				previousShiftAt = Number.NEGATIVE_INFINITY;
-			} else if (!event.repeat)
-				shiftOnly =
-					!event.isComposing &&
-					!event.ctrlKey &&
-					!event.altKey &&
-					!event.metaKey;
-			if (modal || event.isComposing || event.repeat) return;
+			if (isCompositionKey(event) || modal) {
+				clearShiftPair();
+				return;
+			}
+			if (event.key !== "Shift") clearShiftPair();
+			else if (!event.repeat)
+				shiftOnly = !event.ctrlKey && !event.altKey && !event.metaKey;
+			if (event.repeat) return;
 			if (event.ctrlKey && event.key === "Tab") {
 				event.preventDefault();
 				event.stopPropagation();
 				cycle(event.shiftKey);
 				return;
 			}
-			if (event.key !== "F6") return;
+			if (event.key !== "F6" || event.ctrlKey || event.metaKey || event.altKey)
+				return;
 			event.preventDefault();
 			event.stopPropagation();
 			const paneSelectors = [
@@ -77,7 +85,8 @@ export function useWorkspaceKeys({
 			}
 		}
 		function handleKeyDown(event: KeyboardEvent) {
-			if (event.isComposing || event.repeat || event.defaultPrevented) return;
+			if (isCompositionKey(event) || event.repeat || event.defaultPrevented)
+				return;
 			if (event.key === "Escape") {
 				close();
 				return;
@@ -86,8 +95,7 @@ export function useWorkspaceKeys({
 				// Shift is tracked during capture, including events consumed by Monaco.
 				return;
 			}
-			shiftOnly = false;
-			previousShiftAt = Number.NEGATIVE_INFINITY;
+			clearShiftPair();
 			if (modal) return;
 			const pressedChord = chord(event);
 			const command = (Object.keys(bindings) as Action[]).find(
@@ -99,6 +107,10 @@ export function useWorkspaceKeys({
 			}
 		}
 		function handleKeyUp(event: KeyboardEvent) {
+			if (isCompositionKey(event)) {
+				clearShiftPair();
+				return;
+			}
 			if (event.key === "Shift" && shiftOnly && !modal) {
 				const releasedAt = Date.now();
 				if (releasedAt - previousShiftAt < DOUBLE_SHIFT_WINDOW_MS)
@@ -107,10 +119,12 @@ export function useWorkspaceKeys({
 				shiftOnly = false;
 			}
 		}
+		window.addEventListener("blur", clearShiftPair);
 		window.addEventListener("keydown", captureNavigation, true);
 		window.addEventListener("keydown", handleKeyDown);
 		window.addEventListener("keyup", handleKeyUp, true);
 		return () => {
+			window.removeEventListener("blur", clearShiftPair);
 			window.removeEventListener("keydown", captureNavigation, true);
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("keyup", handleKeyUp, true);

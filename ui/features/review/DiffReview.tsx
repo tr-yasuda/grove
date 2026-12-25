@@ -34,7 +34,67 @@ export type DiffReviewProps = {
 	anchor?: Omit<Anchor, "code">;
 	onComment?: AddComment;
 };
+type DiffHost = {
+	node: HTMLDivElement;
+	view: editor.IStandaloneDiffEditor;
+	comment?: () => void;
+	disposed: boolean;
+};
+
+// Keep Monaco's two editors mounted. Each revision owns only its comparison,
+// listeners and review controls, including any in-flight form submissions.
 export function DiffReview(props: DiffReviewProps) {
+	const host = useRef<HTMLDivElement>(null);
+	const [diffHost, setDiffHost] = useState<DiffHost>();
+	useLayoutEffect(() => {
+		const node = host.current;
+		if (!node) return;
+		const view = editor.createDiffEditor(node, {
+			...options,
+			readOnly: true,
+			renderValidationDecorations: "off",
+			useInlineViewWhenSpaceIsLimited: false,
+			ignoreTrimWhitespace: false,
+			renderOverviewRuler: false,
+		});
+		const binding: DiffHost = { node, view, disposed: false };
+		// addAction scopes the keybinding to its pane and returns a disposer.
+		const commentActions = [
+			view.getOriginalEditor(),
+			view.getModifiedEditor(),
+		].map((pane) =>
+			pane.addAction({
+				id: "grove.review.comment",
+				label: tr("コメントを追加", "Add review comment"),
+				keybindings: [KeyMod.Alt | KeyCode.KeyC],
+				run: () => binding.comment?.(),
+			}),
+		);
+		setDiffHost(binding);
+		return () => {
+			binding.disposed = true;
+			for (const action of commentActions) action.dispose();
+			view.setModel(null);
+			view.dispose();
+		};
+	}, []);
+	return (
+		<div className={editorFrame}>
+			{diffHost && (
+				<RevisionControls
+					key={props.revisionKey}
+					{...props}
+					diffHost={diffHost}
+				/>
+			)}
+			<div className={editorHost} ref={host} />
+		</div>
+	);
+}
+
+function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
+	const { diffHost } = props;
+	const { node, view } = diffHost;
 	const { path, before, after, split, onComment } = props;
 	const noteKey = `grove.note.${props.revisionKey}`;
 	const [draft, setDraft] = useState<Anchor | undefined>(() =>
@@ -42,8 +102,7 @@ export function DiffReview(props: DiffReviewProps) {
 	);
 	const [error, setError] = useState("");
 	const [count, setCount] = useState<number>();
-	const host = useRef<HTMLDivElement>(null);
-	const diff = useRef<editor.IStandaloneDiffEditor | null>(null);
+
 	const active = useRef<Side>("new");
 	const deletedZone = useRef(false);
 	const latest = useRef(props);
@@ -51,12 +110,7 @@ export function DiffReview(props: DiffReviewProps) {
 		latest.current = props;
 	});
 	const comment = useCallback(() => {
-		const view = diff.current;
-		if (
-			!view ||
-			!latest.current.onComment ||
-			document.getElementById("gc-comment")
-		)
+		if (!latest.current.onComment || document.getElementById("gc-comment"))
 			return;
 		if (!latest.current.split && deletedZone.current) {
 			setError(
@@ -80,28 +134,17 @@ export function DiffReview(props: DiffReviewProps) {
 		}
 		setError("");
 		setDraft(target);
-	}, []);
+	}, [view]);
 	useLayoutEffect(() => {
-		if (!host.current) return;
-
+		diffHost.comment = comment;
 		const lang = reviewLanguage(language(path));
-		const view = editor.createDiffEditor(host.current, {
-			...options,
-			readOnly: true,
-			renderValidationDecorations: "off",
-			renderSideBySide: latest.current.split,
-			useInlineViewWhenSpaceIsLimited: false,
-			ignoreTrimWhitespace: false,
-			renderOverviewRuler: false,
+		view.updateOptions({
 			hideUnchangedRegions: {
-				enabled:
-					before.length + latest.current.after.length < FOLDING_LIMIT_UTF16,
+				enabled: before.length + after.length < FOLDING_LIMIT_UTF16,
 				contextLineCount: DIFF_CONTEXT_LINES,
 			},
 		});
-		diff.current = view;
 		// Monaco renders deleted lines in Unified as DOM zones outside the editable model.
-		const node = host.current;
 		const track = (event: PointerEvent) => {
 			deletedZone.current =
 				event.target instanceof Element &&
@@ -117,49 +160,54 @@ export function DiffReview(props: DiffReviewProps) {
 		};
 		node.addEventListener("pointerdown", track, true);
 		const original = editor.createModel(before, lang);
-		const modified = editor.createModel(latest.current.after, lang);
+		const modified = editor.createModel(after, lang);
 		active.current = modified.getValueLength() ? "new" : "old";
-		for (const side of ["old", "new"] as const) {
-			const pane =
-				side === "new" ? view.getModifiedEditor() : view.getOriginalEditor();
-			pane.onDidFocusEditorText(() => {
-				active.current = side;
-			});
-			pane.addCommand(KeyMod.Alt | KeyCode.KeyC, comment);
-		}
-		view.onDidUpdateDiff(() => setCount(view.getLineChanges()?.length));
+		const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
+			active.current = "old";
+		});
+		const modifiedFocus = view.getModifiedEditor().onDidFocusEditorText(() => {
+			active.current = "new";
+		});
 		const comparison = view.createViewModel({ original, modified });
 		view.setModel(comparison);
-		void view.revealFirstDiff();
+		let firstUpdate = true;
+		const updateChanges = () => {
+			const changes = view.getLineChanges();
+			setCount(changes?.length);
+			if (!firstUpdate || !changes) return;
+			firstUpdate = false;
+			// revealFirstDiff waits asynchronously and can scroll a later revision.
+			if (!latest.current.anchor && changes[0]) {
+				view
+					.getModifiedEditor()
+					.revealLineInCenter(Math.max(1, changes[0].modifiedStartLineNumber));
+			}
+		};
+		const changesListener = view.onDidUpdateDiff(updateChanges);
+		updateChanges();
 		return () => {
+			diffHost.comment = undefined;
 			node.removeEventListener("pointerdown", track, true);
-			diff.current = null;
-			view.setModel(null);
-			view.dispose();
+			changesListener.dispose();
+			originalFocus.dispose();
+			modifiedFocus.dispose();
+			if (!diffHost.disposed) view.setModel(null);
 			// Cancel pending diff work before releasing either text model.
 			comparison.dispose();
 			original.dispose();
 			modified.dispose();
 		};
-	}, [path, before, comment]);
+	}, [path, before, after, comment, node, view, diffHost]);
 	useLayoutEffect(() => {
-		diff.current?.updateOptions({ renderSideBySide: split });
+		view.updateOptions({ renderSideBySide: split });
 		deletedZone.current = false;
 		setError("");
 		if (!split) active.current = "new";
-	}, [split]);
-	useLayoutEffect(() => {
-		const model = diff.current?.getModel()?.modified;
-		if (model && model.getValue(undefined, true) !== after) {
-			model.setValue(after);
-			setDraft(undefined);
-		}
-	}, [after]);
+	}, [split, view]);
 
 	useLayoutEffect(() => {
 		const point = props.anchor;
-		const view = diff.current;
-		if (!point || !view) return;
+		if (!point) return;
 		const pane =
 			point.side === "old"
 				? view.getOriginalEditor()
@@ -178,14 +226,14 @@ export function DiffReview(props: DiffReviewProps) {
 		reveal();
 		const revealListener = view.onDidUpdateDiff(reveal);
 		return () => revealListener.dispose();
-	}, [props.anchor]);
+	}, [props.anchor, view]);
 	function step(direction: "previous" | "next") {
 		active.current = "new";
-		diff.current?.goToDiff(direction);
-		diff.current?.getModifiedEditor().focus();
+		view.goToDiff(direction);
+		view.getModifiedEditor().focus();
 	}
 	return (
-		<div className={editorFrame}>
+		<>
 			<div className={editorToolbar}>
 				<button
 					className={editorAction}
@@ -222,21 +270,24 @@ export function DiffReview(props: DiffReviewProps) {
 					</button>
 				)}
 			</div>
-			<div className={editorHost} ref={host} />
-			{error && (
-				<div role="alert" className={editorError}>
-					{error}
+			{(error || (draft && onComment)) && (
+				<div className="order-last">
+					{error && (
+						<div role="alert" className={editorError}>
+							{error}
+						</div>
+					)}
+					{draft && onComment && (
+						<CommentForm
+							noteKey={noteKey}
+							draft={draft}
+							onComment={onComment}
+							onClose={() => setDraft(undefined)}
+							setError={setError}
+						/>
+					)}
 				</div>
 			)}
-			{draft && onComment && (
-				<CommentForm
-					noteKey={noteKey}
-					draft={draft}
-					onComment={onComment}
-					onClose={() => setDraft(undefined)}
-					setError={setError}
-				/>
-			)}
-		</div>
+		</>
 	);
 }

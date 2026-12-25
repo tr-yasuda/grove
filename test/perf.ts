@@ -1,3 +1,7 @@
+import {
+	REFERENCE_FILE_COUNT,
+	summarizeWorkflow,
+} from "./performance/searchBudget.ts";
 // Benchmark launcher. Use a fresh isolated profile and throwaway repositories.
 import { execFileSync } from "node:child_process";
 import {
@@ -30,7 +34,7 @@ const root = process.env.BENCH_ROOT || join(import.meta.dirname, "..");
 const { Service }: typeof import("../src/service.ts") = await import(
 	pathToFileURL(join(root, "out/service.js")).href
 );
-const size = Number(process.env.BENCH_FILES ?? 10000);
+const size = Number(process.env.BENCH_FILES ?? REFERENCE_FILE_COUNT);
 if (!Number.isSafeInteger(size) || size < 100 || size > 100000)
 	throw Error("BENCH_FILES: 100..100000");
 const tmp = mkdtempSync(join(tmpdir(), "grove-perf-"));
@@ -129,8 +133,15 @@ try {
 		);
 	}
 	const data = JSON.parse(readFileSync(join(tmp, "result.json"), "utf8"));
+	const searchBudget = searchOnly
+		? undefined
+		: summarizeWorkflow(data.soakopen, data.soaktyped, size);
+	if (process.env.BENCH_REQUIRE_P95 === "1" && !searchBudget?.passed) {
+		logger.error("Search latency budget failed", searchBudget);
+		process.exitCode = 1;
+	}
 	process.stdout.write(
-		`${JSON.stringify({ files: size, searchOnly, ...data }, null, 2)}\n`,
+		`${JSON.stringify({ files: size, searchOnly, ...data, searchBudget }, null, 2)}\n`,
 	);
 	// Preserve measurements for diagnosis, but never pass after a focus recovery.
 	if (Object.keys(data).some((key) => key.endsWith("miss"))) {

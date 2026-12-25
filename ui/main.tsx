@@ -17,7 +17,7 @@ import "./features.css";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
-import { call } from "./shared/bridge.ts";
+import { BranchComparison } from "./features/review/BranchComparison.tsx";
 import { Grip } from "./features/workspace/Grip.tsx";
 import { short, usePref } from "./shared/common.tsx";
 import {
@@ -33,7 +33,8 @@ import {
 } from "./shared/icons.ts";
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
-import { type Action, Palette, shortcuts } from "./features/search/Palette.tsx";
+import { Palette } from "./features/search/Palette.tsx";
+import { type Action, shortcuts } from "./features/settings/keyboard.ts";
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
 import { Tree } from "./features/workspace/Tree.tsx";
@@ -42,7 +43,7 @@ document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
 
 const STATUS_HASH_LENGTH = 8;
-const BRANCH_HASH_LENGTH = 12;
+
 function App() {
 	const {
 		sessions,
@@ -136,19 +137,15 @@ function App() {
 			reportError("");
 		},
 	});
-	async function pick(result: Result) {
+	function pick(result: Result) {
 		showModal("");
 		if (result.type === "Command") action(result.label as Action);
 		else if (result.id) navigate(result.id, result.seq);
 		else if (result.type === "File") openView(true, result.label);
-		else if (result.type === "Branch") {
-			const branchInfo = await call("branch", id, result.label);
-			setTip({ ...branchInfo, name: result.label });
-			showModal("Branch");
-		} else {
-			const matchingSession = sessions.find(
-				(session) => session.cwd === result.label,
-			);
+		else {
+			const matchingSession =
+				result.type === "Worktree" &&
+				sessions.find((session) => session.cwd === result.label);
 			if (matchingSession) navigate(matchingSession.id);
 			else {
 				setDialogName(result.label);
@@ -273,9 +270,10 @@ function App() {
 				/>
 				{selectedSession ? (
 					<Activity
+						promptShortcut={bindings["Focus prompt"]}
 						key={id + String(historyCursor ?? "")}
 						detail={detail}
-						s={selectedSession}
+						session={selectedSession}
 						until={historyCursor}
 						page={setHistoryCursor}
 						rev={meta?.rev || ""}
@@ -356,6 +354,7 @@ function App() {
 					{modal === "Run tasks" ? (
 						selectedSession ? (
 							<RunTasks
+								key={id}
 								id={id}
 								busy={active || !!selectedSession.archived}
 								done={() => {
@@ -388,6 +387,7 @@ function App() {
 								/>
 							) : ["Rename", "New session"].includes(modal) ? (
 								<SessionForm
+									key={modal === "Rename" ? id : modal}
 									modal={modal}
 									id={id}
 									initialRepo={selectedSession?.repo ?? ""}
@@ -398,22 +398,15 @@ function App() {
 										navigate(id);
 									}}
 								/>
-							) : modal === "Branch" && tip ? (
-								<>
-									<pre>
-										{tip.name} · {tip.hash.slice(0, BRANCH_HASH_LENGTH)}
-										{"\n"}
-										{tip.subject}
-									</pre>
-									<button
-										type="button"
-										onClick={() => {
-											compare(tip.hash);
-										}}
-									>
-										{tr("作業ツリーと比較", "Compare with working tree")}
-									</button>
-								</>
+							) : modal === "Branch" ? (
+								<BranchComparison
+									sessionId={id}
+									name={name}
+									compare={(branch) => {
+										setTip(branch);
+										compare(branch.hash);
+									}}
+								/>
 							) : (
 								<pre>{name}</pre>
 							)}

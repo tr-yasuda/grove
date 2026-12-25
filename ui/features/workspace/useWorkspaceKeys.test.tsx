@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	renderHook,
+	fireEvent,
+	render,
+	screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { shortcuts } from "../search/Palette.tsx";
+import { shortcuts } from "../settings/keyboard.ts";
 import { useWorkspaceKeys } from "./useWorkspaceKeys.ts";
 
 function Harness({ action }: { action: () => void }) {
@@ -68,4 +74,31 @@ it("Shift+F6 from outside a pane reaches the current terminal even if another se
 	expect(document.activeElement).toBe(
 		screen.getByRole("textbox", { name: "current terminal" }),
 	);
+});
+
+it("honors modified F6 shortcuts and ignores IME events and interrupted Shift pairs", () => {
+	const action = vi.fn();
+	renderHook(() =>
+		useWorkspaceKeys({
+			action,
+			modal: "",
+			bindings: { ...shortcuts, Commands: "Ctrl+F6" },
+			cycleSession: vi.fn(),
+			dismiss: vi.fn(),
+		}),
+	);
+	render(<input />);
+	const field = screen.getByRole("textbox");
+	fireEvent.keyDown(field, { key: "F6", ctrlKey: true });
+	expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
+	action.mockClear();
+	fireEvent.keyDown(field, { key: "k", ctrlKey: true, keyCode: 229 });
+	fireEvent.keyDown(field, { key: "Shift" });
+	fireEvent.keyUp(field, { key: "Shift", isComposing: true });
+	fireEvent.keyDown(field, { key: "Shift" });
+	fireEvent.keyUp(field, { key: "Shift" });
+	fireEvent.blur(window);
+	fireEvent.keyDown(field, { key: "Shift" });
+	fireEvent.keyUp(field, { key: "Shift" });
+	expect(action).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { realpathSync } from "node:fs";
@@ -16,6 +17,9 @@ import { ServerRequests } from "./requests.ts";
 const requestIds = { initialize: 1, thread: 2, turn: 3, interrupt: 4 } as const;
 const METHOD_NOT_FOUND = -32601;
 const EXIT_GRACE_MS = 3_000;
+// A subprocess can retain the server pipes after exit. Allow final JSON lines
+// to drain, then detach our pipe ends without signalling unrelated children.
+const PIPE_DRAIN_TIMEOUT_MS = 1_000;
 const START_TIMEOUT_MS = 90_000;
 const INTERRUPT_TIMEOUT_MS = 10_000;
 // Limit data held while turn/start is outstanding. An unsolicited notification
@@ -75,6 +79,7 @@ export class Codex {
 		return new Promise((resolve, reject) => {
 			const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
 				cwd: this.cwd,
+				env: worktreeEnvironment(this.cwd),
 				windowsHide: true,
 			});
 			this.child = child;
@@ -112,6 +117,15 @@ export class Codex {
 			child.stdin.on("error", (err) => this.finish?.(err));
 			child.stdout.on("error", (err) => this.finish?.(err));
 			child.stderr.resume();
+			child.stderr.on("error", (error) => this.finish?.(error));
+			child.once("exit", () => {
+				const drainTimeout = setTimeout(() => {
+					child.stdout.destroy();
+					child.stderr.destroy();
+				}, PIPE_DRAIN_TIMEOUT_MS);
+				drainTimeout.unref();
+				child.once("close", () => clearTimeout(drainTimeout));
+			});
 			child.on("close", (code, signal) =>
 				this.finish?.(
 					new Error(`Codex が予期せず終了しました（${signal ?? code}）。`),
@@ -230,6 +244,7 @@ export class Codex {
 		if (!this.finish || this.stopping) return;
 		if (!this.turn) return this.close();
 		this.stopping = true;
+		this.requests.clear();
 		clearTimeout(this.deadline);
 		this.deadline = setTimeout(() => this.close(), INTERRUPT_TIMEOUT_MS);
 		this.send({
@@ -321,6 +336,19 @@ export class Codex {
 
 		if (method === "serverRequest/resolved")
 			this.requests.resolve(params.requestId);
+		const patchId =
+			method === "item/fileChange/patchUpdated"
+				? params.itemId
+				: params.item?.type === "fileChange"
+					? params.item.id
+					: undefined;
+		const previousPatch = patchId && this.activity.pendingPatches.get(patchId);
 		this.activity.event(method, params);
+		if (
+			patchId &&
+			(method === "item/completed" ||
+				previousPatch !== this.activity.pendingPatches.get(patchId))
+		)
+			this.requests.patchChanged(patchId, method === "item/completed");
 	}
 }

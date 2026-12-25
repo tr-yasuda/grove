@@ -2,7 +2,9 @@
 // Offline protocol peer. Only run inside a throwaway repository.
 import assert from 'node:assert/strict'
 import { createInterface } from 'node:readline'
+import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 
 assert.equal(process.env.GROVE_FAKE, '1')
 assert.equal(process.argv[2], 'app-server')
@@ -54,15 +56,40 @@ for await (const line of createInterface({input:process.stdin})) {
     }
     send({id,result:{turn:{id:turnId,status:'inProgress'}}})
     notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
+    if(text==='pipe-success'||text==='pipe-crash'){
+      spawn(process.execPath,['-e','setTimeout(()=>{}, 8000)'],{stdio:['ignore','inherit','inherit']}).unref()
+      if(text==='pipe-crash') process.exit(23)
+      finish()
+      continue
+    }
     notify('item/agentMessage/delta',{itemId:'m',delta:'Working…'})
-    if(text==='approval'){
+    if(text==='verify checkout'){
+      assert.equal(execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(), process.cwd())
+      assert.equal(process.env.GIT_INDEX_FILE, undefined)
+      finish()
+    }else if(text==='approval'){
       notify('item/commandExecution/requestApproval',{command:'npm test',availableDecisions:['accept','decline']},1)
       phase='approval'
+    }else if(text==='interrupt approval'){
+      notify('item/commandExecution/requestApproval',{command:'pending'},'pending')
+      phase='interrupt'
     }else if(text==='interrupt'){
       phase='interrupt'
     }else if(text==='unsupported'){
       notify('unknown/request',{},'unknown')
       phase='unsupported'
+    }else if(text==='patch updates'){
+      notify('item/started',{item:{id:'patch',type:'fileChange',changes:[{path:'file.ts',diff:'+initial'}]}})
+      const update = diff => notify('item/fileChange/patchUpdated',{itemId:'patch', changes:[{path:'file.ts',diff}]})
+      update('+before prompt')
+      notify('item/fileChange/requestApproval',{itemId:'patch'},'patch-updates')
+      update('+after prompt')
+      update('+after prompt')
+      phase='patch-updates'
+    }else if(text==='duplicate requests'){
+      notify('item/commandExecution/requestApproval',{command:'first'},'repeated')
+      notify('item/commandExecution/requestApproval',{command:'second'},'repeated')
+      finish()
     }else if(text==='permission'){
       notify('item/started',{item:{id:'patch',type:'fileChange',changes:[{path:'file.ts',diff:'+new line'}]}})
       notify('item/fileChange/requestApproval',{itemId:'patch'},'patch')
@@ -106,6 +133,10 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.deepEqual(params,{threadId,turnId})
     send({id,result:{}})
     finish('interrupted')
+  }else if(phase==='patch-updates'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'accept'})
+    finish()
   }else if(phase==='patch'){
     assert.equal(id,'patch')
     assert.deepEqual(result,{decision:'accept'})

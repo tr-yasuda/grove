@@ -4,7 +4,12 @@ import type { AgentEvent, ServerParams, RequestId } from "./protocol.ts";
 // A truncated patch cannot be safely approved.
 const MAX_APPROVAL_PATCH_CHARS = 65_536;
 const APPROVAL_JSON_INDENT = 2;
-type PendingPrompt = { request: RequestId; respond: (value: string) => void };
+const FILE_APPROVAL = "item/fileChange/requestApproval";
+type PendingPrompt = {
+	request: RequestId;
+	respond: (value: string) => void;
+	fileRequest?: ServerParams;
+};
 
 export class ServerRequests {
 	private prompts = new Map<string, PendingPrompt>();
@@ -41,11 +46,29 @@ export class ServerRequests {
 			});
 		}
 	}
+	// A click on previously rendered text must never approve a revised patch.
+	// Keep the server RPC open, but give each revision a new renderer key.
+	patchChanged(itemId: string, completed: boolean) {
+		for (const { fileRequest, request } of [...this.prompts.values()]) {
+			if (fileRequest?.itemId !== itemId) continue;
+			this.resolve(request);
+			if (!completed && !this.handle(FILE_APPROVAL, fileRequest, request))
+				throw Error("更新された差分を確認できません。");
+		}
+	}
 	handle(method: string, params: ServerParams, request: RequestId) {
+		for (const pending of this.prompts.values()) {
+			if (pending.request === request)
+				throw Error("Codex のリクエスト ID が重複しています。");
+		}
 		const reply = (result: object) => this.send({ id: request, result });
 		const ask = (event: AgentEvent, respond: PendingPrompt["respond"]) => {
 			const id = randomUUID();
-			this.prompts.set(id, { request, respond });
+			this.prompts.set(id, {
+				request,
+				respond,
+				fileRequest: method === FILE_APPROVAL ? params : undefined,
+			});
 			this.emit({ ...event, id });
 		};
 		if (method === "item/tool/requestUserInput") {
@@ -74,7 +97,7 @@ export class ServerRequests {
 		const isPermissionRequest = method === "item/permissions/requestApproval";
 		if (
 			!isPermissionRequest &&
-			method !== "item/fileChange/requestApproval" &&
+			method !== FILE_APPROVAL &&
 			method !== "item/commandExecution/requestApproval"
 		)
 			return false;
@@ -89,7 +112,7 @@ export class ServerRequests {
 		);
 		if (!approvalOptions.length) return false;
 		let text = `${method + (isPermissionRequest ? "（このターンのみ）" : "")}\n${JSON.stringify(params, null, APPROVAL_JSON_INDENT)}`;
-		if (method === "item/fileChange/requestApproval") {
+		if (method === FILE_APPROVAL) {
 			const patch = params.itemId
 				? this.pendingPatches.get(params.itemId)
 				: undefined;

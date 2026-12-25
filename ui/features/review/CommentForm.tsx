@@ -45,9 +45,15 @@ export function CommentForm({
 }) {
 	const [busy, setBusy] = useState(false);
 	const [initialText] = useState(() => readNote(noteKey)?.text ?? "");
-	function clearNote() {
+	function clearNote(submittedNote?: string) {
 		try {
-			localStorage.removeItem(noteKey);
+			// Switching back while a request is pending may create a newer draft.
+			if (
+				submittedNote === undefined ||
+				localStorage.getItem(noteKey) === submittedNote
+			) {
+				localStorage.removeItem(noteKey);
+			}
 		} catch (err) {
 			setError(String(err));
 		}
@@ -59,16 +65,15 @@ export function CommentForm({
 			className="gc-note grid gap-[8px] border-0 border-t border-solid border-[#334339] bg-[#181d1b] px-[12px] py-[10px]"
 			onSubmit={async (e) => {
 				e.preventDefault();
-				const text = String(
-					new FormData(e.currentTarget).get("note") ?? "",
-				).trim();
+				const rawText = String(new FormData(e.currentTarget).get("note") ?? "");
+				const text = rawText.trim();
 				if (!text) return;
 				if (busy) return;
 				setBusy(true);
 				setError("");
 				try {
 					await onComment(draft.side, draft.start, draft.end, draft.code, text);
-					clearNote();
+					clearNote(JSON.stringify({ anchor: draft, text: rawText }));
 				} catch (err) {
 					setError(String(err));
 				} finally {
@@ -125,7 +130,7 @@ export function CommentForm({
 					className={editorAction}
 					type="button"
 					disabled={busy}
-					onClick={clearNote}
+					onClick={() => clearNote()}
 				>
 					{tr("キャンセル", "Cancel")}
 				</button>

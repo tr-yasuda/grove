@@ -262,6 +262,30 @@ test(
 );
 
 test(
+	"cancellation immediately withdraws unanswered approvals before the provider exits",
+	opts,
+	async () => {
+		const app = service();
+		try {
+			const { id } = await app.api.create(repo, "Cancel approval");
+			app.api.run(id, "interrupt approval");
+			await until(() => app.api.detail(id).asks.length === 1);
+			const requestId = app.api.detail(id).asks[0].id;
+			assert.equal(app.store.get(id).state, "waiting");
+			app.api.interrupt(id);
+			assert.deepEqual(app.api.detail(id).asks, []);
+			assert.equal(app.store.get(id).state, "running");
+			assert.throws(() => app.api.answer(id, requestId, "accept"));
+			assert.throws(() => app.api.run(id, "new turn"));
+			await until(() => !app.tasks.has(id));
+			assert.equal(app.store.get(id).state, "interrupted");
+		} finally {
+			await app.shutdown();
+			app.store.db.close();
+		}
+	},
+);
+test(
 	"shutdown drains parallel turns and rejects new work before profile release",
 	opts,
 	async () => {

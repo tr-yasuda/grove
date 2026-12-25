@@ -1,3 +1,4 @@
+import { assertOwner } from "./worktrees.ts";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, open, realpath, rename, rm } from "node:fs/promises";
@@ -75,8 +76,13 @@ export async function write(
 	path: string,
 	expected: string,
 	value: string,
+	repository?: string,
 ) {
-	await withWorktreeLock(cwd, () => save(cwd, path, expected, value));
+	await withWorktreeLock(cwd, async () => {
+		// Ownership may have changed while an earlier snapshot occupied the queue.
+		if (repository !== undefined) await assertOwner(cwd, repository);
+		await save(cwd, path, expected, value);
+	});
 }
 
 async function save(

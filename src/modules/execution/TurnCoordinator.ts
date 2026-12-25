@@ -112,8 +112,7 @@ export class TurnCoordinator {
 		try {
 			db.transition(id, "start");
 			this.notify(id);
-			await git.assertOwner(cwd, session.repo);
-			const before = await git.snapshot(cwd);
+			const before = await git.snapshot(cwd, session.repo);
 			checkCancelled();
 			const notes = db
 				.notes(id)
@@ -151,8 +150,7 @@ export class TurnCoordinator {
 				await task.agent.run(prompt, session.thread || undefined, {
 					prepare: async () => {
 						checkCancelled();
-						await git.assertOwner(cwd, session.repo);
-						const current = await git.snapshot(cwd);
+						const current = await git.snapshot(cwd, session.repo);
 						if (current !== before) throw stale();
 						return () => {
 							checkCancelled();
@@ -194,8 +192,7 @@ export class TurnCoordinator {
 			task.agent.close();
 			clearTimeout(timer);
 			try {
-				await git.assertOwner(cwd, session.repo);
-				db.point(id, await git.snapshot(cwd), "After");
+				db.point(id, await git.snapshot(cwd, session.repo), "After");
 			} catch (e) {
 				db.log(id, "error", `チェックポイントの保存失敗　${String(e)}`);
 			}
@@ -258,6 +255,15 @@ export class TurnCoordinator {
 			if (task) {
 				task.cancelled = true;
 				task.agent.interrupt();
+				// Invalidate approval keys immediately, but hold the worktree until
+				// the subprocess exits and the final checkpoint is recorded.
+				if (task.asks.length) {
+					task.asks = [];
+					if (!this.closing) {
+						this.store.transition(id, "answer");
+						this.notify(id);
+					}
+				}
 			}
 		},
 		answer: (id: string, key: string, value: string) => {

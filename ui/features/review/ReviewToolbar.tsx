@@ -43,6 +43,16 @@ export function ReviewToolbar({
 	points,
 	open,
 }: Props) {
+	// A note may reference a branch tip from an earlier app run.
+	function pinnedRevision(revision: string) {
+		if (!revision || points.some((point) => point.rev === revision))
+			return null;
+		return (
+			<option value={revision}>
+				{tr("固定", "Pinned")} · {revision.slice(0, SHORT_REVISION_LENGTH)}
+			</option>
+		);
+	}
 	const checkpoints = points.map((p) => (
 		<option key={p.rev + p.label + p.time} value={p.rev}>
 			{ja(p.label)} {clock(p.time)} · {p.rev.slice(0, SHORT_REVISION_LENGTH)}
@@ -93,7 +103,8 @@ export function ReviewToolbar({
 								{tip.name} · {tip.hash.slice(0, SHORT_REVISION_LENGTH)}
 							</option>
 						)}
-						{checkpoints}{" "}
+						{old !== tip?.hash && pinnedRevision(old)}
+						{checkpoints}
 					</select>
 					→
 					<select
@@ -105,7 +116,8 @@ export function ReviewToolbar({
 							{tr("作業ツリー", "Worktree")} ·{" "}
 							{worktree?.slice(0, SHORT_REVISION_LENGTH)}
 						</option>
-						{checkpoints}{" "}
+						{pinnedRevision(target)}
+						{checkpoints}
 					</select>
 					{current && (
 						<button

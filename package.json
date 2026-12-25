@@ -21,6 +21,7 @@
 		"check:deps": "node scripts/supply-chain.ts",
 		"test:integration": "node --test test/*.test.ts",
 		"test:unit": "vitest run",
+		"perf:search": "BENCH_REQUIRE_P95=1 node test/perf.ts",
 		"test:ui": "vitest run ui"
 	},
 	"keywords": [],

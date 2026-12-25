@@ -424,6 +424,14 @@
 	.dialog input.push {
 		width: 46%;
 	}
+	/* Isolate the search overlay from the editor during rapid result updates. */
+	.palette {
+		contain: layout paint;
+		box-shadow: 0 8px 20px #0008;
+	}
+	.palette .results {
+		contain: layout paint;
+	}
 	.palette .bar {
 		padding: 10px 16px;
 		border-bottom: 1px solid var(--line);
@@ -435,7 +443,6 @@
 		outline: none;
 	}
 	.results {
-		max-height: 58vh;
 		padding: 6px;
 	}
 	.results button {

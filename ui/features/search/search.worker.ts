@@ -6,12 +6,13 @@ const HISTORY_LIMIT = 5_000;
 function indexResults(rows: Result[] = []) {
 	return { rows, keys: rows.map(searchText) };
 }
-let files = indexResults(),
-	historyEntries = indexResults(),
+const fileIndexes = new Map<number, ReturnType<typeof indexResults>>();
+let historyEntries = indexResults(),
 	workspaceEntries = indexResults();
 type Request = {
 	id: number;
 	query: string;
+	slot: number;
 	files?: string[];
 	workspaceEntries?: Result[];
 	historyEntries?: Result[];
@@ -21,7 +22,12 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
 	if (data.workspaceEntries)
 		workspaceEntries = indexResults(data.workspaceEntries);
 	if (data.files)
-		files = indexResults(data.files.map((label) => ({ type: "File", label })));
+		fileIndexes.set(
+			data.slot,
+			indexResults(data.files.map((label) => ({ type: "File", label }))),
+		);
+	const files = fileIndexes.get(data.slot);
+	if (!files) throw Error("Missing file search index");
 	if (data.historyEntries?.length) {
 		const newEntries = indexResults(data.historyEntries);
 		historyEntries = {

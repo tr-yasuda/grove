@@ -30,6 +30,7 @@ export type ServerParams = {
 	turn?: Turn;
 	item?: TurnItem;
 	itemId?: string;
+	changes?: TurnItem["changes"];
 	requestId?: RequestId;
 	questions?: Question[];
 	permissions?: object;

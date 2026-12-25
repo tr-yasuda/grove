@@ -6,12 +6,14 @@ const MAX_FILES_PER_VIEW = 100_000;
 const MAX_CHANGES_PER_VIEW = 10_000;
 const PREVIEW_LIMIT_UTF16 = 1_500_000;
 
+export type Comparison = { key: string; changes: Change[]; error?: string };
 type SavedView = {
+	comparison?: Comparison;
 	meta: Meta;
+	lastTurn?: number;
 	file: string;
 	editing: boolean;
 	dir: string;
-	changes: Change[];
 	preview?: { key: string; before?: string; after: string };
 };
 // Immutable Git previews only. Never use a cached buffer as the base for saving.
@@ -22,7 +24,7 @@ export class Views {
 		this.cached.delete(id);
 		if (
 			state.meta.files.length > MAX_FILES_PER_VIEW ||
-			state.changes.length > MAX_CHANGES_PER_VIEW
+			(state.comparison?.changes.length ?? 0) > MAX_CHANGES_PER_VIEW
 		)
 			return;
 		const data = state.preview;

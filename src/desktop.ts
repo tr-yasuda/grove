@@ -108,8 +108,10 @@ export async function start() {
 		}
 		return result;
 	});
+	let confirmedCrashClose = false;
 	win.on("close", (e) => {
 		if (
+			!confirmedCrashClose &&
 			service.tasks.size &&
 			dialog.showMessageBoxSync(win, {
 				type: "warning",
@@ -122,17 +124,27 @@ export async function start() {
 			e.preventDefault();
 	});
 	wc.on("render-process-gone", (_, details) => {
-		if (
-			!win.isDestroyed() &&
-			details.reason !== "clean-exit" &&
-			dialog.showMessageBoxSync(win, {
-				type: "error",
-				message: "表示プロセスが終了しました。実行中のタスクは継続しています。",
-				buttons: ["画面を再読み込み", "閉じる"],
-				cancelId: 1,
-			}) === 0
-		)
-			void win.loadURL(url);
+		if (win.isDestroyed() || details.reason === "clean-exit") return;
+		const hasRunningTasks = service.tasks.size > 0;
+		const choice = dialog.showMessageBoxSync(win, {
+			type: "error",
+			message: hasRunningTasks
+				? "表示プロセスが終了しました。実行中のタスクは継続しています。"
+				: "表示プロセスが終了しました。",
+			buttons: [
+				"画面を再読み込み",
+				hasRunningTasks ? "中断して終了" : "閉じる",
+			],
+			defaultId: 0,
+			cancelId: 0,
+		});
+		if (choice === 0) void win.loadURL(url);
+		else {
+			// The recovery prompt already confirmed interruption. A second dialog
+			// could strand the user in a window whose renderer no longer exists.
+			confirmedCrashClose = true;
+			win.close();
+		}
 	});
 	// Keep the profile lease until pending file operations and the final log commit finish.
 	let draining = false;

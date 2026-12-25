@@ -23,6 +23,7 @@ export function EditorCanvas({
 		preview,
 		key,
 		isImage,
+		comparing,
 		warning,
 		setWarning,
 		anchor,
@@ -30,8 +31,7 @@ export function EditorCanvas({
 		compiled,
 		dirty,
 		editing,
-		setPreview,
-		invalidateGit,
+		saveFile,
 		base,
 		previous,
 	} = canvas;
@@ -66,13 +66,8 @@ export function EditorCanvas({
 					) : (
 						<Code
 							revisionKey={key}
-							anchor={
-								anchor?.path === current && anchor.target === rev
-									? anchor
-									: undefined
-							}
+							anchor={anchor}
 							session={id}
-							key={key}
 							path={current}
 							before={preview.before}
 							after={preview.after}
@@ -80,19 +75,7 @@ export function EditorCanvas({
 							onDirty={(isDirty) => {
 								dirty.current = isDirty;
 							}}
-							onSave={
-								compiled
-									? undefined
-									: async (text) => {
-											await call("write", id, current, preview.after, text);
-											setPreview((currentPreview) =>
-												currentPreview?.key === key
-													? { ...preview, after: text }
-													: currentPreview,
-											);
-											invalidateGit((version) => version + 1);
-										}
-							}
+							onSave={compiled ? undefined : saveFile}
 							onComment={
 								editing
 									? undefined
@@ -115,7 +98,7 @@ export function EditorCanvas({
 					<div className="blank">
 						<Check />
 						{warning ||
-							(current
+							(current || (!editing && comparing)
 								? tr("読み込み中…", "Loading…")
 								: editing
 									? tr("ファイルを選択してください", "Choose a file")

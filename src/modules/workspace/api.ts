@@ -4,6 +4,7 @@ import { availableJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
+import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store) {
 	async function ownedCwd(id: string) {
@@ -21,17 +22,16 @@ export function workspaceApi(store: Store) {
 			indentation(await ownedCwd(id), path),
 		read: async (id: string, path: string) =>
 			git.read(await ownedCwd(id), path),
-		write: async (id: string, path: string, expected: string, text: string) =>
-			git.write(await ownedCwd(id), path, expected, text),
+		write: async (id: string, path: string, expected: string, text: string) => {
+			const { cwd, repo } = store.get(id);
+			await git.write(cwd, path, expected, text, repo);
+		},
 		inspect: async (id: string) => {
 			const session = store.get(id);
-			await git.assertOwner(session.cwd, session.repo);
-			const [meta, rev] = await Promise.all([
-				git.info(session.cwd),
-				git.snapshot(session.cwd),
-			]);
-			if (store.points(id)[0]?.rev !== rev) store.point(id, rev, "Snapshot");
-			return { ...meta, rev };
+			const checkout = await inspectCheckout(session.cwd, session.repo);
+			if (store.points(id)[0]?.rev !== checkout.rev)
+				store.point(id, checkout.rev, "Snapshot");
+			return checkout;
 		},
 		branch: async (id: string, name: string) =>
 			git.branchTip(await ownedCwd(id), name),

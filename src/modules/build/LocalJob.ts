@@ -1,3 +1,4 @@
+import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { jobs } from "./jobs.ts";
 // Retain only the tail of bursty output between UI updates.
@@ -36,7 +37,7 @@ export class LocalJob {
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: process.platform !== "win32",
 				windowsHide: true,
-				env: { ...process.env, NO_COLOR: "1" },
+				env: { ...worktreeEnvironment(this.cwd), NO_COLOR: "1" },
 			});
 			this.child = child;
 			let buffer = "",

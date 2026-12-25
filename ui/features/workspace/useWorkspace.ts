@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import type { Detail } from "../activity/Activity.tsx";
-import { type Change, call, type Meta } from "../../shared/bridge.ts";
+import { call, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
 import { tr } from "../../shared/ja.ts";
-import { Views } from "./switching.ts";
+import { type Comparison, Views } from "./switching.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
+// Do not start a full worktree scan for every intermediate Ctrl+Tab stop.
+// Only an immutable, previously loaded comparison may be shown during this
+// interval. Explicit refreshes, saves, first opens and turn changes bypass it.
+const CACHED_REVIEW_SETTLE_MS = 400;
+function retainList(previous: string[] | undefined, latest: string[]) {
+	return previous?.length === latest.length &&
+		previous.every((value, index) => value === latest[index])
+		? previous
+		: latest;
+}
 const emptyDetail = { events: [], notes: [], points: [], asks: [] };
 export function useWorkspace() {
 	const [sessions, setSessions] = useState<Session[]>([]),
@@ -16,6 +26,9 @@ export function useWorkspace() {
 	const [modal, showModal] = useState(""),
 		[error, reportError] = useState("");
 	const [archive, showArchive] = usePref("archive", false);
+	// Wait for the initial checkpoint before inspecting. Otherwise the first After
+	// record starts a second full snapshot immediately after switching sessions.
+	const [detailOwner, setDetailOwner] = useState<string>();
 	const [detail, setDetail] = useState<Detail>(emptyDetail),
 		[historyCursor, setHistoryCursor] = useState<number>(),
 		[meta, setMetadata] = useState<Meta>();
@@ -26,7 +39,7 @@ export function useWorkspace() {
 	}>();
 	const [baseRevision, setBaseRevision] = useState(""),
 		[target, setTargetRevision] = useState(""),
-		[changes, setChanges] = useState<Change[]>([]);
+		[comparison, setComparison] = useState<Comparison>();
 	const [editing, setEditing] = usePref("editing", false),
 		[file, selectFile] = usePref("selected", ""),
 		[dir, setDirectory] = useState("");
@@ -38,17 +51,34 @@ export function useWorkspace() {
 		[warning, setWarning] = useState("");
 	const [gitVersion, invalidateGit] = useState(0),
 		[sessionVersion, invalidateSession] = useState(0);
+	const restoredReview = useRef<
+		{ sessionId: string; version: number; lastTurn?: number } | undefined
+	>(undefined);
+
 	const [views] = useState(() => new Views());
 	const [anchor, setAnchor] = useState<{
 		side: "old" | "new";
 		start: number;
 		end: number;
 		path: string;
+		base: string;
 		target: string;
 	}>();
 	const [updating, setRefreshing] = useState(false);
 	const dirty = useRef(false);
+	// Undo can return to the old clean version while a write is still queued.
+	// Only the mounted editor can reconcile that undo with the new disk version.
+	const saving = useRef(false);
 	function canLeaveFile() {
+		if (saving.current) {
+			reportError(
+				tr(
+					"保存が完了してから移動してください。",
+					"Wait for the save to finish before switching.",
+				),
+			);
+			return false;
+		}
 		return (
 			!dirty.current ||
 			confirm(
@@ -65,14 +95,21 @@ export function useWorkspace() {
 			dirty.current = false;
 			if (meta && !baseRevision && !target)
 				views.remember(id, {
+					comparison: comparisonReady ? comparison : undefined,
 					meta,
 					file,
 					editing,
 					dir,
-					changes,
-					preview,
+					lastTurn,
+					preview:
+						comparisonReady && preview?.key === key ? preview : undefined,
 				});
 			const saved = views.take(next);
+			restoredReview.current =
+				saved?.preview && !saved.editing
+					? { sessionId: next, version: gitVersion, lastTurn: saved.lastTurn }
+					: undefined;
+			setRefreshing(!!saved);
 			setPreview(saved?.preview);
 			selectSession(next);
 			setTip(undefined);
@@ -83,8 +120,9 @@ export function useWorkspace() {
 			setEditing(saved?.editing ?? false);
 			selectFile(saved?.file ?? "");
 			setAnchor(undefined);
+			setDetailOwner(undefined);
 			setDetail(emptyDetail);
-			setChanges(saved?.changes ?? []);
+			setComparison(saved?.comparison);
 		}
 		showArchive(!!sessions.find((session) => session.id === next)?.archived);
 		setHistoryCursor(seq);
@@ -103,7 +141,7 @@ export function useWorkspace() {
 				}, SESSION_REFRESH_DELAY_MS);
 		});
 		const preventLoss = (event: BeforeUnloadEvent) => {
-			if (dirty.current) event.preventDefault();
+			if (dirty.current || saving.current) event.preventDefault();
 		};
 		window.addEventListener("beforeunload", preventLoss);
 		return () => {
@@ -125,9 +163,19 @@ export function useWorkspace() {
 			}
 		});
 		if (id)
-			void call("detail", id, historyCursor).then((sessionDetail) => {
-				if (live) setDetail(sessionDetail);
-			});
+			void call("detail", id, historyCursor)
+				.then((sessionDetail) => {
+					if (live) {
+						setDetail(sessionDetail);
+						setDetailOwner(id);
+					}
+				})
+				.catch((error) => {
+					if (live) {
+						reportError(String(error));
+						setDetailOwner(id);
+					}
+				});
 		return () => {
 			live = false;
 		};
@@ -138,64 +186,92 @@ export function useWorkspace() {
 	const active =
 		selectedSession?.state === "running" ||
 		selectedSession?.state === "waiting";
-	const known = !!selectedSession,
+	const known = !!selectedSession && detailOwner === id,
 		paused = active && !!meta;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: gitVersion and checkpoint timestamp explicitly invalidate the Git cache.
 	useEffect(() => {
-		if (!known || paused) {
+		if (!known) return;
+		if (paused) {
+			restoredReview.current = undefined;
 			setRefreshing(false);
 			return;
 		}
 		let live = true;
 		setRefreshing(true);
-		void call("inspect", id)
-			.then((latestMetadata) => {
-				if (live) {
-					setMetadata((previousMetadata) =>
-						previousMetadata &&
-						previousMetadata.files.length === latestMetadata.files.length &&
-						previousMetadata.files.every(
-							(path, index) => latestMetadata.files[index] === path,
-						)
-							? { ...latestMetadata, files: previousMetadata.files }
-							: latestMetadata,
-					);
-					invalidateSession((version) => version + 1);
-				}
-			})
-			.catch((error) => {
-				if (live) {
-					setMetadata(undefined);
-					setChanges([]);
-					reportError(String(error));
-				}
-			})
-			.finally(() => {
-				if (live) setRefreshing(false);
-			});
+		const refresh = () => {
+			restoredReview.current = undefined;
+			void call("inspect", id)
+				.then((latestMetadata) => {
+					if (live) {
+						setMetadata((previous) => ({
+							...latestMetadata,
+							files: retainList(previous?.files, latestMetadata.files),
+							branches: retainList(previous?.branches, latestMetadata.branches),
+							trees: retainList(previous?.trees, latestMetadata.trees),
+						}));
+						invalidateSession((version) => version + 1);
+					}
+				})
+				.catch((error) => {
+					if (live) {
+						setMetadata(undefined);
+						setComparison(undefined);
+						reportError(String(error));
+					}
+				})
+				.finally(() => {
+					if (live) setRefreshing(false);
+				});
+		};
+		const restored = restoredReview.current;
+		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+		if (
+			restored?.sessionId === id &&
+			restored.version === gitVersion &&
+			restored.lastTurn === lastTurn &&
+			!active
+		)
+			refreshTimer = setTimeout(refresh, CACHED_REVIEW_SETTLE_MS);
+		else refresh();
 		return () => {
 			live = false;
+			clearTimeout(refreshTimer);
 		};
 	}, [known, id, paused, active, gitVersion, lastTurn]);
 	const base = baseRevision || selectedSession?.base || "",
 		rev = target || meta?.rev || "";
+	// A rename's old path belongs to this exact comparison. Publish the list and
+	// its identity together so earlier rows can never trigger a diff for a new pair.
+	const comparisonKey = JSON.stringify([id, base, rev]);
+	const matchingComparison =
+		comparison?.key === comparisonKey ? comparison : undefined;
+	const comparisonReady =
+		!!matchingComparison && matchingComparison.error === undefined;
+	const changes = matchingComparison?.changes ?? [];
+	const comparing = !!base && !!rev && !matchingComparison;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: refresh retries a failed comparison even for an unchanged revision.
 	useEffect(() => {
 		let live = true;
-		if (base && rev)
+		if (base && rev && !comparisonReady)
 			void call("changes", id, base, rev)
 				.then((fileChanges) => {
-					if (live) setChanges(fileChanges);
+					if (live) {
+						setComparison({ key: comparisonKey, changes: fileChanges });
+					}
 				})
 				.catch((error) => {
 					if (live) {
-						setChanges([]);
+						setComparison({
+							key: comparisonKey,
+							changes: [],
+							error: String(error),
+						});
 						reportError(String(error));
 					}
 				});
 		return () => {
 			live = false;
 		};
-	}, [base, rev, id]);
+	}, [base, rev, id, gitVersion, comparisonKey, comparisonReady]);
 	const selectedChange =
 		changes.find((change) => change.path === file) ?? changes[0];
 	const current = editing ? file : selectedChange?.path,
@@ -233,6 +309,24 @@ export function useWorkspace() {
 			live = false;
 		};
 	}, [key]);
+	async function saveFile(text: string) {
+		if (saving.current || !editing || !current || preview?.key !== key)
+			throw new Error(
+				tr("現在のファイルを保存できません。", "Cannot save the current file."),
+			);
+		saving.current = true;
+		try {
+			await call("write", id, current, preview.after, text);
+			setPreview((currentPreview) =>
+				currentPreview?.key === key
+					? { ...preview, after: text }
+					: currentPreview,
+			);
+			invalidateGit((version) => version + 1);
+		} finally {
+			saving.current = false;
+		}
+	}
 	function openView(isFile: boolean, path = "") {
 		if (editing === isFile && path === file) {
 			showModal("");
@@ -240,6 +334,8 @@ export function useWorkspace() {
 		}
 		if (!canLeaveFile()) return;
 		dirty.current = false;
+		// Never reuse a mutable buffer across A → B → A while B is loading.
+		if (editing || isFile) setPreview(undefined);
 		setEditing(isFile);
 		selectFile(path);
 		showModal("");
@@ -292,7 +388,8 @@ export function useWorkspace() {
 		if (canLeaveFile()) {
 			dirty.current = false;
 			setBaseRevision(note.base === selectedSession.base ? "" : note.base);
-			setTargetRevision(note.target === meta?.rev ? "" : note.target);
+			// Keep the reviewed snapshot pinned even if a worktree refresh is in flight.
+			setTargetRevision(note.target);
 			setEditing(false);
 			selectFile(note.path);
 			setAnchor({ ...note });
@@ -328,7 +425,7 @@ export function useWorkspace() {
 		editing,
 		dir,
 		setDirectory,
-		updating,
+		updating: updating || comparing,
 		navigate,
 		active,
 		current,
@@ -344,15 +441,20 @@ export function useWorkspace() {
 			preview,
 			key,
 			isImage,
-			warning,
+			comparing,
+			warning: (!editing && matchingComparison?.error) || warning,
 			setWarning,
-			anchor,
+			anchor:
+				anchor?.base === base &&
+				anchor.target === rev &&
+				anchor.path === current
+					? anchor
+					: undefined,
 			rev,
 			compiled,
 			dirty,
 			editing,
-			setPreview,
-			invalidateGit,
+			saveFile,
 			base,
 			previous,
 		},

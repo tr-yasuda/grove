@@ -1,3 +1,4 @@
+import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useState } from "react";
 import { call } from "../../shared/bridge.ts";
 import { FolderOpen } from "../../shared/icons.ts";
@@ -21,23 +22,42 @@ export function SessionForm({
 }: Props) {
 	const [repo, setRepository] = useState(initialRepo);
 	const [name, setName] = useState(initialName);
+	const active = useDialogLifetime();
+	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [choosing, setChoosing] = useState(false);
+	async function chooseRepository() {
+		if (choosing || busy) return;
+		setChoosing(true);
+		setError("");
+		try {
+			const selected = await call("choose");
+			if (active.current && selected) setRepository(selected);
+		} catch (error) {
+			if (active.current) setError(String(error));
+		} finally {
+			if (active.current) setChoosing(false);
+		}
+	}
 	return (
 		<form
 			onSubmit={async (event) => {
 				event.preventDefault();
-				if (busy) return;
+				if (busy || choosing) return;
 				setBusy(true);
+				setError("");
 				try {
 					if (modal === "Rename") {
 						await call("rename", id, name);
-						close();
+						if (active.current) close();
 					} else {
 						const newSession = await call("create", repo, name);
-						created(newSession.id);
+						if (active.current) created(newSession.id);
 					}
+				} catch (error) {
+					if (active.current) setError(String(error));
 				} finally {
-					setBusy(false);
+					if (active.current) setBusy(false);
 				}
 			}}
 		>
@@ -54,13 +74,13 @@ export function SessionForm({
 							data-testid="repo"
 							placeholder="/path/to/repository"
 							value={repo}
+							readOnly={busy || choosing}
 							onChange={(event) => setRepository(event.target.value)}
 						/>
 						<button
 							type="button"
-							onClick={async () =>
-								setRepository((await call("choose")) || repo)
-							}
+							disabled={choosing || busy}
+							onClick={chooseRepository}
 						>
 							<FolderOpen />
 							{tr("参照", "Browse")}
@@ -73,6 +93,7 @@ export function SessionForm({
 				id="sessionName"
 				autoFocus={modal === "Rename"}
 				value={name}
+				readOnly={busy}
 				placeholder={tr("任意", "Optional")}
 				onChange={(event) => setName(event.target.value)}
 			/>
@@ -84,14 +105,19 @@ export function SessionForm({
 					)}
 				</p>
 			)}
+			{error && (
+				<pre className="whitespace-pre-wrap wrap-anywhere" role="alert">
+					{error}
+				</pre>
+			)}
 			<div className="bar">
 				<button type="button" onClick={() => close()}>
-					{tr("キャンセル", "Cancel")}
+					{busy ? tr("閉じる", "Close") : tr("キャンセル", "Cancel")}
 				</button>
 				<button
 					type="submit"
 					className="primary push"
-					disabled={busy}
+					disabled={busy || choosing}
 					data-testid="create"
 				>
 					{busy

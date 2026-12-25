@@ -6,7 +6,7 @@ type Props = FileEditorProps &
 
 export function Code(props: Props) {
 	return props.before === undefined ? (
-		<FileEditor {...props} />
+		<FileEditor key={props.revisionKey} {...props} />
 	) : (
 		<DiffReview {...props} before={props.before} />
 	);

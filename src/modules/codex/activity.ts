@@ -1,6 +1,7 @@
 import type { AgentEvent, TurnItem, ServerParams } from "./protocol.ts";
 
 const MAX_OUTPUT_CHARS = 32_768;
+const PATCH_JSON_INDENT = 2;
 const statuses = new Map([
 	["inProgress", "実行中"],
 	["completed", "完了"],
@@ -20,6 +21,8 @@ export class TurnActivity {
 		this.emit = emit;
 	}
 	event(method: string, params: ServerParams) {
+		if (method === "item/fileChange/patchUpdated" && params.itemId)
+			this.updatePatch(params.itemId, params.changes);
 		if (method === "item/agentMessage/delta" && params.delta) {
 			if (params.itemId) this.streamedItemIds.add(params.itemId);
 			this.emit({ kind: "delta", text: params.delta });
@@ -32,6 +35,15 @@ export class TurnActivity {
 				kind: "warning",
 				text: params.error?.message ?? params.message ?? method,
 			});
+	}
+
+	private updatePatch(itemId: string, changes: TurnItem["changes"]) {
+		if (!changes?.length) this.pendingPatches.delete(itemId);
+		else
+			this.pendingPatches.set(
+				itemId,
+				JSON.stringify(changes, null, PATCH_JSON_INDENT),
+			);
 	}
 
 	private emitItem(item: TurnItem, completed: boolean) {
@@ -61,12 +73,7 @@ export class TurnActivity {
 				}
 				break;
 			case "fileChange":
-				if (completed) this.pendingPatches.delete(item.id);
-				else if (item.changes?.length)
-					this.pendingPatches.set(
-						item.id,
-						JSON.stringify(item.changes, null, 2),
-					);
+				this.updatePatch(item.id, completed ? undefined : item.changes);
 				this.emit({
 					kind: "file",
 					text: [

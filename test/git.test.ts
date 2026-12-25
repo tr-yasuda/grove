@@ -254,3 +254,155 @@ test("session branch and diff queries revalidate checkout ownership", async (t) 
 		service.store.db.close();
 	}
 });
+
+test("a new checkout at a previous session path cannot receive the session's writes", async (t) => {
+	const { cwd, git } = await fixture(t);
+	const { Service } = await import("../src/service.ts");
+	const service = new Service(":memory:", () => {});
+	t.after(() => service.store.db.close());
+	const session = await service.api.create(cwd, "Original");
+	git("worktree", "remove", "--", session.cwd);
+	git("worktree", "add", "--detach", "--", session.cwd, "HEAD");
+	await assert.rejects(
+		service.api.write(session.id, "a", "before\n", "wrong checkout"),
+		/作業ツリー/,
+	);
+	assert.equal(await read(session.cwd, "a"), "before\n");
+});
+test("one linked checkout cannot borrow a sibling's Git registration", async (t) => {
+	const { cwd } = await fixture(t);
+	const first = await createTree(cwd, "first");
+	const second = await createTree(cwd, "second");
+	await writeFile(join(first, ".git"), await readFile(join(second, ".git")));
+	await assert.rejects(assertOwner(first, cwd), /作業ツリー/);
+	await assertOwner(second, cwd);
+});
+test("legacy linked checkouts remain usable across branch changes", async (t) => {
+	const { cwd, git, dir } = await fixture(t);
+	const legacy = join(dir, "abcd1234-legacy");
+	git("worktree", "add", "--detach", "--", legacy, "HEAD");
+	await assertOwner(legacy, cwd);
+	const owned = await createTree(cwd, "fresh");
+	git("-C", owned, "switch", "-qc", "changed");
+	await assertOwner(owned, cwd);
+});
+
+test("worktree administration cannot redirect shared storage to another repository", async (t) => {
+	const { cwd, git, dir } = await fixture(t);
+	const checkout = await createTree(cwd, "linked");
+	const other = join(dir, "other");
+	git("init", "-q", other);
+	const admin = git("-C", checkout, "rev-parse", "--absolute-git-dir").trim();
+	await writeFile(join(admin, "commondir"), `${join(other, ".git")}\n`);
+	await assert.rejects(assertOwner(checkout, cwd), /作業ツリー/);
+});
+
+test("equivalent worktree paths share the same save and checkpoint queue", async (t) => {
+	const { cwd } = await fixture(t);
+	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
+	let release!: () => void;
+	const paused = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const first = withWorktreeLock(cwd, () => paused);
+	let started = false;
+	const second = withWorktreeLock(`${cwd}/.`, async () => {
+		started = true;
+	});
+	try {
+		await Promise.resolve();
+		assert.equal(started, false);
+	} finally {
+		release();
+		await Promise.all([first, second]);
+	}
+	assert.equal(started, true);
+});
+
+test("queued saves recheck ownership when their turn begins", async (t) => {
+	const { cwd, git } = await fixture(t);
+	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
+	const tree = await createTree(cwd, "queued");
+	let pendingSave!: Promise<void>;
+	await withWorktreeLock(tree, async () => {
+		pendingSave = write(tree, "a", "before\n", "wrong checkout", cwd);
+		git("worktree", "remove", "--", tree);
+		git("worktree", "add", "--detach", "--", tree, "HEAD");
+	});
+	await assert.rejects(pendingSave, /所有情報/);
+	assert.equal(await read(tree, "a"), "before\n");
+});
+
+test("queued snapshots refuse a replacement worktree before creating private refs", async (t) => {
+	const { cwd, git } = await fixture(t);
+	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
+	const tree = await createTree(cwd, "queued-snapshot");
+	let pendingSnapshot!: Promise<string>;
+	await withWorktreeLock(tree, async () => {
+		pendingSnapshot = snapshot(tree, cwd);
+		git("worktree", "remove", "--", tree);
+		git("worktree", "add", "--detach", "--", tree, "HEAD");
+		await writeFile(join(tree, "a"), "unrelated checkout\n");
+	});
+	await assert.rejects(pendingSnapshot, /所有情報/);
+	assert.equal(git("for-each-ref", "refs/ade/checkpoints"), "");
+});
+
+test("inspection lists exactly the snapshot paths, including nested Git links and staged ignored files", async (context) => {
+	const { cwd } = await fixture(context);
+	const checkout = await createTree(cwd, "inspection");
+	const { inspectCheckout } = await import("../src/modules/git/checkpoint.ts");
+	await rm(join(checkout, "b"));
+	await writeFile(join(checkout, "secret tracked"), "kept");
+	await writeFile(join(checkout, "secret excluded"), "ignored");
+	await writeFile(join(checkout, "new file"), "added");
+	execFileSync("git", ["add", "-f", "secret tracked"], { cwd: checkout });
+	execFileSync("git", ["clone", "-q", "--local", cwd, "nested"], {
+		cwd: checkout,
+	});
+	const metadata = await inspectCheckout(checkout, cwd);
+	const paths = execFileSync(
+		"git",
+		["ls-tree", "-r", "--name-only", "-z", metadata.rev],
+		{ cwd: checkout, encoding: "utf8" },
+	)
+		.split("\0")
+		.filter(Boolean);
+	assert.deepEqual(metadata.files.toSorted(), paths.toSorted());
+	assert.ok(paths.includes("secret tracked"));
+	assert.ok(!paths.includes("secret excluded"));
+	assert.ok(!paths.includes("b"));
+	assert.ok(paths.includes("nested"));
+});
+
+test("checkout metadata follows branch renames and detached HEAD in a distinct linked worktree", async (context) => {
+	const { cwd, git, dir } = await fixture(context);
+	const initialHead = git("rev-parse", "HEAD").trim();
+	const path = join(
+		dir,
+		process.platform === "win32" ? "worktree 🌲" : "worktree 🌲\nHEAD bogus\t",
+	);
+	git("worktree", "add", "-q", "-b", "review", "--", path, "HEAD");
+	git("-C", path, "branch", "-m", "review/renamed");
+	git("-C", path, "commit", "-q", "--allow-empty", "-m", "linked only");
+	const linked = await info(path);
+	assert.equal(linked.branch, "review/renamed");
+	assert.notEqual(linked.head, initialHead);
+	assert.equal(linked.head, git("-C", path, "rev-parse", "HEAD").trim());
+	assert.ok(linked.trees.includes(path));
+	assert.equal((await info(cwd)).branch, "main");
+	await mkdir(join(path, "sub"));
+	const subdir = await info(join(path, "sub"));
+	assert.equal(subdir.head, linked.head);
+	assert.equal(subdir.branch, linked.branch);
+	git("-C", path, "switch", "-q", "--detach", initialHead);
+	const detached = await info(path);
+	assert.equal(detached.branch, "(detached)");
+	assert.equal(detached.head, initialHead);
+});
+
+test("an unborn HEAD cannot become an all-zero session base", async (context) => {
+	const { cwd, git } = await fixture(context);
+	git("switch", "-q", "--orphan", "unborn");
+	await assert.rejects(info(cwd));
+});

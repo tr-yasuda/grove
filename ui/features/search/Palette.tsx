@@ -1,41 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Session } from "../../../src/store.ts";
-import { call, type Meta } from "../../shared/bridge.ts";
+import type { Meta } from "../../shared/bridge.ts";
 import { CornerDownLeft, Search } from "../../shared/icons.ts";
 import { ja, tr } from "../../shared/ja.ts";
-import { type Result, rank } from "./search.ts";
-import SearchWorker from "./search.worker.ts?worker";
-
+import type { Result } from "./search.ts";
+import {
+	type Action,
+	type shortcuts,
+	isCompositionKey,
+} from "../settings/keyboard.ts";
+import { usePaletteSearch } from "./usePaletteSearch.ts";
 const PAGE_STEP = 8;
-
-export const shortcuts = {
-	"Run tasks": "Ctrl+Shift+F10",
-	"Search everywhere": "Ctrl+K",
-	Commands: "Ctrl+Shift+P",
-	"New session": "Ctrl+Alt+N",
-	"Refresh changes": "Ctrl+Alt+R",
-	"Toggle terminal": "Ctrl+`",
-	Files: "Ctrl+Alt+F",
-	Review: "Ctrl+Alt+D",
-	"Focus prompt": "Ctrl+Enter",
-	"Key bindings": "Ctrl+Alt+K",
-};
-export type Action = keyof typeof shortcuts;
-export function chord(keyEvent: KeyboardEvent) {
-	return [
-		keyEvent.metaKey || keyEvent.ctrlKey ? "Ctrl" : "",
-		keyEvent.altKey ? "Alt" : "",
-		keyEvent.shiftKey ? "Shift" : "",
-		keyEvent.key.length === 1 ? keyEvent.key.toUpperCase() : keyEvent.key,
-	]
-		.filter(Boolean)
-		.join("+");
-}
-let sharedSearchWorker: Worker | undefined,
-	indexedFiles: string[] | undefined,
-	requestSequence = 0,
-	lastHistorySeq = 0;
-const emptyFiles: string[] = [];
+// Keep scroll geometry stable while only mounting the first screenful.
+// Any scroll, resize or keyboard navigation expands the bounded result set.
+const RESULT_HEIGHT_PX = 34;
+const LIST_HEIGHT_VH = 58;
+const OVERSCAN_ROWS = 2;
 export function Palette({
 	sessions,
 	meta,
@@ -49,129 +29,80 @@ export function Palette({
 	commands: boolean;
 	bindings: typeof shortcuts;
 }) {
-	const [results, setResults] = useState<Result[]>([]),
-		[selectedIndex, setSelectedIndex] = useState(0);
-	const [pending, setPending] = useState(true),
-		[failure, setFailure] = useState("");
-	const displayedQuery = useRef(""),
-		requestLatestSearch = useRef<() => void>(() => {}),
-		searchInput = useRef<HTMLInputElement>(null);
-	const title = ja(commands ? "Commands" : "Search everywhere");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: capture stable sessions and shortcuts at open, refresh when metadata is ready.
+	const {
+		results,
+		selectedIndex,
+		setSelectedIndex,
+		pending,
+		failure,
+		searchInput,
+		isCurrent,
+		queryChanged,
+	} = usePaletteSearch({ sessions, meta, commands, bindings });
+	const [expanded, setExpanded] = useState(false);
 	useEffect(() => {
-		const commandEntries: Result[] = Object.keys(bindings).map((label) => ({
-			type: "Command",
-			label,
-			alias: ja(label),
-		}));
-		const publishResults = (query: string, matches: Result[]) => {
-			const sameQuery = displayedQuery.current === query;
-			displayedQuery.current = query;
-			setResults(matches);
-			setPending(false);
-			setSelectedIndex((previous) =>
-				sameQuery && previous < matches.length ? previous : 0,
-			);
-		};
-		if (commands) {
-			// Command-only mode never fetches history or transfers file paths.
-			requestLatestSearch.current = () => {
-				const query = searchInput.current?.value ?? "";
-				publishResults(query, rank(commandEntries, query));
-			};
-			requestLatestSearch.current();
-			return;
-		}
-		sharedSearchWorker ??= new SearchWorker();
-		const searchWorker = sharedSearchWorker;
-		let workspaceEntries: Result[] | undefined = [
-			...sessions.map((session) => ({
-				type: "Session",
-				label: session.name,
-				id: session.id,
-			})),
-			...commandEntries,
-			...(meta?.branches ?? []).map((label) => ({ type: "Branch", label })),
-			...(meta?.trees ?? []).map((label) => ({ type: "Worktree", label })),
-		];
-		let historyEntries: Result[] | undefined;
-		let newestHistorySeq = lastHistorySeq;
-		let isSearchActive = true,
-			activeRequestId = 0;
-		const requestSearch = () => {
-			if (!isSearchActive || activeRequestId) return;
-			const query = searchInput.current?.value ?? "";
-			activeRequestId = ++requestSequence;
-			const files = meta?.files ?? emptyFiles;
-			searchWorker.postMessage({
-				id: activeRequestId,
-				query,
-				workspaceEntries,
-				historyEntries,
-				files: files === indexedFiles ? undefined : files,
-			});
-			if (historyEntries) lastHistorySeq = newestHistorySeq;
-			indexedFiles = files;
-			workspaceEntries = undefined;
-			historyEntries = undefined;
-		};
-		requestLatestSearch.current = requestSearch;
-		searchWorker.onmessage = ({ data }) => {
-			if (!isSearchActive || data.id !== activeRequestId) return;
-			activeRequestId = 0;
-			const queryStillCurrent = data.query === searchInput.current?.value;
-			if (queryStillCurrent) publishResults(data.query, data.results);
-			if (!queryStillCurrent || historyEntries) requestSearch();
-		};
-		searchWorker.onerror = () => {
-			isSearchActive = false;
-			searchWorker.terminate();
-			sharedSearchWorker = undefined;
-			indexedFiles = undefined;
-			lastHistorySeq = 0;
-			setPending(false);
-			setFailure(
-				tr(
-					"検索に失敗しました。もう一度開いてください。",
-					"Search failed. Reopen the palette to retry.",
-				),
-			);
-		};
-		requestSearch();
-		void call("history", lastHistorySeq)
-			.then((historyEvents) => {
-				if (!isSearchActive || !historyEvents.length) return;
-				newestHistorySeq = historyEvents[0].seq;
-				historyEntries = historyEvents
-					.filter((historyEntry) => historyEntry.text.trim())
-					.map((historyEntry) => ({
-						type: "History",
-						label: historyEntry.text,
-						id: historyEntry.sid,
-						seq: historyEntry.seq,
-					}));
-				requestSearch();
-			})
-			.catch(() => {
-				if (isSearchActive)
-					setFailure(
-						tr(
-							"会話履歴を取得できませんでした。",
-							"Could not load conversation history.",
-						),
-					);
-			});
-		return () => {
-			isSearchActive = false;
-			searchWorker.onmessage = null;
-			searchWorker.onerror = null;
-		};
-	}, [commands, meta?.files, meta?.branches, meta?.trees]);
+		const expand = () => setExpanded(true);
+		window.addEventListener("resize", expand);
+		return () => window.removeEventListener("resize", expand);
+	}, []);
+	const visibleCount =
+		expanded || selectedIndex > 0
+			? results.length
+			: Math.min(
+					results.length,
+					Math.ceil(
+						(window.innerHeight * LIST_HEIGHT_VH) / 100 / RESULT_HEIGHT_PX,
+					) + OVERSCAN_ROWS,
+				);
+	// Pending state changes on input. Keep the existing options mounted and
+	// suppress activation until the worker publishes the matching query.
+	const options = useMemo(
+		() =>
+			results.slice(0, visibleCount).map((result, resultIndex) => (
+				<button
+					type="button"
+					role="option"
+					aria-setsize={results.length}
+					aria-posinset={resultIndex + 1}
+					style={{ height: RESULT_HEIGHT_PX }}
+					aria-selected={resultIndex === selectedIndex}
+					tabIndex={-1}
+					key={result.type + (result.seq ?? result.id ?? result.label)}
+					id={`result-${resultIndex}`}
+					className={resultIndex === selectedIndex ? "selected" : ""}
+					onMouseDown={(mouseEvent) => mouseEvent.preventDefault()}
+					onClick={() => {
+						select(result);
+					}}
+					title={result.alias ?? result.label}
+				>
+					<small>{ja(result.type)}</small>
+					<span className="ellipsis">{result.alias ?? result.label}</span>
+					{result.type === "History" && (
+						<small
+							className="ellipsis"
+							style={{ marginLeft: "auto", maxWidth: "30%" }}
+						>
+							{sessions.find((session) => session.id === result.id)?.name}
+						</small>
+					)}
+					{result.type === "Command" && (
+						<kbd>{bindings[result.label as Action]}</kbd>
+					)}
+					{resultIndex === selectedIndex && (
+						<CornerDownLeft aria-hidden="true" />
+					)}
+				</button>
+			)),
+		[results, sessions, selectedIndex, select, bindings, visibleCount],
+	);
+	const title = ja(commands ? "Commands" : "Search everywhere");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a fresh result list can replace the active row without changing its index.
 	useEffect(() => {
 		document
 			.getElementById(`result-${selectedIndex}`)
 			?.scrollIntoView({ block: "nearest" });
-	}, [selectedIndex]);
+	}, [selectedIndex, results]);
 	return (
 		<section className="palette" aria-label={title}>
 			<div className="bar">
@@ -198,16 +129,12 @@ export function Palette({
 									"Search sessions, files, history, branches…",
 								)
 					}
-					onChange={() => {
-						setPending(true);
-						requestLatestSearch.current();
-					}}
+					onChange={queryChanged}
 					onKeyDown={(keyEvent) => {
-						if (keyEvent.nativeEvent.isComposing) return;
+						if (isCompositionKey(keyEvent.nativeEvent)) return;
 						if (
 							keyEvent.key === "Enter" &&
-							!pending &&
-							displayedQuery.current === keyEvent.currentTarget.value &&
+							isCurrent() &&
 							results[selectedIndex]
 						) {
 							keyEvent.preventDefault();
@@ -236,44 +163,25 @@ export function Palette({
 			</div>
 			<div
 				className="results"
+				style={{ maxHeight: `${LIST_HEIGHT_VH}vh` }}
+				onScroll={() => setExpanded(true)}
 				id="grove-results"
 				role="listbox"
 				aria-label={tr("検索結果", "Results")}
 				aria-busy={pending}
+				onClickCapture={(event) => {
+					if (!isCurrent()) event.stopPropagation();
+				}}
 			>
-				{results.map((result, resultIndex) => (
-					<button
-						type="button"
-						role="option"
-						aria-selected={resultIndex === selectedIndex}
-						tabIndex={-1}
-						key={result.type + (result.seq ?? result.id ?? result.label)}
-						id={`result-${resultIndex}`}
-						className={resultIndex === selectedIndex ? "selected" : ""}
-						onMouseDown={(mouseEvent) => mouseEvent.preventDefault()}
-						onClick={() => {
-							if (!pending) select(result);
+				{options}
+				{results.length > visibleCount && (
+					<div
+						aria-hidden="true"
+						style={{
+							height: (results.length - visibleCount) * RESULT_HEIGHT_PX,
 						}}
-						title={result.alias ?? result.label}
-					>
-						<small>{ja(result.type)}</small>
-						<span className="ellipsis">{result.alias ?? result.label}</span>
-						{result.type === "History" && (
-							<small
-								className="ellipsis"
-								style={{ marginLeft: "auto", maxWidth: "30%" }}
-							>
-								{sessions.find((session) => session.id === result.id)?.name}
-							</small>
-						)}
-						{result.type === "Command" && (
-							<kbd>{bindings[result.label as Action]}</kbd>
-						)}
-						{resultIndex === selectedIndex && (
-							<CornerDownLeft aria-hidden="true" />
-						)}
-					</button>
-				))}
+					/>
+				)}
 			</div>
 			{failure && (
 				<div className="hint" role="alert">

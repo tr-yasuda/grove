@@ -1,9 +1,28 @@
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	realpath,
+	readFile,
+	writeFile,
+	lstat,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { nulFields, git, gitText } from "./cli.ts";
 import { revision } from "./validation.ts";
 
+// Legacy checkout names start with an eight-digit hexadecimal session prefix.
+// Versioned names make a missing registration distinguishable from legacy data.
+const OWNED_PREFIX = "grove-v1-";
+const OWNER_RECORD = "grove-owner";
 export async function root(path: string) {
 	return realpath(await gitText(path, ["rev-parse", "--show-toplevel"]));
 }
@@ -31,7 +50,7 @@ export async function createTree(repo: string, id: string) {
 			"ADE_WORKTREES にはリポジトリの外にあるディレクトリを指定してください。",
 		);
 	}
-	const cwd = await mkdtemp(join(parent, `${id}-`));
+	const cwd = await mkdtemp(join(parent, `${OWNED_PREFIX}${id}-`));
 	// Never recursively clean up a checkout on failure. A hook may have written files.
 	await git(repoRoot, [
 		"worktree",
@@ -42,72 +61,144 @@ export async function createTree(repo: string, id: string) {
 		cwd,
 		head,
 	]);
+	const admin = await linkedAdmin(cwd, repoRoot);
+	await writeFile(join(admin, OWNER_RECORD), basename(cwd), {
+		mode: 0o600,
+		flag: "wx",
+	});
 	return cwd;
 }
 
-export async function info(cwd: string) {
-	const [branch, head, refs, worktrees, listedFiles, deletedFiles] =
-		await Promise.all([
-			gitText(cwd, ["branch", "--show-current"]),
-			gitText(cwd, ["rev-parse", "--verify", "HEAD"]),
-			gitText(cwd, [
-				"for-each-ref",
-				"--format=%(refname:short)",
-				"refs/heads",
-				"refs/remotes",
-			]),
-			git(cwd, ["worktree", "list", "--porcelain", "-z"]),
-			git(cwd, [
-				"ls-files",
-				"--cached",
-				"--others",
-				"--exclude-standard",
-				"-z",
-			]),
-			git(cwd, ["ls-files", "--deleted", "-z"]),
-		]);
-	const files = new Set(nulFields(listedFiles));
-	for (const file of nulFields(deletedFiles)) files.delete(file);
+async function readHead(cwd: string) {
+	const [branch, head] = await Promise.all([
+		gitText(cwd, ["branch", "--show-current"]),
+		gitText(cwd, ["rev-parse", "--verify", "HEAD"]),
+	]);
+	return { branch: branch || "(detached)", head };
+}
+
+// Porcelain emits one NUL-delimited record per checkout. Resolve HEAD
+// independently if a stale registration, unborn branch or unusual path
+// prevents a unique match. This is metadata, never proof of ownership.
+function listedHead(records: string[][], canonicalPath: string) {
+	const matches = records.filter(
+		([location]) => location === `worktree ${canonicalPath}`,
+	);
+	if (matches.length !== 1) return;
+	const fields = matches[0];
+	if (fields.some((field) => field.startsWith("prunable"))) return;
+	const head = fields
+		.find((field) => field.startsWith("HEAD "))
+		?.slice("HEAD ".length);
+	if (!head || /^0+$/.test(head)) return;
+	if (fields.includes("detached")) return { branch: "(detached)", head };
+	const prefix = "branch refs/heads/";
+	const branch = fields
+		.find((field) => field.startsWith(prefix))
+		?.slice(prefix.length);
+	if (branch) return { branch, head };
+}
+
+export async function checkoutRefs(cwd: string) {
+	const [refs, worktrees, canonicalPath] = await Promise.all([
+		gitText(cwd, [
+			"for-each-ref",
+			"--format=%(refname:short)",
+			"refs/heads",
+			"refs/remotes",
+		]),
+		gitText(cwd, ["worktree", "list", "--porcelain", "-z"]),
+		realpath(cwd),
+	]);
+	const records = worktrees
+		.split("\0\0")
+		.filter(Boolean)
+		.map((record) => record.split("\0"));
+	const { branch, head } =
+		listedHead(records, canonicalPath) ?? (await readHead(cwd));
 	return {
-		branch: branch || "(detached)",
+		branch,
 		head: revision(head),
 		branches: refs.split("\n").filter(Boolean),
-		trees: nulFields(worktrees)
-			.filter((s) => s.startsWith("worktree "))
-			.map((s) => s.slice("worktree ".length)),
-		files: [...files],
+		trees: records
+			.filter(([location]) => location.startsWith("worktree "))
+			.map(([location]) => location.slice("worktree ".length)),
 	};
 }
 
-// Refuse a stale session if the directory was moved or replaced by another checkout.
-// Branch and HEAD may have legitimately changed since the last run.
-export async function assertOwner(cwd: string, repo: string) {
-	const commonGitDir = async (path: string) => {
+// For callers without an immutable snapshot, query the live working tree.
+export async function info(cwd: string) {
+	const [metadata, listedFiles, deletedFiles] = await Promise.all([
+		checkoutRefs(cwd),
+		git(cwd, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]),
+		git(cwd, ["ls-files", "--deleted", "-z"]),
+	]);
+
+	const files = new Set(nulFields(listedFiles));
+	for (const file of nulFields(deletedFiles)) files.delete(file);
+
+	return { ...metadata, files: [...files] };
+}
+
+// The linked checkout must point at a private worktree admin directory, and
+// that directory must point back to this checkout. Shared object storage alone
+// does not distinguish siblings in the same repository.
+async function linkedAdmin(cwd: string, repo: string) {
+	const gitDirectory = async (path: string, option: string) => {
 		if ((await root(path)) !== resolve(path))
 			throw new Error("作業ツリーのルートが移動しました。");
 		return realpath(
-			await gitText(path, [
-				"rev-parse",
-				"--path-format=absolute",
-				"--git-common-dir",
-			]),
+			await gitText(path, ["rev-parse", "--path-format=absolute", option]),
 		);
 	};
-	const [actual, expected] = await Promise.all([
-		commonGitDir(cwd),
-		commonGitDir(repo),
+	const [admin, common] = await Promise.all([
+		gitDirectory(cwd, "--absolute-git-dir"),
+		gitDirectory(repo, "--git-common-dir"),
 	]);
-	if (actual !== expected || resolve(cwd) === resolve(repo)) {
+	if (
+		dirname(admin) !== join(common, "worktrees") ||
+		resolve(cwd) === resolve(repo)
+	) {
 		throw new Error(
 			"このセッションの作業ツリーは、選択したリポジトリに属していません。",
 		);
 	}
-	const paths = nulFields(
-		await git(repo, ["worktree", "list", "--porcelain", "-z"]),
-	);
-	if (!paths.includes(`worktree ${resolve(cwd)}`)) {
+	const checkoutLink = resolve(cwd, ".git");
+	const adminPath = async (record: string) =>
+		resolve(
+			admin,
+			(await readFile(join(admin, record), "utf8")).replace(/\r?\n$/, ""),
+		);
+	const [backLink, commonLink] = await Promise.all([
+		adminPath("gitdir"),
+		adminPath("commondir"),
+	]);
+	if (
+		backLink !== checkoutLink ||
+		(await realpath(commonLink)) !== common ||
+		!(await lstat(checkoutLink)).isFile()
+	) {
 		throw new Error("このセッションの作業ツリーが Git に登録されていません。");
 	}
+	return admin;
+}
+
+// Branch and HEAD may legitimately change. A remove/re-add at the same path
+// loses the private record, so a new checkout cannot inherit an old session.
+export async function assertOwner(cwd: string, repo: string) {
+	const admin = await linkedAdmin(cwd, repo);
+	const name = basename(cwd);
+	if (!name.startsWith(OWNED_PREFIX)) return;
+	const owner = await readFile(join(admin, OWNER_RECORD), "utf8").catch(
+		(error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return undefined;
+		},
+	);
+	if (owner !== name)
+		throw new Error(
+			"作業ツリーの所有情報が一致しません。新しいセッションを作成してください。",
+		);
 }
 
 // Resolve only a listed branch to an immutable object before using it for comparisons.

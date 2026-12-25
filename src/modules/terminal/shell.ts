@@ -1,9 +1,29 @@
+import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import type { IPty } from "node-pty";
 import { assertOwner } from "../../git.ts";
 import type { Store } from "../../store.ts";
 
 const MAX_PTY_DIMENSION = 4096;
 const MAX_INPUT_UTF16 = 1_048_576;
+
+function terminalEnvironment(cwd: string) {
+	const environment = worktreeEnvironment(cwd);
+	// node-pty only clears inherited terminal state for its default env.
+	if (process.platform !== "win32")
+		for (const key of [
+			"TMUX",
+			"TMUX_PANE",
+			"STY",
+			"WINDOW",
+			"WINDOWID",
+			"TERMCAP",
+			"COLUMNS",
+			"LINES",
+		])
+			delete environment[key];
+	return environment;
+}
+
 export class Shells {
 	private sessions = new Map<string, IPty>();
 	private closed = false;
@@ -38,7 +58,13 @@ export class Shells {
 				? "powershell.exe"
 				: process.env.SHELL || "/bin/sh",
 			[],
-			{ cwd, cols, rows, name: "xterm-256color" },
+			{
+				cwd,
+				cols,
+				rows,
+				name: "xterm-256color",
+				env: terminalEnvironment(cwd),
+			},
 		);
 		this.sessions.set(id, shell);
 		shell.onData((data) => this.emit(id, data));
