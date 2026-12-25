@@ -81,6 +81,7 @@ export function EditorCanvas({
 					) : (
 						<Code
 							revisionKey={key}
+							modeChange={canvas.modeChange}
 							anchor={anchor}
 							session={id}
 							path={current}

@@ -26,7 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 		result(id, { thread: { id: "thread" }, cwd: process.cwd() });
 	}
 	if (method === "turn/start") {
-		appendFileSync(log, "dispatch\n");
+		appendFileSync(log, mode === "anchor" ? line + "\n" : "dispatch\n");
 		if (mode === "disconnect") process.exit(9);
 		result(id, { turn: { id: "turn", status: "inProgress" } });
 		if (mode !== "interrupt") {

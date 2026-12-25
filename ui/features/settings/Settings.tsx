@@ -21,7 +21,17 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
 							fail(tr("先にファイルを保存してください", "Save the file first"));
 							return;
 						}
-						localStorage.setItem("grove.locale", event.target.value);
+						try {
+							localStorage.setItem("grove.locale", event.target.value);
+						} catch {
+							fail(
+								tr(
+									"言語設定を保存できませんでした。空き容量と権限を確認してください。",
+									"Couldn't save the language setting. Check storage space and permissions.",
+								),
+							);
+							return;
+						}
 
 						location.reload();
 					}}

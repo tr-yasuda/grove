@@ -1,3 +1,5 @@
+import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
+import { replayReviewAnchors } from "./reviewAnchor.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,8 +10,81 @@ import { phases, sessionEvents } from "../src/modules/sessions/lifecycle.ts";
 import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
-// 移行前の有限モデルと同じ探索範囲を要求する。初期状態も生成数に含める。
+// モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
+	Reload: {
+		distinct: 8,
+		generated: 12,
+		depth: 4,
+		faults: { overtake: "PreserveUndo", discard: "PreserveUndo" },
+	},
+	SearchGesture: {
+		distinct: 62,
+		generated: 112,
+		depth: 3,
+		faults: {
+			ime: "OnlyDoubleShift",
+			blur: "OnlyDoubleShift",
+			modified: "OnlyDoubleShift",
+			other: "OnlyDoubleShift",
+			reverse: "OnlyDoubleShift",
+			inclusive: "OnlyDoubleShift",
+			disabled: "OnlyDoubleShift",
+		},
+	},
+	Recovery: {
+		distinct: 768,
+		generated: 1154,
+		depth: 12,
+		faults: {
+			prompt: "ExactDrafts",
+			review: "ExactDrafts",
+			editor: "ExactDrafts",
+			sticky: "SessionIsolation",
+			foreign: "SessionIsolation",
+			skip: "InterruptBoth",
+			replay: "RejectOldReplies",
+			revive: "ExpireApprovals",
+			wrongSelection: "RestoreSelection",
+			autoSubmit: "NoImplicitSubmission",
+		},
+	},
+	EditorSave: {
+		distinct: 66,
+		generated: 176,
+		depth: 7,
+		faults: {
+			blind: "ReadBackRequired",
+			forgetUndo: "NoLostEdit",
+			autoRetry: "ExplicitRetry",
+		},
+	},
+	AnswerOwnership: {
+		distinct: 48,
+		generated: 97,
+		depth: 5,
+		faults: {
+			trustGit: "SameCheckout",
+			skipOwner: "SameCheckout",
+			reuseId: "ExactRequest",
+			lateReply: "NoLateReply",
+			doubleReply: "SingleDecision",
+			stopForeign: "NoForeignStop",
+		},
+	},
+	ReviewAnchor: {
+		distinct: 60,
+		generated: 96,
+		depth: 5,
+		faults: {
+			anyLine: "ExactExcerpt",
+			relocate: "FixedLine",
+			fileOnly: "ExactTree",
+			followTip: "PinnedBase",
+			rejectMove: "AcceptPinned",
+			skipRecheck: "ExactTree",
+		},
+	},
 	Sessions: {
 		distinct: 1816,
 		generated: 5673,
@@ -52,7 +127,7 @@ const quint = (...args: string[]) =>
 		{ encoding: "utf8", timeout: 120_000 },
 	);
 
-function verify(model: keyof typeof models) {
+async function verify(model: keyof typeof models) {
 	const spec = `specs/${model}.qnt`;
 	const { distinct, generated, depth, faults } = models[model];
 	quint("typecheck", spec);
@@ -72,6 +147,10 @@ function verify(model: keyof typeof models) {
 				`check("${fault}").failures.contains("${invariant}")`,
 		),
 		...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+		...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
+		...(model === "Recovery" ? ["covered(normal.seen)"] : []),
+		...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
+		...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
 	)
 		.trim()
 		.split(/\r?\n/);
@@ -90,7 +169,34 @@ function verify(model: keyof typeof models) {
 		logger.info(`故障 ${fault} を検出（${invariant}）`);
 	}
 	if (model === "Sessions") replay(JSON.parse(result.join("\n")));
-	else assert.equal(result.length, 0);
+	else if (model === "ReviewAnchor")
+		await replayReviewAnchors(JSON.parse(result.join("\n")));
+	else if (model === "Recovery" || model === "AnswerOwnership")
+		assert.deepEqual(
+			result,
+			["true"],
+			model + " の必須シナリオに到達できません",
+		);
+	else if (model === "EditorSave") {
+		const receipts = z
+			.array(
+				z.tuple([
+					z.enum(["unknown", "base", "submitted", "external"]),
+					z.string(),
+				]),
+			)
+			.parse(JSON.parse(result.join("\n")));
+		assert.equal(new Set(receipts.map(([observation]) => observation)).size, 4);
+		for (const [observation, receipt] of receipts)
+			assert.equal(
+				classifyFailedWrite(
+					"base",
+					"submitted",
+					observation === "unknown" ? undefined : observation,
+				),
+				receipt,
+			);
+	} else assert.equal(result.length, 0);
 }
 
 const phase = z.enum(["absent", ...phases]);
@@ -177,5 +283,5 @@ function replay(data: unknown) {
 	}
 }
 
-for (const model of ["Sessions", "Reviews", "Permissions"] as const)
-	verify(model);
+for (const model of Object.keys(models) as (keyof typeof models)[])
+	await verify(model);

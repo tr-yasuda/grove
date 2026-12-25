@@ -73,11 +73,17 @@ try {
 	};
 	service = new Service(db, notify);
 	let delayedWriteReceipt: Promise<void> | undefined;
+	let simulateFullDisk = false;
+	let saveAttempts = 0;
 	let lostResponse: "write" | "read" | undefined;
 	await page.exposeFunction(
 		"invoke",
 		async (key: string, ...args: unknown[]) => {
 			if (key === "choose") return repo;
+			if (key === "write") {
+				saveAttempts++;
+				if (simulateFullDisk) throw new Error("ENOSPC");
+			}
 			if (key === "terminal" || key === "input") return;
 			assert(service && Object.hasOwn(service.api, key), key);
 			const operation: unknown = Reflect.get(service.api, key);
@@ -217,11 +223,20 @@ try {
 	await editorLine.click();
 	await page.keyboard.press("End");
 	await page.keyboard.type(" // local edit");
+	const previousAttempts = saveAttempts;
+	simulateFullDisk = true;
+	await page.keyboard.press("Control+s");
+	await waitText(page.locator(".gc-error"), /空き容量/);
+	await waitText(page.locator(".gc-bar"), /未保存・下書きあり/);
+	assert.doesNotMatch(await service.api.read(id, "hello.ts"), /local edit/);
+	assert.equal(saveAttempts, previousAttempts + 1);
+	simulateFullDisk = false;
 	await waitText(page.locator(".gc-bar"), /未保存/);
 	await page.keyboard.press("Control+s");
 	await waitText(page.locator(".gc-bar"), /保存済み/);
 	const savedEdit = await service.api.read(id, "hello.ts");
 	assert.match(savedEdit, /local edit/);
+	assert.equal(saveAttempts, previousAttempts + 2);
 
 	// Lose the IPC acknowledgement after disk commit. Undo must survive even
 	// when it returns the editor to the previously clean version.
@@ -328,6 +343,8 @@ try {
 	await parallel(page, service, repo);
 	const { chooseProject } = await import("./search-journey.ts");
 	await chooseProject(page, service, repo);
+	const { reviewLargeChange } = await import("./large-review-journey.ts");
+	await reviewLargeChange(page, service, repo);
 	assert.deepEqual(errors, []);
 	logger.info(
 		"OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",

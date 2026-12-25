@@ -5,6 +5,7 @@ import {
 	ChevronUp,
 	MessageSquarePlus,
 } from "../../shared/icons.ts";
+import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { reviewLanguage } from "../editor/languages.ts";
 import {
@@ -32,6 +33,7 @@ const DIFF_CONTEXT_LINES = 5;
 export type DiffReviewProps = ReviewText & {
 	path: string;
 	split: boolean;
+	modeChange?: Change["modeChange"];
 	anchor?: Omit<Anchor, "code">;
 	onComment?: AddComment;
 };
@@ -149,10 +151,16 @@ export function DiffReview(props: DiffReviewProps | LoadingReview) {
 	);
 }
 
+function missingFinalNewline(text: string) {
+	return text.length > 0 && !text.endsWith("\n") && !text.endsWith("\r");
+}
+
 function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 	const { diffHost } = props;
 	const { node, view } = diffHost;
-	const { path, before, after, split, onComment } = props;
+	const { path, before, after, split, onComment, modeChange } = props;
+	const missingBefore = missingFinalNewline(before);
+	const missingAfter = missingFinalNewline(after);
 	const noteKey = `grove.note.${props.revisionKey}`;
 	const [draft, setDraft] = useState<Anchor | undefined>(() =>
 		onComment ? readNote(noteKey)?.anchor : undefined,
@@ -310,6 +318,21 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 						? tr("比較中…", "Comparing…")
 						: tr(`変更 ${count} か所`, `Changes: ${count}`)}
 				</span>
+				{modeChange && (
+					<span>
+						{tr("モード", "Mode")} {modeChange.before} → {modeChange.after}
+					</span>
+				)}
+				{(missingBefore || missingAfter) && (
+					<span>
+						{tr("末尾改行なし", "No final newline")} ·{" "}
+						{missingBefore && missingAfter
+							? tr("両方", "Both")
+							: missingBefore
+								? tr("変更前", "Before")
+								: tr("変更後", "After")}
+					</span>
+				)}
 				<span className="gc-spacer flex-1" />
 				{onComment && (
 					<button

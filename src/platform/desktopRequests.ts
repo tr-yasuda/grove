@@ -5,6 +5,7 @@ import { revision, validatePath } from "../modules/git/validation.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
+	flushDraftStorage: () => void;
 	setDialogLanguage: (locale: "ja" | "en") => void;
 	choose: () => Promise<string | undefined>;
 	terminal: Shells["attach"];
@@ -39,6 +40,7 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
 	list: z.tuple([]),
+	flushDraftStorage: z.tuple([]),
 	setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
 	choose: z.tuple([]),
 	pendingSessions: z.tuple([]),

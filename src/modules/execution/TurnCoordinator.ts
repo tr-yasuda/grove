@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
 import * as git from "../../git.ts";
 
@@ -15,7 +16,24 @@ type Ask = {
 	text: string;
 	options?: string[];
 };
-type Task = { agent: Codex | LocalJob; asks: Ask[]; cancelled: boolean };
+// A moved checkout can be copied back with the same .git link and ownership
+// record. Bind permissions to the directory that was present for this turn.
+async function checkoutIdentity(cwd: string) {
+	const directory = await lstat(cwd, { bigint: true });
+	if (!directory.isDirectory())
+		throw Error("作業ツリーのルートが移動しました。");
+	return [directory.dev, directory.ino, directory.birthtimeNs].join(":");
+}
+async function assertTurnDirectory(cwd: string, expected: string | undefined) {
+	if (expected !== (await checkoutIdentity(cwd)))
+		throw Error("作業ディレクトリが置き換えられました。");
+}
+type Task = {
+	agent: Codex | LocalJob;
+	asks: Ask[];
+	cancelled: boolean;
+	checkout?: string;
+};
 export class TurnCoordinator {
 	private readonly store: Store;
 	private readonly notify: (id: string) => void;
@@ -147,7 +165,10 @@ export class TurnCoordinator {
 		};
 		try {
 			this.notify(id);
+			task.checkout = await checkoutIdentity(cwd);
+			checkCancelled();
 			const before = await git.snapshot(cwd, session.repo);
+			await assertTurnDirectory(cwd, task.checkout);
 			checkCancelled();
 			const notes = db
 				.notes(id)
@@ -187,6 +208,7 @@ export class TurnCoordinator {
 						checkCancelled();
 						const current = await git.snapshot(cwd, session.repo);
 						if (current !== before) throw stale();
+						await assertTurnDirectory(cwd, task.checkout);
 						return () => {
 							checkCancelled();
 							db.beginReview(id, notes, confirmations, current, prompt);
@@ -229,6 +251,7 @@ export class TurnCoordinator {
 			task.agent.close();
 			clearTimeout(timer);
 			try {
+				await assertTurnDirectory(cwd, task.checkout);
 				const rev = await git.snapshot(cwd, session.repo);
 				this.persistence.checkpoint(id, rev);
 			} catch (e) {
@@ -329,12 +352,35 @@ export class TurnCoordinator {
 				}
 			}
 		},
-		answer: (id: string, key: string, value: string) => {
+		answer: async (id: string, key: string, value: string) => {
 			const task = this.tasks.get(id);
 			const prompt = task?.asks.find((request) => request.id === key);
 			if (!task || !prompt) throw Error("入力依頼の期限が切れました");
 			if (!(task.agent instanceof Codex))
 				throw Error("このタスクは入力を受け付けていません");
+			// A refusal or cancellation must remain available when Git is unavailable.
+			if (prompt.kind === "input" || value === "accept") {
+				const { cwd, repo } = this.store.get(id);
+				try {
+					await git.assertOwner(cwd, repo);
+					await assertTurnDirectory(cwd, task.checkout);
+				} catch (cause) {
+					if (this.tasks.get(id) === task && task.asks.includes(prompt))
+						this.api.interrupt(id);
+					throw Error(
+						"作業ツリーの所有権を確認できないため、回答を送信しませんでした。",
+						{ cause },
+					);
+				}
+				// Git ran asynchronously. Interrupt, another reply or a revised patch
+				// may have invalidated this exact request while it was being checked.
+				if (
+					this.tasks.get(id) !== task ||
+					task.cancelled ||
+					!task.asks.includes(prompt)
+				)
+					throw Error("入力依頼の期限が切れました");
+			}
 			// Validate the choice before persisting it. A wire reply cannot be rolled back.
 			task.agent.answer(key, value, () => {
 				this.store.atomic(() => {

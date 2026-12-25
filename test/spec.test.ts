@@ -74,22 +74,22 @@ test(
 		const first = ticket(a.id).id,
 			other = ticket(b.id).id;
 		assert.notEqual(first, other);
-		assert.throws(() => api.answer(b.id, first, "decline"));
+		await assert.rejects(() => api.answer(b.id, first, "decline"));
 		assert.equal(ticket(b.id).id, other);
-		api.answer(a.id, first, "decline");
+		await api.answer(a.id, first, "decline");
 		await until(() => ticket(a.id)?.kind === "input");
 		const next = ticket(a.id).id;
-		assert.throws(() => api.answer(a.id, first, "decline"));
+		await assert.rejects(() => api.answer(a.id, first, "decline"));
 		assert.equal(ticket(a.id).id, next);
-		api.answer(a.id, next, "one");
-		api.answer(a.id, ticket(a.id).id, "two");
+		await api.answer(a.id, next, "one");
+		await api.answer(a.id, ticket(a.id).id, "two");
 		await until(() => !app.tasks.has(a.id));
 		assert.equal(app.store.get(a.id).state, "completed");
 		assert.equal(app.store.get(b.id).state, "waiting");
 		api.run(a.id, "approval");
 		await until(() => ticket(a.id)?.kind === "approval");
 		assert.notEqual(ticket(a.id).id, first);
-		assert.throws(() => api.answer(a.id, first, "decline"));
+		await assert.rejects(() => api.answer(a.id, first, "decline"));
 		assert.equal(ticket(b.id).id, other);
 	},
 );

@@ -20,6 +20,7 @@ const comment = {
 const service = new Service(":memory:", () => {});
 const handlers = {
 	...service.api,
+	flushDraftStorage: vi.fn(),
 	setDialogLanguage: vi.fn(),
 	choose: vi.fn(async () => undefined),
 	terminalDrained: vi.fn(),
@@ -51,6 +52,7 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
 	const invalidRequests = {
+		flushDraftStorage: [false],
 		setDialogLanguage: ["unknown"],
 		choose: [false],
 		list: [""],

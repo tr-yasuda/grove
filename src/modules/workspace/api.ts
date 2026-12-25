@@ -1,3 +1,4 @@
+import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
 import { bytecode, diagnose } from "../java/java.ts";
 import { availableJobs } from "../build/jobs.ts";
@@ -20,8 +21,14 @@ export function workspaceApi(store: Store) {
 		jobs: async (id: string) => availableJobs(await ownedCwd(id)),
 		indentation: async (id: string, path: string) =>
 			indentation(await ownedCwd(id), path),
-		read: async (id: string, path: string) =>
-			git.read(await ownedCwd(id), path),
+		read: async (id: string, path: string) => {
+			const { cwd, repo } = store.get(id);
+			// 再読み込みが保存を追い越すと、Undo した下書きが保存済みと誤認される。
+			return withWorktreeLock(cwd, async () => {
+				await git.assertOwner(cwd, repo);
+				return git.read(cwd, path);
+			});
+		},
 		write: async (id: string, path: string, expected: string, text: string) => {
 			const { cwd, repo } = store.get(id);
 			await git.write(cwd, path, expected, text, repo);

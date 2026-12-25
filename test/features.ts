@@ -207,13 +207,64 @@ export async function parallel(page: Page, service: Service, repo: string) {
 	);
 	await page.keyboard.press("Control+Shift+Tab");
 	await state("入力待ち");
-	await page.getByRole("button", { name: "拒否", exact: true }).click();
+	const waitingSession = service.api
+		.list()
+		.find((session) => session.state === "waiting");
+	assert(waitingSession);
+	const currentRequest = () => service.api.detail(waitingSession.id).asks[0];
+	const changeLanguage = async (language: "ja" | "en") => {
+		await page.keyboard.press("Control+Alt+k");
+		await page
+			.getByLabel("言語 / Language", { exact: true })
+			.selectOption(language);
+		await state(language === "en" ? "Waiting" : "入力待ち");
+		assert.equal(await page.locator("html").getAttribute("lang"), language);
+	};
+	const approval = currentRequest();
+	assert.equal(approval.kind, "approval");
+	await el("prompt").fill("承認待ちの次の依頼");
+	await changeLanguage("en");
+	await page.getByRole("button", { name: "Decline", exact: true }).waitFor();
+	assert.equal(await el("prompt").inputValue(), "承認待ちの次の依頼");
+	assert.deepEqual(currentRequest(), approval);
+	assert(
+		!service.api
+			.detail(waitingSession.id)
+			.events.some((event) => event.kind === "decision"),
+	);
+	await page.locator(".sessions .selected").focus();
+	await page.keyboard.press("F6");
+	if (await page.evaluate(() => !!document.activeElement?.closest(".tree")))
+		await page.keyboard.press("F6");
+	assert(
+		await page
+			.getByRole("button", { name: "Decline", exact: true })
+			.evaluate((button) => button === document.activeElement),
+	);
+	await page.keyboard.press("Enter");
+	const englishReply = page.getByRole("textbox", {
+		name: "Reply",
+		exact: true,
+	});
+	await englishReply.fill("日本語の回答案");
+	const firstQuestion = currentRequest();
+	assert.equal(firstQuestion.kind, "input");
+	await changeLanguage("ja");
+	assert.deepEqual(currentRequest(), firstQuestion);
+	assert.deepEqual(
+		service.api
+			.detail(waitingSession.id)
+			.events.filter((event) => event.kind === "decision")
+			.map((event) => event.text),
+		["#" + approval.approvalSeq + " decline"],
+	);
 	for (const [q, a] of [
 		["A?", "one"],
 		["B?", "two"],
 	]) {
 		await page.locator(".ask").filter({ hasText: q }).waitFor();
 		const reply = page.getByRole("textbox", { name: "回答" });
+		assert.equal(await reply.inputValue(), q === "A?" ? "日本語の回答案" : "");
 		await reply.fill(a);
 		await reply.press("Enter");
 	}
@@ -239,6 +290,6 @@ export async function parallel(page: Page, service: Service, repo: string) {
 		),
 	);
 	logger.info(
-		"OK: 1020×660の画面で2セッションを並行実行し、承認の拒否、質問への回答、中断、切断、再試行、F6での移動を確認",
+		"OK: 1020×660の画面で2セッションを並行実行し、承認中の日英切り替え、回答の下書き復元、承認の拒否、質問への回答、中断、切断、再試行、F6での移動を確認",
 	);
 }

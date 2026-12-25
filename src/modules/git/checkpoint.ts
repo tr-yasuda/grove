@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { git, gitText, nulFields } from "./cli.ts";
@@ -49,7 +49,11 @@ async function checkpoint(cwd: string) {
 			"index",
 		]);
 		try {
+			// Git rechecks files whose timestamps overlap the index write. A
+			// fresh mtime on the private copy can hide same-size edits.
+			const { mtime } = await stat(current);
 			await copyFile(current, index);
+			await utimes(index, mtime, mtime);
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 			await git(cwd, ["read-tree", "HEAD"], index);

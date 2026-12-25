@@ -54,6 +54,7 @@ export function CommentForm({
 				localStorage.getItem(noteKey) === submittedNote
 			) {
 				localStorage.removeItem(noteKey);
+				void window.grove?.flushDraftStorage?.();
 			}
 		} catch (err) {
 			setError(String(err));
@@ -106,6 +107,7 @@ export function CommentForm({
 							noteKey,
 							JSON.stringify({ anchor: draft, text: e.target.value }),
 						);
+						void window.grove?.flushDraftStorage?.();
 					} catch (err) {
 						setError(String(err));
 					}

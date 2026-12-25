@@ -477,6 +477,7 @@ export function useWorkspace() {
 			saveFile,
 			base,
 			previous,
+			modeChange: editing ? undefined : selectedChange?.modeChange,
 		},
 	};
 }

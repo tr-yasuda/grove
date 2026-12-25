@@ -102,7 +102,7 @@ test(
 			vi.waitFor(check, { timeout: 10000, interval: 15 });
 		const ask = (id: string) => app.api.detail(id).asks[0];
 		const stale = (id: string, key: string) =>
-			assert.throws(() => app.api.answer(id, key, "accept"), /期限/);
+			assert.rejects(() => app.api.answer(id, key, "accept"), /期限/);
 		app.api.run(a.id, "A");
 		app.api.run(b.id, "B");
 		await wait(() => {
@@ -111,29 +111,29 @@ test(
 		});
 		const approval = ask(a.id).id;
 		const input = ask(b.id).id;
-		stale(b.id, approval);
-		stale(a.id, input);
+		await stale(b.id, approval);
+		await stale(a.id, input);
 		assert.equal(app.store.get(a.id).state, "waiting");
 		assert.equal(app.store.get(b.id).state, "waiting");
 
-		app.api.answer(b.id, input, "日本語の回答");
-		stale(b.id, input);
+		await app.api.answer(b.id, input, "日本語の回答");
+		await stale(b.id, input);
 		await wait(() => assert.ok(!app.tasks.has(b.id)));
 		assert.equal(app.store.get(b.id).state, "completed");
 		assert.equal(read(b.cwd), "日本語の回答\n");
 		assert.equal(ask(a.id).id, approval);
 		app.api.interrupt(a.id);
-		stale(a.id, approval);
+		await stale(a.id, approval);
 		await wait(() => assert.ok(!app.tasks.has(a.id)));
 		assert.equal(app.store.get(a.id).state, "interrupted");
 		app.api.run(a.id, "resume A");
 		await wait(() => assert.equal(ask(a.id)?.kind, "approval"));
 		const next = ask(a.id).id;
-		stale(a.id, approval);
+		await stale(a.id, approval);
 		assert.equal(read(a.cwd), "base\n");
 		assert.equal(readFileSync(log, "utf8"), "");
-		app.api.answer(a.id, next, "accept");
-		stale(a.id, next);
+		await app.api.answer(a.id, next, "accept");
+		await stale(a.id, next);
 		await wait(() => assert.equal(app.tasks.size, 0));
 		assert.equal(app.store.get(a.id).state, "completed");
 		assert.equal(readFileSync(log, "utf8"), "accepted\n");

@@ -264,11 +264,11 @@ test(
 		service.api.run(id, "approval");
 		const approval = await waitForPrompt();
 		rejectAnswer();
-		assert.throws(
+		await assert.rejects(
 			() => service.api.answer(id, approval.id, "invalid"),
 			/選択肢/,
 		);
-		assert.throws(
+		await assert.rejects(
 			() => service.api.answer(id, approval.id, "decline"),
 			/write failed/,
 		);
@@ -281,7 +281,7 @@ test(
 				.map((event) => event.text);
 		assert.deepEqual(decisions(), []);
 		db.exec("DROP TRIGGER fail_answer");
-		service.api.answer(id, approval.id, "decline");
+		await service.api.answer(id, approval.id, "decline");
 		const first = await waitForPrompt();
 		assert.equal(first.text, "A?");
 		const approvalRecord = service.store
@@ -291,21 +291,24 @@ test(
 		assert.deepEqual(decisions(), [`#${approvalRecord.seq} decline`]);
 		db.exec(`CREATE TEMP TRIGGER fail_prompt BEFORE INSERT ON events
 			WHEN NEW.kind='input' BEGIN SELECT RAISE(ABORT, 'log failed'); END;`);
-		assert.throws(() => service.api.answer(id, first.id, "bad"), /log failed/);
+		await assert.rejects(
+			() => service.api.answer(id, first.id, "bad"),
+			/log failed/,
+		);
 		assert.deepEqual(pending(), [first]);
 		db.exec("DROP TRIGGER fail_prompt");
 		rejectAnswer();
-		service.api.answer(id, first.id, "one");
+		await service.api.answer(id, first.id, "one");
 		const second = await waitForPrompt();
 		assert.equal(second.text, "B?");
-		assert.throws(
+		await assert.rejects(
 			() => service.api.answer(id, second.id, "bad"),
 			/write failed/,
 		);
 		assert.deepEqual(pending(), [second]);
 		assert.equal(service.store.get(id).state, "waiting");
 		db.exec("DROP TRIGGER fail_answer");
-		service.api.answer(id, second.id, "two");
+		await service.api.answer(id, second.id, "two");
 		await idle(service, id);
 		assert.equal(service.store.get(id).state, "completed");
 	},
@@ -322,7 +325,7 @@ test(
 			assert(Date.now() < deadline, "missing revised approval");
 			await sleep(10);
 		}
-		service.api.answer(id, service.api.detail(id).asks[0].id, "accept");
+		await service.api.answer(id, service.api.detail(id).asks[0].id, "accept");
 		await idle(service, id);
 		service.store.db.close();
 		const reopened = new Store(database);

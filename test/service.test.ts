@@ -77,13 +77,13 @@ test(
 		assert.equal(app.store.get(a.id).state, "completed");
 		assert.equal(app.store.get(b.id).state, "waiting");
 		const ask = () => app.api.detail(b.id).asks[0].id;
-		assert.throws(() => app.api.answer(a.id, ask(), "accept"));
-		app.api.answer(b.id, ask(), "decline");
+		await assert.rejects(() => app.api.answer(a.id, ask(), "accept"));
+		await app.api.answer(b.id, ask(), "decline");
 		await until(() => app.api.detail(b.id).asks[0]?.kind === "input");
 		const key = ask();
-		app.api.answer(b.id, key, "one");
-		assert.throws(() => app.api.answer(b.id, key, "duplicate"));
-		app.api.answer(b.id, ask(), "two");
+		await app.api.answer(b.id, key, "one");
+		await assert.rejects(() => app.api.answer(b.id, key, "duplicate"));
+		await app.api.answer(b.id, ask(), "two");
 		await until(() => !app.tasks.has(b.id));
 		assert.equal(app.store.get(b.id).state, "completed");
 		assert.equal(
@@ -287,7 +287,7 @@ test(
 			app.api.interrupt(id);
 			assert.deepEqual(app.api.detail(id).asks, []);
 			assert.equal(app.store.get(id).state, "running");
-			assert.throws(() => app.api.answer(id, requestId, "accept"));
+			await assert.rejects(() => app.api.answer(id, requestId, "accept"));
 			assert.throws(() => app.api.run(id, "new turn"));
 			await until(() => !app.tasks.has(id));
 			assert.equal(app.store.get(id).state, "interrupted");
@@ -343,6 +343,35 @@ test(
 				["追加"],
 			);
 		} finally {
+			app.store.db.close();
+		}
+	},
+);
+
+test(
+	"保存直後にUndoして再読み込みしても先行する保存を追い越して復元用の下書きを破棄しない",
+	opts,
+	async () => {
+		const { withWorktreeLock } =
+			await import("../src/modules/git/serialize.ts");
+		const app = service();
+		try {
+			const active = await app.api.create(repo, "保存中");
+			const independent = await app.api.create(repo, "別作業");
+			const path = "index.ts";
+			const base = await app.api.read(active.id, path);
+			const submitted = "// 変更後\n";
+			let write!: Promise<void>;
+			let reload!: Promise<string>;
+			await withWorktreeLock(active.cwd, async () => {
+				write = app.api.write(active.id, path, base, submitted);
+				reload = app.api.read(active.id, path);
+				assert.equal(await app.api.read(independent.id, path), base);
+			});
+			await write;
+			assert.equal(await reload, submitted);
+		} finally {
+			await app.shutdown();
 			app.store.db.close();
 		}
 	},

@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline";
 
 assert.equal(process.env.GROVE_FAKE, "1");
@@ -53,21 +59,38 @@ if (prompt === "B") {
 	const [value] = reply.result.answers.label.answers;
 	writeFileSync(path, value + "\n");
 } else {
-	assert.ok(prompt === "A" || prompt === "resume A");
+	assert.ok(["A", "resume A", "refuse", "revise"].includes(prompt));
+	assert.ok(process.env.GROVE_APPROVAL_LOG);
 	notify(
 		"item/commandExecution/requestApproval",
 		{ command: "write A", availableDecisions: ["accept", "decline"] },
 		42,
 	);
+	if (prompt === "revise") {
+		const deadline = Date.now() + 10_000;
+		while (!existsSync(process.env.GROVE_APPROVAL_LOG + ".revise")) {
+			assert(Date.now() < deadline);
+			await sleep(20);
+		}
+		notify("serverRequest/resolved", { requestId: 42 });
+		notify(
+			"item/commandExecution/requestApproval",
+			{ command: "write B", availableDecisions: ["accept", "decline"] },
+			42,
+		);
+	}
 	const reply = await receive();
 	if (reply.method === "turn/interrupt") {
 		assert.deepEqual(reply.params, { threadId, turnId });
 		send({ id: reply.id, result: {} });
 		status = "interrupted";
+	} else if (prompt === "refuse" || prompt === "revise") {
+		assert.equal(reply.id, 42);
+		assert.deepEqual(reply.result, { decision: "decline" });
+		appendFileSync(process.env.GROVE_APPROVAL_LOG, "declined\n");
 	} else {
 		assert.equal(reply.id, 42);
 		assert.deepEqual(reply.result, { decision: "accept" });
-		assert.ok(process.env.GROVE_APPROVAL_LOG);
 		appendFileSync(process.env.GROVE_APPROVAL_LOG, "accepted\n");
 		writeFileSync(path, "A\n");
 	}

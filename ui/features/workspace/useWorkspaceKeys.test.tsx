@@ -122,3 +122,39 @@ it("描画でイベントの処理が遅れてもShiftを実際に離した時�
 	shiftAt(900, 901);
 	expect(action).not.toHaveBeenCalled();
 });
+
+it("IMEの変換中にフラグのないキーが届いても、検索・ペイン移動・セッション切替を行わない", () => {
+	const action = vi.fn(),
+		cycleSession = vi.fn(),
+		dismiss = vi.fn();
+	renderHook(() =>
+		useWorkspaceKeys({
+			action,
+			modal: "",
+			bindings: shortcuts,
+			cycleSession,
+			dismiss,
+		}),
+	);
+	render(<input />);
+	const field = screen.getByRole("textbox");
+	field.focus();
+	const shift = () => {
+		fireEvent.keyDown(field, { key: "Shift" });
+		fireEvent.keyUp(field, { key: "Shift" });
+	};
+	shift();
+	fireEvent.compositionStart(field);
+	shift();
+	shift();
+	fireEvent.keyDown(field, { key: "Tab", ctrlKey: true });
+	fireEvent.keyDown(field, { key: "Escape" });
+	expect(fireEvent.keyDown(field, { key: "F6" })).toBe(true);
+	fireEvent.compositionEnd(field);
+	shift();
+	expect(action).not.toHaveBeenCalled();
+	expect(cycleSession).not.toHaveBeenCalled();
+	expect(dismiss).not.toHaveBeenCalled();
+	fireEvent.keyDown(field, { key: "Tab", ctrlKey: true });
+	expect(cycleSession).toHaveBeenCalledExactlyOnceWith(false);
+});

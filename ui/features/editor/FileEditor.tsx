@@ -1,3 +1,4 @@
+import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
 import {
 	editor,
@@ -42,6 +43,7 @@ export function FileEditor(props: FileEditorProps) {
 	const latest = useRef(props);
 	const save = useRef<() => void>(() => {});
 	const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+	const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
 	const tools = useInspection(path, editing);
 	const callbacks = useRef(tools);
 
@@ -65,6 +67,7 @@ export function FileEditor(props: FileEditorProps) {
 			readOnly: !latest.current.onSave,
 		});
 		editing.current = pane;
+		cursor.current = trackCursor(pane, bufferKey);
 		const stop = monitor(
 			model,
 			path,
@@ -206,6 +209,8 @@ export function FileEditor(props: FileEditorProps) {
 		return () => {
 			if (pending) checkpoint();
 			stop();
+			cursor.current?.dispose();
+			cursor.current = undefined;
 			editing.current = null;
 			listener.dispose();
 			saveAction?.dispose();
@@ -274,6 +279,7 @@ export function FileEditor(props: FileEditorProps) {
 								return;
 							}
 							recover(undefined);
+							cursor.current?.restore();
 							pane.focus();
 						}
 					}}

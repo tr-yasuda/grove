@@ -13,7 +13,19 @@ export function usePref<T>(key: string, fallback: T) {
 	});
 	useEffect(() => {
 		try {
-			localStorage.setItem(key, JSON.stringify(value));
+			const serialized = JSON.stringify(value);
+			if (localStorage.getItem(key) !== serialized) {
+				localStorage.setItem(key, serialized);
+				// Chromium batches localStorage writes. Ask Electron to flush
+				// draft changes and the selection needed to reopen them.
+				if (
+					key.startsWith("draft") ||
+					key === "current" ||
+					key === "selected" ||
+					key === "editing"
+				)
+					void window.grove?.flushDraftStorage?.();
+			}
 			failed.delete(key);
 		} catch {
 			// A quota error must not unmount Monaco and discard other open work.

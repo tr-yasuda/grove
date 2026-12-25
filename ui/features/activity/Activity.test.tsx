@@ -73,6 +73,31 @@ it("設定したショートカットだけで依頼を送り、別の操作に�
 	expect(action).toHaveBeenCalledTimes(1);
 });
 
+it("旧版の依頼下書きを維持し、入力と送信後の消去をどちらも直ちに保存する", async () => {
+	const draftKey = "drafthistory";
+	localStorage.setItem(draftKey, JSON.stringify("以前の依頼"));
+	const flushDraftStorage = vi.fn(async () => {});
+	const invoke = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal("grove", { invoke, flushDraftStorage });
+	render(<Activity {...historyFixture()} />);
+	const prompt = screen.getByTestId("prompt") as HTMLTextAreaElement;
+	expect(prompt.value).toBe("以前の依頼");
+	expect(flushDraftStorage).not.toHaveBeenCalled();
+	fireEvent.change(prompt, { target: { value: "改訂した依頼" } });
+	expect(localStorage.getItem(draftKey)).toBe(JSON.stringify("改訂した依頼"));
+	expect(flushDraftStorage).toHaveBeenCalledTimes(1);
+	await act(async () => {
+		fireEvent.click(screen.getByTestId("send"));
+	});
+	expect(invoke).toHaveBeenCalledExactlyOnceWith(
+		"run",
+		"history",
+		"改訂した依頼",
+	);
+	expect(localStorage.getItem(draftKey)).toBe(JSON.stringify(""));
+	expect(flushDraftStorage).toHaveBeenCalledTimes(2);
+});
+
 const earlier = /以前の履歴|Earlier activity/;
 const latest = /最新の履歴|Latest activity/;
 

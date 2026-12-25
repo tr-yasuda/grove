@@ -1,6 +1,7 @@
 import * as electron from "electron";
 const { contextBridge, ipcRenderer } = electron;
 contextBridge.exposeInMainWorld("grove", {
+	flushDraftStorage: () => ipcRenderer.invoke("grove", "flushDraftStorage"),
 	invoke: (key: string, ...args: unknown[]) =>
 		ipcRenderer.invoke("grove", key, ...args),
 	on: (cb: (id: string, data?: string, drainToken?: string) => void) => {

@@ -2,7 +2,8 @@ import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 import { Shells } from "./modules/terminal/shell.ts";
-import { app, BrowserWindow, ipcMain, dialog, Menu } from "electron";
+import { restoreWindow, trackWindow } from "./platform/windowBounds.ts";
+import { app, BrowserWindow, ipcMain, dialog, Menu, screen } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -15,12 +16,11 @@ export async function start() {
 	if (!unlock)
 		throw Error("このプロファイルは別の Grove ウィンドウで開いています。");
 	app.once("quit", unlock);
+	const windowFile = join(app.getPath("userData"), "window.json");
+	const layout = restoreWindow(screen, windowFile);
 	const win = new BrowserWindow({
 		title: "Grove",
-		width: 1540,
-		height: 960,
-		minWidth: 1020,
-		minHeight: 660,
+		...layout.bounds,
 		backgroundColor: "#101312",
 		autoHideMenuBar: true,
 		webPreferences: {
@@ -30,6 +30,8 @@ export async function start() {
 			nodeIntegration: false,
 		},
 	});
+	trackWindow(win, screen, windowFile);
+	if (layout.maximized) win.maximize();
 	const url = pathToFileURL(
 		join(import.meta.dirname, "../dist/index.html"),
 	).href;
@@ -78,6 +80,7 @@ export async function start() {
 	const terminals = new Shells(service.store, send);
 	const handlers = {
 		...service.api,
+		flushDraftStorage: () => wc.session.flushStorageData(),
 		setDialogLanguage: (locale: "en" | "ja") => {
 			dialogText = nativeDialogText(locale);
 		},

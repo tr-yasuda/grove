@@ -10,7 +10,8 @@ export async function changes(cwd: string, base: string, target: string) {
 	const parts = nulFields(
 		await git(cwd, [
 			"diff",
-			"--name-status",
+			"--raw",
+			"--no-abbrev",
 			"--no-ext-diff",
 			"--no-textconv",
 			"-M",
@@ -20,12 +21,25 @@ export async function changes(cwd: string, base: string, target: string) {
 			"--",
 		]),
 	);
-	const result: { path: string; oldPath: string; status: string }[] = [];
+	const result: {
+		path: string;
+		oldPath: string;
+		status: string;
+		modeChange?: { before: string; after: string };
+	}[] = [];
 	for (let i = 0; i < parts.length;) {
-		const status = parts[i++].charAt(0);
+		// With -z the metadata and each literal path occupy separate fields.
+		const header =
+			/^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])[0-9]*$/.exec(
+				parts[i++],
+			);
+		if (!header) throw new Error("Git の差分ヘッダーが無効です。");
+		const [, before, after, status] = header;
 		const oldPath = parts[i++];
 		const path = status === "R" || status === "C" ? parts[i++] : oldPath;
-		result.push({ status, path, oldPath });
+		if (before !== after && status !== "A" && status !== "D")
+			result.push({ status, path, oldPath, modeChange: { before, after } });
+		else result.push({ status, path, oldPath });
 	}
 	return result;
 }

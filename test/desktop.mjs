@@ -8,7 +8,10 @@ import { logger } from "../out/platform/logger.js";
 
 const tmp = process.env.GROVE_TEST_DIR;
 assert(tmp && process.env.GROVE_FAKE === "1");
-app.setPath("userData", join(tmp, "profile"));
+const crashPhase = ["crash", "recover"].includes(process.env.GROVE_PHASE);
+const profile = join(tmp, crashPhase ? "recovery-profile" : "profile");
+mkdirSync(profile, { recursive: true });
+app.setPath("userData", profile);
 void app.whenReady().then(async () => {
 	try {
 		const win = await start();
@@ -26,7 +29,21 @@ void app.whenReady().then(async () => {
 			);
 		};
 		assert.equal(await js("typeof require"), "undefined");
-		if (process.env.GROVE_PHASE === "run") {
+		if (crashPhase) {
+			const { checkRecovery } = await import("./crash-journey.ts");
+			win.focus();
+			await checkRecovery({
+				profileRoot: tmp,
+				js,
+				rpc,
+				wait,
+				wc,
+				crash: process.env.GROVE_PHASE === "crash",
+			});
+			logger.info(
+				"PASS 強制終了しても依頼文、未送信レビュー、未保存の編集が復元でき、古い承認は使えない",
+			);
+		} else if (process.env.GROVE_PHASE === "run") {
 			assert.deepEqual(await rpc("list"), []);
 			await wait("!!document.querySelector('[data-testid=repo]')");
 			const s = await rpc("create", join(tmp, "repo"), "Desktop session");

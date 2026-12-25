@@ -14,6 +14,7 @@ type Calls = Api & {
 declare global {
 	interface Window {
 		grove: {
+			flushDraftStorage?: () => Promise<void>;
 			invoke: (key: string, ...args: unknown[]) => Promise<unknown>;
 			on: (
 				cb: (id: string, data?: string, drainToken?: string) => void,

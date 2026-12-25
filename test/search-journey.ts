@@ -89,6 +89,26 @@ export async function chooseProject(
 	await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
 	assert.equal(readFileSync(join(east, filename), "utf8"), "// east OK!\n");
 	assert.equal(readFileSync(join(west, filename), "utf8"), "// west\n");
+	// Move away from the line end and immediately reopen the workbench.
+	await page.keyboard.press("ArrowLeft");
+	const paneDivider = page.locator(".grip").first();
+	const width = await paneDivider.getAttribute("aria-valuenow");
+	assert.ok(width);
+	await page.reload();
+	await line.filter({ hasText: "OK!" }).waitFor();
+	assert.equal(await paneDivider.getAttribute("aria-valuenow"), width);
+	await prompt.focus();
+	await page.keyboard.press("F6");
+	await page.locator(".gc-host :focus").first().waitFor({ state: "attached" });
+	await page.keyboard.insertText("再開");
+	await line.filter({ hasText: "OK再開!" }).waitFor();
+	await page.keyboard.press("Control+s");
+	await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+	assert.equal(readFileSync(join(east, filename), "utf8"), "// east OK再開!\n");
+	assert.equal(readFileSync(join(west, filename), "utf8"), "// west\n");
+	logger.info(
+		"OK: 再起動後にペイン幅と編集位置を復元し、F6で元の位置から編集を再開できる",
+	);
 	logger.info(
 		"OK: キーボードフォーカスの復帰、同名セッションの選択、日本語や記号を含むパスの編集",
 	);

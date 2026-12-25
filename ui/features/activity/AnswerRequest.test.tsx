@@ -13,6 +13,7 @@ import { ActivityLog } from "./ActivityLog.tsx";
 afterEach(() => {
 	cleanup();
 	localStorage.clear();
+	sessionStorage.clear();
 	vi.unstubAllGlobals();
 	Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
@@ -148,4 +149,55 @@ it("活動ログで回答した承認要求を識別でき、判断内容を設�
 		screen.getByText("承認依頼 #9").closest("article")?.textContent,
 	).toContain("revised patch");
 	expect(screen.getByText("#9 拒否")).toBeTruthy();
+});
+
+it("IMEの変換中と確定キーでは回答せず、確定後の明示的な送信だけを受け付ける", async () => {
+	const invoke = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal("grove", { invoke });
+	HTMLElement.prototype.scrollTo = vi.fn();
+	render(waitingFor({ id: "compose", kind: "input", text: "対象は？" }));
+	const input = screen.getByRole<HTMLInputElement>("textbox", { name: "回答" });
+	fireEvent.compositionStart(input);
+	fireEvent.change(input, { target: { value: "たいしょう" } });
+	fireEvent.submit(input.form!);
+	expect(invoke).not.toHaveBeenCalled();
+	fireEvent.compositionEnd(input, { data: "対象" });
+	fireEvent.change(input, { target: { value: "対象" } });
+	expect(fireEvent.keyDown(input, { key: "Enter", keyCode: 229 })).toBe(false);
+	expect(invoke).not.toHaveBeenCalled();
+	await act(async () => fireEvent.submit(input.form!));
+	expect(invoke).toHaveBeenCalledExactlyOnceWith(
+		"answer",
+		"session",
+		"compose",
+		"対象",
+	);
+});
+
+it("再読み込み後は同じ質問だけに下書きを復元し、送信後は下書きを消す", async () => {
+	const invoke = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal("grove", { invoke });
+	HTMLElement.prototype.scrollTo = vi.fn();
+	const question = { id: "original", kind: "input", text: "対象は？" };
+	const reply = () =>
+		screen.getByRole<HTMLInputElement>("textbox", { name: "回答" });
+	const before = render(waitingFor(question));
+	fireEvent.change(reply(), { target: { value: "集計表の2行目" } });
+	before.unmount();
+	const after = render(waitingFor(question));
+	expect(reply().value).toBe("集計表の2行目");
+	after.rerender(waitingFor({ ...question, id: "new-question" }));
+	expect(reply().value).toBe("");
+	after.rerender(waitingFor(question));
+	expect(invoke).not.toHaveBeenCalled();
+	await act(async () => fireEvent.submit(reply().form!));
+	expect(invoke).toHaveBeenCalledExactlyOnceWith(
+		"answer",
+		"session",
+		"original",
+		"集計表の2行目",
+	);
+	after.unmount();
+	render(waitingFor(question));
+	expect(reply().value).toBe("");
 });
