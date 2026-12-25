@@ -29,6 +29,11 @@ test(
 		process.env.ADE_WORKTREES = join(dir, "trees");
 		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
 		git("init", "-q");
+		// Keep the wrapper independent of any package enclosing the worktree.
+		writeFileSync(
+			join(repo, "package.json"),
+			JSON.stringify({ type: "commonjs" }),
+		);
 		writeFileSync(join(repo, "build.gradle"), "");
 		writeFileSync(
 			join(repo, "gradlew"),

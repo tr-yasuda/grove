@@ -5,6 +5,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+  # Dependabot uses the npm ecosystem identifier for pnpm lockfiles.
   - package-ecosystem: npm
     directory: /
     schedule:

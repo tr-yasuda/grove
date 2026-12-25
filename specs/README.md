@@ -9,8 +9,8 @@
 [Lifecycle.qnt](Lifecycle.qnt) を型検査し、固定シードで100系列、各最大30ステップを探索する。次に [quint.ts](quint.ts) が6状態と8操作の全組合せを Quint で評価し、実行時の advance と SQLite に反映した結果を比較する。再起動は実際に接続を開き直す。Quint の出力から Lean の等式を一時生成し、[Grove.lean](Grove.lean) の証明と同時に検査する。Lean では任意長の操作列に対する状態域の閉性などを証明する。全48組の一致は単一セッションの遷移表に限る。リクエストの帰属やプロセスのイベント順序は Codex 契約試験で別途検査する。
 
 ```bash
-npm run specs
-node_modules/.bin/vitest run test/spec*.ts test/lease.test.ts test/service.test.ts
+pnpm run specs
+pnpm exec vitest run test/spec*.ts test/lease.test.ts test/service.test.ts
 ```
 
 TLC 検査は [TLA+ Tools v1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) から JAR を一時ディレクトリに取得し、固定した SHA-256 と一致した場合のみ実行する。オフラインの場合は同じ JAR を `TLA2TOOLS_JAR` 環境変数で指定する。アプリの起動に Java は不要。反例の調査は、作業用の別ディレクトリに TLA と cfg をコピーし、cfg の Fault を変更して次のように実行できる。
@@ -94,8 +94,8 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
 
 [Registration.qnt](Registration.qnt) は一つの作成試行の記録について、記録なし・作成途中・登録済みの3状態を扱う。所有確認成功、所有不一致、書き込みのロールバック、記録のみ削除、再起動の5操作がある。Quint の不変条件に加え、[Lean 4](Registration.lean) では消費済みの記録が任意の操作列で再利用されないこと、失敗時の状態維持、登録に所有確認が必要なことを証明する。
 
-`npm run specs:quint` で [実装照合](registration.ts) が両仕様と Git・SQLite を使うサービスの15通りを比較する。[プロセス終了試験](../test/registration.test.ts) では登録中に停止し、再起動して未コミットの変更を確認する。モデルは所有判定の正しさを仮定している。Git と SQLite 間の原子性、OS の電源断、管理データの偽造耐性を証明するものではない。
+`pnpm run specs:quint` で [実装照合](registration.ts) が両仕様と Git・SQLite を使うサービスの15通りを比較する。[プロセス終了試験](../test/registration.test.ts) では登録中に停止し、再起動して未コミットの変更を確認する。モデルは所有判定の正しさを仮定している。Git と SQLite 間の原子性、OS の電源断、管理データの偽造耐性を証明するものではない。
 
 ### 反例生成による実装検査
 
-`npm run test:pbt` で [保存・レビュー・検索・端末のプロパティ](../docs/properties.md) を単独実行できる。レビューでは Reviews.tla が想定する一括確定に対し、呼び出し元が誤って対象を欠落させた場合も実装が拒否するかを検査する。SQLite の部分障害では最初に書き込みが成功した時点を記録する独立したモデルを使う。ランダムな操作列を通過することは全状態の証明ではない。
+`pnpm run test:pbt` で [保存・レビュー・検索・端末のプロパティ](../docs/properties.md) を単独実行できる。レビューでは Reviews.tla が想定する一括確定に対し、呼び出し元が誤って対象を欠落させた場合も実装が拒否するかを検査する。SQLite の部分障害では最初に書き込みが成功した時点を記録する独立したモデルを使う。ランダムな操作列を通過することは全状態の証明ではない。

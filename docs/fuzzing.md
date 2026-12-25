@@ -7,9 +7,9 @@
 Node 24.24.0、依存導入後のリポジトリ直下で実行する。通常の CI は1万回。拡大試験は別途実行する。
 
 ```bash
-npm run fuzz
-FUZZ_SEED=20261225 FUZZ_RUNS=100000 npm run fuzz
-FUZZ_CASE=DQo= npm run fuzz
+pnpm run fuzz
+FUZZ_SEED=20261225 FUZZ_RUNS=100000 pnpm run fuzz
+FUZZ_CASE=DQo= pnpm run fuzz
 ```
 
 失敗したら、ログに表示される FUZZ_CASE を指定する。入力の連続部分を削除し、同じ失敗箇所を再現するかを最大512回検査した結果を Base64 で出力する。最小性の証明は行わない。例の DQo= は CRLF の2バイト。同じシードでも V8 のバージョンやコードが変わると、実行範囲に基づく入力選択が変わるため、バイト列を直接保存する。再現後は最小条件を通常の回帰テストに残す。

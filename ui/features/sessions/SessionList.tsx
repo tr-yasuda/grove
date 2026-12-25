@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { short } from "../../shared/common.tsx";
@@ -22,6 +23,37 @@ export function SessionList({
 	create,
 	rename,
 }: Props) {
+	const [pendingArchives, setPendingArchives] = useState<string[]>([]);
+	const [archiveError, setArchiveError] = useState<{
+		id: string;
+		message: string;
+	}>();
+	// Even a round trip to another session or list invalidates an old
+	// navigation intent. The write itself remains pending for that session.
+	const selection = useRef<{ id: string; archive: boolean } | null>(null);
+	useLayoutEffect(() => {
+		selection.current = { id, archive };
+		return () => {
+			selection.current = null;
+		};
+	}, [id, archive]);
+	async function changeArchive(target: boolean) {
+		const origin = selection.current;
+		if (!origin || pendingArchives.includes(id)) return;
+		setArchiveError(undefined);
+		setPendingArchives((pending) => [...pending, id]);
+		try {
+			await call("archive", id, target);
+			if (selection.current === origin) showArchive(target);
+		} catch (error) {
+			if (selection.current === origin)
+				setArchiveError({ id, message: String(error) });
+		} finally {
+			setPendingArchives((pending) =>
+				pending.filter((sessionId) => sessionId !== id),
+			);
+		}
+	}
 	const selectedSession = sessions.find((session) => session.id === id);
 	const active =
 		selectedSession?.state === "running" ||
@@ -84,17 +116,22 @@ export function SessionList({
 					</button>
 					<button
 						type="button"
-						disabled={active}
-						onClick={() => {
-							void call("archive", id, !selectedSession.archived);
-							showArchive(!selectedSession.archived);
-						}}
+						disabled={active || pendingArchives.includes(id)}
+						onClick={() => changeArchive(!selectedSession.archived)}
 					>
 						<Archive />
 						{selectedSession.archived
 							? tr("復元", "Restore")
 							: tr("アーカイブ", "Archive")}
 					</button>
+				</div>
+			)}
+			{archiveError?.id === id && (
+				<div
+					role="alert"
+					className="max-h-20 overflow-auto wrap-anywhere px-2 text-xs text-[#f4d5a1]"
+				>
+					{archiveError.message}
 				</div>
 			)}
 		</>

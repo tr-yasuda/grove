@@ -72,6 +72,29 @@ it("respects IME composition, rejects whitespace, and cancels via Escape", async
 	expect(p.onClose).toHaveBeenCalledOnce();
 	expect(localStorage.getItem(noteKey)).toBeNull();
 });
+it.each([
+	["Escape", { key: "Escape" }],
+	["Ctrl+Enter", { key: "Enter", ctrlKey: true }],
+	["Cmd+Enter", { key: "Enter", metaKey: true }],
+] as const)(
+	"keeps the draft when an IME ends composition on %s",
+	async (_, shortcut) => {
+		const user = userEvent.setup();
+		const callbacks = props();
+		render(<CommentForm {...callbacks} />);
+		const comment = screen.getByRole("textbox");
+		await user.type(comment, "変換候補");
+		const unhandled = fireEvent.keyDown(comment, {
+			...shortcut,
+			isComposing: false,
+			keyCode: 229,
+		});
+		expect(callbacks.onComment).not.toHaveBeenCalled();
+		expect(callbacks.onClose).not.toHaveBeenCalled();
+		expect(readNote(noteKey)).toEqual({ anchor: draft, text: "変換候補" });
+		expect(unhandled).toBe(true);
+	},
+);
 it("ignores a corrupted stored review location", () => {
 	localStorage.setItem(
 		noteKey,

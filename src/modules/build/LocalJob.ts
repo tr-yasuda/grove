@@ -33,12 +33,22 @@ export class LocalJob {
 		if (this.stopped)
 			throw new DOMException("実行を中断しました", "AbortError");
 		return new Promise<void>((resolve, reject) => {
+			const environment = worktreeEnvironment(this.cwd);
+			if (job.exe === "pnpm") {
+				// Approval covers running the script, not fetching another manager
+				// or automatically installing missing dependencies before it runs.
+				environment.COREPACK_ENABLE_NETWORK = "0";
+				environment.pnpm_config_pm_on_fail = "error";
+				environment.pnpm_config_verify_deps_before_run = "error";
+				// pnpm 10 and earlier use the npm_config namespace.
+				environment.npm_config_manage_package_manager_versions = "false";
+			}
 			const child = spawn(job.exe, job.args, {
 				cwd: this.cwd,
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: process.platform !== "win32",
 				windowsHide: true,
-				env: { ...worktreeEnvironment(this.cwd), NO_COLOR: "1" },
+				env: { ...environment, NO_COLOR: "1" },
 			});
 			this.child = child;
 			let buffer = "",

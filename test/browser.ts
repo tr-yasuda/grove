@@ -1,4 +1,4 @@
-// Run after npm run build on a POSIX host with Chromium and Node 24.
+// Run after pnpm run build on a POSIX host with Chromium and Node 24.
 // The renderer, git, SQLite and Service are real. The bridge replaces Electron
 // IPC, native picker and PTY. The child process is the offline protocol fixture.
 import assert from "node:assert/strict";

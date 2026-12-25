@@ -4,23 +4,48 @@ Linux 向けの開発版。左にセッションとファイル、中央に Code
 
 ## 起動
 
-Node.js 24.24.0、npm 11.21.3、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。ソースを展開したディレクトリで以下を実行する。
+Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 11.29.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
 
 ```bash
 node scripts/supply-chain.ts
-npm ci --ignore-scripts --no-audit
+corepack enable pnpm
+corepack install
+pnpm --version
+```
+
+Node のインストール先に書き込めない場合は、上の `corepack enable pnpm` を次の3行に置き換える。
+
+```bash
+mkdir -p "$HOME/.local/bin"
+corepack enable --install-directory "$HOME/.local/bin" pnpm
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+依存関係のインストール時はスクリプトを実行せず、ローカルの Node ヘッダーを指定して PTY だけをビルドする。[依存関係の更新方針](docs/design.md#依存の取得と更新)も参照。
+
+```bash
 # Node のヘッダーを含むディレクトリを使う。Nix の設定があれば優先する。
 export npm_package_config_node_gyp_nodedir="${npm_package_config_node_gyp_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
-test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h" && npm rebuild --offline node-pty@1.1.0
-npm run build
+test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h" &&
+  pnpm install --frozen-lockfile --ignore-scripts &&
+  pnpm audit signatures &&
+  pnpm audit --audit-level high &&
+  pnpm run check:deps &&
+  pnpm_config_offline=true pnpm rebuild node-pty@1.1.0 &&
+  pnpm run build
+```
+
+ビルドの成功を確認してから起動する。
+
+```bash
 codex --version
 codex login status
-npm start
+pnpm start
 ```
 
 Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
 
-NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、上記手順を続ける。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は npm_package_config_node_gyp_nodedir をその親プレフィックスに設定する。node-gyp のキャッシュでは例として $HOME/.cache/node-gyp/24.24.0 が該当する。
+NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_package_config_node_gyp_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
 
 ## 最初のレビュー
 
@@ -56,29 +81,29 @@ NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、
 
 ## 開発とテスト
 
-`npm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `npm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 npm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
+`pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
 
-Vite と Vitest は `vite.config.ts` を共有する。編集後は `npm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
+Vite と Vitest は `vite.config.ts` を共有する。編集後は `pnpm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
 
 ```bash
-npm run check:deps
-npm run check
-npm run lint
-npm run format:check
-npm test
+pnpm run check:deps
+pnpm run check
+pnpm run lint
+pnpm run format:check
+pnpm test
 node scripts/lean-linux.ts "$PWD/node_modules/.grove-lean"
-PATH="$PWD/node_modules/.grove-lean/bin:$PATH" npm run specs
-npm run build
+PATH="$PWD/node_modules/.grove-lean/bin:$PATH" pnpm run specs
+pnpm run build
 export CHROMIUM="$(command -v google-chrome || command -v chromium)"
-npm run e2e
+pnpm run e2e
 node test/native.ts
 ```
 
-通信処理のファジングは `npm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
+通信処理のファジングは `pnpm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
 
-プロパティベーステストだけを実行する場合は `npm run test:pbt`。通常の `npm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
+プロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
 
-形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `npm run test:ui`。
+形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
 
 テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験は CHROMIUM で既存の実行ファイルも指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
 
@@ -89,11 +114,11 @@ node test/native.ts
 - エディターに戻ったとき「下書きを復元」で未保存の内容を確認する。ディスクの内容も変わっていれば復元で上書きせず、コピーして照合する。入力中のコメントも比較リビジョンとファイルごとに保存する。秘密情報に注意。
 - 「問題」で現在のファイルの診断へ移動する。Java の構文検査と class 表示には [JDK 17 以上](docs/java.md) が必要。形式検査は JDK 21、curl と TLC を使用する。[specs](specs/README.md) にオフライン手順もある。
 - Markdown の「プレビュー」では外部画像やリンクを無効化。SQL の「一時DBで実行」は実行ごとに空の SQLite から始まり、作業ファイルやセッション DB に接続しない。制限は5秒、10表、各200行、合計5千セル・50万文字まで。長いセルは表示を省略する。
-- ビルドとテストは作業ツリー直下の定義から選ぶ。依存パッケージのインストールは自動で行わない。シェルと同じ権限でフックやラッパーも実行する。Codex の承認設定は適用されない。信頼できるプロジェクトでのみ利用する。
+- ビルドとテストは作業ツリー直下の定義から選ぶ。開いたプロジェクトでは `package.json` の `packageManager` を優先し、指定がなければ `pnpm-lock.yaml` または `pnpm-workspace.yaml` を検出して pnpm を使う。Yarn、Bun、npm のプロジェクトにも対応する。依存パッケージのインストールは自動で行わない。シェルと同じ権限でフックやラッパーも実行する。Codex の承認設定は適用されない。信頼できるプロジェクトでのみ利用する。
 - Shift 2 回の候補は最大60件。履歴は全セッションの直近の会話イベント最大5千件、各先頭4096文字。古い記録は「以前の履歴」から150件ずつ遡る。
 
 ## Linux で起動用ディレクトリを作る
 
-通常の Linux で上記の依存導入と PTY ビルドの後に npm run package:linux を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
+通常の Linux で上記の依存導入と PTY ビルドの後に `pnpm run package:linux` を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
 
 [実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [機能調査](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)

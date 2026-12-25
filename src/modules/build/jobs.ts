@@ -9,6 +9,22 @@ export type Job = {
 };
 type ExecutableJob = Job & { exe: string; args: string[] };
 
+// An explicit project pin takes priority over stale lockfiles. Only the
+// allowlisted executable name may reach spawn, never the version or URL.
+function scriptManager(pin: unknown, files: Set<string>) {
+	if (pin !== undefined) {
+		if (typeof pin !== "string") return;
+		return /^(pnpm|npm|yarn|bun)@\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(
+			pin,
+		)?.[1];
+	}
+	if (files.has("pnpm-lock.yaml") || files.has("pnpm-workspace.yaml"))
+		return "pnpm";
+	if (files.has("yarn.lock")) return "yarn";
+	if (files.has("bun.lock") || files.has("bun.lockb")) return "bun";
+	return "npm";
+}
+
 // Only generated argv may leave this module. A renderer cannot supply a shell command.
 export async function jobs(cwd: string) {
 	const files = new Set(
@@ -17,9 +33,15 @@ export async function jobs(cwd: string) {
 			.map((f) => f.name),
 	);
 	const discoveredJobs: ExecutableJob[] = [];
-	function add(group: string, exe: string, args: string[], script?: string) {
+	function add(
+		group: string,
+		exe: string,
+		args: string[],
+		script?: string,
+		managerPin?: unknown,
+	) {
 		const key = createHash("sha256")
-			.update(JSON.stringify([exe, args, script]))
+			.update(JSON.stringify([exe, args, script, managerPin]))
 			.digest("hex");
 		discoveredJobs.push({
 			key,
@@ -31,24 +53,30 @@ export async function jobs(cwd: string) {
 		});
 	}
 	if (files.has("package.json")) {
-		const manager = files.has("pnpm-lock.yaml")
-			? "pnpm"
-			: files.has("yarn.lock")
-				? "yarn"
-				: files.has("bun.lock")
-					? "bun"
-					: "npm";
 		const text = await read(cwd, "package.json");
-		let scripts: unknown;
+		let manifest: { packageManager?: unknown; scripts?: unknown } | undefined;
 		try {
-			scripts = JSON.parse(text)?.scripts;
+			manifest = JSON.parse(text);
 		} catch {
 			/* Invalid JSON is diagnosed in the editor. */
 		}
-		if (scripts && typeof scripts === "object")
+		const manager = scriptManager(manifest?.packageManager, files);
+		const scripts = manifest?.scripts;
+		if (
+			manager &&
+			scripts &&
+			typeof scripts === "object" &&
+			!Array.isArray(scripts)
+		)
 			for (const [name, script] of Object.entries(scripts)) {
 				if (typeof script === "string" && /^[a-zA-Z0-9_][\w.:/-]*$/.test(name))
-					add(manager, manager, ["run", name], script);
+					add(
+						manager,
+						manager,
+						["run", name],
+						script,
+						manifest?.packageManager,
+					);
 			}
 	}
 	const group = (name: string, bin: string, commands: string[]) => {

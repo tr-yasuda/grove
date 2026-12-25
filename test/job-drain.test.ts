@@ -28,6 +28,11 @@ test(
 		context.onTestFinished(() =>
 			rmSync(directory, { recursive: true, force: true }),
 		);
+		// The extensionless wrapper uses CommonJS even under an ESM TMPDIR.
+		writeFileSync(
+			join(checkout, "package.json"),
+			JSON.stringify({ type: "commonjs" }),
+		);
 		writeFileSync(join(checkout, "build.gradle"), "");
 		writeFileSync(
 			join(checkout, "gradlew"),

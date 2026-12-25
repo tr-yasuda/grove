@@ -5,11 +5,10 @@
 
 ## 再現手順
 
-Linux、Node.js 24、Git、Electron が必要。通常のデスクトップでは次の手順で実行する。
+[起動手順](../README.md#起動)に沿って依存関係と node-pty を準備してから、Linux のデスクトップ環境で次の手順を実行する。
 
 ```bash
-npm ci
-npm run build
+pnpm run build
 node test/perf.ts > run.json
 ```
 
@@ -201,12 +200,12 @@ ViewModel を明示的に作成・破棄し、比較前後の合計が100万 UTF
 
 - 従来の指標 `soaktyped` は入力欄への先頭文字の挿入開始から、7文字の `entry98` を順に入力し、該当する選択行が現れ、検索待ちが解除され、次の描画フレームを迎えるまで。最終キー入力後だけを測った値は `soakresults` に分離。
 - 追加指標は同じ操作の `soakopen`（Shift 2回の送信開始から検索欄のフォーカスまで）と `soaktyped` の和。個別の分位点は加算しない。物理キーボードでの打鍵間隔は含まない。
-- `npm run perf:search` は両方の p95 を300 ms以内とする。昇順の ceil(0.95 × 件数) 番目。1万ファイル未満、30件未満、対にならない測定、検索だけの短縮試験、フォーカス回復が必要な場合も合格しない。共有 CI では判定ロジックを検査し、速度自体は実行環境を明示した試験で判定する。
+- `pnpm run perf:search` は両方の p95 を300 ms以内とする。昇順の ceil(0.95 × 件数) 番目。1万ファイル未満、30件未満、対にならない測定、検索だけの短縮試験、フォーカス回復が必要な場合も合格しない。共有 CI では判定ロジックを検査し、速度自体は実行環境を明示した試験で判定する。
 
 ```bash
-npm run build
-BENCH_SOAK=1 npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > normal.json
-BENCH_REFRESH=1 BENCH_SOAK=1 npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > refresh.json
+pnpm run build
+BENCH_SOAK=1 pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > normal.json
+BENCH_REFRESH=1 BENCH_SOAK=1 pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > refresh.json
 ```
 
 上記オプションは隔離したテスト環境専用。通常のデスクトップでは `--` 以降を省く。`BENCH_SOAK=1` は120回の反復中、20回ごとに計時区間の外で GC と DOM 計測を行う。未指定時は30回、明示的な GC なし。`BENCH_REFRESH=1` は毎回ダイアログを開く直前に手動更新ボタンを押す。Git の完了を待ってから検索する試験ではない。
@@ -257,8 +256,8 @@ Linux x64、ヘッドレス Electron、各120回。上記「検索の再検証�
 再現時は前述の通常・毎回更新に加えて、隔離した Linux のテスト環境で次を実行する。
 
 ```bash
-BENCH_FILES=100000 BENCH_SOAK=1 npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > large.json
-BENCH_FILES=100000 BENCH_SOAK=1 BENCH_VARIED=1 npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > varied.json
+BENCH_FILES=100000 BENCH_SOAK=1 pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > large.json
+BENCH_FILES=100000 BENCH_SOAK=1 BENCH_VARIED=1 pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > varied.json
 ```
 
 ## 保存・検索・差分の再監査
@@ -305,5 +304,5 @@ BENCH_FILES=100000 BENCH_SOAK=1 BENCH_VARIED=1 npm run --silent perf:search -- -
 既定の反復試験は待ち時間なし。`BENCH_MINUTES` を指定すると計測中に同じプロセスとウィンドウを維持し、操作と操作の間に待ち時間を入れる。8時間では30秒おきに検索とセッション切替を960回行う。長時間の安定性は未検証。次は隔離した試験環境用のコマンド。
 
 ```bash
-BENCH_MINUTES=480 BENCH_SOAK=1 BENCH_VARIED=1 npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > overnight.json
+BENCH_MINUTES=480 BENCH_SOAK=1 BENCH_VARIED=1 pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > overnight.json
 ```

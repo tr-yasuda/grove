@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Page } from "playwright";
 import { logger } from "../src/platform/logger.ts";
 import type { Service } from "../src/service.ts";
+import { pinnedPnpm } from "./fixtures/pnpmProject.ts";
 export async function features(page: Page, service: Service, id: string) {
 	const { cwd } = service.store.get(id);
 	const write = (name: string, text: string | Buffer) =>
@@ -21,6 +22,7 @@ export async function features(page: Page, service: Service, id: string) {
 		"example.xml": "<top></other>",
 		"app.toml": "name = [",
 		"package.json": JSON.stringify({
+			packageManager: pinnedPnpm,
 			scripts: { check: 'node -e "process.stdout.write(String(6*7))"' },
 		}),
 		"sample.png": Buffer.from(
@@ -98,7 +100,7 @@ export async function features(page: Page, service: Service, id: string) {
 	await page.getByTestId("run-tasks").click();
 	await page
 		.locator(".run-tasks button")
-		.filter({ hasText: "npm run check" })
+		.filter({ hasText: "pnpm run check" })
 		.click();
 	await button("実行する").click();
 	await page
@@ -167,7 +169,7 @@ export async function features(page: Page, service: Service, id: string) {
 	await button("下書きを破棄").click();
 	await page.locator(".recovery").waitFor({ state: "hidden" });
 	logger.info(
-		"OK: sanitized Markdown, SQL, YAML, TOML, XML, JSON, TS, Java, PNG, npm, recovery, external conflict",
+		"OK: sanitized Markdown, SQL, YAML, TOML, XML, JSON, TS, Java, PNG, pnpm, recovery, external conflict",
 	);
 }
 

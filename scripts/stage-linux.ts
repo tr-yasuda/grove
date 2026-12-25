@@ -5,25 +5,27 @@ import {
 	mkdirSync,
 	readFileSync,
 	renameSync,
+	realpathSync,
+	lstatSync,
 	writeFileSync,
 	readdirSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 if (process.platform !== "linux" || process.env.ELECTRON_OVERRIDE_DIST_PATH)
 	throw Error(
-		"Run on Linux with npm's Electron. On NixOS use npm start in nix-shell.",
+		"Run on Linux with pnpm's Electron. On NixOS use pnpm start in nix-shell.",
 	);
 // Electron can defer downloading the runtime until its first import.
-require("electron");
+const electronBinary: string = require("electron");
 const pkg = require("../package.json");
 const root = `release/grove-${pkg.version}-${process.arch}`;
 mkdirSync("release", { recursive: true });
 mkdirSync(root);
-cpSync("node_modules/electron/dist", root, { recursive: true });
+cpSync(dirname(electronBinary), root, { recursive: true });
 renameSync(join(root, "electron"), join(root, "grove"));
 const app = join(root, "resources/app");
 mkdirSync(app);
@@ -39,53 +41,103 @@ writeFileSync(
 	}),
 );
 type PackageMetadata = {
-	dev?: boolean;
-	optional?: boolean;
-	version?: string;
+	name: string;
+	version: string;
 	license?: string;
 	dependencies?: Record<string, string>;
 };
-const { packages }: { packages: Record<string, PackageMetadata> } = JSON.parse(
-	readFileSync("package-lock.json", "utf8"),
-);
-for (const [dir, meta] of Object.entries(packages)) {
-	if (!dir || meta.dev || meta.optional) continue;
-	const folder = join(root, "notices", dir);
+
+// Renderer imports are bundled by Vite. Keep their notices but only ship
+// unbundled Node dependencies used by Electron's main process.
+const runtimePackages = new Set([
+	"editorconfig",
+	"node-pty",
+	"loglevel",
+	"zod",
+]);
+const installedModules = resolve("node_modules");
+const includedNotices = new Set<string>();
+
+function rejectSymlink(source: string) {
+	if (lstatSync(source).isSymbolicLink())
+		throw Error(`Unexpected link inside package: ${source}`);
+}
+function copyNotices(directory: string, metadata: PackageMetadata) {
+	if (includedNotices.has(directory)) return;
+	includedNotices.add(directory);
+	const folder = join(
+		root,
+		"notices",
+		metadata.name,
+		encodeURIComponent(metadata.version),
+	);
 	mkdirSync(folder, { recursive: true });
-	for (const file of readdirSync(dir))
-		if (/^(licen[sc]e|notice|copyright)/i.test(file))
-			cpSync(join(dir, file), join(folder, file), { recursive: true });
+	for (const file of readdirSync(directory))
+		if (
+			/^(licen[sc]e|notice|copyright|third[-_ ]?party[-_ ]?notices)/i.test(file)
+		)
+			cpSync(join(directory, file), join(folder, file), {
+				recursive: true,
+				filter: (source) => {
+					rejectSymlink(source);
+					return true;
+				},
+			});
 	writeFileSync(
 		join(folder, "version.txt"),
-		`${meta.version} ${meta.license}\n`,
+		`${metadata.version} ${metadata.license ?? ""}\n`,
 	);
 }
-// Runtime imports in the main process. The renderer already bundles its dependencies.
-const copied = new Set();
-function copy(dir: string) {
-	if (copied.has(dir)) return;
-	copied.add(dir);
-	const meta = packages[dir];
-	if (!meta) throw Error(`Missing runtime dependency ${dir}`);
-	cpSync(dir, join(app, dir), {
-		recursive: true,
-		filter: (source) => {
-			if (source === dir) return true;
-			if (
-				dir === "node_modules/node-pty" &&
-				/^(prebuilds|deps|third_party|scripts|src|typings)$/.test(
-					basename(source),
+
+// pnpm links each package's dependencies beside its physical directory.
+// Resolve those links only at package boundaries and materialize regular
+// directories so the release remains portable without pnpm's virtual store.
+function stagePackage(
+	modules: string,
+	name: string,
+	destination: string | undefined,
+	ancestors = new Set<string>(),
+) {
+	if (!/^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*$/.test(name))
+		throw Error(`Invalid package name: ${name}`);
+	const directory = realpathSync(join(modules, name));
+	if (!directory.startsWith(installedModules + sep))
+		throw Error(`Dependency outside node_modules: ${name}`);
+	if (ancestors.has(directory)) return;
+	const manifest = join(directory, "package.json");
+	rejectSymlink(manifest);
+	const metadata: PackageMetadata = JSON.parse(readFileSync(manifest, "utf8"));
+	if (metadata.name !== name || !/^\d/.test(metadata.version))
+		throw Error(`Unexpected installed package: ${name}`);
+	copyNotices(directory, metadata);
+	const target = destination && join(destination, "node_modules", name);
+	if (target) {
+		cpSync(directory, target, {
+			recursive: true,
+			filter: (source) => {
+				if (basename(source) === "node_modules") return false;
+				if (
+					name === "node-pty" &&
+					dirname(source) === directory &&
+					!/^(build|lib|package\.json|LICENSE)$/.test(basename(source))
 				)
-			)
-				return false;
-			return basename(source) !== "node_modules";
-		},
-	});
-	for (const name of Object.keys(meta.dependencies ?? {})) {
-		const nested = `${dir}/node_modules/${name}`;
-		copy(packages[nested] ? nested : `node_modules/${name}`);
+					return false;
+				rejectSymlink(source);
+				return true;
+			},
+		});
 	}
+	const siblings = name.startsWith("@")
+		? dirname(dirname(directory))
+		: dirname(directory);
+	const lineage = new Set(ancestors).add(directory);
+	for (const dependency of Object.keys(metadata.dependencies ?? {}))
+		stagePackage(siblings, dependency, target, lineage);
 }
-for (const name of ["editorconfig", "node-pty", "loglevel", "zod"])
-	copy(`node_modules/${name}`);
+for (const name of Object.keys(pkg.dependencies))
+	stagePackage(
+		installedModules,
+		name,
+		runtimePackages.has(name) ? app : undefined,
+	);
 logger.info(join(root, "grove"));

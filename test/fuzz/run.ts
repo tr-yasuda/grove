@@ -68,7 +68,7 @@ function probe(bytes: Buffer) {
 	} catch (error) {
 		const reduced = reduceFailure(bytes, error);
 		throw new Error(
-			`seed=${seed} input=${counts.inputs} replay: FUZZ_CASE=${reduced.toString("base64")} npm run fuzz`,
+			`seed=${seed} input=${counts.inputs} replay: FUZZ_CASE=${reduced.toString("base64")} pnpm run fuzz`,
 			{ cause: error },
 		);
 	}

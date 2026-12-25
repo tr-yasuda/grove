@@ -58,7 +58,16 @@
 
 GitHub Actions は全てコミット SHA で指定し、ジョブごとの読み取り権限だけを与える。checkout の認証情報は残さない。リポジトリ設定によるブランチ保護や組織の Actions ポリシーはこのワークフローでは設定しない。
 
-- インストール前の検査は Node 組み込みだけで実行する。npm の取得先、直接依存の完全一致、SHA-512 の形式、ビルド許可、ワークフロー内の uses を確認する。実ファイルの SRI 検証は npm ci が行う。Tailwind Oxide の WASM 版に内包される6件は親のダイジェストとバージョン、同梱名で照合する。
-- インストール時のスクリプトは止め、別工程で node-pty 1.1.0 だけをローカルヘッダーからビルドする。Electron 本体は npm パッケージと別の初回取得。Nix 環境では nixpkgs のバイナリを使う。Node、OS、ブラウザー、JDK も含む完全再現ビルドは未達。
-- npm audit が検出した Monaco 内の DOMPurify を既存の直接依存 3.5.2 に統一し、Quint が依存する tar を 8.1.9 に固定した。Quint の既定範囲を超えるため、更新時は再度仕様検査を実行する。Grove はローカルの TypeScript バックエンドを使い、Quint の追加バイナリ取得機能は使わない。監査結果0件は取得時点のデータベースに限る。
-- 編集前に package.json とロックファイル双方の差分を確認し、Dependabot の更新も同じ検査を通す。ネットワーク取得を伴う変更時は最新版への自動追従を避ける。
+依存関係は [pnpm の設定](../pnpm-workspace.yaml) と [ロックファイル](../pnpm-lock.yaml) で管理する。Corepack が読む `packageManager` には pnpm のバージョンと SHA-512 を固定する。
+
+- **解決時**　直接依存は完全バージョンで保存する。`minimumReleaseAge` は10,080分（7日）。公開後7日を経ていない版へのフォールバックは認めない。`trustPolicy: no-downgrade` で過去のリリースより公開元の信頼レベルが下がった版を拒否する。間接依存による Git や任意 URL からの取得も制限する。[pnpm の依存解決設定](https://pnpm.io/settings/dependency-resolution)を参照。
+- **導入時**　`pnpm install --frozen-lockfile --ignore-scripts` を使い、インストール時のスクリプトを停止する。pnpm のストア整合性検査を有効にする。ネイティブビルドは `allowBuilds` で明示した node-pty 1.1.0 だけを別工程で行う。バージョン変更時にはスクリプトを再確認する。[pnpm のビルド設定](https://pnpm.io/settings/build)を参照。
+- **更新時**　`package.json`、`pnpm-workspace.yaml`、`pnpm-lock.yaml` の差分を一緒に確認し、Dependabot の更新も同じ検査を通す。`pnpm audit signatures` でレジストリの署名を検証し、`pnpm audit --audit-level high` で監査時点で既知の深刻度 High 以上の脆弱性を検査する。新しい版が選べない場合は、公開日、配布元、署名の変化を確認する。
+- Monaco 内の DOMPurify は直接依存と同じ版に統一し、Quint が依存する tar は 8.1.9 に固定した。Quint の既定範囲を超えるため、更新時は再度仕様検査を実行する。Grove はローカルの TypeScript バックエンドを使い、Quint の追加バイナリ取得機能は使わない。
+- Electron 本体は初回に別途取得する。Nix 環境では nixpkgs のバイナリを使う。Node、OS、ブラウザー、JDK も含む完全再現ビルドは未達。
+
+### pnpm 移行時の判断
+
+2026年12月25日時点で旧ロックに公開後7日未満の版が5件あった。待機期間を維持し、DOMPurify 3.5.1、marked 18.4.2、fast-xml-parser 5.12.1 と間接依存の fast-xml-builder 1.3.2、is-unsafe 2.0.3 を選択した。将来の更新時には XML の間接依存の固定が引き続き必要か確認する。
+
+開発用の Quint → @octokit/request → @octokit/endpoint のうち `@octokit/endpoint@9.0.6` だけを `trustPolicyExclude` に指定した。以前の公開版にあった来歴証明をこの版で確認できず、pnpm が解決を拒否したため。移行前の `package-lock.json`と SHA-512 が一致することを確認した。これは従来と同じ内容であることの確認に限られ、公開元の来歴を証明するものではない。Quint の更新時は、この例外を外して再解決する。

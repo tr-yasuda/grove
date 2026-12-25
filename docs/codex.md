@@ -18,13 +18,13 @@
 
 ## 検証の境界
 
-`node_modules/.bin/vitest run test/codex.test.ts test/service.test.ts` で実プロセス間の JSONL、実 Git、SQLite を確認できる。テストでは一時的に PATH 上で `test/fixtures/codex` を優先する。テスト用の応答は固定であり、モデルには接続しない。実行権限が失われている場合は `chmod +x test/fixtures/codex` を実行する。
+`pnpm exec vitest run test/codex.test.ts test/service.test.ts` で実プロセス間の JSONL、実 Git、SQLite を確認できる。テストでは一時的に PATH 上で `test/fixtures/codex` を優先する。テスト用の応答は固定であり、モデルには接続しない。実行権限が失われている場合は `chmod +x test/fixtures/codex` を実行する。
 
 この環境で CLI 0.172.0-alpha.2 と空の一時 CODEX_HOME を用いて実際のプロバイダーを起動した。初期化に成功し、`thread/start` で bwrap の NETLINK_ROUTE ソケット作成が拒否され、エラー -32603 が伝播した。認証済みモデルの実行、実際の承認と再開は未検証。Linux での受け入れ確認には、使い捨てのリポジトリで新規ファイルの作成を依頼し、変更行にコメントし、再起動後に修正を依頼して同じ thread が使われることと前後の差分を確認する。
 
 ## 認証済み環境だけで使う任意の受け入れ試験
 
-`node test/live.ts --use-codex` は実際の Codex を起動し、2ターン分の利用枠を消費し得る。空の一時 Git リポジトリに短い TypeScript ファイルを作成させ、保存したレビューから同じ thread を再開して挨拶を変え、DB の再接続後も送信済みのコメントが残ることを確認する。個人の CLI 設定、認証、権限が使用される。CI や npm test からは呼ばない。依頼のたびに承認が必要な構成では自動回答せず中断する。その場合は UI から操作して確認する。試験用の一時ディレクトリは終了時に削除するが、CLI 側の履歴は残り得る。これは本番プロバイダーと Service の結合確認で、UI の完全な受け入れ試験は別に必要。
+`node test/live.ts --use-codex` は実際の Codex を起動し、2ターン分の利用枠を消費し得る。空の一時 Git リポジトリに短い TypeScript ファイルを作成させ、保存したレビューから同じ thread を再開して挨拶を変え、DB の再接続後も送信済みのコメントが残ることを確認する。個人の CLI 設定、認証、権限が使用される。CI や `pnpm test` からは呼ばない。依頼のたびに承認が必要な構成では自動回答せず中断する。その場合は UI から操作して確認する。試験用の一時ディレクトリは終了時に削除するが、CLI 側の履歴は残り得る。これは本番プロバイダーと Service の結合確認で、UI の完全な受け入れ試験は別に必要。
 
 ## 受信データの境界
 

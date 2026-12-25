@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-// Opt-in two-turn acceptance check. Never invoked by npm test or CI.
+// Opt-in two-turn acceptance check. Never invoked by pnpm test or CI.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

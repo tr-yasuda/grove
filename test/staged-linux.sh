@@ -5,6 +5,17 @@ dir=$(mktemp -d)
 trap 'status=$?; if [ "$status" != 0 ];then tail -c 1800 "$dir/packlog";fi; rm -rf "$dir"' EXIT
 app="$PWD/release/grove-$(node -p "require('./package.json').version")-$(node -p process.arch)"
 cp -a "$app" "$dir/app"
+# Bundled runtime dependencies must survive without access to the source tree.
+modules="$dir/app/resources/app/node_modules"
+test -z "$(find "$modules" -type l -print -quit)"
+test ! -e "$modules/.pnpm"
+test ! -e "$modules/vitest"
+test ! -e "$modules/monaco-editor"
+test -f "$modules/node-pty/build/Release/pty.node"
+test -f "$modules/editorconfig/node_modules/@one-ini/wasm/package.json"
+test -f "$dir/app/notices/monaco-editor/"*/version.txt
+test -s "$dir/app/notices/monaco-editor/"*/ThirdPartyNotices.txt
+test -f "$dir/app/notices/@one-ini/wasm/"*/version.txt
 cp -r test "$dir/"
 cd "$dir"
 timeout 5 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu --user-data-dir="$dir/profile" > "$dir/packlog" 2>&1 || test $? = 124

@@ -1,6 +1,6 @@
 # fast-check と障害注入
 
-`npm run test:pbt` はプロパティだけを実行する。通常の `npm test` と GitHub Actions でも同じテストを実行する。fast-check 5.0.1 は開発用依存。インストール時のスクリプトを無効化したまま、pure-rand 8.4.2 とともに lockfile でバージョンと SHA-512 を固定している。
+`pnpm run test:pbt` はプロパティだけを実行する。通常の `pnpm test` と GitHub Actions でも同じテストを実行する。fast-check 5.0.1 は開発用依存。インストール時のスクリプトを無効化したまま、pure-rand 8.4.2 とともに lockfile でバージョンと SHA-512 を固定している。
 
 ## 検査する性質
 
@@ -22,8 +22,8 @@
 失敗ログの seed と path を使い、失敗したプロパティだけを同じコミットと依存版で実行する。生成器の変更で対応する入力が変わる。UUID、時刻、OS のスケジューリングは固定しない。CI では毎回異なるシードを使う。再現例を次に示す。
 
 ```bash
-FC_SEED=42 FC_PATH='5:1:0:0:3:1:4:6:5' node_modules/.bin/vitest run ui/features/search/searchIndex.property.test.ts -t 'matches exactly'
-FC_SEED=4242 FC_PATH='0:0:2:2:2:2' node_modules/.bin/vitest run test/turn-persistence.property.test.ts
+FC_SEED=42 FC_PATH='5:1:0:0:3:1:4:6:5' pnpm exec vitest run ui/features/search/searchIndex.property.test.ts -t 'matches exactly'
+FC_SEED=4242 FC_PATH='0:0:2:2:2:2' pnpm exec vitest run test/turn-persistence.property.test.ts
 ```
 
 - 検索の旧実装では、異なる2文字 💡🌀 のサロゲートを組み合わせて 🜀 に一致した。固定した回帰試験と通常の生成試験で検査する。

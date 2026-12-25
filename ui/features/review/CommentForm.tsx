@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
+import { isCompositionKey } from "../settings/keyboard.ts";
 import type { AddComment, Anchor } from "./selection.ts";
 
 const CODE_PREVIEW_CHARS = 100;
@@ -114,7 +115,7 @@ export function CommentForm({
 				rows={3}
 				onKeyDown={(e) => {
 					e.stopPropagation();
-					if (e.nativeEvent.isComposing) return;
+					if (isCompositionKey(e.nativeEvent)) return;
 					if (e.key === "Escape" && !busy) {
 						e.preventDefault();
 						clearNote();

@@ -33,13 +33,24 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
-      - name: Check locked sources before installing dependencies
+      - name: Verify workflow and package manager pins before bootstrap
         run: node scripts/supply-chain.ts
-      - name: Install without lifecycle scripts and compile the reviewed PTY binding
+      - name: Enable the digest-pinned pnpm
         run: |
-          npm ci --ignore-scripts --no-audit
-          npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")" npm rebuild --offline node-pty@1.1.0
-      - run: npm audit --audit-level=high
+          corepack enable pnpm
+          corepack install
+          pnpm --version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm audit signatures
+      - run: pnpm audit --audit-level high
+      - run: pnpm run check:deps
+      - name: Rebuild the approved PTY binding with local headers
+        env:
+          pnpm_config_offline: "true"
+        run: |
+          export npm_package_config_node_gyp_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          test -f "$npm_package_config_node_gyp_nodedir/include/node/node.h"
+          pnpm rebuild node-pty@1.1.0
       - name: Use the runner's JDK and browser
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
@@ -49,16 +60,16 @@ jobs:
         run: |
           node scripts/lean-linux.ts "$RUNNER_TEMP/grove-lean"
           echo "$RUNNER_TEMP/grove-lean/bin" >> "$GITHUB_PATH"
-      - run: npm run specs
-      - run: npm run check
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
+      - run: pnpm run specs
+      - run: pnpm run check
+      - run: pnpm run lint
+      - run: pnpm run format:check
+      - run: pnpm test
       - name: Fuzz Codex frames and messages with V8 coverage
         timeout-minutes: 3
-        run: npm run fuzz
-      - run: npm run build
-      - run: npm run e2e
+        run: pnpm run fuzz
+      - run: pnpm run build
+      - run: pnpm run e2e
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
       - run: node scripts/stage-linux.ts
       - run: sh test/staged-linux.sh
@@ -67,5 +78,5 @@ jobs:
           BENCH_SOAK: "1"
           BENCH_VARIED: "1"
         run: |
-          npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
+          pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
           node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"

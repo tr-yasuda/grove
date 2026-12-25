@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { availableJobs } from "../src/modules/build/jobs.ts";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
+import { pinnedPnpm } from "./fixtures/pnpmProject.ts";
 import { indentation } from "../src/modules/editor/indentation.ts";
 
 test("build commands are derived again at execution and never accept arbitrary arguments", async (context) => {
@@ -45,6 +46,63 @@ test("build commands are derived again at execution and never accept arbitrary a
 	writeFileSync(file, "{");
 	assert(!(await availableJobs(dir)).some((j) => j.group === "npm"));
 });
+test(
+	"a pinned pnpm script runs offline with the reviewed manager, and changing its pin invalidates the job",
+	{ skip: process.platform === "win32", timeout: 15000 },
+	async (context) => {
+		const directory = mkdtempSync(join(tmpdir(), "grove-pnpm-"));
+		context.onTestFinished(() =>
+			rmSync(directory, { recursive: true, force: true }),
+		);
+		execFileSync("git", ["init", "-q"], { cwd: directory });
+		const check =
+			'node -e "process.stdout.write(process.env.COREPACK_ENABLE_NETWORK + process.env.npm_config_user_agent)"';
+		const configure = (
+			packageManager?: string,
+			dependencies?: Record<string, string>,
+		) =>
+			writeFileSync(
+				join(directory, "package.json"),
+				JSON.stringify({ packageManager, dependencies, scripts: { check } }),
+			);
+		writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages: []");
+		configure();
+		assert.equal((await availableJobs(directory))[0].command, "pnpm run check");
+		rmSync(join(directory, "pnpm-workspace.yaml"));
+		configure(pinnedPnpm);
+		writeFileSync(join(directory, "yarn.lock"), "");
+		const [job] = await availableJobs(directory);
+		assert.equal(job.command, "pnpm run check");
+		// A task approval must not cause pnpm to install dependencies first.
+		vi.stubEnv("pnpm_config_offline", "true");
+		context.onTestFinished(() => {
+			vi.unstubAllEnvs();
+		});
+		configure(pinnedPnpm, { "grove-not-installed": "1.0.0" });
+		let rejectedOutput = "";
+		await assert.rejects(
+			new LocalJob(directory, job.key, (kind, text) => {
+				if (kind === "output") rejectedOutput += text;
+			}).run(),
+			/タスクが失敗/,
+		);
+		assert.match(rejectedOutput, /ERR_PNPM_VERIFY_DEPS_BEFORE_RUN/);
+		configure(pinnedPnpm);
+		let output = "";
+		await new LocalJob(directory, job.key, (kind, text) => {
+			if (kind === "output") output += text;
+		}).run();
+		assert.match(output, /0pnpm\//);
+		configure("pnpm@9.0.0");
+		await assert.rejects(
+			new LocalJob(directory, job.key, () => assert.fail()).run(),
+			/変更/,
+		);
+		configure("pnpm@https://example.invalid/untrusted.tgz");
+		assert.deepEqual(await availableJobs(directory), []);
+	},
+);
+
 test("EditorConfig scopes overrides to the file's ancestors", async (context) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-indent-"));
 	context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));

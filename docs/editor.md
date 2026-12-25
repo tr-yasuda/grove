@@ -16,4 +16,4 @@ Monaco の ESM API を直接利用し、ワーカー、フォント、言語定�
 
 ## 回帰確認
 
-Node 24 と Chromium がある Linux 環境で npm run build の後に npm run e2e を実行する。Playwright 同梱ブラウザー以外を使う場合は環境変数 CHROMIUM に実行ファイルのパスを指定する。GROVE_SCREENSHOT に任意の保存先 PNG を指定するとレビュー送信前の画面を保存できる。テストでは一時的な Git リポジトリと SQLite を使用する。Electron のネイティブ機能と認証済み Codex との通信は対象外。
+[起動手順](../README.md#起動)に沿って Linux で依存関係を準備し、`pnpm run build` の後に `pnpm run e2e` を実行する。Playwright 同梱ブラウザー以外を使う場合は環境変数 CHROMIUM に実行ファイルのパスを指定する。GROVE_SCREENSHOT に任意の保存先 PNG を指定するとレビュー送信前の画面を保存できる。テストでは一時的な Git リポジトリと SQLite を使用する。Electron のネイティブ機能と認証済み Codex との通信は対象外。
