@@ -2,7 +2,7 @@ import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { jobs } from "./jobs.ts";
 // Retain only the tail of bursty output between UI updates.
-const OUTPUT_TAIL_CHARS = 32768;
+const OUTPUT_TAIL_UTF16 = 32768;
 const OUTPUT_FLUSH_MS = 300;
 const TERMINATION_GRACE_MS = 2000;
 const PIPE_DRAIN_GRACE_MS = 2000;
@@ -74,33 +74,30 @@ export class LocalJob {
 			for (const pipe of [child.stdout, child.stderr]) {
 				pipe.once("error", failed);
 				pipe.setEncoding("utf8").on("data", (chunk: string) => {
-					buffer = (buffer + chunk).slice(-OUTPUT_TAIL_CHARS);
+					const tail = (buffer + chunk).slice(-OUTPUT_TAIL_UTF16);
+					buffer = /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				});
 			}
 			child.once("error", failed);
 			let inheritedPipes: NodeJS.Timeout | undefined;
 			child.once("exit", () => {
-				// A detached grandchild can retain inherited output pipes after
-				// the entire job group exits. Never target it through those pipes.
-				if (process.platform !== "win32") this.kill(0);
+				// A silent child can still write after the wrapper exits. Target only
+				// this job's dedicated POSIX group, never a detached helper.
+				if (process.platform !== "win32") {
+					this.kill("SIGKILL");
+					this.groupGone = true;
+				}
 				this.releaseCancelledPipes();
 				if (this.stopped) return;
-				// A regular job may still have same-group writers after its leader
-				// exits. Only detach from orphaned pipes once that group is gone.
-				inheritedPipes = setInterval(() => {
-					if (this.stopped) return;
-					if (process.platform !== "win32") {
-						this.kill(0);
-						if (!this.groupGone) return;
-					}
-					clearInterval(inheritedPipes);
+				// Detached helpers can keep the pipes open. Drain buffered output first.
+				inheritedPipes = setTimeout(() => {
 					child.stdout.destroy();
 					child.stderr.destroy();
 				}, PIPE_DRAIN_GRACE_MS).unref();
 			});
 			child.once("close", (code, signal) => {
-				clearInterval(inheritedPipes);
+				clearTimeout(inheritedPipes);
 				clearTimeout(this.grace);
 				flush();
 				// A group leader can exit on TERM while silent workers ignore it.
@@ -121,9 +118,9 @@ export class LocalJob {
 			});
 		});
 	}
-	private kill(signal: NodeJS.Signals | 0) {
+	private kill(signal: NodeJS.Signals) {
 		const child = this.child;
-		if (!child?.pid || this.groupGone) return;
+		if (!child?.pid || child.pid <= 1 || this.groupGone) return;
 		try {
 			if (process.platform === "win32") child.kill(signal);
 			else process.kill(-child.pid, signal);

@@ -85,3 +85,30 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
 		await waitFor("pong");
 	},
 );
+
+test(
+	"ビルド出力の保持上限が絵文字の途中に来ても壊れたサロゲートを保存しない",
+	{ skip: process.platform === "win32" },
+	async (context) => {
+		const checkout = mkdtempSync(join(tmpdir(), "grove-unicode-"));
+		context.onTestFinished(() =>
+			rmSync(checkout, { recursive: true, force: true }),
+		);
+		writeFileSync(join(checkout, "build.gradle"), "");
+		writeFileSync(
+			join(checkout, "gradlew"),
+			'#!/usr/bin/env node\nprocess.stdout.write("🚀"+"a".repeat(32767))\n',
+			{ mode: 0o755 },
+		);
+		const [job] = await jobs(checkout);
+		const output: string[] = [];
+		await new LocalJob(checkout, job.key, (kind, text) => {
+			if (kind === "output") output.push(text);
+		}).run();
+		assert.deepEqual(
+			output.map((text) => text.length),
+			[32767, "終了コード 0".length],
+		);
+		assert.equal(output[0], "a".repeat(32767));
+	},
+);
