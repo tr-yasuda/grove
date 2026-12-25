@@ -53,6 +53,9 @@ jobs:
       - run: npm run check
       - run: npm run lint
       - run: npm test
+      - name: Fuzz Codex frames and messages with V8 coverage
+        timeout-minutes: 3
+        run: npm run fuzz
       - run: npm run build
       - run: npm run e2e
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu

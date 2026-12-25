@@ -69,6 +69,8 @@ npm run e2e
 node test/native.ts
 ```
 
+通信処理のファジングは `npm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
+
 プロパティベーステストだけを実行する場合は `npm run test:pbt`。通常の `npm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
 
 形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `npm run test:ui`。

@@ -22,6 +22,7 @@
 		"test:integration": "node --test test/*.test.ts",
 		"test:unit": "vitest run",
 		"test:pbt": "vitest run .property.test.ts && node --test test/*.property.test.ts",
+		"fuzz": "node test/fuzz/run.ts",
 		"perf:search": "BENCH_REQUIRE_P95=1 node test/perf.ts",
 		"test:ui": "vitest run ui"
 	},
@@ -62,6 +63,7 @@
 		"fast-check": "5.0.1",
 		"jsdom": "27.4.0",
 		"playwright": "1.66.1",
+		"pure-rand": "8.4.2",
 		"tailwindcss": "4.3.5",
 		"typescript": "5.9.3",
 		"vite": "7.3.8",

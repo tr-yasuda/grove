@@ -1,6 +1,7 @@
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
+import { CodexFrames } from "./framing.ts";
+import { decodeMessage } from "./decode.ts";
 import { realpathSync } from "node:fs";
 
 import type {
@@ -133,98 +134,117 @@ export class Codex {
 			);
 			const earlyEvents: ServerMessage[] = [];
 			let earlyEventBytes = 0;
-			createInterface({ input: child.stdout }).on("line", (line) => {
+			let initialized = false;
+			const frames = new CodexFrames((line) => {
+				if (!this.finish) return;
+				const message = decodeMessage(line);
+				if (message.method) {
+					if (this.dispatched && !this.turn) {
+						earlyEventBytes += Buffer.byteLength(line);
+						if (
+							earlyEvents.length >= MAX_EARLY_EVENTS ||
+							earlyEventBytes > MAX_EARLY_EVENT_BYTES
+						)
+							throw Error("ターン ID の確認前に受信したイベントが多すぎます。");
+						earlyEvents.push(message);
+						return;
+					}
+					this.handleServerEvent(
+						message.method,
+						message.params ?? {},
+						message.id,
+					);
+				} else if (message.error) {
+					throw new Error(`Codex: ${message.error.message}`);
+				} else if (message.id === requestIds.initialize) {
+					if (initialized) throw Error("初期化応答が重複しています。");
+					initialized = true;
+					this.send({ method: "initialized" });
+					this.send({
+						id: requestIds.thread,
+						method: thread ? "thread/resume" : "thread/start",
+						params: thread
+							? { cwd: this.cwd, threadId: thread, excludeTurns: true }
+							: { cwd: this.cwd },
+					});
+				} else if (message.id === requestIds.thread) {
+					if (!initialized) throw Error("初期化前のスレッド応答です。");
+					const result = message.result;
+					const id = result?.thread?.id;
+					if (!id || (thread && thread !== id))
+						throw new Error("Codex のスレッド ID が一致しません。");
+					if (
+						result?.cwd &&
+						realpathSync(result.cwd) !== realpathSync(this.cwd)
+					)
+						throw new Error("Codex の作業ディレクトリが一致しません。");
+					if (this.thread) throw Error("スレッド応答が重複しています。");
+					this.thread = id;
+					// Re-check the checkout after slow thread/start or resume. A process
+					// closed while awaiting Git cannot claim notes or send the turn.
+					const dispatch = (commit?: () => void) => {
+						if (!this.finish || this.stopping) return;
+						commit?.();
+						this.dispatched = true;
+						this.send({
+							id: requestIds.turn,
+							method: "turn/start",
+							params: {
+								threadId: id,
+								input: [{ type: "text", text: prompt, text_elements: [] }],
+							},
+						});
+					};
+					if (hooks)
+						void hooks
+							.prepare()
+							.then(dispatch)
+							.catch((e) =>
+								this.finish?.(e instanceof Error ? e : new Error(String(e))),
+							);
+					else dispatch();
+				} else if (message.id === requestIds.turn) {
+					if (!this.dispatched) throw Error("開始前のターン応答です。");
+					if (this.turn) throw Error("ターン応答が重複しています。");
+					const turn = message.result?.turn;
+					if (typeof turn?.id !== "string" || !turn.id)
+						throw new Error("Codex からターン ID が返されませんでした。");
+					this.started(turn.id);
+					if (!this.stopping) clearTimeout(this.deadline);
+					const terminal = turn.status !== "inProgress";
+					for (const event of earlyEvents.splice(0)) {
+						if (!this.finish) return;
+						// A fast turn can finish before turn/start returns. Deliver its
+						// buffered output before committing the authoritative result,
+						// without reopening a prompt or committing a second time.
+						if (
+							terminal &&
+							(event.id !== undefined || event.method === "turn/completed")
+						)
+							continue;
+						if (event.method)
+							this.handleServerEvent(
+								event.method,
+								event.params ?? {},
+								event.id,
+							);
+					}
+					if (terminal) this.completed(turn);
+				}
+			});
+			const receive = (chunk?: Buffer) => {
 				if (!this.finish) return;
 				try {
-					const message: ServerMessage = JSON.parse(line);
-					if (message.method) {
-						if (this.dispatched && !this.turn) {
-							earlyEventBytes += Buffer.byteLength(line);
-							if (
-								earlyEvents.length >= MAX_EARLY_EVENTS ||
-								earlyEventBytes > MAX_EARLY_EVENT_BYTES
-							)
-								throw Error(
-									"ターン ID の確認前に受信したイベントが多すぎます。",
-								);
-							earlyEvents.push(message);
-							return;
-						}
-						this.handleServerEvent(
-							message.method,
-							message.params ?? {},
-							message.id,
-						);
-					} else if (message.error) {
-						throw new Error(`Codex: ${message.error.message}`);
-					} else if (message.id === requestIds.initialize) {
-						this.send({ method: "initialized" });
-						this.send({
-							id: requestIds.thread,
-							method: thread ? "thread/resume" : "thread/start",
-							params: thread
-								? { cwd: this.cwd, threadId: thread, excludeTurns: true }
-								: { cwd: this.cwd },
-						});
-					} else if (message.id === requestIds.thread) {
-						const result = message.result;
-						const id = result?.thread?.id;
-						if (!id || (thread && thread !== id))
-							throw new Error("Codex のスレッド ID が一致しません。");
-						if (
-							result?.cwd &&
-							realpathSync(result.cwd) !== realpathSync(this.cwd)
-						)
-							throw new Error("Codex の作業ディレクトリが一致しません。");
-						if (this.thread) throw Error("スレッド応答が重複しています。");
-						this.thread = id;
-						// Re-check the checkout after slow thread/start or resume. A process
-						// closed while awaiting Git cannot claim notes or send the turn.
-						const dispatch = (commit?: () => void) => {
-							if (!this.finish || this.stopping) return;
-							commit?.();
-							this.dispatched = true;
-							this.send({
-								id: requestIds.turn,
-								method: "turn/start",
-								params: {
-									threadId: id,
-									input: [{ type: "text", text: prompt, text_elements: [] }],
-								},
-							});
-						};
-						if (hooks)
-							void hooks
-								.prepare()
-								.then(dispatch)
-								.catch((e) =>
-									this.finish?.(e instanceof Error ? e : new Error(String(e))),
-								);
-						else dispatch();
-					} else if (message.id === requestIds.turn) {
-						if (!this.dispatched) throw Error("開始前のターン応答です。");
-						const turn = message.result?.turn;
-						if (typeof turn?.id !== "string" || !turn.id)
-							throw new Error("Codex からターン ID が返されませんでした。");
-						this.started(turn.id);
-						if (!this.stopping) clearTimeout(this.deadline);
-						if (turn.status !== "inProgress") this.completed(turn);
-						for (const event of earlyEvents.splice(0)) {
-							if (!this.finish) break;
-							if (event.method)
-								this.handleServerEvent(
-									event.method,
-									event.params ?? {},
-									event.id,
-								);
-						}
-					}
+					if (chunk) frames.push(chunk);
+					else frames.end();
 				} catch (error) {
 					this.finish?.(
 						error instanceof Error ? error : new Error(String(error)),
 					);
 				}
-			});
+			};
+			child.stdout.on("data", receive);
+			child.stdout.once("end", () => receive());
 			this.send({
 				id: requestIds.initialize,
 				method: "initialize",
@@ -272,6 +292,7 @@ export class Codex {
 	}
 
 	private completed(turn: Turn) {
+		if (!this.finish) return;
 		if (turn.status === "completed") {
 			this.onSuccess?.();
 			this.finish?.();

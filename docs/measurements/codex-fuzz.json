@@ -1,0 +1,1 @@
+{"seed":20261225,"iterations":100000,"inputs":100036,"acceptedMessages":18862,"rejectedLines":75196,"invalidFrames":39915,"expandedBatches":59,"corpus":1024,"initialRanges":{"framing":25,"decode":61,"activity":39,"requests":33},"hitRanges":{"framing":32,"decode":112,"activity":49,"requests":50}}

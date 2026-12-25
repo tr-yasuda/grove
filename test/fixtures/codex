@@ -20,7 +20,14 @@ for await (const line of createInterface({input:process.stdin})) {
   if(phase==='initialize'){
     assert.equal(method,'initialize')
     assert.ok(params.clientInfo.name)
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='early thread'){
+      send({id:2,result:{thread:{id:threadId},cwd:process.cwd()}})
+      continue
+    }
     send({id,result:{userAgent:'test'}})
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='duplicate initialize'){
+      send({id,result:{userAgent:'test'}})
+    }
     phase='initialized'
   }else if(phase==='initialized'){
     assert.equal(method,'initialized')
@@ -36,6 +43,20 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.equal(method,phase)
     assert.equal(params.threadId,threadId)
     const text=params.input[0].text
+    if(text==='already completed'){
+      notify('item/agentMessage/delta',{turnId:'foreign',itemId:'m',delta:'not ours'})
+      notify('item/agentMessage/delta',{itemId:'m',delta:'届いた'})
+      notify('item/commandExecution/requestApproval',{command:'obsolete'},'early-prompt')
+      notify('item/completed',{item:{type:'agentMessage',id:'m',text:'届いた'}})
+      finish()
+      send({id,result:{turn:{id:turnId,status:'completed'}}})
+      continue
+    }
+    if(text==='duplicate turn response'){
+      send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+      send({id,result:{turn:{id:turnId,status:'completed'}}})
+      continue
+    }
     if(text==='disconnect') process.exit(7)
     if(text==='error'){
       send({id,error:{code:-32603,message:'Bad turn'}})
@@ -56,6 +77,23 @@ for await (const line of createInterface({input:process.stdin})) {
     }
     send({id,result:{turn:{id:turnId,status:'inProgress'}}})
     notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
+    if(text==='invalid utf8'){
+      const event = JSON.stringify({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'m',delta:'placeholder'}})
+      const [before, after] = event.split('placeholder')
+      process.stdout.write(Buffer.concat([Buffer.from(before),Buffer.from([0xc3,0x28]),Buffer.from(after+'\n')]))
+      finish()
+      continue
+    }
+    if(text==='final without newline'){
+      const completion = {method:'turn/completed',params:{threadId,turnId,turn:{id:turnId,status:'completed'}}}
+      process.stdout.end(JSON.stringify(completion))
+      break
+    }
+    if(text==='excessive frame'){
+      // No LF or EOF: the reader must fail before a full record is available.
+      process.stdout.write('x'.repeat(16*1024*1024+1))
+      continue
+    }
     if(text==='pipe-success'||text==='pipe-crash'){
       spawn(process.execPath,['-e','setTimeout(()=>{}, 8000)'],{stdio:['ignore','inherit','inherit']}).unref()
       if(text==='pipe-crash') process.exit(23)

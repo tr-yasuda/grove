@@ -98,6 +98,64 @@ test(
 	},
 );
 
+test(
+	"a terminal start response flushes only matching early activity before one success",
+	opts,
+	async () => {
+		const log: string[] = [];
+		const agent = new Codex(
+			cwd,
+			(event) => log.push(`${event.kind}:${event.text}`),
+			noop,
+		);
+		await agent.run("already completed", undefined, {
+			prepare: async () => noop,
+			success: () => log.push("committed"),
+		});
+		assert.deepEqual(log, ["delta:届いた", "delta:\n\n", "committed"]);
+	},
+);
+
+test(
+	"handshake responses cannot skip or repeat initialization",
+	opts,
+	async () => {
+		for (const [mode, expected] of [
+			["early thread", /初期化前/],
+			["duplicate initialize", /初期化応答が重複/],
+		] as const) {
+			process.env.GROVE_FIXTURE_HANDSHAKE = mode;
+			try {
+				let prepared = false;
+				await assert.rejects(
+					new Codex(cwd, noop, noop).run("unused", undefined, {
+						prepare: async () => {
+							prepared = true;
+							return noop;
+						},
+						success: noop,
+					}),
+					expected,
+				);
+				assert.equal(prepared, false);
+			} finally {
+				delete process.env.GROVE_FIXTURE_HANDSHAKE;
+			}
+		}
+	},
+);
+
+test(
+	"a repeated turn/start response cannot masquerade as completion",
+	opts,
+	async () => {
+		await assert.rejects(
+			new Codex(cwd, noop, noop).run("duplicate turn response"),
+			/ターン応答が重複/,
+		);
+	},
+);
+
 test("unknown methods do not implicitly grant access", opts, async () => {
 	const events: AgentEvent[] = [];
 	await new Codex(cwd, (e) => events.push(e), noop).run("unsupported");
@@ -225,5 +283,37 @@ test(
 	opts,
 	async () => {
 		await assert.rejects(new Codex(cwd, noop, noop).run("pipe-crash"), /23/);
+	},
+);
+
+test(
+	"invalid UTF-8 cannot silently change agent output or confirm completion",
+	opts,
+	async () => {
+		const events: AgentEvent[] = [];
+		await assert.rejects(
+			new Codex(cwd, (event) => events.push(event), noop).run("invalid utf8"),
+			/UTF-8/,
+		);
+		assert.deepEqual(events, []);
+	},
+);
+test(
+	"an oversized unterminated frame fails without waiting for the server to close",
+	opts,
+	async () => {
+		const agent = new Codex(cwd, noop, noop);
+		try {
+			await assert.rejects(agent.run("excessive frame"), /上限/);
+		} finally {
+			agent.close();
+		}
+	},
+);
+test(
+	"a final completion frame without LF still counts at EOF",
+	opts,
+	async () => {
+		await new Codex(cwd, noop, noop).run("final without newline");
 	},
 );

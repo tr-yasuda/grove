@@ -1,6 +1,14 @@
 import type { AgentEvent, TurnItem, ServerParams } from "./protocol.ts";
 
 const MAX_OUTPUT_CHARS = 32_768;
+function outputTail(output: string) {
+	if (output.length <= MAX_OUTPUT_CHARS) return output;
+	const start = output.length - MAX_OUTPUT_CHARS;
+	// Decoded messages are well-formed. Skip a low surrogate when the
+	// truncation boundary falls inside a pair.
+	const tail = output.slice(start);
+	return `…\n${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
+}
 const PATCH_JSON_INDENT = 2;
 const statuses = new Map([
 	["inProgress", "実行中"],
@@ -63,9 +71,7 @@ export class TurnActivity {
 						text: [
 							statusText(item.status),
 							item.exitCode != null ? `終了コード ${item.exitCode}` : "",
-							output.length > MAX_OUTPUT_CHARS
-								? `…\n${output.slice(-MAX_OUTPUT_CHARS)}`
-								: output,
+							outputTail(output),
 						]
 							.filter(Boolean)
 							.join("\n"),
