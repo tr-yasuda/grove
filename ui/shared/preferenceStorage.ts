@@ -3,45 +3,45 @@ import { tr } from "./ja.ts";
 const failed = new Set<string>();
 
 export function readPreference(key: string): unknown {
-	try {
-		return JSON.parse(localStorage.getItem(key) ?? "null");
-	} catch {
-		return undefined;
-	}
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return undefined;
+  }
 }
 
 function warnFailure(key: string) {
-	// A quota error must not unmount Monaco and discard other open work.
-	if (failed.has(key)) return;
-	failed.add(key);
-	window.alert(
-		tr(
-			"空き容量または権限の問題で、設定や依頼の下書きを保存できません。画面を離れる前に入力内容をコピーしてください。",
-			"Couldn't save settings or your prompt. Check storage space and permissions. Copy your text before leaving this view.",
-		),
-	);
+  // A quota error must not unmount Monaco and discard other open work.
+  if (failed.has(key)) return;
+  failed.add(key);
+  window.alert(
+    tr(
+      "空き容量または権限の問題で、設定や依頼の下書きを保存できません。画面を離れる前に入力内容をコピーしてください。",
+      "Couldn't save settings or your prompt. Check storage space and permissions. Copy your text before leaving this view.",
+    ),
+  );
 }
 
 export function writePreference(key: string, value: unknown): boolean {
-	try {
-		const serialized = JSON.stringify(value);
-		if (localStorage.getItem(key) !== serialized) {
-			localStorage.setItem(key, serialized);
-			// Chromium batches localStorage writes. Ask Electron to flush
-			// draft changes and the selection needed to reopen them.
-			if (
-				key.startsWith("draft") ||
-				key === "current" ||
-				key === "selected" ||
-				key === "editing"
-			)
-				void window.grove?.flushDraftStorage?.().catch(() => warnFailure(key));
-		}
+  try {
+    const serialized = JSON.stringify(value);
+    if (localStorage.getItem(key) !== serialized) {
+      localStorage.setItem(key, serialized);
+      // Chromium batches localStorage writes. Ask Electron to flush
+      // draft changes and the selection needed to reopen them.
+      if (
+        key.startsWith("draft") ||
+        key === "current" ||
+        key === "selected" ||
+        key === "editing"
+      )
+        void window.grove?.flushDraftStorage?.().catch(() => warnFailure(key));
+    }
 
-		failed.delete(key);
-		return true;
-	} catch {
-		warnFailure(key);
-		return false;
-	}
+    failed.delete(key);
+    return true;
+  } catch {
+    warnFailure(key);
+    return false;
+  }
 }
