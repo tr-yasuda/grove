@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react";
 import {
 	act,
 	cleanup,
@@ -287,4 +288,143 @@ it("依頼の送信中に履歴を往復したら、同じ通番に戻っても�
 	await act(async () => reply.resolve());
 	expect(props.page).not.toHaveBeenCalled();
 	expect(localStorage.getItem("drafthistory")).toBe(JSON.stringify(""));
+});
+
+function sessionView(id: string) {
+	const props = historyFixture();
+	return (
+		<StrictMode>
+			<Activity key={id} {...props} session={{ ...props.session, id }} />
+		</StrictMode>
+	);
+}
+function promptField() {
+	return screen.getByTestId("prompt") as HTMLTextAreaElement;
+}
+it("別セッションの表示中に送信が成功した依頼文は戻っても復元しない", async () => {
+	const reply = deferred<void>();
+	vi.stubGlobal("grove", { invoke: () => reply.promise });
+	const view = render(sessionView("east"));
+	beginSubmission("send");
+	view.rerender(sessionView("west"));
+	await act(async () => reply.resolve());
+	view.rerender(sessionView("east"));
+	expect(promptField().value).toBe("");
+	expect(localStorage.getItem("drafteast")).toBe(JSON.stringify(""));
+});
+
+it.for(submissionTypes)(
+	"$name の送信中に他のセッションを往復しても重複送信を防ぎ、受理後に送信制限を解除する",
+	async ({ button }) => {
+		const reply = deferred<void>();
+		const invoke = vi.fn(() => reply.promise);
+		vi.stubGlobal("grove", { invoke });
+		const view = render(sessionView("east"));
+		beginSubmission(button);
+		view.rerender(sessionView("west"));
+		expect(screen.getByTestId("submit-review").hasAttribute("disabled")).toBe(
+			false,
+		);
+		view.rerender(sessionView("east"));
+		const locked = screen.getByTestId(button).hasAttribute("disabled");
+		fireEvent.click(screen.getByTestId(button));
+		await act(async () => reply.resolve());
+		expect(locked).toBe(true);
+		expect(invoke).toHaveBeenCalledOnce();
+		expect(screen.getByTestId("submit-review").hasAttribute("disabled")).toBe(
+			false,
+		);
+	},
+);
+it("送信中に依頼文を消して同文を再入力しても別の下書きとして保持する", async () => {
+	const reply = deferred<void>();
+	vi.stubGlobal("grove", { invoke: () => reply.promise });
+	const view = render(sessionView("east"));
+	beginSubmission("send");
+	fireEvent.change(promptField(), { target: { value: "" } });
+	fireEvent.change(promptField(), { target: { value: "テストを追加" } });
+	await act(async () => reply.resolve());
+	expect(promptField().value).toBe("テストを追加");
+	view.rerender(sessionView("west"));
+	view.rerender(sessionView("east"));
+	expect(promptField().value).toBe("テストを追加");
+});
+it("送信が失敗しても未送信の依頼を保持し、手動で再送できる", async () => {
+	const invoke = vi
+		.fn()
+		.mockRejectedValueOnce(new Error("受理されませんでした"))
+		.mockResolvedValueOnce(undefined);
+	vi.stubGlobal("grove", { invoke });
+	render(sessionView("east"));
+	await act(async () => beginSubmission("send"));
+	expect(screen.getByRole("alert").textContent).toContain(
+		"受理されませんでした",
+	);
+	expect(promptField().value).toBe("テストを追加");
+	await act(async () => fireEvent.click(screen.getByTestId("send")));
+	expect(invoke).toHaveBeenCalledTimes(2);
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(promptField().value).toBe("");
+});
+
+it("保存先の容量不足で永続化できなくてもセッションの往復で書きかけの依頼を失わない", () => {
+	const warn = vi.fn();
+	vi.stubGlobal("alert", warn);
+	const view = render(sessionView("full"));
+	const failedWrite = vi
+		.spyOn(Storage.prototype, "setItem")
+		.mockImplementationOnce(() => {
+			throw new DOMException("full", "QuotaExceededError");
+		});
+	try {
+		fireEvent.change(promptField(), { target: { value: "退避したい依頼" } });
+		expect(warn).toHaveBeenCalledOnce();
+		view.rerender(sessionView("west"));
+		view.rerender(sessionView("full"));
+		expect(promptField().value).toBe("退避したい依頼");
+		fireEvent.change(promptField(), { target: { value: "保存し直す" } });
+		expect(localStorage.getItem("draftfull")).toBe(
+			JSON.stringify("保存し直す"),
+		);
+	} finally {
+		failedWrite.mockRestore();
+	}
+});
+
+it("送信待ちにログを上へスクロールした場合は最新の履歴に移動しない", async () => {
+	const reply = deferred<void>();
+	vi.stubGlobal("grove", { invoke: () => reply.promise });
+	const props = historyFixture();
+	render(<Activity {...props} />);
+	beginSubmission("send");
+	const log = screen.getByRole("log");
+	Object.defineProperty(log, "scrollHeight", { value: 900 });
+	fireEvent.scroll(log);
+	await act(async () => reply.resolve());
+	expect(props.page).not.toHaveBeenCalled();
+	await act(async () => beginSubmission("send"));
+	expect(props.page).toHaveBeenCalledExactlyOnceWith();
+});
+
+it("ほかのセッションへ移動中の失敗は送信元にだけ表示して下書きと再送手段を残す", async () => {
+	const reply = deferred<void>();
+	const invoke = vi
+		.fn()
+		.mockImplementationOnce(async () => {
+			await reply.promise;
+			throw new Error("再接続してください");
+		})
+		.mockResolvedValueOnce(undefined);
+	vi.stubGlobal("grove", { invoke });
+	const view = render(sessionView("east"));
+	beginSubmission("send");
+	view.rerender(sessionView("west"));
+	await act(async () => reply.resolve());
+	expect(screen.queryByRole("alert")).toBeNull();
+	view.rerender(sessionView("east"));
+	expect(screen.getByRole("alert").textContent).toContain("再接続してください");
+	expect(promptField().value).toBe("テストを追加");
+	await act(async () => fireEvent.click(screen.getByTestId("send")));
+	expect(invoke).toHaveBeenCalledTimes(2);
+	expect(screen.queryByRole("alert")).toBeNull();
 });

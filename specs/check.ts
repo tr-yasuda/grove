@@ -1,3 +1,4 @@
+import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { quint } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
@@ -14,6 +15,19 @@ import { Store } from "../src/store.ts";
 
 // モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
+	Submission: {
+		distinct: 54,
+		generated: 108,
+		depth: 6,
+		faults: {
+			samePage: "OriginViewOnly",
+			late: "OriginViewOnly",
+			sameText: "SubmittedDraftOnly",
+			unmount: "SubmittedDraftOnly",
+			review: "SubmittedDraftOnly",
+			lost: "SubmittedDraftOnly",
+		},
+	},
 	TerminalFlow: {
 		distinct: 9,
 		generated: 34,
@@ -155,6 +169,7 @@ async function verify(model: keyof typeof models) {
 				`check("${fault}").failures.contains("${invariant}")`,
 		),
 		...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+		...(model === "Submission" ? ["decisions(normal.seen)"] : []),
 		...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
 		...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
 		...(model === "Recovery" ? ["covered(normal.seen)"] : []),
@@ -178,7 +193,34 @@ async function verify(model: keyof typeof models) {
 		logger.info(`故障 ${fault} を検出（${invariant}）`);
 	}
 	if (model === "Sessions") replay(JSON.parse(result.join("\n")));
-	else if (model === "TerminalFlow")
+	else if (model === "Submission") {
+		const flag = z.boolean();
+		const decisions = z
+			.array(z.tuple([flag, flag, flag, flag, flag, flag]))
+			.parse(JSON.parse(result.join("\n")));
+		assert.equal(
+			new Set(decisions.map((row) => JSON.stringify(row.slice(0, 4)))).size,
+			2 ** 4,
+		);
+		for (const [
+			prompt,
+			accepted,
+			draftUnchanged,
+			viewUnchanged,
+			clearDraft,
+			followLatest,
+		] of decisions)
+			assert.deepEqual(
+				submissionResult(
+					prompt ? "prompt" : "review",
+					accepted,
+					draftUnchanged,
+					viewUnchanged,
+				),
+				{ clearDraft, followLatest },
+			);
+		logger.info("送信完了時の下書き・閲覧位置の16通りでQuintと実装が一致");
+	} else if (model === "TerminalFlow")
 		replayTerminalFlow(JSON.parse(result.join("\n")));
 	else if (model === "ReviewAnchor")
 		await replayReviewAnchors(JSON.parse(result.join("\n")));

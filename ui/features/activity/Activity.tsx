@@ -5,7 +5,7 @@ import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
-import { usePref } from "../../shared/common.tsx";
+import { useSubmission } from "./useSubmission.ts";
 import { ArrowUp, ChevronDown, Square } from "../../shared/icons.ts";
 import { english, ja, tr } from "../../shared/ja.ts";
 
@@ -36,8 +36,7 @@ export function Activity({
 	const { events, asks, notes } = detail,
 		sessionId = session.id;
 	const viewingHistory = until !== undefined;
-	const [sending, setSending] = useState(false);
-	const [draft, setDraft] = usePref(`draft${sessionId}`, "");
+	const { draft, setDraft, sending, send, failure } = useSubmission(sessionId);
 	const [filter, setFilter] = useState("Activity");
 	// Keep session drafts mounted when paging. Only the tab and scroll
 	// position belong to a particular history page.
@@ -53,16 +52,25 @@ export function Activity({
 	}, [until]);
 	// A reply belongs to the view that submitted it. Moving away and back
 	// must also invalidate it, even if the cursor has the same value again.
-	const currentView = useRef({ active: false });
-	useLayoutEffect(() => {
-		const view = { active: true };
-		currentView.current = view;
-		return () => {
-			view.active = false;
-		};
-	}, [sessionId, until, filter]);
-	function showSubmittedActivity(submittedFrom: { active: boolean }) {
-		if (!submittedFrom.active) return;
+	const pendingNavigation = useRef<symbol | undefined>(undefined);
+	useLayoutEffect(
+		() => () => {
+			pendingNavigation.current = undefined;
+		},
+		[sessionId, until, filter],
+	);
+
+	async function sendFromHere(
+		kind: "prompt" | "review",
+		request: () => Promise<unknown>,
+	) {
+		const submission = Symbol();
+		pendingNavigation.current = submission;
+		const sameView = () => pendingNavigation.current === submission;
+		const shouldFollow = await send(kind, request, sameView);
+		if (!sameView()) return;
+		pendingNavigation.current = undefined;
+		if (!shouldFollow) return;
 		followLatest.current = true;
 		setFilter("Activity");
 		page();
@@ -95,23 +103,18 @@ export function Activity({
 			)
 		)
 			return;
-		const submittedFrom = currentView.current;
-		setSending(true);
-		try {
-			if (unconfirmedNotes.length)
-				await call(
-					"run",
-					sessionId,
-					"",
-					noteIds,
-					undefined,
-					unconfirmedNotes.map((reviewNote) => reviewNote.retryToken),
-				);
-			else await call("run", sessionId, "", noteIds);
-			showSubmittedActivity(submittedFrom);
-		} finally {
-			setSending(false);
-		}
+		await sendFromHere("review", () =>
+			unconfirmedNotes.length
+				? call(
+						"run",
+						sessionId,
+						"",
+						noteIds,
+						undefined,
+						unconfirmedNotes.map((note) => note.retryToken),
+					)
+				: call("run", sessionId, "", noteIds),
+		);
 	}
 	// Scroll when the rendered log or tab changes.
 	useEffect(() => {
@@ -130,15 +133,7 @@ export function Activity({
 			detail.pendingOutcome
 		)
 			return;
-		const submittedFrom = currentView.current;
-		setSending(true);
-		try {
-			await call("run", sessionId, draft);
-			setDraft((currentDraft) => (currentDraft === draft ? "" : currentDraft));
-			showSubmittedActivity(submittedFrom);
-		} finally {
-			setSending(false);
-		}
+		await sendFromHere("prompt", () => call("run", sessionId, draft));
 	}
 	return (
 		<section className="panel activity">
@@ -177,6 +172,7 @@ export function Activity({
 					followLatest.current =
 						viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <
 						FOLLOW_OUTPUT_THRESHOLD_PX;
+					if (!followLatest.current) pendingNavigation.current = undefined;
 				}}
 			>
 				{filter !== "Review" && (
@@ -301,6 +297,7 @@ export function Activity({
 					request={currentRequest}
 				/>
 			)}
+			{failure && <div role="alert">{failure}</div>}
 			<div className="composer">
 				<textarea
 					data-testid="prompt"
