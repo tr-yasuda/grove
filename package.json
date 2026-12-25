@@ -9,44 +9,78 @@
 	},
 	"scripts": {
 		"start": "electron .",
-		"specs": "node specs/check.mjs",
-		"build": "tsc -p tsconfig.main.json && vite build ui --base ./ --outDir ../dist --emptyOutDir && node scripts/workers.mjs",
+		"specs": "npm run specs:quint && npm run specs:tlc",
+		"build": "tsc -p tsconfig.main.json && vite build ui --config vite.config.ts --base ./ --outDir ../dist --emptyOutDir && node scripts/workers.ts",
 		"check": "tsc",
-		"test": "node --test test/*.test.ts",
-		"lint": "biome lint src ui test",
-		"e2e": "node test/browser.mjs",
-		"package:linux": "npm run build && node scripts/stage-linux.mjs"
+		"test": "npm run test:unit && npm run test:integration",
+		"lint": "biome lint src ui test scripts specs",
+		"e2e": "node test/browser.ts",
+		"package:linux": "npm run build && node scripts/stage-linux.ts",
+		"specs:tlc": "node specs/check.ts",
+		"specs:quint": "node specs/quint.ts",
+		"check:deps": "node scripts/supply-chain.ts",
+		"test:integration": "node --test test/*.test.ts",
+		"test:unit": "vitest run",
+		"test:ui": "vitest run ui"
 	},
 	"keywords": [],
 	"author": "",
 	"type": "module",
 	"dependencies": {
-		"@xterm/addon-fit": "^0.11.0",
-		"@xterm/xterm": "^6.0.0",
-		"dompurify": "^3.5.2",
-		"editorconfig": "^4.0.3",
-		"fast-xml-parser": "^5.12.2",
-		"marked": "^18.4.4",
-		"monaco-editor": "^0.58.0",
-		"node-pty": "^1.1.0",
-		"react": "^19.3.1",
-		"react-dom": "^19.3.1",
-		"react-icons": "^5.7.0",
-		"smol-toml": "^1.9.1",
-		"sql.js": "^1.17.0",
-		"yaml": "^2.9.1"
+		"@xterm/addon-fit": "0.11.0",
+		"@xterm/xterm": "6.0.0",
+		"dompurify": "3.5.2",
+		"editorconfig": "4.0.3",
+		"fast-xml-parser": "5.12.2",
+		"loglevel": "1.9.2",
+		"marked": "18.4.4",
+		"monaco-editor": "0.58.0",
+		"node-pty": "1.1.0",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"react-icons": "5.7.0",
+		"smol-toml": "1.9.1",
+		"sql.js": "1.17.0",
+		"yaml": "2.9.1",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.12",
-		"@types/node": "^24.19.5",
-		"@types/react": "^19.3.4",
-		"@types/react-dom": "^19.3.0",
-		"@types/sql.js": "^1.16.1",
-		"electron": "^45.8.2",
-		"esbuild": "^0.28.2",
-		"playwright": "^1.66.1",
-		"typescript": "^5.9.3",
-		"vite": "^7.3.8"
+		"@biomejs/biome": "2.6.12",
+		"@informalsystems/quint": "0.35.0",
+		"@tailwindcss/vite": "4.3.5",
+		"@testing-library/dom": "10.4.2",
+		"@testing-library/react": "16.3.3",
+		"@testing-library/user-event": "14.6.15",
+		"@types/node": "24.19.5",
+		"@types/react": "19.3.4",
+		"@types/react-dom": "19.3.0",
+		"@types/sql.js": "1.16.1",
+		"electron": "45.8.2",
+		"esbuild": "0.28.2",
+		"jsdom": "27.4.0",
+		"playwright": "1.66.1",
+		"tailwindcss": "4.3.5",
+		"typescript": "5.9.3",
+		"vite": "7.3.8",
+		"vitest": "4.1.12"
 	},
-	"private": true
+	"private": true,
+	"allowScripts": {
+		"node-pty@1.1.0": true,
+		"esbuild@0.28.2": false,
+		"fsevents@2.3.3": false,
+		"protobufjs@7.6.6": false
+	},
+	"engines": {
+		"node": ">=24.24.0",
+		"npm": ">=11.21.3"
+	},
+	"overrides": {
+		"monaco-editor": {
+			"dompurify": "$dompurify"
+		},
+		"@informalsystems/quint": {
+			"tar": "8.1.9"
+		}
+	}
 }

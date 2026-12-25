@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { acquireProfile } from "../src/lease.ts";
+import { acquireProfile } from "../src/persistence/lease.ts";
 test("second writer cannot run recovery until profile owner exits", {
 	timeout: 10000,
 }, async () => {
@@ -14,7 +14,7 @@ test("second writer cannot run recovery until profile owner exits", {
 	const child = spawn(process.execPath, [
 		"--input-type=module",
 		"-e",
-		`import {acquireProfile} from './src/lease.ts';const release=acquireProfile(process.argv[1]);console.log(!!release);setInterval(()=>{},10000)`,
+		`import {acquireProfile} from './src/persistence/lease.ts';const release=acquireProfile(process.argv[1]);process.stdout.write(String(!!release)+"\\n");setInterval(()=>{},10000)`,
 		path,
 	]);
 	try {

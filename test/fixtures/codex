@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 
 assert.equal(process.env.GROVE_FAKE, '1')
 assert.equal(process.argv[2], 'app-server')
-const send = value => console.log(JSON.stringify(value))
+const send = value => process.stdout.write(JSON.stringify(value)+"\n")
 const threadId = 'fixture-thread'
 const turnId = 'fixture-turn'
 const notify = (method, params, id) => send({method, id, params:{threadId,turnId,...params}})
@@ -39,6 +39,19 @@ for await (const line of createInterface({input:process.stdin})) {
       send({id,error:{code:-32603,message:'Bad turn'}})
       continue
     }
+    if(text==='isolation'){
+      notify('turn/started',{turnId:'foreign',turn:{id:'foreign',status:'inProgress'}})
+      notify('item/commandExecution/requestApproval',{turnId:'foreign',command:'stale'},'early-foreign')
+      notify('item/started',{turnId:'foreign',item:{id:'old-patch',type:'fileChange',changes:[{path:'foreign.ts',diff:'+foreign'}]}})
+      notify('turn/completed',{turnId:'foreign',turn:{id:'foreign',status:'completed'}})
+      notify('item/commandExecution/requestApproval',{command:'early valid'},'early-valid')
+      send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+      notify('item/tool/requestUserInput',{turnId:undefined,questions:[{id:'old',question:'stale'}]},'missing-turn')
+      notify('item/permissions/requestApproval',{threadId:'foreign',permissions:{}},'wrong-thread')
+      notify('item/fileChange/requestApproval',{itemId:'old-patch'},'missing-patch')
+      phase='isolation'
+      continue
+    }
     send({id,result:{turn:{id:turnId,status:'inProgress'}}})
     notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
     notify('item/agentMessage/delta',{itemId:'m',delta:'Working…'})
@@ -63,6 +76,22 @@ for await (const line of createInterface({input:process.stdin})) {
       notify('item/completed',{item:{type:'agentMessage',id:'n',text:resume?'Updated hello.ts':'Created hello.ts'}})
       finish()
     }
+  }else if(phase==='isolation'){
+    assert.equal(id,'early-foreign')
+    assert.equal(error.code,-32601)
+    phase='early-valid'
+  }else if(phase==='early-valid'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'decline'})
+    phase='missing-turn'
+  }else if(phase==='missing-turn'||phase==='wrong-thread'){
+    assert.equal(id,phase)
+    assert.equal(error.code,-32601)
+    phase=phase==='missing-turn'?'wrong-thread':'missing-patch'
+  }else if(phase==='missing-patch'){
+    assert.equal(id,phase)
+    assert.deepEqual(result,{decision:'decline'})
+    finish()
   }else if(phase==='approval'){
     assert.equal(id,1)
     assert.deepEqual(result,{decision:'decline'})

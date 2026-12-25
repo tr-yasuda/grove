@@ -221,7 +221,7 @@ if (process.env.ADE_BENCH === "1") {
 
 test("text and class readers share a bounded binary read", async (t) => {
 	const { cwd, put } = await fixture(t);
-	const { bytecode } = await import("../src/java.ts");
+	const { bytecode } = await import("../src/modules/java/java.ts");
 	await put("empty", "");
 	assert.equal(await read(cwd, "empty"), "");
 	const max = 8 * 1024 * 1024;

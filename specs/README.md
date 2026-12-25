@@ -4,14 +4,16 @@
 
 ## 再現
 
-リポジトリ直下で Node.js 24、Java 21、curl を使用する。
+リポジトリ直下で Node.js 24.24.0、Lean 4.24.0、Java 21、curl を使用する。セットアップは [README](../README.md) を参照。
+
+[Lifecycle.qnt](Lifecycle.qnt) を型検査し、固定シードで100系列、各最大30ステップを探索する。次に [quint.ts](quint.ts) が6状態と8操作の全組合せを Quint で評価し、実行時の advance と SQLite に反映した結果を比較する。再起動は実際に接続を開き直す。Quint の出力から Lean の等式を一時生成し、[Grove.lean](Grove.lean) の証明と同時に検査する。Lean では任意長の操作列に対する状態域の閉性などを証明する。全48組の一致は単一セッションの遷移表に限る。リクエストの帰属やプロセスのイベント順序は Codex 契約試験で別途検査する。
 
 ```bash
-node specs/check.mjs
+npm run specs
 node --test test/spec*.ts test/lease.test.ts test/service.test.ts
 ```
 
-最初のコマンドが [TLA+ Tools v1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0) から JAR を一時ディレクトリに取得し、固定した SHA-256 と一致した場合のみ実行する。オフラインの場合は同じ JAR を `TLA2TOOLS_JAR` 環境変数で指定する。アプリの起動に Java は不要。反例の調査は、作業用の別ディレクトリに TLA と cfg をコピーし、cfg の Fault を変更して次のように実行できる。
+TLC 検査は [TLA+ Tools v1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) から JAR を一時ディレクトリに取得し、固定した SHA-256 と一致した場合のみ実行する。オフラインの場合は同じ JAR を `TLA2TOOLS_JAR` 環境変数で指定する。アプリの起動に Java は不要。反例の調査は、作業用の別ディレクトリに TLA と cfg をコピーし、cfg の Fault を変更して次のように実行できる。
 
 ```bash
 java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
@@ -38,7 +40,7 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
 
 ## 実装との照合
 
-[check.mjs](check.mjs) は正常モデルの TLC 出力を DOT グラフとして読み、オフラインからオンラインへの全遷移を抽出する。永続化対象の状態とアーカイブフラグで重複を除き、遷移元を実際の Store に投入して DB を閉じる。再オープン後の状態・フラグを遷移先と比較し、作業ディレクトリが保持されたことも調べる。SQLite の更新 SQL を期待値の計算に再利用しない。
+[check.ts](check.ts) は正常モデルの TLC 出力を DOT グラフとして読み、オフラインからオンラインへの全遷移を抽出する。永続化対象の状態とアーカイブフラグで重複を除き、遷移元を実際の Store に投入して DB を閉じる。再オープン後の状態・フラグを遷移先と比較し、作業ディレクトリが保持されたことも調べる。SQLite の更新 SQL を期待値の計算に再利用しない。
 
 [test/spec.test.ts](../test/spec.test.ts) は2つのテスト用 Codex プロセスから同じ JSON-RPC ID で要求を出す。セッションとターンをまたいで承認を流用できないこと、アーカイブ後も cwd の一意制約が効くことを確認する。プロファイルの OS ロックは [test/lease.test.ts](../test/lease.test.ts)、実 Git の登録照合は [test/git.test.ts](../test/git.test.ts) が扱う。
 
@@ -54,7 +56,7 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 Sessions
 
 ## レビューの送信、再試行、権限
 
-[Reviews.tla](Reviews.tla) と [Permissions.tla](Permissions.tla) も同じ `node specs/check.mjs` で実行する。状態空間を分け、レビュー送信と権限判定を独立に検査する。3モデルの直積を検査したわけではない。
+[Reviews.tla](Reviews.tla) と [Permissions.tla](Permissions.tla) も同じ `node specs/check.ts` で実行する。状態空間を分け、レビュー送信と権限判定を独立に検査する。3モデルの直積を検査したわけではない。
 
 | 検査 | モデルの範囲 | 生成 / 到達状態 | 深さ | 検出した故障 |
 |---|---|---:|---:|---|

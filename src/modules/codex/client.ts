@@ -1,0 +1,326 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import { realpathSync } from "node:fs";
+
+import type {
+	AgentEvent,
+	ServerMessage,
+	ServerParams,
+	RequestId,
+	Turn,
+} from "./protocol.ts";
+import { TurnActivity } from "./activity.ts";
+import { ServerRequests } from "./requests.ts";
+
+// Each server process receives each of these client requests at most once.
+const requestIds = { initialize: 1, thread: 2, turn: 3, interrupt: 4 } as const;
+const METHOD_NOT_FOUND = -32601;
+const EXIT_GRACE_MS = 3_000;
+const START_TIMEOUT_MS = 90_000;
+const INTERRUPT_TIMEOUT_MS = 10_000;
+// Limit data held while turn/start is outstanding. An unsolicited notification
+// cannot establish the identity of our turn on a resumed thread.
+const MAX_EARLY_EVENTS = 128;
+const MAX_EARLY_EVENT_BYTES = 2 * 1024 * 1024;
+
+const aborted = () =>
+	Object.assign(new Error("Codex の実行を中断しました。"), {
+		name: "AbortError",
+	});
+
+// A process owns exactly one turn. Resuming by thread ID keeps unrelated
+// sessions independent and avoids stale requests surviving process restarts.
+export class Codex {
+	private cwd: string;
+	private emit: (event: AgentEvent) => void;
+	private saveThread: (id: string) => void;
+	private child?: ChildProcessWithoutNullStreams;
+	private thread?: string;
+	private turn?: string;
+	private stopping = false;
+	private dispatched = false;
+	private onSuccess?: () => void;
+	private finish?: (error?: Error) => void;
+	private activity: TurnActivity;
+	private requests: ServerRequests;
+	private deadline?: NodeJS.Timeout;
+
+	constructor(
+		cwd: string,
+		emit: (event: AgentEvent) => void,
+		saveThread: (id: string) => void,
+	) {
+		this.cwd = cwd;
+		this.emit = emit;
+		this.activity = new TurnActivity(emit);
+		this.requests = new ServerRequests(
+			emit,
+			(message) => this.send(message),
+			this.activity.pendingPatches,
+		);
+		this.saveThread = saveThread;
+	}
+
+	run(
+		prompt: string,
+		thread?: string,
+		hooks?: { prepare: () => Promise<() => void>; success: () => void },
+	): Promise<void> {
+		this.onSuccess = hooks?.success;
+		if (this.stopping) return Promise.reject(aborted());
+		if (this.child)
+			return Promise.reject(
+				new Error("この Codex プロセスはすでに使用されています。"),
+			);
+		return new Promise((resolve, reject) => {
+			const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
+				cwd: this.cwd,
+				windowsHide: true,
+			});
+			this.child = child;
+			this.finish = (error) => {
+				this.finish = undefined;
+				clearTimeout(this.deadline);
+				this.requests.clear();
+				// EOF gives the server a chance to flush the rollout before exit.
+				child.stdin.end();
+				if (child.pid && child.exitCode === null && !child.signalCode) {
+					const timer = setTimeout(() => child.kill("SIGKILL"), EXIT_GRACE_MS);
+					timer.unref();
+					child.once("close", () => {
+						clearTimeout(timer);
+						if (error) reject(error);
+						else resolve();
+					});
+				} else if (error) reject(error);
+				else resolve();
+			};
+			this.deadline = setTimeout(
+				() => this.finish?.(new Error("Codex の起動がタイムアウトしました。")),
+				START_TIMEOUT_MS,
+			);
+			child.on("error", (err: NodeJS.ErrnoException) =>
+				this.finish?.(
+					err.code === "ENOENT"
+						? new Error(
+								"Codex を起動できません。CLI のインストール、PATH、作業ディレクトリを確認してください。",
+								{ cause: err },
+							)
+						: err,
+				),
+			);
+			child.stdin.on("error", (err) => this.finish?.(err));
+			child.stdout.on("error", (err) => this.finish?.(err));
+			child.stderr.resume();
+			child.on("close", (code, signal) =>
+				this.finish?.(
+					new Error(`Codex が予期せず終了しました（${signal ?? code}）。`),
+				),
+			);
+			const earlyEvents: ServerMessage[] = [];
+			let earlyEventBytes = 0;
+			createInterface({ input: child.stdout }).on("line", (line) => {
+				if (!this.finish) return;
+				try {
+					const message: ServerMessage = JSON.parse(line);
+					if (message.method) {
+						if (this.dispatched && !this.turn) {
+							earlyEventBytes += Buffer.byteLength(line);
+							if (
+								earlyEvents.length >= MAX_EARLY_EVENTS ||
+								earlyEventBytes > MAX_EARLY_EVENT_BYTES
+							)
+								throw Error(
+									"ターン ID の確認前に受信したイベントが多すぎます。",
+								);
+							earlyEvents.push(message);
+							return;
+						}
+						this.handleServerEvent(
+							message.method,
+							message.params ?? {},
+							message.id,
+						);
+					} else if (message.error) {
+						throw new Error(`Codex: ${message.error.message}`);
+					} else if (message.id === requestIds.initialize) {
+						this.send({ method: "initialized" });
+						this.send({
+							id: requestIds.thread,
+							method: thread ? "thread/resume" : "thread/start",
+							params: thread
+								? { cwd: this.cwd, threadId: thread, excludeTurns: true }
+								: { cwd: this.cwd },
+						});
+					} else if (message.id === requestIds.thread) {
+						const result = message.result;
+						const id = result?.thread?.id;
+						if (!id || (thread && thread !== id))
+							throw new Error("Codex のスレッド ID が一致しません。");
+						if (
+							result?.cwd &&
+							realpathSync(result.cwd) !== realpathSync(this.cwd)
+						)
+							throw new Error("Codex の作業ディレクトリが一致しません。");
+						if (this.thread) throw Error("スレッド応答が重複しています。");
+						this.thread = id;
+						// Re-check the checkout after slow thread/start or resume. A process
+						// closed while awaiting Git cannot claim notes or send the turn.
+						const dispatch = (commit?: () => void) => {
+							if (!this.finish || this.stopping) return;
+							commit?.();
+							this.dispatched = true;
+							this.send({
+								id: requestIds.turn,
+								method: "turn/start",
+								params: {
+									threadId: id,
+									input: [{ type: "text", text: prompt, text_elements: [] }],
+								},
+							});
+						};
+						if (hooks)
+							void hooks
+								.prepare()
+								.then(dispatch)
+								.catch((e) =>
+									this.finish?.(e instanceof Error ? e : new Error(String(e))),
+								);
+						else dispatch();
+					} else if (message.id === requestIds.turn) {
+						if (!this.dispatched) throw Error("開始前のターン応答です。");
+						const turn = message.result?.turn;
+						if (typeof turn?.id !== "string" || !turn.id)
+							throw new Error("Codex からターン ID が返されませんでした。");
+						this.started(turn.id);
+						if (!this.stopping) clearTimeout(this.deadline);
+						if (turn.status !== "inProgress") this.completed(turn);
+						for (const event of earlyEvents.splice(0)) {
+							if (!this.finish) break;
+							if (event.method)
+								this.handleServerEvent(
+									event.method,
+									event.params ?? {},
+									event.id,
+								);
+						}
+					}
+				} catch (error) {
+					this.finish?.(
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			});
+			this.send({
+				id: requestIds.initialize,
+				method: "initialize",
+				params: {
+					clientInfo: { name: "grove_ade", version: "0.1.0" },
+					capabilities: { experimentalApi: true },
+				},
+			});
+		});
+	}
+
+	private send(message: object) {
+		if (this.finish) this.child?.stdin.write(`${JSON.stringify(message)}\n`);
+	}
+
+	interrupt() {
+		if (!this.finish || this.stopping) return;
+		if (!this.turn) return this.close();
+		this.stopping = true;
+		clearTimeout(this.deadline);
+		this.deadline = setTimeout(() => this.close(), INTERRUPT_TIMEOUT_MS);
+		this.send({
+			method: "turn/interrupt",
+			id: requestIds.interrupt,
+			params: { threadId: this.thread, turnId: this.turn },
+		});
+	}
+
+	close() {
+		this.stopping = true;
+		this.finish?.(aborted());
+	}
+
+	answer(id: string, value: string) {
+		if (this.stopping)
+			throw new Error("このリクエストはすでに終了しています。");
+		this.requests.answer(id, value);
+	}
+	private started(id: string) {
+		if (!this.thread || this.turn === id) return;
+		if (this.turn) throw new Error("Codex のターン ID が一致しません。");
+		this.turn = id;
+		this.saveThread(this.thread);
+	}
+
+	private completed(turn: Turn) {
+		if (turn.status === "completed") {
+			this.onSuccess?.();
+			this.finish?.();
+		} else if (turn.status === "interrupted") this.close();
+		else
+			this.finish?.(
+				new Error(
+					turn.error?.message ??
+						`Codex の実行に失敗しました（${turn.status}）。`,
+				),
+			);
+	}
+
+	private handleServerEvent(
+		method: string,
+		params: ServerParams,
+		id?: RequestId,
+	) {
+		if (id !== undefined) {
+			if (
+				this.dispatched &&
+				params.threadId === this.thread &&
+				this.thread &&
+				this.turn &&
+				params.turnId === this.turn &&
+				!this.stopping
+			) {
+				if (this.requests.handle(method, params, id)) return;
+			}
+			this.send({
+				id,
+				error: {
+					code: METHOD_NOT_FOUND,
+					message: "Unsupported or inactive request",
+				},
+			});
+			this.emit({
+				kind: "warning",
+				text: `リクエストを拒否しました（${method}）。`,
+			});
+			return;
+		}
+		if (!this.dispatched) return;
+		if (params.threadId && params.threadId !== this.thread) return;
+		if (this.turn && params.turnId && this.turn !== params.turnId) return;
+		if (
+			method.startsWith("item/") &&
+			(params.threadId !== this.thread || params.turnId !== this.turn)
+		)
+			return;
+		if (
+			(method === "turn/completed" || method === "serverRequest/resolved") &&
+			params.threadId !== this.thread
+		)
+			return;
+		if (
+			method === "turn/completed" &&
+			params.turn &&
+			this.turn === params.turn.id
+		)
+			this.completed(params.turn);
+
+		if (method === "serverRequest/resolved")
+			this.requests.resolve(params.requestId);
+		this.activity.event(method, params);
+	}
+}

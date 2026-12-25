@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { shortcuts } from "../search/Palette.tsx";
+import { useWorkspaceKeys } from "./useWorkspaceKeys.ts";
+
+function Harness({ action }: { action: () => void }) {
+	useWorkspaceKeys({
+		modal: "",
+		action,
+		bindings: shortcuts,
+		dismiss: vi.fn(),
+		cycleSession: vi.fn(),
+	});
+	return (
+		<textarea
+			aria-label="editor"
+			onKeyDown={(event) => event.preventDefault()}
+		/>
+	);
+}
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+it("does not open search after a Shift selection consumed by the editor", () => {
+	const action = vi.fn();
+	render(<Harness action={action} />);
+	const editor = screen.getByRole("textbox");
+	vi.spyOn(Date, "now").mockReturnValue(0);
+	function shift(select: boolean) {
+		fireEvent.keyDown(editor, { key: "Shift" });
+		if (select)
+			fireEvent.keyDown(editor, { key: "ArrowRight", shiftKey: true });
+		fireEvent.keyUp(editor, { key: "Shift" });
+	}
+	shift(true);
+	shift(false);
+	expect(action).not.toHaveBeenCalled();
+	shift(false);
+	expect(action).toHaveBeenCalledExactlyOnceWith("Search everywhere");
+});
+
+it("Shift+F6 from outside a pane reaches the current terminal even if another session is hidden", () => {
+	render(
+		<>
+			<Harness action={vi.fn()} />
+			<section className="work">
+				<div className="xterm" hidden>
+					<textarea aria-label="hidden terminal" />
+				</div>
+				<div className="xterm" data-testid="active-terminal">
+					<textarea aria-label="current terminal" />
+				</div>
+			</section>
+		</>,
+	);
+	// jsdom has no layout. Give only the visible terminal a client rect.
+	const visible = screen.getByTestId("active-terminal");
+	Object.defineProperty(visible, "getClientRects", {
+		value: () => [new DOMRect()],
+	});
+	const editor = screen.getByRole("textbox", { name: "editor" });
+	editor.focus();
+	fireEvent.keyDown(editor, { key: "F6", shiftKey: true });
+	expect(document.activeElement).toBe(
+		screen.getByRole("textbox", { name: "current terminal" }),
+	);
+});

@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bytecode, diagnose } from "../src/java.ts";
+import { bytecode, diagnose } from "../src/modules/java/java.ts";
 function available(module: string) {
 	try {
 		execFileSync("java", ["--describe-module", module], { stdio: "ignore" });

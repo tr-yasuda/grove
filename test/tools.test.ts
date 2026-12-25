@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { availableJobs, LocalJob, indentation } from "../src/tools.ts";
+import { availableJobs } from "../src/modules/build/jobs.ts";
+import { LocalJob } from "../src/modules/build/LocalJob.ts";
+import { indentation } from "../src/modules/editor/indentation.ts";
 
 test("build commands are derived again at execution and never accept arbitrary arguments", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-jobs-"));

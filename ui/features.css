@@ -1,35 +1,4 @@
-.run-tasks > button {
-	width: 100%;
-	padding: 8px;
-}
-.run-tasks small {
-	width: 100px;
-	flex: none;
-}
-.task-confirm {
-	padding-top: 10px;
-	margin-top: 10px;
-	border-top: 1px solid var(--line);
-}
-.issues,
-.document-preview {
-	overflow: auto;
-	max-height: 40%;
-	padding: 9px 14px;
-	border-top: 1px solid #3c4d45;
-	background: #141b18;
-	overflow-wrap: anywhere;
-}
-.issues button {
-	white-space: pre-wrap;
-}
-.issues small {
-	color: #ef928b;
-}
-.document-preview {
-	font: 14px / 1.6 system-ui;
-	color: #dbe4df;
-}
+/* Sanitized Markdown and SQL output share generated table and code elements. */
 .document-preview pre,
 .document-preview code {
 	background: #0e1210;
@@ -43,22 +12,7 @@
 	border: 1px solid #40554a;
 	padding: 4px 10px;
 }
-.gc-bar {
-	overflow-x: auto;
-	min-height: 34px;
-	white-space: nowrap;
-}
-.image-preview {
-	display: grid;
-	place-items: center;
-	overflow: auto;
-	height: 100%;
-}
-.image-preview img {
-	max-width: 100%;
-	max-height: 100%;
-	object-fit: contain;
-}
+/* Native dialog states and focus indicators need to override global controls. */
 dialog.veil {
 	border: 0;
 	width: 100%;
@@ -85,22 +39,6 @@ dialog.veil .toast {
 .grip:focus-visible {
 	outline: 1px solid #65dca6;
 	background: #25815c;
-}
-.recovery {
-	padding: 7px 12px;
-	font-size: 12px;
-	border-bottom: 1px solid #615132;
-	color: #f4d5a1;
-	max-height: 35%;
-	overflow: auto;
-}
-.recovery button {
-	display: inline-flex;
-	margin-left: 4px;
-}
-.recovery textarea {
-	width: 100%;
-	height: 100px;
 }
 .sessions button:focus-visible,
 .tree button:focus-visible {

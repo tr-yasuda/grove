@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { DraftRecovery } from "./DraftRecovery.tsx";
+
+const backup = {
+	key: "worktree-1/file.ts",
+	base: "original",
+	text: "draft",
+	time: 1,
+};
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+it("prevents restoring over an external change but keeps the draft readable", async () => {
+	const user = userEvent.setup();
+	const onRestore = vi.fn();
+	const props = { backup, onRestore, onDiscard: vi.fn() };
+	const view = render(<DraftRecovery {...props} after="changed" />);
+	expect(screen.queryByRole("button", { name: "下書きを復元" })).toBeNull();
+	await user.click(screen.getByText("下書きの内容"));
+	const preview = screen.getByRole<HTMLTextAreaElement>("textbox", {
+		name: "下書きの内容",
+	});
+	expect(preview.readOnly).toBe(true);
+	expect(preview.value).toBe(backup.text);
+	view.rerender(<DraftRecovery {...props} after={backup.base} />);
+	await user.click(screen.getByRole("button", { name: "下書きを復元" }));
+	expect(onRestore).toHaveBeenCalledOnce();
+	expect(props.onDiscard).not.toHaveBeenCalled();
+});
+it("requires confirmation and keeps recovery available if deletion fails", async () => {
+	const user = userEvent.setup();
+	const discard = vi.fn().mockRejectedValue(new Error("storage failure"));
+	vi.spyOn(window, "confirm")
+		.mockReturnValueOnce(false)
+		.mockReturnValueOnce(true);
+	render(
+		<DraftRecovery
+			backup={backup}
+			after={backup.base}
+			onRestore={vi.fn()}
+			onDiscard={discard}
+		/>,
+	);
+	const button = screen.getByRole("button", { name: "下書きを破棄" });
+	await user.click(button);
+	expect(discard).not.toHaveBeenCalled();
+	await user.click(button);
+	expect(discard).toHaveBeenCalledOnce();
+	expect(screen.getByRole("alert").textContent).toContain("storage failure");
+	expect(
+		screen.getByRole<HTMLButtonElement>("button", { name: "下書きを復元" })
+			.disabled,
+	).toBe(false);
+});

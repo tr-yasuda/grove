@@ -14,7 +14,7 @@
 リポジトリのルートで Node.js 24 から実行する。
 
 ```sh
-node docs/verify-ultimate.mjs /path/to/idea-IU-263.9005.84/product-info.json
+node scripts/verify-ultimate.ts /path/to/idea-IU-263.9005.84/product-info.json
 ```
 
 製品コード、版、ビルド、対象 OS と CPU、ID 集合、重複、layout との一致を検査する。別ビルドや ID の差分は失敗として返す。Linux x64 版の JSON 自体の SHA-256 は [収録データ](ultimate.json) に記載した。対象の OS と CPU を含む共通配布物では同梱プラグインが同じでも JSON 全体が異なるので、その場合は注意を表示する。

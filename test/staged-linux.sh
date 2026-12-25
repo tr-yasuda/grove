@@ -21,6 +21,7 @@ git -C repo -c user.name=Test -c user.email=test@example.org commit -qm base
 fi
 cp test/desktop.mjs app/resources/app/probe.mjs
 sed -i 's@../app/resources/app/out/desktop.js@./out/desktop.js@' app/resources/app/probe.mjs
+sed -i 's@../out/platform/logger.js@./out/platform/logger.js@' app/resources/app/probe.mjs
 sed -i 's@out/main.js@probe.mjs@' app/resources/app/package.json
 PATH="$dir/test/fixtures:$PATH" GROVE_TEST_DIR="$dir" ADE_WORKTREES="$dir/trees" SHELL=/bin/sh GROVE_FAKE=1 GROVE_PHASE=$phase timeout 40 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu >>"$dir/packlog" 2>&1
 done

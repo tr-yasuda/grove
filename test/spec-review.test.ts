@@ -6,8 +6,7 @@ import {
 	rmSync,
 	readFileSync,
 	writeFileSync,
-	copyFileSync,
-	chmodSync,
+	symlinkSync,
 	mkdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,11 +44,8 @@ test(
 		const repo = join(dir, "repo");
 		mkdirSync(repo);
 		const exe = join(dir, "codex");
-		copyFileSync(
-			join(import.meta.dirname, "../specs/fixtures/review.mjs"),
-			exe,
-		);
-		chmodSync(exe, 0o755);
+		symlinkSync(join(import.meta.dirname, "../specs/fixtures/review.ts"), exe);
+
 		process.env.PATH = dir + delimiter + process.env.PATH;
 		process.env.ADE_WORKTREES = join(dir, "trees");
 		const log = join(dir, "requests");
@@ -229,11 +225,18 @@ test("v1 migration preserves sent records and protects interrupted drafts", (t) 
 	const path = join(dir, "db");
 	const old = new DatabaseSync(path);
 	old.exec(
-		"CREATE TABLE sessions(id TEXT PRIMARY KEY,state TEXT);CREATE TABLE notes(id TEXT PRIMARY KEY,sid TEXT,body TEXT,sent INTEGER);INSERT INTO sessions VALUES('s','waiting');INSERT INTO notes VALUES('n','s','{}',0),('done','s','{}',100);PRAGMA user_version=1",
+		`CREATE TABLE sessions(id TEXT PRIMARY KEY,name TEXT,repo TEXT,cwd TEXT UNIQUE,base TEXT,state TEXT,thread TEXT,archived INTEGER DEFAULT 0);
+CREATE TABLE notes(id TEXT PRIMARY KEY,sid TEXT REFERENCES sessions,body TEXT,sent INTEGER DEFAULT 0);
+INSERT INTO sessions(id,name,repo,cwd,base,state) VALUES('s','Session','repo','cwd','base','waiting');
+PRAGMA user_version=1;`,
 	);
+	const saveLegacyNote = old.prepare("INSERT INTO notes VALUES(?,'s',?,?)");
+	saveLegacyNote.run("n", JSON.stringify(comment), 0);
+	saveLegacyNote.run("done", JSON.stringify(comment), 100);
 	old.close();
 	const recovered = new Store(path);
 	assert.equal(recovered.get("s").state, "interrupted");
+	assert.equal(recovered.notes("s")[0].text, comment.text);
 	assert.deepEqual(
 		recovered.notes("s").map((n) => n.delivery),
 		["uncertain", "sent"],

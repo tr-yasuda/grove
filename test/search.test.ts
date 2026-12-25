@@ -1,6 +1,7 @@
+import { logger } from "../src/platform/logger.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rank } from "../ui/search.ts";
+import { rank } from "../ui/features/search/search.ts";
 test("fuzzy search preserves identity and ranks exact file names first", () => {
 	const rows = [
 		"src/shared/maps.ts",
@@ -20,6 +21,6 @@ test("100k paths return a bounded result set", () => {
 	}));
 	const t = performance.now();
 	assert.equal(rank(paths, "idx").length, 60);
-	console.log("100k broad fuzzy query (ms)", Math.round(performance.now() - t));
+	logger.info("100k broad fuzzy query (ms)", Math.round(performance.now() - t));
 	assert.equal(rank(paths, "99999idx")[0], paths[99999]);
 });

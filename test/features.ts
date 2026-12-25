@@ -1,0 +1,209 @@
+// Exercise visible controls and rendered output. Only Codex and the browser IPC
+// adapter are substitutes; these are real Monaco models, workers and worktrees.
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "playwright";
+import { logger } from "../src/platform/logger.ts";
+import type { Service } from "../src/service.ts";
+export async function features(page: Page, service: Service, id: string) {
+	const { cwd } = service.store.get(id);
+	const write = (name: string, text: string | Buffer) =>
+		writeFileSync(join(cwd, name), text);
+	const files = {
+		"readme.md":
+			'# Grove Preview\n\n**仕様**\n\n<script>window.previewExecuted = true</script>\n<img src="file:///bad" onerror="alert(1)">',
+		"query.sql":
+			"CREATE TABLE sample(id int); INSERT INTO sample VALUES (101); SELECT * FROM sample;",
+		"settings.yaml": "missing: [a,b",
+		"bad.json": '{ "invalid": }',
+		"types.ts": 'const value: number = "wrong";',
+		"example.xml": "<top></other>",
+		"app.toml": "name = [",
+		"package.json": JSON.stringify({
+			scripts: { check: 'node -e "process.stdout.write(String(6*7))"' },
+		}),
+		"sample.png": Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+			"base64",
+		),
+		"Example.java": "class Example { int value = ; }",
+	};
+	for (const [f, text] of Object.entries(files)) write(f, text);
+	const button = (name: string) =>
+		page.getByRole("button", { name, exact: true });
+	await page.reload();
+	await page.getByTestId("prompt").waitFor();
+	const open = async (file: string) => {
+		await page.keyboard.press("Shift");
+		await page.keyboard.press("Shift");
+		await page.getByTestId("search").fill(file);
+		await page
+			.locator(".results .selected")
+			.filter({ hasText: file })
+			.waitFor();
+		await page.keyboard.press("Enter");
+		await page.locator(".work .tabs").filter({ hasText: file }).waitFor();
+	};
+	await open("readme.md");
+	await button("プレビュー").click();
+	await page
+		.locator(".document-preview h1")
+		.filter({ hasText: "Grove Preview" })
+		.waitFor();
+	assert.equal(
+		await page
+			.locator(".document-preview script,.document-preview img")
+			.count(),
+		0,
+	);
+	assert.equal(
+		await page.evaluate(() => !!Reflect.get(window, "previewExecuted")),
+		false,
+	);
+	await open("query.sql");
+	await button("一時DBで実行").click();
+	await page
+		.locator(".document-preview td")
+		.filter({ hasText: "101" })
+		.waitFor();
+	for (const file of [
+		"settings.yaml",
+		"app.toml",
+		"example.xml",
+		"bad.json",
+		"types.ts",
+		"Example.java",
+	]) {
+		await open(file);
+		if (file.endsWith(".java")) await button("構文検査").click();
+		else
+			await page
+				.getByTestId("issues")
+				.filter({ hasText: /問題 [1-9]/ })
+				.click();
+		const issue = page.locator(".issues button").first();
+		await issue.waitFor();
+		if (file === "types.ts") assert.match(await issue.innerText(), /number/);
+		await issue.click();
+	}
+	await open("sample.png");
+	await page.waitForFunction(
+		() =>
+			document.querySelector<HTMLImageElement>(".image-preview img")
+				?.naturalWidth === 1,
+	);
+	await page.getByTestId("run-tasks").click();
+	await page
+		.locator(".run-tasks button")
+		.filter({ hasText: "npm run check" })
+		.click();
+	await button("実行する").click();
+	await page
+		.locator(".stream .output")
+		.filter({ hasText: "42" })
+		.first()
+		.waitFor();
+	await page.getByTestId("state").filter({ hasText: "完了" }).waitFor();
+	await open("hello.ts");
+	const line = page.locator(".gc-host .view-line").first();
+	await line.click();
+	await page.keyboard.press("End");
+	await page.keyboard.type(" // recovery-token");
+	await page.locator(".gc-bar").filter({ hasText: "下書きあり" }).waitFor();
+	page.once("dialog", (dialog) => dialog.accept());
+	await page.reload();
+	await button("下書きを復元").click();
+	await line.filter({ hasText: "recovery-token" }).waitFor();
+	write("hello.ts", "// external writer\n");
+	await button("保存").click();
+	await page.locator(".gc-error").filter({ hasText: "外部" }).waitFor();
+	assert.equal(
+		readFileSync(join(cwd, "hello.ts"), "utf8"),
+		"// external writer\n",
+	);
+	page.once("dialog", (dialog) => dialog.accept());
+	await page.reload();
+	await page.locator(".recovery").filter({ hasText: "ディスク" }).waitFor();
+	assert.equal(await button("下書きを復元").count(), 0);
+	assert.match(
+		await page.locator(".recovery textarea").inputValue(),
+		/recovery-token/,
+	);
+	page.once("dialog", (dialog) => dialog.accept());
+	await button("下書きを破棄").click();
+	await page.locator(".recovery").waitFor({ state: "hidden" });
+	logger.info(
+		"OK: sanitized Markdown, SQL, YAML, TOML, XML, JSON, TS, Java, PNG, npm, recovery, external conflict",
+	);
+}
+
+export async function parallel(page: Page, service: Service, repo: string) {
+	const el = (id: string) => page.getByTestId(id);
+	const state = (label: string) =>
+		el("state").filter({ hasText: label }).waitFor();
+	const send = async (text: string) => {
+		await el("prompt").fill(text);
+		await el("prompt").press("Control+Enter");
+	};
+	await page.setViewportSize({ width: 1020, height: 660 });
+	await page.keyboard.press("Control+Alt+n");
+	await el("repo").fill(repo);
+	await page.locator("#sessionName").fill("並列実行");
+	await el("create").click();
+	await state("準備完了");
+	await send("approval");
+	await state("入力待ち");
+	await page.locator(".ask").filter({ hasText: "npm test" }).waitFor();
+	await page.keyboard.press("Control+Tab");
+	await state("完了");
+	await send("interrupt");
+	await page
+		.locator(".stream article")
+		.filter({ hasText: "interrupt" })
+		.waitFor();
+	await state("実行中");
+	assert.deepEqual(
+		service.api
+			.list()
+			.map((s) => s.state)
+			.sort(),
+		["running", "waiting"],
+	);
+	await page.keyboard.press("Control+Shift+Tab");
+	await state("入力待ち");
+	await page.getByRole("button", { name: "拒否", exact: true }).click();
+	for (const [q, a] of [
+		["A?", "one"],
+		["B?", "two"],
+	]) {
+		await page.locator(".ask").filter({ hasText: q }).waitFor();
+		const reply = page.getByRole("textbox", { name: "回答" });
+		await reply.fill(a);
+		await reply.press("Enter");
+	}
+	await state("完了");
+	await page.keyboard.press("Control+Tab");
+	await state("実行中");
+	await page.locator(".stop").click();
+	await state("中断");
+	await send("disconnect");
+	await state("失敗");
+	await page.locator(".stream article.error").last().waitFor();
+	await send("interrupt");
+	await state("実行中");
+	await page.locator(".stop").click();
+	await state("中断");
+	assert.equal(service.tasks.size, 0);
+	assert.equal(new Set(service.api.list().map((s) => s.cwd)).size, 2);
+	await page.locator(".sessions .selected").focus();
+	await page.keyboard.press("F6");
+	assert(
+		await page.evaluate(
+			() => !!document.activeElement?.closest(".tree,.activity"),
+		),
+	);
+	logger.info(
+		"OK: 1020x660, two live sessions, approval denial, questions, cancellation, disconnect, retry, F6",
+	);
+}

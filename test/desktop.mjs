@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
 // The launcher creates a unique profile so the test never touches a real session.
 import { app } from "electron";
-import { join } from "node:path";
-import assert from "node:assert/strict";
 import { start } from "../out/desktop.js";
+import { logger } from "../out/platform/logger.js";
+
 const tmp = process.env.GROVE_TEST_DIR;
 assert(tmp && process.env.GROVE_FAKE === "1");
 app.setPath("userData", join(tmp, "profile"));
@@ -78,7 +80,7 @@ void app.whenReady().then(async () => {
 					/無効なターミナルサイズ/,
 				);
 			}
-			console.log(
+			logger.info(
 				"PASS Electron renderer, preload, IPC, worktree, Codex fixture, Monaco, review and PTY",
 			);
 		} else {
@@ -89,11 +91,11 @@ void app.whenReady().then(async () => {
 			await wait(
 				"document.querySelector('.modified .view-lines')?.textContent.includes('world!')",
 			);
-			console.log("PASS Electron restart, SQLite and reviewed diff");
+			logger.info("PASS Electron restart, SQLite and reviewed diff");
 		}
 		win.close();
 	} catch (e) {
-		console.error(e);
+		logger.error(e);
 		app.exit(1);
 	}
 });

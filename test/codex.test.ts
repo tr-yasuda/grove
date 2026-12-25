@@ -72,6 +72,32 @@ test(
 	},
 );
 
+test(
+	"only a confirmed turn can prompt, complete or supply patch context",
+	opts,
+	async () => {
+		const approvals: string[] = [];
+		const agent = new Codex(
+			cwd,
+			(event) => {
+				assert.notEqual(event.kind, "input");
+				if (event.kind !== "approval") return;
+				assert(event.id);
+				approvals.push(event.text);
+				if (approvals.length === 1) assert.match(event.text, /early valid/);
+				else {
+					assert.doesNotMatch(event.text, /foreign/);
+					assert(!event.options?.includes("accept"));
+				}
+				agent.answer(event.id, "decline");
+			},
+			noop,
+		);
+		await agent.run("isolation");
+		assert.equal(approvals.length, 2);
+	},
+);
+
 test("unknown methods do not implicitly grant access", opts, async () => {
 	const events: AgentEvent[] = [];
 	await new Codex(cwd, (e) => events.push(e), noop).run("unsupported");

@@ -14,10 +14,12 @@
 ## 実装境界と状態遷移
 
 - `src/main.ts` と `desktop.ts` が Electron を起動する。renderer はローカルの配布物だけをロードし、Node 統合を無効化。preload が公開する invoke と購読を経由する。main は送信元フレーム・URL と公開メソッドを照合する。ポートを開かない。
-- `src/lease.ts` はセッション DB と別のファイルに排他トランザクションを保持する。通常の Electron singleton はテスト環境でソケットを開けなかった。SQLite によるプロファイル単位の排他なら、別プロセスの稼働中に復旧処理が走るのを防ぎ、強制終了後も OS がロックを解放する。ローカルディスクを想定。
-- `src/service.ts` が実行の調停、`store.ts` が SQLite WAL とスキーマを管理。空の DB の初期化はトランザクションで行い、未知の user_version を開かない。UI 設定と入力欄の下書きは localStorage、Git の実体は worktree とオブジェクト DB、モデル会話の継続には Codex 側の保存領域も必要。
-- `src/codex.ts` が JSONL を汎用イベントに変換。プロバイダーの実装は現在1種類。別の実装を追加するときは、Service の生成部分と画面の機能表示を対応させる。機能の有無を広告するだけのプロバイダー選択画面は設けていない。
-- `src/git.ts` が Git と楽観的な保存検査、`shell.ts` が PTY を担当。React の Activity、Palette、Tree、Code、Terminal は履歴、検索、一覧、コード、端末を分担する。Git と Codex は非同期の子プロセス。検索は Worker 内で上位60件を保持し、ツリーは表示範囲を描画する。Monaco と xterm は遅延ロード。
+- `src/persistence/lease.ts` はセッション DB と別のファイルに排他トランザクションを保持する。通常の Electron singleton はテスト環境でソケットを開けなかった。SQLite によるプロファイル単位の排他なら、別プロセスの稼働中に復旧処理が走るのを防ぎ、強制終了後も OS がロックを解放する。ローカルディスクを想定。
+- `src/service.ts` は機能を組み合わせる。実行中のターンと終了待ちは `src/modules/execution/TurnCoordinator.ts`、Git 所有権を確認してから使うコマンドは `src/modules/workspace/api.ts` に集約。終了時は作成・保存・スナップショット記録が終わるまで DB を閉じない。
+- セッション状態は `src/modules/sessions/lifecycle.ts`、レビュー位置の照合と送信記録は review、活動ログとチェックポイントは activity に置く。Store は単一接続でこれらの更新を同じトランザクションにまとめる。スキーマ移行と復旧は `src/persistence/migrations.ts` が担う。SQL の結果と保存コメントを Zod で検証する。Drizzle 0.45.4 には node:sqlite 用のエクスポートがないため、RC や別のネイティブ依存への移行は見送った。SQL 文そのものの型保証はない。
+- Codex の通信、承認、活動変換は codex、Git の操作は git、プロセス実行とタスク検出は build、PTY は terminal に分離。ターン ID の確定前に届いたイベントは上限付きで保留する。別ターンからの承認要求は拒否する。
+- React は `ui/features` 配下の機能ごとに画面、イベント、テストを配置。共通部品と型付き IPC は `ui/shared`。Tailwind は Vite で CSS を生成し、Monaco と xterm に影響する全体リセットを避ける。日時のタイムゾーン処理は Intl に委ねる。
+- `test/architecture.test.ts` が TypeScript の構文木から実行時の依存を調べ、レンダラーからの Node・バックエンド参照とバックエンドのモジュール間循環を拒否する。診断ログは loglevel を使う。永続化失敗時はセッション ID とエラー種別だけを診断に残す。復旧履歴は別途ローカル DB に保存される。
 
 | 起点 | 契機 | 遷移先と副作用 |
 |---|---|---|
@@ -48,3 +50,12 @@
 - [Electron の推奨事項](https://www.electronjs.org/docs/latest/tutorial/security) を基に、Node は main、独立した preload とレンダラー、ローカル CSP、フレームと呼び出し先の検査、外部ページと許可要求の拒否を採用した。汎用 IPC は個別の型検証が不足する。作業ツリーの実行ファイルやターミナルは利用者権限で動き、信頼境界が異なる。リポジトリを開く段階で Git の設定、フック、フィルターにも注意。
 - [JetBrains の互換性の説明](https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html) と配布メタデータを照合した。JVM のホスト環境追加は配布、認証、更新の責務が重なる。利用者の選択どおり、Grove 内の機能を単独で実装する。IDEA のコードやアイコンは含めない。UI のアイコンは react-icons の Material Design を使う。
 - 終了時は新規実行を拒否し、受理済みの保存と作成、実行中ターンの中断・ログ・最終チェックポイントを待ってからプロファイルを解放する。クラッシュの場合は次回起動時に WAL とスキーマを検査し、中断状態へ遷移する。プロセス強制終了と外部サービスの処理は同一トランザクションに含められない。
+
+## 依存の取得と更新
+
+GitHub Actions は全てコミット SHA で指定し、ジョブごとの読み取り権限だけを与える。checkout の認証情報は残さない。リポジトリ設定によるブランチ保護や組織の Actions ポリシーはこのワークフローでは設定しない。
+
+- インストール前の検査は Node 組み込みだけで実行する。npm の取得先、直接依存の完全一致、SHA-512 の形式、ビルド許可、ワークフロー内の uses を確認する。実ファイルの SRI 検証は npm ci が行う。Tailwind Oxide の WASM 版に内包される6件は親のダイジェストとバージョン、同梱名で照合する。
+- インストール時のスクリプトは止め、別工程で node-pty 1.1.0 だけをローカルヘッダーからビルドする。Electron 本体は npm パッケージと別の初回取得。Nix 環境では nixpkgs のバイナリを使う。Node、OS、ブラウザー、JDK も含む完全再現ビルドは未達。
+- npm audit が検出した Monaco 内の DOMPurify を既存の直接依存 3.5.2 に統一し、Quint が依存する tar を 8.1.9 に固定した。Quint の既定範囲を超えるため、更新時は再度仕様検査を実行する。Grove はローカルの TypeScript バックエンドを使い、Quint の追加バイナリ取得機能は使わない。監査結果0件は取得時点のデータベースに限る。
+- 編集前に package.json とロックファイル双方の差分を確認し、Dependabot の更新も同じ検査を通す。ネットワーク取得を伴う変更時は最新版への自動追従を避ける。

@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { image } from "../src/images.ts";
+import { image } from "../src/modules/preview/images.ts";
 
 async function fixture(t: TestContext) {
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), "grove-image-")));

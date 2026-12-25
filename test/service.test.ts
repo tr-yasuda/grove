@@ -179,7 +179,7 @@ test(
 	"PTY starts in the session checkout and accepts shell input",
 	opts,
 	async () => {
-		const { Shells } = await import("../src/shell.ts");
+		const { Shells } = await import("../src/modules/terminal/shell.ts");
 		const { branchTip, info } = await import("../src/git.ts");
 		const app = service();
 		const s = await app.api.create(repo, "Terminal");

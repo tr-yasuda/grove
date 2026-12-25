@@ -1,0 +1,142 @@
+// Benchmark launcher. Use a fresh isolated profile and throwaway repositories.
+import { execFileSync } from "node:child_process";
+import {
+	chmodSync,
+	copyFileSync,
+	symlinkSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { logger } from "../src/platform/logger.ts";
+
+// Outside Electron the package resolves to its executable path.
+const electron: unknown = createRequire(import.meta.url)("electron");
+if (typeof electron !== "string") throw Error("Run this launcher via Node.js");
+const WINDOW_TIMEOUT_MS = 300_000;
+const FILES_PER_PACKAGE = 100;
+const DIFF_LINES = 50_000;
+const CHANGE_INTERVAL = 500;
+const CHANGE_OFFSET = 200;
+const HISTORY_EVENTS = 10_000;
+
+const root = process.env.BENCH_ROOT || join(import.meta.dirname, "..");
+const { Service }: typeof import("../src/service.ts") = await import(
+	pathToFileURL(join(root, "out/service.js")).href
+);
+const size = Number(process.env.BENCH_FILES ?? 10000);
+if (!Number.isSafeInteger(size) || size < 100 || size > 100000)
+	throw Error("BENCH_FILES: 100..100000");
+const tmp = mkdtempSync(join(tmpdir(), "grove-perf-"));
+const searchOnly = process.env.BENCH_SEARCH_ONLY === "1";
+for (const key of Object.keys(process.env)) {
+	if (/^GIT_/i.test(key)) delete process.env[key];
+}
+const env = {
+	...process.env,
+	BENCH_ROOT: root,
+	GROVE_BENCH: tmp,
+	ADE_WORKTREES: join(tmp, "trees"),
+	SHELL: "/bin/sh",
+	PATH: join(tmp, "bin") + delimiter + process.env.PATH,
+};
+process.env.ADE_WORKTREES = env.ADE_WORKTREES;
+function seed(name: string, files: number) {
+	const cwd = join(tmp, name);
+	mkdirSync(cwd);
+	const git = (...args: string[]) => execFileSync("git", args, { cwd });
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(cwd, "active.ts"), "export const original = true;\n");
+	for (let i = 0; i < files; i++) {
+		const group = join(
+			cwd,
+			"packages",
+			String(Math.floor(i / FILES_PER_PACKAGE)),
+		);
+		if (i % FILES_PER_PACKAGE === 0) mkdirSync(group, { recursive: true });
+		writeFileSync(join(group, `entry${i}.ts`), "export const id=1;\n");
+	}
+	if (files) writeFileSync(join(cwd, "large.ts"), large(false));
+	git("add", ".");
+	git(
+		"-c",
+		"user.name=Perf",
+		"-c",
+		"user.email=perf@example.org",
+		"-c",
+		"commit.gpgSign=false",
+		"commit",
+		"-qm",
+		"base",
+	);
+	return cwd;
+}
+function large(changed: boolean) {
+	return Array.from(
+		{ length: DIFF_LINES },
+		(_, i) =>
+			`export const value${i} = ${changed && i % CHANGE_INTERVAL === CHANGE_OFFSET ? -i : i};`,
+	).join("\n");
+}
+try {
+	const bin = join(tmp, "bin");
+	mkdirSync(bin);
+	const benchmarkPeer = join(bin, "perf-agent.ts");
+	copyFileSync(join(import.meta.dirname, "perf-agent.ts"), benchmarkPeer);
+	// Node dispatches its TypeScript loader by the real file extension.
+	symlinkSync(benchmarkPeer, join(bin, "codex"));
+	chmodSync(join(bin, "codex"), 0o700);
+	writeFileSync(join(bin, "package.json"), '{"type":"module"}');
+	const profile = join(tmp, "profile");
+	mkdirSync(profile);
+	const runner = new Service(join(profile, "grove.sqlite"), () => {});
+	const repo = seed("large", size),
+		small = seed("small", 0);
+	for (const name of searchOnly
+		? ["Alpha"]
+		: ["Charlie", "Delta", "Bravo", "Alpha"]) {
+		const big = ["Bravo", "Alpha"].includes(name);
+		const s = await runner.create(big ? repo : small, name);
+		writeFileSync(join(s.cwd, "active.ts"), `export const ${name} = true;\n`);
+		if (big) writeFileSync(join(s.cwd, "large.ts"), large(true));
+		if (name === "Alpha")
+			runner.store.atomic(() => {
+				for (let n = 0; n < HISTORY_EVENTS; n++)
+					runner.store.log(
+						s.id,
+						n % 2 ? "delta" : "user",
+						`history${n} ${"word ".repeat(25)}`,
+					);
+			});
+	}
+	runner.store.db.close();
+	for (const phase of ["first", "reopen"]) {
+		const ms = Date.now();
+		execFileSync(
+			electron,
+			[join(import.meta.dirname, "perf-window.mjs"), ...process.argv.slice(2)],
+			{
+				timeout: WINDOW_TIMEOUT_MS,
+				stdio: ["ignore", "inherit", "inherit"],
+				env: { ...env, BENCH_PHASE: phase, BENCH_T0: String(ms) },
+			},
+		);
+	}
+	const data = JSON.parse(readFileSync(join(tmp, "result.json"), "utf8"));
+	process.stdout.write(
+		`${JSON.stringify({ files: size, searchOnly, ...data }, null, 2)}\n`,
+	);
+	// Preserve measurements for diagnosis, but never pass after a focus recovery.
+	if (Object.keys(data).some((key) => key.endsWith("miss"))) {
+		logger.error("Search focus required intervention");
+		process.exitCode = 1;
+	}
+} finally {
+	rmSync(tmp, { recursive: true, force: true });
+}

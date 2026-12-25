@@ -1,5 +1,5 @@
-import { acquireProfile } from "./lease.ts";
-import { Shells } from "./shell.ts";
+import { acquireProfile } from "./persistence/lease.ts";
+import { Shells } from "./modules/terminal/shell.ts";
 import { app, BrowserWindow, ipcMain, dialog, Menu } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,7 +85,7 @@ export async function start() {
 		terminal: terminals.attach.bind(terminals),
 		input: terminals.input.bind(terminals),
 	};
-	const writes = new Set<Promise<unknown>>();
+	const pendingMutations = new Set<Promise<unknown>>();
 	ipcMain.handle("grove", (event, key: string, ...args: unknown[]) => {
 		if (
 			event.senderFrame !== wc.mainFrame ||
@@ -98,9 +98,12 @@ export async function start() {
 			handlers,
 			args,
 		);
-		if ((key === "write" || key === "create") && result instanceof Promise) {
-			writes.add(result);
-			const release = () => writes.delete(result);
+		if (
+			(key === "write" || key === "create" || key === "inspect") &&
+			result instanceof Promise
+		) {
+			pendingMutations.add(result);
+			const release = () => pendingMutations.delete(result);
 			void result.then(release, release);
 		}
 		return result;
@@ -143,11 +146,13 @@ export async function start() {
 	win.on("closed", () => {
 		draining = true;
 		terminals.close();
-		void Promise.allSettled([service.shutdown(), ...writes]).then(() => {
-			service.store.db.close();
-			draining = false;
-			app.quit();
-		});
+		void Promise.allSettled([service.shutdown(), ...pendingMutations]).then(
+			() => {
+				service.store.db.close();
+				draining = false;
+				app.quit();
+			},
+		);
 	});
 	await win.loadURL(url);
 	return win;

@@ -4,10 +4,14 @@ Linux 向けの開発版。左にセッションとファイル、中央に Code
 
 ## 起動
 
-Node.js 24、npm、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。ソースを展開したディレクトリで以下を実行する。
+Node.js 24.24.0、npm 11.21.3、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。ソースを展開したディレクトリで以下を実行する。
 
 ```bash
-npm ci
+node scripts/supply-chain.ts
+npm ci --ignore-scripts --no-audit
+# Node のヘッダーを含むディレクトリを使う。Nix の設定があれば優先する。
+export npm_config_nodedir="${npm_config_nodedir:-$(dirname "$(dirname "$(command -v node)")")}"
+test -f "$npm_config_nodedir/include/node/node.h" && npm rebuild --offline node-pty@1.1.0
 npm run build
 codex --version
 codex login status
@@ -16,7 +20,7 @@ npm start
 
 Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
 
-NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、上記手順を続ける。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。node-pty のビルドをスクリプト制限で省略した場合は依存を確認してから `npm rebuild node-pty` を実行する。
+NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、上記手順を続ける。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は npm_config_nodedir をその親プレフィックスに設定する。node-gyp のキャッシュでは例として $HOME/.cache/node-gyp/24.24.0 が該当する。
 
 ## 最初のレビュー
 
@@ -51,16 +55,19 @@ NixOS 用に `shell.nix` も同梱した。最初に `nix-shell` を実行し、
 ## 開発とテスト
 
 ```bash
-chmod +x test/fixtures/codex
+npm run check:deps
 npm run check
 npm run lint
 npm test
-npm run specs
+node scripts/lean-linux.ts "$PWD/node_modules/.grove-lean"
+PATH="$PWD/node_modules/.grove-lean/bin:$PATH" npm run specs
 npm run build
-npx playwright install chromium
+export CHROMIUM="$(command -v google-chrome || command -v chromium)"
 npm run e2e
-node test/native.mjs
+node test/native.ts
 ```
+
+形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `npm run test:ui`。
 
 テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験は CHROMIUM で既存の実行ファイルも指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
 
@@ -76,6 +83,6 @@ node test/native.mjs
 
 ## Linux で起動用ディレクトリを作る
 
-通常の Linux で npm ci の後に npm run package:linux を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
+通常の Linux で上記の依存導入と PTY ビルドの後に npm run package:linux を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
 
-[実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [対応表](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)
+[実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [機能調査](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)

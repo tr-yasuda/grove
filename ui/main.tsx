@@ -1,467 +1,181 @@
-import { Views } from "./switching.ts";
-import { RunTasks } from "./RunTasks.tsx";
-import { Run } from "./icons.ts";
+import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
+import { SessionForm } from "./features/sessions/SessionForm.tsx";
+import { SessionList } from "./features/sessions/SessionList.tsx";
+import { Settings } from "./features/settings/Settings.tsx";
+import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import {
+	activityPane,
+	columns,
+	sidebar,
+	terminalPane,
+} from "./features/workspace/layout.ts";
+import { useWorkspace } from "./features/workspace/useWorkspace.ts";
+import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
+import { Run } from "./shared/icons.ts";
+import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
-import { Modal } from "./Modal.tsx";
-import { ja, english, tr } from "./ja.ts";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Activity } from "./features/activity/Activity.tsx";
+import { call } from "./shared/bridge.ts";
+import { Grip } from "./features/workspace/Grip.tsx";
+import { short, usePref } from "./shared/common.tsx";
 import {
-	useState,
-	useEffect,
-	useEffectEvent,
-	useMemo,
-	useRef,
-	lazy,
-	Suspense,
-} from "react";
-import {
-	PanelsTopLeft,
+	Command,
 	FolderOpen,
 	GitBranch,
 	GitCommitHorizontal,
-	TerminalSquare,
-	Plus,
+	PanelsTopLeft,
+	RefreshCw,
 	Search,
 	Settings2,
-	RefreshCw,
-	Columns2,
-	Rows2,
-	FileCode2,
-	ChevronRight,
-	Archive,
-	Pencil,
-	SquareStack,
-	Check,
-	Command,
-} from "./icons.ts";
-import { Palette, chord, shortcuts, type Action } from "./Palette.tsx";
-import { call, type Meta, type Change } from "./bridge.ts";
-import { usePref, Grip, short, clock } from "./common.tsx";
-import { Activity, type Detail } from "./Activity.tsx";
-import type { Session } from "../src/store.ts";
-import type { Result } from "./search.ts";
+	TerminalSquare,
+} from "./shared/icons.ts";
+import { english, ja, tr } from "./shared/ja.ts";
+import { Modal } from "./shared/Modal.tsx";
+import { type Action, Palette, shortcuts } from "./features/search/Palette.tsx";
+import type { Result } from "./features/search/search.ts";
 import "./style.css";
-import { Tree } from "./Tree.tsx";
+import { Tree } from "./features/workspace/Tree.tsx";
 
 document.documentElement.lang = english ? "en" : "ja";
-const Code = lazy(async () => {
-	if (!english) await import("monaco-editor/nls/lang/ja.js");
-	return { default: (await import("./Code.tsx")).Code };
-});
-const Shell = lazy(() => import("./Terminal.tsx"));
-const empty = { events: [], notes: [], points: [], asks: [] };
+const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
+
+const STATUS_HASH_LENGTH = 8;
+const BRANCH_HASH_LENGTH = 12;
 function App() {
-	const [sessions, list] = useState<Session[]>([]),
-		[id, choose] = usePref("current", "");
-	const s = sessions.find((r) => r.id === id);
-	const [modal, show] = useState(""),
-		[error, fail] = useState(""),
-		[repo, path] = useState(""),
-		[name, title] = useState(""),
-		[busy, lock] = useState(false);
-	const [savedBindings, bind] = usePref("bindings", shortcuts),
-		[archive, hide] = usePref("archive", false);
+	const {
+		sessions,
+		id,
+		selectedSession,
+		modal,
+		showModal,
+		error,
+		reportError,
+		archive,
+		showArchive,
+		detail,
+		historyCursor,
+		setHistoryCursor,
+		meta,
+		tip,
+		setTip,
+		baseRevision,
+		setBaseRevision,
+		target,
+		setTargetRevision,
+		changes,
+		editing,
+		dir,
+		setDirectory,
+		updating,
+		navigate,
+		active,
+		current,
+		openView,
+		files,
+		cycleSession,
+		compare,
+		openNote,
+		refreshChanges,
+		canvas,
+	} = useWorkspace();
+	const [name, setDialogName] = useState("");
+	const [savedBindings, setBindings] = usePref("bindings", shortcuts);
 	const bindings = useMemo(
 		() => ({ ...shortcuts, ...savedBindings }),
 		[savedBindings],
 	);
-	const [left, width] = usePref("left", 234),
-		[middle, size] = usePref("middle", 375),
-		[bottom, height] = usePref("bottom", 225);
-	const [terminal, toggle] = usePref("terminal", false),
-		[split, divide] = usePref("split", true);
-	const [opened, remember] = useState<string[]>([]);
+	const [left, setSidebarWidth] = usePref("left", sidebar.initial),
+		[middle, setActivityWidth] = usePref("middle", activityPane.initial),
+		[bottom, setTerminalHeight] = usePref("bottom", terminalPane.initial);
+	const [terminal, toggleTerminal] = usePref("terminal", false),
+		[split, setSplit] = usePref("split", true);
+	const [opened, setOpenedTerminals] = useState<string[]>([]);
 	useEffect(() => {
-		if (terminal && s?.id)
-			remember((old) => (old.includes(s.id) ? old : [...old, s.id]));
-	}, [terminal, s?.id]);
-	const [detail, update] = useState<Detail>(empty),
-		[until, page] = useState<number>(),
-		[meta, index] = useState<Meta>();
-	const [tip, setTip] = useState<{
-		hash: string;
-		subject: string;
-		name: string;
-	}>();
-	const [old, from] = useState(""),
-		[target, to] = useState(""),
-		[changes, change] = useState<Change[]>([]);
-	const [editing, edit] = usePref("editing", false),
-		[file, select] = usePref("selected", ""),
-		[dir, folder] = useState("");
-	const [data, load] = useState<{
-			key: string;
-			before?: string;
-			after: string;
-		}>(),
-		[warning, warn] = useState("");
-	const [version, refresh] = useState(0),
-		[tick, signal] = useState(0);
-	const [views] = useState(() => new Views());
-	const [anchor, jump] = useState<{
-		side: "old" | "new";
-		start: number;
-		end: number;
-		path: string;
-		target: string;
-	}>();
-	const [updating, revalidating] = useState(false);
-	const dirty = useRef(false);
-	function safe() {
-		return (
-			!dirty.current ||
-			confirm(
-				tr(
-					"未保存の変更があります。このファイルを離れますか？",
-					"Leave this file with unsaved changes?",
-				),
-			)
-		);
-	}
-	function navigate(next: string, seq?: number) {
-		if (next !== id && !safe()) return;
-		if (next !== id) {
-			dirty.current = false;
-			if (meta && !old && !target)
-				views.remember(id, {
-					meta,
-					file,
-					editing,
-					dir,
-					changes,
-					preview: data,
-				});
-			const saved = views.take(next);
-			load(saved?.preview);
-			choose(next);
-			setTip(undefined);
-			index(saved?.meta);
-			from("");
-			to("");
-			folder(saved?.dir ?? "");
-			edit(saved?.editing ?? false);
-			select(saved?.file ?? "");
-			jump(undefined);
-			update(empty);
-			change(saved?.changes ?? []);
-		}
-		hide(!!sessions.find((r) => r.id === next)?.archived);
-		page(seq);
-		show("");
-	}
-	useEffect(() => {
-		const rejection = (e: PromiseRejectionEvent) => fail(String(e.reason));
-		window.addEventListener("unhandledrejection", rejection);
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const off = window.grove.on((_, data) => {
-			if (data === undefined)
-				timer ??= setTimeout(() => {
-					timer = undefined;
-					signal((n) => n + 1);
-				}, 85);
-		});
-		window.onbeforeunload = (e) => {
-			if (dirty.current) e.preventDefault();
-		};
-		return () => {
-			off();
-			clearTimeout(timer);
-			window.removeEventListener("unhandledrejection", rejection);
-		};
-	}, []);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: tick is a coalesced IPC invalidation token.
-	useEffect(() => {
-		let live = true;
-		void call("list").then((rows) => {
-			if (live) {
-				list(rows);
-				if (!rows.length) show("New session");
-				else if (!rows.some((r) => r.id === id)) choose(rows[0].id);
-			}
-		});
-		if (id)
-			void call("detail", id, until).then((d) => {
-				if (live) update(d);
-			});
-		return () => {
-			live = false;
-		};
-	}, [tick, id, until, choose]);
-	const lastTurn = detail.points.find((p) => p.label === "After")?.time;
-	const active = s?.state === "running" || s?.state === "waiting";
-	const known = !!s,
-		paused = active && !!meta;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: version and checkpoint timestamp explicitly invalidate the Git cache.
-	useEffect(() => {
-		if (!known || paused) {
-			revalidating(false);
-			return;
-		}
-		let live = true;
-		revalidating(true);
-		void call("inspect", id)
-			.then((m) => {
-				if (live) {
-					index((prev) =>
-						prev &&
-						prev.files.length === m.files.length &&
-						prev.files.every((f, i) => m.files[i] === f)
-							? { ...m, files: prev.files }
-							: m,
-					);
-					signal((n) => n + 1);
-				}
-			})
-			.catch((e) => {
-				if (live) {
-					index(undefined);
-					change([]);
-					fail(String(e));
-				}
-			})
-			.finally(() => {
-				if (live) revalidating(false);
-			});
-		return () => {
-			live = false;
-		};
-	}, [known, id, paused, active, version, lastTurn]);
-	const base = old || s?.base || "",
-		rev = target || meta?.rev || "";
-	useEffect(() => {
-		let live = true;
-		if (base && rev)
-			void call("changes", id, base, rev)
-				.then((c) => {
-					if (live) change(c);
-				})
-				.catch((e) => {
-					if (live) {
-						change([]);
-						fail(String(e));
-					}
-				});
-		return () => {
-			live = false;
-		};
-	}, [base, rev, id]);
-	const match = changes.find((c) => c.path === file) ?? changes[0];
-	const current = editing ? file : match?.path,
-		previous = editing ? "" : match?.oldPath;
-	const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
-	const compiled = editing && /\.class$/i.test(current || "");
-	const key = JSON.stringify([
-		id,
-		current,
-		previous,
-		editing ? null : [base, rev],
-	]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: key includes revisions for diff only, preserving dirty editor buffers.
-	useEffect(() => {
-		let live = true;
-		warn("");
-		if (current && !editing && data?.key === key) return;
-		if (current) {
-			const read = isImage
-				? call("image", id, current).then((after) => ({ after }))
-				: compiled
-					? call("bytecode", id, current).then((after) => ({ after }))
-					: editing
-						? call("read", id, current).then((after) => ({ after }))
-						: call("diff", id, base, rev, current, previous ?? current);
-			void read
-				.then((d) => {
-					if (live) load({ ...d, key });
-				})
-				.catch((e) => {
-					if (live) warn(String(e));
-				});
-		}
-		return () => {
-			live = false;
-		};
-	}, [key]);
-	function view(isFile: boolean, p = "") {
-		if (editing === isFile && p === file) {
-			show("");
-			return;
-		}
-		if (!safe()) return;
-		dirty.current = false;
-		edit(isFile);
-		select(p);
-		show("");
-	}
-	function action(a: Action) {
-		show("");
-		switch (a) {
+		if (terminal && selectedSession?.id)
+			setOpenedTerminals((ids) =>
+				ids.includes(selectedSession.id) ? ids : [...ids, selectedSession.id],
+			);
+	}, [terminal, selectedSession?.id]);
+	function action(command: Action) {
+		showModal("");
+		switch (command) {
 			case "Run tasks":
-				show(a);
+				showModal(command);
 				break;
 			case "Refresh changes":
-				to("");
-				from("");
-				refresh((n) => n + 1);
+				refreshChanges();
 				break;
 			case "New session":
-				path(s?.repo || "");
-				title("");
-				show(a);
+				setDialogName("");
+				showModal(command);
 				break;
 			case "Focus prompt":
 				requestAnimationFrame(() => document.getElementById("prompt")?.focus());
 				break;
 			case "Toggle terminal":
-				toggle((v) => !v);
+				toggleTerminal((visible) => !visible);
 				break;
 			case "Files":
 			case "Review":
-				view(a === "Files");
+				openView(command === "Files");
 				break;
 			default:
-				show(a);
+				showModal(command);
 		}
 	}
-	const cycle = useEffectEvent((back: boolean) => {
-		const visible = sessions.filter((r) => !!r.archived === archive);
-		if (!visible.length) return;
-		const i = visible.findIndex((r) => r.id === id);
-		navigate(
-			visible[(i + (back ? -1 : 1) + visible.length) % visible.length].id,
-		);
+
+	useWorkspaceKeys({
+		modal,
+		bindings,
+		action,
+		cycleSession,
+		dismiss: () => {
+			showModal("");
+			reportError("");
+		},
 	});
-	const hotkey = useEffectEvent(action);
-	useEffect(() => {
-		let last = 0,
-			alone = false;
-		function panes(e: KeyboardEvent) {
-			if (e.key !== "Shift") {
-				alone = false;
-				last = 0;
-			} else if (!e.repeat)
-				alone = !e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey;
-			if (modal || e.isComposing || e.repeat) return;
-			if (e.ctrlKey && e.key === "Tab") {
-				e.preventDefault();
-				e.stopPropagation();
-				cycle(e.shiftKey);
-				return;
-			}
-			if (e.key !== "F6") return;
-			e.preventDefault();
-			e.stopPropagation();
-			const groups = [
-				".sessions",
-				".tree",
-				".activity",
-				".work .canvas",
-				".work .xterm",
-			];
-			const i = groups.findIndex((selector) =>
-				document.activeElement?.closest(selector),
-			);
-			for (let n = 1; n <= groups.length; n++) {
-				const group = document.querySelector(
-					groups[(i + (e.shiftKey ? -n : n) + groups.length) % groups.length],
-				);
-				if (!group?.getClientRects().length) continue;
-				const field =
-					group.querySelector<HTMLElement>("#prompt, .selected, textarea") ??
-					group.querySelector<HTMLElement>(
-						'button:not(:disabled),[tabindex="0"]',
-					);
-				if (field) {
-					field.focus();
-					return;
-				}
-			}
-		}
-		function down(e: KeyboardEvent) {
-			if (e.isComposing || e.repeat || e.defaultPrevented) return;
-			if (e.key === "Escape") {
-				show("");
-				fail("");
-				return;
-			}
-			if (e.key === "Shift") {
-				// Shift is tracked during capture, including events consumed by Monaco.
-				return;
-			}
-			alone = false;
-			last = 0;
-			if (modal) return;
-			const a = (Object.keys(bindings) as Action[]).find(
-				(k) => bindings[k] === chord(e),
-			);
-			if (a) {
-				e.preventDefault();
-				hotkey(a);
-			}
-		}
-		function up(e: KeyboardEvent) {
-			if (e.key === "Shift" && alone && !modal) {
-				const t = Date.now();
-				if (t - last < 400) show("Search everywhere");
-				last = t;
-				alone = false;
-			}
-		}
-		window.addEventListener("keydown", panes, true);
-		window.addEventListener("keydown", down);
-		window.addEventListener("keyup", up, true);
-		return () => {
-			window.removeEventListener("keydown", panes, true);
-			window.removeEventListener("keydown", down);
-			window.removeEventListener("keyup", up, true);
-		};
-	}, [modal, bindings]);
-	async function pick(r: Result) {
-		show("");
-		if (r.type === "Command") action(r.label as Action);
-		else if (r.id) navigate(r.id, r.seq);
-		else if (r.type === "File") view(true, r.label);
-		else if (r.type === "Branch") {
-			const result = await call("branch", id, r.label);
-			setTip({ ...result, name: r.label });
-			show("Branch");
+	async function pick(result: Result) {
+		showModal("");
+		if (result.type === "Command") action(result.label as Action);
+		else if (result.id) navigate(result.id, result.seq);
+		else if (result.type === "File") openView(true, result.label);
+		else if (result.type === "Branch") {
+			const branchInfo = await call("branch", id, result.label);
+			setTip({ ...branchInfo, name: result.label });
+			showModal("Branch");
 		} else {
-			const other = sessions.find((x) => x.cwd === r.label);
-			if (other) navigate(other.id);
+			const matchingSession = sessions.find(
+				(session) => session.cwd === result.label,
+			);
+			if (matchingSession) navigate(matchingSession.id);
 			else {
-				title(r.label);
-				show(r.type);
+				setDialogName(result.label);
+				showModal(result.type);
 			}
 		}
 	}
-	const files = useMemo(() => {
-		const files = new Set<string>();
-		if (editing)
-			for (const f of meta?.files || [])
-				if (f.startsWith(dir)) {
-					const sub = f.slice(dir.length);
-					files.add(sub.includes("/") ? `${sub.split("/")[0]}/` : sub);
-				}
-		return [...files].sort();
-	}, [dir, editing, meta]);
-	const points = detail.points;
 	return (
-		<main>
-			<header className="bar">
+		<main className="grid h-screen grid-rows-[47px_1fr_26px] overflow-hidden">
+			<header className="bar border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px]">
 				<div className="brand">
 					<PanelsTopLeft /> Grove
 				</div>
 				<button
 					type="button"
 					onClick={() => action("New session")}
-					title={s?.repo}
+					title={selectedSession?.repo}
 				>
 					<FolderOpen />
-					{s ? short(s.repo) : tr("リポジトリを開く", "Open repository")}
+					{selectedSession
+						? short(selectedSession.repo)
+						: tr("リポジトリを開く", "Open repository")}
 				</button>
 				<button
 					type="button"
 					className="search"
-					onClick={() => show("Search everywhere")}
+					onClick={() => showModal("Search everywhere")}
 				>
 					<Search /> {ja("Search everywhere")} <kbd>⇧ ⇧</kbd>
 				</button>
@@ -469,15 +183,15 @@ function App() {
 					type="button"
 					title={ja("Run tasks")}
 					data-testid="run-tasks"
-					disabled={!s}
-					onClick={() => show("Run tasks")}
+					disabled={!selectedSession}
+					onClick={() => showModal("Run tasks")}
 				>
 					<Run />
 				</button>
 				<button
 					type="button"
 					title={ja("Commands")}
-					onClick={() => show("Commands")}
+					onClick={() => showModal("Commands")}
 				>
 					<Command />
 				</button>
@@ -485,7 +199,7 @@ function App() {
 					type="button"
 					title={ja("Toggle terminal")}
 					className={terminal ? "selected" : ""}
-					onClick={() => toggle(!terminal)}
+					onClick={() => toggleTerminal(!terminal)}
 				>
 					<TerminalSquare />
 				</button>
@@ -493,106 +207,42 @@ function App() {
 					type="button"
 					title={ja("Key bindings")}
 					data-testid="settings"
-					onClick={() => show("Key bindings")}
+					onClick={() => showModal("Key bindings")}
 				>
 					<Settings2 />
 				</button>
 			</header>
 			<div
-				className="layout"
+				className="layout grid min-h-0"
 				style={{
-					gridTemplateColumns: `min(${left}px,25vw) 4px min(${middle}px,36vw) 4px 1fr`,
+					gridTemplateColumns: columns(left, middle),
 				}}
 			>
 				<aside>
-					<div className="bar caption">
-						{archive
-							? tr("アーカイブ", "Archive")
-							: tr("セッション", "Sessions")}
-						<div className="push" />
-						<button
-							type="button"
-							title={
-								archive
-									? tr("セッションに戻る", "Show sessions")
-									: tr("アーカイブを表示", "Show archive")
-							}
-							onClick={() => hide(!archive)}
-						>
-							<Archive />
-						</button>
-						<button
-							type="button"
-							title={ja("New session")}
-							onClick={() => action("New session")}
-						>
-							<Plus />
-						</button>
-					</div>
-					<section
-						className="sessions"
-						aria-label={tr("セッション一覧", "Session list")}
-					>
-						{sessions
-							.filter((r) => !!r.archived === archive)
-							.map((r) => (
-								<button
-									type="button"
-									key={r.id}
-									className={r.id === id ? "selected" : ""}
-									onClick={() => navigate(r.id)}
-									title={r.cwd}
-									aria-current={r.id === id ? "true" : undefined}
-								>
-									<i className={r.state} />
-									<span className="ellipsis">
-										{r.name}
-										<small>
-											{short(r.repo)} · {ja(r.state)}
-										</small>
-									</span>
-								</button>
-							))}
-					</section>
-					{s && (
-						<div className="bar manage">
-							<button
-								type="button"
-								onClick={() => {
-									title(s.name);
-									show("Rename");
-								}}
-							>
-								<Pencil />
-								{tr("名前を変更", "Rename")}
-							</button>
-							<button
-								type="button"
-								disabled={active}
-								onClick={() => {
-									void call("archive", id, !s.archived);
-									hide(!s.archived);
-								}}
-							>
-								<Archive />
-								{s.archived
-									? tr("復元", "Restore")
-									: tr("アーカイブ", "Archive")}
-							</button>
-						</div>
-					)}
+					<SessionList
+						sessions={sessions}
+						id={id}
+						archive={archive}
+						showArchive={showArchive}
+						navigate={navigate}
+						create={() => action("New session")}
+						rename={(name) => {
+							setDialogName(name);
+							showModal("Rename");
+						}}
+					/>
 					<div className="tabs">
 						<button
 							type="button"
 							className={!editing ? "active" : ""}
-							onClick={() => view(false)}
+							onClick={() => openView(false)}
 						>
 							{tr("変更", "Changes")} {changes.length}
 						</button>
 						<button
 							type="button"
 							className={editing ? "active" : ""}
-							onClick={() => view(true)}
+							onClick={() => openView(true)}
 						>
 							{tr("ファイル", "Files")}
 						</button>
@@ -611,203 +261,69 @@ function App() {
 						files={files}
 						current={current}
 						dir={dir}
-						folder={folder}
-						view={view}
+						folder={setDirectory}
+						view={openView}
 					/>
 				</aside>
-				<Grip value={left} set={width} min={180} max={400} />
-				{s ? (
+				<Grip
+					value={left}
+					set={setSidebarWidth}
+					min={sidebar.min}
+					max={sidebar.max}
+				/>
+				{selectedSession ? (
 					<Activity
-						key={id + String(until ?? "")}
+						key={id + String(historyCursor ?? "")}
 						detail={detail}
-						s={s}
-						until={until}
-						page={page}
+						s={selectedSession}
+						until={historyCursor}
+						page={setHistoryCursor}
 						rev={meta?.rev || ""}
-						open={(n) => {
-							if (safe()) {
-								dirty.current = false;
-								from(n.base === s.base ? "" : n.base);
-								to(n.target === meta?.rev ? "" : n.target);
-								edit(false);
-								select(n.path);
-								jump({ ...n });
-							}
+						open={(note) => {
+							if (openNote(note) && note.side === "old") setSplit(true);
 						}}
 					/>
 				) : (
 					<div />
 				)}
-				<Grip value={middle} set={size} min={280} max={680} />
+				<Grip
+					value={middle}
+					set={setActivityWidth}
+					min={activityPane.min}
+					max={activityPane.max}
+				/>
 				<section className="panel work">
-					<div className="tabs">
-						<SquareStack />
-						{editing ? tr("エディター", "Editor") : tr("レビュー", "Review")}
-						<ChevronRight />
-						<span className="ellipsis">{current || s?.name}</span>
-						<div className="push" />
-						{!editing && (
-							<>
-								<button
-									type="button"
-									title={tr("左右に並べる", "Side by side")}
-									className={split ? "selected" : ""}
-									onClick={() => divide(true)}
-								>
-									<Columns2 />
-								</button>
-								<button
-									type="button"
-									title={tr("統合表示", "Unified")}
-									className={!split ? "selected" : ""}
-									onClick={() => divide(false)}
-								>
-									<Rows2 />
-								</button>
-							</>
-						)}
-					</div>
-					{!editing && (
-						<div className="bar revisions">
-							<GitCommitHorizontal />
-							<select
-								aria-label={tr("比較元", "From")}
-								value={old}
-								onChange={(e) => from(e.target.value)}
-							>
-								<option value="">
-									{tr("基準", "Base")} · {s?.base.slice(0, 7)}
-								</option>
-								{tip && (
-									<option value={tip.hash}>
-										{tip.name} · {tip.hash.slice(0, 7)}
-									</option>
-								)}
-								{points.map((p) => (
-									<option key={p.rev + p.label + p.time} value={p.rev}>
-										{ja(p.label)} {clock(p.time)} · {p.rev.slice(0, 7)}
-									</option>
-								))}
-							</select>
-							→
-							<select
-								aria-label={tr("比較先", "To")}
-								value={target}
-								onChange={(e) => to(e.target.value)}
-							>
-								<option value="">
-									{tr("作業ツリー", "Worktree")} · {meta?.rev.slice(0, 7)}
-								</option>
-								{points.map((p) => (
-									<option key={p.rev + p.label + p.time} value={p.rev}>
-										{ja(p.label)} {clock(p.time)} · {p.rev.slice(0, 7)}
-									</option>
-								))}
-							</select>
-							{current && (
-								<button
-									type="button"
-									title={tr("エディターで開く", "Open in editor")}
-									onClick={() => view(true, current)}
-								>
-									<FileCode2 />
-								</button>
-							)}
-						</div>
-					)}
-					<div className="canvas">
-						<Suspense
-							fallback={
-								<div className="hint">
-									{tr("エディターを開いています…", "Opening editor…")}
-								</div>
-							}
-						>
-							{current && data?.key === key ? (
-								isImage ? (
-									<div className="image-preview">
-										{warning || (
-											<img
-												src={data.after}
-												alt={current}
-												onError={() =>
-													warn(
-														tr(
-															"画像を読み込めませんでした",
-															"Could not load the image",
-														),
-													)
-												}
-											/>
-										)}
-									</div>
-								) : (
-									<Code
-										revisionKey={key}
-										anchor={
-											anchor?.path === current && anchor.target === rev
-												? anchor
-												: undefined
-										}
-										session={id}
-										key={key}
-										path={current}
-										before={data.before}
-										after={data.after}
-										split={split}
-										onDirty={(d) => {
-											dirty.current = d;
-										}}
-										onSave={
-											compiled
-												? undefined
-												: async (text) => {
-														await call("write", id, current, data.after, text);
-														load((now) =>
-															now?.key === key ? { ...data, after: text } : now,
-														);
-														refresh((n) => n + 1);
-													}
-										}
-										onComment={
-											editing
-												? undefined
-												: (side, start, end, code, text) =>
-														call("note", id, {
-															path: current,
-															oldPath: previous ?? current,
-															side,
-															start,
-															end,
-															code,
-															text,
-															base,
-															target: rev,
-														})
-										}
-									/>
-								)
-							) : (
-								<div className="blank">
-									<Check />
-									{warning ||
-										(current
-											? tr("読み込み中…", "Loading…")
-											: editing
-												? tr("ファイルを選択してください", "Choose a file")
-												: tr("変更はありません", "No changes to review"))}
-								</div>
-							)}
-						</Suspense>
-					</div>
-					{s && terminal && (
-						<Grip vertical value={bottom} set={height} min={110} max={450} />
+					<ReviewToolbar
+						editing={editing}
+						current={current}
+						sessionName={selectedSession?.name}
+						base={selectedSession?.base}
+						worktree={meta?.rev}
+						split={split}
+						divide={setSplit}
+						old={baseRevision}
+						target={target}
+						from={setBaseRevision}
+						to={setTargetRevision}
+						tip={tip}
+						points={detail.points}
+						open={(path) => openView(true, path)}
+					/>
+					<EditorCanvas split={split} canvas={canvas} />
+					{selectedSession && terminal && (
+						<Grip
+							vertical
+							value={bottom}
+							set={setTerminalHeight}
+							min={terminalPane.min}
+							max={terminalPane.max}
+						/>
 					)}
 					{opened.map((sid) => (
 						<div
 							key={sid}
 							hidden={!terminal || sid !== id}
-							style={{ height: bottom, maxHeight: "45vh" }}
+							style={{ height: bottom, maxHeight: terminalPane.cap }}
 						>
 							<Suspense>
 								<Shell id={sid} />
@@ -822,25 +338,29 @@ function App() {
 					? tr("ブランチ未選択", "Detached HEAD")
 					: meta?.branch}
 				<GitCommitHorizontal />
-				{meta?.head.slice(0, 8)}
+				{meta?.head.slice(0, STATUS_HASH_LENGTH)}
 				{updating && <span role="status">{tr("更新中…", "Refreshing…")}</span>}
-				<span className="push ellipsis">{s?.cwd}</span>
+				<span className="push ellipsis">{selectedSession?.cwd}</span>
 			</footer>
 			{modal && (
-				<Modal key={modal} title={ja(modal)} close={() => show("")}>
+				<Modal key={modal} title={ja(modal)} close={() => showModal("")}>
 					{error && (
-						<button type="button" className="toast" onClick={() => fail("")}>
+						<button
+							type="button"
+							className="toast"
+							onClick={() => reportError("")}
+						>
 							{error} ×
 						</button>
 					)}
 					{modal === "Run tasks" ? (
-						s ? (
+						selectedSession ? (
 							<RunTasks
 								id={id}
-								busy={active || !!s.archived}
+								busy={active || !!selectedSession.archived}
 								done={() => {
-									page(undefined);
-									show("");
+									setHistoryCursor(undefined);
+									showModal("");
 								}}
 							/>
 						) : (
@@ -860,176 +380,35 @@ function App() {
 						<section className="dialog">
 							<h3>{ja(modal)}</h3>
 							{modal === "Key bindings" ? (
-								<>
-									<label className="bar">
-										言語 / Language
-										<select
-											aria-label="言語 / Language"
-											className="push"
-											value={english ? "en" : "ja"}
-											onChange={(e) => {
-												if (dirty.current) {
-													fail(
-														tr(
-															"先にファイルを保存してください",
-															"Save the file first",
-														),
-													);
-													return;
-												}
-												localStorage.setItem("grove.locale", e.target.value);
-												dirty.current = false;
-												location.reload();
-											}}
-										>
-											<option value="ja">日本語</option>
-											<option value="en">English</option>
-										</select>
-									</label>
-									{(Object.keys(bindings) as Action[]).map((a) => (
-										<label className="bar" key={a}>
-											{ja(a)}
-											<input
-												className="push"
-												readOnly
-												value={bindings[a]}
-												onKeyDown={(e) => {
-													if (
-														[
-															"Control",
-															"Alt",
-															"Meta",
-															"Shift",
-															"Tab",
-															"Escape",
-														].includes(e.key)
-													)
-														return;
-													e.preventDefault();
-													if (!e.ctrlKey && !e.altKey && !e.metaKey) return;
-													const next = chord(e.nativeEvent);
-													const conflict = (
-														Object.keys(bindings) as Action[]
-													).find((k) => k !== a && bindings[k] === next);
-													if (conflict) {
-														fail(
-															tr(
-																"すでに割り当て済み　",
-																"Already assigned to ",
-															) + ja(conflict),
-														);
-														return;
-													}
-													fail("");
-													bind({ ...bindings, [a]: next });
-												}}
-											/>
-										</label>
-									))}
-									<button type="button" onClick={() => bind(shortcuts)}>
-										{tr("初期設定に戻す", "Reset defaults")}
-									</button>
-								</>
+								<Settings
+									dirty={canvas.dirty.current}
+									bindings={bindings}
+									bind={setBindings}
+									fail={reportError}
+								/>
 							) : ["Rename", "New session"].includes(modal) ? (
-								<form
-									onSubmit={async (e) => {
-										e.preventDefault();
-										if (busy) return;
-										lock(true);
-										try {
-											if (modal === "Rename") {
-												await call("rename", id, name);
-												show("");
-											} else {
-												const r = await call("create", repo, name);
-												hide(false);
-												navigate(r.id);
-											}
-										} finally {
-											lock(false);
-										}
+								<SessionForm
+									modal={modal}
+									id={id}
+									initialRepo={selectedSession?.repo ?? ""}
+									initialName={name}
+									close={() => showModal("")}
+									created={(id) => {
+										showArchive(false);
+										navigate(id);
 									}}
-								>
-									{modal === "New session" && (
-										<>
-											<label htmlFor="repository">
-												{tr("Git リポジトリ", "Git repository")}
-											</label>
-											<div className="bar">
-												<input
-													id="repository"
-													required
-													autoFocus
-													data-testid="repo"
-													placeholder="/path/to/repository"
-													value={repo}
-													onChange={(e) => path(e.target.value)}
-												/>
-												<button
-													type="button"
-													onClick={async () =>
-														path((await call("choose")) || repo)
-													}
-												>
-													<FolderOpen />
-													{tr("参照", "Browse")}
-												</button>
-											</div>
-										</>
-									)}
-									<label htmlFor="sessionName">
-										{tr("セッション名", "Session name")}
-									</label>
-									<input
-										id="sessionName"
-										autoFocus={modal === "Rename"}
-										value={name}
-										placeholder={tr("任意", "Optional")}
-										onChange={(e) => title(e.target.value)}
-									/>
-									{modal === "New session" && (
-										<p>
-											{tr(
-												"信頼できるリポジトリを選択してください。HEAD から専用の作業ツリーを作成します。無視対象を除く未追跡ファイルも履歴に残ります。",
-												"Choose a trusted repository. Grove creates a worktree from HEAD. History includes untracked files unless Git ignores them.",
-											)}
-										</p>
-									)}
-									<div className="bar">
-										<button type="button" onClick={() => show("")}>
-											{tr("キャンセル", "Cancel")}
-										</button>
-										<button
-											type="submit"
-											className="primary push"
-											disabled={busy}
-											data-testid="create"
-										>
-											{busy
-												? tr("処理中…", "Opening…")
-												: modal === "Rename"
-													? tr("保存", "Save")
-													: tr("セッションを作成", "Create session")}
-										</button>
-									</div>
-								</form>
+								/>
 							) : modal === "Branch" && tip ? (
 								<>
 									<pre>
-										{tip.name} · {tip.hash.slice(0, 12)}
+										{tip.name} · {tip.hash.slice(0, BRANCH_HASH_LENGTH)}
 										{"\n"}
 										{tip.subject}
 									</pre>
 									<button
 										type="button"
 										onClick={() => {
-											if (!safe()) return;
-											dirty.current = false;
-											edit(false);
-											from(tip.hash);
-											to("");
-											select("");
-											show("");
+											compare(tip.hash);
 										}}
 									>
 										{tr("作業ツリーと比較", "Compare with working tree")}
@@ -1043,7 +422,7 @@ function App() {
 				</Modal>
 			)}
 			{error && !modal && (
-				<button type="button" className="toast" onClick={() => fail("")}>
+				<button type="button" className="toast" onClick={() => reportError("")}>
 					{error} ×
 				</button>
 			)}

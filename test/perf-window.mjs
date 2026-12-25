@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { app } from "electron";
+import { logger } from "../out/platform/logger.js";
 
 const tmp = process.env.GROVE_BENCH;
 assert(tmp);
@@ -18,7 +19,7 @@ function add(key, x) {
 	const value = Math.round(x * 10) / 10;
 	samples[key] ??= [];
 	samples[key].push(value);
-	console.error(key, value);
+	logger.error(key, value);
 }
 void app
 	.whenReady()
@@ -119,7 +120,7 @@ void app
 				const active = await js(
 					"({focused:document.activeElement?.outerHTML.slice(0,150),dialog:document.querySelector('dialog')?.outerHTML.slice(0,160),search:!!document.querySelector('[data-testid=search]')})",
 				);
-				console.error("unfocused", active);
+				logger.error("unfocused", active);
 				add(`${prefix}miss`, elapsed(t));
 				if (active.search)
 					await js("document.querySelector('[data-testid=search]').focus()");
@@ -261,6 +262,6 @@ void app
 		win.close();
 	})
 	.catch((e) => {
-		console.error(e);
+		logger.error(e);
 		app.exit(1);
 	});

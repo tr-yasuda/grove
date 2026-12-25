@@ -1,0 +1,122 @@
+import { randomUUID } from "node:crypto";
+import type { AgentEvent, ServerParams, RequestId } from "./protocol.ts";
+
+// A truncated patch cannot be safely approved.
+const MAX_APPROVAL_PATCH_CHARS = 65_536;
+const APPROVAL_JSON_INDENT = 2;
+type PendingPrompt = { request: RequestId; respond: (value: string) => void };
+
+export class ServerRequests {
+	private prompts = new Map<string, PendingPrompt>();
+	private emit: (event: AgentEvent) => void;
+	private send: (message: object) => void;
+	private pendingPatches: ReadonlyMap<string, string>;
+	constructor(
+		emit: (event: AgentEvent) => void,
+		send: (message: object) => void,
+		pendingPatches: ReadonlyMap<string, string>,
+	) {
+		this.emit = emit;
+		this.send = send;
+		this.pendingPatches = pendingPatches;
+	}
+	clear() {
+		this.prompts.clear();
+	}
+	answer(id: string, value: string) {
+		const prompt = this.prompts.get(id);
+		if (!prompt) throw new Error("このリクエストはすでに終了しています。");
+		prompt.respond(value);
+		this.prompts.delete(id);
+	}
+
+	resolve(requestId: RequestId | undefined) {
+		for (const [key, prompt] of this.prompts) {
+			if (prompt.request !== requestId) continue;
+			this.prompts.delete(key);
+			this.emit({
+				kind: "resolved",
+				id: key,
+				text: "Codex がリクエストを終了しました。",
+			});
+		}
+	}
+	handle(method: string, params: ServerParams, request: RequestId) {
+		const reply = (result: object) => this.send({ id: request, result });
+		const ask = (event: AgentEvent, respond: PendingPrompt["respond"]) => {
+			const id = randomUUID();
+			this.prompts.set(id, { request, respond });
+			this.emit({ ...event, id });
+		};
+		if (method === "item/tool/requestUserInput") {
+			const questions = params.questions;
+			if (!questions?.length || questions.some((question) => question.isSecret))
+				return false;
+			const answersByQuestion = new Map<string, { answers: string[] }>();
+			const askNextQuestion = (questionIndex: number) => {
+				const question = questions[questionIndex];
+				if (!question)
+					return reply({ answers: Object.fromEntries(answersByQuestion) });
+				const text = [
+					question.question,
+					...(question.options ?? []).map((option) =>
+						[option.label, option.description].filter(Boolean).join(" • "),
+					),
+				].join("\n");
+				ask({ kind: "input", text }, (value) => {
+					answersByQuestion.set(question.id, { answers: [value] });
+					askNextQuestion(questionIndex + 1);
+				});
+			};
+			askNextQuestion(0);
+			return true;
+		}
+		const isPermissionRequest = method === "item/permissions/requestApproval";
+		if (
+			!isPermissionRequest &&
+			method !== "item/fileChange/requestApproval" &&
+			method !== "item/commandExecution/requestApproval"
+		)
+			return false;
+		const approvalOptions = (
+			isPermissionRequest
+				? ["decline", "accept"]
+				: ["decline", "accept", "cancel"]
+		).filter(
+			(option) =>
+				!params.availableDecisions ||
+				params.availableDecisions.includes(option),
+		);
+		if (!approvalOptions.length) return false;
+		let text = `${method + (isPermissionRequest ? "（このターンのみ）" : "")}\n${JSON.stringify(params, null, APPROVAL_JSON_INDENT)}`;
+		if (method === "item/fileChange/requestApproval") {
+			const patch = params.itemId
+				? this.pendingPatches.get(params.itemId)
+				: undefined;
+			if (patch && patch.length <= MAX_APPROVAL_PATCH_CHARS)
+				text += `\n${patch}`;
+			else {
+				text +=
+					"\n差分を取得できないか、大きすぎて確認できないため、この変更は許可できません。";
+				if (approvalOptions.includes("accept"))
+					approvalOptions.splice(approvalOptions.indexOf("accept"), 1);
+			}
+		}
+		if (!approvalOptions.length) return false;
+		ask({ kind: "approval", text, options: approvalOptions }, (value) => {
+			if (!approvalOptions.includes(value))
+				throw new Error("承認の選択肢が無効です。");
+			if (isPermissionRequest) {
+				const requestedPermissions = Object.entries(
+					params.permissions ?? {},
+				).filter(([, permission]) => permission != null);
+				reply({
+					permissions:
+						value === "accept" ? Object.fromEntries(requestedPermissions) : {},
+					scope: "turn",
+				});
+			} else reply({ decision: value });
+		});
+		return true;
+	}
+}
