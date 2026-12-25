@@ -23,13 +23,14 @@ import {
 	type Side,
 } from "./selection.ts";
 
-const FOLDING_LIMIT_UTF16 = 1_000_000;
+import {
+	Comparison,
+	FOLDING_LIMIT_UTF16,
+	type ReviewText,
+} from "./comparison.ts";
 const DIFF_CONTEXT_LINES = 5;
-export type DiffReviewProps = {
-	revisionKey: string;
+export type DiffReviewProps = ReviewText & {
 	path: string;
-	before: string;
-	after: string;
 	split: boolean;
 	anchor?: Omit<Anchor, "code">;
 	onComment?: AddComment;
@@ -38,12 +39,14 @@ type DiffHost = {
 	node: HTMLDivElement;
 	view: editor.IStandaloneDiffEditor;
 	comment?: () => void;
+	retained?: Comparison;
 	disposed: boolean;
 };
 
 // Keep Monaco's two editors mounted. Each revision owns only its comparison,
 // listeners and review controls, including any in-flight form submissions.
-export function DiffReview(props: DiffReviewProps) {
+export type LoadingReview = { loading: true; session: string };
+export function DiffReview(props: DiffReviewProps | LoadingReview) {
 	const host = useRef<HTMLDivElement>(null);
 	const [diffHost, setDiffHost] = useState<DiffHost>();
 	useLayoutEffect(() => {
@@ -73,19 +76,37 @@ export function DiffReview(props: DiffReviewProps) {
 		setDiffHost(binding);
 		return () => {
 			binding.disposed = true;
+			binding.retained?.dispose();
+			binding.retained = undefined;
 			for (const action of commentActions) action.dispose();
 			view.setModel(null);
 			view.dispose();
 		};
 	}, []);
+	useLayoutEffect(() => {
+		if (
+			diffHost?.retained &&
+			diffHost.retained.snapshot.session !== props.session
+		) {
+			diffHost.retained.dispose();
+			diffHost.retained = undefined;
+		}
+	}, [diffHost, props.session]);
+	const loading = "loading" in props;
 	return (
-		<div className={editorFrame}>
-			{diffHost && (
-				<RevisionControls
-					key={props.revisionKey}
-					{...props}
-					diffHost={diffHost}
-				/>
+		<div className={editorFrame} aria-busy={loading}>
+			{loading ? (
+				<div className={editorToolbar} role="status">
+					{tr("読み込み中…", "Loading…")}
+				</div>
+			) : (
+				diffHost && (
+					<RevisionControls
+						key={props.revisionKey}
+						{...props}
+						diffHost={diffHost}
+					/>
+				)
 			)}
 			<div className={editorHost} ref={host} />
 		</div>
@@ -159,8 +180,11 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 			else setError("");
 		};
 		node.addEventListener("pointerdown", track, true);
-		const original = editor.createModel(before, lang);
-		const modified = editor.createModel(after, lang);
+		const comparison = diffHost.retained?.matches(latest.current, lang)
+			? diffHost.retained
+			: new Comparison(view, latest.current, lang);
+		if (comparison === diffHost.retained) diffHost.retained = undefined;
+		const { modified } = comparison;
 		active.current = modified.getValueLength() ? "new" : "old";
 		const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
 			active.current = "old";
@@ -168,8 +192,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 		const modifiedFocus = view.getModifiedEditor().onDidFocusEditorText(() => {
 			active.current = "new";
 		});
-		const comparison = view.createViewModel({ original, modified });
-		view.setModel(comparison);
+		view.setModel(comparison.viewModel);
 		let firstUpdate = true;
 		const updateChanges = () => {
 			const changes = view.getLineChanges();
@@ -192,10 +215,12 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 			originalFocus.dispose();
 			modifiedFocus.dispose();
 			if (!diffHost.disposed) view.setModel(null);
-			// Cancel pending diff work before releasing either text model.
-			comparison.dispose();
-			original.dispose();
-			modified.dispose();
+			// A detached completed diff can be rebound after Git revalidates the
+			// next request. Never retain an incomplete job or any pane listeners.
+			if (!diffHost.disposed && comparison.retainable && !firstUpdate) {
+				diffHost.retained?.dispose();
+				diffHost.retained = comparison;
+			} else comparison.dispose();
 		};
 	}, [path, before, after, comment, node, view, diffHost]);
 	useLayoutEffect(() => {

@@ -11,6 +11,7 @@ type Props = {
 	initialName: string;
 	close: () => void;
 	created: (id: string) => void;
+	refreshPending?: () => void;
 };
 export function SessionForm({
 	id,
@@ -19,6 +20,7 @@ export function SessionForm({
 	initialName,
 	close,
 	created,
+	refreshPending,
 }: Props) {
 	const [repo, setRepository] = useState(initialRepo);
 	const [name, setName] = useState(initialName);
@@ -57,6 +59,7 @@ export function SessionForm({
 				} catch (error) {
 					if (active.current) setError(String(error));
 				} finally {
+					if (modal === "New session") refreshPending?.();
 					if (active.current) setBusy(false);
 				}
 			}}

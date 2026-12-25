@@ -259,10 +259,10 @@ export class Codex {
 		this.finish?.(aborted());
 	}
 
-	answer(id: string, value: string) {
+	answer(id: string, value: string, beforeReply?: () => void) {
 		if (this.stopping)
 			throw new Error("このリクエストはすでに終了しています。");
-		this.requests.answer(id, value);
+		this.requests.answer(id, value, beforeReply);
 	}
 	private started(id: string) {
 		if (!this.thread || this.turn === id) return;

@@ -1,14 +1,23 @@
 import type { Api } from "../../src/service.ts";
 type Calls = Api & {
 	choose: () => string | undefined;
-	terminal: (id: string, x: number, y: number, resizeOnly?: boolean) => void;
+	terminal: (
+		id: string,
+		x: number,
+		y: number,
+		resizeOnly?: boolean,
+		consumer?: string,
+	) => void;
 	input: (id: string, text: string) => void;
+	terminalDrained: (id: string, token: string) => void;
 };
 declare global {
 	interface Window {
 		grove: {
 			invoke: (key: string, ...args: unknown[]) => Promise<unknown>;
-			on: (cb: (id: string, data?: string) => void) => () => void;
+			on: (
+				cb: (id: string, data?: string, drainToken?: string) => void,
+			) => () => void;
 		};
 	}
 }

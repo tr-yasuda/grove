@@ -322,3 +322,140 @@ it("never remounts an obsolete editor when returning to a file during another re
 	await act(async () => reopened.resolve("changed on disk"));
 	expect(preview()).toBe("changed on disk");
 });
+
+it("retries the same diff without changing its revisions or dropping a pinned comparison", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	let diffAttempts = 0;
+	const invoke = vi
+		.spyOn(window.grove, "invoke")
+		.mockImplementation(async (method, ...args) => {
+			if (method === "diff" && ++diffAttempts === 1)
+				throw new Error("temporary failure");
+			return previousInvoke(method, ...args);
+		});
+	await act(async () => result.current.setBaseRevision("branch-tip"));
+	expect(result.current.canvas.warning).toContain("temporary failure");
+	await act(async () => result.current.canvas.retryCanvas());
+	expect(result.current.canvas.warning).toBe("");
+	expect(preview()).toBe("bravo-1");
+	const expectedRequest = [
+		"diff",
+		"bravo",
+		"branch-tip",
+		"bravo-1",
+		"index.ts",
+		"index.ts",
+	];
+	expect(invoke.mock.calls.filter(([method]) => method === "diff")).toEqual([
+		expectedRequest,
+		expectedRequest,
+	]);
+});
+
+it("refresh retries a failed diff with the same tree and the same path", async () => {
+	const { result, revisions, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	let failNext = true;
+	vi.spyOn(window.grove, "invoke").mockImplementation(
+		async (method, ...args) => {
+			if (method === "diff" && failNext) {
+				failNext = false;
+				throw new Error("busy");
+			}
+			return previousInvoke(method, ...args);
+		},
+	);
+	revisions.set("bravo", "bravo-next");
+	await act(async () => result.current.refreshChanges());
+	expect(result.current.canvas.warning).toContain("busy");
+	await act(async () => result.current.refreshChanges());
+	expect(result.current.canvas.warning).toBe("");
+	expect(preview()).toBe("bravo-next");
+});
+
+it("shows checkout errors until retried without reporting an empty comparison", async () => {
+	const { result, preview } = await openTwoReviews();
+	const previousInvoke = window.grove.invoke;
+	let failNext = true;
+	vi.spyOn(window.grove, "invoke").mockImplementation(
+		async (method, ...args) => {
+			if (method === "inspect" && failNext) {
+				failNext = false;
+				throw new Error("cannot inspect checkout");
+			}
+			return previousInvoke(method, ...args);
+		},
+	);
+	await act(async () => result.current.refreshChanges());
+	expect(result.current.canvas.warning).toContain("cannot inspect checkout");
+	await act(async () => result.current.canvas.retryCanvas());
+	expect(result.current.canvas.warning).toBe("");
+	expect(preview()).toBe("bravo-1");
+});
+
+it("ignores an abandoned retry after another session has a dirty editor", async () => {
+	const { result, navigate, preview } = await openTwoReviews();
+	const abandoned = deferred<string>();
+	const previousInvoke = window.grove.invoke;
+	let bravoReads = 0;
+	const invoke = vi
+		.spyOn(window.grove, "invoke")
+		.mockImplementation(async (method, ...args) => {
+			if (method === "read") {
+				if (args[0] === "alpha") return "alpha baseline";
+				if (++bravoReads === 1) throw new Error("temporary read error");
+				return abandoned.promise;
+			}
+			return previousInvoke(method, ...args);
+		});
+	await act(async () => result.current.openView(true, "index.ts"));
+	expect(result.current.canvas.warning).toContain("temporary read error");
+	await act(async () => result.current.openView(true, "index.ts"));
+	expect(bravoReads).toBe(2);
+	await navigate("alpha");
+	await act(async () => result.current.openView(true, "index.ts"));
+	result.current.canvas.dirty.current = true;
+	await act(async () => abandoned.resolve("abandoned response"));
+	await act(async () => result.current.refreshChanges());
+	expect(preview()).toBe("alpha baseline");
+	expect(result.current.canvas.warning).toBe("");
+	expect(result.current.canvas.dirty.current).toBe(true);
+	expect(
+		invoke.mock.calls.filter(
+			([method, session]) => method === "read" && session === "alpha",
+		),
+	).toHaveLength(1);
+});
+
+it("closes a completed creation form even if a dirty editor prevents navigation", async () => {
+	const { result } = await openTwoReviews();
+	act(() => result.current.showModal("New session"));
+	result.current.canvas.dirty.current = true;
+	const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+	act(() => result.current.activateSession("created"));
+	expect(confirm).toHaveBeenCalledOnce();
+	expect(result.current.modal).toBe("");
+	expect(result.current.id).toBe("bravo");
+	expect(result.current.canvas.dirty.current).toBe(true);
+});
+
+it("reveals search results in their own folder without leaving a dirty file after cancellation", async () => {
+	const { result } = await openTwoReviews();
+	const originalInvoke = window.grove.invoke;
+	vi.spyOn(window.grove, "invoke").mockImplementation(
+		async (method, ...args) =>
+			method === "read" ? "text" : originalInvoke(method, ...args),
+	);
+	await act(async () => result.current.openView(true, "src/core/entry.ts"));
+	expect(result.current.dir).toBe("src/core/");
+	act(() => result.current.setDirectory("other/"));
+	await act(async () => result.current.openView(true, "src/core/entry.ts"));
+	expect(result.current.dir).toBe("src/core/");
+	result.current.canvas.dirty.current = true;
+	vi.spyOn(window, "confirm").mockReturnValue(false);
+	await act(async () => result.current.openView(true, "tests/new.ts"));
+	expect(result.current.dir).toBe("src/core/");
+	expect(result.current.current).toBe("src/core/entry.ts");
+	expect(result.current.canvas.dirty.current).toBe(true);
+});

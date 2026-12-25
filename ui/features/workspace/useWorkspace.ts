@@ -1,3 +1,4 @@
+import { usePreview } from "./usePreview.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import type { Detail } from "../activity/Activity.tsx";
@@ -17,6 +18,9 @@ function retainList(previous: string[] | undefined, latest: string[]) {
 		previous.every((value, index) => value === latest[index])
 		? previous
 		: latest;
+}
+function parentDirectory(path: string) {
+	return path.slice(0, path.lastIndexOf("/") + 1);
 }
 const emptyDetail = { events: [], notes: [], points: [], asks: [] };
 export function useWorkspace() {
@@ -42,13 +46,10 @@ export function useWorkspace() {
 		[comparison, setComparison] = useState<Comparison>();
 	const [editing, setEditing] = usePref("editing", false),
 		[file, selectFile] = usePref("selected", ""),
-		[dir, setDirectory] = useState("");
-	const [preview, setPreview] = useState<{
-			key: string;
-			before?: string;
-			after: string;
-		}>(),
-		[warning, setWarning] = useState("");
+		[dir, setDirectory] = useState(() =>
+			editing ? parentDirectory(file) : "",
+		);
+	const [inspectionFailure, setInspectionFailure] = useState("");
 	const [gitVersion, invalidateGit] = useState(0),
 		[sessionVersion, invalidateSession] = useState(0);
 	const restoredReview = useRef<
@@ -89,6 +90,13 @@ export function useWorkspace() {
 			)
 		);
 	}
+	function activateSession(createdId: string) {
+		// Registration already succeeded. Cancelling navigation must not leave
+		// a completed form open for a second submission.
+		showModal("");
+		showArchive(false);
+		navigate(createdId);
+	}
 	function navigate(next: string, seq?: number) {
 		if (next !== id && !canLeaveFile()) return;
 		if (next !== id) {
@@ -109,6 +117,7 @@ export function useWorkspace() {
 				saved?.preview && !saved.editing
 					? { sessionId: next, version: gitVersion, lastTurn: saved.lastTurn }
 					: undefined;
+			setInspectionFailure("");
 			setRefreshing(!!saved);
 			setPreview(saved?.preview);
 			selectSession(next);
@@ -198,6 +207,7 @@ export function useWorkspace() {
 		let live = true;
 		setRefreshing(true);
 		const refresh = () => {
+			setInspectionFailure("");
 			restoredReview.current = undefined;
 			void call("inspect", id)
 				.then((latestMetadata) => {
@@ -213,6 +223,7 @@ export function useWorkspace() {
 				})
 				.catch((error) => {
 					if (live) {
+						setInspectionFailure(String(error));
 						setMetadata(undefined);
 						setComparison(undefined);
 						reportError(String(error));
@@ -276,39 +287,25 @@ export function useWorkspace() {
 		changes.find((change) => change.path === file) ?? changes[0];
 	const current = editing ? file : selectedChange?.path,
 		previous = editing ? "" : selectedChange?.oldPath;
-	const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
-	const compiled = editing && /\.class$/i.test(current || "");
-	const key = JSON.stringify([
-		id,
-		current,
-		previous,
-		editing ? null : [base, rev],
-	]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: key includes revisions for diff only, preserving dirty editor buffers.
-	useEffect(() => {
-		let live = true;
-		setWarning("");
-		if (current && !editing && preview?.key === key) return;
-		if (current) {
-			const read = isImage
-				? call("image", id, current).then((after) => ({ after }))
-				: compiled
-					? call("bytecode", id, current).then((after) => ({ after }))
-					: editing
-						? call("read", id, current).then((after) => ({ after }))
-						: call("diff", id, base, rev, current, previous ?? current);
-			void read
-				.then((content) => {
-					if (live) setPreview({ ...content, key });
-				})
-				.catch((error) => {
-					if (live) setWarning(String(error));
-				});
-		}
-		return () => {
-			live = false;
-		};
-	}, [key]);
+	const {
+		preview,
+		setPreview,
+		key,
+		compiled,
+		isImage,
+		warning,
+		setWarning,
+		retryPreview,
+	} = usePreview({ id, current, previous, editing, base, rev });
+	const reviewFailure =
+		!editing && (matchingComparison?.error || (!target && inspectionFailure));
+	function retryCanvas() {
+		if (reviewFailure) {
+			setInspectionFailure("");
+			setComparison(undefined);
+			invalidateGit((version) => version + 1);
+		} else retryPreview();
+	}
 	async function saveFile(text: string) {
 		if (saving.current || !editing || !current || preview?.key !== key)
 			throw new Error(
@@ -328,7 +325,12 @@ export function useWorkspace() {
 		}
 	}
 	function openView(isFile: boolean, path = "") {
-		if (editing === isFile && path === file) {
+		if (
+			editing === isFile &&
+			(path === file || (warning && path === current))
+		) {
+			if (isFile && path) setDirectory(parentDirectory(path));
+			retryPreview();
 			showModal("");
 			return;
 		}
@@ -336,6 +338,7 @@ export function useWorkspace() {
 		dirty.current = false;
 		// Never reuse a mutable buffer across A → B → A while B is loading.
 		if (editing || isFile) setPreview(undefined);
+		if (isFile && path) setDirectory(parentDirectory(path));
 		setEditing(isFile);
 		selectFile(path);
 		showModal("");
@@ -397,6 +400,7 @@ export function useWorkspace() {
 		}
 	}
 	function refreshChanges() {
+		retryPreview();
 		setTargetRevision("");
 		setBaseRevision("");
 		invalidateGit((version) => version + 1);
@@ -411,6 +415,7 @@ export function useWorkspace() {
 		reportError,
 		archive,
 		showArchive,
+		activateSession,
 		detail,
 		historyCursor,
 		setHistoryCursor,
@@ -441,8 +446,9 @@ export function useWorkspace() {
 			preview,
 			key,
 			isImage,
-			comparing,
-			warning: (!editing && matchingComparison?.error) || warning,
+			comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
+			warning: reviewFailure || warning,
+			retryCanvas,
 			setWarning,
 			anchor:
 				anchor?.base === base &&

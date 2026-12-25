@@ -58,3 +58,10 @@ jobs:
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
       - run: node scripts/stage-linux.ts
       - run: sh test/staged-linux.sh
+      - name: Measure 120 distinct searches over 10,000 files (p95 ≤ 300 ms)
+        env:
+          BENCH_SOAK: '1'
+          BENCH_VARIED: '1'
+        run: |
+          npm run --silent perf:search -- --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
+          node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"

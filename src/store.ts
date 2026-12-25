@@ -78,7 +78,7 @@ export class Store {
 		this.db.prepare("UPDATE sessions SET state=? WHERE id=?").run(state, id);
 	}
 	log(sessionId: string, kind: string, text: string) {
-		this.activity.log(sessionId, kind, text);
+		return this.activity.log(sessionId, kind, text);
 	}
 	events(sessionId: string, until?: number) {
 		return this.activity.events(sessionId, until);
@@ -119,12 +119,14 @@ export class Store {
 		state: "completed" | "failed" | "interrupted",
 		reviewIds: string[],
 		error?: string,
+		bufferedOutput?: string,
 	) {
 		this.atomic(() => {
 			const phase = this.get(id).state;
 			if (phase !== "running" && phase !== "waiting")
 				throw Error("セッションは実行中ではありません。");
 			this.reviews.settleDelivery(id, reviewIds, state === "completed");
+			if (bufferedOutput) this.log(id, "delta", bufferedOutput);
 			if (error) this.log(id, "error", error);
 			const terminalEvent = {
 				completed: "complete",

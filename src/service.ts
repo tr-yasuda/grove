@@ -1,47 +1,36 @@
-import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
-import * as git from "./git.ts";
-import { Store, type Session, type Comment } from "./store.ts";
+import { SessionRegistration } from "./modules/provisioning/registration.ts";
+import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
-const WORKTREE_ID_LENGTH = 8;
-const SESSION_LABEL_LENGTH = 6;
 export class Service {
 	readonly store: Store;
 	readonly api: ReturnType<Service["compose"]>;
+	private readonly registration: SessionRegistration;
 	private readonly turns: TurnCoordinator;
 	private readonly notify: (id: string) => void;
 	constructor(path: string, notify: (id: string) => void) {
 		this.store = new Store(path);
 		this.notify = notify;
+		this.registration = new SessionRegistration(this.store);
 		this.turns = new TurnCoordinator(this.store, notify);
 		this.api = this.compose();
 	}
 	get tasks() {
 		return this.turns.tasks;
 	}
+	get hasPendingOutcomes() {
+		return this.turns.hasPendingOutcomes;
+	}
+	retryAfterShutdown() {
+		this.turns.retryAfterShutdown();
+	}
 	shutdown() {
 		return this.turns.shutdown();
 	}
 	async create(path: string, name: string) {
 		if (this.turns.isClosing) throw Error("終了中です");
-		const repo = await git.root(path),
-			id = randomUUID(),
-			cwd = await git.createTree(repo, id.slice(0, WORKTREE_ID_LENGTH));
-		const base = (await git.info(cwd)).head;
-		const session: Session = {
-			id,
-			cwd,
-			repo,
-			base,
-			state: "ready",
-			archived: 0,
-			name:
-				name.trim() ||
-				`${basename(repo)} / ${id.slice(0, SESSION_LABEL_LENGTH)}`,
-		};
-		this.store.add(session);
-		this.notify(id);
+		const session = await this.registration.create(path, name);
+		this.notify(session.id);
 		return session;
 	}
 
@@ -49,17 +38,29 @@ export class Service {
 		return {
 			...workspaceApi(this.store),
 			...this.turns.api,
+			pendingSessions: () => this.registration.pending(),
+			recoverSession: async (id: string) => {
+				if (this.turns.isClosing) throw Error("終了中です");
+				const session = await this.registration.recover(id);
+				this.notify(id);
+				return session;
+			},
+			forgetPendingSession: (id: string) => this.registration.forget(id),
 			list: () =>
-				this.store
-					.list()
-					.map((session) =>
-						this.tasks.has(session.id) && session.state !== "waiting"
-							? { ...session, state: "running" as const }
-							: session,
-					),
+				this.store.list().map((session) => {
+					if (this.tasks.has(session.id))
+						return session.state === "waiting"
+							? session
+							: { ...session, state: "running" as const };
+					return this.turns.hasPendingOutcome(session.id)
+						? { ...session, state: "failed" as const }
+						: session;
+				}),
 			create: (path: string, name: string) => this.create(path, name),
 			history: (after?: number) => this.store.history(after),
 			detail: (id: string, until?: number) => ({
+				...(!this.tasks.has(id) &&
+					this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
 				events: this.store.events(id, until),
 				asks: this.tasks.get(id)?.asks ?? [],
 				notes: this.store.notes(id),
@@ -72,6 +73,8 @@ export class Service {
 			},
 			archive: (id: string, value: boolean) => {
 				if (this.tasks.has(id)) throw Error("先に実行を停止してください");
+				if (value && this.turns.hasPendingOutcome(id))
+					throw Error("先に実行結果の保存を再試行してください。");
 				this.store.archive(id, value);
 				this.notify(id);
 			},
@@ -81,6 +84,8 @@ export class Service {
 			},
 			discard: (id: string, key: string) => {
 				if (this.tasks.has(id)) throw Error("実行中です");
+				if (this.turns.hasPendingOutcome(id))
+					throw Error("先に実行結果の保存を再試行してください。");
 				this.store.discard(id, key);
 				this.notify(id);
 			},

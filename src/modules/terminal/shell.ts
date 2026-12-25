@@ -1,3 +1,4 @@
+import { OutputFlow } from "./outputFlow.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import type { IPty } from "node-pty";
 import { assertOwner } from "../../git.ts";
@@ -25,15 +26,24 @@ function terminalEnvironment(cwd: string) {
 }
 
 export class Shells {
-	private sessions = new Map<string, IPty>();
+	private sessions = new Map<string, { pty: IPty; flow: OutputFlow }>();
 	private closed = false;
 	private store: Store;
-	private emit: (id: string, text: string) => void;
-	constructor(store: Store, emit: (id: string, text: string) => void) {
+	private emit: (id: string, text: string, drainToken?: string) => void;
+	constructor(
+		store: Store,
+		emit: (id: string, text: string, drainToken?: string) => void,
+	) {
 		this.store = store;
 		this.emit = emit;
 	}
-	async attach(id: string, cols: number, rows: number, resizeOnly = false) {
+	async attach(
+		id: string,
+		cols: number,
+		rows: number,
+		resizeOnly = false,
+		consumer?: string,
+	) {
 		if (this.closed) throw Error("ターミナルは終了しました。");
 		if (
 			![cols, rows].every(
@@ -45,14 +55,22 @@ export class Shells {
 		)
 			throw RangeError("無効なターミナルサイズです。");
 		const attached = this.sessions.get(id);
-		if (attached) return attached.resize(cols, rows);
+		if (attached) {
+			attached.pty.resize(cols, rows);
+			if (!resizeOnly) attached.flow.reconnect(consumer);
+			return;
+		}
 		if (resizeOnly) throw Error("ターミナルを開き直してください。");
 		const { cwd, repo } = this.store.get(id);
 		await assertOwner(cwd, repo);
 		const { default: pty } = await import("node-pty");
 		if (this.closed) throw Error("ターミナルは終了しました。");
 		const existing = this.sessions.get(id);
-		if (existing) return existing.resize(cols, rows);
+		if (existing) {
+			existing.pty.resize(cols, rows);
+			existing.flow.reconnect(consumer);
+			return;
+		}
 		const shell = pty.spawn(
 			process.platform === "win32"
 				? "powershell.exe"
@@ -66,8 +84,9 @@ export class Shells {
 				env: terminalEnvironment(cwd),
 			},
 		);
-		this.sessions.set(id, shell);
-		shell.onData((data) => this.emit(id, data));
+		const flow = new OutputFlow(shell, consumer);
+		this.sessions.set(id, { pty: shell, flow });
+		shell.onData((data) => this.emit(id, data, flow.receive(data)));
 		shell.onExit(() => {
 			this.sessions.delete(id);
 			this.emit(
@@ -76,15 +95,18 @@ export class Shells {
 			);
 		});
 	}
+	acknowledge(id: string, token: string) {
+		this.sessions.get(id)?.flow.acknowledge(token);
+	}
 	input(id: string, text: string) {
 		const shell = this.sessions.get(id);
 		if (!shell || this.closed) throw Error("ターミナルを開き直してください。");
 		if (typeof text !== "string" || text.length > MAX_INPUT_UTF16)
 			throw RangeError("無効なターミナル入力です。");
-		shell.write(text);
+		shell.pty.write(text);
 	}
 	close() {
 		this.closed = true;
-		for (const shell of this.sessions.values()) shell.kill();
+		for (const shell of this.sessions.values()) shell.pty.kill();
 	}
 }

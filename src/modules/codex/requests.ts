@@ -7,7 +7,7 @@ const APPROVAL_JSON_INDENT = 2;
 const FILE_APPROVAL = "item/fileChange/requestApproval";
 type PendingPrompt = {
 	request: RequestId;
-	respond: (value: string) => void;
+	respond: (value: string, beforeReply?: () => void) => void;
 	fileRequest?: ServerParams;
 };
 
@@ -28,10 +28,10 @@ export class ServerRequests {
 	clear() {
 		this.prompts.clear();
 	}
-	answer(id: string, value: string) {
+	answer(id: string, value: string, beforeReply?: () => void) {
 		const prompt = this.prompts.get(id);
 		if (!prompt) throw new Error("このリクエストはすでに終了しています。");
-		prompt.respond(value);
+		prompt.respond(value, beforeReply);
 		this.prompts.delete(id);
 	}
 
@@ -69,7 +69,12 @@ export class ServerRequests {
 				respond,
 				fileRequest: method === FILE_APPROVAL ? params : undefined,
 			});
-			this.emit({ ...event, id });
+			try {
+				this.emit({ ...event, id });
+			} catch (error) {
+				this.prompts.delete(id);
+				throw error;
+			}
 		};
 		if (method === "item/tool/requestUserInput") {
 			const questions = params.questions;
@@ -86,7 +91,8 @@ export class ServerRequests {
 						[option.label, option.description].filter(Boolean).join(" • "),
 					),
 				].join("\n");
-				ask({ kind: "input", text }, (value) => {
+				ask({ kind: "input", text }, (value, beforeReply) => {
+					if (questionIndex === questions.length - 1) beforeReply?.();
 					answersByQuestion.set(question.id, { answers: [value] });
 					askNextQuestion(questionIndex + 1);
 				});
@@ -126,20 +132,26 @@ export class ServerRequests {
 			}
 		}
 		if (!approvalOptions.length) return false;
-		ask({ kind: "approval", text, options: approvalOptions }, (value) => {
-			if (!approvalOptions.includes(value))
-				throw new Error("承認の選択肢が無効です。");
-			if (isPermissionRequest) {
-				const requestedPermissions = Object.entries(
-					params.permissions ?? {},
-				).filter(([, permission]) => permission != null);
-				reply({
-					permissions:
-						value === "accept" ? Object.fromEntries(requestedPermissions) : {},
-					scope: "turn",
-				});
-			} else reply({ decision: value });
-		});
+		ask(
+			{ kind: "approval", text, options: approvalOptions },
+			(value, beforeReply) => {
+				if (!approvalOptions.includes(value))
+					throw new Error("承認の選択肢が無効です。");
+				beforeReply?.();
+				if (isPermissionRequest) {
+					const requestedPermissions = Object.entries(
+						params.permissions ?? {},
+					).filter(([, permission]) => permission != null);
+					reply({
+						permissions:
+							value === "accept"
+								? Object.fromEntries(requestedPermissions)
+								: {},
+						scope: "turn",
+					});
+				} else reply({ decision: value });
+			},
+		);
 		return true;
 	}
 }

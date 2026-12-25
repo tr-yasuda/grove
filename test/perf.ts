@@ -45,6 +45,7 @@ for (const key of Object.keys(process.env)) {
 const env = {
 	...process.env,
 	BENCH_ROOT: root,
+	BENCH_FIRST_CHANGE: String(CHANGE_OFFSET),
 	GROVE_BENCH: tmp,
 	ADE_WORKTREES: join(tmp, "trees"),
 	SHELL: "/bin/sh",

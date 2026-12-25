@@ -104,8 +104,26 @@ try {
 	};
 	await page.goto(new URL("../dist/index.html", import.meta.url).href);
 	assert.equal(await page.locator("html").getAttribute("lang"), "ja");
+	// Fail between checkout and registration, then recover using the same UI
+	// and real SQLite and Git state after reloading the renderer.
+	service.store.db.exec(
+		"CREATE TEMP TRIGGER fail_registration BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'registration fault'); END",
+	);
 	await el("repo").fill(repo);
 	await el("create").click();
+	const recoveryButton = page.getByRole("button", {
+		name: "作業ツリーから復旧",
+		exact: true,
+	});
+	await recoveryButton.waitFor();
+	const [reserved] = service.api.pendingSessions();
+	assert.ok(reserved);
+	service.store.db.exec("DROP TRIGGER fail_registration");
+	await page.reload();
+	await recoveryButton.click();
+	await el("prompt").waitFor();
+	assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
+	assert.equal(service.api.pendingSessions().length, 0);
 	await el("prompt").fill("挨拶のファイルを作ってください");
 	await el("send").click();
 	await waitText(el("state"), /^完了$/);

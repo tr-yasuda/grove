@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import {
+	type FileHandle,
+	chmod,
+	lstat,
+	mkdtemp,
+	open,
+	readFile,
+	readdir,
+	rename,
+	rm,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { write } from "../src/modules/git/files.ts";
+
+const initialContents = "original\n";
+const editedContents = "revised\n";
+async function documentFixture(context: TestContext) {
+	const directory = await mkdtemp(join(tmpdir(), "grove-save-"));
+	context.after(() => rm(directory, { recursive: true, force: true }));
+	const name = "file.txt";
+	const path = join(directory, name);
+	await writeFile(path, initialContents, { mode: 0o600 });
+	// Hook the real FileHandle rather than introducing a production fault API.
+	// The test runner isolates each file and restores its mocks after each case.
+	const initial = await open(path, "r");
+	const prototype: FileHandle = Object.getPrototypeOf(initial);
+	await initial.close();
+	const save = () => write(directory, name, initialContents, editedContents);
+	return { path, name, directory, prototype, save };
+}
+
+function diskFull() {
+	return Object.assign(new Error("No space left on device"), {
+		code: "ENOSPC",
+	});
+}
+
+test("a partial write followed by ENOSPC leaves the original intact and the save queue reusable", async (context) => {
+	const { directory, path, name, prototype, save } =
+		await documentFixture(context);
+	context.mock.method(
+		prototype,
+		"writeFile",
+		async function (this: FileHandle) {
+			await this.write("partial");
+			throw diskFull();
+		},
+		{ times: 1 },
+	);
+	await assert.rejects(save(), { code: "ENOSPC" });
+	assert.equal(await readFile(path, "utf8"), initialContents);
+	assert.deepEqual(await readdir(directory), [name]);
+	await save();
+	assert.equal(await readFile(path, "utf8"), editedContents);
+});
+
+test("external metadata changes during save do not get silently reverted", {
+	skip: process.platform === "win32",
+}, async (context) => {
+	const { directory, path, name, prototype, save } =
+		await documentFixture(context);
+	const sync = prototype.sync;
+	context.mock.method(
+		prototype,
+		"sync",
+		async function (this: FileHandle) {
+			await sync.call(this);
+			await chmod(path, 0o700);
+		},
+		{ times: 1 },
+	);
+	await assert.rejects(save(), /外部で変更/);
+	assert.equal(await readFile(path, "utf8"), initialContents);
+	assert.equal((await lstat(path)).mode & 0o777, 0o700);
+	assert.deepEqual(await readdir(directory), [name]);
+});
+
+test("a replacement at the temporary path must neither be committed nor deleted", {
+	skip: process.platform === "win32",
+}, async (context) => {
+	const { directory, path, name, prototype, save } =
+		await documentFixture(context);
+	const sync = prototype.sync;
+	let replacement = "";
+	context.mock.method(
+		prototype,
+		"sync",
+		async function (this: FileHandle) {
+			await sync.call(this);
+			const temporaryName = (await readdir(directory)).find(
+				(entry) => entry !== name,
+			);
+			assert.ok(temporaryName);
+			replacement = join(directory, temporaryName);
+			await rename(replacement, join(directory, "moved"));
+			await writeFile(replacement, "unrelated");
+		},
+		{ times: 1 },
+	);
+	await assert.rejects(save(), /一時ファイル/);
+	assert.equal(await readFile(path, "utf8"), initialContents);
+	assert.equal(await readFile(replacement, "utf8"), "unrelated");
+});
+
+test("Linux reports uncertain durability if the directory cannot sync after replacement", {
+	skip: process.platform !== "linux",
+}, async (context) => {
+	const { directory, path, name, prototype, save } =
+		await documentFixture(context);
+	const sync = prototype.sync;
+	context.mock.method(prototype, "sync", async function (this: FileHandle) {
+		if ((await this.stat()).isDirectory()) {
+			assert.equal(await readFile(path, "utf8"), editedContents);
+			throw diskFull();
+		}
+		await sync.call(this);
+	});
+	await assert.rejects(save(), /書き込み.*永続化.*ENOSPC/);
+	assert.equal(await readFile(path, "utf8"), editedContents);
+	assert.deepEqual(await readdir(directory), [name]);
+});

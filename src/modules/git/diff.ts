@@ -34,16 +34,19 @@ export async function content(cwd: string, rev: string, path: string) {
 	validatePath(path);
 	const entry = await gitText(cwd, [
 		"ls-tree",
+		"--long",
 		"-z",
 		revision(rev),
 		"--",
 		path,
 	]);
 	if (!entry) return "";
-	const [, type, hash] = entry.split("\t", 1)[0].split(" ");
+	const [, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
 	if (type === "tree") return "";
 	if (type === "commit") return `Subproject commit ${hash}\n`;
 	const id = revision(hash);
-	assertEditorSize(Number(await gitText(cwd, ["cat-file", "-s", id])));
+	if (type !== "blob" || !/^\d+$/.test(size))
+		throw new Error("Git オブジェクトのサイズが無効です。");
+	assertEditorSize(Number(size));
 	return text(await git(cwd, ["cat-file", "blob", id]));
 }

@@ -137,8 +137,11 @@ void app
 			t = performance.now();
 			for (const letter of query) await wc.insertText(letter);
 			const inputMs = elapsed(t);
+			const expectedMatch = query.startsWith("history")
+				? `startsWith('${query} ')`
+				: `endsWith('/${query}.ts')`;
 			await wait(
-				`document.querySelector('[data-testid=search]')?.value==='${query}' && document.querySelector('.results .selected span')?.textContent.includes('${query}') && !document.querySelector('.results[aria-busy=true]')`,
+				`document.querySelector('[data-testid=search]')?.value==='${query}' && document.querySelector('.results .selected span')?.textContent.${expectedMatch} && !document.querySelector('.results[aria-busy=true]')`,
 			);
 			const totalMs = elapsed(t);
 			add(`${prefix}typed`, totalMs);
@@ -179,6 +182,11 @@ void app
 				"document.querySelector('.gc-bar')?.textContent.includes('100')",
 			);
 			add("diff50k", elapsed(t));
+			// A cached count alone does not guarantee the requested code is visible.
+			await wait(
+				`Array.from(document.querySelectorAll('.modified .view-line')).some(line=>line.textContent.replace(/\\s+/g,'').includes('value${Number(process.env.BENCH_FIRST_CHANGE)}=-${Number(process.env.BENCH_FIRST_CHANGE)};'))`,
+			);
+			add("diff50kVisible", elapsed(t));
 			await js(`document.querySelector('[title="active.ts"]').click()`);
 			await wait(diff("Alpha"));
 		}

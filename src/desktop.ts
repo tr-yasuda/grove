@@ -1,3 +1,5 @@
+import { nativeDialogText } from "./platform/nativeDialogText.ts";
+import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 import { Shells } from "./modules/terminal/shell.ts";
 import { app, BrowserWindow, ipcMain, dialog, Menu } from "electron";
@@ -32,13 +34,15 @@ export async function start() {
 		join(import.meta.dirname, "../dist/index.html"),
 	).href;
 	const wc = win.webContents;
+	let dialogText = nativeDialogText("ja");
 	wc.on("will-prevent-unload", (e) => {
 		if (
 			dialog.showMessageBoxSync(win, {
 				type: "warning",
-				message:
+				message: dialogText(
 					"未保存の変更があります。最後の入力は下書きに残らない場合があります。",
-				buttons: ["作業に戻る", "保存せずに離れる"],
+				),
+				buttons: [dialogText("作業に戻る"), dialogText("保存せずに離れる")],
 				defaultId: 0,
 				cancelId: 0,
 			}) === 1
@@ -64,8 +68,8 @@ export async function start() {
 	wc.setWindowOpenHandler(() => ({ action: "deny" }));
 	wc.on("will-navigate", (e) => e.preventDefault());
 	wc.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
-	const send = (id: string, data?: string) => {
-		if (!win.isDestroyed()) wc.send("event", id, data);
+	const send = (id: string, data?: string, drainToken?: string) => {
+		if (!win.isDestroyed()) wc.send("event", id, data, drainToken);
 	};
 	const service = new Service(
 		join(app.getPath("userData"), "grove.sqlite"),
@@ -74,32 +78,31 @@ export async function start() {
 	const terminals = new Shells(service.store, send);
 	const handlers = {
 		...service.api,
+		setDialogLanguage: (locale: "en" | "ja") => {
+			dialogText = nativeDialogText(locale);
+		},
 		choose: async () =>
 			(
 				await dialog.showOpenDialog(win, {
-					title: "Git リポジトリを選択",
-					buttonLabel: "選択",
+					title: dialogText("Git リポジトリを選択"),
+					buttonLabel: dialogText("選択"),
 					properties: ["openDirectory"],
 				})
 			).filePaths[0],
 		terminal: terminals.attach.bind(terminals),
 		input: terminals.input.bind(terminals),
+		terminalDrained: terminals.acknowledge.bind(terminals),
 	};
 	const pendingMutations = new Set<Promise<unknown>>();
-	ipcMain.handle("grove", (event, key: string, ...args: unknown[]) => {
-		if (
-			event.senderFrame !== wc.mainFrame ||
-			event.senderFrame.url !== url ||
-			!Object.hasOwn(handlers, key)
-		)
+	ipcMain.handle("grove", (event, key: unknown, ...args: unknown[]) => {
+		if (event.senderFrame !== wc.mainFrame || event.senderFrame.url !== url)
 			throw Error("無効なリクエストです。");
-		const result = Reflect.apply(
-			handlers[key as keyof typeof handlers],
-			handlers,
-			args,
-		);
+		const result = dispatchDesktopRequest(handlers, key, args);
 		if (
-			(key === "write" || key === "create" || key === "inspect") &&
+			(key === "write" ||
+				key === "create" ||
+				key === "recoverSession" ||
+				key === "inspect") &&
 			result instanceof Promise
 		) {
 			pendingMutations.add(result);
@@ -108,15 +111,31 @@ export async function start() {
 		}
 		return result;
 	});
+	const pendingWarning = () =>
+		service.hasPendingOutcomes
+			? dialogText(
+					"未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。",
+				)
+			: "";
 	let confirmedCrashClose = false;
+	let discardKnownOutcomes = false;
 	win.on("close", (e) => {
+		discardKnownOutcomes = !service.tasks.size && service.hasPendingOutcomes;
 		if (
 			!confirmedCrashClose &&
-			service.tasks.size &&
+			(service.tasks.size || service.hasPendingOutcomes) &&
 			dialog.showMessageBoxSync(win, {
 				type: "warning",
-				message: "実行中のタスクを中断して終了しますか？",
-				buttons: ["作業に戻る", "中断して終了"],
+				message: service.tasks.size
+					? dialogText("実行中のタスクを中断して終了しますか？")
+					: dialogText("実行結果を保存せずに終了しますか？"),
+				detail: pendingWarning(),
+				buttons: [
+					dialogText("作業に戻る"),
+					service.tasks.size
+						? dialogText("中断して終了")
+						: dialogText("保存せずに終了"),
+				],
 				defaultId: 0,
 				cancelId: 0,
 			}) !== 1
@@ -128,12 +147,15 @@ export async function start() {
 		const hasRunningTasks = service.tasks.size > 0;
 		const choice = dialog.showMessageBoxSync(win, {
 			type: "error",
+			detail: pendingWarning(),
 			message: hasRunningTasks
-				? "表示プロセスが終了しました。実行中のタスクは継続しています。"
-				: "表示プロセスが終了しました。",
+				? dialogText(
+						"表示プロセスが終了しました。実行中のタスクは継続しています。",
+					)
+				: dialogText("表示プロセスが終了しました。"),
 			buttons: [
-				"画面を再読み込み",
-				hasRunningTasks ? "中断して終了" : "閉じる",
+				dialogText("画面を再読み込み"),
+				hasRunningTasks ? dialogText("中断して終了") : dialogText("閉じる"),
 			],
 			defaultId: 0,
 			cancelId: 0,
@@ -160,6 +182,26 @@ export async function start() {
 		terminals.close();
 		void Promise.allSettled([service.shutdown(), ...pendingMutations]).then(
 			() => {
+				// A cancellation may fail to commit only after the window has gone.
+				// Keep the database and profile lease alive while recovery is possible.
+				while (!discardKnownOutcomes && service.hasPendingOutcomes) {
+					const answer = dialog.showMessageBoxSync({
+						type: "warning",
+						message: dialogText("終了処理中に実行結果を保存できませんでした。"),
+						detail: dialogText(
+							"保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。",
+						),
+						buttons: [dialogText("保存を再試行"), dialogText("保存せずに終了")],
+						defaultId: 0,
+						cancelId: 0,
+					});
+					if (answer === 1) break;
+					try {
+						service.retryAfterShutdown();
+					} catch {
+						// Keep the failed transaction available for another explicit retry.
+					}
+				}
 				service.store.db.close();
 				draining = false;
 				app.quit();

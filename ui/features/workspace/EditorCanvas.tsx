@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { call } from "../../shared/bridge.ts";
-import { Check } from "../../shared/icons.ts";
+import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
 import type { useWorkspace } from "./useWorkspace.ts";
 
@@ -26,6 +26,7 @@ export function EditorCanvas({
 		comparing,
 		warning,
 		setWarning,
+		retryCanvas,
 		anchor,
 		rev,
 		compiled,
@@ -35,6 +36,21 @@ export function EditorCanvas({
 		base,
 		previous,
 	} = canvas;
+	if (warning)
+		return (
+			<div className="canvas">
+				<div className="blank flex-col px-[16px]">
+					<Problem aria-hidden="true" />
+					<div role="alert" className="max-h-1/2 overflow-auto wrap-anywhere">
+						{warning}
+					</div>
+					<button type="button" onClick={retryCanvas}>
+						<RefreshCw aria-hidden="true" />
+						{tr("再試行", "Retry")}
+					</button>
+				</div>
+			</div>
+		);
 	return (
 		<div className="canvas">
 			<Suspense
@@ -47,21 +63,20 @@ export function EditorCanvas({
 				{current && preview?.key === key ? (
 					isImage ? (
 						<div className="image-preview grid h-full place-items-center overflow-auto">
-							{warning || (
-								<img
-									className="max-h-full max-w-full object-contain"
-									src={preview.after}
-									alt={current}
-									onError={() =>
-										setWarning(
-											tr(
-												"画像を読み込めませんでした",
-												"Could not load the image",
-											),
-										)
-									}
-								/>
-							)}
+							<img
+								key={key}
+								className="max-h-full max-w-full object-contain"
+								src={preview.after}
+								alt={current}
+								onError={() =>
+									setWarning(
+										tr(
+											"画像を読み込めませんでした",
+											"Could not load the image",
+										),
+									)
+								}
+							/>
 						</div>
 					) : (
 						<Code
@@ -94,15 +109,20 @@ export function EditorCanvas({
 							}
 						/>
 					)
+				) : current && !editing ? (
+					<Code loading session={id} />
 				) : (
-					<div className="blank">
-						<Check />
-						{warning ||
-							(current || (!editing && comparing)
-								? tr("読み込み中…", "Loading…")
-								: editing
-									? tr("ファイルを選択してください", "Choose a file")
-									: tr("変更はありません", "No changes to review"))}
+					<div className="blank" role="status">
+						{current || (!editing && comparing) ? (
+							tr("読み込み中…", "Loading…")
+						) : editing ? (
+							tr("ファイルを選択してください", "Choose a file")
+						) : (
+							<>
+								<Check aria-hidden="true" />
+								{tr("変更はありません", "No changes to review")}
+							</>
+						)}
 					</div>
 				)}
 			</Suspense>

@@ -1,7 +1,15 @@
 import { assertOwner } from "./worktrees.ts";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { access, lstat, open, realpath, rename, rm } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import {
+	type FileHandle,
+	access,
+	lstat,
+	open,
+	realpath,
+	rename,
+	rm,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { withWorktreeLock } from "./serialize.ts";
 import { validatePath, text, assertEditorSize } from "./validation.ts";
@@ -21,6 +29,22 @@ export async function checked(cwd: string, path: string) {
 	return { file, stat };
 }
 
+function sameInode(current: Stats, original: Stats) {
+	return current.dev === original.dev && current.ino === original.ino;
+}
+
+function sameVersion(current: Stats, original: Stats) {
+	return (
+		sameInode(current, original) &&
+		current.isFile() &&
+		current.nlink === 1 &&
+		current.size === original.size &&
+		current.mode === original.mode &&
+		current.mtimeMs === original.mtimeMs &&
+		current.ctimeMs === original.ctimeMs
+	);
+}
+
 // Limit reads to the size of the validated file. Compilers and editors
 // may replace or extend files between the directory lookup and open().
 export async function readBytes(cwd: string, path: string) {
@@ -34,17 +58,7 @@ export async function readBytes(cwd: string, path: string) {
 	const changed = () =>
 		Error("ファイルが読み込み中に変更されました。開き直してください。");
 	const verify = async () => {
-		const current = await fd.stat();
-		if (
-			!current.isFile() ||
-			current.nlink !== 1 ||
-			current.dev !== stat.dev ||
-			current.ino !== stat.ino ||
-			current.size !== stat.size ||
-			current.mtimeMs !== stat.mtimeMs ||
-			current.ctimeMs !== stat.ctimeMs
-		)
-			throw changed();
+		if (!sameVersion(await fd.stat(), stat)) throw changed();
 	};
 	try {
 		await verify();
@@ -96,23 +110,86 @@ async function save(
 	const bytes = Buffer.from(value);
 	if (text(bytes) !== value)
 		throw new Error("UTF-8 として保存できない文字があります。");
-	const temp = join(dirname(file), `.ade-${randomUUID()}`);
-	const fd = await open(temp, "wx", 0o600);
+	const directory = dirname(file);
+	const parent =
+		process.platform === "linux"
+			? await open(
+					directory,
+					constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+				)
+			: undefined;
 	try {
+		await replaceFile(cwd, path, expected, bytes, file, stat);
+		if (parent) await syncDirectory(parent);
+	} finally {
+		await parent?.close();
+	}
+}
+
+// fsync on the file alone does not make the rename durable. A failure here
+// occurs after the content changed, so never retry or roll back automatically.
+async function syncDirectory(parent: FileHandle) {
+	try {
+		await parent.sync();
+	} catch (cause) {
+		const code = (cause as NodeJS.ErrnoException).code;
+		throw new Error(
+			`書き込み済みですが、保存先の永続化を確認できませんでした（${code ?? String(cause)}）。ファイルを開き直して内容を確認してください。`,
+			{ cause },
+		);
+	}
+}
+
+async function replaceFile(
+	cwd: string,
+	path: string,
+	expected: string,
+	bytes: Buffer,
+	file: string,
+	original: Stats,
+) {
+	const temporaryPath = join(dirname(file), `.ade-${randomUUID()}`);
+	const temporary = await open(temporaryPath, "wx", 0o600);
+	let created: Stats | undefined;
+	let committed = false;
+	try {
+		let prepared: Stats;
 		try {
-			await fd.writeFile(bytes);
-			await fd.chmod(stat.mode & 0o777);
-			await fd.sync();
+			created = await temporary.stat();
+			await temporary.writeFile(bytes);
+			await temporary.chmod(original.mode & 0o777);
+			prepared = await temporary.stat();
+			await temporary.sync();
 		} finally {
-			await fd.close();
+			await temporary.close();
 		}
-		if ((await read(cwd, path)) !== expected) {
+		// Recheck both names after the content comparison, including permissions.
+		// These checks narrow the race with external writers, not an atomic CAS.
+		const currentText = await read(cwd, path);
+		const [current, staged] = await Promise.all([
+			lstat(file),
+			lstat(temporaryPath),
+		]);
+		if (currentText !== expected || !sameVersion(current, original)) {
 			throw new Error(
 				"ファイルが外部で変更されました。編集内容をコピーして開き直し、変更を確認してください。",
 			);
 		}
-		await rename(temp, file);
+		if (!sameVersion(staged, prepared))
+			throw new Error(
+				"一時ファイルが外部で変更されたため、保存を中止しました。",
+			);
+		await rename(temporaryPath, file);
+		committed = true;
 	} finally {
-		await rm(temp, { force: true });
+		if (!committed && created) {
+			const remaining = await lstat(temporaryPath).catch(
+				(error: NodeJS.ErrnoException) => {
+					if (error.code !== "ENOENT") throw error;
+				},
+			);
+			if (remaining && sameInode(remaining, created))
+				await rm(temporaryPath, { force: true });
+		}
 	}
 }

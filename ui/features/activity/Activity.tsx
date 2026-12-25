@@ -1,3 +1,4 @@
+import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
 import { useEffect, useRef, useState } from "react";
@@ -48,6 +49,7 @@ export function Activity({
 			(reviewNote) => reviewNote.target !== rev,
 		),
 		reviewBlocked =
+			!!detail.pendingOutcome ||
 			isRunning ||
 			sending ||
 			!!session.archived ||
@@ -93,7 +95,14 @@ export function Activity({
 			);
 	}, [events, until, filter]);
 	async function submit() {
-		if (!draft.trim() || isRunning || sending || session.archived) return;
+		if (
+			!draft.trim() ||
+			isRunning ||
+			sending ||
+			session.archived ||
+			detail.pendingOutcome
+		)
+			return;
 		setSending(true);
 		try {
 			await call("run", sessionId, draft);
@@ -207,7 +216,10 @@ export function Activity({
 								<button
 									type="button"
 									disabled={
-										isRunning || sending || reviewNote.delivery === "sending"
+										isRunning ||
+										sending ||
+										!!detail.pendingOutcome ||
+										reviewNote.delivery === "sending"
 									}
 									onClick={() => call("discard", sessionId, reviewNote.id)}
 								>
@@ -217,6 +229,17 @@ export function Activity({
 						</article>
 					))}
 			</div>
+			{detail.pendingOutcome && (
+				<div className="ask" role="alert">
+					{tr(
+						"実行は終了しましたが、結果を保存できませんでした。空き容量や権限を確認して、閉じる前に保存を再試行してください。依頼は再送されません。",
+						"The run ended, but its result couldn't be saved. Check disk space and permissions, then retry saving before closing. This won't resend your request.",
+					)}
+					<button type="button" onClick={() => call("retryOutcome", sessionId)}>
+						{tr("保存を再試行", "Retry saving")}
+					</button>
+				</div>
+			)}
 			{pendingNotes.length > 0 && (
 				<>
 					{(hasStaleNotes || unconfirmedNotes.length > 0) && (
@@ -250,36 +273,11 @@ export function Activity({
 				</>
 			)}
 			{currentRequest && (
-				<div key={currentRequest.id} className="ask">
-					<strong>{ja(currentRequest.kind)}</strong>
-					<pre>{currentRequest.text}</pre>
-					{currentRequest.options?.length ? (
-						currentRequest.options.map((option) => (
-							<button
-								type="button"
-								key={option}
-								onClick={() =>
-									call("answer", sessionId, currentRequest.id, option)
-								}
-							>
-								{ja(option)}
-							</button>
-						))
-					) : (
-						<form
-							onSubmit={(submitEvent) => {
-								submitEvent.preventDefault();
-								const answer = String(
-									new FormData(submitEvent.currentTarget).get("answer") ?? "",
-								);
-								void call("answer", sessionId, currentRequest.id, answer);
-							}}
-						>
-							<input aria-label={tr("回答", "Reply")} name="answer" />
-							<button type="submit">{tr("回答", "Reply")}</button>
-						</form>
-					)}
-				</div>
+				<AnswerRequest
+					key={currentRequest.id}
+					sessionId={sessionId}
+					request={currentRequest}
+				/>
 			)}
 			<div className="composer">
 				<textarea
@@ -325,7 +323,12 @@ export function Activity({
 						<button
 							type="button"
 							className="primary"
-							disabled={!draft.trim() || sending || !!session.archived}
+							disabled={
+								!draft.trim() ||
+								sending ||
+								!!session.archived ||
+								!!detail.pendingOutcome
+							}
 							data-testid="send"
 							title={`${tr("送信", "Send")} · ${promptShortcut}`}
 							aria-label={tr("送信", "Send")}

@@ -3,6 +3,7 @@ export {
 	createTree,
 	info,
 	assertOwner,
+	assertBaseCommit,
 	branchTip,
 } from "./modules/git/worktrees.ts";
 export { snapshot } from "./modules/git/checkpoint.ts";

@@ -27,7 +27,11 @@ export async function root(path: string) {
 	return realpath(await gitText(path, ["rev-parse", "--show-toplevel"]));
 }
 
-export async function createTree(repo: string, id: string) {
+export async function createTree(
+	repo: string,
+	id: string,
+	reserve?: (cwd: string, base: string) => void,
+) {
 	if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id))
 		throw new Error("作業ツリーの ID が無効です。");
 	const repoRoot = await root(repo);
@@ -51,6 +55,7 @@ export async function createTree(repo: string, id: string) {
 		);
 	}
 	const cwd = await mkdtemp(join(parent, `${OWNED_PREFIX}${id}-`));
+	reserve?.(cwd, head);
 	// Never recursively clean up a checkout on failure. A hook may have written files.
 	await git(repoRoot, [
 		"worktree",
@@ -185,9 +190,15 @@ async function linkedAdmin(cwd: string, repo: string) {
 
 // Branch and HEAD may legitimately change. A remove/re-add at the same path
 // loses the private record, so a new checkout cannot inherit an old session.
-export async function assertOwner(cwd: string, repo: string) {
+export async function assertOwner(
+	cwd: string,
+	repo: string,
+	expectedPrefix?: string,
+) {
 	const admin = await linkedAdmin(cwd, repo);
 	const name = basename(cwd);
+	if (expectedPrefix && !name.startsWith(`${OWNED_PREFIX}${expectedPrefix}-`))
+		throw Error("復旧する作業ツリーの ID が一致しません。");
 	if (!name.startsWith(OWNED_PREFIX)) return;
 	const owner = await readFile(join(admin, OWNER_RECORD), "utf8").catch(
 		(error: NodeJS.ErrnoException) => {
@@ -215,4 +226,17 @@ export async function branchTip(cwd: string, name: string) {
 			return { hash: revision(hash), subject: subject.join("\t") };
 	}
 	throw Error("ブランチが見つかりません。");
+}
+
+// An interrupted checkout can outlive the commit referenced by its journal.
+// A tree object is a valid revision but not a valid session starting commit.
+export async function assertBaseCommit(cwd: string, base: string) {
+	const message = "セッションの基準コミットを確認できません。";
+	let kind: string;
+	try {
+		kind = await gitText(cwd, ["cat-file", "-t", revision(base)]);
+	} catch (cause) {
+		throw Error(message, { cause });
+	}
+	if (kind !== "commit") throw Error(message);
 }

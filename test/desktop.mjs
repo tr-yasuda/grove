@@ -29,6 +29,9 @@ void app.whenReady().then(async () => {
 			assert.deepEqual(await rpc("list"), []);
 			await wait("!!document.querySelector('[data-testid=repo]')");
 			const s = await rpc("create", join(tmp, "repo"), "Desktop session");
+			// A renderer bug must not archive the session via string coercion.
+			await assert.rejects(rpc("archive", s.id, "false"), /引数が不正/);
+			assert.equal((await rpc("list"))[0].archived, 0);
 			await js("document.querySelector('.backdrop')?.click()");
 			await rpc("run", s.id, "Create a greeting");
 			await wait(
@@ -70,6 +73,20 @@ void app.whenReady().then(async () => {
 			await wait(
 				`document.querySelector('.xterm-rows').textContent.includes(${JSON.stringify(s.cwd)})`,
 			);
+			// Cross multiple xterm parser windows. The end marker must be parsed
+			// after the burst, rather than matched in the echoed command.
+			await js(
+				"window.drainCount=0;window.grove.on((id,data,token)=>{if(token)window.drainCount++});void 0",
+			);
+			await rpc(
+				"input",
+				s.id,
+				'awk \'BEGIN { for (i=0; i<12000; i++) print i, "0123456789abcdef0123456789abcdef0123456789abcdef"; print "parsed-" i }\'\r',
+			);
+			await wait(
+				"window.drainCount>=4 && document.querySelector('.xterm-rows').textContent.includes('parsed-12000')",
+			);
+			logger.info("PASS terminal stream through multiple output windows");
 			for (const size of [0, -1, 1.5, 4097]) {
 				await assert.rejects(
 					rpc("terminal", s.id, size, 24),

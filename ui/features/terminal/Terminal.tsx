@@ -31,8 +31,22 @@ export default function Shell({ id }: { id: string }) {
 		term.loadAddon(fit);
 		term.open(el);
 		term.focus();
-		const unsubscribe = window.grove.on((sid, data) => {
-			if (sid === id && data !== undefined) term.write(data);
+		let consumer = crypto.randomUUID();
+		const unsubscribe = window.grove.on((sid, data, drainToken) => {
+			if (sid !== id || data === undefined) return;
+			if (!drainToken) term.write(data);
+			else
+				term.write(data, () => {
+					if (disposed) return;
+					void call("terminalDrained", id, drainToken).catch((error) => {
+						if (disposed) return;
+						// The PTY can still be paused on this token even if visibility
+						// changed while the acknowledgement was in flight. Reattach as
+						// a fresh consumer next time, leaving normal toggles untouched.
+						consumer = crypto.randomUUID();
+						if (shown) fail(attachGeneration, error, true);
+					});
+				});
 		});
 		// xterm can receive keystrokes before the ownership check and PTY spawn finish.
 		// Never carry these keystrokes into a later shell after a failed attach.
@@ -40,17 +54,22 @@ export default function Shell({ id }: { id: string }) {
 		let queuedInput = "";
 		let disposed = false;
 		let attachGeneration = 0;
-		function fail(attempt: number, error: unknown) {
+		function fail(attempt: number, error: unknown, outputStalled = false) {
 			if (disposed || attempt !== attachGeneration || state === "failed")
 				return;
 			state = "failed";
 			queuedInput = "";
 			term.writeln(
 				"\r\n" +
-					tr(
-						"入力を送信できません。ターミナルを開き直してください。",
-						"Couldn't send input. Reopen the terminal.",
-					) +
+					(outputStalled
+						? tr(
+								"出力の受信に失敗しました。ターミナルを開き直してください。",
+								"Couldn't receive output. Reopen the terminal.",
+							)
+						: tr(
+								"入力を送信できません。ターミナルを開き直してください。",
+								"Couldn't send input. Reopen the terminal.",
+							)) +
 					" " +
 					String(error).replace(/[\p{Cc}]/gu, " "),
 			);
@@ -76,7 +95,7 @@ export default function Shell({ id }: { id: string }) {
 				shown = true;
 				term.focus();
 				const { cols, rows } = term;
-				void call("terminal", id, cols, rows)
+				void call("terminal", id, cols, rows, false, consumer)
 					.then(() => {
 						if (disposed || attachGeneration !== attempt || state !== "opening")
 							return;

@@ -10,6 +10,7 @@ export class LocalJob {
 	private stopped = false;
 	private grace?: NodeJS.Timeout;
 	private escalated = false;
+	private groupGone = false;
 	private cwd: string;
 	private key: string;
 	private log: (kind: string, text: string) => void;
@@ -67,6 +68,12 @@ export class LocalJob {
 				});
 			}
 			child.once("error", failed);
+			child.once("exit", () => {
+				// A detached grandchild can retain inherited output pipes after
+				// the entire job group exits. Never target it through those pipes.
+				if (process.platform !== "win32") this.kill(0);
+				this.releaseCancelledPipes();
+			});
 			child.once("close", (code, signal) => {
 				clearTimeout(this.grace);
 				flush();
@@ -88,20 +95,32 @@ export class LocalJob {
 			});
 		});
 	}
-	private kill(signal: NodeJS.Signals) {
+	private kill(signal: NodeJS.Signals | 0) {
 		const child = this.child;
-		if (!child?.pid) return;
+		if (!child?.pid || this.groupGone) return;
 		try {
 			if (process.platform === "win32") child.kill(signal);
 			else process.kill(-child.pid, signal);
-		} catch {
-			/* process has exited */
+		} catch (error) {
+			// Once the group disappears, never signal the recycled identifier.
+			if ((error as NodeJS.ErrnoException).code === "ESRCH")
+				this.groupGone = true;
 		}
+	}
+	private releaseCancelledPipes() {
+		const child = this.child;
+		if (!child || !this.escalated) return;
+		if (child.exitCode === null && child.signalCode === null) return;
+		// Only after escalation and leader exit. The close event is still the
+		// sole completion path, including flushing previously received output.
+		child.stdout?.destroy();
+		child.stderr?.destroy();
 	}
 	private escalate() {
 		if (!this.child || this.escalated) return;
 		this.escalated = true;
 		this.kill("SIGKILL");
+		this.releaseCancelledPipes();
 	}
 	interrupt() {
 		if (this.stopped) return;

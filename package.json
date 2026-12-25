@@ -17,7 +17,7 @@
 		"e2e": "node test/browser.ts",
 		"package:linux": "npm run build && node scripts/stage-linux.ts",
 		"specs:tlc": "node specs/check.ts",
-		"specs:quint": "node specs/quint.ts",
+		"specs:quint": "node specs/quint.ts && node specs/registration.ts",
 		"check:deps": "node scripts/supply-chain.ts",
 		"test:integration": "node --test test/*.test.ts",
 		"test:unit": "vitest run",

@@ -1,3 +1,7 @@
+import {
+	SessionRecovery,
+	usePendingSessions,
+} from "./features/sessions/SessionRecovery.tsx";
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
@@ -55,6 +59,7 @@ function App() {
 		reportError,
 		archive,
 		showArchive,
+		activateSession,
 		detail,
 		historyCursor,
 		setHistoryCursor,
@@ -81,6 +86,7 @@ function App() {
 		refreshChanges,
 		canvas,
 	} = useWorkspace();
+	const registration = usePendingSessions(reportError);
 	const [name, setDialogName] = useState("");
 	const [savedBindings, setBindings] = usePref("bindings", shortcuts);
 	const bindings = useMemo(
@@ -169,6 +175,11 @@ function App() {
 						? short(selectedSession.repo)
 						: tr("リポジトリを開く", "Open repository")}
 				</button>
+				{registration.pending.length > 0 && (
+					<button type="button" onClick={() => action("New session")}>
+						{tr("復旧", "Recovery")} ({registration.pending.length})
+					</button>
+				)}
 				<button
 					type="button"
 					className="search"
@@ -252,7 +263,7 @@ function App() {
 						</button>
 					</div>
 					<Tree
-						key={JSON.stringify([id, dir, editing])}
+						key={JSON.stringify([id, editing])}
 						editing={editing}
 						changes={changes}
 						files={files}
@@ -386,18 +397,24 @@ function App() {
 									fail={reportError}
 								/>
 							) : ["Rename", "New session"].includes(modal) ? (
-								<SessionForm
-									key={modal === "Rename" ? id : modal}
-									modal={modal}
-									id={id}
-									initialRepo={selectedSession?.repo ?? ""}
-									initialName={name}
-									close={() => showModal("")}
-									created={(id) => {
-										showArchive(false);
-										navigate(id);
-									}}
-								/>
+								<>
+									<SessionForm
+										key={modal === "Rename" ? id : modal}
+										modal={modal}
+										id={id}
+										initialRepo={selectedSession?.repo ?? ""}
+										initialName={name}
+										close={() => showModal("")}
+										created={activateSession}
+										refreshPending={registration.refresh}
+									/>
+									{modal === "New session" && (
+										<SessionRecovery
+											registration={registration}
+											created={activateSession}
+										/>
+									)}
+								</>
 							) : modal === "Branch" ? (
 								<BranchComparison
 									sessionId={id}

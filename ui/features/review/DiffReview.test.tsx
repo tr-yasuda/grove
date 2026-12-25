@@ -61,7 +61,9 @@ const monaco = vi.hoisted(() => {
 			originalPane.setModel(comparison?.original);
 			modifiedPane.setModel(comparison?.modified);
 		},
-		getLineChanges: () => null,
+		getLineChanges: vi.fn(
+			(): { modifiedStartLineNumber: number }[] | null => null,
+		),
 		dispose: vi.fn(),
 	};
 	return {
@@ -255,4 +257,86 @@ it("preserves a newer draft when the original submission completes after returni
 	rerender(second);
 	rerender(first);
 	expect(screen.getByDisplayValue("updated")).toBe(screen.getByRole("textbox"));
+});
+
+const largeReview = {
+	session: "alpha",
+	path: "generated.ts",
+	revisionKey: "alpha/base/target/generated.ts",
+	before: "const answer = 0;\n".repeat(60_000),
+	after: "const answer = 1;",
+	split: true,
+};
+
+it("detaches the comparison while loading, then reuses only the completed immutable model", () => {
+	const { view, editor, modifiedPane } = monaco;
+	view.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 3 }]);
+	const { rerender, unmount } = render(
+		<DiffReview {...largeReview} onComment={vi.fn()} />,
+	);
+	const comparison = view.createViewModel.mock.results[0].value;
+	rerender(<DiffReview session="alpha" loading />);
+	expect(screen.getByRole("status")).toBeTruthy();
+	expect(modifiedPane.getModel()).toBeUndefined();
+	act(() => modifiedPane.comment());
+	expect(screen.queryByRole("textbox")).toBeNull();
+	expect(comparison.dispose).not.toHaveBeenCalled();
+	rerender(
+		<DiffReview
+			session="alpha"
+			path="index.ts"
+			before="a"
+			after="b"
+			revisionKey="other"
+			split
+		/>,
+	);
+	rerender(<DiffReview session="alpha" loading />);
+	view.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 3 }]);
+	rerender(<DiffReview {...largeReview} onComment={vi.fn()} split={false} />);
+	expect(editor.createDiffEditor).toHaveBeenCalledOnce();
+	expect(view.createViewModel).toHaveBeenCalledTimes(2);
+	expect(modifiedPane.getModel()).toBe(comparison.modified);
+	expect(modifiedPane.revealLineInCenter).toHaveBeenCalledTimes(2);
+	act(() => modifiedPane.comment());
+	expect(screen.getByRole("textbox", { name: /変更後/ })).toBeTruthy();
+	unmount();
+	expect(comparison.dispose).toHaveBeenCalledOnce();
+	expect(comparison.modified.dispose).toHaveBeenCalledOnce();
+	expect(comparison.original.dispose).toHaveBeenCalledOnce();
+});
+
+it("never reuses a previous session, changed text, or a pending comparison", () => {
+	const { view } = monaco;
+	const { rerender, unmount } = render(<DiffReview {...largeReview} />);
+	const first = view.createViewModel.mock.results[0].value;
+	rerender(<DiffReview loading session="alpha" />);
+	expect(first.dispose).toHaveBeenCalledOnce();
+	view.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 3 }]);
+	rerender(<DiffReview {...largeReview} />);
+	const second = view.createViewModel.mock.results[1].value;
+	rerender(<DiffReview loading session="alpha" />);
+	expect(second.dispose).not.toHaveBeenCalled();
+	view.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 8 }]);
+	rerender(<DiffReview {...largeReview} after="replaced" />);
+	expect(view.createViewModel).toHaveBeenCalledTimes(3);
+	rerender(<DiffReview loading session="bravo" />);
+	expect(second.dispose).toHaveBeenCalledOnce();
+	const replacement = view.createViewModel.mock.results[2].value;
+	expect(replacement.dispose).toHaveBeenCalledOnce();
+	unmount();
+	expect(replacement.dispose).toHaveBeenCalledOnce();
+});
+
+it("does not retain oversized comparisons when navigating away", () => {
+	monaco.view.getLineChanges.mockReturnValueOnce([
+		{ modifiedStartLineNumber: 3 },
+	]);
+	const { rerender } = render(
+		<DiffReview {...largeReview} before={"x".repeat(5_000_000)} />,
+	);
+	rerender(<DiffReview loading session="alpha" />);
+	expect(
+		monaco.view.createViewModel.mock.results[0].value.dispose,
+	).toHaveBeenCalledOnce();
 });

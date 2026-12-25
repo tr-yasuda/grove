@@ -15,10 +15,10 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE TABLE notes(id TEXT PRIMARY KEY,sid TEXT REFERENCES sessions,body TEXT,sent INTEGER DEFAULT 0);
  CREATE TABLE points(sid TEXT REFERENCES sessions,rev TEXT,label TEXT,time INTEGER);
  PRAGMA user_version=1; COMMIT;`);
-	else if (schemaVersion !== 1 && schemaVersion !== 2)
+	else if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3)
 		throw Error("このデータベースのバージョンには対応していません。");
 	atomic(database, () => {
-		if (schemaVersion !== 2) {
+		if (schemaVersion === 0 || schemaVersion === 1) {
 			// Legacy rows had no in-flight marker. Require confirmation for drafts
 			// from a session interrupted during migration rather than assuming delivery.
 			database.exec(`ALTER TABLE notes ADD COLUMN delivery TEXT NOT NULL DEFAULT 'draft'
@@ -29,6 +29,11 @@ export function migrateAndRecover(database: DatabaseSync) {
  WHERE sent=0 AND sid IN (SELECT id FROM sessions WHERE state IN ('running','waiting'));
  PRAGMA user_version=2;`);
 		}
+		if (schemaVersion !== 3)
+			database.exec(`CREATE TABLE pending_sessions(
+ id TEXT PRIMARY KEY, repo TEXT NOT NULL, cwd TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL, base TEXT NOT NULL);
+ PRAGMA user_version=3;`);
 		database.exec(`UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
 	});
@@ -39,7 +44,9 @@ export function atomic(database: DatabaseSync, fn: () => void) {
 		fn();
 		database.exec("COMMIT");
 	} catch (e) {
-		database.exec("ROLLBACK");
+		// SQLITE_FULL and RAISE(ROLLBACK, ...) can already end this transaction.
+		// A second rollback would replace the storage failure with a new error.
+		if (database.isTransaction) database.exec("ROLLBACK");
 		throw e;
 	}
 }

@@ -8,6 +8,12 @@ const LOG_SUMMARY_CHARS = 100;
 
 function LogText({ event }: { event: Entry }) {
 	const { text, kind } = event;
+	if (kind === "decision") {
+		const decision = /^(#\d+) (accept|decline|cancel)$/.exec(text);
+		return (
+			<pre>{decision ? `${decision[1]} ${ja(decision[2])}` : ja(text)}</pre>
+		);
+	}
 	if (
 		kind === "user" &&
 		text.startsWith(
@@ -94,6 +100,7 @@ export const ActivityLog = memo(function ActivityLog({
 							<i />
 						)}
 						{ja(activityEntry.kind)}
+						{activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
 						<time>{clock(activityEntry.time)}</time>
 					</div>
 					<LogText event={activityEntry} />

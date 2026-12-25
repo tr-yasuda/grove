@@ -11,9 +11,10 @@ export class ActivityRepository {
 		this.database = database;
 	}
 	log(sessionId: string, kind: string, text: string) {
-		this.database
+		const insertion = this.database
 			.prepare("INSERT INTO events(sid,kind,text,time) VALUES(?,?,?,?)")
 			.run(sessionId, kind, text, Date.now());
+		return Number(insertion.lastInsertRowid);
 	}
 	events(sessionId: string, until = Number.MAX_SAFE_INTEGER) {
 		return this.database
