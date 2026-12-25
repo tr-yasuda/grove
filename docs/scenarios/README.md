@@ -39,7 +39,7 @@ Cを採用。独立に始めた二つの作業が合流するところまで追�
 
 ## 再現
 
-Linuxでルートのセットアップ手順に従う。pnpm test、pnpm run build、pnpm run e2e、pnpm run perf:search-scale、xvfb-run -a node test/native.ts の順に実行する。Chromium実行ファイルを指定する場合は環境変数CHROMIUMを使う。配布版の確認は node scripts/stage-linux.ts の後に sh test/staged-linux.sh を使う。オフライン試験では実際のCodexによる修正精度や認証は判定できない。
+Linuxでルートのセットアップ手順に従う。pnpm test、pnpm run build、pnpm run e2e、pnpm run perf:search-scale、xvfb-run -a node test/native.ts の順に実行する。Chromium実行ファイルを指定する場合は環境変数CHROMIUMを使う。配布版の確認は pnpm run package:linux の後に sh test/staged-linux.sh を使う。オフライン試験では実際のCodexによる修正精度や認証は判定できない。
 
 ## 2026-12-25 の再現と修正
 
