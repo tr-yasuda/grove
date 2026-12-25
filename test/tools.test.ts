@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { availableJobs } from "../src/modules/build/jobs.ts";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
-import { pinnedPnpm } from "./fixtures/pnpmProject.ts";
+import { pinnedPnpm, pnpmManagerLock } from "./fixtures/pnpmProject.ts";
 import { indentation } from "../src/modules/editor/indentation.ts";
 
 test("実行時にビルドコマンドを再構成し、任意の引数を受け付けない", async (context) => {
@@ -73,6 +73,7 @@ test(
     writeFileSync(join(directory, "yarn.lock"), "");
     const [job] = await availableJobs(directory);
     assert.equal(job.command, "pnpm run check");
+    writeFileSync(join(directory, "pnpm-lock.yaml"), pnpmManagerLock);
     // A task approval must not cause pnpm to install dependencies first.
     vi.stubEnv("pnpm_config_offline", "true");
     context.onTestFinished(() => {

@@ -8,12 +8,17 @@ const exactVersion = /^\d+\.\d+\.\d+$/;
 assert.match(manifest.engines.pnpm, exactVersion);
 assert.equal(
   manifest.packageManager,
-  "pnpm@11.29.1+sha512.c13adfdbf6ba9addb9714ca4dc9538819d49c16ed3f142ff1d509c259df825378f6884aa6c673b0c67ded5d08e7ca5e052393a4d638f72ef3981472989836c73",
+  "pnpm@12.30.1+sha512.d097715d3b7b03933428fe0674dbcebd8feba73d08a05d9e0280138846b4aefecf56d8bf809fca0cd7e7362f28e16cb5fdd5fcd9effd5b44269da9895d4ac7a9",
   "Review pnpm version and SHA512 before bootstrap",
 );
 assert.equal(
   manifest.packageManager.split("+")[0],
   "pnpm@" + manifest.engines.pnpm,
+);
+assert.equal(
+  manifest.devDependencies["@electron-types/node"],
+  "npm:@types/node@24.19.5",
+  "Review Electron Node types",
 );
 for (const group of [
   "dependencies",
@@ -21,11 +26,14 @@ for (const group of [
   "optionalDependencies",
   "peerDependencies",
 ]) {
-  for (const [name, version] of Object.entries(manifest[group] ?? {}))
+  for (const [name, version] of Object.entries(manifest[group] ?? {})) {
+    if (group === "devDependencies" && name === "@electron-types/node")
+      continue;
     assert(
       typeof version === "string" && exactVersion.test(version),
       name + " needs an exact version",
     );
+  }
 }
 assert(
   !existsSync(".npmrc"),

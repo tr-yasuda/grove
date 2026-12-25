@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Page } from "playwright";
 import { logger } from "../src/platform/logger.ts";
 import type { Service } from "../src/service.ts";
-import { pinnedPnpm } from "./fixtures/pnpmProject.ts";
+import { pinnedPnpm, pnpmManagerLock } from "./fixtures/pnpmProject.ts";
 export async function features(page: Page, service: Service, id: string) {
   const { cwd } = service.store.get(id);
   const write = (name: string, text: string | Buffer) =>
@@ -21,6 +21,7 @@ export async function features(page: Page, service: Service, id: string) {
     "types.ts": 'const value: number = "wrong";',
     "example.xml": "<top></other>",
     "app.toml": "name = [",
+    "pnpm-lock.yaml": pnpmManagerLock,
     "package.json": JSON.stringify({
       packageManager: pinnedPnpm,
       scripts: { check: 'node -e "process.stdout.write(String(6*7))"' },
