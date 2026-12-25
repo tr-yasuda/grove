@@ -69,6 +69,7 @@ export async function start() {
 	});
 	wc.setWindowOpenHandler(() => ({ action: "deny" }));
 	wc.on("will-navigate", (e) => e.preventDefault());
+	wc.session.setPermissionCheckHandler(() => false);
 	wc.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
 	const send = (id: string, data?: string, drainToken?: string) => {
 		if (!win.isDestroyed()) wc.send("event", id, data, drainToken);

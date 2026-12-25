@@ -2,6 +2,8 @@
 
 `pnpm run test:pbt` はプロパティだけを実行する。通常の `pnpm test` と GitHub Actions でも同じテストを実行する。fast-check 5.0.1 は開発用依存。インストール時のスクリプトを無効化したまま、pure-rand 8.4.2 とともに lockfile でバージョンと SHA-512 を固定している。
 
+[公式のVitest連携](https://fast-check.dev/docs/get-started/setting-up-your-test-environment/property-based-testing-with-vitest/)に従い、`@fast-check/vitest` 0.6.2 から `test` と `fc` を読み込む。生成器と試行設定を `test.prop([生成器], propertySettings(試行回数))` に渡し、日本語のテスト名と判定関数を続ける。Vitestの通常のアサーションやモックは `vitest` から読み込む。固定入力の回帰試験は通常の `.test.ts` に分けている。
+
 ## 検査する性質
 
 | 対象                                                                 | 通常の生成数 | 観測方法                                                                                                                                                                   |
@@ -14,8 +16,9 @@
 | [ファイル変更の承認](../src/modules/codex/approval.property.test.ts) |          100 | 最大6回の差分提示、表示上限付近のパッチ、選択肢、保存障害、要求撤回を組み合わせる。古いキーや未提示の決定では返信できず、受理した回答は1回だけ送られることを送信境界で照合 |
 | [保存の再試行](../test/turn-persistence.property.test.ts)            |          100 | 2セッションの結果とチェックポイントそれぞれに SQLite トリガーで障害を注入。単独再試行と終了時の一括再試行で、書けるようになった時点で各記録が一度だけ確定するかを照合      |
 | [エディター](../test/editor-save.property.test.ts)                   |           40 | 一時ディレクトリで最大8操作を並行投入。独立した直列モデルに従って、古い内容、不正な文字、BOM、改行などの保存可否、最終バイト列と一時ファイルの有無を確認                   |
+| [画面復元](../src/platform/windowBounds.property.test.ts)            |          100 | 負の座標を含む画面配置でウィンドウの可視性と補正の冪等性を確認                                                                                                             |
 
-通常は計1,100例。1例に複数の操作を含む。生成数はカバレッジや証明の強さを表さない。実装との全遷移照合や定理の範囲は [形式仕様](../specs/README.md) を参照。
+通常は9件で計1,200例。1例に複数の操作を含む。生成数はカバレッジや証明の強さを表さない。実装との全遷移照合や定理の範囲は [形式仕様](../specs/README.md) を参照。
 
 ## 反例の再実行
 

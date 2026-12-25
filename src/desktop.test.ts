@@ -7,6 +7,17 @@ import { start } from "./desktop.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 
 const desktop = vi.hoisted(() => ({
+	permissionCheck: vi.fn<(handler: () => boolean) => void>(),
+	permissionRequest:
+		vi.fn<
+			(
+				handler: (
+					window: unknown,
+					permission: string,
+					answer: (allowed: boolean) => void,
+				) => void,
+			) => void
+		>(),
 	choose: vi.fn<() => number>(),
 	handle: vi.fn(),
 	userData: vi.fn<() => string>(),
@@ -42,7 +53,10 @@ vi.mock("electron", async () => {
 			setBounds = vi.fn();
 			setMinimumSize = vi.fn();
 			webContents = Object.assign(new EventEmitter(), {
-				session: { setPermissionRequestHandler: vi.fn() },
+				session: {
+					setPermissionRequestHandler: desktop.permissionRequest,
+					setPermissionCheckHandler: desktop.permissionCheck,
+				},
 				setWindowOpenHandler: vi.fn(),
 			});
 			isDestroyed() {
@@ -169,6 +183,29 @@ it("画面を閉じた後に保存失敗が判明してもプロファイルの�
 		pending.mockRestore();
 		shutdown.mockRestore();
 		retry.mockRestore();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+it("レンダラーからのブラウザー権限の照会と要求をどちらも拒否する", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "grove-permission-"));
+	desktop.userData.mockReturnValue(directory);
+	desktop.quit.mockClear();
+	desktop.permissionCheck.mockClear();
+	desktop.permissionRequest.mockClear();
+	const window = await start();
+	try {
+		expect(desktop.permissionCheck).toHaveBeenCalledOnce();
+		expect(desktop.permissionRequest).toHaveBeenCalledOnce();
+		const [check] = desktop.permissionCheck.mock.calls[0];
+		const [request] = desktop.permissionRequest.mock.calls[0];
+		expect(check()).toBe(false);
+		const answer = vi.fn();
+		request(window.webContents, "media", answer);
+		expect(answer).toHaveBeenCalledExactlyOnceWith(false);
+	} finally {
+		window.close();
+		await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
 		rmSync(directory, { recursive: true, force: true });
 	}
 });

@@ -2,7 +2,7 @@ import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
@@ -39,8 +39,34 @@ export function Activity({
 	const [sending, setSending] = useState(false);
 	const [draft, setDraft] = usePref(`draft${sessionId}`, "");
 	const [filter, setFilter] = useState("Activity");
+	// Keep session drafts mounted when paging. Only the tab and scroll
+	// position belong to a particular history page.
+	const [previousCursor, setPreviousCursor] = useState(until);
+	if (previousCursor !== until) {
+		setPreviousCursor(until);
+		setFilter("Activity");
+	}
 	const activityViewport = useRef<HTMLDivElement>(null),
 		followLatest = useRef(true);
+	useLayoutEffect(() => {
+		followLatest.current = true;
+	}, [until]);
+	// A reply belongs to the view that submitted it. Moving away and back
+	// must also invalidate it, even if the cursor has the same value again.
+	const currentView = useRef({ active: false });
+	useLayoutEffect(() => {
+		const view = { active: true };
+		currentView.current = view;
+		return () => {
+			view.active = false;
+		};
+	}, [sessionId, until, filter]);
+	function showSubmittedActivity(submittedFrom: { active: boolean }) {
+		if (!submittedFrom.active) return;
+		followLatest.current = true;
+		setFilter("Activity");
+		page();
+	}
 	const isRunning = ["running", "waiting"].includes(session.state),
 		currentRequest = asks[0],
 		pendingNotes = notes.filter((reviewNote) => !reviewNote.sent),
@@ -69,6 +95,7 @@ export function Activity({
 			)
 		)
 			return;
+		const submittedFrom = currentView.current;
 		setSending(true);
 		try {
 			if (unconfirmedNotes.length)
@@ -81,9 +108,7 @@ export function Activity({
 					unconfirmedNotes.map((reviewNote) => reviewNote.retryToken),
 				);
 			else await call("run", sessionId, "", noteIds);
-			followLatest.current = true;
-			setFilter("Activity");
-			page();
+			showSubmittedActivity(submittedFrom);
 		} finally {
 			setSending(false);
 		}
@@ -105,13 +130,12 @@ export function Activity({
 			detail.pendingOutcome
 		)
 			return;
+		const submittedFrom = currentView.current;
 		setSending(true);
 		try {
 			await call("run", sessionId, draft);
 			setDraft((currentDraft) => (currentDraft === draft ? "" : currentDraft));
-			followLatest.current = true;
-			setFilter("Activity");
-			page();
+			showSubmittedActivity(submittedFrom);
 		} finally {
 			setSending(false);
 		}

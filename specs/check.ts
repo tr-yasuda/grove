@@ -1,3 +1,4 @@
+import { quint } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
 import { replayReviewAnchors } from "./reviewAnchor.ts";
@@ -133,12 +134,6 @@ const models = {
 		},
 	},
 };
-const quint = (...args: string[]) =>
-	execFileSync(
-		process.execPath,
-		["node_modules/@informalsystems/quint/dist/src/cli.js", ...args],
-		{ encoding: "utf8", timeout: 120_000 },
-	);
 
 async function verify(model: keyof typeof models) {
 	const spec = `specs/${model}.qnt`;

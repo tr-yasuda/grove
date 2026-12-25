@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import * as fc from "fast-check";
-import { it } from "vitest";
+import { fc, test } from "@fast-check/vitest";
 import { propertySettings } from "../../../test/properties/settings.ts";
 import { OutputFlow } from "./outputFlow.ts";
 
@@ -23,65 +22,56 @@ const operation = fc.oneof(
 	fc.constantFrom("drain", "stale", "reattach", "reload"),
 );
 
-it("端末の出力を一時停止するたびに、対応する受領確認か画面の再接続で一度だけ再開する", () => {
-	return fc.assert(
-		fc.property(
-			fc.array(operation, { maxLength: 100, size: "max" }),
-			(trace) => {
-				let paused = false;
-				const flow = new OutputFlow(
-					{
-						pause() {
-							assert.equal(paused, false, "paused twice");
-							paused = true;
-						},
-						resume() {
-							assert.equal(paused, true, "resumed a running PTY");
-							paused = false;
-						},
-					},
-					"0",
-				);
-				let renderer = 0;
-				let remaining = windowUnits;
-				let receipt: string | undefined;
-				let staleReceipt = "foreign";
-				const issued = new Set<string>();
-				for (const step of trace) {
-					if (typeof step === "number") {
-						// A paused node-pty socket doesn't deliver a new data event.
-						if (paused) continue;
-						const token = flow.receive("x".repeat(step));
-						remaining -= step;
-						if (remaining > 0) assert.equal(token, undefined);
-						else {
-							assert.ok(
-								token && !issued.has(token),
-								"missing or reused receipt",
-							);
-							issued.add(token);
-							receipt = token;
-						}
-					} else if (step === "stale") {
-						flow.acknowledge(staleReceipt);
-					} else if (step === "reattach") {
-						flow.reconnect(String(renderer));
-					} else {
-						if (step === "reload") flow.reconnect(String(++renderer));
-						else if (receipt) flow.acknowledge(receipt);
-						else continue;
-						if (receipt) staleReceipt = receipt;
-						remaining = windowUnits;
-						receipt = undefined;
-					}
-					assert.equal(
-						paused,
-						remaining <= 0,
-						"PTY and parser budget diverged",
-					);
-				}
+test.prop(
+	[fc.array(operation, { maxLength: 100, size: "max" })],
+	propertySettings(300),
+)(
+	"端末の出力を一時停止するたびに、対応する受領確認か画面の再接続で一度だけ再開する",
+	(trace) => {
+		let paused = false;
+		const flow = new OutputFlow(
+			{
+				pause() {
+					assert.equal(paused, false, "paused twice");
+					paused = true;
+				},
+				resume() {
+					assert.equal(paused, true, "resumed a running PTY");
+					paused = false;
+				},
 			},
-		),
-		propertySettings(300),
-	);
-});
+			"0",
+		);
+		let renderer = 0;
+		let remaining = windowUnits;
+		let receipt: string | undefined;
+		let staleReceipt = "foreign";
+		const issued = new Set<string>();
+		for (const step of trace) {
+			if (typeof step === "number") {
+				// A paused node-pty socket doesn't deliver a new data event.
+				if (paused) continue;
+				const token = flow.receive("x".repeat(step));
+				remaining -= step;
+				if (remaining > 0) assert.equal(token, undefined);
+				else {
+					assert.ok(token && !issued.has(token), "missing or reused receipt");
+					issued.add(token);
+					receipt = token;
+				}
+			} else if (step === "stale") {
+				flow.acknowledge(staleReceipt);
+			} else if (step === "reattach") {
+				flow.reconnect(String(renderer));
+			} else {
+				if (step === "reload") flow.reconnect(String(++renderer));
+				else if (receipt) flow.acknowledge(receipt);
+				else continue;
+				if (receipt) staleReceipt = receipt;
+				remaining = windowUnits;
+				receipt = undefined;
+			}
+			assert.equal(paused, remaining <= 0, "PTY and parser budget diverged");
+		}
+	},
+);

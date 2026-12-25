@@ -1,5 +1,5 @@
 import { parseAllDocuments } from "yaml";
-import { parse } from "smol-toml";
+import { parse, TomlError } from "smol-toml";
 import { XMLValidator } from "fast-xml-parser";
 export type Issue = { line: number; column: number; message: string };
 export function checkDocument(path: string, text: string): Issue[] {
@@ -15,10 +15,8 @@ export function checkDocument(path: string, text: string): Issue[] {
 		try {
 			parse(text);
 		} catch (e) {
-			const err = e as { line?: number; column?: number };
-			return [
-				{ line: err.line ?? 1, column: err.column ?? 1, message: String(e) },
-			];
+			if (!(e instanceof TomlError)) throw e;
+			return [{ line: e.line, column: e.column, message: String(e) }];
 		}
 	}
 	if (/\.(xml|xsd|xsl|svg|pom)$/i.test(path)) {

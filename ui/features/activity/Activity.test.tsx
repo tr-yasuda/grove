@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { Activity } from "./Activity.tsx";
+import { deferred } from "../../../test/deferred.ts";
 import { useWorkspaceKeys } from "../workspace/useWorkspaceKeys.ts";
 import { shortcuts } from "../settings/keyboard.ts";
 
@@ -181,4 +182,109 @@ it("ページが満杯でも通番1で遡るのを止め、別セッションに
 	).toBeTruthy();
 	fireEvent.click(screen.getByRole("button", { name: latest }));
 	expect(props.page).toHaveBeenLastCalledWith();
+});
+
+const submissionTypes = [
+	{ name: "実装依頼", button: "send" },
+	{ name: "レビュー", button: "submit-review" },
+];
+
+function beginSubmission(button: string) {
+	if (button === "send") {
+		fireEvent.change(screen.getByTestId("prompt"), {
+			target: { value: "テストを追加" },
+		});
+	}
+	fireEvent.click(screen.getByTestId(button));
+}
+
+it.for(submissionTypes)(
+	"$name の送信中に別のセッションへ移動しても、その履歴を最新に戻さない",
+	async ({ button }) => {
+		const reply = deferred<void>();
+		const invoke = vi.fn(() => reply.promise);
+		vi.stubGlobal("grove", { invoke });
+		const props = historyFixture();
+		const view = render(<Activity key="history" {...props} />);
+		beginSubmission(button);
+		expect(invoke).toHaveBeenCalledOnce();
+		view.rerender(
+			<Activity
+				key="next"
+				{...props}
+				session={{ ...props.session, id: "next" }}
+				until={42}
+			/>,
+		);
+		const nextDraft = "別の作業";
+		fireEvent.change(screen.getByTestId("prompt"), {
+			target: { value: nextDraft },
+		});
+		await act(async () => reply.resolve());
+		expect(props.page).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: latest })).toBeTruthy();
+		expect(localStorage.getItem("draftnext")).toBe(JSON.stringify(nextDraft));
+	},
+);
+
+it.for(submissionTypes)(
+	"$name の回答を待つ間に同じセッションの別の履歴を開いたら閲覧位置と新しい下書きを維持する",
+	async ({ button }) => {
+		const reply = deferred<void>();
+		const invoke = vi.fn(() => reply.promise);
+		vi.stubGlobal("grove", { invoke });
+		const props = historyFixture();
+		const view = render(<Activity {...props} />);
+		beginSubmission(button);
+		expect(invoke).toHaveBeenCalledOnce();
+		view.rerender(<Activity {...props} until={0} />);
+		fireEvent.change(screen.getByTestId("prompt"), {
+			target: { value: "次の依頼" },
+		});
+		await act(async () => reply.resolve());
+		expect(props.page).not.toHaveBeenCalled();
+		expect(localStorage.getItem("drafthistory")).toBe(
+			JSON.stringify("次の依頼"),
+		);
+	},
+);
+
+it("送信中に選んだツールタブを維持し、送信が成功した依頼文だけを消す", async () => {
+	const reply = deferred<void>();
+	vi.stubGlobal("grove", { invoke: () => reply.promise });
+	const props = historyFixture();
+	render(<Activity {...props} />);
+	beginSubmission("send");
+	const toolsTab = screen.getByRole("button", { name: /ツール|Tools/ });
+	fireEvent.click(toolsTab);
+	await act(async () => reply.resolve());
+	expect(toolsTab.getAttribute("aria-pressed")).toBe("true");
+	expect(props.page).not.toHaveBeenCalled();
+	expect(localStorage.getItem("drafthistory")).toBe(JSON.stringify(""));
+});
+
+it.for(submissionTypes)(
+	"過去の履歴から $name を送信し、閲覧位置が変わっていない場合は最新へ戻る",
+	async ({ button }) => {
+		const invoke = vi.fn().mockResolvedValue(undefined);
+		vi.stubGlobal("grove", { invoke });
+		const props = historyFixture();
+		render(<Activity {...props} until={10} />);
+		await act(async () => beginSubmission(button));
+		expect(invoke).toHaveBeenCalledOnce();
+		expect(props.page).toHaveBeenCalledExactlyOnceWith();
+	},
+);
+
+it("依頼の送信中に履歴を往復したら、同じ通番に戻っても送信前の画面からは移動させない", async () => {
+	const reply = deferred<void>();
+	vi.stubGlobal("grove", { invoke: () => reply.promise });
+	const props = historyFixture();
+	const view = render(<Activity {...props} until={10} />);
+	beginSubmission("send");
+	view.rerender(<Activity {...props} until={3} />);
+	view.rerender(<Activity {...props} until={10} />);
+	await act(async () => reply.resolve());
+	expect(props.page).not.toHaveBeenCalled();
+	expect(localStorage.getItem("drafthistory")).toBe(JSON.stringify(""));
 });

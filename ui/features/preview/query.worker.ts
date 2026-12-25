@@ -1,4 +1,4 @@
-import init from "sql.js/dist/sql-asm.js";
+import init from "sql.js/dist/sql-wasm-inline.js";
 
 // Limit both structured-clone payload and the number of DOM cells a query can create.
 const MAX_RESULT_CELLS = 5_000;

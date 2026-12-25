@@ -1,8 +1,8 @@
+import { launchChromium } from "./chromium.ts";
 // Run with CHROMIUM=/path/to/chromium node test/search-scale.ts after building.
 // Real renderer and search worker. The in-page bridge supplies synthetic rows,
 // excluding disk enumeration, SQLite and Electron IPC from these timings.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
 import { logger } from "../src/platform/logger.ts";
 
 const counts = { Session: 100, File: 100000, History: 10000 };
@@ -15,10 +15,7 @@ const terms = {
 };
 const trials = 100;
 const labels = { Session: "セッション", File: "ファイル", History: "会話履歴" };
-const browser = await chromium.launch({
-	executablePath: process.env.CHROMIUM || undefined,
-	args: ["--allow-file-access-from-files", "--disable-gpu"],
-});
+const browser = await launchChromium();
 try {
 	const page = await browser.newPage({
 		viewport: { width: 1536, height: 960 },

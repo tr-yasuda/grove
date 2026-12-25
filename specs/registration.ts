@@ -1,3 +1,4 @@
+import { quint } from "./quintCli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -26,12 +27,6 @@ const transitions = states.flatMap((phase) =>
 	operations.map((operation) => ({ phase, operation })),
 );
 const spec = "specs/Registration.qnt";
-const quint = (...args: string[]) =>
-	execFileSync(
-		process.execPath,
-		["node_modules/@informalsystems/quint/dist/src/cli.js", ...args],
-		{ encoding: "utf8" },
-	);
 quint("typecheck", spec);
 logger.info(
 	quint(

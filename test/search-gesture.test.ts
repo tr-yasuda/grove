@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { execFileSync } from "node:child_process";
+import { runQuint } from "../specs/quintCli.ts";
 import { renderHook, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,10 +17,8 @@ afterEach(cleanup);
 it(
 	"Quintで列挙したShiftの間隔と割り込みを実際のキーボード処理に再生する",
 	() => {
-		const output = execFileSync(
-			process.execPath,
+		const output = runQuint(
 			[
-				"node_modules/@informalsystems/quint/dist/src/cli.js",
 				"repl",
 				"-q",
 				"--backend=typescript",
@@ -28,7 +26,7 @@ it(
 				"specs/SearchGesture.qnt::SearchGesture",
 				'gestures(check("none").seen)',
 			],
-			{ encoding: "utf8", timeout: quintTimeoutMs },
+			quintTimeoutMs,
 		);
 		const cases = z.array(gesture).parse(JSON.parse(output));
 		expect(

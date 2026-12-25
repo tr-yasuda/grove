@@ -3,7 +3,7 @@
 		"target": "ES2023",
 		"module": "NodeNext",
 		"strict": true,
-		"skipLibCheck": true,
+		"isolatedModules": true,
 		"rewriteRelativeImportExtensions": true,
 		"erasableSyntaxOnly": true,
 		"jsx": "react-jsx",

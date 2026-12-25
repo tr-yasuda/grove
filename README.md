@@ -85,6 +85,8 @@ NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用�
 
 `pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
 
+[本番依存](docs/package-ui.md)と[開発・テスト用依存](docs/package-tools.md)の使い方、公式資料、互換APIを残した理由を記録している。
+
 Vite と Vitest は `vite.config.ts` を共有する。編集後は `pnpm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
 
 ```bash
@@ -96,18 +98,18 @@ pnpm test
 node scripts/lean-linux.ts "$PWD/node_modules/.grove-lean"
 PATH="$PWD/node_modules/.grove-lean/bin:$PATH" pnpm run specs
 pnpm run build
-export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+export CHROMIUM_CHANNEL=chrome
 pnpm run e2e
 node test/native.ts
 ```
 
 通信処理のファジングは `pnpm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
 
-プロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
+fast-check公式の `@fast-check/vitest` を使ったプロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
 
 形式検査には Quint と Lean 4 を使用する。Lean の取得には curl、tar、zstd を使う。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
 
-テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験は CHROMIUM で既存の実行ファイルも指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
+テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験はインストール済みのGoogle Chromeを使う例。PlaywrightのChromiumを使う場合は `CHROMIUM_CHANNEL` を設定しない。任意の実行ファイルは `CHROMIUM` で指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
 
 [設計と進捗](docs/design.md) · [検証結果と残課題](docs/quality.md) · [エディタ](docs/editor.md) · [Codex](docs/codex.md) · [Git](docs/git.md)
 

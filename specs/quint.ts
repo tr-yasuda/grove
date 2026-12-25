@@ -1,3 +1,4 @@
+import { quint } from "./quintCli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,12 +12,6 @@ import {
 import { Store } from "../src/store.ts";
 
 import { logger } from "../src/platform/logger.ts";
-const quint = (...args: string[]) =>
-	execFileSync(
-		process.execPath,
-		["node_modules/@informalsystems/quint/dist/src/cli.js", ...args],
-		{ encoding: "utf8" },
-	);
 const spec = "specs/Lifecycle.qnt";
 logger.info(quint("typecheck", spec));
 logger.info(

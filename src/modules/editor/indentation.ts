@@ -16,6 +16,8 @@ export async function indentation(cwd: string, path: string) {
 		if (!dirs.length) break;
 		dirs.pop();
 	}
+	// parse(path, {root}) はリンクをたどる。検査済みの内容だけで継承と
+	// パターン照合を行うため、互換APIをここに限って使う（docs/package-ui.md）。
 	const props = parseFromFilesSync(join(cwd, path), configs);
 	const width =
 		props.indent_size === "tab" ? props.tab_width : props.indent_size;

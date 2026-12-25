@@ -282,7 +282,7 @@ function App() {
 				{selectedSession ? (
 					<Activity
 						promptShortcut={bindings["Focus prompt"]}
-						key={id + String(historyCursor ?? "")}
+						key={id}
 						detail={detail}
 						session={selectedSession}
 						until={historyCursor}

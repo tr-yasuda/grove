@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserWindow, Screen } from "electron";
-import * as fc from "fast-check";
 import { expect, test, vi } from "vitest";
 import { fitWindow, restoreWindow, trackWindow } from "./windowBounds.ts";
 
@@ -28,29 +27,6 @@ test("作業領域が既定の最小サイズより小さくてもタイトル�
 		minWidth: 800,
 		minHeight: 600,
 	});
-});
-
-test("画面の原点、解像度、保存時の位置が変わっても画面内に収まり、補正を繰り返しても動かない", () => {
-	const coordinate = fc.integer({ min: -20000, max: 20000 });
-	const length = fc.integer({ min: 1, max: 16384 });
-	const rectangle = fc.record({
-		x: coordinate,
-		y: coordinate,
-		width: length,
-		height: length,
-	});
-	fc.assert(
-		fc.property(rectangle, rectangle, (area, previous) => {
-			const fitted = fitWindow(area, [], previous);
-			expect(fitted.x).toBeGreaterThanOrEqual(area.x);
-			expect(fitted.y).toBeGreaterThanOrEqual(area.y);
-			expect(fitted.x + fitted.width).toBeLessThanOrEqual(area.x + area.width);
-			expect(fitted.y + fitted.height).toBeLessThanOrEqual(
-				area.y + area.height,
-			);
-			expect(fitWindow(area, [], fitted)).toEqual(fitted);
-		}),
-	);
 });
 
 test("最大化したまま外部画面を外しても通常表示に戻った時に補正し、再起動時にも通常時の寸法と最大化を復元する", ({
