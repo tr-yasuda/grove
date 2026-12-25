@@ -69,6 +69,8 @@ npm run e2e
 node test/native.ts
 ```
 
+プロパティベーステストだけを実行する場合は `npm run test:pbt`。通常の `npm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
+
 形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `npm run test:ui`。
 
 テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験は CHROMIUM で既存の実行ファイルも指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。

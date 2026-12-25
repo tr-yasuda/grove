@@ -55,3 +55,29 @@ it("offers storage retry without resubmitting a prompt, and preserves the next d
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(screen.getByDisplayValue("次の作業")).toBeTruthy();
 });
+
+import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
+it("keeps a storage error beside the retry button and blocks concurrent retries", async () => {
+	const invoke = vi
+		.fn()
+		.mockRejectedValueOnce(new Error("SQLITE_FULL"))
+		.mockResolvedValue(undefined);
+	vi.stubGlobal("grove", { invoke });
+	render(<OutcomeRecovery sessionId="blocked" />);
+	const retry = screen.getByRole("button");
+	await act(async () => {
+		fireEvent.click(retry);
+		fireEvent.click(retry);
+	});
+	expect(invoke).toHaveBeenCalledTimes(1);
+	expect(screen.getByRole("alert").textContent).toContain("SQLITE_FULL");
+	await act(async () => {
+		fireEvent.click(retry);
+		fireEvent.click(retry);
+	});
+	expect(invoke.mock.calls).toEqual([
+		["retryOutcome", "blocked"],
+		["retryOutcome", "blocked"],
+	]);
+	expect(screen.getByRole("alert").textContent).not.toContain("SQLITE_FULL");
+});

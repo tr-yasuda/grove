@@ -86,8 +86,11 @@ export class Store {
 	history(after?: number) {
 		return this.activity.history(after);
 	}
-	point(sessionId: string, rev: string, label: string) {
-		this.activity.point(sessionId, rev, label);
+	point(sessionId: string, rev: string, label: string, time?: number) {
+		this.activity.point(sessionId, rev, label, time);
+	}
+	latestRevision(sessionId: string) {
+		return this.activity.latestRevision(sessionId);
 	}
 	points(sessionId: string) {
 		return this.activity.points(sessionId);

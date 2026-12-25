@@ -30,6 +30,9 @@ export function rankGroups(groups: Group[], input: string) {
 	const lastOffset = query.length - 1;
 	const lastCharacter = query[lastOffset];
 	const penultimate = query[lastOffset - 1];
+	// Match whole code points so two different emoji cannot supply half a
+	// match each. indexOf and the suffix prefilter still use UTF-16 offsets.
+	const symbols = Array.from(query);
 	const hits: { result: Result; score: number }[] = [];
 	for (const { rows, keys } of groups) {
 		for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -50,8 +53,9 @@ export function rankGroups(groups: Group[], input: string) {
 				continue;
 			let cursor = 0,
 				score = 0;
-			for (let queryIndex = 0; queryIndex < query.length; queryIndex++) {
-				const matchOffset = candidate.indexOf(query[queryIndex], cursor);
+			for (let queryIndex = 0; queryIndex < symbols.length; queryIndex++) {
+				const symbol = symbols[queryIndex];
+				const matchOffset = candidate.indexOf(symbol, cursor);
 				if (matchOffset < 0) {
 					cursor = -1;
 					break;
@@ -62,7 +66,7 @@ export function rankGroups(groups: Group[], input: string) {
 						? WORD_START_BONUS
 						: 0) -
 					Math.min(MAX_GAP_PENALTY, matchOffset - cursor);
-				cursor = matchOffset + 1;
+				cursor = matchOffset + symbol.length;
 			}
 			score -= candidate.length / CHARS_PER_PENALTY_POINT;
 			if (

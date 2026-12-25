@@ -61,30 +61,38 @@ export class ReviewRepository {
 				"前回の送信結果が不明です。履歴を確認し、再送を明示してください。",
 			);
 		const claim = this.database.prepare(
-			"UPDATE notes SET delivery='sending',attempt=? WHERE id=? AND sid=? AND sent=0 AND ((delivery='draft' AND attempt IS NULL) OR (delivery='uncertain' AND attempt=?))",
+			"UPDATE notes SET delivery='sending',attempt=? WHERE id=? AND sid=? AND sent=0 AND delivery=? AND ((delivery='draft' AND attempt IS NULL) OR (delivery='uncertain' AND attempt=?))",
 		);
 		for (const note of notes) {
 			if (
-				claim.run(randomUUID(), note.id, sessionId, note.retryToken).changes !==
-				1
+				claim.run(
+					randomUUID(),
+					note.id,
+					sessionId,
+					note.delivery,
+					note.retryToken,
+				).changes !== 1
 			)
 				throw Error("レビューは更新済みです。もう一度確認してください。");
 		}
 	}
 	settleDelivery(sessionId: string, reviewIds: string[], completed: boolean) {
 		const sentAt = completed ? Date.now() : 0;
-		const update = this.database.prepare(
-			"UPDATE notes SET delivery=?,sent=? WHERE sid=? AND id=? AND delivery='sending'",
-		);
-		for (const noteId of reviewIds) {
-			const count = update.run(
-				completed ? "sent" : "uncertain",
-				sentAt,
-				sessionId,
-				noteId,
-			).changes;
-			if (completed && count !== 1)
-				throw Error("レビュー送信の確定に失敗しました。");
-		}
+		// One active turn owns all sending rows for this session. Check both
+		// directions inside Store.finish's transaction so missing IDs cannot
+		// silently strand part of a batch while the session becomes terminal.
+		const settled = this.database
+			.prepare(
+				"UPDATE notes SET delivery=?,sent=? WHERE sid=? AND delivery='sending' RETURNING id",
+			)
+			.all(completed ? "sent" : "uncertain", sentAt, sessionId);
+		// Cancellation and failure can also occur before the initial claim.
+		if (!completed && !settled.length) return;
+		const expectedIds = new Set(reviewIds);
+		if (
+			settled.length !== reviewIds.length ||
+			settled.some((row) => !expectedIds.has(String(row.id)))
+		)
+			throw Error("レビュー送信の確定に失敗しました。");
 	}
 }

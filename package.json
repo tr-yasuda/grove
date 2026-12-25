@@ -21,6 +21,7 @@
 		"check:deps": "node scripts/supply-chain.ts",
 		"test:integration": "node --test test/*.test.ts",
 		"test:unit": "vitest run",
+		"test:pbt": "vitest run .property.test.ts && node --test test/*.property.test.ts",
 		"perf:search": "BENCH_REQUIRE_P95=1 node test/perf.ts",
 		"test:ui": "vitest run ui"
 	},
@@ -58,6 +59,7 @@
 		"@types/sql.js": "1.16.1",
 		"electron": "45.8.2",
 		"esbuild": "0.28.2",
+		"fast-check": "5.0.1",
 		"jsdom": "27.4.0",
 		"playwright": "1.66.1",
 		"tailwindcss": "4.3.5",

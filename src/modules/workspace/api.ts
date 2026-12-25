@@ -29,7 +29,7 @@ export function workspaceApi(store: Store) {
 		inspect: async (id: string) => {
 			const session = store.get(id);
 			const checkout = await inspectCheckout(session.cwd, session.repo);
-			if (store.points(id)[0]?.rev !== checkout.rev)
+			if (store.latestRevision(id) !== checkout.rev)
 				store.point(id, checkout.rev, "Snapshot");
 			return checkout;
 		},

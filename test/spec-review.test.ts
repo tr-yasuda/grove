@@ -227,6 +227,7 @@ test("v1 migration preserves sent records and protects interrupted drafts", (t) 
 	old.exec(
 		`CREATE TABLE sessions(id TEXT PRIMARY KEY,name TEXT,repo TEXT,cwd TEXT UNIQUE,base TEXT,state TEXT,thread TEXT,archived INTEGER DEFAULT 0);
 CREATE TABLE notes(id TEXT PRIMARY KEY,sid TEXT REFERENCES sessions,body TEXT,sent INTEGER DEFAULT 0);
+CREATE TABLE points(sid TEXT REFERENCES sessions,rev TEXT,label TEXT,time INTEGER);
 INSERT INTO sessions(id,name,repo,cwd,base,state) VALUES('s','Session','repo','cwd','base','waiting');
 PRAGMA user_version=1;`,
 	);

@@ -1,3 +1,4 @@
+import { soakPlan } from "./performance/soak.ts";
 import {
 	REFERENCE_FILE_COUNT,
 	summarizeWorkflow,
@@ -23,7 +24,10 @@ import { logger } from "../src/platform/logger.ts";
 // Outside Electron the package resolves to its executable path.
 const electron: unknown = createRequire(import.meta.url)("electron");
 if (typeof electron !== "string") throw Error("Run this launcher via Node.js");
-const WINDOW_TIMEOUT_MS = 300_000;
+const plan = soakPlan(
+	process.env.BENCH_MINUTES,
+	process.env.BENCH_SOAK === "1",
+);
 const FILES_PER_PACKAGE = 100;
 const DIFF_LINES = 50_000;
 const CHANGE_INTERVAL = 500;
@@ -45,6 +49,8 @@ for (const key of Object.keys(process.env)) {
 const env = {
 	...process.env,
 	BENCH_ROOT: root,
+	BENCH_CYCLES: String(plan.cycles),
+	BENCH_INTERVAL_MS: String(plan.intervalMs),
 	BENCH_FIRST_CHANGE: String(CHANGE_OFFSET),
 	GROVE_BENCH: tmp,
 	ADE_WORKTREES: join(tmp, "trees"),
@@ -127,7 +133,10 @@ try {
 			electron,
 			[join(import.meta.dirname, "perf-window.mjs"), ...process.argv.slice(2)],
 			{
-				timeout: WINDOW_TIMEOUT_MS,
+				timeout:
+					phase === "first"
+						? soakPlan(undefined, false).timeoutMs
+						: plan.timeoutMs,
 				stdio: ["ignore", "inherit", "inherit"],
 				env: { ...env, BENCH_PHASE: phase, BENCH_T0: String(ms) },
 			},

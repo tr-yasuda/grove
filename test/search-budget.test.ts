@@ -40,3 +40,16 @@ test("opening and typing must pass together on a representative repository", () 
 	assert.equal(slow.passed, false);
 	assert.throws(() => summarizeWorkflow([...opening, 50], typing, 10000));
 });
+
+import { soakPlan } from "./performance/soak.ts";
+test("the overnight probe keeps one process alive with a bounded timeout and even session switches", () => {
+	const overnight = soakPlan("480", true);
+	assert.equal(overnight.cycles, 960);
+	assert.equal(overnight.intervalMs, 30_000);
+	assert.ok(overnight.timeoutMs > overnight.durationMs);
+	assert.equal(soakPlan(undefined, true).cycles, 120);
+	assert.equal(soakPlan("1", false).cycles, 30);
+	assert.equal(soakPlan(undefined, false).intervalMs, 0);
+	for (const invalid of ["481", "-1", "0.2", "invalid", "Infinity"])
+		assert.throws(() => soakPlan(invalid, true));
+});

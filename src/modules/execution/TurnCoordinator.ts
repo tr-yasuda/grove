@@ -1,3 +1,4 @@
+import { TurnPersistence } from "./TurnPersistence.ts";
 import * as git from "../../git.ts";
 
 import { Codex } from "../../codex.ts";
@@ -15,47 +16,24 @@ type Ask = {
 	options?: string[];
 };
 type Task = { agent: Codex | LocalJob; asks: Ask[]; cancelled: boolean };
-type Outcome = {
-	state: "completed" | "failed" | "interrupted";
-	reviewIds: string[];
-	error?: string;
-	bufferedOutput?: string;
-};
-
 export class TurnCoordinator {
 	private readonly store: Store;
 	private readonly notify: (id: string) => void;
 	constructor(store: Store, notify: (id: string) => void) {
 		this.store = store;
+		this.persistence = new TurnPersistence(store);
 		this.notify = notify;
 	}
 	readonly tasks = new Map<string, Task>();
-	// Keep the terminal transaction retryable independently of the subprocess.
-	// A restart intentionally loses this in-memory result and recovers the
-	// persisted active/sending rows as interrupted/uncertain.
-	private readonly pendingOutcomes = new Map<string, Outcome>();
+	private readonly persistence: TurnPersistence;
 	get hasPendingOutcomes() {
-		return this.pendingOutcomes.size > 0;
+		return this.persistence.hasPending;
 	}
 	hasPendingOutcome(id: string) {
-		return this.pendingOutcomes.has(id);
+		return this.persistence.hasPendingFor(id);
 	}
-	private saveOutcome(id: string, outcome: Outcome) {
-		this.store.finish(
-			id,
-			outcome.state,
-			outcome.reviewIds,
-			outcome.error,
-			outcome.bufferedOutput,
-		);
-	}
-	private settle(id: string, outcome: Outcome) {
-		try {
-			this.saveOutcome(id, outcome);
-		} catch (error) {
-			this.pendingOutcomes.set(id, outcome);
-			logSessionFailure(id, error);
-		}
+	hasUncommittedResult(id: string) {
+		return this.persistence.hasUncommittedResult(id);
 	}
 	private closing = false;
 	private pending = new Set<Promise<void>>();
@@ -71,10 +49,7 @@ export class TurnCoordinator {
 	retryAfterShutdown() {
 		if (!this.closing || this.tasks.size)
 			throw Error("タスクが終了していません。");
-		for (const [sessionId, outcome] of this.pendingOutcomes) {
-			this.saveOutcome(sessionId, outcome);
-			this.pendingOutcomes.delete(sessionId);
-		}
+		this.persistence.retryAll();
 	}
 	private async execute(
 		session: Session,
@@ -155,7 +130,7 @@ export class TurnCoordinator {
 			// A confirmed completion wins over late cancellation. Persist before
 			// waiting for the provider to exit or a post-turn Git snapshot.
 			clearTimeout(timer);
-			this.settle(id, {
+			this.persistence.settle(id, {
 				state: "completed",
 				reviewIds,
 				bufferedOutput: pendingTokens,
@@ -234,7 +209,7 @@ export class TurnCoordinator {
 					(task.cancelled || (e as Error).name === "AbortError")
 						? "interrupted"
 						: "failed";
-				this.settle(id, {
+				this.persistence.settle(id, {
 					state,
 					reviewIds,
 					error: String(streamFailure ?? e),
@@ -247,7 +222,8 @@ export class TurnCoordinator {
 			task.agent.close();
 			clearTimeout(timer);
 			try {
-				db.point(id, await git.snapshot(cwd, session.repo), "After");
+				const rev = await git.snapshot(cwd, session.repo);
+				this.persistence.checkpoint(id, rev);
 			} catch (e) {
 				db.log(id, "error", `チェックポイントの保存失敗　${String(e)}`);
 			}
@@ -255,12 +231,13 @@ export class TurnCoordinator {
 	}
 	api = {
 		retryOutcome: (id: string) => {
-			const outcome = this.pendingOutcomes.get(id);
-			if (!outcome || this.tasks.has(id) || this.closing)
+			if (this.tasks.has(id) || this.closing)
 				throw Error("保存を再試行できません。");
-			this.saveOutcome(id, outcome);
-			this.pendingOutcomes.delete(id);
-			this.notify(id);
+			try {
+				this.persistence.retry(id);
+			} finally {
+				this.notify(id);
+			}
 		},
 		run: (
 			id: string,
@@ -315,7 +292,7 @@ export class TurnCoordinator {
 						!this.hasPendingOutcome(id) &&
 						(state === "running" || state === "waiting")
 					)
-						this.settle(id, {
+						this.persistence.settle(id, {
 							state: "failed",
 							reviewIds,
 							error: String(error),

@@ -52,7 +52,7 @@ export class Service {
 						return session.state === "waiting"
 							? session
 							: { ...session, state: "running" as const };
-					return this.turns.hasPendingOutcome(session.id)
+					return this.turns.hasUncommittedResult(session.id)
 						? { ...session, state: "failed" as const }
 						: session;
 				}),

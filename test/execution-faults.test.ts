@@ -334,3 +334,93 @@ test(
 		}
 	},
 );
+
+for (const rejectState of [false, true]) {
+	test(
+		`checkpoint retry preserves the original tree after a later edit (blocked state: ${rejectState})`,
+		opts,
+		async (context) => {
+			const { service, id } = await workspace(context);
+			const { db } = service.store;
+			if (rejectState) db.exec(rejectTerminalWrites);
+			db.exec(
+				`CREATE TEMP TRIGGER reject_after BEFORE INSERT ON points WHEN NEW.label='After' BEGIN SELECT RAISE(ABORT,'no space for snapshot'); END;`,
+			);
+			service.api.run(id, "create");
+			await idle(service, id);
+			const capturedBy = Date.now();
+			const { rev } = await service.api.inspect(id);
+			writeFileSync(
+				join(service.store.get(id).cwd, "later.ts"),
+				"// user edit\n",
+			);
+			const laterRevision = (await service.api.inspect(id)).rev;
+			const snapshotsBeforeRetry = service.store
+				.points(id)
+				.filter((point) => point.label === "Snapshot");
+			assert.equal(service.api.detail(id).pendingOutcome, true);
+			assert.throws(
+				() => service.api.retryOutcome(id),
+				/no space for snapshot/,
+			);
+			db.exec("DROP TRIGGER reject_after");
+			if (rejectState) {
+				assert.throws(
+					() => service.api.retryOutcome(id),
+					/terminal write blocked/,
+				);
+				db.exec("DROP TRIGGER reject_terminal");
+			}
+			service.api.retryOutcome(id);
+			const after = service.store
+				.points(id)
+				.filter((point) => point.label === "After");
+			assert.equal(after.length, 1);
+			assert.equal(after[0].rev, rev);
+			assert.ok(after[0].time <= capturedBy);
+			assert.equal(service.store.get(id).state, "completed");
+			assert.equal(service.api.detail(id).pendingOutcome, undefined);
+			assert.notEqual((await service.api.inspect(id)).rev, rev);
+			assert.equal(service.store.points(id)[0].rev, laterRevision);
+			assert.deepEqual(
+				service.store.points(id).filter((point) => point.label === "Snapshot"),
+				snapshotsBeforeRetry,
+			);
+		},
+	);
+}
+
+test(
+	"a failed checkpoint cannot block review delivery or saving another session at shutdown",
+	opts,
+	async (context) => {
+		const { service, id, database } = await workspace(context);
+		const { db } = service.store;
+		const second = await service.api.create(
+			service.store.get(id).repo,
+			"other",
+		);
+		db.exec(
+			`CREATE TEMP TRIGGER block_first AFTER INSERT ON points WHEN NEW.label='After' AND NEW.sid='${id}' BEGIN SELECT RAISE(ABORT,'snapshot unavailable'); END;`,
+		);
+		await pendingReview(service, id);
+		service.api.run(second.id, "create");
+		await idle(service, second.id);
+		await service.shutdown();
+		db.exec("DROP TRIGGER reject_terminal");
+		assert.throws(() => service.retryAfterShutdown(), /snapshot unavailable/);
+		assert.equal(
+			service.api.list().find((session) => session.id === id)?.state,
+			"completed",
+		);
+		assert.equal(service.api.detail(second.id).pendingOutcome, undefined);
+		service.store.db.close();
+		const reopened = new Store(database);
+		try {
+			assert.equal(reopened.notes(id)[0].delivery, "sent");
+			assert.equal(reopened.get(second.id).state, "completed");
+		} finally {
+			reopened.db.close();
+		}
+	},
+);

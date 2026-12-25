@@ -70,3 +70,8 @@ it("the indexed suffix check preserves skips, repeated letters, Unicode and case
 		expect(match(query)).toEqual(rank(rows, query));
 	}
 });
+
+it("doesn't combine surrogate halves from unrelated symbols to match another emoji", () => {
+	const matchFiles = createFileIndex(["😁🌀.ts", "🜀.ts"]);
+	expect(matchFiles("🜀")).toEqual([{ type: "File", label: "🜀.ts" }]);
+});

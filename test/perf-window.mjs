@@ -223,8 +223,10 @@ void app
 		add("parallelMs", elapsed(parallelStart));
 		await sleep(400);
 		await assertClean();
-		const extended = process.env.BENCH_SOAK === "1";
-		const cycles = extended ? 120 : 30;
+		const cycles = Number(process.env.BENCH_CYCLES);
+		const intervalMs = Number(process.env.BENCH_INTERVAL_MS);
+		const extended = process.env.BENCH_SOAK === "1" || intervalMs > 0;
+		samples.intervalMs = intervalMs;
 		// Separate retained renderer JS from process working sets. The inspector
 		// is local to the benchmark process and is never enabled in the application.
 		async function retained() {
@@ -268,6 +270,10 @@ void app
 				"soak",
 			);
 			await change(n % 2 ? "Alpha" : "Bravo", "soak");
+			if (intervalMs) {
+				const remaining = (n + 1) * intervalMs - elapsed(trend);
+				if (remaining > 0) await sleep(remaining);
+			}
 		}
 		await sleep(1000);
 		if (extended) {

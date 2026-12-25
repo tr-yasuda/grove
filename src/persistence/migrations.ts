@@ -34,7 +34,9 @@ export function migrateAndRecover(database: DatabaseSync) {
  id TEXT PRIMARY KEY, repo TEXT NOT NULL, cwd TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL, base TEXT NOT NULL);
  PRAGMA user_version=3;`);
-		database.exec(`UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
+		database.exec(`CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
+ CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
+ UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
 	});
 }

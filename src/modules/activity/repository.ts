@@ -33,17 +33,24 @@ export class ActivityRepository {
 			.all(HISTORY_EXCERPT_CHARS, after, SEARCH_HISTORY_LIMIT)
 			.map((row) => activitySchema.parse(row));
 	}
+	latestRevision(sessionId: string) {
+		return this.database
+			.prepare(
+				"SELECT rev FROM points WHERE sid=? ORDER BY time DESC,rowid DESC LIMIT 1",
+			)
+			.get(sessionId)?.rev;
+	}
 	points(sessionId: string) {
 		return this.database
 			.prepare(
-				"SELECT rev,label,time FROM points WHERE sid=? ORDER BY rowid DESC",
+				"SELECT rev,label,time FROM points WHERE sid=? ORDER BY time DESC,rowid DESC",
 			)
 			.all(sessionId)
 			.map((row) => checkpointSchema.parse(row));
 	}
-	point(sessionId: string, rev: string, label: string) {
+	point(sessionId: string, rev: string, label: string, time = Date.now()) {
 		this.database
 			.prepare("INSERT INTO points VALUES(?,?,?,?)")
-			.run(sessionId, rev, label, Date.now());
+			.run(sessionId, rev, label, time);
 	}
 }

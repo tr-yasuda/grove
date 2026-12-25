@@ -1,3 +1,4 @@
+import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
@@ -230,15 +231,7 @@ export function Activity({
 					))}
 			</div>
 			{detail.pendingOutcome && (
-				<div className="ask" role="alert">
-					{tr(
-						"実行は終了しましたが、結果を保存できませんでした。空き容量や権限を確認して、閉じる前に保存を再試行してください。依頼は再送されません。",
-						"The run ended, but its result couldn't be saved. Check disk space and permissions, then retry saving before closing. This won't resend your request.",
-					)}
-					<button type="button" onClick={() => call("retryOutcome", sessionId)}>
-						{tr("保存を再試行", "Retry saving")}
-					</button>
-				</div>
+				<OutcomeRecovery key={sessionId} sessionId={sessionId} />
 			)}
 			{pendingNotes.length > 0 && (
 				<>
