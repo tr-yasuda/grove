@@ -169,7 +169,7 @@ export async function features(page: Page, service: Service, id: string) {
 	await button("下書きを破棄").click();
 	await page.locator(".recovery").waitFor({ state: "hidden" });
 	logger.info(
-		"OK: sanitized Markdown, SQL, YAML, TOML, XML, JSON, TS, Java, PNG, pnpm, recovery, external conflict",
+		"OK: Markdownの無害化、SQL・YAML・TOML・XML・JSON・TypeScript・Java・PNGの処理、pnpm、復旧、外部編集との競合",
 	);
 }
 
@@ -239,6 +239,6 @@ export async function parallel(page: Page, service: Service, repo: string) {
 		),
 	);
 	logger.info(
-		"OK: 1020x660, two live sessions, approval denial, questions, cancellation, disconnect, retry, F6",
+		"OK: 1020×660の画面で2セッションを並行実行し、承認の拒否、質問への回答、中断、切断、再試行、F6での移動を確認",
 	);
 }

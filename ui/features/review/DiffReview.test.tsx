@@ -90,7 +90,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 	localStorage.clear();
 });
-it("adds the next review comment to the revealed original lines without requiring a click", async () => {
+it("表示した変更前の行をクリックし直さずに次のコメントを追加できる", async () => {
 	const user = userEvent.setup();
 	const onComment = vi.fn();
 	render(
@@ -119,7 +119,7 @@ it("adds the next review comment to the revealed original lines without requirin
 	);
 });
 
-it("reuses Monaco across sessions but isolates selections, pending submissions and callbacks", async () => {
+it("セッション間でMonacoを再利用しても選択範囲、送信待ちのコメント、コールバックは共有しない", async () => {
 	const user = userEvent.setup();
 	const firstSubmission = deferred<void>();
 	const firstComment = vi.fn(() => firstSubmission.promise);
@@ -207,7 +207,7 @@ it("reuses Monaco across sessions but isolates selections, pending submissions a
 		expect(comparison.value.dispose).toHaveBeenCalledOnce();
 });
 
-it("restores drafts only when returning to the matching session even for identical diffs", async () => {
+it("差分が同一でも元のセッションに戻ったときだけ下書きを復元する", async () => {
 	const user = userEvent.setup();
 	const identical = {
 		path: "same.ts",
@@ -229,7 +229,7 @@ it("restores drafts only when returning to the matching session even for identic
 	expect(monaco.view.createViewModel).toHaveBeenCalledTimes(3);
 });
 
-it("preserves a newer draft when the original submission completes after returning to that session", async () => {
+it("元のセッションに戻ってから以前の送信が完了しても新しい下書きを残す", async () => {
 	const user = userEvent.setup();
 	const submission = deferred<void>();
 	const props = {
@@ -268,7 +268,7 @@ const largeReview = {
 	split: true,
 };
 
-it("detaches the comparison while loading, then reuses only the completed immutable model", () => {
+it("読み込み中は比較を切り離し、完成して内容が変わらないモデルだけを再利用する", () => {
 	const { view, editor, modifiedPane } = monaco;
 	view.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 3 }]);
 	const { rerender, unmount } = render(
@@ -306,7 +306,7 @@ it("detaches the comparison while loading, then reuses only the completed immuta
 	expect(comparison.original.dispose).toHaveBeenCalledOnce();
 });
 
-it("never reuses a previous session, changed text, or a pending comparison", () => {
+it("別セッションの比較、本文が変わった比較、処理中の比較は再利用しない", () => {
 	const { view } = monaco;
 	const { rerender, unmount } = render(<DiffReview {...largeReview} />);
 	const first = view.createViewModel.mock.results[0].value;
@@ -328,7 +328,7 @@ it("never reuses a previous session, changed text, or a pending comparison", () 
 	expect(replacement.dispose).toHaveBeenCalledOnce();
 });
 
-it("does not retain oversized comparisons when navigating away", () => {
+it("ほかの画面に移るときに容量上限を超える比較を保持しない", () => {
 	monaco.view.getLineChanges.mockReturnValueOnce([
 		{ modifiedStartLineNumber: 3 },
 	]);

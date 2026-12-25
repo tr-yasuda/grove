@@ -2,7 +2,7 @@ import { it, expect } from "vitest";
 import { createFileIndex } from "./fileIndex.ts";
 import { rank, rankGroups } from "./search.ts";
 
-it("matches an exhaustive stable ranking across edits, ties, changing sessions and history", () => {
+it("入力の変更、同点、セッション切り替え、履歴を含めても全件を安定ソートした順位と一致する", () => {
 	const paths = Array.from(
 		{ length: 1500 },
 		(_, index) => `src/日本語/${index}/handler.ts`,
@@ -34,14 +34,14 @@ it("matches an exhaustive stable ranking across edits, ties, changing sessions a
 		).toEqual(rank([...sessions, ...files, ...history], query));
 	}
 });
-it("isolates cached paths across updates", () => {
+it("キャッシュを更新しても更新前後のパスが混ざらない", () => {
 	const before = createFileIndex(["before.ts"]);
 	const after = createFileIndex(["after.ts"]);
 	expect(before("ts")).toBe(before("ts"));
 	expect(after("ts")).toEqual([{ type: "File", label: "after.ts" }]);
 });
 
-it("the indexed suffix check preserves skips, repeated letters, Unicode and case changes", () => {
+it("索引で末尾を照合しても飛び飛びの文字、繰り返し、Unicode、大小文字の違いを正しく扱う", () => {
 	const paths = [
 		"aa",
 		"a-a",
@@ -71,7 +71,7 @@ it("the indexed suffix check preserves skips, repeated letters, Unicode and case
 	}
 });
 
-it("doesn't combine surrogate halves from unrelated symbols to match another emoji", () => {
+it("異なる記号のサロゲートをつなぎ合わせて別の絵文字に一致させない", () => {
 	const matchFiles = createFileIndex(["😁🌀.ts", "🜀.ts"]);
 	expect(matchFiles("🜀")).toEqual([{ type: "File", label: "🜀.ts" }]);
 });

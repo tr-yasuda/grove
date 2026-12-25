@@ -24,7 +24,7 @@ const recovery = { alpha: healthy, bravo: healthy };
 const capturedAt = 12345;
 
 test(
-	"each session saves exactly once at the first successful attempt, including partial failures and shutdown",
+	"一部の保存が失敗した場合や終了時でも、セッションごとに最初の成功時に一度だけ記録する",
 	{ timeout: 30_000 },
 	async () => {
 		await fc.assert(

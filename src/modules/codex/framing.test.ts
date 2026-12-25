@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { CodexFrames, FrameError } from "./framing.ts";
 
-it("decodes UTF-8, optional CRLF and EOF without changing boundaries at any pair of splits", () => {
+it("どの2か所で入力を分割してもUTF-8、改行、入力末尾を同じフレーム境界で処理する", () => {
 	const lines = ["\uFEFF名🌱", "\r", "", "hello", "未完"];
 	const bytes = Buffer.from("\uFEFF名🌱\r\n\r\r\n\nhello\n未完");
 	const limit = Buffer.byteLength(lines[0]);
@@ -19,7 +19,7 @@ it("decodes UTF-8, optional CRLF and EOF without changing boundaries at any pair
 	}
 });
 
-it("counts bytes before newline and grants one extra CR only for a real CRLF", () => {
+it("改行前のバイト数を数え、CRLFの場合だけ末尾のCRを上限から除外する", () => {
 	const accepted: string[] = [];
 	const reader = new CodexFrames((line) => accepted.push(line), 3);
 	reader.push(Buffer.from("名\r"));
@@ -31,7 +31,7 @@ it("counts bytes before newline and grants one extra CR only for a real CRLF", (
 	expect(() => oversized.push(Buffer.from("🌱"))).toThrow(/上限/);
 });
 
-it("rejects invalid UTF-8, incomplete tails and later data without emitting a corrupt frame", () => {
+it("不正なUTF-8や末尾の欠損を検出すると、壊れたフレームを出力せず後続の入力も拒否する", () => {
 	for (const invalid of [
 		[0xc0, 0x80],
 		[0xed, 0xa0, 0x80],
@@ -53,7 +53,7 @@ it("rejects invalid UTF-8, incomplete tails and later data without emitting a co
 	}
 });
 
-it("owns partial bytes in a reusable input buffer and preserves consumer failures", () => {
+it("入力バッファを再利用しても未処理のバイト列を保持し、受け手の例外を伝える", () => {
 	const block = Buffer.alloc(1024, 0x61);
 	const emitted: string[] = [];
 	const reader = new CodexFrames((line) => {

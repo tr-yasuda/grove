@@ -24,7 +24,7 @@ afterEach(() => {
 	cleanup();
 	localStorage.clear();
 });
-it("restores a failed comment for the same revision, preserving full anchor context", async () => {
+it("保存に失敗したコメントを同じ版で開き直すと対象範囲と関連情報がすべて復元される", async () => {
 	const user = userEvent.setup();
 	const p = props();
 	p.onComment.mockRejectedValueOnce(new Error("stale revision"));
@@ -56,7 +56,7 @@ it("restores a failed comment for the same revision, preserving full anchor cont
 	expect(p.onClose).toHaveBeenCalledOnce();
 	expect(localStorage.getItem(noteKey)).toBeNull();
 });
-it("respects IME composition, rejects whitespace, and cancels via Escape", async () => {
+it("IMEの変換中は送信せず、空白だけの入力を拒否し、Escapeで取り消せる", async () => {
 	const user = userEvent.setup();
 	const p = props();
 	render(<CommentForm {...p} />);
@@ -77,7 +77,7 @@ it.each([
 	["Ctrl+Enter", { key: "Enter", ctrlKey: true }],
 	["Cmd+Enter", { key: "Enter", metaKey: true }],
 ] as const)(
-	"keeps the draft when an IME ends composition on %s",
+	"%sでIMEの変換を確定してもコメントを送信したり閉じたりせず、下書きを残す",
 	async (_, shortcut) => {
 		const user = userEvent.setup();
 		const callbacks = props();
@@ -95,7 +95,7 @@ it.each([
 		expect(unhandled).toBe(true);
 	},
 );
-it("ignores a corrupted stored review location", () => {
+it("保存済みのレビュー位置が壊れていたら無視する", () => {
 	localStorage.setItem(
 		noteKey,
 		JSON.stringify({ anchor: { ...draft, end: 1 }, text: "comment" }),

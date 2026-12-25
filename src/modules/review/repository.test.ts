@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => store.db.close());
 
-it("takes delivery state and identity exclusively from SQLite columns", () => {
+it("レビューの送信状態と識別情報にはSQLiteの専用列だけを使う", () => {
 	const original = store.notes(reviewSession);
 	store.db.prepare("UPDATE notes SET body=?").run(
 		JSON.stringify({
@@ -45,7 +45,7 @@ it("takes delivery state and identity exclusively from SQLite columns", () => {
 	expect(store.notes(reviewSession)).toEqual(original);
 });
 
-it("rejects an invalid stored anchor instead of forwarding it to the agent", () => {
+it("保存されたコメントの対象位置が不正ならエージェントへの転送を拒否する", () => {
 	store.db
 		.prepare("UPDATE notes SET body=?")
 		.run(JSON.stringify({ ...comment, side: "unknown" }));
@@ -53,7 +53,7 @@ it("rejects an invalid stored anchor instead of forwarding it to the agent", () 
 	expect(store.events(reviewSession)).toEqual([]);
 });
 
-it("rolls back notes and the checkpoint together if the prompt cannot be persisted", () => {
+it("依頼文の保存に失敗したらコメントとチェックポイントをまとめて元に戻す", () => {
 	store.db.exec(
 		"CREATE TRIGGER reject_prompt BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'disk full'); END",
 	);
@@ -73,7 +73,7 @@ it("rolls back notes and the checkpoint together if the prompt cannot be persist
 	]);
 });
 
-it("rejects invalid event timestamps in both paging and search", () => {
+it("履歴のページ取得と検索の両方で不正なイベント時刻を拒否する", () => {
 	store.log(reviewSession, "user", "prompt");
 	store.db.exec("UPDATE events SET time='not a timestamp'");
 	expect(() => store.events(reviewSession)).toThrow(ZodError);

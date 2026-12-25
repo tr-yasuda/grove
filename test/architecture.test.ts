@@ -106,7 +106,7 @@ function checkBoundaries(sources: Map<string, string>) {
 	for (const owner of dependencies.keys()) traverse(owner, []);
 }
 
-test("renderer only references backend types and backend slices are acyclic", () => {
+test("レンダラーはバックエンドの型だけを参照し、バックエンドの機能間に循環依存がない", () => {
 	const sources = new Map<string, string>();
 	for (const root of ["ui", "src"]) {
 		const directory = join(import.meta.dirname, "..", root);
@@ -126,7 +126,7 @@ test("renderer only references backend types and backend slices are acyclic", ()
 	checkBoundaries(sources);
 });
 
-test("renderer isolation distinguishes explicit type bindings from executable imports", () => {
+test("レンダラーの依存関係を検査するとき、型だけのインポートと実行時のインポートを区別する", () => {
 	const renderer = (source: string) =>
 		checkBoundaries(new Map([["ui/example.tsx", source]]));
 	renderer(
@@ -143,7 +143,7 @@ test("renderer isolation distinguishes explicit type bindings from executable im
 		assert.throws(() => renderer(source), /forbidden renderer dependency/);
 });
 
-test("cycles through a public barrel and separate slice files are caught", () => {
+test("公開用の再エクスポートや機能内の別ファイルを経由する循環依存を検出する", () => {
 	const sources = new Map([
 		["src/modules/review/actions.ts", 'import "../../git.ts"'],
 		["src/git.ts", 'export * from "./modules/git/changes.ts"'],

@@ -30,7 +30,7 @@ function Harness() {
 	);
 }
 
-it("retries image decoding with a fresh read and no stale image during the request", async () => {
+it("画像のデコードを再試行するたびに読み直し、読み込み中は古い画像を表示しない", async () => {
 	const nextImage = deferred<string>();
 	let reads = 0;
 	localStorage.setItem("current", JSON.stringify("alpha"));

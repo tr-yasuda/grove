@@ -38,7 +38,7 @@ const treeProps = {
 	view: () => {},
 };
 
-it("reveals an offscreen search hit without stealing focus from another pane", () => {
+it("ほかのペインからフォーカスを奪わずに画面外の検索結果を表示する", () => {
 	const pane = render(
 		<>
 			<button type="button">Agent</button>
@@ -62,7 +62,7 @@ it("reveals an offscreen search hit without stealing focus from another pane", (
 	expect(selected.closest("li")?.getAttribute("aria-posinset")).toBe("90001");
 });
 
-it("navigates 100k changes immediately and retains focus when wheeling off-screen", () => {
+it("10万件の変更でも末尾にすぐ移動でき、ホイール操作で対象が画面外に出てもフォーカスを保つ", () => {
 	const changes = filePaths.map((path) => ({
 		status: "M",
 		path,
@@ -105,7 +105,7 @@ function Browser() {
 	);
 }
 
-it("returns from a folder to its row rather than the first item", () => {
+it("フォルダーから戻ると先頭ではなく元のフォルダーの行に移動する", () => {
 	render(<Browser />);
 	const first = screen.getByTitle(filePaths[0]);
 	act(() => first.focus());
@@ -116,7 +116,7 @@ it("returns from a folder to its row rather than the first item", () => {
 	expect(document.activeElement).toBe(screen.getByTitle("z/"));
 });
 
-it("does not perform keyboard navigation on an IME or modified key", () => {
+it("IME変換中や修飾キーを押している間はキーボードで項目を移動しない", () => {
 	render(<Tree {...treeProps} />);
 	const first = screen.getByTitle(filePaths[0]);
 	act(() => first.focus());
@@ -125,7 +125,7 @@ it("does not perform keyboard navigation on an IME or modified key", () => {
 	expect(document.activeElement).toBe(first);
 });
 
-it("keeps a keyboard cursor independent of selection across a metadata refresh", () => {
+it("メタデータの更新後も選択項目とは独立してキーボードのカーソル位置を維持する", () => {
 	const pane = render(<Tree {...treeProps} current={filePaths[0]} />);
 	const first = screen.getByTitle(filePaths[0]);
 	act(() => first.focus());
@@ -144,7 +144,7 @@ it("keeps a keyboard cursor independent of selection across a metadata refresh",
 });
 
 it.each([true, false])(
-	"pins the same offscreen path after insertion (editing=%s)",
+	"項目が挿入されても画面外の同じパスにフォーカスを保つ（編集中＝%s）",
 	(editing) => {
 		const propsFor = (paths: string[]) => ({
 			...treeProps,

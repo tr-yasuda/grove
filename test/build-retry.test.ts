@@ -13,7 +13,7 @@ import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
 
 test(
-	"retrying a failed SQLite write saves build output exactly once without rerunning the job",
+	"SQLiteへの書き込みに失敗しても、保存を再試行するとビルドを再実行せずに出力を一度だけ記録する",
 	{ timeout: 30000, skip: process.platform === "win32" },
 	async ({ onTestFinished }) => {
 		const root = mkdtempSync(join(tmpdir(), "grove-build-retry-"));

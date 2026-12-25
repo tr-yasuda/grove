@@ -13,7 +13,7 @@ import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
 
 test(
-	"merge across sessions preserves all conflict stages on reopen and reviews the resolution against each snapshot",
+	"セッション間のマージで競合した全ステージを再起動後も保持し、解消結果を各スナップショットと比較できる",
 	{ timeout: 30000 },
 	async (context) => {
 		const root = mkdtempSync(join(tmpdir(), "grove-merge-"));

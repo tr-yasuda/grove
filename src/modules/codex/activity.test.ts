@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { TurnActivity } from "./activity.ts";
 
-it("truncates command output only between whole Unicode code points", () => {
+it("コマンド出力を切り詰めるときにUnicodeのコードポイントを分割しない", () => {
 	const limit = 32_768;
 	const output: string[] = [];
 	const activity = new TurnActivity((event) => output.push(event.text));

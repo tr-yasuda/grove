@@ -11,7 +11,7 @@ function request(method: string, params: object) {
 }
 const command = "item/commandExecution/requestApproval";
 const permission = "item/permissions/requestApproval";
-it("rejects malformed wire input without including the frame or prompt in errors", () => {
+it("不正な受信データを拒否し、エラーに受信フレームや依頼文を含めない", () => {
 	const privateText = "never print me";
 	for (const line of [
 		`${privateText} broken`,
@@ -50,7 +50,7 @@ it("rejects malformed wire input without including the frame or prompt in errors
 		expect(() => decodeMessage(line)).not.toThrow(privateText);
 	}
 });
-it("will not silently interpret a session-wide file grant as a single patch", () => {
+it("セッション全体のファイル操作許可を単一のパッチに対する許可として扱わない", () => {
 	const fileRequest = "item/fileChange/requestApproval";
 	expect(() =>
 		decodeMessage(request(fileRequest, { grantRoot: "/work" })),
@@ -59,7 +59,7 @@ it("will not silently interpret a session-wide file grant as a single patch", ()
 		decodeMessage(request(fileRequest, { grantRoot: null })).params?.itemId,
 	).toBe("item");
 });
-it("preserves nullable protocol fields, extra context and explicit decision restrictions", () => {
+it("nullを許すフィールドと追加の文脈、明示された回答の制限を保持する", () => {
 	const line = request(command, {
 		command: null,
 		networkApprovalContext: { host: "test.invalid" },
@@ -98,7 +98,7 @@ it("preserves nullable protocol fields, extra context and explicit decision rest
 		).params?.questions?.[0].options,
 	).toBeUndefined();
 });
-it("keeps the method and id for rejection of unsupported RPCs and ignores opaque notifications", () => {
+it("未対応のRPCは拒否に必要なメソッドとIDを残し、解釈できない通知は無視する", () => {
 	expect(decodeMessage(request("future/approval", { command: 1 }))).toEqual({
 		method: "future/approval",
 		id: 0,
@@ -107,14 +107,14 @@ it("keeps the method and id for rejection of unsupported RPCs and ignores opaque
 		decodeMessage('{"method":"future/notification","params":false}'),
 	).toEqual({ method: "future/notification" });
 });
-it("limits nesting in approval context before rendering it", () => {
+it("承認に必要な情報を表示する前に入れ子の深さを制限する", () => {
 	let context: unknown = false;
 	for (let depth = 0; depth < 100; depth++) context = [context];
 	expect(() => decodeMessage(request(command, { context }))).toThrow(
 		DecodeError,
 	);
 });
-it("leaves unrendered tool arguments opaque but bounds displayed patches", () => {
+it("非表示のツール引数は解釈せず、表示するパッチのサイズを制限する", () => {
 	let nested: unknown = true;
 	for (let level = 0; level < 36; level++) nested = [nested];
 	const message = (item: object) =>

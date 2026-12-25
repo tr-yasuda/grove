@@ -60,7 +60,7 @@ async function until(condition: () => boolean) {
 const service = () => new Service(db, () => {});
 
 test(
-	"parallel turns, input, review, revision compare and reopen",
+	"ターンの並行実行、質問への回答、レビュー、版の比較を経てセッションを開き直せる",
 	opts,
 	async () => {
 		let app = service();
@@ -160,29 +160,35 @@ test(
 	},
 );
 
-test("interruption, provider crash and restart recovery", opts, async () => {
-	let app = service();
-	const { id } = await app.api.create(repo, "Recovery");
-	app.api.run(id, "interrupt");
-	await until(() => app.api.detail(id).events.some((e) => e.kind === "delta"));
-	app.api.interrupt(id);
-	await until(() => !app.tasks.has(id));
-	assert.equal(app.store.get(id).state, "interrupted");
-	app.api.run(id, "disconnect");
-	await until(() => !app.tasks.has(id));
-	assert.equal(app.store.get(id).state, "failed");
-	for (const state of ["running", "waiting"] as const) {
-		app.store.state(id, state);
-		app.store.db.close();
-		app = service();
+test(
+	"中断とプロバイダーの異常終了を処理し、再起動時にセッションを復旧する",
+	opts,
+	async () => {
+		let app = service();
+		const { id } = await app.api.create(repo, "Recovery");
+		app.api.run(id, "interrupt");
+		await until(() =>
+			app.api.detail(id).events.some((e) => e.kind === "delta"),
+		);
+		app.api.interrupt(id);
+		await until(() => !app.tasks.has(id));
 		assert.equal(app.store.get(id).state, "interrupted");
-		assert.equal(app.api.detail(id).asks.length, 0);
-	}
-	app.store.db.close();
-});
+		app.api.run(id, "disconnect");
+		await until(() => !app.tasks.has(id));
+		assert.equal(app.store.get(id).state, "failed");
+		for (const state of ["running", "waiting"] as const) {
+			app.store.state(id, state);
+			app.store.db.close();
+			app = service();
+			assert.equal(app.store.get(id).state, "interrupted");
+			assert.equal(app.api.detail(id).asks.length, 0);
+		}
+		app.store.db.close();
+	},
+);
 
 test(
-	"PTY starts in the session checkout and accepts shell input",
+	"PTYがセッションの作業ディレクトリで起動し、シェルへの入力を受け付ける",
 	opts,
 	async () => {
 		const { Shells } = await import("../src/modules/terminal/shell.ts");
@@ -215,7 +221,7 @@ test(
 );
 
 test(
-	"provider failure follows buffered output in the persistent log",
+	"プロバイダーが失敗すると、バッファ内の出力に続いてエラーがログに残る",
 	opts,
 	async () => {
 		const app = service();
@@ -234,7 +240,7 @@ test(
 );
 
 test(
-	"a transient stream storage error survives provider shutdown",
+	"ストリームの保存中に一時的なエラーが起きてもプロバイダーの終了後に原因が残る",
 	opts,
 	async () => {
 		const app = service();
@@ -268,7 +274,7 @@ test(
 );
 
 test(
-	"cancellation immediately withdraws unanswered approvals before the provider exits",
+	"中断するとプロバイダーの終了を待たずに未回答の承認要求を取り下げる",
 	opts,
 	async () => {
 		const app = service();
@@ -292,7 +298,7 @@ test(
 	},
 );
 test(
-	"shutdown drains parallel turns and rejects new work before profile release",
+	"終了時は新規依頼を拒否し、並行ターンの終了を待ってプロファイルを解放する",
 	opts,
 	async () => {
 		const app = service();
@@ -315,7 +321,7 @@ test(
 	},
 );
 test(
-	"history refresh only transfers new conversation entries and respects the index limit",
+	"履歴の更新では新しい会話だけを転送し、索引の件数上限を守る",
 	opts,
 	async () => {
 		const app = service();

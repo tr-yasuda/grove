@@ -19,7 +19,7 @@ afterEach(() => {
 	Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-it("uses only the configured prompt shortcut to send and leaves reassigned Ctrl+Enter to the workspace", async () => {
+it("設定したショートカットだけで依頼を送り、別の操作に割り当てたCtrl+Enterはワークスペースに渡す", async () => {
 	const invoke = vi.fn().mockResolvedValue(undefined);
 	vi.stubGlobal("grove", { invoke });
 	HTMLElement.prototype.scrollTo = vi.fn();
@@ -117,7 +117,7 @@ function historyFixture() {
 	};
 }
 
-it("offers a way back to latest activity at cursor zero without showing current drafts or a numeric zero", () => {
+it("履歴のカーソルが0でも最新の活動に戻れるようにし、現在の下書きや数字の0は表示しない", () => {
 	const props = historyFixture();
 	const view = render(<Activity {...props} until={0} />);
 	const log = screen.getByRole("log");
@@ -133,7 +133,7 @@ it("offers a way back to latest activity at cursor zero without showing current 
 	expect(screen.getByText("pending review")).toBeTruthy();
 });
 
-it("stops at sequence one on a full page and recovers when a gap belongs to another session", () => {
+it("ページが満杯でも通番1で遡るのを止め、別セッションによる欠番があっても最新の活動に戻れる", () => {
 	const props = historyFixture();
 	const fullPage = (start: number) => ({
 		...props.detail,

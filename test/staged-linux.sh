@@ -20,7 +20,7 @@ cp -r test "$dir/"
 cd "$dir"
 timeout 5 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu --user-data-dir="$dir/profile" > "$dir/packlog" 2>&1 || test $? = 124
 test -f profile/grove.sqlite
-echo "PASS staged startup"
+echo "PASS 配布用ディレクトリからの起動"
 sed -i 's@../out/desktop.js@../app/resources/app/out/desktop.js@' test/desktop.mjs
 for phase in run reopen; do
 if [ "$phase" = run ];then

@@ -4,7 +4,7 @@ import { logger } from "../src/platform/logger.ts";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { rank } from "../ui/features/search/search.ts";
-test("fuzzy search preserves identity and ranks exact file names first", () => {
+test("ファジー検索は元の項目をそのまま返し、ファイル名が完全一致する項目を優先する", () => {
 	const rows = [
 		"src/shared/maps.ts",
 		"src/Maps.ts",
@@ -16,18 +16,21 @@ test("fuzzy search preserves identity and ranks exact file names first", () => {
 	assert.equal(rank(rows, "地図")[0], rows[4]);
 	assert.deepEqual(rank(rows, "zzzy"), []);
 });
-test("100k paths return a bounded result set", () => {
+test("10万件のパスを検索しても結果の件数が上限を超えない", () => {
 	const paths = Array.from({ length: 100000 }, (_, i) => ({
 		label: `packages/module-${i}/index.ts`,
 		type: "File",
 	}));
 	const t = performance.now();
 	assert.equal(rank(paths, "idx").length, 60);
-	logger.info("100k broad fuzzy query (ms)", Math.round(performance.now() - t));
+	logger.info(
+		"10万件のパスに対するファジー検索の所要時間（ミリ秒）",
+		Math.round(performance.now() - t),
+	);
 	assert.equal(rank(paths, "99999idx")[0], paths[99999]);
 });
 
-test("the SQLite window and incremental worker index both keep the latest 10,000 messages", () => {
+test("SQLiteの取得範囲と検索ワーカーの差分更新後の索引には直近1万件のメッセージが残る", () => {
 	const store = new Store(":memory:");
 	try {
 		const sid = "batch";

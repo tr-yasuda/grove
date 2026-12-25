@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { OutputFlow } from "./outputFlow.ts";
 const burst = "x".repeat(128 * 1024);
 
-it("pauses at the parser window, rejects stale and duplicate acknowledgements", () => {
+it("端末の未処理出力が上限に達すると一時停止し、古い受領確認や重複した受領確認を拒否する", () => {
 	const source = { pause: vi.fn(), resume: vi.fn() };
 	const flow = new OutputFlow(source, "first");
 	expect(flow.receive(burst.slice(1))).toBeUndefined();

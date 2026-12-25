@@ -81,6 +81,8 @@ NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用�
 
 ## 開発とテスト
 
+テスト名は日本語で、操作の条件と期待する結果を書く。プロトコルの識別子や外部ツールの出力は原文のまま扱う。
+
 `pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
 
 Vite と Vitest は `vite.config.ts` を共有する。編集後は `pnpm run format` で Oxfmt を適用する。CI は `.oxlintrc.json` と `.oxfmtrc.json` に従って警告・不要な抑制・整形違反を検出する。
@@ -103,7 +105,7 @@ node test/native.ts
 
 プロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
 
-形式検査には JDK 21、curl、tar、zstd を使用する。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
+形式検査には Quint と Lean 4 を使用する。Lean の取得には curl、tar、zstd を使う。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
 
 テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験は CHROMIUM で既存の実行ファイルも指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
 
@@ -112,10 +114,10 @@ node test/native.ts
 ## エディターと開発ツール
 
 - エディターに戻ったとき「下書きを復元」で未保存の内容を確認する。ディスクの内容も変わっていれば復元で上書きせず、コピーして照合する。入力中のコメントも比較リビジョンとファイルごとに保存する。秘密情報に注意。
-- 「問題」で現在のファイルの診断へ移動する。Java の構文検査と class 表示には [JDK 17 以上](docs/java.md) が必要。形式検査は JDK 21、curl と TLC を使用する。[specs](specs/README.md) にオフライン手順もある。
+- 「問題」で現在のファイルの診断へ移動する。Java の構文検査と class 表示には [JDK 17 以上](docs/java.md) が必要。[形式検査](specs/README.md)には Java は不要。
 - Markdown の「プレビュー」では外部画像やリンクを無効化。SQL の「一時DBで実行」は実行ごとに空の SQLite から始まり、作業ファイルやセッション DB に接続しない。制限は5秒、10表、各200行、合計5千セル・50万文字まで。長いセルは表示を省略する。
 - ビルドとテストは作業ツリー直下の定義から選ぶ。開いたプロジェクトでは `package.json` の `packageManager` を優先し、指定がなければ `pnpm-lock.yaml` または `pnpm-workspace.yaml` を検出して pnpm を使う。Yarn、Bun、npm のプロジェクトにも対応する。依存パッケージのインストールは自動で行わない。シェルと同じ権限でフックやラッパーも実行する。Codex の承認設定は適用されない。信頼できるプロジェクトでのみ利用する。
-- Shift 2 回の候補は最大60件。履歴は全セッションの直近の会話イベント最大5千件、各先頭4096文字。古い記録は「以前の履歴」から150件ずつ遡る。
+- Shift 2 回の候補は最大60件。履歴は全セッションの直近の会話イベント最大1万件、各先頭4096文字。古い記録は「以前の履歴」から150件ずつ遡る。
 
 ## Linux で起動用ディレクトリを作る
 

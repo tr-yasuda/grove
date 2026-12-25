@@ -11,7 +11,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
-it("inspects a session once even when detail loads a previous completed turn, and refreshes on demand", async () => {
+it("前回の完了情報が後から届いてもセッションの初回検査は一度だけ行い、要求に応じて更新する", async () => {
 	localStorage.setItem("current", JSON.stringify("alpha"));
 	const inspect = vi.fn((id: string) => ({
 		rev: id,
@@ -136,7 +136,7 @@ async function openTwoReviews() {
 	};
 }
 
-it("cancels the intermediate scan and revalidates the settled cached preview", async () => {
+it("切り替え途中の走査を取り消し、移動先が決まってからキャッシュ済みのプレビューを再検証する", async () => {
 	const { result, navigate, preview, revisions, inspect, changes } =
 		await openTwoReviews();
 	revisions.set("bravo", "bravo-external-edit");
@@ -156,7 +156,7 @@ it("cancels the intermediate scan and revalidates the settled cached preview", a
 	expect(result.current.updating).toBe(false);
 });
 
-it("refreshes immediately on explicit request and cancels the pending scan", async () => {
+it("明示的な更新要求があれば保留中の走査を取り消して直ちに更新する", async () => {
 	const { result, navigate, preview, revisions, inspect } =
 		await openTwoReviews();
 	await navigate("alpha");
@@ -170,7 +170,7 @@ it("refreshes immediately on explicit request and cancels the pending scan", asy
 	expect(inspect.mock.calls).toEqual([["alpha"]]);
 });
 
-it("bypasses the cached delay when another turn completed while away", async () => {
+it("離れている間に別の実行が完了していたらキャッシュの待ち時間を省いて更新する", async () => {
 	const { navigate, preview, revisions, completedAt, inspect } =
 		await openTwoReviews();
 	revisions.set("alpha", "alpha-next-turn");
@@ -180,7 +180,7 @@ it("bypasses the cached delay when another turn completed while away", async () 
 	expect(preview()).toBe("alpha-next-turn");
 });
 
-it("waits for the new rename list before diffing against another base", async () => {
+it("比較元を変えるときは新しい改名一覧を取得してから差分を計算する", async () => {
 	const { result } = await openTwoReviews();
 	const changedPaths = deferred<unknown>();
 	const previousInvoke = window.grove.invoke;
@@ -209,7 +209,7 @@ it("waits for the new rename list before diffing against another base", async ()
 	expect(result.current.updating).toBe(false);
 });
 
-it("pins a note to the reviewed revision through a cached workspace refresh", async () => {
+it("キャッシュ済みのワークスペースを更新してもレビューコメントの対象版は変わらない", async () => {
 	const { result, navigate, preview, revisions } = await openTwoReviews();
 	await navigate("alpha");
 	revisions.set("alpha", "alpha-updated");
@@ -242,7 +242,7 @@ it("pins a note to the reviewed revision through a cached workspace refresh", as
 	expect(result.current.canvas.anchor).toBeUndefined();
 });
 
-it("blocks navigation and unload during a save, even if undo returned to the previous clean version", async () => {
+it("元に戻す操作で未編集の状態に戻っても、保存中は画面移動や再読み込みを防ぐ", async () => {
 	const { result, navigate } = await openTwoReviews();
 	const writing = deferred<void>();
 	const previousInvoke = window.grove.invoke;
@@ -281,7 +281,7 @@ it("blocks navigation and unload during a save, even if undo returned to the pre
 	expect(result.current.id).toBe("alpha");
 });
 
-it("reconciles a failed directory sync against disk before accepting an undo as the next save", async () => {
+it("ディレクトリの同期に失敗したらディスクの内容と照合してから取り消し後の内容を保存する", async () => {
 	const { result, navigate, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	const diskAfterRename = deferred<string>();
@@ -328,7 +328,7 @@ it("reconciles a failed directory sync against disk before accepting an undo as 
 });
 
 it.each(["original", "another edit", undefined])(
-	"preserves the write error and baseline when disk readback yields %s",
+	"ディスクの再読み込み結果が「%s」でも書き込みエラーと変更前の内容を保持する",
 	async (diskText) => {
 		const { result, navigate } = await openTwoReviews();
 		const previousInvoke = window.grove.invoke;
@@ -354,7 +354,7 @@ it.each(["original", "another edit", undefined])(
 	},
 );
 
-it("never remounts an obsolete editor when returning to a file during another read", async () => {
+it("別のファイルを読み込み中に元のファイルに戻っても古いエディタを再表示しない", async () => {
 	const { result, preview } = await openTwoReviews();
 	const intermediate = deferred<string>();
 	const reopened = deferred<string>();
@@ -378,7 +378,7 @@ it("never remounts an obsolete editor when returning to a file during another re
 	expect(preview()).toBe("changed on disk");
 });
 
-it("retries the same diff without changing its revisions or dropping a pinned comparison", async () => {
+it("固定した比較と対象版を保ったまま同じ差分の取得を再試行する", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	let diffAttempts = 0;
@@ -408,7 +408,7 @@ it("retries the same diff without changing its revisions or dropping a pinned co
 	]);
 });
 
-it("refresh retries a failed diff with the same tree and the same path", async () => {
+it("差分の取得に失敗した後に更新すると同じツリーと同じパスで再試行する", async () => {
 	const { result, revisions, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	let failNext = true;
@@ -429,7 +429,7 @@ it("refresh retries a failed diff with the same tree and the same path", async (
 	expect(preview()).toBe("bravo-next");
 });
 
-it("shows checkout errors until retried without reporting an empty comparison", async () => {
+it("作業ツリーの取得エラーを空の差分として扱わず、再試行するまでエラーを表示する", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	let failNext = true;
@@ -449,7 +449,7 @@ it("shows checkout errors until retried without reporting an empty comparison", 
 	expect(preview()).toBe("bravo-1");
 });
 
-it("ignores an abandoned retry after another session has a dirty editor", async () => {
+it("別のセッションで編集中の内容が未保存なら移動前の再試行の結果を無視する", async () => {
 	const { result, navigate, preview } = await openTwoReviews();
 	const abandoned = deferred<string>();
 	const previousInvoke = window.grove.invoke;
@@ -483,7 +483,7 @@ it("ignores an abandoned retry after another session has a dirty editor", async 
 	).toHaveLength(1);
 });
 
-it("closes a completed creation form even if a dirty editor prevents navigation", async () => {
+it("未保存の編集で画面移動ができなくても作成が完了したフォームは閉じる", async () => {
 	const { result } = await openTwoReviews();
 	act(() => result.current.showModal("New session"));
 	result.current.canvas.dirty.current = true;
@@ -495,7 +495,7 @@ it("closes a completed creation form even if a dirty editor prevents navigation"
 	expect(result.current.canvas.dirty.current).toBe(true);
 });
 
-it("reveals search results in their own folder without leaving a dirty file after cancellation", async () => {
+it("検索結果を対象のフォルダー内に表示し、移動を取り消したら未保存のファイルにとどまる", async () => {
 	const { result } = await openTwoReviews();
 	const originalInvoke = window.grove.invoke;
 	vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
@@ -514,7 +514,7 @@ it("reveals search results in their own folder without leaving a dirty file afte
 	expect(result.current.canvas.dirty.current).toBe(true);
 });
 
-it("reloads external edits on refresh and reselection, retaining an unchanged model", async () => {
+it("更新や再選択で外部の編集を読み直し、内容が変わらなければ同じモデルを使う", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	let diskText = "original";
@@ -548,7 +548,7 @@ it("reloads external edits on refresh and reselection, retaining an unchanged mo
 	);
 });
 
-it("discards stale reloads when typing, saving or requesting a newer read", async () => {
+it("入力、保存、新たな読み込み要求があれば古い再読み込み結果を破棄する", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	const duringEdit = deferred<string>();
@@ -585,7 +585,7 @@ it("discards stale reloads when typing, saving or requesting a newer read", asyn
 	expect(preview()).toBe("latest");
 });
 
-it("preserves the editor when a manual reread fails and allows a later retry", async () => {
+it("手動での再読み込みに失敗してもエディタを保ち、後から再試行できる", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	const read = vi
@@ -606,7 +606,7 @@ it("preserves the editor when a manual reread fails and allows a later retry", a
 	expect(preview()).toBe("recovered");
 });
 
-it("supersedes initial and intermediate reads when refreshing a file that's still opening", async () => {
+it("ファイルを開いている途中で更新したら最新の読み込み結果だけを反映する", async () => {
 	const { result, preview } = await openTwoReviews();
 	const previousInvoke = window.grove.invoke;
 	const initial = deferred<string>();

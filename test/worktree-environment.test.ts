@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { worktreeEnvironment } from "../src/platform/worktreeEnvironment.ts";
 import { Service } from "../src/service.ts";
 
-test("worktree variables are matched case-insensitively without losing SSH settings", () => {
+test("worktreeの環境変数名は大文字小文字を区別せず照合し、SSHの設定は保持する", () => {
 	const inherited = {
 		Git_Dir: "/parent/.git",
 		GIT_COMMON_DIR: "/parent/.git",
@@ -30,7 +30,7 @@ test("worktree variables are matched case-insensitively without losing SSH setti
 });
 
 test(
-	"Codex, build jobs and PTY resolve Git within the session when launched from a hook",
+	"Gitフックから起動してもCodex、ビルドジョブ、PTYはセッションの作業先でGitを実行する",
 	{
 		skip: process.platform === "win32",
 		timeout: 30_000,

@@ -95,7 +95,7 @@ try {
 	app = connect();
 	assert(app.api.detail(id).notes[0].sent > 0);
 	assert.equal(git("status", "--porcelain").length, 0);
-	logger.info("PASS Codex, review, resume and SQLite");
+	logger.info("PASS Codexへの依頼とレビュー、セッションの再開、SQLiteへの保存");
 } finally {
 	if (app?.store.db.isOpen) {
 		await app.shutdown();

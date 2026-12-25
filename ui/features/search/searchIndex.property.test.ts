@@ -20,7 +20,7 @@ function containsSubsequence(label: string, query: string) {
 	return next === wanted.length;
 }
 
-it("matches exactly the Unicode subsequences, even across gaps and repeated characters", () => {
+it("文字の間隔や繰り返しにかかわらずUnicodeの部分列に一致する候補だけを返す", () => {
 	return fc.assert(
 		fc.property(
 			fc.array(phrase, { maxLength: 24 }),
@@ -48,7 +48,7 @@ const searchStep = fc.record({
 	history: fc.option(phrase),
 	query: fc.oneof(phrase, fc.constantFrom("", "ts", "名", "a", "SRC", "🌀")),
 });
-it("returns the uncached top results after eviction, replacement and incremental history updates", () => {
+it("キャッシュの削除・置換や履歴の差分更新後もキャッシュを使わない場合と同じ上位候補を返す", () => {
 	return fc.assert(
 		fc.property(
 			fc.array(searchStep, { minLength: 2, maxLength: 20 }),

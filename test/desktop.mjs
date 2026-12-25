@@ -93,7 +93,7 @@ void app.whenReady().then(async () => {
 			await wait(
 				"window.drainCount>=4 && document.querySelector('.xterm-rows').textContent.includes('parsed-12000')",
 			);
-			logger.info("PASS terminal stream through multiple output windows");
+			logger.info("PASS 端末の出力が転送上限を何度超えても続きを表示できる");
 			for (const size of [0, -1, 1.5, 4097]) {
 				await assert.rejects(
 					rpc("terminal", s.id, size, 24),
@@ -165,10 +165,10 @@ void app.whenReady().then(async () => {
 			assert(!streams[s.id].includes(other.cwd));
 			assert(!streams[other.id].includes(s.cwd));
 			logger.info(
-				"PASS Ctrl+Tab and Ctrl+Shift+Tab preserve separate PTY directories and partial commands",
+				"PASS Ctrl+TabとCtrl+Shift+Tabで切り替えても各端末の作業ディレクトリと入力途中のコマンドが残る",
 			);
 			logger.info(
-				"PASS Electron renderer, preload, IPC, worktree, Codex fixture, Monaco, review and PTY",
+				"PASS Electronの画面からpreloadとIPCを介してworktree、Codexの代替プロセス、Monaco、レビュー、端末を操作できる",
 			);
 		} else {
 			const s = (await rpc("list")).find(
@@ -184,7 +184,9 @@ void app.whenReady().then(async () => {
 			await wait(
 				"document.querySelector('.modified .view-lines')?.textContent.includes('world!')",
 			);
-			logger.info("PASS Electron restart, SQLite and reviewed diff");
+			logger.info(
+				"PASS Electronを再起動するとSQLiteに保存したセッションとレビュー済みの差分が復元される",
+			);
 			// Only automate the user's native dialog choice. Let Electron actually
 			// lose the renderer and require shutdown through the normal close path.
 			let crashPrompts = 0;
@@ -197,7 +199,7 @@ void app.whenReady().then(async () => {
 			};
 			win.once("closed", () => {
 				assert.equal(crashPrompts, 1);
-				logger.info("PASS renderer crash closed the window");
+				logger.info("PASS レンダラーの異常終了後にウィンドウを閉じられる");
 			});
 			wc.forcefullyCrashRenderer();
 			return;

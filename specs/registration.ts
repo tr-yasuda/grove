@@ -153,7 +153,7 @@ try {
 		stdio: "inherit",
 	});
 	logger.info(
-		"15 session registration scenarios agree across Quint, Lean 4, SQLite and the service.",
+		"セッション登録の15通りが Quint、Lean 4、SQLite、サービス実装で一致",
 	);
 } finally {
 	rmSync(scratch, { recursive: true, force: true });

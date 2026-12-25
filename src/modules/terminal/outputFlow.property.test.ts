@@ -23,7 +23,7 @@ const operation = fc.oneof(
 	fc.constantFrom("drain", "stale", "reattach", "reload"),
 );
 
-it("resumes exactly once per paused window, only for its own receipt or a replacement renderer", () => {
+it("端末の出力を一時停止するたびに、対応する受領確認か画面の再接続で一度だけ再開する", () => {
 	return fc.assert(
 		fc.property(
 			fc.array(operation, { maxLength: 100, size: "max" }),

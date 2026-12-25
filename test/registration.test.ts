@@ -42,7 +42,7 @@ function fixture(context: TestContext) {
 	return { repo, database, git };
 }
 
-test("process exit inside session insert preserves registration and the user's checkout across restart", async (context) => {
+test("セッション登録中にプロセスが終了しても、再起動後に登録情報と利用者の作業ディレクトリが残る", async (context) => {
 	const { repo, database, git } = fixture(context);
 	const exitDuringRegistration = 73;
 	const child = spawnSync(
@@ -84,7 +84,7 @@ test("process exit inside session insert preserves registration and the user's c
 	await assert.rejects(service.api.recoverSession(pending.id), /復旧対象/);
 });
 
-test("a replacement checkout cannot be adopted and forgetting the record never removes the directory", async (context) => {
+test("差し替えられた作業ディレクトリの登録を拒否し、登録情報を破棄してもディレクトリは削除しない", async (context) => {
 	const { repo, database, git } = fixture(context);
 	const service = new Service(database, () => {});
 	context.onTestFinished(() => service.store.db.close());
@@ -106,7 +106,7 @@ test("a replacement checkout cannot be adopted and forgetting the record never r
 	assert.deepEqual(service.api.pendingSessions(), []);
 });
 
-test("schema v2 migration preserves existing sessions and adds the journal", async (context) => {
+test("スキーマをv2に移行するときに既存セッションを保持して登録履歴を追加する", async (context) => {
 	const { repo, database } = fixture(context);
 	const initial = new Service(database, () => {});
 	const created = await initial.create(repo, "existing");
@@ -118,7 +118,7 @@ test("schema v2 migration preserves existing sessions and adds the journal", asy
 	assert.deepEqual(restarted.api.pendingSessions(), []);
 });
 
-test("missing or non-commit base leaves the checkout available for recovery", async (context) => {
+test("基準リビジョンが存在しない場合やコミット以外の場合も復旧用に作業ディレクトリを残す", async (context) => {
 	const { repo, database, git } = fixture(context);
 	const service = new Service(database, () => {});
 	context.onTestFinished(() => service.store.db.close());

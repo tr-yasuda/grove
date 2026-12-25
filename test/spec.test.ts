@@ -10,7 +10,7 @@ import { Service } from "../src/service.ts";
 // Replay the two counterexample shapes that require *two live* request
 // queues. Both protocol peers use the same wire ID (1) on every turn.
 test(
-	"Sessions.tla: consumed and foreign tickets cannot answer a pending request",
+	"Sessions.qntに従い、使用済みの識別子や他セッションの識別子では保留中の要求に回答できない",
 	{
 		skip: process.platform === "win32",
 		timeout: 30000,

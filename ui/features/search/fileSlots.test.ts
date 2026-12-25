@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { FileSlots } from "./fileSlots.ts";
-it("does not resend stable snapshots, and cannot select evicted or replaced paths", () => {
+it("変化のないスナップショットは再送せず、削除・置換されたパスは選択できない", () => {
 	const slots = new FileSlots();
 	const alpha = ["a"],
 		bravo = ["b"];

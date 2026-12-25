@@ -330,7 +330,7 @@ try {
 	await chooseProject(page, service, repo);
 	assert.deepEqual(errors, []);
 	logger.info(
-		"OK: create, run, Monaco selection, review, revision, persistence, Shift Shift fuzzy search editor save, keyboard resizing, bilingual settings and palette navigation",
+		"OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",
 	);
 } catch (error) {
 	const page = currentPage;

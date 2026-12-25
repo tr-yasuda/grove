@@ -31,7 +31,7 @@ afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 });
-it("does not open search after a Shift selection consumed by the editor", () => {
+it("エディタが処理したShift選択の直後に検索を開かない", () => {
 	const action = vi.fn();
 	render(<Harness action={action} />);
 	const editor = screen.getByRole("textbox");
@@ -49,7 +49,7 @@ it("does not open search after a Shift selection consumed by the editor", () => 
 	expect(action).toHaveBeenCalledExactlyOnceWith("Search everywhere");
 });
 
-it("Shift+F6 from outside a pane reaches the current terminal even if another session is hidden", () => {
+it("非表示の別セッションがあってもペイン外からShift+F6で現在の端末に移動できる", () => {
 	render(
 		<>
 			<Harness action={vi.fn()} />
@@ -76,7 +76,7 @@ it("Shift+F6 from outside a pane reaches the current terminal even if another se
 	);
 });
 
-it("honors modified F6 shortcuts and ignores IME events and interrupted Shift pairs", () => {
+it("修飾キー付きのF6割り当てを尊重し、IMEイベントや別の操作を挟んだShiftの連打は無視する", () => {
 	const action = vi.fn();
 	renderHook(() =>
 		useWorkspaceKeys({
@@ -103,7 +103,7 @@ it("honors modified F6 shortcuts and ignores IME events and interrupted Shift pa
 	expect(action).not.toHaveBeenCalled();
 });
 
-it("uses the time of the physical Shift events when rendering delays event delivery", () => {
+it("描画でイベントの処理が遅れてもShiftを実際に離した時刻で連打を判定する", () => {
 	const action = vi.fn();
 	render(<Harness action={action} />);
 	const editor = screen.getByRole("textbox");

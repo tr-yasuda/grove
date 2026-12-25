@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 it.each([true, false])(
-	"reopens a stalled terminal after a lost parser ACK (visible=%s)",
+	"端末の解析完了通知が失われて停止しても開き直せる（表示中＝%s）",
 	async (visible) => {
 		let resize!: () => void;
 		vi.stubGlobal(

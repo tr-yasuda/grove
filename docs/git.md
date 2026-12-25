@@ -33,7 +33,7 @@ Git フックなどから Grove を起動した場合も、Codex、ビルドタ�
 
 ## 計測
 
-`ADE_BENCH=1 pnpm exec vitest run test/git.test.ts -t '10k file benchmark' --reporter=verbose` で再計測できます。Linux、Node 24.24.0、Git 2.56.1 の一時リポジトリで、小さなファイル 10,004 件をコミット後、各回 1 ファイル変更しました。数値はミリ秒です。
+`ADE_BENCH=1 pnpm exec vitest run test/git.test.ts -t '1万ファイルのリポジトリ' --reporter=verbose` で再計測できます。Linux、Node 24.24.0、Git 2.56.1 の一時リポジトリで、小さなファイル 10,004 件をコミット後、各回 1 ファイル変更しました。数値はミリ秒です。
 
 | 試行 | 一覧取得 | チェックポイント | 差分一覧 |
 | ---- | -------: | ---------------: | -------: |

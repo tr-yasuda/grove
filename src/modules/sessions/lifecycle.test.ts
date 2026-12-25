@@ -16,7 +16,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("stays waiting across stale replies and duplicate starts until the final answer", () => {
+it("古い回答や重複した開始要求が届いても最後の回答まで入力待ちを維持する", () => {
 	const sequence = [
 		["start", "running"],
 		["ask", "waiting"],
@@ -40,7 +40,7 @@ it("stays waiting across stale replies and duplicate starts until the final answ
 });
 
 it.each(phases)(
-	"a restart from %s is idempotent and blocks late provider events",
+	"%sから何度再起動しても復旧結果は変わらず、遅れて届いたプロバイダーの通知も無視する",
 	(phase) => {
 		const recovered = advance(phase, "restart");
 		expect(recovered).toBe(
@@ -62,7 +62,7 @@ it.each(phases)(
 );
 
 it.each(["failed", "interrupted"] as const)(
-	"rejects duplicate %s finalization without committing another error row",
+	"%sへの重複した終了処理を拒否し、エラーを二重に記録しない",
 	(terminal) => {
 		const store = new Store(":memory:");
 		try {
@@ -81,7 +81,7 @@ it.each(["failed", "interrupted"] as const)(
 	},
 );
 
-it("keeps prompt, process output, nested causes and non-error throws out of the diagnostic log", () => {
+it("診断ログに依頼文、プロセス出力、例外の内部原因、例外として投げた任意の値を残さない", () => {
 	const diagnostic = vi.spyOn(logger, "error").mockImplementation(() => {});
 	const error = new TypeError("private prompt", {
 		cause: new Error("private subprocess output"),
@@ -100,7 +100,7 @@ it("keeps prompt, process output, nested causes and non-error throws out of the 
 	]);
 });
 
-it("rolls back partial review confirmation before a successful and final completion", () => {
+it("レビューの一部だけが確定した場合は元に戻し、成功時に一度だけ確定する", () => {
 	const store = new Store(":memory:");
 	try {
 		store.add({ ...session, state: "running" });
@@ -138,7 +138,7 @@ it("rolls back partial review confirmation before a successful and final complet
 	}
 });
 
-it("persists the archived flag and resume thread together", () => {
+it("アーカイブ状態と再開用スレッドを一緒に保存する", () => {
 	const store = new Store(":memory:");
 	try {
 		const archived = {

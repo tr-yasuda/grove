@@ -9,7 +9,7 @@ import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { pinnedPnpm } from "./fixtures/pnpmProject.ts";
 import { indentation } from "../src/modules/editor/indentation.ts";
 
-test("build commands are derived again at execution and never accept arbitrary arguments", async (context) => {
+test("実行時にビルドコマンドを再構成し、任意の引数を受け付けない", async (context) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-jobs-"));
 	context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
 	execFileSync("git", ["init", "-q"], { cwd: dir });
@@ -47,7 +47,7 @@ test("build commands are derived again at execution and never accept arbitrary a
 	assert(!(await availableJobs(dir)).some((j) => j.group === "npm"));
 });
 test(
-	"a pinned pnpm script runs offline with the reviewed manager, and changing its pin invalidates the job",
+	"固定したpnpmでスクリプトをオフライン実行でき、バージョン指定を変更するとジョブが無効になる",
 	{ skip: process.platform === "win32", timeout: 15000 },
 	async (context) => {
 		const directory = mkdtempSync(join(tmpdir(), "grove-pnpm-"));
@@ -103,7 +103,7 @@ test(
 	},
 );
 
-test("EditorConfig scopes overrides to the file's ancestors", async (context) => {
+test("親ディレクトリのEditorConfigを適用し、下位の設定は対象の拡張子だけを上書きする", async (context) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-indent-"));
 	context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
 	mkdirSync(join(dir, "sub"));

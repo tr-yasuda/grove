@@ -17,7 +17,7 @@ import { Service } from "../src/service.ts";
 // closes inherited streams and writes as soon as the turn slot is free.
 // Both scripts terminate after a bounded time even on regression.
 test(
-	"Finish must not release a cancelled job while its POSIX process group can still write",
+	"中断したジョブのPOSIXプロセスグループが書き込める間はFinishで実行枠を解放しない",
 	{
 		skip: process.platform === "win32",
 		timeout: 20000,

@@ -15,7 +15,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("compares only the current worktree when an older branch lookup finishes last", async () => {
+it("古いブランチの検索が最後に完了しても現在の作業ツリーだけを比較する", async () => {
 	const older = deferred<unknown>();
 	const latest = deferred<unknown>();
 	const invoke = vi

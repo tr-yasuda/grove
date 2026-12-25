@@ -90,6 +90,6 @@ export async function chooseProject(
 	assert.equal(readFileSync(join(east, filename), "utf8"), "// east OK!\n");
 	assert.equal(readFileSync(join(west, filename), "utf8"), "// west\n");
 	logger.info(
-		"OK: keyboard focus, duplicate session names and literal Japanese paths",
+		"OK: キーボードフォーカスの復帰、同名セッションの選択、日本語や記号を含むパスの編集",
 	);
 }

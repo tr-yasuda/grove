@@ -97,7 +97,7 @@ try {
 		stdio: "inherit",
 	});
 	logger.info(
-		"48 transitions agree across Quint, Lean 4, TypeScript and SQLite (including restart).",
+		"再起動を含む48通りの遷移が Quint、Lean 4、TypeScript、SQLite で一致",
 	);
 } finally {
 	rmSync(scratch, { recursive: true, force: true });

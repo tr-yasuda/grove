@@ -53,7 +53,7 @@ async function idle(service: Service, id: string) {
 		await sleep(10);
 	}
 }
-test("SQLite full preserves the underlying failure after its own automatic rollback", () => {
+test("SQLiteの容量不足で自動ロールバックされても、元の失敗原因を保持する", () => {
 	const store = new Store(":memory:");
 	try {
 		store.db.exec("PRAGMA max_page_count=1");
@@ -70,7 +70,7 @@ test("SQLite full preserves the underlying failure after its own automatic rollb
 	}
 });
 test(
-	"run only acknowledges a request once its prompt and start are durable",
+	"依頼文と開始状態の保存が完了してから実行の受け付けを通知する",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -98,7 +98,7 @@ const rejectTerminalWrites = `CREATE TEMP TRIGGER reject_terminal BEFORE UPDATE 
  WHEN NEW.state IN ('failed','completed','interrupted')
  BEGIN SELECT RAISE(ABORT, 'terminal write blocked'); END;`;
 test(
-	"failed final writes can be retried without dispatching another turn",
+	"実行結果の保存に失敗しても、ターンを再実行せずに保存だけを再試行できる",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -149,7 +149,7 @@ async function pendingReview(service: Service, id: string) {
 	return note;
 }
 test(
-	"reopening after a blocked review commit requires fresh consent, never a replay",
+	"レビュー結果を確定できずに再起動した場合、自動で再送せず改めて同意を求める",
 	opts,
 	async (context) => {
 		const { service, id, database } = await workspace(context);
@@ -177,7 +177,7 @@ test(
 );
 
 test(
-	"retrying a review outcome settles the original claim without redelivery",
+	"レビュー結果の保存を再試行すると、再送せずに元の送信対象の状態を確定する",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -196,7 +196,7 @@ test(
 );
 
 test(
-	"persistent event write failure retains buffered tokens and their order for a manual retry",
+	"イベントの書き込みが失敗し続けても、手動で再試行できるように未保存の出力を順序どおり保持する",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -221,7 +221,7 @@ test(
 );
 
 test(
-	"shutdown can retry its own failed cancellation without restarting the agent",
+	"終了時に中断状態の保存に失敗しても、エージェントを再起動せずに保存を再試行できる",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -244,7 +244,7 @@ test(
 );
 
 test(
-	"approval and multi-question replies remain retryable when SQLite rejects a write",
+	"SQLiteが書き込みを拒否しても、承認要求と複数の質問への回答を再試行できる",
 	opts,
 	async (context) => {
 		const { service, id } = await workspace(context);
@@ -312,7 +312,7 @@ test(
 );
 
 test(
-	"a decision refers to the revised approval after restart",
+	"再起動後も承認の判断が変更後の承認要求に紐づく",
 	opts,
 	async (context) => {
 		const { service, id, database } = await workspace(context);
@@ -343,7 +343,7 @@ test(
 
 for (const rejectState of [false, true]) {
 	test(
-		`checkpoint retry preserves the original tree after a later edit (blocked state: ${rejectState})`,
+		`チェックポイントの保存を再試行すると、後から編集しても元のツリーを記録する（状態の保存は${rejectState ? "拒否" : "許可"}）`,
 		opts,
 		async (context) => {
 			const { service, id } = await workspace(context);
@@ -397,7 +397,7 @@ for (const rejectState of [false, true]) {
 }
 
 test(
-	"a failed checkpoint cannot block review delivery or saving another session at shutdown",
+	"チェックポイントの保存に失敗してもレビューの送信と終了時の別セッションの保存を妨げない",
 	opts,
 	async (context) => {
 		const { service, id, database } = await workspace(context);
@@ -432,7 +432,7 @@ test(
 );
 
 test(
-	"a provider exiting after append but before completion is not replayed on reopen or the next turn",
+	"追記直後にプロバイダーが完了通知を送らず終了しても、再起動時や次のターンで追記を繰り返さない",
 	opts,
 	async (context) => {
 		const { service, id, database } = await workspace(context);

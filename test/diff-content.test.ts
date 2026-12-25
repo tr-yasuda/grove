@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { content } from "../src/git.ts";
 
 test(
-	"long tree records preserve mode-specific diff semantics and reject unsafe blob sizes",
+	"Gitのファイルモードに応じて差分の内容を読み分け、バイナリとサイズ上限を超えるファイルを拒否する",
 	{
 		skip: process.platform === "win32",
 	},

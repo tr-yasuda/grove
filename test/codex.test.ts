@@ -21,34 +21,40 @@ process.env.GROVE_FAKE = "1";
 const opts = { timeout: 6000, skip: process.platform === "win32" };
 function noop() {}
 
-test("start, stream once, persist thread ID, resume", opts, async () => {
-	let thread: string | undefined;
-	const events: AgentEvent[] = [];
-	const start = new Codex(
-		cwd,
-		(e) => events.push(e),
-		(id) => {
-			thread = id;
-		},
-	);
-	await start.run("create file");
-	assert.equal(thread, "fixture-thread");
-	assert.equal(
-		events
-			.filter((e) => e.kind === "delta")
-			.map((e) => e.text)
-			.join("")
-			.trim(),
-		"Working…\n\nCreated hello.ts",
-	);
-	assert(events.some((e) => e.kind === "file" && e.text.includes("hello.ts")));
-	assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hi/);
-	await new Codex(cwd, noop, noop).run("fix", thread);
-	assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hello, world!/);
-});
+test(
+	"開始時のストリーム出力を重複なく受け取り、保存したスレッドIDで再開する",
+	opts,
+	async () => {
+		let thread: string | undefined;
+		const events: AgentEvent[] = [];
+		const start = new Codex(
+			cwd,
+			(e) => events.push(e),
+			(id) => {
+				thread = id;
+			},
+		);
+		await start.run("create file");
+		assert.equal(thread, "fixture-thread");
+		assert.equal(
+			events
+				.filter((e) => e.kind === "delta")
+				.map((e) => e.text)
+				.join("")
+				.trim(),
+			"Working…\n\nCreated hello.ts",
+		);
+		assert(
+			events.some((e) => e.kind === "file" && e.text.includes("hello.ts")),
+		);
+		assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hi/);
+		await new Codex(cwd, noop, noop).run("fix", thread);
+		assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hello, world!/);
+	},
+);
 
 test(
-	"decline, reject invalid and stale choices, map multi-question requests",
+	"承認を断ると回答を変更できず、許可されていない選択肢は拒否し、複数の質問に回答を対応付ける",
 	opts,
 	async () => {
 		const inputs = ["one", "two"];
@@ -73,7 +79,7 @@ test(
 );
 
 test(
-	"only a confirmed turn can prompt, complete or supply patch context",
+	"開始を確認したターンだけが入力要求・完了通知・パッチ情報を送れる",
 	opts,
 	async () => {
 		const approvals: string[] = [];
@@ -99,7 +105,7 @@ test(
 );
 
 test(
-	"a terminal start response flushes only matching early activity before one success",
+	"開始応答で完了が確定した場合、先に届いた同じターンのイベントだけを処理し、成功を一度だけ通知する",
 	opts,
 	async () => {
 		const log: string[] = [];
@@ -117,7 +123,7 @@ test(
 );
 
 test(
-	"handshake responses cannot skip or repeat initialization",
+	"初期化時の応答で手順を飛ばしたり同じ手順を繰り返したりできない",
 	opts,
 	async () => {
 		for (const [mode, expected] of [
@@ -145,24 +151,20 @@ test(
 	},
 );
 
-test(
-	"a repeated turn/start response cannot masquerade as completion",
-	opts,
-	async () => {
-		await assert.rejects(
-			new Codex(cwd, noop, noop).run("duplicate turn response"),
-			/ターン応答が重複/,
-		);
-	},
-);
+test("重複したturn/start応答を完了通知として扱わない", opts, async () => {
+	await assert.rejects(
+		new Codex(cwd, noop, noop).run("duplicate turn response"),
+		/ターン応答が重複/,
+	);
+});
 
-test("unknown methods do not implicitly grant access", opts, async () => {
+test("未知のメソッドに暗黙の許可を与えない", opts, async () => {
 	const events: AgentEvent[] = [];
 	await new Codex(cwd, (e) => events.push(e), noop).run("unsupported");
 	assert(events.some((e) => e.kind === "warning"));
 });
 
-test("interrupt request reaches the active turn", opts, async () => {
+test("中断要求が実行中のターンに届く", opts, async () => {
 	const agent = new Codex(
 		cwd,
 		(e) => {
@@ -173,24 +175,20 @@ test("interrupt request reaches the active turn", opts, async () => {
 	await assert.rejects(agent.run("interrupt"), { name: "AbortError" });
 });
 
-test(
-	"turn failure, transport failure and RPC failure are distinct",
-	opts,
-	async () => {
-		await assert.rejects(
-			new Codex(cwd, noop, noop).run("fail"),
-			/実行に失敗しました（failed）/,
-		);
-		await assert.rejects(
-			new Codex(cwd, noop, noop).run("disconnect"),
-			/予期せず終了しました（7）/,
-		);
-		await assert.rejects(new Codex(cwd, noop, noop).run("error"), /Bad turn/);
-	},
-);
+test("ターンの失敗、通信障害、RPCエラーを区別する", opts, async () => {
+	await assert.rejects(
+		new Codex(cwd, noop, noop).run("fail"),
+		/実行に失敗しました（failed）/,
+	);
+	await assert.rejects(
+		new Codex(cwd, noop, noop).run("disconnect"),
+		/予期せず終了しました（7）/,
+	);
+	await assert.rejects(new Codex(cwd, noop, noop).run("error"), /Bad turn/);
+});
 
 test(
-	"patch context, temporary permissions and withdrawn approvals",
+	"パッチの内容、一時的な権限、承認要求の取り下げを反映する",
 	opts,
 	async () => {
 		let count = 0;
@@ -217,7 +215,7 @@ test(
 );
 
 test(
-	"file approvals are bound to the latest patch and invalidate the old prompt",
+	"ファイル変更の承認対象は最新のパッチに限り、古い承認要求を無効にする",
 	opts,
 	async () => {
 		const seen: string[] = [];
@@ -252,7 +250,7 @@ test(
 );
 
 test(
-	"a repeated pending RPC id fails closed instead of presenting conflicting commands",
+	"保留中のRPC IDが再利用されたら、競合するコマンドを提示せず処理を拒否する",
 	opts,
 	async () => {
 		const approvals: AgentEvent[] = [];
@@ -272,7 +270,7 @@ test(
 );
 
 test(
-	"a descendant holding stdio cannot stall a completed turn",
+	"子孫プロセスが標準入出力を保持しても、完了したターンの終了処理が止まらない",
 	opts,
 	async () => {
 		const acknowledgeCompletion = vi.fn<() => void>();
@@ -284,7 +282,7 @@ test(
 	},
 );
 test(
-	"unexpected exit is reported even with inherited pipes",
+	"子孫プロセスがパイプを継承していても予期しない終了を報告する",
 	opts,
 	async () => {
 		await assert.rejects(new Codex(cwd, noop, noop).run("pipe-crash"), /23/);
@@ -292,7 +290,7 @@ test(
 );
 
 test(
-	"invalid UTF-8 cannot silently change agent output or confirm completion",
+	"不正なUTF-8を含む出力を黙って書き換えず、完了としても扱わない",
 	opts,
 	async () => {
 		const events: AgentEvent[] = [];
@@ -304,7 +302,7 @@ test(
 	},
 );
 test(
-	"an oversized unterminated frame fails without waiting for the server to close",
+	"終端のないフレームが上限を超えたらサーバーの切断を待たずに失敗する",
 	opts,
 	async () => {
 		const agent = new Codex(cwd, noop, noop);
@@ -316,7 +314,7 @@ test(
 	},
 );
 test(
-	"a final completion frame without LF still counts at EOF",
+	"最後の完了フレームに改行がなくても、入力の終端で完了を認識する",
 	opts,
 	async () => {
 		const acknowledgeCompletion = vi.fn<() => void>();

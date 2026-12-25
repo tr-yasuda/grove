@@ -51,7 +51,7 @@ function pauseAnswer() {
 	return { invoke, failAnswer };
 }
 
-it("retains the answer and shows an inline retryable error while blocking duplicate submissions", async () => {
+it("回答の二重送信を防ぎ、送信に失敗しても回答を残して入力欄に再試行できるエラーを表示する", async () => {
 	const { invoke, failAnswer } = pauseAnswer();
 	const request = { id: "first", kind: "input", text: "対象は？" };
 	const view = render(waitingFor(request));
@@ -94,7 +94,7 @@ it("retains the answer and shows an inline retryable error while blocking duplic
 	expect(nextReply.readOnly).toBe(false);
 });
 
-it("locks all decisions for one approval and isolates late errors from a revised patch", async () => {
+it("承認の送信中はすべての選択肢を無効にし、古いエラーを改訂後のパッチに表示しない", async () => {
 	const { invoke, failAnswer } = pauseAnswer();
 	const approval = {
 		id: "original",
@@ -132,7 +132,7 @@ it("locks all decisions for one approval and isolates late errors from a revised
 	);
 });
 
-it("identifies the selected approval in the visible log and localizes the decision", () => {
+it("活動ログで回答した承認要求を識別でき、判断内容を設定言語で表示する", () => {
 	const context = { sid: "session", time: 1 };
 	render(
 		<ActivityLog

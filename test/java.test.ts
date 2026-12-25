@@ -22,7 +22,7 @@ function available(module: string) {
 }
 const compiler = available("jdk.compiler");
 test(
-	"Java syntax check uses UTF-16 columns and does not resolve types",
+	"Javaの構文検査では列をUTF-16単位で数え、型の解決は行わない",
 	{
 		skip: !compiler,
 		timeout: 50000,
@@ -40,7 +40,7 @@ test(
 	},
 );
 test(
-	"javap disassembles private methods without initializing the class",
+	"javapでクラスを初期化せずにプライベートメソッドを逆アセンブルする",
 	{
 		skip: !compiler || !available("jdk.jdeps"),
 		timeout: 30000,
@@ -71,7 +71,7 @@ test(
 		assert.deepEqual((await readdir(dir)).sort(), ["Demo.class", "Demo.java"]);
 	},
 );
-test("Java viewer rejects paths outside the workspace, symlinks and invalid data", async (context) => {
+test("Javaビューアは作業領域外のパス、シンボリックリンク、不正なデータを拒否する", async (context) => {
 	const dir = await realpath(
 		await mkdtemp(join(tmpdir(), "grove-class-path-")),
 	);

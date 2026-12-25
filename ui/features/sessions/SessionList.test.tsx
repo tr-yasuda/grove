@@ -9,7 +9,7 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 });
-it("filters archived sessions and blocks archiving while awaiting approval", async () => {
+it("アーカイブ済みのセッションを絞り込み、承認待ちのセッションはアーカイブできない", async () => {
 	const user = userEvent.setup();
 	const selected = {
 		id: "one",
@@ -88,7 +88,7 @@ function archiveFixture() {
 	};
 }
 
-it("keeps a session visible after a rejected archive and allows retry", async () => {
+it("アーカイブを拒否されてもセッションを表示したまま再試行できる", async () => {
 	const { invoke, showArchive, archiveButton, user } = archiveFixture();
 	const retry = deferred<void>();
 	invoke
@@ -113,7 +113,7 @@ it("keeps a session visible after a rejected archive and allows retry", async ()
 	expect(showArchive).toHaveBeenCalledExactlyOnceWith(true);
 });
 
-it("ignores a late archive reply after selecting another session and returning", async () => {
+it("別のセッションを選んで戻った後に届いた古いアーカイブの応答を無視する", async () => {
 	const { invoke, showArchive, archiveButton, user, rerender, list } =
 		archiveFixture();
 	const first = deferred<void>();
@@ -128,7 +128,7 @@ it("ignores a late archive reply after selecting another session and returning",
 	expect(archiveButton().disabled).toBe(false);
 });
 
-it("does not switch the newly selected session to archive when an earlier request succeeds", async () => {
+it("以前のアーカイブ操作が成功しても新しく選んだセッションをアーカイブ表示に切り替えない", async () => {
 	const { invoke, showArchive, archiveButton, user, rerender, list } =
 		archiveFixture();
 	const first = deferred<void>();

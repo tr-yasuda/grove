@@ -43,7 +43,7 @@ function diskFull() {
 	});
 }
 
-test("a partial write followed by ENOSPC leaves the original intact and the save queue reusable", async (context) => {
+test("書き込みの途中で空き容量が不足しても元ファイルが残り、再び保存できる", async (context) => {
 	const { directory, path, name, prototype, save } =
 		await documentFixture(context);
 	vi.spyOn(prototype, "writeFile").mockImplementationOnce(async function (
@@ -60,7 +60,7 @@ test("a partial write followed by ENOSPC leaves the original intact and the save
 });
 
 test(
-	"external metadata changes during save do not get silently reverted",
+	"保存中に外部から変更されたファイル属性を黙って元に戻さない",
 	{
 		skip: process.platform === "win32",
 	},
@@ -82,7 +82,7 @@ test(
 );
 
 test(
-	"a replacement at the temporary path must neither be committed nor deleted",
+	"保存用の一時ファイルが差し替えられたら、そのファイルを反映も削除もしない",
 	{
 		skip: process.platform === "win32",
 	},
@@ -110,7 +110,7 @@ test(
 );
 
 test(
-	"Linux reports uncertain durability if the directory cannot sync after replacement",
+	"Linuxで置き換え後のディレクトリを同期できなければ永続化が不確実だと通知する",
 	{
 		skip: process.platform !== "linux",
 	},

@@ -18,7 +18,7 @@ function review(files: string[]) {
 	};
 }
 
-it("keeps a compact 100k checkout when the agent adds files beyond the old count cutoff", () => {
+it("エージェントがファイルを追加して10万件を超えてもパスの合計が小さければ一覧を保持する", () => {
 	const views = new Views();
 	const paths = Array.from(
 		{ length: 100_000 },
@@ -30,14 +30,14 @@ it("keeps a compact 100k checkout when the agent adds files beyond the old count
 	expect(views.take("alpha")).toBeUndefined();
 });
 
-it("bounds path storage even for fewer files with unusually long names", () => {
+it("ファイル数が少なくても長いパスの保存容量に上限を設ける", () => {
 	const views = new Views();
 	const longPaths = Array<string>(20_000).fill("a".repeat(512));
 	views.remember("alpha", review(longPaths));
 	expect(views.take("alpha")).toBeUndefined();
 });
 
-it("evicts the oldest inactive views first and releases their budget on activation", () => {
+it("非表示の画面は古い順にキャッシュから除き、再表示した画面の分は容量を解放する", () => {
 	const views = new Views();
 	for (const name of ["first", "second", "third", "last"]) {
 		views.remember(name, review(Array<string>(50_000).fill("x".repeat(100))));
@@ -56,7 +56,7 @@ function deleted(count: number, length: number) {
 	});
 }
 
-it("rejects 10k long deleted paths even when the target checkout is empty", () => {
+it("比較先が空でも削除された長いパスが1万件あればキャッシュに残さない", () => {
 	const views = new Views();
 	const empty = review([]);
 	views.remember("alpha", empty);
@@ -69,7 +69,7 @@ it("rejects 10k long deleted paths even when the target checkout is empty", () =
 	expect(views.take("alpha")).toBeDefined();
 });
 
-it("combines listing and both rename paths in the per-view budget", () => {
+it("一覧のパスと改名前後の両パスを画面ごとの容量に合算する", () => {
 	const views = new Views();
 	const changes = Array.from({ length: 5_000 }, (_, i) => ({
 		status: "R",
@@ -83,7 +83,7 @@ it("combines listing and both rename paths in the per-view budget", () => {
 	expect(views.take("alpha")).toBeUndefined();
 });
 
-it("evicts older listings when comparison paths fill the shared budget", () => {
+it("差分のパスで共有容量が埋まったら古い一覧からキャッシュを削除する", () => {
 	const views = new Views();
 	for (const name of ["first", "second"]) {
 		views.remember(name, review(Array<string>(50_000).fill("x".repeat(130))));

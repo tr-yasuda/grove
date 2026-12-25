@@ -33,20 +33,20 @@ function bootstrap(overrides: Record<string, string> = {}) {
 	}
 }
 
-test("repository pins are verifiable before installing dependencies", () => {
+test("依存関係をインストールする前にリポジトリ内のバージョン固定を検証できる", () => {
 	const result = bootstrap();
 	assert.equal(result.status, 0, result.stderr);
 });
 test.each([
 	["      - uses: actions/checkout@v6"],
 	["      - {uses: actions/checkout@v5}"],
-])("rejects mutable action reference %s", (line) => {
+])("参照先が変わり得るGitHub Actionsの指定を拒否する（%s）", (line) => {
 	assert.match(
 		bootstrap({ [workflow]: read(workflow) + "\n" + line }).stderr,
 		/commit SHA/,
 	);
 });
-test("rejects a registry override", () => {
+test("レジストリ設定の上書きを拒否する", () => {
 	assert.match(
 		bootstrap({
 			".npmrc": "@types:registry=https://invalid.example/\n",
@@ -54,7 +54,7 @@ test("rejects a registry override", () => {
 		/registry configuration/,
 	);
 });
-test("checks the package manager digest before letting Corepack fetch it", () => {
+test("Corepackがパッケージマネージャーを取得する前にダイジェストを確認する", () => {
 	const manifest = JSON.parse(read("package.json"));
 	manifest.packageManager = "pnpm@" + manifest.engines.pnpm;
 	assert.match(
@@ -67,7 +67,7 @@ test.each([
 	"file:../other",
 	"git+https://example.invalid/lib.git",
 	"https://example.invalid/a.tgz",
-])("rejects non-exact dependency %s", (version) => {
+])("バージョンを完全に固定していない依存関係を拒否する（%s）", (version) => {
 	const manifest = JSON.parse(read("package.json"));
 	manifest.dependencies.react = version;
 	assert.match(
@@ -78,12 +78,12 @@ test.each([
 
 const settings = parse(read("pnpm-workspace.yaml"));
 const lock = parse(read("pnpm-lock.yaml"));
-test("pnpm uses the HTTPS registry without scoped redirects", () => {
+test("pnpmはスコープ別の転送を使わずHTTPSのレジストリに接続する", () => {
 	assert.equal(settings.registry, "https://registry.npmjs.org/");
 	assert.equal(settings.strictSsl, true);
 	assert.equal(settings.registries, undefined);
 });
-test("pnpm enforces seven days of maturity with no age exemptions", () => {
+test("pnpmでは公開後7日間の待機期間に例外を設けない", () => {
 	assert.equal(settings.minimumReleaseAge, 7 * 24 * 60);
 	assert.equal(settings.minimumReleaseAgeStrict, true);
 	assert.equal(settings.minimumReleaseAgeIgnoreMissingTime, false);
@@ -97,10 +97,10 @@ test.each([
 	"ignorePnpmfile",
 	"saveExact",
 	"engineStrict",
-])("requires pnpm protection %s", (protection) => {
+])("pnpmの保護設定 %s を必須とする", (protection) => {
 	assert.equal(settings[protection], true);
 });
-test("blocks unapproved builds and implicit installs", () => {
+test("未承認のビルドと暗黙のインストールを禁止する", () => {
 	assert.equal(settings.dangerouslyAllowAllBuilds, undefined);
 	assert.equal(settings.verifyDepsBeforeRun, "error");
 	assert.equal(settings.pmOnFail, "error");
@@ -115,7 +115,7 @@ test("blocks unapproved builds and implicit installs", () => {
 		"sha512-20JqtutY6JPXTUnL0ij1uad7Qe1baT46lyolh2sSENDd4sTzKZ4nmAFkeAARDKwmlLjPx6XKRlwRUxwjOy+lUg==",
 	);
 });
-test("only the reviewed Quint dependency can bypass provenance downgrade checks", () => {
+test("パッケージの出所に関する信頼性の低下を検査し、レビュー済みのQuint依存パッケージだけを例外とする", () => {
 	assert.equal(settings.trustLockfile, false);
 	assert.equal(settings.trustPolicy, "no-downgrade");
 	assert.equal(settings.trustPolicyIgnoreAfter, undefined);
@@ -126,7 +126,7 @@ test("only the reviewed Quint dependency can bypass provenance downgrade checks"
 		"sha512-H1fNTMA57HbkFESSt3Y9+FBICv+0jFceJFPWDePYlR/iMGrwM5ph+Dd4XRQs+8X+PUFURLQgX9ChPfhJ/1uNQw==",
 	);
 });
-test("all registry artifacts have SHA-512 integrity and no alternate source", () => {
+test("レジストリの全パッケージにSHA-512の整合性情報があり、代替の取得先がない", () => {
 	assert.ok(Object.keys(lock.packages).length);
 	for (const name of Object.keys(lock.packages)) {
 		const resolution = lock.packages[name].resolution;
@@ -134,7 +134,7 @@ test("all registry artifacts have SHA-512 integrity and no alternate source", ()
 		assert.match(resolution.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
 	}
 });
-test("pnpm itself rejects a stale frozen lock without running scripts", () => {
+test("pnpmは固定したロックファイルが古い場合にスクリプトを実行せず処理を拒否する", () => {
 	const cwd = mkdtempSync(join(tmpdir(), "grove-frozen-"));
 	try {
 		for (const path of ["pnpm-workspace.yaml", "pnpm-lock.yaml"])
@@ -159,7 +159,7 @@ test("pnpm itself rejects a stale frozen lock without running scripts", () => {
 	}
 });
 
-test("CI checks registry signatures and the approved native package before rebuilding", () => {
+test("CIは再ビルド前にレジストリの署名と承認済みのネイティブパッケージを確認する", () => {
 	const steps: { run?: string }[] = parse(read(workflow)).jobs.linux.steps;
 	const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
 	let previous = -1;
@@ -178,7 +178,7 @@ test("CI checks registry signatures and the approved native package before rebui
 	}
 });
 
-test("Monaco and the preview share the approved HTML sanitizer", () => {
+test("Monacoとプレビューは同じ承認済みのHTMLサニタイザーを使う", () => {
 	const sanitizer = JSON.parse(read("package.json")).dependencies.dompurify;
 	assert.equal(settings.overrides["monaco-editor>dompurify"], sanitizer);
 	assert.deepEqual(

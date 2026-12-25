@@ -1,239 +1,181 @@
-// Node 24, Java 21 and curl. Keep artifacts outside the working tree.
-import { logger } from "../src/platform/logger.ts";
 import assert from "node:assert/strict";
-import { spawnSync, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import {
-	mkdtempSync,
-	rmSync,
-	readFileSync,
-	writeFileSync,
-	copyFileSync,
-} from "node:fs";
-import { phases } from "../src/modules/sessions/lifecycle.ts";
+import { join } from "node:path";
+import { z } from "zod";
+import { phases, sessionEvents } from "../src/modules/sessions/lifecycle.ts";
+import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
-const tmp = mkdtempSync(join(tmpdir(), "grove-tlc-"));
-// TLC 2.19, cross-checked against https://cap-os.dev/trusted-build-inputs
-const digest =
-	"936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
-const url =
-	"https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar";
-const jar = join(tmp, "tla2tools.jar");
-
-function run(fault: string, violation?: string, model = "Sessions") {
-	const source = readFileSync(
-		join(import.meta.dirname, `${model}.cfg`),
-		"utf8",
-	);
-	const config = source.replace('Fault = "none"', `Fault = "${fault}"`);
-	writeFileSync(join(tmp, `${model}.cfg`), config);
-	const args = [
-		"-Xmx512m",
-		"-XX:+UseParallelGC",
-		"-cp",
-		jar,
-		"tlc2.TLC",
-		"-workers",
-		"1",
-		"-fp",
-		"0",
-	];
-	if (model === "Sessions" && !violation)
-		args.push("-dump", "dot", "states.dot");
-	const result = spawnSync("java", [...args, model], {
-		cwd: tmp,
-		encoding: "utf8",
-		timeout: 90000,
-	});
-	if (result.error) throw result.error;
-	const output = result.stdout + result.stderr;
-	if (violation) {
-		if (
-			result.status !== 12 ||
-			!output.includes(`Invariant ${violation} is violated.`)
-		)
-			throw Error(
-				`${fault} did not produce expected counterexample:\n${output}`,
-			);
-		logger.info(`Detected ${fault} → ${violation}`);
-	} else {
-		if (
-			result.status !== 0 ||
-			!output.includes("Model checking completed. No error has been found.")
-		)
-			throw Error(output);
-		logger.info(
-			model,
-			output
-				.split("\n")
-				.filter(
-					(line) =>
-						line.includes("states generated") || line.includes("depth of"),
-				)
-				.join("\n"),
-		);
-	}
-}
-
-// Every offline -> online edge in the TLC graph is a recovery step. Read
-// expected phases from its target, without duplicating the recovery algorithm.
-type RecoveryNode = { phase: string[]; archived: number[]; online: boolean };
-function replay() {
-	const nodes = new Map<string, RecoveryNode>(),
-		edges: string[][] = [];
-	for (const line of readFileSync(join(tmp, "states.dot"), "utf8").split(
-		"\n",
-	)) {
-		const edge = line.match(/^(-?\d+) -> (-?\d+)/);
-		if (edge) {
-			edges.push(edge.slice(1));
-			continue;
-		}
-		const node = line.match(/^(-?\d+) \[label="(.*)"(?:,style|\])/);
-		if (!node) continue;
-		const label = node[2].replaceAll('\\"', '"');
-		const phase = label.match(/phase = <<"(\w+)", "(\w+)">>/);
-		const archived = label.match(/archived = \{([^}]*)\}/);
-		const online = label.match(/online = (TRUE|FALSE)/);
-		assert(phase && archived && online, "TLC state format changed");
-		nodes.set(node[1], {
-			phase: phase.slice(1),
-			archived: archived[1].split(", ").map(Number),
-			online: online[1] === "TRUE",
-		});
-	}
-	const scenarios = new Map<string, [RecoveryNode, RecoveryNode]>();
-	for (const [a, b] of edges) {
-		const src = nodes.get(a),
-			dst = nodes.get(b);
-		assert(src && dst, "Unresolved TLC edge");
-		if (!src.online && dst.online)
-			scenarios.set(JSON.stringify([src, dst]), [src, dst]);
-	}
-	// Require both absent, 4 archival-eligible phases with either archive
-	// flag, and 2 active phases for each session.
-	assert.equal(
-		scenarios.size,
-		11 * 11,
-		"Unexpected coverage of persisted session pairs",
-	);
-	const path = join(tmp, "replay.sqlite");
-	const before = new Store(path),
-		expected: { id: string; state: string; archived: number }[] = [];
-	before.atomic(() => {
-		let n = 0;
-		for (const [src, dst] of scenarios.values()) {
-			n++;
-			for (const [i, state] of src.phase.entries()) {
-				if (state === "absent") {
-					assert.equal(dst.phase[i], "absent");
-					continue;
-				}
-				const id = `${n}-${i}`;
-				const phase = phases.find((p) => p === state);
-				assert(phase, "Unknown session phase");
-				before.add({
-					id,
-					name: id,
-					repo: "test",
-					cwd: id,
-					base: "HEAD",
-					state: phase,
-					archived: Number(src.archived.includes(i + 1)),
-				});
-				expected.push({
-					id,
-					state: dst.phase[i],
-					archived: Number(dst.archived.includes(i + 1)),
-				});
-			}
-		}
-	});
-	before.db.close();
-	const after = new Store(path);
-	assert.equal(after.list().length, expected.length);
-	for (const { id, state, archived } of expected) {
-		const row = after.get(id);
-		assert.equal(row.state, state);
-		assert.equal(row.archived, archived);
-		assert.equal(row.cwd, id);
-	}
-	after.db.close();
-	logger.info(
-		"SQLite recovery matched " +
-			scenarios.size +
-			" TLC scenarios (" +
-			expected.length +
-			" rows)",
-	);
-}
-
-try {
-	if (process.env.TLA2TOOLS_JAR)
-		copyFileSync(resolve(process.env.TLA2TOOLS_JAR), jar);
-	else
-		execFileSync(
-			"curl",
-			[
-				"--proto",
-				"=https",
-				"--proto-redir",
-				"=https",
-				"-fsSL",
-				"--retry",
-				"2",
-				"--max-time",
-				"90",
-				"-o",
-				jar,
-				url,
-			],
-			{ stdio: "inherit" },
-		);
-	assert.equal(
-		createHash("sha256").update(readFileSync(jar)).digest("hex"),
-		digest,
-		"Unexpected TLC binary",
-	);
-	copyFileSync(
-		join(import.meta.dirname, "Sessions.tla"),
-		join(tmp, "Sessions.tla"),
-	);
-	run("none");
-	replay();
-	for (const [fault, violation] of Object.entries({
-		share: "UniqueWorktree",
-		duplicate: "OneTurn",
-		foreign: "NoForeignOrStaleReply",
-		replay: "NoForeignOrStaleReply",
-		skipRecovery: "Consistent",
-	}))
-		run(fault, violation);
-	for (const [model, faults] of Object.entries({
-		Reviews: {
+// 移行前の有限モデルと同じ探索範囲を要求する。初期状態も生成数に含める。
+const models = {
+	Sessions: {
+		distinct: 1816,
+		generated: 5673,
+		depth: 12,
+		faults: {
+			share: "UniqueWorktree",
+			duplicate: "OneTurn",
+			foreign: "NoForeignOrStaleReply",
+			replay: "NoForeignOrStaleReply",
+			skipRecovery: "Consistent",
+		},
+	},
+	Reviews: {
+		distinct: 66,
+		generated: 151,
+		depth: 10,
+		faults: {
 			lateStart: "Cancellation",
 			stale: "ExactTarget",
 			unconfirmed: "FreshConsent",
 			splitCommit: "AtomicDelivery",
 			forget: "AtomicDelivery",
 		},
-		Permissions: {
+	},
+	Permissions: {
+		distinct: 64,
+		generated: 96,
+		depth: 3,
+		faults: {
 			unavailable: "OnlyOffered",
 			escalation: "NoExcess",
 			sticky: "TurnOnly",
 		},
-	})) {
-		copyFileSync(
-			join(import.meta.dirname, `${model}.tla`),
-			join(tmp, `${model}.tla`),
+	},
+};
+const quint = (...args: string[]) =>
+	execFileSync(
+		process.execPath,
+		["node_modules/@informalsystems/quint/dist/src/cli.js", ...args],
+		{ encoding: "utf8", timeout: 120_000 },
+	);
+
+function verify(model: keyof typeof models) {
+	const spec = `specs/${model}.qnt`;
+	const { distinct, generated, depth, faults } = models[model];
+	quint("typecheck", spec);
+	const checks = Object.entries(faults);
+	// REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
+	// 故障時は同じ最短距離で複数の不変条件が同時に破れることがある。
+	const result = quint(
+		"repl",
+		"-q",
+		"--backend=typescript",
+		"-r",
+		`${spec}::${model}`,
+		'val normal = check("none")',
+		"List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
+		...checks.map(
+			([fault, invariant]) =>
+				`check("${fault}").failures.contains("${invariant}")`,
+		),
+		...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+	)
+		.trim()
+		.split(/\r?\n/);
+	assert.deepEqual(
+		JSON.parse(result.shift() ?? ""),
+		[distinct, generated, depth, 0, 0],
+		`${model} の探索結果が不一致`,
+	);
+	logger.info(`${model} の全${distinct}状態を検査（深さ${depth}）`);
+	for (const [fault, invariant] of checks) {
+		assert.equal(
+			result.shift(),
+			"true",
+			`${model} で ${fault} に対する ${invariant} の反例がありません`,
 		);
-		run("none", undefined, model);
-		for (const [fault, invariant] of Object.entries(faults))
-			run(fault, invariant, model);
+		logger.info(`故障 ${fault} を検出（${invariant}）`);
 	}
-} finally {
-	rmSync(tmp, { recursive: true, force: true });
+	if (model === "Sessions") replay(JSON.parse(result.join("\n")));
+	else assert.equal(result.length, 0);
 }
+
+const phase = z.enum(["absent", ...phases]);
+const flag = z.enum(["0", "1"]);
+const snapshot = z.tuple([phase, phase, flag, flag]);
+const recoveryCases = z.array(z.tuple([snapshot, snapshot]));
+
+function replay(data: unknown) {
+	const cases = recoveryCases.parse(data);
+	// 1 セッションにつき未作成、4つの休止状態×アーカイブ有無、実行中、入力待ち。
+	const sessionVariants = 1 + 4 * 2 + 2;
+	assert.equal(cases.length, sessionVariants ** 2);
+	assert.equal(
+		new Set(cases.map(([before]) => JSON.stringify(before))).size,
+		cases.length,
+	);
+	const scratch = mkdtempSync(join(tmpdir(), "grove-recovery-"));
+	try {
+		const path = join(scratch, "replay.sqlite");
+		const expected = new Map<string, { state: string; archived: number }>();
+		const proofs = new Set<string>();
+		const before = new Store(path);
+		try {
+			before.atomic(() => {
+				for (const [pairIndex, [source, target]] of cases.entries()) {
+					for (const slot of [0, 1] as const) {
+						const state = source[slot],
+							recovered = target[slot];
+						const archived = Number(source[slot + 2]);
+						assert.equal(target[slot + 2], source[slot + 2]);
+						if (state === "absent") {
+							assert.equal(recovered, "absent");
+							assert.equal(archived, 0);
+							continue;
+						}
+						assert(recovered !== "absent");
+						const id = `${pairIndex}-${slot}`;
+						before.add({
+							id,
+							name: id,
+							repo: "test",
+							cwd: id,
+							base: "HEAD",
+							state,
+							archived,
+						});
+						expected.set(id, { state: recovered, archived });
+						proofs.add(
+							`example : nextState ${phases.indexOf(state)} ${sessionEvents.indexOf("restart")} = ${phases.indexOf(recovered)} := by decide`,
+						);
+					}
+				}
+			});
+		} finally {
+			before.db.close();
+		}
+		const after = new Store(path);
+		try {
+			assert.equal(expected.size, 220);
+			assert.equal(after.list().length, expected.size);
+			for (const [id, record] of expected) {
+				const row = after.get(id);
+				assert.equal(row.state, record.state);
+				assert.equal(row.archived, record.archived);
+				assert.equal(row.cwd, id);
+			}
+		} finally {
+			after.db.close();
+		}
+		assert.equal(proofs.size, phases.length);
+		const agreement = join(scratch, "Recovery.lean");
+		writeFileSync(
+			agreement,
+			[readFileSync("specs/Grove.lean", "utf8"), ...proofs].join("\n"),
+		);
+		execFileSync("lean", ["-DwarningAsError=true", agreement], {
+			stdio: "inherit",
+		});
+		logger.info(
+			`復旧${cases.length}組（SQLite ${expected.size}行）と Lean 4 の復旧遷移が一致`,
+		);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+}
+
+for (const model of ["Sessions", "Reviews", "Permissions"] as const)
+	verify(model);

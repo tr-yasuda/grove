@@ -57,7 +57,7 @@ async function fixture(context: TestContext) {
 	return { dir, cwd, git, put };
 }
 
-test("worktrees of the same session id are isolated and leave dirty main alone", async (context) => {
+test("セッションIDが同じでも各worktreeを分離し、元の作業ディレクトリの未コミット変更に触れない", async (context) => {
 	const { cwd, put } = await fixture(context);
 	await put("a", "local");
 	await mkdir(join(cwd, "sub"));
@@ -82,7 +82,7 @@ test("worktrees of the same session id are isolated and leave dirty main alone",
 	await assert.rejects(createTree(cwd, "../bad"));
 });
 
-test("stable A/M/R/D checkpoints also preserve the staging area byte-for-byte", async (context) => {
+test("追加・変更・改名・削除のチェックポイントは同じ内容なら一致し、ステージング領域を変えない", async (context) => {
 	const { cwd, git, put } = await fixture(context);
 	const base = (await info(cwd)).head;
 	await put("a", "staged");
@@ -129,7 +129,7 @@ test("stable A/M/R/D checkpoints also preserve the staging area byte-for-byte", 
 	await assert.rejects(content(cwd, before, "../a"));
 });
 
-test("editor preserves BOM, executable bit and rejects stale writes and unsafe paths", async (context) => {
+test("エディタはBOMと実行権限を保持し、古い内容での上書きと危険なパスへの保存を拒否する", async (context) => {
 	const { cwd, dir, put } = await fixture(context);
 	await put("a", "\uFEFFtest\r\n");
 	await chmod(join(cwd, "a"), 0o755);
@@ -158,7 +158,7 @@ test("editor preserves BOM, executable bit and rejects stale writes and unsafe p
 	assert.equal(await read(cwd, "a"), "new value");
 });
 
-test("two editor saves based on the same contents cannot both succeed", async (context) => {
+test("同じ編集前の内容に基づく2件の保存では一方だけが成功する", async (context) => {
 	const { cwd } = await fixture(context);
 	const [one, two] = await Promise.allSettled([
 		write(cwd, "a", "before\n", "one"),
@@ -171,7 +171,7 @@ test("two editor saves based on the same contents cannot both succeed", async (c
 	assert.equal(await read(cwd, "a"), "three");
 });
 
-test("session requires its canonical checkout and repository registration", async (context) => {
+test("正規の作業ディレクトリとGitの登録情報が一致しないセッションを拒否する", async (context) => {
 	const { dir, cwd } = await fixture(context);
 	const other = join(dir, "other");
 	const tree = await createTree(cwd, "session");
@@ -190,7 +190,7 @@ test("session requires its canonical checkout and repository registration", asyn
 });
 
 test.runIf(process.env.ADE_BENCH === "1")(
-	"10k file benchmark",
+	"1万ファイルのリポジトリで一覧取得・スナップショット作成・差分取得の時間を測る",
 	{ timeout: 120_000 },
 	async (context) => {
 		const { cwd, git, put } = await fixture(context);
@@ -222,7 +222,7 @@ test.runIf(process.env.ADE_BENCH === "1")(
 	},
 );
 
-test("text and class readers share a bounded binary read", async (context) => {
+test("テキストファイルとクラスファイルの読み込みに同じサイズ上限を適用する", async (context) => {
 	const { cwd, put } = await fixture(context);
 	const { bytecode } = await import("../src/modules/java/java.ts");
 	await put("empty", "");
@@ -235,7 +235,7 @@ test("text and class readers share a bounded binary read", async (context) => {
 	await assert.rejects(bytecode(cwd, "Limit.class"), /8 MiB/);
 });
 
-test("session branch and diff queries revalidate checkout ownership", async (context) => {
+test("ブランチや差分を取得するたびに作業ディレクトリがセッションに属することを確認する", async (context) => {
 	const { cwd, dir } = await fixture(context);
 	const { Service } = await import("../src/service.ts");
 	const service = new Service(":memory:", () => {});
@@ -258,7 +258,7 @@ test("session branch and diff queries revalidate checkout ownership", async (con
 	}
 });
 
-test("a new checkout at a previous session path cannot receive the session's writes", async (context) => {
+test("以前のセッションと同じパスに作り直した作業ディレクトリには書き込まない", async (context) => {
 	const { cwd, git } = await fixture(context);
 	const { Service } = await import("../src/service.ts");
 	const service = new Service(":memory:", () => {});
@@ -272,7 +272,7 @@ test("a new checkout at a previous session path cannot receive the session's wri
 	);
 	assert.equal(await read(session.cwd, "a"), "before\n");
 });
-test("one linked checkout cannot borrow a sibling's Git registration", async (context) => {
+test("別のworktreeのGit登録情報を流用できない", async (context) => {
 	const { cwd } = await fixture(context);
 	const first = await createTree(cwd, "first");
 	const second = await createTree(cwd, "second");
@@ -280,7 +280,7 @@ test("one linked checkout cannot borrow a sibling's Git registration", async (co
 	await assert.rejects(assertOwner(first, cwd), /作業ツリー/);
 	await assertOwner(second, cwd);
 });
-test("legacy linked checkouts remain usable across branch changes", async (context) => {
+test("旧形式のworktreeはブランチを切り替えても利用できる", async (context) => {
 	const { cwd, git, dir } = await fixture(context);
 	const legacy = join(dir, "abcd1234-legacy");
 	git("worktree", "add", "--detach", "--", legacy, "HEAD");
@@ -291,7 +291,7 @@ test("legacy linked checkouts remain usable across branch changes", async (conte
 	assert.equal(git("-C", owned, "branch", "--show-current").trim(), "changed");
 });
 
-test("worktree administration cannot redirect shared storage to another repository", async (context) => {
+test("worktreeの管理情報を使って共有領域を別のリポジトリに切り替えることはできない", async (context) => {
 	const { cwd, git, dir } = await fixture(context);
 	const checkout = await createTree(cwd, "linked");
 	const other = join(dir, "other");
@@ -301,7 +301,7 @@ test("worktree administration cannot redirect shared storage to another reposito
 	await assert.rejects(assertOwner(checkout, cwd), /作業ツリー/);
 });
 
-test("equivalent worktree paths share the same save and checkpoint queue", async (context) => {
+test("同じworktreeを指す別表記のパスでは保存とチェックポイントの処理順を共有する", async (context) => {
 	const { cwd } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	let release!: () => void;
@@ -323,7 +323,7 @@ test("equivalent worktree paths share the same save and checkpoint queue", async
 	assert.equal(started, true);
 });
 
-test("queued saves recheck ownership when their turn begins", async (context) => {
+test("順番待ちの保存は処理を始める時点で作業ディレクトリの所有権を再確認する", async (context) => {
 	const { cwd, git } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	const tree = await createTree(cwd, "queued");
@@ -337,7 +337,7 @@ test("queued saves recheck ownership when their turn begins", async (context) =>
 	assert.equal(await read(tree, "a"), "before\n");
 });
 
-test("queued snapshots refuse a replacement worktree before creating private refs", async (context) => {
+test("順番待ちのスナップショット作成はworktreeの差し替えを検出し、専用の参照を作らずに拒否する", async (context) => {
 	const { cwd, git } = await fixture(context);
 	const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
 	const tree = await createTree(cwd, "queued-snapshot");
@@ -352,7 +352,7 @@ test("queued snapshots refuse a replacement worktree before creating private ref
 	assert.equal(git("for-each-ref", "refs/ade/checkpoints"), "");
 });
 
-test("inspection lists exactly the snapshot paths, including nested Git links and staged ignored files", async (context) => {
+test("入れ子のGitリンクやステージ済みの無視対象も含めてスナップショットと同じファイル一覧を返す", async (context) => {
 	const { cwd } = await fixture(context);
 	const checkout = await createTree(cwd, "inspection");
 	const { inspectCheckout } = await import("../src/modules/git/checkpoint.ts");
@@ -379,7 +379,7 @@ test("inspection lists exactly the snapshot paths, including nested Git links an
 	assert.ok(paths.includes("nested"));
 });
 
-test("checkout metadata follows branch renames and detached HEAD in a distinct linked worktree", async (context) => {
+test("別のworktreeでブランチを改名したりHEADを切り離したりすると、その作業ディレクトリの情報に反映される", async (context) => {
 	const { cwd, git, dir } = await fixture(context);
 	const initialHead = git("rev-parse", "HEAD").trim();
 	const path = join(
@@ -405,7 +405,7 @@ test("checkout metadata follows branch renames and detached HEAD in a distinct l
 	assert.equal(detached.head, initialHead);
 });
 
-test("an unborn HEAD cannot become an all-zero session base", async (context) => {
+test("初回コミット前のHEADを全桁ゼロのセッション基準リビジョンとして扱わない", async (context) => {
 	const { cwd, git } = await fixture(context);
 	git("switch", "-q", "--orphan", "unborn");
 	await assert.rejects(info(cwd));

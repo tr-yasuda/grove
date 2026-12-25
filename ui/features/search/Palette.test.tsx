@@ -66,7 +66,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("cannot open stale results by mouse or keyboard when a subsequent query fails", () => {
+it("次の検索が失敗したらマウスでもキーボードでも古い結果を開けない", () => {
 	const { peer, select, field } = setup();
 	fireEvent.change(field, { target: { value: "updated" } });
 	act(() => peer.onerror?.());
@@ -77,7 +77,7 @@ it("cannot open stale results by mouse or keyboard when a subsequent query fails
 	expect(screen.queryAllByRole("option")).toHaveLength(0);
 	expect(screen.getByRole("alert")).toBeTruthy();
 });
-it("keeps the chosen file selected when a delayed refresh reorders matches", () => {
+it("遅れて届いた更新で候補の順番が変わっても選択したファイルを維持する", () => {
 	const { peer, select, field, view } = setup();
 	fireEvent.keyDown(field, { key: "ArrowDown" });
 	view.rerender(
@@ -100,7 +100,7 @@ it("keeps the chosen file selected when a delayed refresh reorders matches", () 
 	fireEvent.keyDown(field, { key: "Enter" });
 	expect(select).toHaveBeenCalledWith({ type: "File", label: "bravo" });
 });
-it("coalesces fast edits and ignores stale results and IME confirmation", () => {
+it("連続した入力をまとめ、古い検索結果とIMEの確定操作を無視する", () => {
 	const { peer, select, field } = setup();
 	const post = vi.spyOn(peer, "postMessage");
 	fireEvent.change(field, { target: { value: "a" } });
@@ -120,7 +120,7 @@ it("coalesces fast edits and ignores stale results and IME confirmation", () => 
 	fireEvent.keyDown(field, { key: "Enter" });
 	expect(select).toHaveBeenCalledWith({ type: "File", label: "abc" });
 });
-it("allows jumping to the final result before scrolling and blocks activation during the next query", () => {
+it("スクロール前でも末尾の候補へ移動でき、次の検索中は候補を開けない", () => {
 	const { peer, field, select } = setup();
 	fireEvent.change(field, { target: { value: "sample" } });
 	act(() => vi.advanceTimersByTime(32));
@@ -137,7 +137,7 @@ it("allows jumping to the final result before scrolling and blocks activation du
 	fireEvent.click(last);
 	expect(select).not.toHaveBeenCalled();
 });
-it("makes remaining results available on scrolling", () => {
+it("スクロールすると残りの検索結果を表示できる", () => {
 	const { peer, field } = setup();
 	fireEvent.change(field, { target: { value: "path" } });
 	act(() => vi.advanceTimersByTime(32));
@@ -149,7 +149,7 @@ it("makes remaining results available on scrolling", () => {
 	fireEvent.scroll(screen.getByRole("listbox"));
 	expect(screen.getByText("path-59")).toBeTruthy();
 });
-it("reveals the first match for a fresh query even if its index did not change", () => {
+it("新しい検索で先頭候補の位置が変わらなくても画面内に表示する", () => {
 	const { peer, field } = setup();
 	fireEvent.scroll(screen.getByRole("listbox"));
 	const scroll = vi.mocked(Element.prototype.scrollIntoView);

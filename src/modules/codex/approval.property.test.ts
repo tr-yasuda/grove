@@ -25,7 +25,7 @@ const rpcId = fc.oneof(
 	fc.string({ minLength: 1, maxLength: 16 }),
 );
 
-it("binds each file decision to one displayed revision, even after failed persistence or withdrawal", () => {
+it("保存失敗や承認要求の撤回後もファイル変更の判断は表示した版にのみ適用する", () => {
 	return fc.assert(
 		fc.property(
 			rpcId,

@@ -48,7 +48,7 @@ const batch = fc.integer({ min: 1, max: MAX_DRAFTS }).chain((count) =>
 		.map((selected) => ({ count, selected })),
 );
 
-test("a terminal event cannot settle only part of a claimed batch", () => {
+test("ターン終了時に一括送信の対象の一部だけを確定できない", () => {
 	return fc.assert(
 		fc.property(
 			batch,
@@ -81,7 +81,7 @@ test("a terminal event cannot settle only part of a claimed batch", () => {
 	);
 });
 
-test("every uncertain attempt needs fresh consent and leaves unselected comments untouched", () => {
+test("送信結果が不明なときは再試行のたびに同意を求め、未選択のコメントを変更しない", () => {
 	return fc.assert(
 		fc.property(
 			batch,

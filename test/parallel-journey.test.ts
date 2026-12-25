@@ -32,7 +32,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 test(
-	"parallel checkouts isolate colliding RPC IDs, stale approvals, input and commits",
+	"並行作業中にRPC IDが重複しても古い承認を拒否し、入力とコミットを作業先ごとに分離する",
 	{ skip: process.platform === "win32", timeout: 30000 },
 	async ({ onTestFinished }) => {
 		const root = mkdtempSync(join(tmpdir(), "grove-parallel-"));

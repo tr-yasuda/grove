@@ -24,7 +24,7 @@ const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
 	"base64",
 );
-test("image preserves PNG bytes and maps known signatures to fixed MIME types", async (context) => {
+test("PNGのバイト列を保持し、既知のファイルシグネチャに対応するMIMEタイプを返す", async (context) => {
 	const cwd = await fixture(context);
 	const headers: [string, string, Buffer][] = [
 		["png", "png", png],
@@ -47,7 +47,7 @@ test("image preserves PNG bytes and maps known signatures to fixed MIME types", 
 		);
 	}
 });
-test("image rejects unsafe paths, oversize files, SVG and type mismatches", async (context) => {
+test("危険なパス、サイズ超過、SVG、形式の不一致がある画像を拒否する", async (context) => {
 	const cwd = await fixture(context);
 	const file = join(cwd, "photo.png");
 	await writeFile(file, png);
@@ -69,7 +69,7 @@ test("image rejects unsafe paths, oversize files, SVG and type mismatches", asyn
 	await assert.rejects(image(cwd, "photo.png"), /8 MiB/);
 });
 test(
-	"image rejects linked files and directories",
+	"画像ファイルまたは親ディレクトリがシンボリックリンクなら読み込みを拒否する",
 	{
 		skip: process.platform === "win32",
 	},

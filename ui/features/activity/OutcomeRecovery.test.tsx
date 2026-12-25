@@ -16,7 +16,7 @@ afterEach(() => {
 	Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-it("offers storage retry without resubmitting a prompt, and preserves the next draft", async () => {
+it("依頼を再送せずに結果の保存を再試行でき、次の依頼の下書きも残る", async () => {
 	const invoke = vi.fn().mockResolvedValue(undefined);
 	vi.stubGlobal("grove", { invoke });
 	HTMLElement.prototype.scrollTo = vi.fn();
@@ -57,7 +57,7 @@ it("offers storage retry without resubmitting a prompt, and preserves the next d
 });
 
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
-it("keeps a storage error beside the retry button and blocks concurrent retries", async () => {
+it("保存エラーを再試行ボタンの横に残し、同時に複数の再試行が走らないようにする", async () => {
 	const invoke = vi
 		.fn()
 		.mockRejectedValueOnce(new Error("SQLITE_FULL"))

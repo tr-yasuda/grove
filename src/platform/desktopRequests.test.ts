@@ -33,7 +33,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("rejects non-string keys, inherited methods and unexpected operations before dispatch", () => {
+it("文字列以外のキー、継承したメソッド、未定義の操作を実行前に拒否する", () => {
 	const list = vi.spyOn(handlers, "list");
 	for (const operation of [
 		["list"],
@@ -49,7 +49,7 @@ it("rejects non-string keys, inherited methods and unexpected operations before 
 	expect(list).not.toHaveBeenCalled();
 });
 
-it("checks the full set of desktop handlers before executing any of them", () => {
+it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
 	const invalidRequests = {
 		setDialogLanguage: ["unknown"],
 		choose: [false],
@@ -101,7 +101,7 @@ it("checks the full set of desktop handlers before executing any of them", () =>
 	}
 });
 
-it("preserves omitted arguments and explicit holes, and never echoes private input in validation errors", () => {
+it("引数の省略と明示したundefinedを区別し、検証エラーに依頼文を含めない", () => {
 	const run = vi.spyOn(handlers, "run").mockImplementation(() => {});
 	dispatchDesktopRequest(handlers, "run", [sessionId, "prompt"]);
 	dispatchDesktopRequest(handlers, "run", [
@@ -128,7 +128,7 @@ it("preserves omitted arguments and explicit holes, and never echoes private inp
 	expect(dispatchDesktopRequest(handlers, "history", [0])).toEqual([]);
 });
 
-it("rejects forged review fields and inverted anchors while supporting both Git object formats", () => {
+it("Gitの両オブジェクト形式を受け付け、不正なレビュー項目や逆順の行範囲を拒否する", () => {
 	const note = vi.spyOn(handlers, "note").mockImplementation(() => {});
 	const invalidNote = "引数が不正です（note）。";
 	for (const [invalid, expectedError] of [

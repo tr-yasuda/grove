@@ -5,7 +5,7 @@ import { ReviewToolbar } from "./ReviewToolbar.tsx";
 
 afterEach(cleanup);
 
-it("shows a reopened note's revisions even when they are missing from the session checkpoints", () => {
+it("再表示したコメントの対象版がセッションのチェックポイントになくても表示する", () => {
 	render(
 		<ReviewToolbar
 			editing={false}

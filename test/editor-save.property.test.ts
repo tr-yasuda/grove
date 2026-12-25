@@ -29,7 +29,7 @@ const saveRequest = fc.record({
 const MAX_QUEUED_SAVES = 8;
 
 test(
-	"concurrent editor saves follow submission order, preserve exact bytes and drain after rejected requests",
+	"同時に依頼された保存を受付順に処理し、バイト列を維持して拒否された依頼の後も保存を続ける",
 	{ timeout: 30_000 },
 	async () => {
 		await fc.assert(

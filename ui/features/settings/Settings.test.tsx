@@ -6,7 +6,7 @@ import { shortcuts } from "./keyboard.ts";
 import { Settings } from "./Settings.tsx";
 
 afterEach(cleanup);
-it("rejects a duplicate shortcut and accepts a free one", async () => {
+it("重複したショートカットを拒否し、未使用のキーの組み合わせは受け付ける", async () => {
 	const user = userEvent.setup();
 	const fail = vi.fn(),
 		bind = vi.fn();
@@ -26,7 +26,7 @@ it("rejects a duplicate shortcut and accepts a free one", async () => {
 	});
 	expect(fail).toHaveBeenLastCalledWith("");
 });
-it("does not reload into a different locale with unsaved edits", async () => {
+it("未保存の編集があれば別の言語で再読み込みしない", async () => {
 	const user = userEvent.setup();
 	const fail = vi.fn();
 	render(<Settings dirty bindings={shortcuts} fail={fail} bind={vi.fn()} />);
@@ -35,7 +35,7 @@ it("does not reload into a different locale with unsaved edits", async () => {
 	expect(localStorage.getItem("grove.locale")).toBeNull();
 });
 
-it("rejects session navigation and composition keys without blocking ordinary Tab", () => {
+it("セッション移動とIME変換のキーは割り当てを拒否し、通常のTabは許可する", () => {
 	const bind = vi.fn(),
 		fail = vi.fn();
 	render(

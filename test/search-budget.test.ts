@@ -5,7 +5,7 @@ import {
 	summarizeWorkflow,
 } from "./performance/searchBudget.ts";
 
-test("the nearest-rank p95 includes the second-slowest of 30 mixed searches", () => {
+test("検索30回のp95は時間の長い順で2番目の測定値になる", () => {
 	const sample = [600, ...Array(28).fill(50), 300];
 	assert.deepEqual(summarizeSearch(sample), {
 		trials: 30,
@@ -17,7 +17,7 @@ test("the nearest-rank p95 includes the second-slowest of 30 mixed searches", ()
 	sample[1] = 301;
 	assert.equal(summarizeSearch(sample).passed, false);
 });
-test("the budget cannot pass with incomplete or invalid measurements", () => {
+test("不足や不正がある測定値では性能基準を満たしたと判定しない", () => {
 	for (const invalid of [
 		[],
 		undefined,
@@ -28,7 +28,7 @@ test("the budget cannot pass with incomplete or invalid measurements", () => {
 		assert.throws(() => summarizeSearch(invalid));
 });
 
-test("opening and typing must pass together on a representative repository", () => {
+test("基準規模のリポジトリでは入力からの時間と画面を開く操作を含む時間の両方を判定する", () => {
 	const typing = Array(30).fill(250);
 	const opening = Array(30).fill(50);
 	assert.equal(summarizeWorkflow(opening, typing, 9999).passed, false);
@@ -42,7 +42,7 @@ test("opening and typing must pass together on a representative repository", () 
 });
 
 import { soakPlan } from "./performance/soak.ts";
-test("the overnight probe keeps one process alive with a bounded timeout and even session switches", () => {
+test("夜間の長時間試験では同じプロセスを使い、待ち時間に上限を設けてセッションを偶数回切り替える", () => {
 	const overnight = soakPlan("480", true);
 	assert.equal(overnight.cycles, 960);
 	assert.equal(overnight.intervalMs, 30_000);

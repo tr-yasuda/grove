@@ -51,7 +51,7 @@ Linuxでルートのセットアップ手順に従う。pnpm test、pnpm run bui
 
 ## 実行記録
 
-Linux x64、Node 24.24.0、Chromium 158.0.8127.0、Electron 45.8.2。型検査、oxlint、oxfmt、ビルド、Chromium E2E、headless Electron連続2回が成功。Vitest 59ファイルで257件成功。通常は無効の実Git試験も ADE_BENCH=1 pnpm exec vitest run test/git.test.ts -t '10k file benchmark' で別途成功。
+Linux x64、Node 24.24.0、Chromium 158.0.8127.0、Electron 45.8.2。型検査、oxlint、oxfmt、ビルド、Chromium E2E、headless Electron連続2回が成功。Vitest 59ファイルで257件成功。通常は無効の実Git試験も ADE_BENCH=1 pnpm exec vitest run test/git.test.ts -t '1万ファイルのリポジトリ' で別途成功。
 
 | 対象       | 最終入力から選択可能になるまでのp95 | 2回目のShiftを離してからのp95 |
 | ---------- | ----------------------------------: | ----------------------------: |

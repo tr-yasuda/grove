@@ -45,7 +45,7 @@ vi.mock("electron", async () => {
 		},
 	};
 });
-it("reloads the same renderer or drains and releases its profile when the user chooses Close after a crash", async () => {
+it("クラッシュ後に同じ画面を再読み込みし、閉じる場合は処理の終了を待ってプロファイルを解放する", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "grove-renderer-"));
 	desktop.userData.mockReturnValue(directory);
 	desktop.choose.mockReturnValueOnce(0).mockReturnValueOnce(1);
@@ -71,7 +71,7 @@ it("reloads the same renderer or drains and releases its profile when the user c
 	}
 });
 
-it("warns on close when a completed turn is only held in memory", async () => {
+it("完了した実行結果がメモリにしか残っていない場合は終了時に警告する", async () => {
 	const { Service } = await import("./service.ts");
 	const pending = vi
 		.spyOn(Service.prototype, "hasPendingOutcomes", "get")
@@ -100,7 +100,7 @@ it("warns on close when a completed turn is only held in memory", async () => {
 	}
 });
 
-it("keeps the lease and offers a localized save retry for failures first discovered after close", async () => {
+it("画面を閉じた後に保存失敗が判明してもプロファイルのロックを保ち、設定言語で再試行を案内する", async () => {
 	const { Service } = await import("./service.ts");
 	const directory = mkdtempSync(join(tmpdir(), "grove-drain-"));
 	desktop.userData.mockReturnValue(directory);

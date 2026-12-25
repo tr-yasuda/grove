@@ -17,7 +17,7 @@ import { Service } from "../src/service.ts";
 import type { Comment } from "../src/store.ts";
 
 test(
-	"review across renames and deletion, reject a stale batch, then compare three persisted revisions",
+	"改名と削除を含む差分にコメントし、古い一括送信を拒否した後で保存済みの3版を比較する",
 	{ timeout: 30000, skip: process.platform === "win32" },
 	async ({ onTestFinished }) => {
 		const root = mkdtempSync(join(tmpdir(), "grove-review-"));

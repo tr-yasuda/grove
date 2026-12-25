@@ -37,7 +37,7 @@ async function wait(done: () => boolean) {
 }
 
 test(
-	"Reviews.tla: exact anchors, preflight race, cancellation, uncertain retry and completion",
+	"Reviews.qntに従って指摘位置を照合し、送信直前の競合、中断、結果不明時の再試行、完了を処理する",
 	opts,
 	async (testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-review-"));
@@ -159,7 +159,7 @@ test(
 	},
 );
 test(
-	"Crash at SQL commit boundary never leaves a partially acknowledged batch",
+	"SQLのコミット直前や直後に異常終了しても一括送信の一部だけが送信済みにならない",
 	opts,
 	(testContext) => {
 		const dir = mkdtempSync(join(tmpdir(), "grove-crash-"));
@@ -221,7 +221,7 @@ test(
 		}
 	},
 );
-test("v1 migration preserves sent records and protects interrupted drafts", (testContext) => {
+test("v1からの移行で送信済みの記録と中断された下書きを保護する", (testContext) => {
 	const dir = mkdtempSync(join(tmpdir(), "grove-migration-"));
 	testContext.onTestFinished(() =>
 		rmSync(dir, { recursive: true, force: true }),

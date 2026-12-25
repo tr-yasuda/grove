@@ -22,7 +22,7 @@
 失敗ログの seed と path を使い、失敗したプロパティだけを同じコミットと依存版で実行する。生成器の変更で対応する入力が変わる。UUID、時刻、OS のスケジューリングは固定しない。CI では毎回異なるシードを使う。再現例を次に示す。
 
 ```bash
-FC_SEED=42 FC_PATH='5:1:0:0:3:1:4:6:5' pnpm exec vitest run ui/features/search/searchIndex.property.test.ts -t 'matches exactly'
+FC_SEED=42 FC_PATH='5:1:0:0:3:1:4:6:5' pnpm exec vitest run ui/features/search/searchIndex.property.test.ts -t 'Unicodeの部分列に一致する候補'
 FC_SEED=4242 FC_PATH='0:0:2:2:2:2' pnpm exec vitest run test/turn-persistence.property.test.ts
 ```
 

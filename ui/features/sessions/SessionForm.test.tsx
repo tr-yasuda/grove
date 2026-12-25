@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 it.each(["New session", "Rename"])(
-	"ignores late %s replies after dismissal",
+	"フォームを閉じた後に届いた「%s」の応答は無視する",
 	async (modal) => {
 		const reply = deferred<unknown>();
 		const invoke = vi.fn(() => reply.promise);
@@ -44,7 +44,7 @@ it.each(["New session", "Rename"])(
 	},
 );
 
-it("allows retry after a failed session creation and switches once", async () => {
+it("セッション作成に失敗しても再試行でき、成功時に一度だけ切り替わる", async () => {
 	const invoke = vi
 		.fn()
 		.mockRejectedValueOnce(new Error("Invalid path"))

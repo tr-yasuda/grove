@@ -14,7 +14,7 @@ afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 });
-it("prevents restoring over an external change but keeps the draft readable", async () => {
+it("外部の変更を上書きする復元を防ぎ、下書きは読める状態に保つ", async () => {
 	const user = userEvent.setup();
 	const onRestore = vi.fn();
 	const props = { backup, onRestore, onDiscard: vi.fn() };
@@ -31,7 +31,7 @@ it("prevents restoring over an external change but keeps the draft readable", as
 	expect(onRestore).toHaveBeenCalledOnce();
 	expect(props.onDiscard).not.toHaveBeenCalled();
 });
-it("requires confirmation and keeps recovery available if deletion fails", async () => {
+it("下書きの削除前に確認し、削除に失敗しても復元できる状態を保つ", async () => {
 	const user = userEvent.setup();
 	const discard = vi.fn().mockRejectedValue(new Error("storage failure"));
 	vi.spyOn(window, "confirm")
@@ -61,7 +61,7 @@ it.each([
 	["pending write", true],
 	["unrelated disk edit", false],
 ] as const)(
-	"checks recovery after a lost write acknowledgement against %s",
+	"書き込み完了の通知が届かなかった場合はディスクの内容「%s」と照合して復元の可否を決める",
 	async (after, canRestore) => {
 		const user = userEvent.setup();
 		const onRestore = vi.fn();

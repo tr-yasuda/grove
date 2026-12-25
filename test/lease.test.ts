@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { acquireProfile } from "../src/persistence/lease.ts";
 test(
-	"second writer cannot run recovery until profile owner exits",
+	"プロファイルの所有プロセスが終了するまで別プロセスは復旧処理を実行できない",
 	{
 		timeout: 10000,
 	},

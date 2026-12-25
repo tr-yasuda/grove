@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { sessionContexts } from "./sessionContext.ts";
-test("duplicate client projects and worktrees stay distinguishable in either order", () => {
+test("同名の取引先プロジェクトと作業ツリーをどちらの並び順でも区別できる", () => {
 	const sessions = [
 		{ id: "1", name: "照合", repo: "/east/src/ledger", cwd: "/east/feature" },
 		{ id: "2", name: "照合", repo: "/west/src/ledger", cwd: "/west/feature" },

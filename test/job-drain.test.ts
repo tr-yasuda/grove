@@ -16,7 +16,7 @@ import { jobs } from "../src/modules/build/jobs.ts";
 // The background process owns another process group. It deliberately retains
 // the wrapper's output pipes, but it never writes to the checkout after ready.
 test.for(["interrupt", "complete"] as const)(
-	"drain inherited pipes without killing a detached process on %s",
+	"ジョブの終了時に独立したプロセスを停止せず継承されたパイプの読み取りを終える（%s）",
 	{
 		skip: process.platform === "win32",
 		timeout: 15_000,
