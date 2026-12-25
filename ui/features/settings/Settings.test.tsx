@@ -2,7 +2,7 @@
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { shortcuts } from "./keyboard.ts";
+import { restoreBindings, shortcuts } from "./keyboard.ts";
 import { Settings } from "./Settings.tsx";
 
 afterEach(cleanup);
@@ -78,4 +78,48 @@ it("表示言語を保存できないときは再読み込みせず、言語設�
 	} finally {
 		storage.mockRestore();
 	}
+});
+
+it.each([
+	[{ ctrlKey: true, key: "s" }, "保存"],
+	[{ metaKey: true, key: "S" }, "保存"],
+	[{ altKey: true, key: "c" }, "コメント"],
+] as const)(
+	"エディター専用のキー %j を全体検索に割り当てない",
+	(keyEvent, purpose) => {
+		const bind = vi.fn(),
+			fail = vi.fn();
+		render(
+			<Settings dirty={false} bindings={shortcuts} bind={bind} fail={fail} />,
+		);
+		expect(
+			fireEvent.keyDown(
+				screen.getByRole("textbox", { name: "すべてを検索" }),
+				keyEvent,
+			),
+		).toBe(false);
+		expect(bind).not.toHaveBeenCalled();
+		expect(fail).toHaveBeenCalledWith(expect.stringContaining(purpose));
+	},
+);
+
+it("予約済みの保存キーに連鎖する割り当てだけを初期値に戻し、別のキー交換は残す", () => {
+	const saved = {
+		"Search everywhere": "Ctrl+S",
+		Commands: shortcuts["Search everywhere"],
+		Review: shortcuts.Commands,
+		Files: shortcuts["Run tasks"],
+		"Run tasks": shortcuts.Files,
+	};
+	expect(restoreBindings(saved)).toEqual({
+		...shortcuts,
+		Files: saved.Files,
+		"Run tasks": saved["Run tasks"],
+	});
+});
+
+it("壊れた設定で通常の文字入力を全体操作に割り当てない", () => {
+	expect(restoreBindings({ Commands: "A", Review: "Enter" })).toEqual(
+		shortcuts,
+	);
 });

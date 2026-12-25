@@ -32,3 +32,42 @@ export function isCompositionKey(event: KeyboardEvent) {
 		["Dead", "Process", "Unidentified", "AltGraph"].includes(event.key)
 	);
 }
+
+export function editorCommand(binding: string) {
+	if (binding === "Ctrl+S") return "save";
+	if (binding === "Alt+C") return "comment";
+	return undefined;
+}
+
+export function restoreBindings(saved: Partial<typeof shortcuts> | null) {
+	const bindings = { ...shortcuts };
+	const actions = Object.keys(shortcuts) as Action[];
+	for (const action of actions) {
+		const binding = saved?.[action];
+		if (
+			typeof binding === "string" &&
+			(binding.startsWith("Ctrl+") || binding.startsWith("Alt+")) &&
+			!editorCommand(binding) &&
+			!binding.endsWith("+Tab")
+		)
+			bindings[action] = binding;
+	}
+	// Restoring one default can displace a custom binding, including chains.
+	// Each pass restores at least one more default or terminates.
+	let changed;
+	do {
+		changed = false;
+		for (const action of actions) {
+			if (
+				bindings[action] !== shortcuts[action] &&
+				actions.some(
+					(other) => other !== action && bindings[other] === bindings[action],
+				)
+			) {
+				bindings[action] = shortcuts[action];
+				changed = true;
+			}
+		}
+	} while (changed);
+	return bindings;
+}

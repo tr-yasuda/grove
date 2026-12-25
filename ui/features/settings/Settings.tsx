@@ -1,5 +1,11 @@
 import { english, ja, tr } from "../../shared/ja.ts";
-import { type Action, chord, isCompositionKey, shortcuts } from "./keyboard.ts";
+import {
+	type Action,
+	chord,
+	editorCommand,
+	isCompositionKey,
+	shortcuts,
+} from "./keyboard.ts";
 
 type Props = {
 	bindings: typeof shortcuts;
@@ -69,6 +75,21 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
 							event.preventDefault();
 							if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
 							const newBinding = chord(event.nativeEvent);
+							const reserved = editorCommand(newBinding);
+							if (reserved) {
+								fail(
+									reserved === "save"
+										? tr(
+												"Ctrl+S はファイルの保存に使用します。",
+												"Ctrl+S saves the file.",
+											)
+										: tr(
+												"Alt+C は差分へのコメントに使用します。",
+												"Alt+C adds a diff comment.",
+											),
+								);
+								return;
+							}
 							const conflict = (Object.keys(bindings) as Action[]).find(
 								(otherAction) =>
 									otherAction !== action &&

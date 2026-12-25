@@ -38,7 +38,11 @@ import {
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
-import { type Action, shortcuts } from "./features/settings/keyboard.ts";
+import {
+	type Action,
+	restoreBindings,
+	shortcuts,
+} from "./features/settings/keyboard.ts";
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
 import { Tree } from "./features/workspace/Tree.tsx";
@@ -90,7 +94,7 @@ function App() {
 	const [name, setDialogName] = useState("");
 	const [savedBindings, setBindings] = usePref("bindings", shortcuts);
 	const bindings = useMemo(
-		() => ({ ...shortcuts, ...savedBindings }),
+		() => restoreBindings(savedBindings),
 		[savedBindings],
 	);
 	const [left, setSidebarWidth] = usePref("left", sidebar.initial),
