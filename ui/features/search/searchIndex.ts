@@ -1,3 +1,4 @@
+import { rankSnapshot } from "./rankedSnapshot.ts";
 import { createFileIndex } from "./fileIndex.ts";
 import { type Result, rankGroups, searchText } from "./search.ts";
 
@@ -19,6 +20,7 @@ export function createSearchIndex() {
 	const fileIndexes = new Map<number, ReturnType<typeof createFileIndex>>();
 	let historyEntries = indexResults(),
 		workspaceEntries = indexResults();
+	let matchHistory = rankSnapshot(historyEntries);
 	return function search(data: SearchRequest) {
 		const { id, query } = data;
 		if (data.workspaceEntries)
@@ -36,12 +38,17 @@ export function createSearchIndex() {
 					.concat(historyEntries.keys)
 					.slice(0, SEARCH_HISTORY_LIMIT),
 			};
+			matchHistory = rankSnapshot(historyEntries);
 		}
 		return {
 			id,
 			query,
 			results: rankGroups(
-				[workspaceEntries, { rows: matchFiles(query) }, historyEntries],
+				[
+					workspaceEntries,
+					{ rows: matchFiles(query) },
+					{ rows: matchHistory(query) },
+				],
 				query,
 			),
 		};

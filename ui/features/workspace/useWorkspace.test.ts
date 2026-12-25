@@ -667,11 +667,13 @@ it("検索中の連続通知をまとめ、パレットを閉じなくても最�
 	refreshes = 0;
 	vi.useFakeTimers();
 	act(() => result.current.showModal("Search everywhere"));
-	for (let burst = 0; burst < 5; burst++) {
+	for (let burst = 0; burst < 4; burst++) {
 		notify("east");
 		await act(() => vi.advanceTimersByTimeAsync(100));
-		if (burst < 4) expect(refreshes).toBe(0);
+		expect(refreshes).toBe(0);
 	}
+	notify("east");
+	await act(() => vi.advanceTimersByTimeAsync(100));
 	expect(refreshes).toBe(1);
 	expect(result.current.selectedSession?.state).toBe("waiting");
 	act(() => result.current.showModal(""));
