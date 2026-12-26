@@ -105,6 +105,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     discard: [sessionId],
     diagnose: [new Uint8Array()],
     read: [sessionId, "../secret"],
+    sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     searchTodos: [
       sessionId,
@@ -142,6 +143,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    sqliteSnapshot: invalidPath,
     snapshotFile: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,

@@ -161,6 +161,7 @@ const requestSchemas = {
     z.tuple([z.string(), javaInspection]),
   ]),
   image: fileRequest,
+  sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,
