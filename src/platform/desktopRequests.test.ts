@@ -77,6 +77,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     create: ["", "empty path"],
     rename: [sessionId, null],
     archive: [sessionId, "false"],
+    initialDraftStored: [],
     detail: [sessionId, Number.NaN],
     history: [-1],
     run: [sessionId, "private prompt", [1]],

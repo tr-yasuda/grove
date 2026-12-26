@@ -40,6 +40,7 @@ export class SessionRegistration {
     label: string,
     provider: Provider = "codex",
     source?: PullRequestHead,
+    initialDraft?: string,
   ) {
     const repo = await root(path);
     const id = randomUUID();
@@ -52,13 +53,18 @@ export class SessionRegistration {
         createTree(
           repo,
           id.slice(0, WORKTREE_ID_LENGTH),
-          (cwd, base) => {
-            this.store.db
-              .prepare(
-                "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
-              )
-              .run(id, repo, cwd, name, base, provider);
-          },
+          (cwd, base) =>
+            this.store.atomic(() => {
+              this.store.db
+                .prepare(
+                  "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
+                )
+                .run(id, repo, cwd, name, base, provider);
+              if (initialDraft)
+                this.store.db
+                  .prepare("INSERT INTO initial_drafts(sid,body) VALUES(?,?)")
+                  .run(id, initialDraft);
+            }),
           start,
         );
       if (source) await withPullRequestHead(repo, source, create);
@@ -79,7 +85,10 @@ export class SessionRegistration {
   }
   forget(id: string) {
     if (this.active.has(id)) throw Error("セッションを作成中です。");
-    this.removeRecord(id);
+    this.store.atomic(() => {
+      this.removeRecord(id);
+      this.store.clearInitialDraft(id);
+    });
   }
   private removeRecord(id: string) {
     const removal = this.store.db

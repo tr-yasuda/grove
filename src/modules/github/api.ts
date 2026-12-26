@@ -226,7 +226,7 @@ export function githubApi(
     ) {
       const pull =
         kind === "pull" ? await read.pullTarget(repo, number) : undefined;
-      const { title } = pull ?? (await read.issue(repo, number));
+      const item = pull ?? (await read.issue(repo, number));
       if (pull && (!headSha || pull.headSha !== headSha))
         throw Error("PR の版が変わりました。更新してください。");
       const { repositories } = await local.localInfo(
@@ -240,9 +240,12 @@ export function githubApi(
       const source = pull ? { repo, number, head: pull.headSha } : undefined;
       const session = await registration.create(
         origin.repo,
-        `${repo} #${number} · ${title}`,
+        `${repo} #${number} · ${item.title}`,
         origin.provider,
         source,
+        pull
+          ? undefined
+          : `GitHub Issue #${item.number} ${item.title}\n${item.url}\n\n${item.body}`,
       );
       try {
         if (pull)

@@ -298,7 +298,7 @@ it("選択した試行の失敗ジョブログから抜粋を依頼欄へ渡す"
   expect(onDraft.mock.calls[0]?.[0]).not.toContain("finished");
 });
 
-it("Issue の URL からセッションを作り、題名と本文をそのセッションの下書きへ渡す", async () => {
+it("Issue の URL を照合して作成したセッションへ移動する", async () => {
   const issue = {
     number: 11,
     title: "Escape quotation marks",
@@ -341,10 +341,7 @@ it("Issue の URL からセッションを作り、題名と本文をそのセ�
     11,
   ]);
   await vi.waitFor(() =>
-    expect(onCreated).toHaveBeenCalledExactlyOnceWith(
-      "session-issue",
-      `GitHub Issue #11 ${issue.title}\n${issue.url}\n\n${issue.body}`,
-    ),
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith("session-issue"),
   );
 });
 
@@ -437,7 +434,7 @@ it("プッシュでは作業ツリーと送信先を確認し、GitHub アカウ
   ]);
 });
 
-it("パネルを離れてから Issue セッションが作成された場合は画面を移動せず下書きを渡す", async () => {
+it("パネルを離れてから Issue セッションが作成された場合は画面を移動しない", async () => {
   const issue = {
     number: 11,
     title: "Escape quotation marks",
@@ -468,11 +465,7 @@ it("パネルを離れてから Issue セッションが作成された場合は
   await act(async () => {
     creation.resolve({ id: "session-issue" });
   });
-  expect(onCreated).toHaveBeenCalledExactlyOnceWith(
-    "session-issue",
-    expect.stringContaining(issue.body),
-    false,
-  );
+  expect(onCreated).not.toHaveBeenCalled();
 });
 
 it("結果確認時に同じ PR の返信先と解決対象を識別できる", async () => {

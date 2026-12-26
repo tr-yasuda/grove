@@ -84,7 +84,12 @@ export class Service {
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
+      initialDraftStored: (id: string) => {
+        this.store.get(id);
+        this.store.clearInitialDraft(id);
+      },
       detail: (id: string, until?: number) => ({
+        ...this.store.initialDraft(id),
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
         events: this.store.events(id, until),

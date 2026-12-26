@@ -10,7 +10,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
-import { seedIssueDraft } from "./useSubmission.ts";
+
 import { Activity } from "./Activity.tsx";
 import { deferred } from "../../../test/deferred.ts";
 import { useWorkspaceKeys } from "../workspace/useWorkspaceKeys.ts";
@@ -470,14 +470,65 @@ it("GitHub を開いて戻っても送信前の下書きとフォーカスを保
   expect(invoke.mock.calls.some(([key]) => key === "run")).toBe(false);
 });
 
-it("Issue から始める依頼は新しいセッションだけに下書きとして残す", () => {
-  seedIssueDraft("from-issue", "Issue #8\n本文");
-  seedIssueDraft("from-issue", "別の内容");
-  expect(localStorage.getItem("draftfrom-issue")).toBe(
-    JSON.stringify("Issue #8\n本文"),
-  );
-  expect(localStorage.getItem("drafttest")).toBeNull();
-});
+it.each([null, "編集済み", ""])(
+  "Issue の初期下書きは手元の入力がない場合だけ復元する（%s）",
+  async (saved) => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("grove", { invoke });
+    HTMLElement.prototype.scrollTo = vi.fn();
+    if (saved !== null)
+      localStorage.setItem("draftfrom-issue", JSON.stringify(saved));
+    const panel = render(
+      <Activity
+        session={{
+          id: "from-issue",
+          name: "work",
+          repo: "repo",
+          cwd: "tree",
+          base: "base",
+          state: "ready",
+          archived: 0,
+        }}
+        detail={{ events: [], asks: [], notes: [], points: [] }}
+        rev="rev"
+        page={vi.fn()}
+        open={vi.fn()}
+      />,
+    );
+    panel.rerender(
+      <Activity
+        session={{
+          id: "from-issue",
+          name: "work",
+          repo: "repo",
+          cwd: "tree",
+          base: "base",
+          state: "ready",
+          archived: 0,
+        }}
+        detail={{
+          events: [],
+          asks: [],
+          notes: [],
+          points: [],
+          initialDraft: { id: "from-issue", body: "Issue #8 本文" },
+        }}
+        rev="rev"
+        page={vi.fn()}
+        open={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
+      saved ?? "Issue #8 本文",
+    );
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("initialDraftStored", "from-issue"),
+    );
+    expect(localStorage.getItem("draftfrom-issue")).toBe(
+      JSON.stringify(saved ?? "Issue #8 本文"),
+    );
+  },
+);
 
 it.each([
   "応答が先",

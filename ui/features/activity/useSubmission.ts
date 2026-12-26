@@ -1,6 +1,7 @@
 import { tr } from "../../shared/ja.ts";
 import { submissionResult } from "./submissionResult.ts";
-import { useState, useSyncExternalStore } from "react";
+import { call } from "../../shared/bridge.ts";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import {
   readPreference,
   writePreference,
@@ -48,6 +49,11 @@ class SessionSubmission {
     for (const listener of this.listeners) listener();
   }
 
+  restoreInitialDraft(text: string) {
+    if (!this.editVersion && readPreference(this.key) === null) this.edit(text);
+    return this.stored && typeof readPreference(this.key) === "string";
+  }
+
   edit = (draft: string) => {
     this.editVersion++;
     this.stored = writePreference(this.key, draft);
@@ -83,19 +89,28 @@ class SessionSubmission {
 }
 
 // Activity is keyed by session. Resolve a retained request again on remount.
-export function useSubmission(sessionId: string) {
+export function useSubmission(sessionId: string, initialDraft?: string) {
   const [submission] = useState(
     () => retained.get("draft" + sessionId) ?? new SessionSubmission(sessionId),
   );
+  useLayoutEffect(() => {
+    if (!initialDraft) return;
+    if (!submission.restoreInitialDraft(initialDraft)) return;
+    void (async () => {
+      await window.grove.flushDraftStorage?.();
+      await call("initialDraftStored", sessionId);
+    })().catch(() => {
+      window.alert(
+        tr(
+          "初期下書きの保存を確認できませんでした。再度開くと保存を再試行します。",
+          "Could not confirm draft storage. Reopen this session to retry.",
+        ),
+      );
+    });
+  }, [sessionId, initialDraft, submission]);
   const snapshot = useSyncExternalStore(
     submission.subscribe,
     submission.getSnapshot,
   );
   return { ...snapshot, setDraft: submission.edit, send: submission.send };
-}
-
-export function seedIssueDraft(sessionId: string, text: string) {
-  const draft =
-    retained.get("draft" + sessionId) ?? new SessionSubmission(sessionId);
-  if (!draft.getSnapshot().draft) draft.edit(text);
 }

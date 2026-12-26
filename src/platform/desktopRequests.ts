@@ -84,6 +84,7 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
+  initialDraftStored: sessionRequest,
   detail: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
   rename: z.tuple([sessionId, z.string()]),

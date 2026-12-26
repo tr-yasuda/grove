@@ -14,7 +14,7 @@ import {
 } from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
-import { seedIssueDraft, useSubmission } from "./useSubmission.ts";
+import { useSubmission } from "./useSubmission.ts";
 import { ArrowUp, ChevronDown, Square } from "../../shared/icons.ts";
 import { english, ja, tr } from "../../shared/ja.ts";
 
@@ -51,7 +51,12 @@ export function Activity({
     sessionId = session.id;
   const viewingHistory = until !== undefined;
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
-  const { draft, setDraft, sending, send, failure } = useSubmission(sessionId);
+  const { draft, setDraft, sending, send, failure } = useSubmission(
+    sessionId,
+    detail.initialDraft?.id === sessionId
+      ? detail.initialDraft.body
+      : undefined,
+  );
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
@@ -180,9 +185,7 @@ export function Activity({
       <Suspense fallback={<div>GitHub…</div>}>
         <GitHubPanel
           session={session}
-          onCreated={(created: string, issue?: string, activate = true) => {
-            if (issue) seedIssueDraft(created, issue);
-            if (!activate) return;
+          onCreated={(created) => {
             setGithub(false);
             onCreated(created);
           }}

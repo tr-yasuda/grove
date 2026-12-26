@@ -26,7 +26,7 @@ type Props = {
   confirm: (request: Confirmation) => void;
   run: (operation: () => Promise<string | void>) => Promise<void>;
   onDraft: (text: string) => void;
-  onCreated: (id: string, draft?: string) => void;
+  onCreated: (id: string) => void;
 };
 
 const tabs = [
@@ -408,10 +408,7 @@ function IssueDetails({
                   "issue",
                   number,
                 );
-                onCreated(
-                  created.id,
-                  `GitHub Issue #${value.number} ${value.title}\n${value.url}\n\n${value.body}`,
-                );
+                onCreated(created.id);
               })
             }
           >

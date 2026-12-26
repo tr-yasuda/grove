@@ -63,6 +63,13 @@ export function installGitHubCli(
   const runs = { total_count: 1, workflow_runs: [run] };
   const routes = {
     [`${root}/pulls?state=open&per_page=30`]: [summary],
+    [`${root}/issues/11`]: {
+      ...summary,
+      number: 11,
+      title: "作成時の題名",
+      body: "作成時の本文",
+      html_url: `https://github.com/${repository}/issues/11`,
+    },
     [`${root}/issues?state=open&per_page=30`]: [],
     [`${root}/actions/runs?per_page=30`]: runs,
     [`${root}/pulls/12`]: {

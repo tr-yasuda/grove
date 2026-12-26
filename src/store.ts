@@ -101,6 +101,18 @@ export class Store {
   note(sessionId: string, note: Comment) {
     return this.reviews.note(sessionId, note);
   }
+  initialDraft(id: string) {
+    const row = this.db
+      .prepare("SELECT body FROM initial_drafts WHERE sid=?")
+      .get(id);
+    if (!row) return;
+    if (typeof row.body !== "string")
+      throw Error("初期下書きを読み取れません。");
+    return { initialDraft: { id, body: row.body } };
+  }
+  clearInitialDraft(id: string) {
+    this.db.prepare("DELETE FROM initial_drafts WHERE sid=?").run(id);
+  }
   notes(sessionId: string) {
     return this.reviews.notes(sessionId);
   }

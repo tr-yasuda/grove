@@ -217,3 +217,65 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
     service.store.db.close();
   }
 });
+
+it("Issue からの登録が中断しても再起動後に作成時の題名と下書きが復旧する", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "grove-repo-check-"));
+  const path = join(dir, "test.db");
+  let service = new Service(path, () => {});
+  try {
+    const bin = installGitHubCli(dir, {
+      base: "a".repeat(40),
+      head: "b".repeat(40),
+      diff: "",
+    });
+    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+    vi.stubEnv("ADE_WORKTREES", join(dir, "trees"));
+    const repo = join(dir, "work");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+      ],
+      { cwd: repo },
+    );
+    const session = await service.create(repo, "PR");
+
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", `https://github.com/${repository}.git`],
+      { cwd: repo },
+    );
+    service.store.db.exec(
+      "CREATE TEMP TRIGGER fail BEFORE DELETE ON pending_sessions BEGIN SELECT RAISE(ABORT,'storage fault'); END",
+    );
+    await expect(
+      service.api.githubCreate(session.id, repository, "issue", 11),
+    ).rejects.toThrow("storage fault");
+    const [pending] = service.api.pendingSessions();
+    service.store.db.close();
+    service = new Service(path, () => {});
+    const created = await service.api.recoverSession(pending.id);
+    expect(created.name).toContain("作成時の題名");
+    service.store.db.close();
+    service = new Service(path, () => {});
+    expect(service.api.detail(created.id).initialDraft?.body).toBe(
+      `GitHub Issue #11 作成時の題名\nhttps://github.com/${repository}/issues/11\n\n作成時の本文`,
+    );
+    service.api.initialDraftStored(created.id);
+    expect(service.api.detail(created.id).initialDraft?.body).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+    service.store.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

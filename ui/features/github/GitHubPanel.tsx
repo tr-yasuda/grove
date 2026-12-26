@@ -13,7 +13,7 @@ import { useGitHubQuery } from "./useGitHubQuery.ts";
 
 type Props = {
   session: Session;
-  onCreated: (id: string, draft?: string, activate?: boolean) => void;
+  onCreated: (id: string) => void;
   onDraft: (text: string) => void;
   onClose: () => void;
 };
@@ -206,9 +206,8 @@ function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
             confirm={confirm}
             run={commands.run}
             onDraft={onDraft}
-            onCreated={(id, draft) => {
-              if (commands.alive.current) onCreated(id, draft);
-              else if (draft) onCreated(id, draft, false);
+            onCreated={(id) => {
+              if (commands.alive.current) onCreated(id);
             }}
           />
         )}
