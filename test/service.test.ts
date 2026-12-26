@@ -378,6 +378,27 @@ test(
   },
 );
 
+test.each([
+  ["no newline", "completed"],
+  ["no result", "failed"],
+])(
+  "Claude Code が標準出力を閉じて入力の終了を待っても実行枠を解放する（%s）",
+  opts,
+  async (prompt, expected) => {
+    const app = service();
+    const { id } = await app.api.create(repo, "Claude", "claude");
+    app.api.run(id, prompt);
+    try {
+      await until(() => !app.tasks.has(id));
+      assert.equal(app.store.get(id).state, expected);
+    } finally {
+      if (app.tasks.has(id)) app.api.interrupt(id);
+      await until(() => !app.tasks.has(id));
+      app.store.db.close();
+    }
+  },
+);
+
 test.each(["通常終了", "終了待ちで中断", "終了タイムアウト"])(
   "Claude Code で承認し、再起動後に同じ会話へ送ったレビューを送信済みに保つ（%s）",
   opts,

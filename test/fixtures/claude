@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { closeSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 assert.equal(process.env.GROVE_FAKE, "1");
@@ -30,11 +30,28 @@ async function runTurn() {
   const resume = args.includes("--resume");
   const session_id = option(resume ? "--resume" : "--session-id");
   const input = { file_path: "hello.ts", content: "Hi" };
+  const result = {
+    type: "result",
+    session_id,
+    subtype: "success",
+    is_error: false,
+    stop_reason: "end_turn",
+    result: "done",
+  };
   let delayExit = false;
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line);
     if (frame.type === "user") {
       send({ type: "system", subtype: "init", session_id });
+      if (frame.message.content === "no result") {
+        closeSync(1);
+        continue;
+      }
+      if (frame.message.content === "no newline") {
+        writeFileSync(1, JSON.stringify(result));
+        closeSync(1);
+        continue;
+      }
       if (!resume) {
         send({
           type: "control_request",
@@ -59,14 +76,7 @@ async function runTurn() {
         writeFileSync("hello.ts", "Hi");
       }
     }
-    send({
-      type: "result",
-      session_id,
-      subtype: "success",
-      is_error: false,
-      stop_reason: "end_turn",
-      result: "done",
-    });
+    send(result);
   }
   if (delayExit) {
     // Grove は result を処理してから標準入力を閉じる。

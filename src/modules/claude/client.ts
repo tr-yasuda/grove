@@ -155,6 +155,15 @@ export class Claude implements TurnAgent {
           fail();
         }
       });
+      // CLI が標準入力の EOF を待つ場合、close まで待つと改行のない result を処理できない。
+      child.stdout.once("end", () => {
+        try {
+          frames.end();
+          if (!confirmed) fail();
+        } catch {
+          fail();
+        }
+      });
       // 子プロセスがパイプを保持すると close が遅れるため、exit で専用グループを停止する。
       child.once("exit", () => {
         this.requests = undefined;
@@ -172,13 +181,7 @@ export class Claude implements TurnAgent {
           fail();
         }, EXIT_GRACE_MS);
       });
-      // 終了コードだけでは完了を判定できない。末尾の改行なしの result も検査する。
       child.once("close", () => {
-        try {
-          frames.end();
-        } catch {
-          fail();
-        }
         clearTimeout(deadline);
         signal.removeEventListener("abort", stop);
         this.requests = undefined;
