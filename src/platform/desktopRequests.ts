@@ -1,3 +1,7 @@
+import {
+  searchTextCursor,
+  searchTextQuery,
+} from "../modules/workspace/searchText.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -131,6 +135,27 @@ const requestSchemas = {
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,
+  searchText: z.tuple([
+    sessionId,
+    searchTextQuery,
+    searchTextCursor.optional(),
+    z.uuid().optional(),
+  ]),
+  cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  readWorktreeLocation: z.tuple([
+    z
+      .object({
+        session: sessionId,
+        path: checkoutPath,
+        line: z.int().positive(),
+        column: z.int().positive().optional(),
+        version: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
+      .strict(),
+  ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),

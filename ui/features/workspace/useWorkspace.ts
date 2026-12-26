@@ -1,8 +1,17 @@
+import type { EditorLocation } from "../editor/FileEditor.tsx";
+import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
 import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
 import { saveBuffer } from "../editor/saveBuffer.ts";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Session } from "../../../src/store.ts";
 import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
@@ -327,6 +336,7 @@ export function useWorkspace() {
     setWarning,
     retryPreview,
     reloadPreview,
+    openTextPreview,
     cancelReload,
   } = usePreview({
     id,
@@ -338,6 +348,79 @@ export function useWorkspace() {
     canReload: () => !dirty.current && !saving.current,
     reportError,
   });
+  const [fileLocation, setFileLocation] = useState<
+    EditorLocation & { key: string }
+  >();
+  if (fileLocation && fileLocation.key !== key) setFileLocation(undefined);
+  const pendingLocation = useRef(0);
+  const editedFileKey = editing ? key : undefined;
+  useLayoutEffect(
+    () => () => {
+      pendingLocation.current++;
+    },
+    [id, editing, file, editedFileKey, modal],
+  );
+
+  async function openWorktreeLocation(
+    location: WorktreeLocation,
+    excerpt?: EditorLocation["excerpt"],
+  ) {
+    if (!selectedSession || location.session !== id) return false;
+    const sameFile = editing && current === location.path;
+    const canJump = () => {
+      if (saving.current) return canLeaveFile();
+      if (sameFile && dirty.current) {
+        reportError(
+          tr(
+            "編集中の内容を保存してから、この行を開いてください。",
+            "Save your edits before opening this line.",
+          ),
+        );
+        return false;
+      }
+      return true;
+    };
+    if (!canJump()) return false;
+    const request = ++pendingLocation.current;
+    let opened;
+    try {
+      opened = await call("readWorktreeLocation", location);
+    } catch {
+      if (request === pendingLocation.current)
+        reportError(
+          tr(
+            "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
+            "Could not read the file. Check the worktree and search again.",
+          ),
+        );
+      return false;
+    }
+    if (request !== pendingLocation.current) return false;
+    if (!opened) {
+      reportError(
+        tr(
+          "ファイルが変更されたか、行が存在しません。再検索してください。",
+          "The file changed or the line is missing. Search again.",
+        ),
+      );
+      return false;
+    }
+    if (!canJump() || !canLeaveFile()) return false;
+
+    dirty.current = false;
+    setDirectory(parentDirectory(location.path));
+    setEditing(true);
+    selectFile(location.path);
+    setFileLocation({
+      key: openTextPreview(location.path, opened.content),
+      line: location.line,
+      column: location.column,
+      excerpt,
+    });
+    reportError("");
+    showModal("");
+    return true;
+  }
   const reviewFailure =
     !editing && (matchingComparison?.error || (!target && inspectionFailure));
   function retryCanvas() {
@@ -353,6 +436,7 @@ export function useWorkspace() {
         tr("現在のファイルを保存できません。", "Cannot save the current file."),
       );
     cancelReload();
+    pendingLocation.current++;
     saving.current = true;
     try {
       const warning = await saveBuffer(id, current, preview.after, text);
@@ -470,6 +554,7 @@ export function useWorkspace() {
     active,
     current,
     openView,
+    openWorktreeLocation,
     files,
     cycleSession,
     compare,
@@ -481,6 +566,7 @@ export function useWorkspace() {
       preview,
       key,
       isImage,
+      fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

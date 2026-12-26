@@ -77,7 +77,13 @@ export async function readExactBytes(
 }
 
 export async function readBytes(cwd: string, path: string) {
-  const { file, stat } = await checked(cwd, path);
+  return readCheckedBytes(await checked(cwd, path));
+}
+
+export async function readCheckedBytes({
+  file,
+  stat,
+}: Awaited<ReturnType<typeof checked>>) {
   const fd = await openForRead(file);
   const changed = () =>
     Error("ファイルが読み込み中に変更されました。開き直してください。");
