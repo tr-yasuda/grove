@@ -60,10 +60,19 @@ export async function changes(
 
 export async function content(cwd: string, rev: string, path: string) {
   // A missing side of an addition/deletion is an empty diff buffer.
-  return (await snapshotFile(cwd, rev, path)).text;
+  return (await readEntry(cwd, rev, path, "diff")).text;
 }
 
 export async function snapshotFile(cwd: string, rev: string, path: string) {
+  return readEntry(cwd, rev, path, "diagnostic");
+}
+
+async function readEntry(
+  cwd: string,
+  rev: string,
+  path: string,
+  purpose: "diagnostic" | "diff",
+) {
   validatePath(path);
   const entry = await gitText(cwd, [
     "ls-tree",
@@ -74,7 +83,9 @@ export async function snapshotFile(cwd: string, rev: string, path: string) {
     path,
   ]);
   if (!entry) return { exists: false, text: "" };
-  const [, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
+  const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
+  if (mode === "120000" && purpose === "diagnostic")
+    return { exists: true, symlink: true, text: "" };
   if (type === "tree") return { exists: false, text: "" };
   if (type === "commit")
     return { exists: false, text: `Subproject commit ${hash}\n` };

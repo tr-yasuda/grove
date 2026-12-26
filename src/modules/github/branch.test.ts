@@ -18,6 +18,7 @@ it("作成・マージ元・マージ先で Git と同じ Unicode ブランチ�
   const merge = {
     ...bindings,
     kind: "merge",
+    method: "merge",
     number: 1,
     base: "b".repeat(40),
     baseName: "統合/最新",
