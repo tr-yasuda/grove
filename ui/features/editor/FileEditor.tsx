@@ -27,6 +27,7 @@ import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
+import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
@@ -61,6 +62,7 @@ export type OpenEditorLocation = (
   location: WorktreeLocation,
   excerpt: EditorLocation["excerpt"],
   signal: AbortSignal,
+  reportFailure?: (message: string) => void,
 ) => Promise<boolean>;
 
 export type FileEditorProps = {
@@ -127,8 +129,18 @@ export function FileEditor(props: FileEditorProps) {
   const canEdit = !!onSave && !recoveryFailure && !backup;
   const http = useHttpRequest(props.session, path, canEdit, editing);
   const openApi = useOpenApiOperations(path, canEdit, editing);
+  const languageServer = useLanguageServer(
+    props.session,
+    path,
+    lang,
+    canEdit && !checkingDraft,
+    editing,
+    props.openLocation,
+  );
 
+  const notifyLanguageServerSaved = useRef(languageServer.saved);
   useLayoutEffect(() => {
+    notifyLanguageServerSaved.current = languageServer.saved;
     latest.current = props;
     callbacks.current = tools;
   });
@@ -272,6 +284,7 @@ export function FileEditor(props: FileEditorProps) {
       model.pushStackElement();
       const text = model.getValue(undefined, true);
       const version = model.getAlternativeVersionId();
+      const savedBufferVersion = model.getVersionId();
       pendingSaveText = text;
       setBusy(true);
       setError("");
@@ -282,6 +295,7 @@ export function FileEditor(props: FileEditorProps) {
         expected = text;
         if (model.isDisposed()) return;
         cleanVersion = version;
+        notifyLanguageServerSaved.current(model, savedBufferVersion);
         update();
         checkpoint();
       } catch (err) {
@@ -538,6 +552,7 @@ export function FileEditor(props: FileEditorProps) {
             {!checkingDraft && <FileSnippets editorRef={editing} />}
             {http.toolbar}
             {openApi.toolbar}
+            {languageServer.toolbar}
           </>
         )}
         {onSave && (
@@ -659,6 +674,8 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
+      {languageServer.panel}
+      {languageServer.dialog}
       {error && (
         <div role="alert" className={editorError}>
           {error}

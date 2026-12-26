@@ -18,6 +18,12 @@ import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import {
+  languageServerConfiguration,
+  languageServerFeature,
+  languageServerPosition,
+  languageServerSnapshot,
+} from "../modules/lsp/contracts.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -156,6 +162,30 @@ const requestSchemas = {
   diagnose: z.union([
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
+  ]),
+  languageServerPrepare: z.tuple([sessionId, languageServerConfiguration]),
+  languageServerCancelPrepare: z.tuple([sessionId, z.uuid()]),
+  languageServerStart: z.tuple([sessionId, z.uuid()]),
+  languageServerStatus: sessionRequest,
+  languageServerStop: z.tuple([sessionId, z.uuid()]),
+  languageServerSync: z.tuple([sessionId, z.uuid(), languageServerSnapshot]),
+  languageServerSaved: z.tuple([sessionId, z.uuid(), languageServerSnapshot]),
+  languageServerClose: z.tuple([sessionId, z.uuid(), z.int().positive()]),
+  languageServerDiagnostics: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.int().positive(),
+    z.int().positive(),
+    z.int().nonnegative(),
+  ]),
+  languageServerCancelQuery: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  languageServerQuery: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    languageServerFeature,
+    languageServerPosition,
+    z.uuid().optional(),
   ]),
   prepareEslint: fileRequest,
   runEslint: z.tuple([

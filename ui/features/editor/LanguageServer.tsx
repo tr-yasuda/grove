@@ -1,0 +1,852 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import {
+  editor,
+  type IPosition,
+  type CancellationToken,
+} from "monaco-editor/editor/editor.api.js";
+import type {
+  ConnectionStatus,
+  Diagnostic,
+  Feature,
+  LanguageResult,
+  LanguageServerConfig,
+  Snapshot,
+  Target,
+} from "../../../src/modules/lsp/contracts.ts";
+import { call } from "../../shared/bridge.ts";
+import { PluginsIcon } from "../../shared/icons.ts";
+import { tr } from "../../shared/ja.ts";
+import type { OpenEditorLocation } from "./FileEditor.tsx";
+import { editorAction, editorPanel } from "./editorStyles.ts";
+import {
+  ConfigureLanguageServer,
+  configurationTitle,
+} from "./LanguageServerConfig.tsx";
+import {
+  bindLanguageProviders,
+  markLanguageProblems,
+} from "./languageServerEditor.ts";
+
+const BUFFER_LIMIT_BYTES = 1024 * 1024;
+const STATUS_INTERVAL_MS = 500;
+const DOCUMENT_DEBOUNCE_MS = 180;
+const knownSessions = new Set<string>();
+let nextView = 0;
+type Preview = Awaited<ReturnType<typeof call<"languageServerPrepare">>>;
+type Problems = Awaited<ReturnType<typeof call<"languageServerDiagnostics">>>;
+
+function connectionLabel(status?: ConnectionStatus) {
+  switch (status?.state) {
+    case "starting":
+      return tr("言語サーバーを起動中…", "Starting language server…");
+    case "connected":
+      return tr("接続済み", "Connected");
+    case "stopping":
+      return tr("言語サーバーを停止中…", "Stopping language server…");
+    case "failed":
+      switch (status.reason) {
+        case "changed":
+          return tr(
+            "作業ツリーまたは実行ファイルが変わりました。設定を確認して起動し直してください。",
+            "The worktree or executable changed. Review the configuration and launch again.",
+          );
+        case "unsupported":
+          return tr(
+            "このサーバーは UTF-16 または文書同期に対応していません。",
+            "This server does not support UTF-16 and document synchronization.",
+          );
+        case "protocol":
+          return tr(
+            "言語サーバーとの通信に失敗しました。設定を確認して起動し直してください。",
+            "Language server communication failed. Review the configuration and launch again.",
+          );
+        case "timeout":
+          return tr(
+            "言語サーバーの初期化が時間切れになりました。",
+            "Language server initialization timed out.",
+          );
+        case "ended":
+          return tr(
+            "言語サーバーが終了しました。",
+            "The language server exited.",
+          );
+      }
+    default:
+      return tr("未接続", "Disconnected");
+  }
+}
+
+function featureLabel(feature: Feature) {
+  switch (feature) {
+    case "definition":
+      return tr("定義を検索", "Find definition");
+    case "references":
+      return tr("参照を検索", "Find references");
+    case "completion":
+      return tr("補完を表示", "Show completion");
+    case "hover":
+      return tr("クイックドキュメント", "Quick documentation");
+  }
+}
+const features: Feature[] = ["definition", "references", "completion", "hover"];
+
+function exceedsBufferLimit(source: string) {
+  return (
+    source.length > BUFFER_LIMIT_BYTES ||
+    new TextEncoder().encode(source).byteLength > BUFFER_LIMIT_BYTES ||
+    /\p{Surrogate}/u.test(source) ||
+    source.includes("\0")
+  );
+}
+
+function documentSnapshot(
+  model: editor.ITextModel,
+  path: string,
+  view: number,
+): Snapshot | undefined {
+  if (model.getValueLength() > BUFFER_LIMIT_BYTES) return;
+  const text = model.getValue();
+  if (exceedsBufferLimit(text)) return;
+  return { path, view, version: model.getVersionId(), text };
+}
+
+async function queryLanguageServer(
+  session: string,
+  connection: ConnectionStatus,
+  snapshot: Snapshot,
+  feature: Feature,
+  position: IPosition,
+  signal?: CancellationToken,
+): Promise<LanguageResult> {
+  if (signal?.isCancellationRequested) return { kind: "stale" };
+  const request = crypto.randomUUID();
+  const cancellation = signal?.onCancellationRequested(() => {
+    void call(
+      "languageServerCancelQuery",
+      session,
+      connection.id,
+      request,
+    ).catch(() => {});
+  });
+  try {
+    return await call(
+      "languageServerQuery",
+      session,
+      connection.id,
+      snapshot,
+      feature,
+      { line: position.lineNumber - 1, character: position.column - 1 },
+      request,
+    );
+  } catch {
+    return { kind: "failed" };
+  } finally {
+    cancellation?.dispose();
+  }
+}
+
+export function useLanguageServer(
+  session: string,
+  path: string,
+  language: string,
+  editable: boolean,
+  pane: RefObject<editor.IStandaloneCodeEditor | null>,
+  openLocation: OpenEditorLocation,
+) {
+  const view = useRef(0);
+  const [shown, show] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stopInProgress = useRef(false);
+  const [status, setStatus] = useState<ConnectionStatus>();
+  const [problems, setProblems] = useState<Problems>();
+  const [result, showResult] = useState<LanguageResult>();
+  const [waiting, setWaiting] = useState<Feature>();
+  const [buffer, setBuffer] = useState<"limit" | "failed">();
+  const [configuring, configure] = useState(false);
+  const [preview, setPreview] = useState<Preview>();
+  const [preparing, setPreparing] = useState(false);
+  const [configError, setConfigError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [navigationError, setNavigationError] = useState("");
+  const [previous, setPrevious] = useState<LanguageServerConfig>();
+  const mounted = useRef(false);
+  const requestState = useRef<{
+    setup: number;
+    approval?: string;
+    action: number;
+  }>({ setup: 0, action: 0 });
+  const navigation = useRef<AbortController>(undefined);
+  const statusPoll = useRef(0);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const requests = requestState.current;
+    return () => {
+      mounted.current = false;
+      requests.setup++;
+      requests.action++;
+      navigation.current?.abort();
+      if (requests.approval)
+        void call(
+          "languageServerCancelPrepare",
+          session,
+          requests.approval,
+        ).catch(() => {});
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!editable || (!shown && !knownSessions.has(session))) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function update() {
+      const pollingGeneration = statusPoll.current;
+      try {
+        const next = await call("languageServerStatus", session);
+        if (
+          live &&
+          !stopInProgress.current &&
+          statusPoll.current === pollingGeneration
+        ) {
+          setStatus((current) =>
+            current?.id === next?.id && current?.state === next?.state
+              ? current
+              : next,
+          );
+        }
+      } catch {
+        if (
+          live &&
+          !stopInProgress.current &&
+          statusPoll.current === pollingGeneration
+        )
+          setActionError(
+            tr(
+              "接続状態を確認できません。",
+              "Could not read connection status.",
+            ),
+          );
+      }
+      if (live) timer = setTimeout(() => void update(), STATUS_INTERVAL_MS);
+    }
+    void update();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [session, shown, editable]);
+
+  const connected =
+    editable &&
+    status?.state === "connected" &&
+    path.endsWith(status.config.suffix)
+      ? status
+      : undefined;
+
+  useEffect(() => {
+    const activePane = pane.current;
+    const activeModel = activePane?.getModel();
+    if (!connected || !activePane || !activeModel) return;
+    const model = activeModel;
+    let live = true;
+    let syncing = false;
+    let changed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let polling: ReturnType<typeof setTimeout> | undefined;
+    let seen = 0;
+    let documentView = ++nextView;
+    view.current = documentView;
+    const current = (version: number) =>
+      live &&
+      pane.current?.getModel() === model &&
+      !model.isDisposed() &&
+      model.getVersionId() === version;
+    const connection = connected.id;
+
+    async function sync() {
+      if (!live) return;
+      if (syncing) {
+        changed = true;
+        return;
+      }
+      syncing = true;
+      const snapshot = documentSnapshot(model, path, documentView);
+      try {
+        if (!snapshot) {
+          const previous = documentView;
+          view.current = documentView = ++nextView;
+          setBuffer("limit");
+          await call("languageServerClose", session, connection, previous);
+        } else {
+          const outcome = await call(
+            "languageServerSync",
+            session,
+            connection,
+            snapshot,
+          );
+          if (current(snapshot.version)) {
+            setBuffer(
+              outcome === "failed" || outcome === "limit" ? outcome : undefined,
+            );
+          }
+        }
+      } catch {
+        if (live) setBuffer("failed");
+      } finally {
+        syncing = false;
+        if (live && changed) {
+          changed = false;
+          void sync();
+        }
+      }
+    }
+
+    async function readProblems() {
+      if (!live || model.isDisposed()) return;
+      const version = model.getVersionId();
+      const requestedView = documentView;
+      try {
+        const next = await call(
+          "languageServerDiagnostics",
+          session,
+          connection,
+          requestedView,
+          version,
+          seen,
+        );
+        if (next && documentView === requestedView && current(version)) {
+          seen = next.revision;
+          setProblems(next);
+          markLanguageProblems(
+            model,
+            next.state.kind === "results" ? next.state.issues : [],
+          );
+        }
+      } catch {
+        if (current(version)) {
+          setProblems(undefined);
+          markLanguageProblems(model, []);
+        }
+      }
+      if (live)
+        polling = setTimeout(() => void readProblems(), STATUS_INTERVAL_MS);
+    }
+
+    const listener = model.onDidChangeContent(() => {
+      requestState.current.action++;
+      navigation.current?.abort();
+      setNavigationError("");
+      setProblems(undefined);
+      showResult(undefined);
+      setWaiting(undefined);
+      markLanguageProblems(model, []);
+      clearTimeout(timer);
+      timer = setTimeout(() => void sync(), DOCUMENT_DEBOUNCE_MS);
+    });
+    const unbind = bindLanguageProviders(
+      model,
+      connected.features,
+      async (feature, position, signal: CancellationToken) => {
+        if (activePane.inComposition || signal.isCancellationRequested)
+          return { kind: "stale" };
+        const snapshot = documentSnapshot(model, path, documentView);
+        if (!snapshot) return { kind: "limit" };
+        const result = await queryLanguageServer(
+          session,
+          connected,
+          snapshot,
+          feature,
+          position,
+          signal,
+        );
+        return current(snapshot.version) && !signal.isCancellationRequested
+          ? result
+          : { kind: "stale" };
+      },
+    );
+    timer = setTimeout(() => void sync(), 0);
+    void readProblems();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      clearTimeout(polling);
+      listener.dispose();
+      unbind();
+      markLanguageProblems(model, []);
+      void call("languageServerClose", session, connection, documentView).catch(
+        () => {},
+      );
+    };
+  }, [session, path, view, connected, pane]);
+
+  async function run(feature: Feature) {
+    const active = pane.current;
+    const model = active?.getModel();
+    const position = active?.getPosition();
+    if (!connected || !active || !model || !position || active.inComposition)
+      return;
+    if (feature === "completion") {
+      active.focus();
+      await active.getAction("editor.action.triggerSuggest")?.run();
+      return;
+    }
+    const snapshot = documentSnapshot(model, path, view.current);
+    if (!snapshot) return setBuffer("limit");
+    const request = ++requestState.current.action;
+    navigation.current?.abort();
+    setWaiting(feature);
+    setNavigationError("");
+    showResult(undefined);
+    setActionError("");
+    const answer = await queryLanguageServer(
+      session,
+      connected,
+      snapshot,
+      feature,
+      position,
+    );
+    if (
+      !mounted.current ||
+      requestState.current.action !== request ||
+      pane.current?.getModel() !== model ||
+      model.getVersionId() !== snapshot.version
+    )
+      return;
+    setWaiting(undefined);
+    showResult(answer);
+  }
+
+  async function navigate(target: Target) {
+    navigation.current?.abort();
+    setNavigationError("");
+    const controller = new AbortController();
+    navigation.current = controller;
+    const { line, character } = target.range.start;
+    if (target.path === path) {
+      const editor = pane.current;
+      editor?.setPosition({ lineNumber: line + 1, column: character + 1 });
+      editor?.revealPositionInCenterIfOutsideViewport({
+        lineNumber: line + 1,
+        column: character + 1,
+      });
+      editor?.focus();
+      return;
+    }
+    await openLocation(
+      {
+        session,
+        path: target.path,
+        line: line + 1,
+        column: character + 1,
+        version: target.version,
+      },
+      undefined,
+      controller.signal,
+      (message) => {
+        if (!controller.signal.aborted && mounted.current)
+          setNavigationError(message);
+      },
+    ).catch(() => {
+      if (!controller.signal.aborted && mounted.current)
+        setNavigationError(
+          tr(
+            "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
+            "Could not read the file. Check the worktree and search again.",
+          ),
+        );
+    });
+  }
+
+  function jump(problem: Diagnostic) {
+    void navigate({ path, range: problem.range });
+  }
+
+  function closeSetup() {
+    requestState.current.setup++;
+    const token = requestState.current.approval;
+    requestState.current.approval = undefined;
+    if (token)
+      void call("languageServerCancelPrepare", session, token).catch(() => {});
+    configure(false);
+    setPreview(undefined);
+    setPreparing(false);
+    setConfigError("");
+  }
+
+  async function prepare(config: LanguageServerConfig) {
+    const request = ++requestState.current.setup;
+    setPreparing(true);
+    setConfigError("");
+    try {
+      const next = await call("languageServerPrepare", session, config);
+      if (mounted.current && requestState.current.setup === request) {
+        requestState.current.approval = next.token;
+        setPreview(next);
+      } else
+        await call("languageServerCancelPrepare", session, next.token).catch(
+          () => {},
+        );
+    } catch {
+      if (mounted.current && requestState.current.setup === request)
+        setConfigError(
+          tr(
+            "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
+            "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
+          ),
+        );
+    } finally {
+      if (mounted.current && requestState.current.setup === request)
+        setPreparing(false);
+    }
+  }
+
+  async function connect(approved: Preview) {
+    ++requestState.current.setup;
+    requestState.current.approval = undefined;
+    const generation = ++statusPoll.current;
+    configure(false);
+    setPreview(undefined);
+    setPrevious(approved.config);
+    setActionError("");
+    setProblems(undefined);
+    setBuffer(undefined);
+    setWaiting(undefined);
+    showResult(undefined);
+    knownSessions.add(session);
+    try {
+      const next = await call("languageServerStart", session, approved.token);
+      if (mounted.current && statusPoll.current === generation) setStatus(next);
+    } catch {
+      if (mounted.current && statusPoll.current === generation)
+        setActionError(
+          tr(
+            "起動できませんでした。設定を確認し、もう一度確認してください。",
+            "Could not launch the server. Review the configuration again.",
+          ),
+        );
+    }
+  }
+
+  async function stop() {
+    if (!status || stopInProgress.current) return;
+    stopInProgress.current = true;
+    setStopping(true);
+    ++requestState.current.action;
+    const generation = ++statusPoll.current;
+    navigation.current?.abort();
+    showResult(undefined);
+    setWaiting(undefined);
+    setProblems(undefined);
+    setBuffer(undefined);
+    setActionError("");
+    const model = pane.current?.getModel();
+    if (model) markLanguageProblems(model, []);
+    try {
+      if (await call("languageServerStop", session, status.id)) {
+        knownSessions.delete(session);
+        if (mounted.current && statusPoll.current === generation)
+          setStatus(undefined);
+      }
+    } catch {
+      if (mounted.current)
+        setActionError(
+          tr(
+            "言語サーバーの停止を確認できませんでした。",
+            "Could not confirm the server stopped.",
+          ),
+        );
+    } finally {
+      stopInProgress.current = false;
+      if (mounted.current) setStopping(false);
+    }
+  }
+
+  const title = tr("言語サーバー", "Language server");
+  return {
+    saved(model: editor.ITextModel, version: number) {
+      if (!connected || model.getVersionId() !== version) return;
+      setNavigationError("");
+      const snapshot = documentSnapshot(model, path, view.current);
+      if (snapshot)
+        void call("languageServerSaved", session, connected.id, snapshot).catch(
+          () => {},
+        );
+    },
+    toolbar: editable && (
+      <button
+        type="button"
+        className={editorAction}
+        title={title}
+        aria-label={title}
+        aria-expanded={shown}
+        onClick={() => {
+          if (shown) {
+            show(false);
+            pane.current?.focus();
+          } else show(true);
+        }}
+      >
+        <PluginsIcon size={14} aria-hidden="true" />
+        <span className="@max-[640px]:sr-only">{title}</span>
+      </button>
+    ),
+    panel: editable && shown && (
+      <section aria-label={title} className={editorPanel}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <output className="font-semibold">{connectionLabel(status)}</output>
+          {status?.state === "connected" ||
+          status?.state === "starting" ||
+          status?.state === "stopping" ? (
+            <button
+              className={editorAction}
+              type="button"
+              disabled={stopping || status.state === "stopping"}
+              onClick={() => void stop()}
+            >
+              {tr("言語サーバーを停止", "Stop language server")}
+            </button>
+          ) : (
+            <button
+              className={editorAction}
+              type="button"
+              onClick={() => configure(true)}
+            >
+              {configurationTitle()}
+            </button>
+          )}
+        </div>
+        {status?.state === "connected" && !connected && (
+          <p>
+            {tr(
+              `対象は ${status.config.suffix} ファイルです。`,
+              `This server handles ${status.config.suffix} files.`,
+            )}
+          </p>
+        )}
+        {connected && (
+          <div>
+            <div className="flex flex-wrap gap-x-1">
+              {features.map((feature) => (
+                <button
+                  key={feature}
+                  className={editorAction}
+                  type="button"
+                  disabled={
+                    !connected.features.includes(feature) ||
+                    stopping ||
+                    !!waiting ||
+                    !!buffer
+                  }
+                  title={
+                    connected.features.includes(feature)
+                      ? undefined
+                      : tr("サーバーが未対応です", "Unsupported by server")
+                  }
+                  onClick={() => void run(feature)}
+                >
+                  {featureLabel(feature)}
+                </button>
+              ))}
+            </div>
+            {connected.features.length < features.length && (
+              <p>
+                {tr("サーバーが未対応", "Unsupported by server")}
+                {" · "}
+                {features
+                  .filter((feature) => !connected.features.includes(feature))
+                  .map(featureLabel)
+                  .join(" / ")}
+              </p>
+            )}
+          </div>
+        )}
+        {connected && buffer === "limit" && (
+          <p role="alert">
+            {tr(
+              "1 MiB 以下の UTF-8 テキストを扱えます。本文を確認してください。",
+              "The server accepts UTF-8 text buffers up to 1 MiB. Check the document.",
+            )}
+          </p>
+        )}
+        {connected && buffer === "failed" && (
+          <p role="alert">
+            {tr(
+              "このファイルを同期できません。作業ツリーの通常ファイルを開き直してください。",
+              "Could not sync this file. Reopen a regular file from the worktree.",
+            )}
+          </p>
+        )}
+        {connected && waiting && (
+          <output className="block">
+            {tr("応答を待っています…", "Waiting for the server…")}
+          </output>
+        )}
+        {actionError && <p role="alert">{actionError}</p>}
+        {connected && result && (
+          <LanguageResultView
+            result={result}
+            navigationError={navigationError}
+            navigate={(target) => void navigate(target)}
+          />
+        )}
+        {connected && (
+          <section
+            aria-label={tr("言語サーバーの診断", "Language server diagnostics")}
+          >
+            {problems?.state.kind === "results" ? (
+              <>
+                <p>
+                  {tr(
+                    `診断 ${problems.state.total} 件`,
+                    `${problems.state.total} diagnostics`,
+                  )}
+                </p>
+                <ul className="m-0 list-none p-0">
+                  {problems.state.issues.map((issue, index) => (
+                    <li key={index}>
+                      <button
+                        type="button"
+                        className="py-1 text-left hover:underline"
+                        onClick={() => jump(issue)}
+                      >
+                        {issue.range.start.line + 1}:
+                        {issue.range.start.character + 1} {issue.message}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : problems?.state.kind === "unversioned" ? (
+              <p>
+                {tr(
+                  "サーバーが診断に本文の版を付けていません。",
+                  "The server supplied diagnostics without a document version.",
+                )}
+              </p>
+            ) : (
+              <p>
+                {tr(
+                  "現在の本文の診断を待っています。",
+                  "Waiting for diagnostics for this document version.",
+                )}
+              </p>
+            )}
+          </section>
+        )}
+      </section>
+    ),
+    dialog: editable && configuring && (
+      <ConfigureLanguageServer
+        defaults={
+          previous ??
+          status?.config ?? {
+            executable: "",
+            args: [],
+            language,
+            suffix: path.match(/\.[^./]+$/)?.[0] ?? "",
+          }
+        }
+        busy={preparing}
+        error={configError}
+        preview={preview}
+        close={closeSetup}
+        prepare={(config) => void prepare(config)}
+        connect={(approved) => void connect(approved)}
+      />
+    ),
+  };
+}
+
+function LanguageResultView({
+  result,
+  navigationError,
+  navigate,
+}: {
+  result: LanguageResult;
+  navigationError: string;
+  navigate: (target: Target) => void;
+}) {
+  if (result.kind === "definition" || result.kind === "references")
+    return (
+      <section aria-label={featureLabel(result.kind)}>
+        {navigationError && (
+          <p className="my-1 text-[#ffaaa2]" role="alert">
+            {navigationError}
+          </p>
+        )}
+        {!result.targets.length && (
+          <p>
+            {tr(
+              "作業ツリー内に移動先が見つかりませんでした。",
+              "No locations were found in this worktree.",
+            )}
+          </p>
+        )}
+        {result.changed && (
+          <p>
+            {tr(
+              "検索中に移動先のファイルが変わりました。再検索してください。",
+              "A target file changed during the request. Search again.",
+            )}
+          </p>
+        )}
+        {result.excluded && (
+          <p>
+            {tr(
+              "一部の移動先を表示できません。",
+              "Some locations could not be displayed.",
+            )}
+          </p>
+        )}
+        <ul className="m-0 list-none p-0">
+          {result.targets.map((target, index) => (
+            <li key={index}>
+              <button
+                type="button"
+                className="py-1 text-left hover:underline"
+                onClick={() => navigate(target)}
+              >
+                {target.path}:{target.range.start.line + 1}:
+                {target.range.start.character + 1}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  if (result.kind === "hover")
+    return (
+      <pre aria-label={featureLabel("hover")} className="whitespace-pre-wrap">
+        {result.text ??
+          tr(
+            "この位置にドキュメントがありません。",
+            "No documentation was returned for this position.",
+          )}
+      </pre>
+    );
+  if (result.kind === "failed")
+    return (
+      <p role="alert">
+        {tr(
+          "言語サーバーから応答を取得できませんでした。",
+          "Could not get a response from the language server.",
+        )}
+      </p>
+    );
+  if (result.kind === "unsupported")
+    return (
+      <p role="alert">
+        {tr(
+          "サーバーはこの操作に対応していません。",
+          "This operation is unsupported by the server.",
+        )}
+      </p>
+    );
+  return null;
+}

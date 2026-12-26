@@ -17,6 +17,7 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
+import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
@@ -24,11 +25,13 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly languageServers: LanguageServers;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     this.eslint = new EslintChecks(
@@ -52,9 +55,16 @@ export class Service {
   cancelEslintChecks() {
     this.eslint.cancelAll();
   }
+  resetLanguageServers() {
+    this.languageServers.reset();
+  }
   async shutdown() {
     this.resetHttpRequests();
-    await Promise.all([this.turns.shutdown(), this.eslint.shutdown()]);
+    await Promise.all([
+      this.turns.shutdown(),
+      this.eslint.shutdown(),
+      this.languageServers.shutdown(),
+    ]);
   }
   resetHttpRequests() {
     this.http.cancelAll();
@@ -112,6 +122,7 @@ export class Service {
           this.turns.hasPendingOutcome(id),
       ),
       ...this.eslint.api,
+      ...this.languageServers.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
@@ -210,6 +221,7 @@ export class Service {
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");
         this.store.archive(id, value);
+        if (value) this.languageServers.retire(id);
         this.notify(id);
       },
       note: (id: string, note: Comment) => {

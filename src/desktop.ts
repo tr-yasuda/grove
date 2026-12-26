@@ -85,6 +85,7 @@ export async function start() {
   function resetEditorRequests() {
     service.cancelEslintChecks();
     service.resetHttpRequests();
+    service.resetLanguageServers();
   }
   wc.on("did-navigate", resetEditorRequests);
   const terminals = new Shells(service.store, send);

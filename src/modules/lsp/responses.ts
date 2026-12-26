@@ -1,0 +1,271 @@
+import { fileURLToPath } from "node:url";
+import { isAbsolute, relative, sep } from "node:path";
+import { z } from "zod";
+import { validatePath } from "../git/validation.ts";
+import {
+  languageServerPosition,
+  type Completion,
+  type Diagnostic,
+  type Feature,
+  type Position,
+  type Range,
+  type Target,
+} from "./contracts.ts";
+
+const MAX_RESULTS = 100;
+const MAX_HOVER_CHARS = 8_000;
+const MAX_RESULT_TEXT_CHARS = 2_000;
+const range = z
+  .object({ start: languageServerPosition, end: languageServerPosition })
+  .refine(
+    ({ start, end }) =>
+      start.line < end.line ||
+      (start.line === end.line && start.character <= end.character),
+  );
+const uri = z.string().max(16_384);
+const diagnostics = z.object({
+  uri,
+  version: z.int().nullable().optional(),
+  diagnostics: z.array(z.unknown()),
+});
+const diagnostic = z.object({
+  range,
+  severity: z.int().min(1).max(4).optional(),
+  message: z.string(),
+});
+const location = z.union([
+  z
+    .object({ uri, range })
+    .transform((value) => ({ uri: value.uri, range: value.range })),
+  z
+    .object({ targetUri: uri, targetSelectionRange: range })
+    .transform((value) => ({
+      uri: value.targetUri,
+      range: value.targetSelectionRange,
+    })),
+]);
+const edit = z.union([
+  z.object({ range, newText: z.string() }),
+  z.object({ replace: range, newText: z.string() }).transform((value) => ({
+    range: value.replace,
+    newText: value.newText,
+  })),
+]);
+const item = z.object({
+  label: z.string(),
+  detail: z.string().optional(),
+  insertText: z.string().optional(),
+  insertTextFormat: z.int().optional(),
+  textEdit: edit.optional(),
+  additionalTextEdits: z.array(z.unknown()).optional(),
+  command: z.unknown().optional(),
+});
+const marked = z.union([
+  z.string(),
+  z.object({ value: z.string() }).transform(({ value }) => value),
+]);
+const hover = z.object({ contents: z.union([marked, z.array(marked)]) });
+const enabled = z
+  .union([z.boolean(), z.object({})])
+  .transform((value) => value !== false);
+const initialize = z.object({
+  capabilities: z.object({
+    positionEncoding: z.string().optional(),
+    textDocumentSync: z
+      .union([
+        z.union([z.literal(0), z.literal(1), z.literal(2)]),
+        z.object({
+          openClose: z.boolean().optional(),
+          change: z
+            .union([z.literal(0), z.literal(1), z.literal(2)])
+            .optional(),
+          save: z
+            .union([
+              z.boolean(),
+              z.object({ includeText: z.boolean().optional() }),
+            ])
+            .optional(),
+        }),
+      ])
+      .optional(),
+    hoverProvider: enabled.optional(),
+    definitionProvider: enabled.optional(),
+    referencesProvider: enabled.optional(),
+    completionProvider: z.object({}).optional(),
+  }),
+});
+
+export function capabilities(value: unknown) {
+  const { capabilities: server } = initialize.parse(value);
+  if (server.positionEncoding && server.positionEncoding !== "utf-16") return;
+  const requested = server.textDocumentSync;
+  const sync =
+    typeof requested === "number"
+      ? requested
+      : requested?.openClose && requested.change;
+  if (!sync) return;
+  const features: Feature[] = [];
+  if (server.definitionProvider) features.push("definition");
+  if (server.referencesProvider) features.push("references");
+  if (server.completionProvider) features.push("completion");
+  if (server.hoverProvider) features.push("hover");
+  const saveCapability = typeof requested === "object" ? requested.save : false;
+  const save = saveCapability
+    ? {
+        includeText:
+          typeof saveCapability === "object" &&
+          saveCapability.includeText === true,
+      }
+    : undefined;
+  return { sync, features, save };
+}
+
+export function validPosition(
+  lines: readonly string[],
+  { line, character }: Position,
+) {
+  const row = lines[line];
+  if (row === undefined || character > row.length) return false;
+  const nextUnit = row.charCodeAt(character);
+  return nextUnit < 0xdc00 || nextUnit > 0xdfff || Number.isNaN(nextUnit);
+}
+
+function alignedPosition(lines: readonly string[], position: Position) {
+  const row = lines[position.line];
+  if (row === undefined) return;
+  const clipped = {
+    ...position,
+    character: Math.min(position.character, row.length),
+  };
+  if (validPosition(lines, clipped)) return clipped;
+}
+
+export function alignedRange(lines: readonly string[], value: Range) {
+  const start = alignedPosition(lines, value.start);
+  const end = alignedPosition(lines, value.end);
+  if (start && end) return { start, end };
+}
+
+export function published(
+  value: unknown,
+  cwd: string,
+  path: string,
+  version: number,
+  lines: readonly string[],
+) {
+  const parsed = diagnostics.safeParse(value);
+  if (!parsed.success || insideWorktree(cwd, parsed.data.uri) !== path) return;
+  if (parsed.data.version === null || parsed.data.version === undefined)
+    return { kind: "unversioned" } as const;
+  if (parsed.data.version !== version) return;
+  const issues: Diagnostic[] = [];
+  for (const candidate of parsed.data.diagnostics.slice(0, MAX_RESULTS)) {
+    const result = diagnostic.safeParse(candidate);
+    if (!result.success) continue;
+    const range = alignedRange(lines, result.data.range);
+    if (range)
+      issues.push({
+        range,
+        severity: result.data.severity ?? 1,
+        message: result.data.message.slice(0, MAX_RESULT_TEXT_CHARS),
+      });
+  }
+  return {
+    kind: "results",
+    issues,
+    total: parsed.data.diagnostics.length,
+  } as const;
+}
+export type DiagnosticState = ReturnType<typeof published>;
+
+function insideWorktree(cwd: string, documentUri: string) {
+  try {
+    const url = new URL(documentUri);
+    if (
+      url.protocol !== "file:" ||
+      (url.hostname && url.hostname !== "localhost") ||
+      url.search ||
+      url.hash ||
+      url.username ||
+      url.password
+    )
+      return;
+    const absolute = fileURLToPath(url);
+    const path = relative(cwd, absolute).split(sep).join("/");
+    if (isAbsolute(path)) return;
+    validatePath(path);
+    return path;
+  } catch {
+    return;
+  }
+}
+
+export function locations(value: unknown, cwd: string) {
+  const candidates = Array.isArray(value)
+    ? value
+    : value === null || value === undefined
+      ? []
+      : [value];
+  const targets: Target[] = [];
+  for (const candidate of candidates.slice(0, MAX_RESULTS)) {
+    const parsed = location.safeParse(candidate);
+    if (!parsed.success) continue;
+    const path = insideWorktree(cwd, parsed.data.uri);
+    if (path) targets.push({ path, range: parsed.data.range });
+  }
+  return { targets, excluded: targets.length < candidates.length };
+}
+
+export function completions(
+  value: unknown,
+  lines: readonly string[],
+  position: Position,
+) {
+  const entries = Array.isArray(value)
+    ? value
+    : (z.object({ items: z.array(z.unknown()) }).safeParse(value).data?.items ??
+      []);
+  const items: Completion[] = [];
+  for (const candidate of entries.slice(0, MAX_RESULTS)) {
+    const parsed = item.safeParse(candidate);
+    if (
+      !parsed.success ||
+      parsed.data.insertTextFormat === 2 ||
+      parsed.data.additionalTextEdits?.length ||
+      parsed.data.command
+    )
+      continue;
+    const { label, detail, insertText, textEdit } = parsed.data;
+    const text = textEdit?.newText ?? insertText ?? label;
+    if (
+      !label ||
+      !text ||
+      text.length > MAX_RESULT_TEXT_CHARS ||
+      text.includes("\0")
+    )
+      continue;
+    const range = textEdit && alignedRange(lines, textEdit.range);
+    if (
+      textEdit &&
+      (!range ||
+        range.start.line !== position.line ||
+        range.end.line !== position.line ||
+        range.start.character > position.character ||
+        range.end.character < position.character)
+    )
+      continue;
+    items.push({
+      label: label.slice(0, MAX_RESULT_TEXT_CHARS),
+      detail: detail?.slice(0, MAX_RESULT_TEXT_CHARS),
+      text,
+      range,
+    });
+  }
+  return items;
+}
+
+export function hoverText(value: unknown) {
+  const contents = hover.safeParse(value).data?.contents;
+  const text = typeof contents === "string" ? contents : contents?.join("\n\n");
+  return text?.slice(0, MAX_HOVER_CHARS);
+}
