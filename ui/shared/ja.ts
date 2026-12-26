@@ -14,6 +14,8 @@ const labels = new Map(
     "Run tasks": "ビルド・テスト",
     "Search everywhere": "すべてを検索",
     Commands: "コマンドパレット",
+    Plugins: "プラグイン",
+    Plugin: "プラグインの結果",
     "New session": "新規セッション",
     "Refresh changes": "変更を再読み込み",
     "Toggle terminal": "ターミナルの表示切り替え",
