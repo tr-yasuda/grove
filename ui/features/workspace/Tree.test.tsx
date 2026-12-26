@@ -10,6 +10,7 @@ import { useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Tree } from "./Tree.tsx";
+import { writeReview, REVIEW_RECORDS } from "../../shared/reviewStorage.ts";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -356,6 +357,39 @@ it("完了地点の保存失敗は再試行に成功すると解消し、未保�
     );
   } finally {
     spy.mockRestore();
+    localStorage.clear();
+  }
+});
+
+it("保存上限で削除された完了地点は表示中の比較元からも消える", () => {
+  localStorage.clear();
+  try {
+    writeReview("grove.lastReview.active", "a".repeat(40));
+    render(
+      <Tree
+        {...treeProps}
+        editing={false}
+        changes={[]}
+        review={{
+          session: "active",
+          base: "main",
+          defaultBase: "main",
+          target: "b".repeat(40),
+          from: vi.fn(),
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "前回レビューから" }),
+    ).toBeTruthy();
+    act(() => {
+      for (let i = 0; i < REVIEW_RECORDS; i++)
+        writeReview("grove.lastReview." + i, "c".repeat(40));
+    });
+    expect(
+      screen.queryByRole("button", { name: "前回レビューから" }),
+    ).toBeNull();
+  } finally {
     localStorage.clear();
   }
 });

@@ -1,7 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
-import { readReview, writeReview } from "../../shared/reviewStorage.ts";
+import {
+  readReview,
+  writeReview,
+  subscribeReviewPoints,
+} from "../../shared/reviewStorage.ts";
 import {
   restoreViewed,
   reviewState,
@@ -47,7 +51,9 @@ export function ReviewProgress({
   const [viewed, setViewed] = useState(() =>
     restoreViewed(readReview(storageKey)),
   );
-  const [baseline, setBaseline] = useState(() => readBaseline(baselineKey));
+  const baseline = useSyncExternalStore(subscribeReviewPoints, () =>
+    readBaseline(baselineKey),
+  );
   const [temporary, setTemporary] = useState(false);
   const [failedPoint, setFailedPoint] = useState<string>();
   const [pendingOnly, setPendingOnly] = useState(false);
@@ -67,7 +73,6 @@ export function ReviewProgress({
   function finish() {
     if (!complete) return;
     if (writeReview(baselineKey, target)) {
-      setBaseline(target);
       setFailedPoint(undefined);
     } else setFailedPoint(target);
   }
