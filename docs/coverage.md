@@ -10,19 +10,19 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | --------------------------------------------- | -------------- | ---------------------------------------------------- |
 | AngularJS                                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
-| Coverage                                      | 中核・部分対応 | [既存の LCOV レポートの未実行行を確認](lcov.md)      |
-| Docker                                        | 中核・部分対応 | Docker build と Compose の限定コマンド               |
-| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴の比較と取込、worktree、ブランチ検索   |
+| Coverage                                      | 中核・部分対応 | [LCOV](lcov.md)・[JaCoCo XML](jacoco.md) の未実行行  |
+| Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、worktree、ブランチ検索、競合解消 |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [JS・TS の定義と参照を探して移動](editor.md)         |
-| JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| JavaScriptDebugger                            | 中核・部分対応 | [Node.js の停止点・ステップ・変数](node-run.md)      |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| TestNG-J                                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | XPathView                                     | 中核・部分対応 | [編集中の XML を XPath で検索](editor.md)            |
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

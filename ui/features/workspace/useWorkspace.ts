@@ -554,6 +554,20 @@ export function useWorkspace() {
       return true;
     }
   }
+  function editedPath(paths: string[]) {
+    if (
+      editing &&
+      current &&
+      paths.includes(current) &&
+      (dirty.current || saving.current)
+    )
+      return current;
+  }
+  function worktreeFilesChanged(paths: string[]) {
+    if (editing && current && paths.includes(current)) reloadPreview();
+    requestedInspection.current = { sessionId: id };
+    invalidateGit((version) => version + 1);
+  }
   function refreshChanges() {
     reloadPreview();
     setTargetRevision("");
@@ -603,6 +617,10 @@ export function useWorkspace() {
     compare,
     openNote,
     refreshChanges,
+    editedPath,
+    worktreeFilesChanged,
+    canStageConflict: (path: string) =>
+      !editing || current !== path || (!dirty.current && !saving.current),
     canvas: {
       id,
       current,

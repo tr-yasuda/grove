@@ -20,6 +20,11 @@ import {
   type LineOriginSelection,
 } from "../review/lineOrigin.ts";
 import { git as gitCommand } from "../git/cli.ts";
+import {
+  conflictingPaths,
+  previewConflict,
+  stageResolvedConflict,
+} from "../git/workingConflicts.ts";
 import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
@@ -91,6 +96,30 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     diagnose,
     impact: impactApi(store),
     ...partialApi(store, busy),
+    conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
+    conflictFile: (id: string, path: string) =>
+      queuedRead(id, (cwd) => previewConflict(cwd, path)),
+    stageConflict: (id: string, path: string, token: string) => {
+      const { cwd, repo } = store.get(id);
+      const verifyOwner = () => git.assertOwner(cwd, repo, id.slice(0, 8));
+      function verifyAvailable() {
+        if (busy(id) || store.get(id).archived)
+          throw Error(
+            "実行中またはアーカイブ済みのセッションは操作できません。",
+          );
+      }
+      return withWorktreeLock(cwd, async () => {
+        await verifyOwner();
+        verifyAvailable();
+        await stageResolvedConflict(
+          cwd,
+          path,
+          token,
+          verifyOwner,
+          verifyAvailable,
+        );
+      });
+    },
     worktreeUsage: worktreeInventory(store),
     compareWorktrees: async (left: string, right: string) => {
       if (comparing) throw Error("作業ツリーを比較中です。");

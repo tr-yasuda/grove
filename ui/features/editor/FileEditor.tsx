@@ -1,3 +1,4 @@
+import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import type { Point } from "../../../src/modules/activity/records.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
@@ -16,13 +17,13 @@ import {
   KeyMod,
   Uri,
 } from "monaco-editor/editor/editor.api.js";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { History, Save } from "../../shared/icons.ts";
+import { ChevronDown, History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
@@ -30,9 +31,11 @@ import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   FileHistory,
   fileHistoryTitle,
@@ -49,9 +52,11 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
+const MAX_EDITOR_CURSORS = 10_000;
 export type EditorLocation = {
   line: number;
   column?: number;
@@ -75,6 +80,7 @@ export type FileEditorProps = {
   openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
+  onNodeRunChange?: (started?: NodeRunState) => void;
 };
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
@@ -95,6 +101,10 @@ export function FileEditor(props: FileEditorProps) {
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
+  const [multiCursorOpen, setMultiCursorOpen] = useState(false);
+  const [cursorCount, setCursorCount] = useState(1);
+  const multiCursorPanel = useId();
+  const editable = !!onSave && !recoveryFailure && !backup;
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
@@ -126,14 +136,13 @@ export function FileEditor(props: FileEditorProps) {
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
-  const canEdit = !!onSave && !recoveryFailure && !backup;
-  const http = useHttpRequest(props.session, path, canEdit, editing);
-  const openApi = useOpenApiOperations(path, canEdit, editing);
+  const http = useHttpRequest(props.session, path, editable, editing);
+  const openApi = useOpenApiOperations(path, editable, editing);
   const languageServer = useLanguageServer(
     props.session,
     path,
     lang,
-    canEdit && !checkingDraft,
+    editable && !checkingDraft,
     editing,
     props.openLocation,
   );
@@ -158,8 +167,23 @@ export function FileEditor(props: FileEditorProps) {
       ...options,
       model,
       readOnly: !latest.current.onSave,
+      multiCursorLimit: MAX_EDITOR_CURSORS,
     });
     editing.current = pane;
+    const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    function endComposition() {
+      delete container.dataset.editorComposing;
+    }
+    // Chromium EditContext's composition events do not reach workspace shortcuts.
+    const compositionStart = pane.onDidCompositionStart(() => {
+      container.dataset.editorComposing = "true";
+    });
+    const compositionEnd = pane.onDidCompositionEnd(endComposition);
+    const compositionBlur = pane.onDidBlurEditorText(endComposition);
+    const selectionListener = pane.onDidChangeCursorSelection((event) => {
+      const count = 1 + event.secondarySelections.length;
+      if (count !== event.oldSelections?.length) setCursorCount(count);
+    });
     cursor.current = trackCursor(pane, bufferKey);
     const stop = monitor(
       model,
@@ -377,6 +401,12 @@ export function FileEditor(props: FileEditorProps) {
       cursor.current = undefined;
       editing.current = null;
       listener.dispose();
+      selectionListener.dispose();
+      unregisterOccurrenceActions();
+      compositionStart.dispose();
+      compositionEnd.dispose();
+      compositionBlur.dispose();
+      endComposition();
       saveAction?.dispose();
       pane.dispose();
       model.dispose();
@@ -455,13 +485,34 @@ export function FileEditor(props: FileEditorProps) {
               ? written
                 ? tr("未保存・下書きあり", "Modified · backed up")
                 : tr("未保存", "Modified")
-              : onSave && !recoveryFailure && !backup
+              : editable
                 ? tr("保存済み", "Saved")
                 : tr("読み取り専用", "Read only")}
         </span>
-        {onSave &&
-          !recoveryFailure &&
-          !backup &&
+        {editable && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={multiCursorOpen}
+            aria-controls={multiCursorOpen ? multiCursorPanel : undefined}
+            onClick={() => setMultiCursorOpen((open) => !open)}
+          >
+            {tr("複数カーソル", "Multiple cursors")}
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={multiCursorOpen ? "rotate-180" : undefined}
+            />
+          </button>
+        )}
+        <output hidden={!editable || cursorCount < 2}>
+          {tr(
+            `カーソル ${cursorCount.toLocaleString("ja")} 個`,
+            `${cursorCount.toLocaleString("en")} cursors`,
+          )}
+          {cursorCount === MAX_EDITOR_CURSORS && tr("（上限）", " (limit)")}
+        </output>
+        {editable &&
           (endings === "LF" || endings === "CRLF" ? (
             <select
               aria-label={tr("改行コード", "Line endings")}
@@ -545,12 +596,24 @@ export function FileEditor(props: FileEditorProps) {
             XPath
           </button>
         )}
-        {onSave && !recoveryFailure && !backup && (
+        {editable && (
           <>
             {symbols.toolbar}
             {tools.toolbar}
             {!checkingDraft && <FileSnippets editorRef={editing} />}
             {http.toolbar}
+            {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
+              <NodeRunLaunch
+                session={props.session}
+                path={path}
+                source={after}
+                selectedLine={() =>
+                  editing.current?.getPosition()?.lineNumber ?? 1
+                }
+                disabled={checkingDraft || dirty || busy}
+                onRunChange={props.onNodeRunChange}
+              />
+            )}
             {openApi.toolbar}
             {languageServer.toolbar}
           </>
@@ -568,6 +631,13 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editable && multiCursorOpen && (
+        <MultiCursorActions
+          id={multiCursorPanel}
+          editorRef={editing}
+          cursorCount={cursorCount}
+        />
+      )}
       {recoveryFailure && (
         <div role="alert" className={editorError}>
           {tr(

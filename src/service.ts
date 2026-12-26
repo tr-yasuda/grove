@@ -1,3 +1,4 @@
+import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
@@ -15,26 +16,48 @@ import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
+import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
+import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
 import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
+  private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly replacements: ProjectReplace;
+  private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     this.eslint = new EslintChecks(
+      this.store,
+      (id) =>
+        this.turns.isClosing ||
+        this.tasks.has(id) ||
+        this.turns.hasPendingOutcome(id) ||
+        this.nodeRuns.busy(id),
+    );
+    this.nodeRuns = new NodeRuns(
+      this.store,
+      (id) =>
+        this.turns.isClosing ||
+        this.tasks.has(id) ||
+        this.turns.hasPendingOutcome(id) ||
+        this.eslint.busy(id),
+    );
+    this.replacements = new ProjectReplace(
       this.store,
       (id) =>
         this.turns.isClosing ||
@@ -58,13 +81,28 @@ export class Service {
   resetLanguageServers() {
     this.languageServers.reset();
   }
+  get hasActiveNodeRuns() {
+    return this.nodeRuns.active;
+  }
+  cancelNodeRuns() {
+    this.nodeRuns.cancelAll();
+  }
   async shutdown() {
     this.resetHttpRequests();
+    this.cancelComposeRequests();
     await Promise.all([
       this.turns.shutdown(),
       this.eslint.shutdown(),
+      this.nodeRuns.shutdown(),
       this.languageServers.shutdown(),
     ]);
+  }
+  resetReplacementPreview() {
+    this.replacements.resetPreview();
+  }
+
+  cancelComposeRequests() {
+    this.composeServices.cancelAll();
   }
   resetHttpRequests() {
     this.http.cancelAll();
@@ -85,9 +123,11 @@ export class Service {
     const run = (...args: Parameters<typeof this.turns.api.run>) => {
       delivery.assertIdle(args[0]);
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
+      if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
       return this.turns.api.run(...args);
     };
     return {
+      ...this.composeServices.api,
       plan: (op: Parameters<typeof plan>[2]) =>
         plan(
           this.store,
@@ -121,7 +161,9 @@ export class Service {
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
       ),
+      ...this.replacements.api,
       ...this.eslint.api,
+      ...this.nodeRuns.api,
       ...this.languageServers.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
@@ -216,10 +258,15 @@ export class Service {
       },
       archive: (id: string, value: boolean) => {
         delivery.assertIdle(id);
-        if (this.tasks.has(id) || this.eslint.busy(id))
+        if (
+          this.tasks.has(id) ||
+          this.eslint.busy(id) ||
+          this.nodeRuns.busy(id)
+        )
           throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");
+        this.nodeRuns.forgetApproval(id);
         this.store.archive(id, value);
         if (value) this.languageServers.retire(id);
         this.notify(id);

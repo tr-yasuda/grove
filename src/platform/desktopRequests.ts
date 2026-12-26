@@ -1,10 +1,13 @@
+import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -68,6 +71,9 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  composeStatus: z.tuple([sessionId, z.uuid()]),
+  composeCancel: z.tuple([sessionId, z.uuid()]),
+  composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
   httpPreview: z.tuple([
     sessionId,
     checkoutPath,
@@ -163,6 +169,18 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
+  cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
+  startNodeRun: z.tuple([sessionId, z.uuid()]),
+  nodeRunState: sessionRequest,
+  moveNodeRun: z.tuple([sessionId, z.uuid(), z.uuid(), nodeDebugMove]),
+  inspectNodeFrame: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.int().nonnegative(),
+  ]),
+  stopNodeRun: z.tuple([sessionId, z.uuid()]),
   languageServerPrepare: z.tuple([sessionId, languageServerConfiguration]),
   languageServerCancelPrepare: z.tuple([sessionId, z.uuid()]),
   languageServerStart: z.tuple([sessionId, z.uuid()]),
@@ -213,6 +231,12 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
+  applyTextReplacement: z.tuple([sessionId, z.uuid()]),
+  textReplacementStatus: sessionRequest,
+  cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
+  readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -250,6 +274,13 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  conflictPaths: sessionRequest,
+  conflictFile: fileRequest,
+  stageConflict: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([

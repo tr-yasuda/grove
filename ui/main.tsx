@@ -26,9 +26,10 @@ import {
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
+import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
 import { BranchComparison } from "./features/review/BranchComparison.tsx";
@@ -110,6 +111,9 @@ function App() {
     compare,
     openNote,
     refreshChanges,
+    editedPath,
+    worktreeFilesChanged,
+    canStageConflict,
     canvas,
   } = useWorkspace();
   const plugins = usePlugins(selectedSession?.repo);
@@ -179,7 +183,9 @@ function App() {
     }
   }
 
+  const replacementInProgress = useRef(false);
   function closeModal() {
+    if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
   }
 
@@ -507,6 +513,19 @@ function App() {
                 ? { session: id, refresh: refreshChanges }
                 : undefined
             }
+            conflictResolution={
+              selectedSession &&
+              !selectedSession.archived &&
+              !active &&
+              !detail.pendingOutcome
+                ? {
+                    session: id,
+                    cwd: selectedSession.cwd,
+                    canStage: canStageConflict,
+                    refresh: refreshChanges,
+                  }
+                : undefined
+            }
             editing={editing}
             current={current}
             sessionName={selectedSession?.name}
@@ -586,6 +605,22 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "Docker Compose services" ? (
+            selectedSession && !selectedSession.archived ? (
+              <ComposeServices
+                key={id}
+                session={id}
+                worktree={selectedSession.cwd}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </section>
+            )
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
@@ -634,6 +669,14 @@ function App() {
                 error={error}
                 clearError={() => reportError("")}
                 open={openWorktreeLocation}
+                replacement={{
+                  writable: !active && !selectedSession.archived,
+                  editedPath,
+                  filesChanged: worktreeFilesChanged,
+                  onBusy: (busy) => {
+                    replacementInProgress.current = busy;
+                  },
+                }}
               />
             ) : (
               <section className="dialog">

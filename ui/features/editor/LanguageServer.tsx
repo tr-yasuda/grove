@@ -704,7 +704,9 @@ export function useLanguageServer(
                 <p>
                   {tr(
                     `診断 ${problems.state.total} 件`,
-                    `${problems.state.total} diagnostics`,
+                    problems.state.total === 1
+                      ? "1 diagnostic"
+                      : `${problems.state.total} diagnostics`,
                   )}
                 </p>
                 <ul className="m-0 list-none p-0">

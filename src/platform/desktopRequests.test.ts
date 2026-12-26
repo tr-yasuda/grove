@@ -54,6 +54,17 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    prepareNodeRun: [
+      sessionId,
+      "x.mjs",
+      { version: "bad", mode: "debug", args: [], breakpoints: [] },
+    ],
+    cancelNodeRunPreview: [sessionId, "bad"],
+    startNodeRun: [sessionId, "bad"],
+    nodeRunState: [""],
+    moveNodeRun: [sessionId, "bad", "bad", "evaluate"],
+    inspectNodeFrame: [sessionId, "bad", "bad", -1],
+    stopNodeRun: [sessionId, "bad"],
     languageServerPrepare: [
       "id",
       { executable: "relative", args: [], language: "go", suffix: ".go" },
@@ -88,6 +99,21 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    composeStatus: [sessionId, "not-a-request-id"],
+    composeCancel: [sessionId],
+    composeLogs: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        context: { name: "default", host: "ssh://remote.invalid" },
+        container: {
+          id: "a".repeat(64),
+          project: "orders",
+          service: "api",
+          name: "orders-api-1",
+        },
+      },
+    ],
     httpPreview: ["session", "api.http", "invalid", "", 1],
     httpSend: ["session", "api.http", "invalid"],
     httpCancel: ["session", "api.http", "invalid"],
@@ -138,6 +164,26 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     read: [sessionId, "../secret"],
     sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
+    previewTextReplacement: [
+      sessionId,
+      {
+        query: "old",
+        replacement: "new",
+        rows: [
+          {
+            path: "../outside",
+            line: 1,
+            version: "0".repeat(64),
+            identity: "0".repeat(64),
+          },
+        ],
+      },
+    ],
+    applyTextReplacement: [sessionId, "bad key"],
+    textReplacementStatus: [""],
+    cancelTextReplacementPreview: [sessionId, "bad key"],
+    readTextReplacementBackup: [sessionId, "bad batch", "bad file"],
+    restoreTextReplacement: [sessionId, "bad batch", "bad file"],
     searchTodos: [
       sessionId,
       { scope: "changed", marker: "all", filter: "one\ntwo" },
@@ -159,6 +205,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    conflictPaths: [sessionId, "/foreign"],
+    conflictFile: [sessionId, "../file"],
+    stageConflict: [sessionId, "a", "bad"],
     partialPaths: [sessionId, "HEAD"],
     partialPreview: [sessionId, "a", "HEAD"],
     partialApply: [sessionId, "a", comment.base, comment.target, -1, "stage"],
@@ -193,12 +242,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
     sqliteSnapshot: invalidPath,
+    previewTextReplacement: invalidPath,
     snapshotFile: invalidPath,
     checkpointFile: invalidPath,
     checkCheckpointReplacement: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
+    conflictFile: invalidPath,
     commitOriginPatch: invalidRevision,
     partialPaths: invalidRevision,
     partialPreview: invalidRevision,

@@ -30,31 +30,13 @@ export type JUnitTest = {
   }[];
 };
 
-export type JUnitReportResult =
-  | { tests: JUnitTest[]; countMismatch: boolean }
-  | { error: "invalid" | "untrustedDeclaration" | "tooLarge" };
+export type JUnitReport = {
+  format: "junit";
+  tests: JUnitTest[];
+  countMismatch: boolean;
+};
 
-const MAX_XML_CODE_UNITS = 1024 * 1024;
-const MAX_REPORT_RECORDS = 5_000;
 const MAX_SUITE_DEPTH = 32;
-const PARSER_ERROR_NAMESPACE =
-  "http://www.mozilla.org/newlayout/xml/parsererror.xml";
-
-function checkXmlDeclarations(text: string) {
-  // Internal entities expand during DOM parsing, so reject their declarations before parsing.
-  const markup = /<(?:!--|!\[CDATA\[|\?|!DOCTYPE)/g;
-  for (let match = markup.exec(text); match; match = markup.exec(text)) {
-    if (match[0] === "<!DOCTYPE") return "untrustedDeclaration";
-    const endMarker =
-      match[0] === "<!--" ? "-->" : match[0] === "<![CDATA[" ? "]]>" : "?>";
-    if (endMarker === "?>" && !(match.index === 0 && /^<\?xml\s/.test(text))) {
-      return "untrustedDeclaration";
-    }
-    const end = text.indexOf(endMarker, markup.lastIndex);
-    if (end < 0) return "invalid";
-    markup.lastIndex = end + endMarker.length;
-  }
-}
 
 function caseStatus(
   details: JUnitTest["details"],
@@ -141,23 +123,12 @@ function suiteCountsDiffer(suite: Element, tests: JUnitTest[]) {
   });
 }
 
-export function parseJUnitReport(input: string): JUnitReportResult {
-  if (input.length > MAX_XML_CODE_UNITS) return { error: "tooLarge" };
-  const text = input.replace(/^\uFEFF/, "");
-  const declarationError = checkXmlDeclarations(text);
-  if (declarationError) return { error: declarationError };
-  const xml = new DOMParser().parseFromString(text, "application/xml");
-  const root = xml.documentElement;
-  if (
-    !root ||
-    (root.tagName !== "testsuite" && root.tagName !== "testsuites") ||
-    xml.getElementsByTagNameNS(PARSER_ERROR_NAMESPACE, "parsererror").length
-  ) {
-    return { error: "invalid" };
-  }
-
+export function parseJUnitReport(
+  root: Element,
+  recordLimit: number,
+): JUnitReport | { error: "tooLarge" } {
   const tests: JUnitTest[] = [];
-  let remainingRecords = MAX_REPORT_RECORDS;
+  let remainingRecords = recordLimit;
   let countMismatch = false;
   function readSuite(suite: Element, depth: number): boolean {
     if (depth > MAX_SUITE_DEPTH) return false;
@@ -176,5 +147,7 @@ export function parseJUnitReport(input: string): JUnitReportResult {
     countMismatch ||= suiteCountsDiffer(suite, tests.slice(firstCase));
     return true;
   }
-  return readSuite(root, 1) ? { tests, countMismatch } : { error: "tooLarge" };
+  return readSuite(root, 1)
+    ? { format: "junit", tests, countMismatch }
+    : { error: "tooLarge" };
 }
