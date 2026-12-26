@@ -8,13 +8,54 @@ export function isTest(path: string) {
   );
 }
 
+function blockCommentEnd(text: string, start: number, rust: boolean) {
+  const delimiter = rust ? /\/\*|\*\//g : /\*\//g;
+  delimiter.lastIndex = start;
+  let depth = 1;
+  for (let match = delimiter.exec(text); match; match = delimiter.exec(text)) {
+    depth += match[0] === "/*" ? 1 : -1;
+    if (!depth) return delimiter.lastIndex;
+  }
+  return text.length;
+}
+
+// At an expression start a slash can open a literal. After an operand it
+// normally means division. Never let an unfinished pattern swallow later lines.
+function canStartRegex(previous?: Token) {
+  return (
+    !previous ||
+    (!previous.string &&
+      /^(?:[({[=,:;!?&|+*%~^>/-]|return|throw|case|typeof|void|yield|await|in|of|delete|instanceof)$/.test(
+        previous.value,
+      ))
+  );
+}
+function regexEnd(text: string, start: number) {
+  let inClass = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (/[\n\r\u2028\u2029]/.test(char)) return i;
+    if (escaped) escaped = false;
+    else if (char === "\\") escaped = true;
+    else if (char === "[") inClass = true;
+    else if (char === "]") inClass = false;
+    else if (char === "/" && !inClass) {
+      let end = i + 1;
+      while (end < text.length && /[a-z]/i.test(text[end])) end++;
+      return end;
+    }
+  }
+  return text.length;
+}
+
 // Keep strings as single tokens so comments and quoted example code do not
 // generate imports. Only literal module names are resolved. No project code runs.
 function tokenize(text: string, rust: boolean) {
   const tokens: Token[] = [];
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
-    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|[\w$]+|\n|[^\s]/g;
+    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
   let line = 1;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const value = match[0];
@@ -23,11 +64,20 @@ function tokenize(text: string, rust: boolean) {
       continue;
     }
     if (value.startsWith("//")) continue;
+    if (!rust && value === "/" && canStartRegex(tokens.at(-1))) {
+      pattern.lastIndex = regexEnd(text, pattern.lastIndex);
+      tokens.push({ value: "/regex/", line });
+      continue;
+    }
     if (value === "/*" || match[1] !== undefined) {
-      const close = value === "/*" ? "*/" : '"' + match[1];
-      const end = text.indexOf(close, pattern.lastIndex);
-      if (end < 0) break;
-      pattern.lastIndex = end + close.length;
+      if (value === "/*")
+        pattern.lastIndex = blockCommentEnd(text, pattern.lastIndex, rust);
+      else {
+        const close = '"' + match[1];
+        const end = text.indexOf(close, pattern.lastIndex);
+        if (end < 0) break;
+        pattern.lastIndex = end + close.length;
+      }
       line += text.slice(match.index, pattern.lastIndex).split("\n").length - 1;
       continue;
     }

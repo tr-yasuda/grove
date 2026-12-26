@@ -59,3 +59,51 @@ it("インポート名の from に続いて実際のモジュール名を解決�
   );
   expect(result.results.map((item) => item.path)).toEqual(["src/consumer.ts"]);
 });
+
+it("正規表現中の引用符・文字クラス・エスケープを読み飛ばし、後続の参照と除算中の参照を保つ", async () => {
+  const result = await report(
+    {
+      "src/core.ts": "",
+      "src/quote.ts": 'const quote = /"/;\nimport "./core.ts";',
+      "src/class.js": "const quote = /[/']/g;\nrequire('./core');",
+      "src/escape.js":
+        "function pattern() { return /a\\/'/i; }\nimport './core';",
+      "src/view.tsx": 'const view = <p></p>; import "./core";',
+      "src/divide.ts": 'const ratio = count++ / require("./core").size / 2;',
+      "src/unused.ts": 'const demo = /require(".")/;',
+    },
+    "src/core.ts",
+  );
+  expect(result.unresolved).toBe(0);
+  expect(
+    Object.fromEntries(result.results.map(({ path, line }) => [path, line])),
+  ).toEqual({
+    "src/quote.ts": 2,
+    "src/class.js": 2,
+    "src/escape.js": 2,
+    "src/divide.ts": 1,
+    "src/view.tsx": 1,
+  });
+});
+
+it("Rust の入れ子コメント全体を除外して後続の行番号を保ち、JS のコメントは最初の終端で閉じる", async () => {
+  const result = await report(
+    {
+      "src/core.rs": "",
+      "src/unused.rs": "/* outer /* inner */ use crate::core; */",
+      "src/open.rs": "/* outer /* inner */ use crate::core;",
+      "src/api.rs":
+        "/* outer\n/* inner /* deep */ */\nuse crate::missing; */\nuse crate::core;",
+    },
+    "src/core.rs",
+  );
+  expect(result.unresolved).toBe(0);
+  expect(result.results).toEqual([
+    expect.objectContaining({ path: "src/api.rs", line: 4 }),
+  ]);
+  const js = await report(
+    { "main.js": '/* outer /* inner */ import "./core";', "core.js": "" },
+    "core.js",
+  );
+  expect(js.direct).toBe(1);
+});

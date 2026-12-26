@@ -31,6 +31,7 @@ export function writePreference(key: string, value: unknown): boolean {
       // draft changes and the selection needed to reopen them.
       if (
         key.startsWith("draft") ||
+        key.startsWith("grove.plan.draft.") ||
         key === "current" ||
         key === "selected" ||
         key === "editing"
