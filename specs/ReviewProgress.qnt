@@ -46,4 +46,16 @@ module ReviewProgress {
     })))
   pure val retentionCases = sizes.map(a=>sizes.map(b=>versions.map(limit=>
     retained(a,b,limit,false)))).flatten().flatten().fold(List(),(rows,row)=>rows.append(row))
+
+  // 0 は未指定。更新で比較先の固定を解除し、前回レビューからの比較だけを維持する。
+  pure val bases = Set(0, 1, 2)
+  pure def refreshed(base: int, point: int, pinned: int, fault: bool): int =
+    if (base == point and (pinned == 0 or fault)) base else 0
+  pure def refreshSafe(fault: bool): bool =
+    bases.forall(base => bases.forall(point => Set(0,1).forall(pinned =>
+      refreshed(base, point, pinned, fault) == 0 or
+        (pinned == 0 and point != 0 and base == point))))
+  pure val refreshCases = bases.map(base => bases.map(point => Set(0,1).map(pinned =>
+    List(base, point, pinned, refreshed(base, point, pinned, false)))))
+    .flatten().flatten().fold(List(), (rows, row) => rows.append(row))
 }

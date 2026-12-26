@@ -223,13 +223,39 @@ try {
   assert.match(anchor.code, /Hi/);
   if (process.env.GROVE_SCREENSHOT)
     await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
+  const markReviewed = page.getByRole("button", {
+    name: "この版をレビュー済みにする",
+  });
+  const allChanges = page.getByRole("button", {
+    name: "すべての変更",
+    exact: true,
+  });
+  const refreshChanges = page.getByTitle("変更を再読み込み", { exact: true });
+  const comparisonBase = page.getByLabel("比較元", { exact: true });
+  const originalLines = page.locator(".original .view-lines").first();
+  const sinceReview = page.getByRole("button", { name: "前回レビュー以降" });
+  assert.equal(await sinceReview.count(), 0);
+  await markReviewed.click();
+  await sinceReview.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("変更はありません", { exact: true }).waitFor();
+  await allChanges.click();
+  await waitText(line, /Hi/);
   await el("submit-review").click();
   await waitText(line, /world!/);
   await waitText(page.locator(".stream article.user strong"), /修正依頼/);
-  await page.getByLabel("比較元", { exact: true }).selectOption(anchor.target);
-  await waitText(page.locator(".original .view-lines").first(), /Hi/);
+  const comparisonTarget = page.getByLabel("比較先", { exact: true });
+  await comparisonTarget.selectOption(anchor.target);
+  await sinceReview.click();
+  assert.equal(await comparisonTarget.inputValue(), "");
+  await refreshChanges.click();
+  assert.equal(await comparisonBase.inputValue(), anchor.target);
+  await waitText(originalLines, /Hi/);
   if (process.env.GROVE_COMPARE)
     await page.screenshot({ path: process.env.GROVE_COMPARE });
+  await comparisonBase.selectOption("");
+  await comparisonBase.selectOption(anchor.target);
+  await waitText(originalLines, /Hi/);
   await page.getByTitle("統合表示", { exact: true }).click();
   await page
     .locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
@@ -241,6 +267,26 @@ try {
   service.store.db.close();
   service = new Service(db, notify);
   await page.reload();
+  await page.setViewportSize({ width: 1020, height: 660 });
+  await sinceReview.click();
+  await waitText(originalLines, /Hi/);
+  const mainFile = join(reserved.cwd, "main.ts");
+  writeFileSync(mainFile, "// External edit\n");
+  await markReviewed.click();
+  await refreshChanges.click();
+  await waitText(line, /External/);
+  assert.deepEqual(
+    await page
+      .getByTestId("change")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("title"))),
+    ["main.ts"],
+  );
+  writeFileSync(mainFile, "// Initial file\n");
+  await refreshChanges.click();
+  await page.getByText("変更はありません", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await allChanges.click();
+  assert.equal(await comparisonBase.inputValue(), "");
   await page.getByRole("button", { name: /^レビュー 1/ }).click();
   await waitText(el("state"), /^完了$/);
   await waitText(el("note"), note);
@@ -349,6 +395,15 @@ try {
   );
   await page.keyboard.press("Escape");
   await switchLanguage("en", /^Completed$/);
+  await page.setViewportSize({ width: 1020, height: 660 });
+  await page.getByRole("button", { name: /^Changes [0-9]+$/ }).click();
+  await page.getByRole("button", { name: "Since last review" }).click();
+  await waitText(line, /local\s+edit/);
+  await page
+    .getByRole("button", { name: "Mark this version as reviewed" })
+    .waitFor();
+  await page.getByRole("button", { name: "All changes", exact: true }).click();
+  await page.setViewportSize({ width: 1536, height: 960 });
   assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
   await grip.focus();
   await page.keyboard.press("Control+Shift+p");

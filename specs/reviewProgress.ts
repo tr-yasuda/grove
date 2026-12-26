@@ -2,7 +2,11 @@ import { expiredReviews } from "../ui/shared/reviewStorage.ts";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { canReanchor } from "../src/modules/review/reanchor.ts";
-import { reviewState, toggleViewed } from "../ui/features/review/progress.ts";
+import {
+  isSinceReview,
+  reviewState,
+  toggleViewed,
+} from "../ui/features/review/progress.ts";
 import { quint } from "./quintCli.ts";
 
 const file = "specs/ReviewProgress.qnt";
@@ -85,4 +89,18 @@ for (const [old, newest, limit, keepOld, keepNew] of retention) {
   );
   assert.equal(!expired.includes("old"), !!keepOld);
   assert.equal(!expired.includes("new"), !!keepNew);
+}
+
+const refreshes = z
+  .array(z.tuple([mark, mark, flag, mark]))
+  .length(18)
+  .parse(cases("refreshSafe", "refreshCases"));
+assert.equal(
+  new Set(refreshes.map((row) => row.slice(0, 3).join(","))).size,
+  18,
+);
+for (const [base, point, pinned, expected] of refreshes) {
+  const revisions = ["", "a", "b"];
+  const keep = isSinceReview(revisions[base], revisions[point], !!pinned);
+  assert.equal(keep ? base : 0, expected);
 }

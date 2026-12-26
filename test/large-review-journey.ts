@@ -109,6 +109,12 @@ export async function reviewLargeChange(
   }
   await change(BINARY).click();
   await page.getByRole("alert").filter({ hasText: "バイナリ" }).waitFor();
+  await page
+    .getByRole("button", { name: "この版をレビュー済みにする" })
+    .click();
+  await page.getByRole("button", { name: "前回レビュー以降" }).click();
+  await page.getByText("変更はありません", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "すべての変更", exact: true }).click();
   await change(HELPER).click();
   await page.getByText("モード 100644 → 100755", { exact: true }).waitFor();
   // The new last line has the same text, but is not the reviewed line.

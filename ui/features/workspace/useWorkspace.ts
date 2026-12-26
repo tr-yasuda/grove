@@ -1,3 +1,5 @@
+import { isSinceReview } from "../review/progress.ts";
+import { readReviewPoint } from "../../shared/reviewStorage.ts";
 import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
 import { saveBuffer } from "../editor/saveBuffer.ts";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -389,11 +391,11 @@ export function useWorkspace() {
     const next = cycleTarget(visibleSessions, id, back);
     if (next !== undefined) navigate(next);
   }
-  function compare(branch: string) {
+  function compare(revision: string) {
     if (!canLeaveFile()) return;
     dirty.current = false;
     setEditing(false);
-    setBaseRevision(branch);
+    setBaseRevision(revision);
     setTargetRevision("");
     selectFile("");
     showModal("");
@@ -414,7 +416,8 @@ export function useWorkspace() {
   function refreshChanges() {
     reloadPreview();
     setTargetRevision("");
-    setBaseRevision("");
+    if (!isSinceReview(baseRevision, readReviewPoint(id), !!target))
+      setBaseRevision("");
     invalidateGit((version) => version + 1);
   }
   return {
