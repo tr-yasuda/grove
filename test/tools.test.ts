@@ -37,10 +37,23 @@ test("実行時にビルドコマンドを再構成し、任意の引数を受�
   assert(jobs.some((j) => j.command === "gradle build"));
   const job = jobs.find((j) => j.group === "npm");
   assert(job);
+  const pending = new LocalJob(dir, job.key, () => {});
+  await assert.rejects(
+    pending.run(
+      async () => {
+        project("echo replaced");
+      },
+      async () => {},
+    ),
+    /定義が変更/,
+  );
   project("echo changed");
   for (const key of [job.key, "npm run test:unit"])
     await assert.rejects(
-      new LocalJob(dir, key, () => assert.fail()).run(),
+      new LocalJob(dir, key, () => assert.fail()).run(
+        async () => {},
+        async () => {},
+      ),
       /変更/,
     );
   writeFileSync(file, "{");
@@ -84,7 +97,10 @@ test(
     await assert.rejects(
       new LocalJob(directory, job.key, (kind, text) => {
         if (kind === "output") rejectedOutput += text;
-      }).run(),
+      }).run(
+        async () => {},
+        async () => {},
+      ),
       /タスクが失敗/,
     );
     assert.match(rejectedOutput, /ERR_PNPM_VERIFY_DEPS_BEFORE_RUN/);
@@ -92,11 +108,17 @@ test(
     let output = "";
     await new LocalJob(directory, job.key, (kind, text) => {
       if (kind === "output") output += text;
-    }).run();
+    }).run(
+      async () => {},
+      async () => {},
+    );
     assert.match(output, /0pnpm\//);
     configure("pnpm@9.0.0");
     await assert.rejects(
-      new LocalJob(directory, job.key, () => assert.fail()).run(),
+      new LocalJob(directory, job.key, () => assert.fail()).run(
+        async () => {},
+        async () => {},
+      ),
       /変更/,
     );
     configure("pnpm@https://example.invalid/untrusted.tgz");

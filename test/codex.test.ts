@@ -21,6 +21,12 @@ process.env.PATH =
 process.env.GROVE_FAKE = "1";
 const opts = { timeout: 6000, skip: process.platform === "win32" };
 function noop() {}
+function fixtureCodex(
+  emit: (event: AgentEvent) => void,
+  saveThread: (id: string) => void,
+) {
+  return new Codex(cwd, emit, saveThread, async () => {});
+}
 
 test(
   "CLI が見つからない場合は起動環境の確認を案内し、PATH を直して依頼できる",
@@ -30,14 +36,14 @@ test(
     try {
       process.env.PATH = cwd;
       await assert.rejects(
-        new Codex(cwd, noop, noop).run("unused"),
+        fixtureCodex(noop, noop).run("unused"),
         /codex --version.*PATH.*起動し直して/,
       );
     } finally {
       process.env.PATH = originalPath;
     }
     const events: AgentEvent[] = [];
-    await new Codex(cwd, (event) => events.push(event), noop).run(
+    await fixtureCodex((event) => events.push(event), noop).run(
       "already completed",
     );
     assert(
@@ -68,7 +74,7 @@ exit 1
     );
     process.env.PATH = bin;
     await assert.rejects(
-      new Codex(cwd, noop, noop).run("unused"),
+      fixtureCodex(noop, noop).run("unused"),
       /今回の依頼は送信されていません/,
     );
   },
@@ -80,8 +86,7 @@ test(
   async () => {
     let thread: string | undefined;
     const events: AgentEvent[] = [];
-    const start = new Codex(
-      cwd,
+    const start = fixtureCodex(
       (e) => events.push(e),
       (id) => {
         thread = id;
@@ -101,7 +106,7 @@ test(
       events.some((e) => e.kind === "file" && e.text.includes("hello.ts")),
     );
     assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hi/);
-    await new Codex(cwd, noop, noop).run("fix", thread);
+    await fixtureCodex(noop, noop).run("fix", thread);
     assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hello, world!/);
   },
 );
@@ -111,21 +116,17 @@ test(
   opts,
   async () => {
     const inputs = ["one", "two"];
-    const agent = new Codex(
-      cwd,
-      (e) => {
-        if (!e.id) return;
-        const id = e.id;
-        if (e.kind === "approval") {
-          assert.deepEqual(e.options, ["decline", "accept"]);
-          assert.throws(() => agent.answer(id, "acceptForSession"));
-          agent.answer(id, "decline");
-          assert.throws(() => agent.answer(id, "accept"));
-        }
-        if (e.kind === "input") agent.answer(id, inputs.shift() ?? "");
-      },
-      noop,
-    );
+    const agent = fixtureCodex((e) => {
+      if (!e.id) return;
+      const id = e.id;
+      if (e.kind === "approval") {
+        assert.deepEqual(e.options, ["decline", "accept"]);
+        assert.throws(() => agent.answer(id, "acceptForSession"));
+        agent.answer(id, "decline");
+        assert.throws(() => agent.answer(id, "accept"));
+      }
+      if (e.kind === "input") agent.answer(id, inputs.shift() ?? "");
+    }, noop);
     await agent.run("approval");
     assert.equal(inputs.length, 0);
   },
@@ -136,22 +137,18 @@ test(
   opts,
   async () => {
     const approvals: string[] = [];
-    const agent = new Codex(
-      cwd,
-      (event) => {
-        assert.notEqual(event.kind, "input");
-        if (event.kind !== "approval") return;
-        assert(event.id);
-        approvals.push(event.text);
-        if (approvals.length === 1) assert.match(event.text, /early valid/);
-        else {
-          assert.doesNotMatch(event.text, /foreign/);
-          assert(!event.options?.includes("accept"));
-        }
-        agent.answer(event.id, "decline");
-      },
-      noop,
-    );
+    const agent = fixtureCodex((event) => {
+      assert.notEqual(event.kind, "input");
+      if (event.kind !== "approval") return;
+      assert(event.id);
+      approvals.push(event.text);
+      if (approvals.length === 1) assert.match(event.text, /early valid/);
+      else {
+        assert.doesNotMatch(event.text, /foreign/);
+        assert(!event.options?.includes("accept"));
+      }
+      agent.answer(event.id, "decline");
+    }, noop);
     await agent.run("isolation");
     assert.equal(approvals.length, 2);
   },
@@ -162,8 +159,7 @@ test(
   opts,
   async () => {
     const log: string[] = [];
-    const agent = new Codex(
-      cwd,
+    const agent = fixtureCodex(
       (event) => log.push(`${event.kind}:${event.text}`),
       noop,
     );
@@ -191,7 +187,7 @@ test(
       try {
         let prepared = false;
         await assert.rejects(
-          new Codex(cwd, noop, noop).run("unused", undefined, {
+          fixtureCodex(noop, noop).run("unused", undefined, {
             prepare: async () => {
               prepared = true;
               return noop;
@@ -210,43 +206,39 @@ test(
 
 test("重複したturn/start応答を完了通知として扱わない", opts, async () => {
   await assert.rejects(
-    new Codex(cwd, noop, noop).run("duplicate turn response"),
+    fixtureCodex(noop, noop).run("duplicate turn response"),
     /ターン応答が重複/,
   );
 });
 
 test("未知のメソッドに暗黙の許可を与えない", opts, async () => {
   const events: AgentEvent[] = [];
-  await new Codex(cwd, (e) => events.push(e), noop).run("unsupported");
+  await fixtureCodex((e) => events.push(e), noop).run("unsupported");
   assert(events.some((e) => e.kind === "warning"));
 });
 
 test("中断要求が実行中のターンに届く", opts, async () => {
-  const agent = new Codex(
-    cwd,
-    (e) => {
-      if (e.kind === "delta") agent.interrupt();
-    },
-    noop,
-  );
+  const agent = fixtureCodex((e) => {
+    if (e.kind === "delta") agent.interrupt();
+  }, noop);
   await assert.rejects(agent.run("interrupt"), { name: "AbortError" });
 });
 
 test("ターンの失敗、通信障害、RPCエラーを区別する", opts, async () => {
   await assert.rejects(
-    new Codex(cwd, noop, noop).run("fail"),
+    fixtureCodex(noop, noop).run("fail"),
     /実行に失敗しました（failed）/,
   );
   await assert.rejects(
-    new Codex(cwd, noop, noop).run("disconnect"),
+    fixtureCodex(noop, noop).run("disconnect"),
     /予期せず終了しました（7）。$/,
   );
-  await assert.rejects(new Codex(cwd, noop, noop).run("error"), /Bad turn/);
+  await assert.rejects(fixtureCodex(noop, noop).run("error"), /Bad turn/);
 });
 
 test("認証エラーの再試行で成功した場合はログインを促さない", opts, async () => {
   const events: AgentEvent[] = [];
-  await new Codex(cwd, (event) => events.push(event), noop).run(
+  await fixtureCodex((event) => events.push(event), noop).run(
     "retry succeeded",
   );
   assert(
@@ -267,7 +259,7 @@ test.for(["authentication rejected", "HTTP 401"])(
   opts,
   async (prompt) => {
     const events: AgentEvent[] = [];
-    const agent = new Codex(cwd, (event) => events.push(event), noop);
+    const agent = fixtureCodex((event) => events.push(event), noop);
     await assert.rejects(
       agent.run(prompt),
       /認証.*codex login status.*認証方法/s,
@@ -291,22 +283,18 @@ test(
   async () => {
     let count = 0;
     let stale = "";
-    const agent = new Codex(
-      cwd,
-      (e) => {
-        if (e.kind === "approval" && e.id) {
-          if (++count === 1) assert.match(e.text, /new line/);
-          if (count <= 2) agent.answer(e.id, "accept");
-          else stale = e.id;
-        }
-        if (e.kind === "resolved") {
-          assert.equal(e.id, stale);
-          assert.throws(() => agent.answer(stale, "accept"));
-          count++;
-        }
-      },
-      noop,
-    );
+    const agent = fixtureCodex((e) => {
+      if (e.kind === "approval" && e.id) {
+        if (++count === 1) assert.match(e.text, /new line/);
+        if (count <= 2) agent.answer(e.id, "accept");
+        else stale = e.id;
+      }
+      if (e.kind === "resolved") {
+        assert.equal(e.id, stale);
+        assert.throws(() => agent.answer(stale, "accept"));
+        count++;
+      }
+    }, noop);
     await agent.run("permission");
     assert.equal(count, 4);
   },
@@ -318,32 +306,28 @@ test(
   async () => {
     const seen: string[] = [];
     let revoked = false;
-    const agent = new Codex(
-      cwd,
-      (event) => {
-        if (event.kind === "resolved") {
-          assert.equal(event.id, seen[0]);
-          assert.throws(() => agent.answer(seen[0], "accept"));
-          revoked = true;
-        }
-        if (event.kind !== "approval") return;
-        assert(event.id);
-        seen.push(event.id);
-        if (seen.length === 1) {
-          assert.match(event.text, /before prompt/);
-          assert.equal(event.fileApproval?.changes[0]?.diff, "+before prompt");
-          assert.doesNotMatch(event.text, /initial/);
-        } else {
-          assert(revoked);
-          assert.notEqual(event.id, seen[0]);
-          assert.match(event.text, /after prompt/);
-          assert.equal(event.fileApproval?.changes[0]?.diff, "+after prompt");
-          assert.throws(() => agent.answer(seen[0], "accept"));
-          agent.answer(event.id, "accept");
-        }
-      },
-      noop,
-    );
+    const agent = fixtureCodex((event) => {
+      if (event.kind === "resolved") {
+        assert.equal(event.id, seen[0]);
+        assert.throws(() => agent.answer(seen[0], "accept"));
+        revoked = true;
+      }
+      if (event.kind !== "approval") return;
+      assert(event.id);
+      seen.push(event.id);
+      if (seen.length === 1) {
+        assert.match(event.text, /before prompt/);
+        assert.equal(event.fileApproval?.changes[0]?.diff, "+before prompt");
+        assert.doesNotMatch(event.text, /initial/);
+      } else {
+        assert(revoked);
+        assert.notEqual(event.id, seen[0]);
+        assert.match(event.text, /after prompt/);
+        assert.equal(event.fileApproval?.changes[0]?.diff, "+after prompt");
+        assert.throws(() => agent.answer(seen[0], "accept"));
+        agent.answer(event.id, "accept");
+      }
+    }, noop);
     await agent.run("patch updates");
     assert.equal(seen.length, 2);
   },
@@ -354,13 +338,9 @@ test(
   opts,
   async () => {
     const approvals: AgentEvent[] = [];
-    const agent = new Codex(
-      cwd,
-      (event) => {
-        if (event.kind === "approval") approvals.push(event);
-      },
-      noop,
-    );
+    const agent = fixtureCodex((event) => {
+      if (event.kind === "approval") approvals.push(event);
+    }, noop);
     await assert.rejects(agent.run("duplicate requests"), /重複/);
     assert.equal(approvals.length, 1);
     const promptId = approvals[0].id;
@@ -374,7 +354,7 @@ test(
   opts,
   async () => {
     const acknowledgeCompletion = vi.fn<() => void>();
-    await new Codex(cwd, noop, noop).run("pipe-success", undefined, {
+    await fixtureCodex(noop, noop).run("pipe-success", undefined, {
       prepare: async () => noop,
       success: acknowledgeCompletion,
     });
@@ -385,7 +365,7 @@ test(
   "子孫プロセスがパイプを継承していても予期しない終了を報告する",
   opts,
   async () => {
-    await assert.rejects(new Codex(cwd, noop, noop).run("pipe-crash"), /23/);
+    await assert.rejects(fixtureCodex(noop, noop).run("pipe-crash"), /23/);
   },
 );
 
@@ -395,7 +375,7 @@ test(
   async () => {
     const events: AgentEvent[] = [];
     await assert.rejects(
-      new Codex(cwd, (event) => events.push(event), noop).run("invalid utf8"),
+      fixtureCodex((event) => events.push(event), noop).run("invalid utf8"),
       /UTF-8/,
     );
     assert.deepEqual(events, []);
@@ -405,7 +385,7 @@ test(
   "終端のないフレームが上限を超えたらサーバーの切断を待たずに失敗する",
   opts,
   async () => {
-    const agent = new Codex(cwd, noop, noop);
+    const agent = fixtureCodex(noop, noop);
     try {
       await assert.rejects(agent.run("excessive frame"), /上限/);
     } finally {
@@ -418,7 +398,7 @@ test(
   opts,
   async () => {
     const acknowledgeCompletion = vi.fn<() => void>();
-    await new Codex(cwd, noop, noop).run("final without newline", undefined, {
+    await fixtureCodex(noop, noop).run("final without newline", undefined, {
       prepare: async () => noop,
       success: acknowledgeCompletion,
     });

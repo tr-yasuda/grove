@@ -42,6 +42,7 @@ export class Codex implements TurnAgent {
   private cwd: string;
   private emit: (event: AgentEvent) => void;
   private saveThread: (id: string) => void;
+  private readonly verifyCheckout: () => Promise<void>;
   private child?: ChildProcessWithoutNullStreams;
   private thread?: string;
   private turn?: string;
@@ -57,8 +58,10 @@ export class Codex implements TurnAgent {
     cwd: string,
     emit: (event: AgentEvent) => void,
     saveThread: (id: string) => void,
+    verifyCheckout: () => Promise<void>,
   ) {
     this.cwd = cwd;
+    this.verifyCheckout = verifyCheckout;
     this.emit = emit;
     this.activity = new TurnActivity(emit);
     this.requests = new ServerRequests(
@@ -210,7 +213,7 @@ export class Codex implements TurnAgent {
           this.thread = id;
           // Re-check the checkout after slow thread/start or resume. A process
           // closed while awaiting Git cannot claim notes or send the turn.
-          const dispatch = (commit?: () => void) => {
+          const dispatch = (commit: void | (() => void)) => {
             if (!this.finish || this.stopping) return;
             commit?.();
             this.dispatched = true;
@@ -223,14 +226,12 @@ export class Codex implements TurnAgent {
               },
             });
           };
-          if (hooks)
-            void hooks
-              .prepare()
-              .then(dispatch)
-              .catch((e) =>
-                this.finish?.(e instanceof Error ? e : new Error(String(e))),
-              );
-          else dispatch();
+          const prepared = hooks ? hooks.prepare() : this.verifyCheckout();
+          void prepared
+            .then(dispatch)
+            .catch((e) =>
+              this.finish?.(e instanceof Error ? e : new Error(String(e))),
+            );
         } else if (message.id === requestIds.turn) {
           if (!this.dispatched) throw Error("開始前のターン応答です。");
           if (this.turn) throw Error("ターン応答が重複しています。");

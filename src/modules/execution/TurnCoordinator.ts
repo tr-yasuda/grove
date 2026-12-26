@@ -126,6 +126,12 @@ export class TurnCoordinator {
       this.notify(id);
     };
     const saveThread = (thread: string) => db.setThread(id, thread);
+    const verifyOwner = () => git.assertOwner(cwd, session.repo);
+    const verifyDirectory = () => assertTurnDirectory(cwd, task.checkout);
+    const verifyCheckout = async () => {
+      await verifyOwner();
+      await verifyDirectory();
+    };
     const createAgent = () => {
       if (job) {
         return new LocalJob(cwd, job, (kind, text) => {
@@ -136,13 +142,9 @@ export class TurnCoordinator {
           this.notify(id);
         });
       }
-      if (session.provider === "claude") {
-        return new Claude(cwd, recordAgentEvent, saveThread, async () => {
-          await git.assertOwner(cwd, session.repo);
-          await assertTurnDirectory(cwd, task.checkout);
-        });
-      }
-      return new Codex(cwd, recordAgentEvent, saveThread);
+      return session.provider === "claude"
+        ? new Claude(cwd, recordAgentEvent, saveThread, verifyCheckout)
+        : new Codex(cwd, recordAgentEvent, saveThread, verifyCheckout);
     };
     const task: Task = { cancelled: false, asks: [], agent: createAgent() };
     this.tasks.set(id, task);
@@ -228,7 +230,9 @@ export class TurnCoordinator {
         db.point(id, before, "Before");
         this.notify(id);
         checkCancelled();
-        await task.agent.run(prompt, session.thread || undefined);
+        if (task.agent instanceof LocalJob)
+          await task.agent.run(verifyOwner, verifyDirectory);
+        else await task.agent.run(prompt, session.thread || undefined);
         complete();
       }
     } catch (e) {

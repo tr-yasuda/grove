@@ -32,9 +32,19 @@ assert.equal(thread.params.cwd, cwd);
 const resume = thread.method === "thread/resume";
 if (resume) assert.equal(thread.params.threadId, threadId);
 else assert.equal(thread.method, "thread/start");
+const gate = process.env.GROVE_THREAD_GATE;
+if (gate) {
+  writeFileSync(gate, thread.method);
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(gate + ".resume")) {
+    assert(Date.now() < deadline);
+    await sleep(20);
+  }
+}
 send({ id: thread.id, result: { thread: { id: threadId }, cwd } });
 
 const start = await receive("turn/start");
+if (gate) writeFileSync(gate + ".sent", start.method);
 assert.equal(start.params.threadId, threadId);
 const prompt = start.params.input[0].text;
 assert.equal(resume, prompt === "resume A");
