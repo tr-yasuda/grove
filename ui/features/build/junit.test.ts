@@ -134,3 +134,53 @@ it.each([
     ).toMatchObject({ countMismatch: true, tests: [{ status }] });
   },
 );
+
+it("Node.jsのTODOに併記された例外を保持し、TODOを失敗に数えない", () => {
+  const report = parseJUnitReport(`<testsuites>
+    <testcase name="planned" classname="test" failure="planned failure">
+      <skipped type="todo" message="waiting for fix"/>
+      <failure type="testCodeFailure" message="planned failure">at todo.test.mjs:2:60</failure>
+    </testcase>
+    <testcase name="failed" classname="test">
+      <skipped type="skipped"/>
+      <failure message="ordinary failure"/>
+    </testcase>
+  </testsuites>`);
+  expect(report).toMatchObject({
+    tests: [
+      {
+        name: "planned",
+        status: "todo",
+        details: [
+          { kind: "skipped", type: "todo", message: "waiting for fix" },
+          {
+            kind: "failure",
+            type: "testCodeFailure",
+            message: "planned failure",
+            trace: "at todo.test.mjs:2:60",
+          },
+        ],
+      },
+      { name: "failed", status: "failed" },
+    ],
+  });
+});
+
+it("GoogleTestで無効にした未実行のテストを成功に数えない", () => {
+  const report =
+    parseJUnitReport(`<testsuites tests="2" failures="0" disabled="1" errors="0">
+    <testsuite name="SuccessfulTest" tests="1" failures="0" disabled="0" skipped="0" errors="0">
+      <testcase name="Succeeds" status="run" result="completed" classname="SuccessfulTest"/>
+    </testsuite>
+    <testsuite name="DisabledTest" tests="1" failures="0" disabled="1" skipped="0" errors="0">
+      <testcase name="DISABLED_test_not_run" status="notrun" result="suppressed" classname="DisabledTest"/>
+    </testsuite>
+  </testsuites>`);
+  expect(report).toMatchObject({
+    countMismatch: false,
+    tests: [
+      { name: "Succeeds", status: "passed" },
+      { name: "DISABLED_test_not_run", status: "notRun", details: [] },
+    ],
+  });
+});

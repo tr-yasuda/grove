@@ -9,7 +9,14 @@ const detailKinds = [
 ] as const;
 
 type DetailKind = (typeof detailKinds)[number];
-export type JUnitStatus = "passed" | "failed" | "error" | "skipped" | "flaky";
+export type JUnitStatus =
+  | "passed"
+  | "failed"
+  | "error"
+  | "skipped"
+  | "flaky"
+  | "todo"
+  | "notRun";
 
 export type JUnitTest = {
   name: string;
@@ -49,9 +56,16 @@ function checkXmlDeclarations(text: string) {
   }
 }
 
-function caseStatus(details: JUnitTest["details"]): JUnitStatus {
+function caseStatus(
+  details: JUnitTest["details"],
+  reportedStatus: string | null,
+): JUnitStatus {
+  // Node.js records a thrown TODO as a failure detail without counting it as a failure.
+  const todo = details.some(
+    ({ kind, type }) => kind === "skipped" && type === "todo",
+  );
   const finalIssue = details.find(
-    ({ kind }) => kind === "failure" || kind === "error",
+    ({ kind }) => kind === "error" || (kind === "failure" && !todo),
   );
   if (finalIssue) return finalIssue.kind === "failure" ? "failed" : "error";
   const failedRetry = details.find(
@@ -59,6 +73,8 @@ function caseStatus(details: JUnitTest["details"]): JUnitStatus {
   );
   if (failedRetry)
     return failedRetry.kind === "rerunFailure" ? "failed" : "error";
+  if (todo) return "todo";
+  if (reportedStatus === "notrun") return "notRun";
   if (details.some(({ kind }) => kind === "skipped")) return "skipped";
   if (
     details.some(({ kind }) => kind === "flakyFailure" || kind === "flakyError")
@@ -101,7 +117,7 @@ function readCase(
   return {
     name: element.getAttribute("name") ?? "",
     className: element.getAttribute("classname") || suiteName,
-    status: caseStatus(details),
+    status: caseStatus(details, element.getAttribute("status")),
     details,
   };
 }
@@ -113,6 +129,7 @@ function suiteCountsDiffer(suite: Element, tests: JUnitTest[]) {
     ["errors", tests.filter(({ status }) => status === "error").length],
     ["skipped", tests.filter(({ status }) => status === "skipped").length],
     ["flakes", tests.filter(({ status }) => status === "flaky").length],
+    ["disabled", tests.filter(({ status }) => status === "notRun").length],
   ] as const;
   return observed.some(([field, count]) => {
     const declared = suite.getAttribute(field)?.trim();

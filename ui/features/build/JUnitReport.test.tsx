@@ -161,3 +161,33 @@ it("再試行でスキップされたテストの過去の失敗を成功と表�
   fireEvent.click(screen.getByText("conditional"));
   expect(screen.getByText("以前の試行で失敗")).toBeTruthy();
 });
+
+it("TODOと未実行を区別し、失敗への絞り込みから除外する", async () => {
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async (key: string) =>
+      key === "read"
+        ? `<testsuite tests="3" failures="1" disabled="1" skipped="0">
+          <testcase name="planned">
+            <skipped type="todo" message="waiting for fix"/>
+            <failure message="planned failure">at todo.test.mjs:2:60</failure>
+          </testcase>
+          <testcase name="disabled" status="notrun" result="suppressed"/>
+          <testcase name="failed"><failure message="ordinary failure"/></testcase>
+        </testsuite>`
+        : [],
+    ),
+  });
+  render(<RunTasks {...props} />);
+  openReport();
+  setReportPath("suite.xml");
+  loadReport();
+  expect(await screen.findByText("TODO 1")).toBeTruthy();
+  expect(screen.getByText("未実行 1")).toBeTruthy();
+  expect(screen.getByText("失敗 1")).toBeTruthy();
+  fireEvent.click(screen.getByText("planned"));
+  expect(screen.getByText("at todo.test.mjs:2:60")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "失敗とエラーのみ" }));
+  expect(screen.getByText("failed")).toBeTruthy();
+  expect(screen.queryByText("planned")).toBeNull();
+  expect(screen.queryByText("disabled")).toBeNull();
+});

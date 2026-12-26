@@ -3,13 +3,21 @@ import { tr } from "../../shared/ja.ts";
 import type { JUnitStatus, JUnitTest } from "./junit.ts";
 
 const TESTS_PER_PAGE = 30;
-const statuses = ["passed", "failed", "error", "skipped", "flaky"] as const;
+const standardStatuses = [
+  "passed",
+  "failed",
+  "error",
+  "skipped",
+  "flaky",
+] as const;
 const statusLabels = {
   passed: tr("成功", "Passed"),
   failed: tr("失敗", "Failed"),
   error: tr("エラー", "Errors"),
   skipped: tr("スキップ", "Skipped"),
   flaky: tr("再試行で成功", "Passed on retry"),
+  todo: "TODO",
+  notRun: tr("未実行", "Not run"),
 };
 
 const detailLabels = {
@@ -89,8 +97,13 @@ export function JUnitResults({ tests }: { tests: JUnitTest[] }) {
     error: 0,
     skipped: 0,
     flaky: 0,
+    todo: 0,
+    notRun: 0,
   };
   for (const { status } of tests) totals[status]++;
+  const statuses: JUnitStatus[] = [...standardStatuses];
+  if (totals.todo) statuses.push("todo");
+  if (totals.notRun) statuses.push("notRun");
   const nameQuery = query.trim().toLowerCase();
   const matching = tests
     .map((test, index) => ({ test, index }))
