@@ -42,6 +42,10 @@ export function Palette({
     queryChanged,
   } = usePaletteSearch({ sessions, meta, commands, bindings });
   const hasScrolled = useRef(false);
+  const keyboardSelection = useRef(false);
+  const stopFollowing = () => {
+    keyboardSelection.current = false;
+  };
   const [navigation, setNavigation] = useState(0);
   const revealSelection = useEffectEvent(() => {
     if (selectedIndex === 0 && !hasScrolled.current) return;
@@ -137,10 +141,19 @@ export function Palette({
     ],
   );
   const title = ja(commands ? "Commands" : "Search everywhere");
-  // Background refreshes can move a row without a navigation intent.
+  // Keep a keyboard selection visible as the filtered list changes. An
+  // explicit scroll gesture takes precedence until the next navigation key.
+  const lastReveal = useRef({ navigation, scrollKey });
   useEffect(() => {
-    revealSelection();
-  }, [navigation, scrollKey]);
+    const last = lastReveal.current;
+    if (
+      keyboardSelection.current ||
+      navigation !== last.navigation ||
+      scrollKey !== last.scrollKey
+    )
+      revealSelection();
+    lastReveal.current = { navigation, scrollKey };
+  }, [navigation, scrollKey, selectedIndex]);
   return (
     <section className="palette" aria-label={title}>
       <div className="bar">
@@ -166,7 +179,10 @@ export function Palette({
                   "Search sessions, files, history, branches…",
                 )
           }
-          onChange={queryChanged}
+          onChange={() => {
+            stopFollowing();
+            queryChanged();
+          }}
           onKeyDown={(keyEvent) => {
             if (isCompositionKey(keyEvent.nativeEvent)) return;
             if (
@@ -193,6 +209,7 @@ export function Palette({
             const nextIndex = indexByKey[keyEvent.key];
             if (typeof nextIndex === "number") {
               keyEvent.preventDefault();
+              keyboardSelection.current = true;
               setSelectedIndex(nextIndex);
               setNavigation((value) => value + 1);
             }
@@ -202,6 +219,9 @@ export function Palette({
       <div
         className="results"
         style={{ maxHeight: `${LIST_HEIGHT_VH}vh` }}
+        onWheel={stopFollowing}
+        onPointerDown={stopFollowing}
+        onTouchStart={stopFollowing}
         onScroll={() => {
           hasScrolled.current = true;
           setExpanded(true);
