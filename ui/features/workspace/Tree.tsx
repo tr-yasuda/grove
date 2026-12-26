@@ -1,6 +1,6 @@
 import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
 import { reviewState, type Viewed } from "../review/progress.ts";
-import { useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
@@ -26,21 +26,50 @@ const changeType: Record<string, string> = {
 };
 export function Tree(props: Props & { review?: ReviewScope }) {
   const { review, editing } = props;
+  const focusRequest = useRef<string | undefined>(undefined);
+  const scope = JSON.stringify([review?.session, review?.base]);
+  const restoreFocus = useCallback(
+    (region: HTMLElement) => {
+      const requested = focusRequest.current;
+      focusRequest.current = undefined;
+      if (requested !== scope || document.activeElement !== document.body)
+        return;
+      // The new comparison can still be loading. Tab enters the list once ready.
+      const row = region.querySelector<HTMLButtonElement>(
+        'button[tabindex="0"]',
+      );
+      (row ?? region).focus();
+    },
+    [scope],
+  );
   if (!review || editing) return <TreeRows {...props} />;
   return (
     <ReviewProgress
-      key={JSON.stringify([review.session, review.base])}
+      key={scope}
       {...review}
+      from={(revision) => {
+        focusRequest.current = JSON.stringify([
+          review.session,
+          revision || review.defaultBase,
+        ]);
+        review.from(revision);
+      }}
       changes={props.changes}
       current={props.current}
     >
       {(changes, viewed) => (
-        <TreeRows {...props} changes={changes} viewed={viewed} />
+        <TreeRows
+          {...props}
+          changes={changes}
+          viewed={viewed}
+          restoreFocus={restoreFocus}
+        />
       )}
     </ReviewProgress>
   );
 }
 function TreeRows({
+  restoreFocus,
   viewed,
   editing,
   changes,
@@ -49,7 +78,7 @@ function TreeRows({
   dir,
   folder,
   view,
-}: Props & { viewed?: Viewed }) {
+}: Props & { viewed?: Viewed; restoreFocus?: (region: HTMLElement) => void }) {
   const count = editing ? files.length : changes.length;
   const entries = editing ? files : changes;
   const selectedIndex = useMemo(() => {
@@ -76,6 +105,9 @@ function TreeRows({
     dir,
     files,
   });
+  useLayoutEffect(() => {
+    if (container.current) restoreFocus?.(container.current);
+  }, [container, restoreFocus]);
   function enter(next: string) {
     requestFolder(next);
     folder(next);
@@ -199,6 +231,7 @@ function TreeRows({
           : tr("変更ファイル", "Changed files")
       }
       ref={container}
+      tabIndex={editing ? undefined : -1}
       onScroll={(event) => setOffset(event.currentTarget.scrollTop)}
     >
       {editing && dir && (

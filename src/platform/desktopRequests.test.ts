@@ -82,6 +82,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     jobs: [""],
     inspect: [null],
     worktreeUsage: [sessionId, "/foreign"],
+    partialPaths: [sessionId, "HEAD"],
     partialPreview: [sessionId, "a", "HEAD"],
     partialApply: [sessionId, "a", comment.base, comment.target, -1, "stage"],
     partialLast: [],
@@ -101,6 +102,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     snapshotFile: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
+    partialPaths: invalidRevision,
     partialPreview: invalidRevision,
   };
   for (const operation of Object.keys(

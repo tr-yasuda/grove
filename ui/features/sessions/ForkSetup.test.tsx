@@ -68,6 +68,7 @@ it("分岐元に残った承認は閲覧だけで回答できない", async () =
   vi.stubGlobal("grove", { invoke });
   render(
     <ForkHistory
+      agent="Codex"
       id="child"
       origin={{ source: "parent", tree, until: 10, name: "親" }}
     />,

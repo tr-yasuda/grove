@@ -182,6 +182,7 @@ export function Activity({
           <>
             {filter === "Activity" && detail.origin && (
               <ForkHistory
+                agent={agent}
                 key={sessionId}
                 id={sessionId}
                 origin={detail.origin}

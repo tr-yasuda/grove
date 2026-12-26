@@ -9,10 +9,12 @@ const PAGE_SIZE = 150;
 const SHORT_REVISION_LENGTH = 10;
 function HistoryPage({
   id,
+  agent,
   cursor,
   page,
 }: {
   id: string;
+  agent: string;
   cursor: number;
   page: (cursor: number) => void;
 }) {
@@ -50,15 +52,17 @@ function HistoryPage({
           {tr("分岐元の以前の履歴", "Older source activity")}
         </button>
       )}
-      <ActivityLog events={events} filter="Activity" />
+      <ActivityLog agent={agent} events={events} filter="Activity" />
     </>
   );
 }
 export function ForkHistory({
   id,
+  agent,
   origin,
 }: {
   id: string;
+  agent: string;
   origin: ForkOrigin;
 }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +85,13 @@ export function ForkHistory({
               {tr("分岐時点に戻る", "Back to the fork")}
             </button>
           )}
-          <HistoryPage key={cursor} id={id} cursor={cursor} page={page} />
+          <HistoryPage
+            agent={agent}
+            key={cursor}
+            id={id}
+            cursor={cursor}
+            page={page}
+          />
         </div>
       )}
     </section>

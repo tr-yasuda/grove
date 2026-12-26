@@ -1,4 +1,24 @@
-import { gitText } from "./cli.ts";
+import { git, gitText, nulFields } from "./cli.ts";
+import { revision } from "./validation.ts";
+
+// Compare the displayed worktree snapshot directly to the index. Renames,
+// additions and deletions do not have a matching file on both sides.
+export async function partialPaths(cwd: string, target: string) {
+  return nulFields(
+    await git(cwd, [
+      "diff",
+      "--cached",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--name-only",
+      "--diff-filter=M",
+      "-z",
+      revision(target),
+      "--",
+    ]),
+  );
+}
 
 export type PartialAction = "stage" | "discard";
 type Span = { start: number; count: number };
