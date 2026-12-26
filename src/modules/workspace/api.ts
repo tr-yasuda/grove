@@ -8,6 +8,8 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import { git as gitCommand } from "../git/cli.ts";
+import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
@@ -124,6 +126,58 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    testSource: async (
+      id: string,
+      runId: string,
+      before: string,
+      path: string,
+    ) => {
+      const cwd = await ownedCwd(id);
+      const after = store.testAfterRevision(id, runId, before);
+      if (!after) return { unavailable: "unchecked" as const };
+      validatePath(path);
+      try {
+        if (
+          before !== after &&
+          (
+            await gitCommand(cwd, [
+              "--no-replace-objects",
+              "diff",
+              "--name-only",
+              "--no-renames",
+              "-z",
+              revision(before),
+              revision(after),
+              "--",
+              path,
+            ])
+          ).length > 0
+        )
+          return { unavailable: "changed" as const };
+        for (const tree of new Set([before, after])) {
+          // A driver can be named "unspecified" or "unset". Only --all
+          // distinguishes an absent filter from a driver with that name.
+          const attributes = await gitCommand(cwd, [
+            "--no-replace-objects",
+            "check-attr",
+            `--source=${revision(tree)}`,
+            "-z",
+            "--all",
+            "--",
+            path,
+          ]);
+          // Only attribute names are ASCII. Values can contain arbitrary bytes.
+          const fields = attributes.toString("latin1").split("\0");
+          if (
+            fields.some((field, index) => index % 3 === 1 && field === "filter")
+          )
+            return { unavailable: "filtered" as const };
+        }
+      } catch {
+        return { unavailable: "unchecked" as const };
+      }
+      return snapshotFile(cwd, before, path);
+    },
     diff: async (
       id: string,
       base: string,

@@ -91,7 +91,9 @@ async function readEntry(
   purpose: "diagnostic" | "diff",
 ) {
   validatePath(path);
+  const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
   const entry = await gitText(cwd, [
+    ...options,
     "ls-tree",
     "--long",
     "-z",
@@ -110,5 +112,8 @@ async function readEntry(
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");
   assertEditorSize(Number(size));
-  return { exists: true, text: text(await git(cwd, ["cat-file", "blob", id])) };
+  return {
+    exists: true,
+    text: text(await git(cwd, [...options, "cat-file", "blob", id])),
+  };
 }
