@@ -12,6 +12,8 @@ import type {
   TextSearch,
 } from "../../../src/modules/workspace/searchText.ts";
 import { Search } from "../../shared/icons.ts";
+import { TextReplacement } from "./TextReplacement.tsx";
+import type { ReplacementResult } from "../../../src/modules/workspace/projectReplace.ts";
 import type { TodoSearchFilters } from "../../../src/modules/workspace/searchTodos.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
@@ -25,6 +27,7 @@ export function WorktreeSearch({
   error,
   clearError,
   open,
+  replacement,
 }: {
   comments: boolean;
   session: string;
@@ -32,6 +35,12 @@ export function WorktreeSearch({
   worktree: string;
   error: string;
   clearError: () => void;
+  replacement?: {
+    writable: boolean;
+    editedPath: (paths: string[]) => string | undefined;
+    filesChanged: (paths: string[]) => void;
+    onBusy: (busy: boolean) => void;
+  };
   open: (
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
@@ -44,6 +53,13 @@ export function WorktreeSearch({
   const [report, setReport] = useState<{ query: string; data?: TextSearch }>();
   const [pending, setPending] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const [replacementBusy, setReplacementBusy] = useState(false);
+  const [searchGeneration, setSearchGeneration] = useState(0);
+  const [replacementHistory, setReplacementHistory] =
+    useState<ReplacementResult>();
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const historyRequest = useRef(0);
   const [selected, select] = useState(0);
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -96,11 +112,25 @@ export function WorktreeSearch({
             );
   }
 
+  async function toggleReplacement() {
+    setReplacing(!replacing);
+    if (replacing || historyLoaded) return;
+    setHistoryLoaded(true);
+    const request = ++historyRequest.current;
+    try {
+      const result = await call("textReplacementStatus", session);
+      if (request === historyRequest.current) setReplacementHistory(result);
+    } catch {
+      if (request === historyRequest.current) setHistoryLoaded(false);
+    }
+  }
+
   async function submit(cursor?: SearchTextCursor) {
     if (
       (!comments && !query) ||
       activeRequest.current ||
       opening ||
+      replacementBusy ||
       composing.current
     )
       return;
@@ -109,6 +139,7 @@ export function WorktreeSearch({
     clearError();
     input.current?.focus();
     setReport(undefined);
+    if (!cursor) setSearchGeneration((previous) => previous + 1);
     setPending(true);
     select(0);
     try {
@@ -168,9 +199,9 @@ export function WorktreeSearch({
           aria-label={inputLabel}
           aria-autocomplete="list"
           aria-controls={listId}
-          aria-expanded={results.length > 0}
+          aria-expanded={!replacing && results.length > 0}
           aria-activedescendant={
-            results.length > 0 ? optionId(selected) : undefined
+            !replacing && results.length > 0 ? optionId(selected) : undefined
           }
           autoComplete="off"
           spellCheck={false}
@@ -178,7 +209,7 @@ export function WorktreeSearch({
             comments ? inputLabel : tr("検索する文字列", "Text to find")
           }
           maxLength={512}
-          readOnly={opening}
+          readOnly={opening || replacementBusy}
           value={query}
           onCompositionStart={() => {
             composing.current = true;
@@ -196,13 +227,13 @@ export function WorktreeSearch({
               return;
             if (event.key === "Enter") {
               event.preventDefault();
-              if (results.length > 0) void openResult(selected);
-              else void submit(current?.next);
+              if (!replacing && results.length > 0) void openResult(selected);
+              else void submit(replacing ? undefined : current?.next);
               return;
             }
             const direction =
               event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-            if (direction && results.length > 0) {
+            if (!replacing && direction && results.length > 0) {
               event.preventDefault();
               const next =
                 (selected + direction + results.length) % results.length;
@@ -216,7 +247,9 @@ export function WorktreeSearch({
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={(!comments && !query) || pending || opening}
+          disabled={
+            (!comments && !query) || pending || opening || replacementBusy
+          }
         >
           {tr("検索", "Search")}
         </button>
@@ -282,6 +315,45 @@ export function WorktreeSearch({
           </label>
         </div>
       )}
+      {!comments && replacement && (
+        <div className="flex justify-end border-b border-grove-line px-3 py-1 text-xs">
+          <button
+            type="button"
+            disabled={opening || replacementBusy}
+            onClick={() => void toggleReplacement()}
+          >
+            {replacing
+              ? tr("一致行を開く", "Open matching lines")
+              : tr("置換対象を選ぶ", "Select replacements")}
+          </button>
+        </div>
+      )}
+      {replacing && replacement && (
+        <TextReplacement
+          session={session}
+          worktree={worktree}
+          query={query}
+          rows={results}
+          searchPending={pending}
+          searchGeneration={searchGeneration}
+          last={replacementHistory}
+          setLast={(result) => {
+            historyRequest.current++;
+            setReplacementHistory(result);
+          }}
+          {...replacement}
+          filesChanged={(paths) => {
+            setReport(undefined);
+            setSearchGeneration((previous) => previous + 1);
+            select(0);
+            replacement.filesChanged(paths);
+          }}
+          onBusy={(busy) => {
+            setReplacementBusy(busy);
+            replacement.onBusy(busy);
+          }}
+        />
+      )}
       <div
         id={listId}
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Native options cannot display both a path and a highlighted excerpt.
@@ -289,7 +361,7 @@ export function WorktreeSearch({
         aria-label={tr("本文の一致行", "Matching lines")}
         aria-busy={pending || opening}
         className="results max-h-[50vh] overflow-y-auto"
-        hidden={results.length === 0}
+        hidden={replacing || results.length === 0}
       >
         {results.map((result, index) => (
           <button
@@ -359,7 +431,7 @@ export function WorktreeSearch({
             "Couldn't search the files. Check the worktree and try again.",
           )}
         </div>
-      ) : (
+      ) : replacing && replacementHistory && !pending && !current ? null : (
         <output className="hint block text-xs">
           {status}
           {current?.limit && (
@@ -391,7 +463,7 @@ export function WorktreeSearch({
         <div className="flex justify-end border-t border-grove-line px-3 py-1.5">
           <button
             type="button"
-            disabled={opening}
+            disabled={opening || replacementBusy}
             onClick={() => void submit(current.next)}
           >
             {tr("続きを検索", "Search next")}

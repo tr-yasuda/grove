@@ -20,6 +20,7 @@ import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
+import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
@@ -29,6 +30,7 @@ export class Service {
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
   private readonly prettier: PrettierFormats;
+  private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
@@ -53,6 +55,13 @@ export class Service {
     this.nodeRuns = new NodeRuns(
       this.store,
       (id) => turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id),
+    );
+    this.replacements = new ProjectReplace(
+      this.store,
+      (id) =>
+        this.turns.isClosing ||
+        this.tasks.has(id) ||
+        this.turns.hasPendingOutcome(id),
     );
     this.api = this.compose();
   }
@@ -87,6 +96,10 @@ export class Service {
       this.nodeRuns.shutdown(),
     ]);
   }
+  resetReplacementPreview() {
+    this.replacements.resetPreview();
+  }
+
   cancelComposeRequests() {
     this.composeServices.cancelAll();
   }
@@ -148,6 +161,7 @@ export class Service {
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
       ),
+      ...this.replacements.api,
       ...this.eslint.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,

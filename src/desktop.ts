@@ -87,6 +87,7 @@ export async function start() {
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
+    service.resetReplacementPreview();
     service.cancelComposeRequests();
   }
   wc.on("did-navigate", resetRendererRequests);
@@ -132,6 +133,11 @@ export async function start() {
         key === "stageConflict" ||
         key === "partialApply" ||
         key === "partialUndo" ||
+        key === "previewTextReplacement" ||
+        key === "applyTextReplacement" ||
+        key === "textReplacementStatus" ||
+        key === "readTextReplacementBackup" ||
+        key === "restoreTextReplacement" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
