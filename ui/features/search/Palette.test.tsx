@@ -234,3 +234,34 @@ it("先頭の待機が解消しても選択中のセッションを維持する"
   fireEvent.keyDown(field, { key: "Enter" });
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
 });
+
+it("手動スクロールでは先頭に戻らず、先頭への追加後も初期選択が変わらない", () => {
+  const { select, field, view } = setup();
+  function show(ids: string[]) {
+    const sessions = ids.map((id) => ({
+      id,
+      name: id,
+      base: "base",
+      repo: "/repo",
+      cwd: "/" + id,
+      state: "waiting" as const,
+      archived: 0,
+    }));
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={sessions}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  show(["B", "C"]);
+  fireEvent.change(field, { target: { value: "@waiting" } });
+  vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  fireEvent.scroll(screen.getByRole("listbox"));
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  show(["A", "B", "C"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
+});

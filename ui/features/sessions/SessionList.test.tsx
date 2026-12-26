@@ -173,3 +173,13 @@ it("要対応の絞り込みを解除すると実行中のセッションに戻�
   await user.click(toggle);
   expect(screen.getByText("Web")).toBeTruthy();
 });
+
+it("要対応に切り替えた後のアーカイブ応答では一覧を切り替えない", async () => {
+  const { invoke, showArchive, archiveButton, user } = archiveFixture();
+  const first = deferred<void>();
+  invoke.mockReturnValueOnce(first.promise);
+  await user.click(archiveButton());
+  await user.click(screen.getByRole("button", { name: /要対応/ }));
+  await act(async () => first.resolve());
+  expect(showArchive).not.toHaveBeenCalled();
+});
