@@ -99,8 +99,8 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
               ))}
               <p>
                 {tr(
-                  "行コメント（先頭100件まで。古い指摘を含む）",
-                  "Inline comments (first 100, including old feedback)",
+                  "レビューコメント（先頭100件まで。古い指摘を含む）",
+                  "Review comments (first 100, including old feedback)",
                 )}
               </p>
               {data.comments.map((c, i) => (

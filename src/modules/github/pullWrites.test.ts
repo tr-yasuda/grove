@@ -446,3 +446,21 @@ it.each([true, false])(
     expect(exec).toHaveBeenCalledTimes(5);
   },
 );
+
+it("行番号がないファイル単位のコメントも PR と一緒に取得できる", async () => {
+  const comment = {
+    path: "file.ts",
+    subject_type: "file",
+    body: "確認",
+    user: null,
+  };
+  exec
+    .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies(detail))
+    .mockResolvedValueOnce(replies([comment]));
+  const result = await githubPull(store, id, { kind: "read" });
+  expect(result?.pr?.number).toBe(pr.number);
+  expect(result?.comments).toEqual([
+    { path: "file.ts", body: "確認", user: null, line: null },
+  ]);
+});

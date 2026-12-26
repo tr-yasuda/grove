@@ -48,7 +48,7 @@ export const pullRequest = z.discriminatedUnion("kind", [
     baseName: branch,
   }),
 ]);
-const result = z.object({
+const listedPull = z.object({
   number: z.int().positive(),
   title: z.string(),
   url: z.url(),
@@ -92,8 +92,17 @@ const pullDetail = z.object({
   head: pullRef,
   base: pullRef,
 });
+const pullComments = z.array(
+  z.object({
+    path: z.string(),
+    line: z.int().nullable().default(null),
+    body: z.string(),
+    user: z.object({ login: z.string() }).nullable(),
+  }),
+);
+const remoteRef = z.object({ object: z.object({ sha: id }) });
 const exec = promisify(execFile);
-const fields = Object.keys(result.shape).join(",");
+const fields = Object.keys(listedPull.shape).join(",");
 export function originName(url: string) {
   const match =
     /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(
@@ -103,7 +112,7 @@ export function originName(url: string) {
     throw Error("github.com の origin が必要です。");
   return name.parse(match[1]);
 }
-export function ready(pr: z.infer<typeof result>, head: string) {
+export function ready(pr: z.infer<typeof listedPull>, head: string) {
   const checks = pr.statusCheckRollup ?? [];
   return canMerge(
     pr.headRefOid === head,
@@ -193,26 +202,22 @@ async function performPull(
     }
   }
   const scope = ["--repo", "github.com/" + repository];
-  const read = async () => {
-    const prs = z
-      .array(result)
-      .parse(
-        JSON.parse(
-          await gh([
-            "pr",
-            "list",
-            ...scope,
-            "--head",
-            current,
-            "--state",
-            "open",
-            "--limit",
-            "2",
-            "--json",
-            fields,
-          ]),
-        ),
-      );
+  const repoPath = `repos/${repository}`;
+  async function findOpenPull() {
+    const response = await gh([
+      "pr",
+      "list",
+      ...scope,
+      "--head",
+      current,
+      "--state",
+      "open",
+      "--limit",
+      "2",
+      "--json",
+      fields,
+    ]);
+    const prs = z.array(listedPull).parse(JSON.parse(response));
     if (prs.some((pr) => pr.isCrossRepository || pr.headRefName !== current))
       throw Error("フォークの PR は GitHub で確認してください。");
     if (prs.length > 1)
@@ -220,14 +225,11 @@ async function performPull(
         "このブランチに複数の PR があります。GitHub で確認してください。",
       );
     return prs[0] ?? null;
-  };
+  }
   const changed = () =>
     Error("PR、承認または CI が変わりました。再取得してください。");
-  async function withBase(pr: z.infer<typeof result>) {
-    const response = await gh([
-      "api",
-      "repos/" + repository + "/pulls/" + pr.number,
-    ]);
+  async function withBase(pr: z.infer<typeof listedPull>) {
+    const response = await gh(["api", `${repoPath}/pulls/${pr.number}`]);
     const detail = pullDetail.safeParse(JSON.parse(response)).data;
     if (
       !detail ||
@@ -253,47 +255,24 @@ async function performPull(
     };
   }
   if (request.kind === "read") {
-    const listed = await read();
-    const pr = listed ? await withBase(listed) : null;
-    const comments = pr
-      ? z
-          .array(
-            z.object({
-              path: z.string(),
-              line: z.int().nullable(),
-              body: z.string(),
-              user: z.object({ login: z.string() }).nullable(),
-            }),
-          )
-          .parse(
-            JSON.parse(
-              await gh([
-                "api",
-                "repos/" +
-                  repository +
-                  "/pulls/" +
-                  pr.number +
-                  "/comments?per_page=100",
-              ]),
-            ),
-          )
-      : [];
-    return { ...context, pr, comments, mergeable: !!pr && ready(pr, head) };
+    const listed = await findOpenPull();
+    if (!listed)
+      return { ...context, pr: null, comments: [], mergeable: false };
+    const pr = await withBase(listed);
+    const response = await gh([
+      "api",
+      `${repoPath}/pulls/${pr.number}/comments?per_page=100`,
+    ]);
+    const comments = pullComments.parse(JSON.parse(response));
+    return { ...context, pr, comments, mergeable: ready(pr, head) };
   }
   if (request.kind === "create") {
-    const remote = z
-      .object({ object: z.object({ sha: id }) })
-      .parse(
-        JSON.parse(
-          await gh([
-            "api",
-            "repos/" +
-              repository +
-              "/git/ref/heads/" +
-              current.split("/").map(encodeURIComponent).join("/"),
-          ]),
-        ),
-      );
+    const encodedBranch = current.split("/").map(encodeURIComponent).join("/");
+    const response = await gh([
+      "api",
+      `${repoPath}/git/ref/heads/${encodedBranch}`,
+    ]);
+    const remote = remoteRef.parse(JSON.parse(response));
     if (remote.object.sha !== head)
       throw Error("先に対象のコミットを origin へ push してください。");
     await confirmWorkspace();
@@ -310,41 +289,41 @@ async function performPull(
       "--body",
       request.body,
     ]);
-  } else {
-    const confirmPull = async () => {
-      const pr = await read();
-      if (
-        !pr ||
-        pr.number !== request.number ||
-        pr.baseRefName !== request.baseName ||
-        !ready(pr, head)
-      )
-        throw changed();
-      return pr;
-    };
-    const pr = await withBase(await confirmPull());
-    if (pr.baseRefOid !== request.base || !ready(pr, head)) throw changed();
-    // REST has no review decision or CI rollup. Recheck both after the extra request.
-    await confirmPull();
-    await confirmWorkspace();
-    // Never fall back to gh pr merge: it may enqueue or enable auto-merge.
-    const response = await gh([
-      "api",
-      "--method",
-      "PUT",
-      "repos/" + repository + "/pulls/" + pr.number + "/merge",
-      "-f",
-      "sha=" + head,
-      "-f",
-      "merge_method=" + request.method,
-    ]);
-    try {
-      z.object({ merged: z.literal(true) }).parse(JSON.parse(response));
-    } catch {
-      throw Error(
-        "直接マージの完了を確認できません。GitHub で結果とマージ条件を確認してください。",
-      );
-    }
+    return null;
+  }
+  const confirmPull = async () => {
+    const pr = await findOpenPull();
+    if (
+      !pr ||
+      pr.number !== request.number ||
+      pr.baseRefName !== request.baseName ||
+      !ready(pr, head)
+    )
+      throw changed();
+    return pr;
+  };
+  const pr = await withBase(await confirmPull());
+  if (pr.baseRefOid !== request.base || !ready(pr, head)) throw changed();
+  // REST has no review decision or CI rollup. Recheck both after the extra request.
+  await confirmPull();
+  await confirmWorkspace();
+  // Never fall back to gh pr merge: it may enqueue or enable auto-merge.
+  const response = await gh([
+    "api",
+    "--method",
+    "PUT",
+    `${repoPath}/pulls/${pr.number}/merge`,
+    "-f",
+    "sha=" + head,
+    "-f",
+    "merge_method=" + request.method,
+  ]);
+  try {
+    z.object({ merged: z.literal(true) }).parse(JSON.parse(response));
+  } catch {
+    throw Error(
+      "直接マージの完了を確認できません。GitHub で結果とマージ条件を確認してください。",
+    );
   }
   return null;
 }
