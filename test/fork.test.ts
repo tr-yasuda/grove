@@ -58,7 +58,7 @@ test(
   { timeout: 20000 },
   async (context) => {
     const { service, git, repo, restart } = fixture(context);
-    const parent = await service.api.create(repo, "親");
+    const parent = await service.api.create(repo, "親", "claude");
     service.store.setThread(parent.id, "private-thread");
     service.store.log(parent.id, "approval", "confirm");
     writeFileSync(join(parent.cwd, "feature.txt"), "checkpoint");
@@ -100,6 +100,7 @@ test(
     const reopened = restart();
     const detail = reopened.api.detail(child.id);
     assert.equal(reopened.store.get(child.id).thread, null);
+    assert.equal(reopened.store.get(child.id).provider, "claude");
     assert.equal(reopened.store.get(parent.id).thread, "private-thread");
     assert.equal(reopened.api.detail(parent.id).notes.length, 1);
     assert.deepEqual(detail.asks, []);

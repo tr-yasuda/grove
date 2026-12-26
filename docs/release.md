@@ -12,7 +12,7 @@ inputs.grove.url = "https://github.com/tr-yasuda/grove/archive/refs/heads/develo
 home.packages = [ grove.packages.x86_64-linux.default ];
 ```
 
-構成をビルドして適用し、アプリ一覧の「Grove ADE」か `grove` から起動する。Codex は既存の CLI と認証を使う。端末からだけ接続できる場合はデスクトップセッションの PATH を確認する。
+構成をビルドして適用し、アプリ一覧の「Grove ADE」か `grove` から起動する。Codex と Claude Code はそれぞれ既存の CLI と認証を使う。端末からだけ接続できる場合はデスクトップセッションの PATH を確認する。
 
 `development` は main の Linux 配布と Nix ビルドが成功したコミットを指す。更新時は `nix flake update grove` を実行し、lock の差分を確認して構成を再適用する。直前のアーカイブがキャッシュされている場合は `nix flake update grove --refresh` を使う。版を固定する場合は URL の `refs/heads/development` を Releases で選んだ `refs/tags/<タグ名>` に置き換える。アプリ内の自動更新はない。
 

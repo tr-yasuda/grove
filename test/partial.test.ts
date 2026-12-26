@@ -11,43 +11,67 @@ import {
 import { type FileHandle, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test, expect, vi } from "vitest";
+import { test, expect, vi, type TestContext } from "vitest";
 import { Service } from "../src/service.ts";
+
+async function fixture({ onTestFinished }: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "grove-partial-"));
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+  const db = join(root, "app.sqlite");
+  let app = new Service(db, () => {});
+  onTestFinished(async () => {
+    await app.shutdown();
+    app.store.db.close();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" });
+  git(repo, "init", "-q");
+  const path = "a b.txt";
+  writeFileSync(join(repo, path), "base\n");
+  git(repo, "add", path);
+  git(
+    repo,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "-qm",
+    "base",
+  );
+  const { id, cwd } = await app.api.create(repo, "Review");
+  const file = join(cwd, path);
+  return {
+    repo,
+    git,
+    path,
+    cwd,
+    id,
+    file,
+    app,
+    async restartAfterGc() {
+      await app.shutdown();
+      app.store.db.close();
+      // A discarded hunk lives only on disk. Undo still needs its exact blob
+      // to verify the file when no post-discard snapshot has been taken.
+      git(cwd, "gc", "--prune=now");
+      app = new Service(db, () => {});
+      return app;
+    },
+  };
+}
 
 test(
   "既存のステージと他人の編集を保護し、差分単位のステージ・破棄を再起動後にも復旧できる",
   { timeout: 60000 },
-  async ({ onTestFinished }) => {
-    const root = mkdtempSync(join(tmpdir(), "grove-partial-"));
-    const repo = join(root, "repo");
-    mkdirSync(repo);
-    vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
-    const db = join(root, "app.sqlite");
-    let app = new Service(db, () => {});
-    onTestFinished(async () => {
-      await app.shutdown();
-      app.store.db.close();
-      vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
-    });
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync("git", args, { cwd, encoding: "utf8" });
-    git(repo, "init", "-q");
-    const path = "a b.txt";
-    writeFileSync(join(repo, path), "base\n");
-    git(repo, "add", path);
-    git(
-      repo,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "base",
-    );
-    const { id, cwd } = await app.api.create(repo, "Review");
-    const file = join(cwd, path);
+  async (context) => {
+    const setup = await fixture(context);
+    const { repo, git, path, cwd, id, file } = setup;
+    let app = setup.app;
     const middle = Array.from({ length: 12 }, (_, i) => "line" + i).join(
       "\r\n",
     );
@@ -136,12 +160,7 @@ test(
     );
     expect(readFileSync(file, "utf8")).toBe(discarded);
     expect(git(cwd, "show", ":" + path)).toBe(original);
-    await app.shutdown();
-    app.store.db.close();
-    // A discarded hunk lives only on disk. Undo still needs its exact blob
-    // to verify the file when no post-discard snapshot has been taken.
-    git(cwd, "gc", "--prune=now");
-    app = new Service(db, () => {});
+    app = await setup.restartAfterGc();
     const recovery = app.api.partialLast(id);
     expect(recovery?.action).toBe("discard");
     const restore = () => app.api.partialUndo(id, recovery!.key);
@@ -158,5 +177,44 @@ test(
     expect(
       (await app.api.partialPreview(id, path, injected.rev)).hunks,
     ).toHaveLength(1);
+  },
+);
+
+test.for([
+  {
+    name: "ステージ済みの空ファイルへの追加",
+    staged: "",
+    work: "追加\r\n終端",
+  },
+  { name: "全行の削除", staged: "先頭\r\n削除", work: "" },
+])(
+  "$name で0行側の開始位置とステージ・破棄・復旧後の内容を保つ",
+  { timeout: 30000 },
+  async ({ staged, work }, context) => {
+    const { git, path, cwd, id, file, app } = await fixture(context);
+    writeFileSync(file, staged);
+    git(cwd, "add", "--", path);
+    writeFileSync(file, work);
+    const { rev } = await app.api.inspect(id);
+    const readIndex = () => git(cwd, "show", ":" + path);
+    for (const action of ["stage", "discard"] as const) {
+      const preview = await app.api.partialPreview(id, path, rev);
+      expect(preview.hunks).toHaveLength(1);
+      expect(preview.hunks[0].before).toEqual({
+        start: 0,
+        count: staged ? 2 : 0,
+      });
+      expect(preview.hunks[0].after).toEqual({ start: 0, count: work ? 2 : 0 });
+      await app.api.partialApply(id, path, rev, preview.token, 0, action);
+      const expected = action === "stage" ? work : staged;
+      expect(readIndex()).toBe(expected);
+      expect(readFileSync(file, "utf8")).toBe(expected);
+      const recovery = app.api.partialLast(id);
+      expect(recovery?.action).toBe(action);
+      await app.api.partialUndo(id, recovery!.key);
+      expect(readIndex()).toBe(staged);
+      expect(readFileSync(file, "utf8")).toBe(work);
+      expect(app.api.partialLast(id)).toBeUndefined();
+    }
   },
 );

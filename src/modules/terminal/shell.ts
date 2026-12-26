@@ -75,10 +75,11 @@ export class Shells {
       existing.flow.reconnect(consumer);
       return;
     }
+    const fallback = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
     const shell = pty.spawn(
       process.platform === "win32"
         ? "powershell.exe"
-        : process.env.SHELL || "/bin/sh",
+        : process.env.SHELL || fallback,
       [],
       {
         cwd,

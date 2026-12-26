@@ -9,6 +9,13 @@ module Partial {
     val result = applyChange(operation==0,position)
     List(operation,position,result.staged[0],result.staged[1],result.work[0],result.work[1])
   })).flatten().fold(List(),(rows,row)=>rows.append(row))
+  // 片方が空のとき、両側とも先頭位置は 0。行数は操作元の値で決まる。
+  pure val emptySides = Set(0,1).map(operation => Set(0,2).map(before => {
+    val after = 2 - before
+    val staged = if(operation==0) after else before
+    val work = if(operation==1) before else after
+    [operation,before,after,staged,work]
+  })).flatten().fold(List(),(rows,row)=>rows.append(row))
   // 変更箇所外を含むファイル全体、ステージ、実行権、HEADのどれかが変われば復旧しない。
   pure val faults = Set(0,1,2,3,4)
   pure def restore(stage:bool, change:int, fault:bool):bool =
