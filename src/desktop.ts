@@ -82,6 +82,7 @@ export async function start() {
   const handlers = {
     ...service.api,
     flushDraftStorage: () => wc.session.flushStorageData(),
+    reloadRenderer: () => win.loadURL(url),
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
     },

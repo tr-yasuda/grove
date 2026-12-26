@@ -6,6 +6,7 @@ import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
   flushDraftStorage: () => void;
+  reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
   choose: () => Promise<string | undefined>;
   terminal: Shells["attach"];
@@ -41,6 +42,7 @@ const reviewComment = commentSchema
 const requestSchemas = {
   list: z.tuple([]),
   flushDraftStorage: z.tuple([]),
+  reloadRenderer: z.tuple([]),
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   choose: z.tuple([]),
   pendingSessions: z.tuple([]),

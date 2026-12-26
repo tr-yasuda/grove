@@ -17,12 +17,14 @@
 ## 実装境界と状態遷移
 
 - `src/main.ts` と `desktop.ts` が Electron を起動する。renderer はローカルの配布物だけをロードし、Node 統合を無効化。preload が公開する invoke と購読を経由する。main は送信元フレーム・URL と公開メソッドを照合する。ポートを開かない。
+- 言語を変更したときは、設定を保存した後に IPC で main に画面の再読み込みを依頼する。main は起動時と同じ配布ファイルを開く。renderer が起点のページ移動は拒否する。
 - `src/persistence/lease.ts` はセッション DB と別のファイルに排他トランザクションを保持する。通常の Electron singleton はテスト環境でソケットを開けなかった。SQLite によるプロファイル単位の排他なら、別プロセスの稼働中に復旧処理が走るのを防ぎ、強制終了後も OS がロックを解放する。ローカルディスクを想定。
 - `src/service.ts` は機能を組み合わせる。実行中のターンと終了待ちは `src/modules/execution/TurnCoordinator.ts`、Git 所有権を確認してから使うコマンドは `src/modules/workspace/api.ts` に集約。終了時は作成・保存・スナップショット記録が終わるまで DB を閉じない。
 - セッション状態は `src/modules/sessions/lifecycle.ts`、レビュー位置の照合と送信記録は review、活動ログとチェックポイントは activity に置く。Store は単一接続でこれらの更新を同じトランザクションにまとめる。スキーマ移行と復旧は `src/persistence/migrations.ts` が担う。SQL の結果と保存コメントを Zod で検証する。Drizzle 0.45.4 には node:sqlite 用のエクスポートがないため、RC や別のネイティブ依存への移行は見送った。SQL 文そのものの型保証はない。
 - Codex の通信、承認、活動変換は codex、Git の操作は git、プロセス実行とタスク検出は build、PTY は terminal に分離。ターン ID の確定前に届いたイベントは上限付きで保留する。別ターンからの承認要求は拒否する。
 - React は `ui/features` 配下の機能ごとに画面、イベント、テストを配置。共通部品と型付き IPC は `ui/shared`。Tailwind は Vite で CSS を生成し、Monaco と xterm に影響する全体リセットを避ける。日時のタイムゾーン処理は Intl に委ねる。
-- `test/architecture.test.ts` が TypeScript の構文木から実行時の依存を調べ、レンダラーからの Node・バックエンド参照とバックエンドのモジュール間循環を拒否する。診断ログは loglevel を使う。永続化失敗時はセッション ID とエラー種別だけを診断に残す。復旧履歴は別途ローカル DB に保存される。
+- `test/architecture.test.ts` はソースの構文木を使い、レンダラーからの Node・バックエンドへの実行時インポートと、バックエンドのモジュール間循環を拒否する。`new URL()` にパスのリテラルと `import.meta.url` を渡してバックエンドのファイルを参照する場合も拒否する。Vite はレンダラーと Worker のビルドで、glob や中継モジュールを経由して `src` を読み込む場合も拒否する。oxlint はレンダラーで `process` や `Buffer` などの Node 固有のグローバル変数への参照を拒否する。
+- 診断ログは loglevel を使う。永続化失敗時はセッション ID とエラー種別だけを診断に残す。復旧履歴は別途ローカル DB に保存される。
 
 | 起点                    | 契機                       | 遷移先と副作用                                                     |
 | ----------------------- | -------------------------- | ------------------------------------------------------------------ |

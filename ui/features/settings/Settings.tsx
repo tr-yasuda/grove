@@ -39,7 +39,18 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
               return;
             }
 
-            location.reload();
+            if (window.grove.reloadRenderer) {
+              void window.grove.reloadRenderer().catch(() => {
+                fail(
+                  tr(
+                    "画面を再読み込みできませんでした。",
+                    "Couldn't reload the window.",
+                  ),
+                );
+              });
+            } else {
+              location.reload();
+            }
           }}
         >
           <option value="ja">日本語</option>
