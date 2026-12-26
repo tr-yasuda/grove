@@ -1,3 +1,4 @@
+import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
@@ -62,6 +63,9 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  composeStatus: z.tuple([sessionId, z.uuid()]),
+  composeCancel: z.tuple([sessionId, z.uuid()]),
+  composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
   httpPreview: z.tuple([
     sessionId,
     checkoutPath,
