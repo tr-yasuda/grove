@@ -44,7 +44,7 @@ function Quota({
       </strong>
       <progress
         aria-label={name}
-        value={window.usedPercent}
+        value={Math.min(window.usedPercent, 100)}
         max={100}
         className="mx-2 accent-emerald-500"
       />

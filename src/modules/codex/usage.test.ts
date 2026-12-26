@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { decodeMessage } from "./decode.ts";
-import { updateUsage, limitsMethod, tokenMethod, type Usage } from "./usage.ts";
+import {
+  usageSchema,
+  updateUsage,
+  limitsMethod,
+  tokenMethod,
+  type Usage,
+} from "./usage.ts";
 
 it("同じ通知を再加算せず、異なるターンと不正な使用量は無視する", () => {
   const breakdown = {
@@ -81,14 +87,30 @@ it("利用枠の差分通知で未更新の枠と観測日時を保持し、別�
   );
   expect(other.quotas[0].primary).toBeUndefined();
   expect(other.quotas[1]).toEqual(next.quotas[0]);
-  expect(
+});
+
+it("使用率が100%を超えても保存し、負数・非有限値・文字列で上書きしない", () => {
+  const store = (previous: Usage, usedPercent: unknown) =>
     updateUsage(
-      other,
+      previous,
       limitsMethod,
-      { rateLimits: { primary: { usedPercent: 101 } } },
+      {
+        rateLimits: {
+          primary: { usedPercent },
+          secondary: { usedPercent: 12.5 },
+        },
+      },
       "T",
       "A",
       400,
-    ),
-  ).toBe(other);
+    );
+  const snapshot = store({ quotas: [] }, 101);
+  expect(snapshot.quotas[0]?.primary?.usedPercent).toBe(101);
+  expect(snapshot.quotas[0]?.secondary?.usedPercent).toBe(12.5);
+  expect(usageSchema.parse(JSON.parse(JSON.stringify(snapshot)))).toEqual(
+    snapshot,
+  );
+  for (const invalid of [-1, Infinity, -Infinity, NaN, "101", null]) {
+    expect(store(snapshot, invalid)).toBe(snapshot);
+  }
 });

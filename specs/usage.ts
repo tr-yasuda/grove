@@ -9,7 +9,7 @@ import {
 import { quint } from "./quintCli.ts";
 const file = "specs/Usage.qnt";
 quint("typecheck", file);
-const [normal, add, drop, foreign, ...lines] = quint(
+const [normal, add, drop, foreign, cap, negative, ...lines] = quint(
   "repl",
   "-q",
   "--backend=typescript",
@@ -19,29 +19,33 @@ const [normal, add, drop, foreign, ...lines] = quint(
   "safe(1)",
   "safe(2)",
   "safe(3)",
+  "safe(4)",
+  "safe(5)",
   "pairs",
 )
   .trim()
   .split(/\r?\n/);
 assert.deepEqual(
-  [normal, add, drop, foreign],
-  ["true", "false", "false", "false"],
+  [normal, add, drop, foreign, cap, negative],
+  ["true", "false", "false", "false", "false", "false"],
 );
-const event = z.int().min(0).max(5);
+const event = z.int().min(0).max(7);
 const count = z.int().min(0).max(2);
 const rows = z
-  .array(z.tuple([event, event, count, count, count]))
-  .length(36)
+  .array(z.tuple([event, event, count, z.literal([0, 1, 101]), count]))
+  .length(64)
   .parse(JSON.parse(lines.join("\n")));
-assert.equal(new Set(rows.map((row) => row.slice(0, 2).join(","))).size, 36);
+assert.equal(new Set(rows.map((row) => row.slice(0, 2).join(","))).size, 64);
 function step(state: Usage, kind: number) {
-  if (kind === 2 || kind === 3)
+  if (kind === 2 || kind === 3 || kind === 6 || kind === 7)
     return updateUsage(
       state,
       limitsMethod,
       {
         rateLimits: {
-          [kind === 2 ? "primary" : "secondary"]: { usedPercent: 1 },
+          [kind === 3 ? "secondary" : "primary"]: {
+            usedPercent: kind === 6 ? 101 : kind === 7 ? -1 : 1,
+          },
         },
       },
       "thread",

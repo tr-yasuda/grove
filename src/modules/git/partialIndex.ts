@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -9,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { git, gitText } from "./cli.ts";
 import { revision } from "./validation.ts";
 
@@ -76,10 +77,33 @@ export async function withIndexLock<T>(
           await handle.writeFile(await readFile(copy));
           await handle.sync();
           if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
-          await verify();
-          if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
-          await rename(lock, index);
-          installed = true;
+          const parent =
+            process.platform === "linux"
+              ? await open(
+                  dirname(index),
+                  constants.O_RDONLY |
+                    constants.O_DIRECTORY |
+                    constants.O_NOFOLLOW,
+                )
+              : undefined;
+          try {
+            await verify();
+            if (!(await ownsLock()))
+              throw Error("Git のロックが変わりました。");
+            await rename(lock, index);
+            // The lock name is free again even if the directory sync fails.
+            installed = true;
+            await parent?.sync();
+          } catch (cause) {
+            if (!installed) throw cause;
+            const code = (cause as NodeJS.ErrnoException).code;
+            throw new Error(
+              `Git インデックスは書き込み済みですが、永続化を確認できませんでした（${code ?? String(cause)}）。ステージの内容を再確認してください。`,
+              { cause },
+            );
+          } finally {
+            await parent?.close();
+          }
         },
       });
     } finally {

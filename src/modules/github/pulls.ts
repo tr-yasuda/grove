@@ -12,7 +12,25 @@ const branch = z
   .string()
   .min(1)
   .max(255)
-  .regex(/^[\w.][\w./-]*$/);
+  // Literal branch names only. Never expand Git's previous-checkout syntax.
+  .refine(
+    (value) =>
+      value !== "HEAD" &&
+      !value.startsWith("-") &&
+      !value.endsWith(".") &&
+      !value.includes("..") &&
+      !value.includes("@{") &&
+      !/[~^:?*[\\\p{Cs}]/u.test(value) &&
+      [...value].every(
+        (char) => char.charCodeAt(0) > 32 && char.charCodeAt(0) !== 127,
+      ) &&
+      value
+        .split("/")
+        .every(
+          (part) =>
+            part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"),
+        ),
+  );
 const binding = z.object({ repository: name, head: id, branch });
 export const pullRequest = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("read") }),

@@ -1,6 +1,7 @@
 import { recordUsage, startUsage } from "../../persistence/usage.ts";
 import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
+import { assertExpectedTree, prepareTurn } from "./prepareTurn.ts";
 import * as git from "../../git.ts";
 
 import { Codex } from "../../codex.ts";
@@ -185,10 +186,7 @@ export class TurnCoordinator {
       task.checkout = await checkoutIdentity(cwd);
       checkCancelled();
       const before = await git.snapshot(cwd, session.repo);
-      if (expectedTree !== undefined && before !== expectedTree)
-        throw Error(
-          "開始版が変わったため実行しませんでした。作業ツリーを確認してください。",
-        );
+      assertExpectedTree(before, expectedTree);
       await assertTurnDirectory(cwd, task.checkout);
       checkCancelled();
       const notes = db
@@ -242,8 +240,21 @@ export class TurnCoordinator {
         db.point(id, before, "Before");
         this.notify(id);
         checkCancelled();
-        await task.agent.run(prompt, session.thread || undefined);
-        complete();
+        if (expectedTree !== undefined && task.agent instanceof Codex) {
+          await task.agent.run(prompt, session.thread || undefined, {
+            prepare: () =>
+              prepareTurn(
+                expectedTree,
+                () => git.snapshot(cwd, session.repo),
+                () => assertTurnDirectory(cwd, task.checkout),
+                checkCancelled,
+              ),
+            success: complete,
+          });
+        } else {
+          await task.agent.run(prompt, session.thread || undefined);
+          complete();
+        }
       }
     } catch (e) {
       if (!finalized) {

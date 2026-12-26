@@ -134,6 +134,39 @@ test(
 );
 
 test(
+  "候補生成と独立レビューで初期化中に作業先が変わった場合、turn/start を送らない",
+  { timeout: 30000 },
+  async (context) => {
+    const { parent, rev, service, idle } = await setup(context);
+    const { api, store } = service;
+    const log = join(parent.cwd, "turns.log");
+    vi.stubEnv("GROVE_FIXTURE_REVIEW_LOG", log);
+    vi.stubEnv("GROVE_FIXTURE_HANDSHAKE", "change tree");
+    const id = await api.createCandidates(parent.id, rev, "verify checkout", 2);
+    await idle();
+    const { candidates } = await api.candidateBoard(id);
+    const first = candidates[0].session;
+    const { rev: target } = await api.inspect(first.id);
+    const reviewer = await api.reviewCandidate(id, first.id, target);
+    await idle();
+    expect(existsSync(log)).toBe(false);
+    for (const sid of [
+      ...candidates.map(({ session }) => session.id),
+      reviewer,
+    ]) {
+      expect(store.get(sid)).toMatchObject({ state: "failed", thread: null });
+      expect(
+        store
+          .events(sid)
+          .some(
+            (event) => event.kind === "error" && event.text.includes("開始版"),
+          ),
+      ).toBe(true);
+    }
+  },
+);
+
+test(
   "開始版と異なる作業先には依頼を送らない",
   { timeout: 20000 },
   async (context) => {
