@@ -99,7 +99,7 @@ export class Store {
     return this.activity.points(sessionId);
   }
   note(sessionId: string, note: Comment) {
-    this.reviews.note(sessionId, note);
+    return this.reviews.note(sessionId, note);
   }
   notes(sessionId: string) {
     return this.reviews.notes(sessionId);

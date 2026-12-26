@@ -1,3 +1,4 @@
+import { useDraftFocus } from "./useDraftFocus.ts";
 import { Reanchor } from "../review/Reanchor.tsx";
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
@@ -40,6 +41,12 @@ export function Activity({
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
   const { draft, setDraft, sending, send, failure } = useSubmission(sessionId);
   const [filter, setFilter] = useState("Activity");
+  const { draftLinks, followMove } = useDraftFocus(
+    sessionId,
+    rev,
+    until,
+    filter,
+  );
   // Keep session drafts mounted when paging. Only the tab and scroll
   // position belong to a particular history page.
   const [previousCursor, setPreviousCursor] = useState(until);
@@ -221,6 +228,10 @@ export function Activity({
               <button
                 type="button"
                 className="link"
+                ref={(link) => {
+                  if (link) draftLinks.current.set(reviewNote.id, link);
+                  else draftLinks.current.delete(reviewNote.id);
+                }}
                 onClick={() => open(reviewNote)}
               >
                 {reviewNote.path} ·{" "}
@@ -254,6 +265,7 @@ export function Activity({
                 !reviewNote.sent && (
                   <Reanchor
                     key={rev}
+                    followMove={followMove}
                     note={reviewNote}
                     target={rev}
                     disabled={reviewBlocked}

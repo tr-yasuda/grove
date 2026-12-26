@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import type { Note } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
@@ -18,9 +18,14 @@ type Candidate = {
   lines: string[];
   suggested: number | "ambiguous" | "missing";
 };
-type Props = { note: Note; target: string; disabled: boolean };
+type Props = {
+  note: Note;
+  target: string;
+  disabled: boolean;
+  followMove?: (response: Promise<string>) => void;
+};
 
-export function Reanchor({ note, target, disabled }: Props) {
+export function Reanchor({ note, target, disabled, followMove }: Props) {
   const [candidate, setCandidate] = useState<Candidate>();
   const [line, setLine] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,12 +82,22 @@ export function Reanchor({ note, target, disabled }: Props) {
     end <= candidate.lines.length &&
     (!trailingSeparator || end < candidate.lines.length) &&
     candidate.lines.slice(start - 1, end).join("\n") === code;
-  async function apply() {
+  async function apply(event: MouseEvent<HTMLButtonElement>) {
     if (disabled || busy || !valid) return;
     setBusy(true);
     setFailed(false);
     try {
-      await call("reanchor", note.sid, note.id, note.target, target, start);
+      const response = call(
+        "reanchor",
+        note.sid,
+        note.id,
+        note.target,
+        target,
+        start,
+      );
+      if (event.currentTarget === document.activeElement)
+        followMove?.(response);
+      await response;
     } catch {
       setFailed(true);
       setBusy(false);

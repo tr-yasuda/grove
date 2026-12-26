@@ -17,9 +17,11 @@ export class ReviewRepository {
       .run(noteId, sessionId);
   }
   note(sessionId: string, note: Comment) {
+    const id = randomUUID();
     this.database
       .prepare("INSERT INTO notes(id,sid,body) VALUES(?,?,?)")
-      .run(randomUUID(), sessionId, JSON.stringify(commentSchema.parse(note)));
+      .run(id, sessionId, JSON.stringify(commentSchema.parse(note)));
+    return id;
   }
   notes(sessionId: string): Note[] {
     return this.database

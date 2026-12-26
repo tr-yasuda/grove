@@ -218,9 +218,12 @@ try {
   await page.getByRole("button", { name: "保存", exact: true }).waitFor();
   const editorLine = page.locator(".grove-code .view-lines .view-line").first();
   await waitText(editorLine, /world!/);
+  // The model renders while its IndexedDB draft is being checked read-only.
+  await page.locator('.grove-code .gc-host[aria-busy="false"]').waitFor();
   await editorLine.click();
   await page.keyboard.press("End");
   await page.keyboard.type(" // local edit");
+  await waitText(page.locator(".gc-bar"), /未保存/);
   const previousAttempts = saveAttempts;
   simulateFullDisk = true;
   await page.keyboard.press("Control+s");
