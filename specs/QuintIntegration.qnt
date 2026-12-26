@@ -1,5 +1,10 @@
 // 同じファイルを実装とテストの両方に指定しても、片方の解除で他方は残る。
 module QuintIntegration {
+  // 先に受け付けた保存だけを確認キーに反映する。
+  pure def updatedKey(saveFirst: bool, bypass: bool): bool =
+    saveFirst and not(bypass)
+  pure def ordered(bypass: bool): bool =
+    Set(true,false).forall(first => updatedKey(first,bypass) == first)
   // 0=照合前に保存され起動拒否、1=照合した版を起動、2=別の版を誤って起動。
   pure def launch(savedBefore: bool, unlocked: bool): int =
     if (savedBefore) 0 else if (unlocked) 2 else 1

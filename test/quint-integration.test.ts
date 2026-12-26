@@ -50,8 +50,14 @@ it(
       "base",
     );
     const { id, cwd } = await app.api.create(repo, "test");
+    const old = await app.api.quintChecks(id, path, "safe");
+    // Submit the check without awaiting the editor's save acknowledgement.
+    const save = app.api.write(id, path, source, source + "\n");
+    const pending = app.api.quintChecks(id, path, "safe");
+    const [, checks] = await Promise.all([save, pending]);
+    expect(checks).not.toEqual(old);
+    expect(checks).toEqual(await app.api.quintChecks(id, path, "safe"));
     const { rev } = await app.api.inspect(id);
-    const checks = await app.api.quintChecks(id, path, "safe");
     const run = async (mode: "typecheck" | "run" | "test") => {
       const check = checks.find((row) => row.mode === mode);
       if (!check) throw Error("検査がありません");
@@ -72,7 +78,7 @@ it(
     const tests = await run("test");
     expect(tests?.locations).toContainEqual({ path, line: 6 });
     expect(tests?.quint?.output).toContain("checkTest");
-    writeFileSync(join(cwd, path), source + "\n");
+    writeFileSync(join(cwd, path), source);
     await run("typecheck");
     expect(app.api.detail(id).events.at(-1)?.text).toContain("変わりました");
     await expect(

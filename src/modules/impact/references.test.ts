@@ -134,6 +134,7 @@ it("Rust のライフタイム間の use を保持し、バイト列や C 文字
 
 it.each([
   "if (enabled)",
+  "if (enabled) {}",
   "if /* 条件 */ (ready((value)) && other())",
   "while (test(value))",
   "for (let i=0; i<2; i++)",
@@ -162,6 +163,11 @@ it.each([
   "obj.if(value)",
   "obj?.while(value)",
   "obj.#for(value)",
+  "obj.else",
+  "obj.do",
+  "const ratio = {}",
+  "const ratio = { nested: {} }",
+  "const ratio = function () {}",
 ])("式 %s の後の割り算では右辺の参照を読み飛ばさない", (expression) => {
   const result = references(
     "entry.ts",
@@ -169,5 +175,63 @@ it.each([
     new Set(["core.ts"]),
   );
   expect([...result.edges]).toEqual([["core.ts", 1]]);
+  expect(result.unresolved).toBe(0);
+});
+
+it.each([
+  "if (enabled) {}",
+  "if (enabled) { if (ready) { call({}); } }",
+  "if (enabled) {} else",
+  "if (enabled) {} else {}",
+  "do",
+  "try {} catch (error) {} finally {}",
+  "{}",
+])(
+  "文 %s の直後の正規表現から偽の参照を拾わず、その後の参照を保つ",
+  (prefix) => {
+    const result = references(
+      "entry.js",
+      [
+        prefix +
+          ' /import(".")"/.test(value);' +
+          (prefix === "do" ? " while (ready);" : ""),
+        'import "./core";',
+        'import "./missing";',
+      ].join("\n"),
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 2]]);
+    expect(result.unresolved).toBe(1);
+  },
+);
+
+it.each(["'", '"'])(
+  "閉じていない引用符 %s が次の行の参照を隠さない",
+  (quote) => {
+    const result = references(
+      "entry.ts",
+      "const broken = " +
+        quote +
+        "text\nimport " +
+        quote +
+        "./core" +
+        quote +
+        ";",
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 2]]);
+  },
+);
+
+it.each(["\n", "\r\n"])("行継続 %j を含む文字列内の参照を除く", (newline) => {
+  const result = references(
+    "entry.js",
+    'const label = "sample\\' +
+      newline +
+      "import('./ignored')" +
+      '";\nimport "./core";',
+    new Set(["core.ts"]),
+  );
+  expect([...result.edges]).toEqual([["core.ts", 3]]);
   expect(result.unresolved).toBe(0);
 });

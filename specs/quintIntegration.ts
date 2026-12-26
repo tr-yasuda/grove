@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { snapshot, withSnapshot, write } from "../src/git.ts";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { quintJobs } from "../src/modules/build/quint.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { z } from "zod";
 import { updateLinks, type SpecLink } from "../ui/features/quint/links.ts";
 import { quint } from "./quintCli.ts";
@@ -67,6 +68,18 @@ try {
   const [check] = await quintJobs(cwd, path, "safe");
   const commands = ["sameVersion(false)", "sameVersion(true)"];
   const expected = ["true", "false"];
+  commands.push("ordered(false)", "ordered(true)");
+  expected.push("true", "false");
+  for (const saveFirst of [true, false]) {
+    writeFileSync(filePath, source);
+    const save = () => write(cwd, path, source, source + "\n");
+    const lookup = () =>
+      withWorktreeLock(cwd, () => quintJobs(cwd, path, "safe"));
+    const earlier = saveFirst ? save() : undefined;
+    const [checks] = await Promise.all([lookup(), earlier ?? save()]);
+    commands.push(`updatedKey(${saveFirst},false)`);
+    expected.push(String(checks[0].key !== check.key));
+  }
   for (const earlier of [true, false])
     for (const unlocked of [true, false]) {
       writeFileSync(filePath, source);

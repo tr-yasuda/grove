@@ -4,7 +4,7 @@ type Token = {
   value: string;
   line: number;
   string?: boolean;
-  closesControl?: boolean;
+  startsStatement?: boolean;
 };
 export const supported = /\.(?:[cm]?[jt]sx?|rs)$/;
 export function isTest(path: string) {
@@ -29,7 +29,7 @@ function blockCommentEnd(text: string, start: number, rust: boolean) {
 function canStartExpression(previous?: Token) {
   return (
     !previous ||
-    previous.closesControl ||
+    previous.startsStatement ||
     (!previous.string &&
       /^(?:[({[=,:;!?&|+*%~^>/-]|return|throw|case|typeof|void|yield|await|in|of|delete|instanceof)$/.test(
         previous.value,
@@ -48,7 +48,7 @@ function opensControlHeader(tokens: Token[]) {
   )
     return false;
   return (
-    /^(?:if|while|for|with)$/.test(keyword.value) ||
+    /^(?:if|while|for|with|switch|catch)$/.test(keyword.value) ||
     (keyword.value === "await" && prefix?.value === "for" && !prefix.string)
   );
 }
@@ -76,9 +76,10 @@ function regexEnd(text: string, start: number) {
 function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
   const controlHeaders: boolean[] = [];
+  const blocks: boolean[] = [];
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
-    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
+    : /\/\/[^\n]*|\/\*|"(?:[^"\\\r\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\r\n]|\\(?:\r\n|[\s\S]))*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
   // A Rust lifetime has no closing quote after one scalar or escape.
   const charEnd =
     /(?:[^'\\\n\r\t]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[nrt0'"\\]))'/uy;
@@ -105,6 +106,7 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       line += part.split("\n").length - 1;
       if (part === "{" || part === "${") {
         modes.push("code");
+        blocks.push(false);
         tokens.push({ value: "{", line });
       } else if (part === "<") modes.push("tag");
       else if (part === ">") modes[modes.length - 1] = "children";
@@ -127,14 +129,26 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       if (charEnd.test(text)) pattern.lastIndex = charEnd.lastIndex;
       continue;
     }
+    let startsStatement = false;
     if (!rust) {
+      const previous = tokens.at(-1);
       // Only the matching outer ')' starts a statement. Calls and grouped
       // expressions nested inside the condition can still precede division.
       if (value === "(") controlHeaders.push(opensControlHeader(tokens));
-      else if (value === ")" && controlHeaders.pop()) {
-        tokens.push({ value, line, closesControl: true });
-        continue;
-      }
+      else if (value === ")") startsStatement = controlHeaders.pop() ?? false;
+      else if (value === "{") {
+        // A statement block can be followed by a regex. Object literals and
+        // function expressions can be divided by the following expression.
+        blocks.push(
+          !previous ||
+            !!previous.startsStatement ||
+            (!previous.string &&
+              (previous.value === ";" ||
+                (previous.value === "{" && !!blocks.at(-1)))),
+        );
+      } else if (value === "}") startsStatement = blocks.pop() ?? false;
+      else if (/^(?:else|do|try|catch|finally)$/.test(value))
+        startsStatement = previous?.value !== "." && previous?.value !== "#";
       if (value === "`") {
         modes.push("template");
         continue;
@@ -176,7 +190,8 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
     if (value.startsWith('"') || (!rust && /^[`']/.test(value))) {
       tokens.push({ value: value.slice(1, -1), line, string: true });
       line += value.split("\n").length - 1;
-    } else tokens.push({ value, line });
+    } else if (startsStatement) tokens.push({ value, line, startsStatement });
+    else tokens.push({ value, line });
   }
   return tokens;
 }
