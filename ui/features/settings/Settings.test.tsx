@@ -189,3 +189,15 @@ it("本文検索が追加されても以前の Ctrl+Shift+F の割り当てを�
   expect(restored["Focus prompt"]).toBe("Ctrl+Shift+F");
   expect(restored["Find in worktree"]).toBe("");
 });
+
+it("空の実行キーは初期値に戻し、本文検索へのキーの付け替えは保つ", () => {
+  const moved = {
+    "Find in worktree": "Ctrl+Alt+F",
+    Files: "Ctrl+Alt+K",
+    "Key bindings": "Ctrl+Alt+Y",
+  };
+  expect(restoreBindings({ ...moved, "Run tasks": "" })).toEqual({
+    ...shortcuts,
+    ...moved,
+  });
+});

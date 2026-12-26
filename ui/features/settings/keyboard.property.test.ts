@@ -24,11 +24,16 @@ test.prop(
       [],
     );
     expect(restoreBindings(restored)).toEqual(restored);
+    const expected = {
+      ...shortcuts,
+      ...Object.fromEntries(
+        Object.entries(saved).filter(([, binding]) => binding !== ""),
+      ),
+    };
     if (
-      new Set(Object.values({ ...shortcuts, ...saved })).size ===
-        commands.length &&
+      new Set(Object.values(expected)).size === commands.length &&
       Object.values(saved).every((binding) => !reserved.includes(binding))
     )
-      expect(restored).toEqual({ ...shortcuts, ...saved });
+      expect(restored).toEqual(expected);
   },
 );
