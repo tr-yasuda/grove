@@ -88,11 +88,14 @@ export function FileEditor(props: FileEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [checkingDraft, setCheckingDraft] = useState(true);
+  const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
   const retryRecovery = useRef<() => void>(() => {});
+  const draftSummary = useRef<HTMLElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const draftStatus = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const save = useRef<() => void>(() => {});
@@ -381,10 +384,11 @@ export function FileEditor(props: FileEditorProps) {
       position.column - 1 + location.excerpt.match.length > renderLimit;
     showExcerpt(hidden);
     pane.setPosition(position);
+    if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
+    else pane.focus();
     const frame = requestAnimationFrame(() => {
       if (hidden) pane.revealLineInCenterIfOutsideViewport(location.line);
       else pane.revealPositionInCenterIfOutsideViewport(position);
-      pane.focus();
     });
     const moved = hidden
       ? pane.onDidChangeCursorPosition(({ position: next }) => {
@@ -400,19 +404,45 @@ export function FileEditor(props: FileEditorProps) {
       cancelAnimationFrame(frame);
     };
   }, [location, clearSymbols]);
+  useLayoutEffect(() => {
+    const status = draftStatus.current;
+    if (!status || checkingDraft) return;
+    function resumeFocus() {
+      if (
+        document.activeElement !== status ||
+        host.current?.ariaBusy === "true"
+      )
+        return;
+      const recoveryControl = draftSummary.current ?? retryButton.current;
+      if (recoveryControl) recoveryControl.focus();
+      else editing.current?.focus();
+    }
+    // A dialog can restore focus while React is committing its removal.
+    // React's synthetic focus handler does not run during that commit.
+    const onReturn = () => queueMicrotask(resumeFocus);
+    status.addEventListener("focus", onReturn);
+    resumeFocus();
+    return () => status.removeEventListener("focus", onReturn);
+  }, [checkingDraft]);
   return (
     <div className={editorFrame}>
       <div
         className={`${editorToolbar} @container h-auto! flex-wrap content-center py-[4px]`}
       >
-        <span>
-          {dirty
-            ? written
-              ? tr("未保存・下書きあり", "Modified · backed up")
-              : tr("未保存", "Modified")
-            : onSave && !recoveryFailure && !backup
-              ? tr("保存済み", "Saved")
-              : tr("読み取り専用", "Read only")}
+        <span
+          ref={draftStatus}
+          tabIndex={-1}
+          data-pane-entry={checkingDraft || undefined}
+        >
+          {checkingDraft
+            ? tr("下書きを確認中…", "Checking draft…")
+            : dirty
+              ? written
+                ? tr("未保存・下書きあり", "Modified · backed up")
+                : tr("未保存", "Modified")
+              : onSave && !recoveryFailure && !backup
+                ? tr("保存済み", "Saved")
+                : tr("読み取り専用", "Read only")}
         </span>
         {onSave &&
           !recoveryFailure &&
@@ -521,7 +551,11 @@ export function FileEditor(props: FileEditorProps) {
           <button
             type="button"
             className={editorAction}
-            onClick={() => retryRecovery.current()}
+            ref={retryButton}
+            onClick={() => {
+              retryRecovery.current();
+              draftStatus.current?.focus();
+            }}
           >
             {tr("下書きを再確認", "Retry recovery")}
           </button>
@@ -529,6 +563,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {backup && (
         <DraftRecovery
+          summaryRef={draftSummary}
           backup={backup}
           after={after}
           onRestore={() => {
