@@ -1,7 +1,10 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { extname } from "node:path";
-import { checked } from "../../git.ts";
+import {
+  checked,
+  openForRead,
+  readExactBytes,
+  sameVersion,
+} from "../git/files.ts";
 
 function imageType(path: string, bytes: Buffer) {
   // Restrict the MIME independently of file names. The browser validates the body.
@@ -40,36 +43,16 @@ function imageType(path: string, bytes: Buffer) {
 
 export async function image(cwd: string, path: string): Promise<string> {
   const { file, stat } = await checked(cwd, path);
-  const fd = await open(
-    file,
-    constants.O_RDONLY |
-      (constants.O_NOFOLLOW ?? 0) |
-      (constants.O_NONBLOCK ?? 0),
-  );
+  const fd = await openForRead(file);
   try {
-    const current = await fd.stat();
-    if (
-      !current.isFile() ||
-      current.dev !== stat.dev ||
-      current.ino !== stat.ino ||
-      current.nlink !== 1 ||
-      current.size !== stat.size
-    )
+    if (!sameVersion(await fd.stat(), stat))
       throw new Error("画像ファイルが変更されました。開き直してください。");
-    // checked() enforces 8 MiB. Never follow a growing file past that bound.
-    const bytes = Buffer.alloc(current.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await fd.read(
-        bytes,
-        offset,
-        bytes.length - offset,
-        offset,
+    const changed = () =>
+      new Error(
+        "画像の読み込み中にファイルが変更されました。開き直してください。",
       );
-      if (!bytesRead)
-        throw new Error("画像の読み込み中にファイルが変更されました。");
-      offset += bytesRead;
-    }
+    const bytes = await readExactBytes(fd, stat.size, changed);
+    if (!sameVersion(await fd.stat(), stat)) throw changed();
     return `data:${imageType(path, bytes)};base64,${bytes.toString("base64")}`;
   } finally {
     await fd.close();

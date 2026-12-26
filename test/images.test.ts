@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "vitest";
+import { test, vi, type TestContext } from "vitest";
 import {
   mkdir,
+  open,
+  utimes,
+  type FileHandle,
   mkdtemp,
   realpath,
   rm,
@@ -85,3 +88,33 @@ test(
     await assert.rejects(image(cwd, "copy.png"));
   },
 );
+
+test("画像の読み込み中に同じサイズで上書きされたら結果を破棄し、新しい画像を開き直せる", async (context) => {
+  const cwd = await fixture(context);
+  const path = join(cwd, "photo.gif");
+  await writeFile(path, "GIF89a111111");
+  await utimes(path, 1, 1);
+  const handle = await open(path, "r");
+  const prototype: FileHandle = Object.getPrototypeOf(handle);
+  await handle.close();
+  const originalRead = prototype.read;
+  const spy = vi
+    .spyOn(prototype, "read")
+    .mockImplementationOnce(async function (this: FileHandle, buffer: unknown) {
+      assert(Buffer.isBuffer(buffer));
+      const result = await originalRead.call(this, {
+        buffer,
+        offset: 0,
+        length: 8,
+        position: 0,
+      });
+      await writeFile(path, "GIF89a222222");
+      return result;
+    });
+  context.onTestFinished(() => spy.mockRestore());
+  await assert.rejects(image(cwd, "photo.gif"), /画像.*変更/);
+  assert.equal(
+    await image(cwd, "photo.gif"),
+    "data:image/gif;base64," + Buffer.from("GIF89a222222").toString("base64"),
+  );
+});
