@@ -19,12 +19,14 @@ export async function withSnapshot<T>(
   cwd: string,
   repository: string | undefined,
   use: (tree: string) => Promise<T>,
+  beforeSnapshot?: () => Promise<void>,
 ) {
   return withWorktreeLock(cwd, async () => {
     // A session checkout can be replaced while a previous save is running.
     if (repository !== undefined) await assertOwner(cwd, repository);
     else if ((await root(cwd)) !== resolve(cwd))
       throw new Error("作業ツリーのルートが移動しました。");
+    await beforeSnapshot?.();
     return use((await checkpoint(cwd, "turn")).tree);
   });
 }

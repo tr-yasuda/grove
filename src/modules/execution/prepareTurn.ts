@@ -1,5 +1,5 @@
-// Recheck the pinned checkout after thread setup or job discovery and
-// dispatch synchronously under the same lock as the final snapshot.
+// Hold the checkout lock from the final snapshot through the synchronous
+// spawn, allowing queued saves to proceed while the process runs.
 export async function prepareTurn(
   expectedTree: string,
   withSnapshot: (use: (tree: string) => Promise<void>) => Promise<void>,
@@ -16,9 +16,15 @@ export async function prepareTurn(
   });
 }
 
-export function assertExpectedTree(current: string, expected?: string) {
-  if (expected !== undefined && current !== expected)
-    throw Error(
+export class StartTreeChanged extends Error {
+  constructor() {
+    super(
       "開始版が変わったため実行しませんでした。作業ツリーを確認してください。",
     );
+  }
+}
+
+export function assertExpectedTree(current: string, expected?: string) {
+  if (expected !== undefined && current !== expected)
+    throw new StartTreeChanged();
 }

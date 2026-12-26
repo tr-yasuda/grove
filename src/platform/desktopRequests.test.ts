@@ -104,6 +104,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    prepareEslint: [sessionId, false],
+    runEslint: [sessionId, "src/app.js", "invalid", "private source"],
+    cancelEslint: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
     searchText: [sessionId, "one\ntwo"],
     searchTodos: [
@@ -117,6 +120,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     image: [sessionId, false],
     bytecode: [sessionId, []],
     jobs: [""],
+    previewTaskRerun: [sessionId, 0],
+    rerunTask: [sessionId, 1, "not-a-job", comment.base],
     quintChecks: [sessionId, "model.qnt", "--help"],
     inspect: [null],
     worktreeUsage: [sessionId, "/foreign"],
