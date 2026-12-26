@@ -26,6 +26,9 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE TABLE points(sid TEXT REFERENCES sessions,rev TEXT,label TEXT,time INTEGER);
  PRAGMA user_version=1; COMMIT;`);
   atomic(database, () => {
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS task_dependencies(task TEXT REFERENCES sessions(id),prerequisite TEXT REFERENCES sessions(id),PRIMARY KEY(task,prerequisite),CHECK(task<>prerequisite))",
+    );
     ensureCandidateTables(database);
     if (schemaVersion < 2) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts

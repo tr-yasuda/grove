@@ -16,6 +16,7 @@ const labels = new Map(
     Commands: "コマンドパレット",
     Plugins: "プラグイン",
     Plugin: "プラグインの結果",
+    Dependencies: "依存関係",
     "New session": "新規セッション",
     "Refresh changes": "変更を再読み込み",
     "Toggle terminal": "ターミナルの表示切り替え",
@@ -62,6 +63,7 @@ const englishLabels = new Map(
   Object.entries({
     "Focus prompt": "Focus prompt or send",
     Commands: "Command palette",
+    Dependencies: "Dependencies",
     "Key bindings": "Keyboard shortcuts",
     "Run tasks": "Build & test",
     History: "History",

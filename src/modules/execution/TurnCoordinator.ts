@@ -14,6 +14,9 @@ import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 // Coalesce streaming tokens into at most ~8 UI notifications per second.
 const TOKEN_FLUSH_MS = 120;
+// Candidates pin an existing tree. Planned turns pin the snapshot taken
+// when work starts, since the plan revision only identifies session history.
+type StartTree = string | { pinBefore: true };
 type Ask = {
   approvalSeq?: number;
   id: string;
@@ -81,8 +84,9 @@ export class TurnCoordinator {
     reviewIds: string[],
     job?: string,
     confirmations: string[] = [],
-    expectedTree?: string,
+    startTree?: StartTree,
   ) {
+    const expectedTree = typeof startTree === "string" ? startTree : undefined;
     const { id, cwd } = session,
       db = this.store;
     let streamFailure: Error | undefined;
@@ -189,6 +193,29 @@ export class TurnCoordinator {
       this.notify(id);
       task.checkout = await checkoutIdentity(cwd);
       checkCancelled();
+      if (task.agent instanceof LocalJob && task.agent.isQuint) {
+        const agent = task.agent;
+        const { completion } = await git.withSnapshot(
+          cwd,
+          session.repo,
+          async (before) => {
+            assertExpectedTree(before, expectedTree);
+            checkCancelled();
+            const start = await agent.prepareQuintUnderLock(before);
+            await assertTurnDirectory(cwd, task.checkout);
+            checkCancelled();
+            jobRevision = before;
+            db.point(id, before, "Before");
+            this.notify(id);
+            checkCancelled();
+            // Keep the lock through spawn, never through process completion.
+            return { completion: start() };
+          },
+        );
+        await completion;
+        complete();
+        return;
+      }
       const before = await git.snapshot(cwd, session.repo);
       assertExpectedTree(before, expectedTree);
       await assertTurnDirectory(cwd, task.checkout);
@@ -246,11 +273,11 @@ export class TurnCoordinator {
         this.notify(id);
         checkCancelled();
         const prepare =
-          expectedTree === undefined
+          startTree === undefined
             ? undefined
             : (dispatch: () => void) =>
                 prepareTurn(
-                  expectedTree,
+                  before,
                   (use) => git.withSnapshot(cwd, session.repo, use),
                   () => assertTurnDirectory(cwd, task.checkout),
                   checkCancelled,
@@ -321,7 +348,7 @@ export class TurnCoordinator {
       reviewIds: string[] = [],
       job?: string,
       confirmations: string[] = [],
-      expectedTree?: string,
+      startTree?: StartTree,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -364,7 +391,7 @@ export class TurnCoordinator {
         reviewIds,
         job,
         confirmations,
-        expectedTree,
+        startTree,
       )
         .catch((error) => {
           logSessionFailure(id, error);

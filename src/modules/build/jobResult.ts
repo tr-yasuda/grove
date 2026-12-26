@@ -22,9 +22,16 @@ const pathSchema = z
     }
   });
 const locationSchema = z.object({ path: pathSchema, line: z.int().positive() });
+export const QUINT_OUTPUT_CHARS = 8192; // Keep the end of traces beside their run result.
+const quintResult = z.object({
+  path: pathSchema,
+  mode: z.enum(["typecheck", "test", "run"]),
+  output: z.string().max(QUINT_OUTPUT_CHARS),
+});
 const resultSchema = z.object({
   state: z.enum(["completed", "failed", "interrupted"]),
   command: z.string().min(1),
+  quint: quintResult.optional(),
   revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   summary: z.string().max(MAX_SUMMARY_CHARS).optional(),
   locations: z.array(locationSchema).max(MAX_LOCATIONS),

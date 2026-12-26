@@ -1,3 +1,4 @@
+import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
@@ -14,6 +15,7 @@ import { ja, tr } from "../../shared/ja.ts";
 const SHORT_REVISION_LENGTH = 7;
 type Props = {
   editing: boolean;
+  session?: string;
   partial?: { session: string; refresh: () => void };
   current?: string;
   sessionName?: string;
@@ -31,6 +33,7 @@ type Props = {
 };
 export function ReviewToolbar({
   editing,
+  session,
   partial,
   current,
   sessionName,
@@ -46,6 +49,8 @@ export function ReviewToolbar({
   points,
   open,
 }: Props) {
+  const fromRevision = old || base,
+    toRevision = target || worktree;
   // A note may reference a branch tip from an earlier app run.
   function pinnedRevision(revision: string) {
     if (!revision || points.some((point) => point.rev === revision))
@@ -71,6 +76,14 @@ export function ReviewToolbar({
         <div className="push" />
         {!editing && (
           <>
+            {session && fromRevision && toRevision && current && (
+              <ImpactPanel
+                key={JSON.stringify([session, fromRevision, toRevision])}
+                session={session}
+                base={fromRevision}
+                target={toRevision}
+              />
+            )}
             {partial && worktree && !target && (
               <PartialChanges
                 key={JSON.stringify([partial.session, current, worktree])}

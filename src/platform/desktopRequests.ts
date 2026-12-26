@@ -1,6 +1,8 @@
+import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { pullRequest } from "../modules/github/pulls.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
+import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -51,6 +53,7 @@ const requestSchemas = {
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
+  impact: z.tuple([sessionId, gitRevision, gitRevision]),
   compareJobs: z.tuple([
     sessionId,
     gitRevision,
@@ -92,6 +95,7 @@ const requestSchemas = {
   read: fileRequest,
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,
   candidateIndex: sessionRequest,
@@ -115,6 +119,7 @@ const requestSchemas = {
   ]),
   partialLast: sessionRequest,
   partialUndo: z.tuple([sessionId, z.uuid()]),
+  plan: z.tuple([planOperation]),
   githubPull: z.tuple([sessionId, pullRequest]),
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),

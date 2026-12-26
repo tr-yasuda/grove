@@ -1,3 +1,4 @@
+import { QuintTools, type QuintWorkspace } from "../quint/QuintTools.tsx";
 import type { Point } from "../../../src/store.ts";
 import { CompareJobs } from "./CompareJobs.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
@@ -12,12 +13,14 @@ export function RunTasks({
   id,
   repo,
   points,
+  quint,
   busy,
   done,
 }: {
   id: string;
   repo: string;
   points?: Point[];
+  quint?: QuintWorkspace;
   busy: boolean;
   done: () => void;
 }) {
@@ -33,9 +36,13 @@ export function RunTasks({
   return (
     <section className="dialog run-tasks">
       <h3>{tr("ビルド・テスト", "Build and test")}</h3>
+      {quint && (
+        <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
+      )}
       {error && <pre role="alert">{error}</pre>}
       {!error && !jobs && tr("実行可能なタスクを検索中…", "Looking for tasks…")}
       {jobs?.length === 0 &&
+        !quint?.files.some((file) => file.endsWith(".qnt")) &&
         tr(
           "この作業ツリーのルートには対応する設定がありません。",
           "No supported build files at the worktree root.",
