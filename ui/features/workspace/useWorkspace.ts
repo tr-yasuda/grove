@@ -376,8 +376,10 @@ export function useWorkspace() {
   async function openWorktreeLocation(
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
+    signal?: AbortSignal,
   ) {
-    if (!selectedSession || location.session !== id) return false;
+    if (!selectedSession || location.session !== id || signal?.aborted)
+      return false;
     const canJump = () => {
       if (saving.current) return canLeaveFile();
       if (!dirty.current) return true;
@@ -391,11 +393,13 @@ export function useWorkspace() {
     };
     if (!canJump()) return false;
     const request = ++pendingLocation.current;
+    const isCurrent = () =>
+      request === pendingLocation.current && !signal?.aborted;
     let opened;
     try {
       opened = await call("readWorktreeLocation", location);
     } catch {
-      if (request === pendingLocation.current)
+      if (isCurrent())
         reportError(
           tr(
             "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
@@ -404,7 +408,7 @@ export function useWorkspace() {
         );
       return false;
     }
-    if (request !== pendingLocation.current) return false;
+    if (!isCurrent()) return false;
     if (!opened) {
       reportError(
         tr(
@@ -605,6 +609,7 @@ export function useWorkspace() {
         recordOpenedFile(current);
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
+      openWorktreeLocation,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

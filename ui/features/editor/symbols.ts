@@ -31,11 +31,10 @@ export type SymbolMatch = {
   path: string;
   line: number;
   column: number;
-  text: string;
-  before: string | undefined;
-  after: string | undefined;
-  highlightStart: number;
-  highlightLength: number;
+  fileVersion: string | undefined;
+  excerpt: ReturnType<typeof matchExcerpt>;
+  previousLine: string | undefined;
+  nextLine: string | undefined;
 };
 
 export type SymbolResults = {
@@ -178,20 +177,30 @@ function contextLine(model: editor.ITextModel, line: number) {
 }
 
 function matchExcerpt(text: string, position: number, length: number) {
-  const before = Math.max(
+  const start = Math.max(
     0,
     Math.min(
       position - Math.floor(EXCERPT_UTF16_LIMIT / 3),
       text.length - EXCERPT_UTF16_LIMIT,
     ),
   );
-  const after = Math.min(text.length, before + EXCERPT_UTF16_LIMIT);
-  const leading = before > 0 ? "…" : "";
+  const end = Math.min(text.length, start + EXCERPT_UTF16_LIMIT);
+  const matchEnd = Math.min(position + length, end);
   return {
-    text: `${leading}${text.slice(before, after)}${after < text.length ? "…" : ""}`,
-    highlightStart: position - before + leading.length,
-    highlightLength: Math.min(length, after - position),
+    before: `${start > 0 ? "…" : ""}${text.slice(start, position)}`,
+    match: text.slice(position, matchEnd),
+    after: `${text.slice(matchEnd, end)}${end < text.length ? "…" : ""}`,
   };
+}
+
+async function diskTextVersion(text: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 function untilAbort<T>(operation: Promise<T>, signal: AbortSignal) {
@@ -225,7 +234,7 @@ export async function findSymbols(
   const models: {
     path: string;
     model: editor.ITextModel;
-    readable: boolean;
+    text: string | null;
   }[] = [];
   const byFile = new Map<string, (typeof models)[number]>();
   let worker: Worker | undefined;
@@ -240,7 +249,7 @@ export async function findSymbols(
         "plaintext",
         Uri.from({ scheme: "grove-symbols", path: `${root}/${path}` }),
       );
-      const source = { path, model, readable: text !== null };
+      const source = { path, model, text };
       models.push(source);
       // TypeScript appends a relative import to its source directory as text.
       // Encoded URIs would mix encoded directory names with raw module names.
@@ -273,11 +282,12 @@ export async function findSymbols(
         client.getDefinitionAtPosition(sourceName, request.offset),
         signal,
       )) ?? [];
-    const resolved = definitions.filter(
-      (definition) =>
-        !definition.failedAliasResolution &&
-        byFile.get(definition.fileName)?.readable,
-    );
+    const resolved = definitions.filter((definition) => {
+      const source = byFile.get(definition.fileName);
+      return (
+        !definition.failedAliasResolution && source && source.text !== null
+      );
+    });
     const locations: readonly WorkerLocation[] =
       request.lookup === "references" && resolved.length > 0
         ? ((await untilAbort(
@@ -300,7 +310,8 @@ export async function findSymbols(
     } of locations) {
       const source = byFile.get(fileName);
       if (
-        !source?.readable ||
+        !source ||
+        source.text === null ||
         !Number.isSafeInteger(start) ||
         !Number.isSafeInteger(length) ||
         start < 0 ||
@@ -322,16 +333,33 @@ export async function findSymbols(
         a.line - b.line ||
         a.column - b.column,
     );
-    const matches = ordered
-      .slice(0, DISPLAY_MATCH_LIMIT)
-      .map(({ source, line, column, length }) => ({
-        path: source.path,
-        line,
-        column,
-        ...matchExcerpt(source.model.getLineContent(line), column - 1, length),
-        before: contextLine(source.model, line - 1),
-        after: contextLine(source.model, line + 1),
-      }));
+    const visible = ordered.slice(0, DISPLAY_MATCH_LIMIT);
+    const fileVersions = new Map<string, Promise<string>>();
+    for (const {
+      source: { path, text },
+    } of visible) {
+      if (path === request.path || text === null || fileVersions.has(path))
+        continue;
+      // Hash the disk text before Monaco normalizes line endings and removes a BOM.
+      fileVersions.set(path, diskTextVersion(text));
+    }
+    const matches = await Promise.all(
+      visible.map(async ({ source, line, column, length }) => {
+        return {
+          path: source.path,
+          line,
+          column,
+          fileVersion: await fileVersions.get(source.path),
+          excerpt: matchExcerpt(
+            source.model.getLineContent(line),
+            column - 1,
+            length,
+          ),
+          previousLine: contextLine(source.model, line - 1),
+          nextLine: contextLine(source.model, line + 1),
+        };
+      }),
+    );
     return {
       directory,
       total: ordered.length,

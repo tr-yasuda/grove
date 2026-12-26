@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
+import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import {
   findSymbols,
@@ -26,6 +27,7 @@ export function useFileSymbols(
   path: string,
   files: readonly string[] | undefined,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
+  openLocation: OpenEditorLocation,
 ) {
   const [state, setState] = useState<{
     files: readonly string[];
@@ -119,11 +121,24 @@ export function useFileSymbols(
 
   function reveal(match: SymbolMatch, version: number) {
     const codeEditor = pane.current;
-    if (
-      match.path !== path ||
-      codeEditor?.getModel()?.getVersionId() !== version
-    )
+    if (!codeEditor || codeEditor.getModel()?.getVersionId() !== version)
       return;
+    if (match.path !== path) {
+      const signal = request.current?.signal;
+      if (match.fileVersion === undefined || !signal) return;
+      void openLocation(
+        {
+          session,
+          path: match.path,
+          line: match.line,
+          column: match.column,
+          version: match.fileVersion,
+        },
+        match.excerpt,
+        signal,
+      );
+      return;
+    }
     const position = { lineNumber: match.line, column: match.column };
     codeEditor.setPosition(position);
     codeEditor.revealPositionInCenterIfOutsideViewport(position);
@@ -240,18 +255,8 @@ function MatchList({
       </output>
       <ul className="m-0 list-none space-y-[6px] p-0">
         {result.matches.map((match) => {
-          const {
-            path,
-            line,
-            column,
-            text,
-            before,
-            after,
-            highlightStart,
-            highlightLength,
-          } = match;
+          const { path, line, column, excerpt, previousLine, nextLine } = match;
           const location = `${path}:${line}:${column}`;
-          const highlightEnd = highlightStart + highlightLength;
           return (
             <li
               key={location}
@@ -259,41 +264,36 @@ function MatchList({
             >
               <div className="flex flex-wrap items-center justify-between gap-x-[8px] text-[#9fcbb5]">
                 <code>{location}</code>
-                {path === currentPath && (
-                  <button
-                    type="button"
-                    aria-label={tr(
-                      `${location} の行へ移動`,
-                      `Go to ${location}`,
-                    )}
-                    className={editorAction}
-                    onClick={() => onReveal(match)}
-                  >
-                    {tr("行へ移動", "Go to line")}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-label={tr(`${location} の行へ移動`, `Go to ${location}`)}
+                  className={editorAction}
+                  onClick={() => onReveal(match)}
+                >
+                  {tr("行へ移動", "Go to line")}
+                </button>
               </div>
               <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-[8px] gap-y-[1px] font-mono leading-[18px] text-[#a8b6ae]">
-                {before !== undefined && (
+                {previousLine !== undefined && (
                   <>
                     <span aria-hidden="true">{line - 1}</span>
-                    <code className="whitespace-pre-wrap">{before}</code>
+                    <code className="whitespace-pre-wrap">{previousLine}</code>
                   </>
                 )}
                 <span aria-hidden="true" className="text-[#d7dfdb]">
                   {line}
                 </span>
                 <code className="whitespace-pre-wrap text-[#d7dfdb]">
-                  {text.slice(0, highlightStart)}
+                  {excerpt.before}
                   <mark className="rounded-[2px] bg-[#2b523f] text-[#e5f1e9]">
-                    {text.slice(highlightStart, highlightEnd)}
+                    {excerpt.match}
                   </mark>
-                  {text.slice(highlightEnd)}
+                  {excerpt.after}
                 </code>
-                {after !== undefined && (
+                {nextLine !== undefined && (
                   <>
                     <span aria-hidden="true">{line + 1}</span>
-                    <code className="whitespace-pre-wrap">{after}</code>
+                    <code className="whitespace-pre-wrap">{nextLine}</code>
                   </>
                 )}
               </div>
