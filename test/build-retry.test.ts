@@ -37,7 +37,8 @@ test(
       join(repo, "Makefile"),
       `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
     );
-    git("add", "Makefile");
+    writeFileSync(join(repo, "empty.ts"), "");
+    git("add", "Makefile", "empty.ts");
     git(
       "-c",
       "user.name=Test",
@@ -101,6 +102,19 @@ test(
       summary: "Tests  1 failed",
       locations: [{ path: "src/a.ts", line: 2 }],
     });
-    assert.notEqual((await service.api.inspect(id)).rev, before);
+    const after = (await service.api.inspect(id)).rev;
+    assert.notEqual(after, before);
+    assert.deepEqual(await service.api.snapshotFile(id, before, "runs.txt"), {
+      exists: false,
+      text: "",
+    });
+    assert.deepEqual(await service.api.snapshotFile(id, before, "empty.ts"), {
+      exists: true,
+      text: "",
+    });
+    assert.deepEqual(await service.api.snapshotFile(id, after, "runs.txt"), {
+      exists: true,
+      text: "ran\n",
+    });
   },
 );

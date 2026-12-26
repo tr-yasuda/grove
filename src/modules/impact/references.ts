@@ -201,7 +201,8 @@ export function references(path: string, content: string, files: Set<string>) {
     if (
       next.value === "(" &&
       token.value !== "export" &&
-      tokens[index + 3]?.value === ")"
+      (tokens[index + 3]?.value === ")" ||
+        (token.value === "import" && tokens[index + 3]?.value === ","))
     )
       literal = tokens[index + 2];
     else if (next.string && token.value === "import") literal = next;

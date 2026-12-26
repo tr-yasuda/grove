@@ -1,5 +1,5 @@
-// Codex may take time to open a thread. Recheck the pinned checkout after
-// that wait and return a final synchronous guard for turn/start.
+// Recheck the pinned checkout after thread setup or job discovery and
+// return a final synchronous guard for turn/start or process launch.
 export async function prepareTurn(
   expectedTree: string,
   snapshot: () => Promise<string>,

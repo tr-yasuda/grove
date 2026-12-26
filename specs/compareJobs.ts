@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LocalJob } from "../src/modules/build/LocalJob.ts";
+import { jobs } from "../src/modules/build/jobs.ts";
+import { prepareTurn } from "../src/modules/execution/prepareTurn.ts";
 import { Store } from "../src/store.ts";
 import { comparisonAllowed } from "../src/modules/build/comparisons.ts";
 import { quint } from "./quintCli.ts";
@@ -24,6 +30,52 @@ for (const different of flags)
           ),
         });
       }
+// コマンド記録に到達した時点で停止し、外部コマンドは起動しない。
+const cwd = mkdtempSync(join(tmpdir(), "grove-job-spec-"));
+try {
+  writeFileSync(join(cwd, "Makefile"), "");
+  const [job] = await jobs(cwd);
+  for (const sameTree of flags)
+    for (const owned of flags)
+      for (const sameDir of flags)
+        for (const stopped of flags) {
+          const launched = Error("起動直前");
+          const refused = Error("作業先不一致");
+          const task = new LocalJob(cwd, job.key, () => {
+            throw launched;
+          });
+          let cancelled = false;
+          let actual = false;
+          try {
+            await task.run(() =>
+              prepareTurn(
+                "A",
+                async () => {
+                  if (!owned) throw refused;
+                  return sameTree ? "A" : "B";
+                },
+                async () => {
+                  if (!sameDir) throw refused;
+                  cancelled = stopped;
+                },
+                () => {
+                  if (cancelled) throw refused;
+                },
+              ),
+            );
+            assert.fail("起動判定を確認できませんでした");
+          } catch (error) {
+            if (error === launched) actual = true;
+            else if (error !== refused) assert.match(String(error), /開始版/);
+          }
+          cases.push({
+            expression: `launch(${sameTree},${owned},${sameDir},${stopped})`,
+            actual,
+          });
+        }
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}
 const store = new Store(":memory:");
 const outcomes = ["completed", "failed", "interrupted"] as const;
 try {
@@ -71,7 +123,7 @@ const output = quint(
 )
   .trim()
   .split(/\r?\n/);
-assert.equal(cases.length, 27);
+assert.equal(cases.length, 43);
 assert.equal(output.length, cases.length);
 cases.forEach(({ expression, actual }, i) =>
   assert.equal(output[i], String(actual), expression),

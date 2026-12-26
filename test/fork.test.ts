@@ -149,3 +149,49 @@ test(
     assert.equal(readFileSync(join(child.cwd, "file"), "utf8"), "parent");
   },
 );
+
+test(
+  "旧形式の登録済みセッションでも分岐・部分操作・競合比較を利用できる",
+  { timeout: 20000 },
+  async (context) => {
+    const { repo, git, service } = fixture(context);
+    const id = "abcd1234-0000-4000-8000-000000000000";
+    const cwd = join(repo, "..", "abcd1234-legacy");
+    git(repo, "worktree", "add", "--detach", cwd, "HEAD");
+    service.store.add({
+      id,
+      repo,
+      cwd,
+      base: git(repo, "rev-parse", "HEAD"),
+      name: "旧形式",
+      state: "ready",
+      archived: 0,
+    });
+    writeFileSync(join(cwd, "base.txt"), "legacy");
+    const { rev } = await service.api.inspect(id);
+    await assert.rejects(service.api.worktreeUsage(id), /所有情報/);
+    const child = await service.api.forkSession(id, rev, "分岐");
+    assert.equal(readFileSync(join(child.cwd, "base.txt"), "utf8"), "legacy");
+    const preview = await service.api.partialPreview(id, "base.txt", rev);
+    assert.equal(preview.hunks.length, 1);
+    await service.api.partialApply(
+      id,
+      "base.txt",
+      rev,
+      preview.token,
+      0,
+      "stage",
+    );
+    assert.equal(git(cwd, "show", ":base.txt"), "legacy");
+    assert.equal(
+      (await service.api.compareWorktrees(id, child.id)).merge.status,
+      "clean",
+    );
+    // A non-GitHub origin stops before invoking gh or contacting a remote.
+    git(repo, "config", "remote.origin.url", repo);
+    await assert.rejects(
+      service.api.githubPull(id, { kind: "read" }),
+      /github.com の origin/,
+    );
+  },
+);

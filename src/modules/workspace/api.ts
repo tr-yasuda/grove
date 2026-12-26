@@ -2,6 +2,7 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { githubPull } from "../github/pulls.ts";
 import { compareWorktrees } from "./conflicts.ts";
+import { snapshotFile } from "../git/diff.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
@@ -73,6 +74,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       target: string,
       includeVersions?: boolean,
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
+    snapshotFile: async (id: string, rev: string, path: string) =>
+      snapshotFile(await ownedCwd(id), rev, path),
     diff: async (
       id: string,
       base: string,

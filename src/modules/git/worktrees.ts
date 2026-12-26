@@ -197,12 +197,21 @@ export async function assertOwner(
   cwd: string,
   repo: string,
   expectedPrefix?: string,
+  policy: "session" | "require-record" = "session",
 ) {
   const admin = await linkedAdmin(cwd, repo);
   const name = basename(cwd);
-  if (expectedPrefix && !name.startsWith(`${OWNED_PREFIX}${expectedPrefix}-`))
-    throw Error("復旧する作業ツリーの ID が一致しません。");
-  if (!name.startsWith(OWNED_PREFIX)) return;
+  const versioned = name.startsWith(OWNED_PREFIX);
+  if (expectedPrefix !== undefined) {
+    const matches = versioned
+      ? name.startsWith(`${OWNED_PREFIX}${expectedPrefix}-`)
+      : /^([0-9a-f]{8})-.+$/.exec(name)?.[1] === expectedPrefix;
+    if (!matches) throw Error("作業ツリーの ID が一致しません。");
+  }
+  // Pending registrations and disk scans require a private record even if
+  // the checkout happens to have a matching legacy session prefix.
+  if (!versioned && policy === "session") return;
+  if (!versioned) throw Error("作業ツリーの所有情報を確認できません。");
   const owner = await readFile(join(admin, OWNER_RECORD), "utf8").catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;

@@ -1,6 +1,7 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, type TestContext } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -9,50 +10,109 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as definitions from "../src/modules/build/jobs.ts";
 import { Service } from "../src/service.ts";
+async function setup({ onTestFinished }: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "grove-comparison-"));
+  const repo = join(directory, "repo");
+  mkdirSync(repo);
+  vi.stubEnv("ADE_WORKTREES", join(directory, "trees"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  writeFileSync(
+    join(repo, "Makefile"),
+    "test:\n\t@echo ran >> runs\n\t@cat value\n\t@grep -q good value\n",
+  );
+  writeFileSync(join(repo, "value"), "bad\n");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "-c",
+    "commit.gpgSign=false",
+    "commit",
+    "-qm",
+    "init",
+  );
+  const database = join(directory, "sessions.db");
+  let service = new Service(database, () => {});
+  onTestFinished(async () => {
+    await service.shutdown();
+    service.store.db.close();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const source = await service.api.create(repo, "source");
+  const before = (await service.api.inspect(source.id)).rev;
+  writeFileSync(join(source.cwd, "value"), "good\n");
+  const after = (await service.api.inspect(source.id)).rev;
+  const job = (await service.api.jobs(source.id)).find(
+    (entry) => entry.command === "make test",
+  );
+  if (!job) throw Error("タスクなし");
+  return {
+    service,
+    source,
+    before,
+    after,
+    job,
+    restart: async () => {
+      await service.shutdown();
+      service.store.db.close();
+      service = new Service(database, () => {});
+      return service;
+    },
+  };
+}
+
+it(
+  "比較タスクの探索中に作業先が変わればコマンドを起動せず指定版の結果も残さない",
+  { timeout: 30000, skip: process.platform === "win32" },
+  async (context) => {
+    const { service, source, before, after, job } = await setup(context);
+    const discover = definitions.jobs;
+    const spy = vi
+      .spyOn(definitions, "jobs")
+      .mockImplementation(async (cwd) => {
+        const tasks = await discover(cwd);
+        writeFileSync(join(cwd, "value"), "good but changed\n");
+        return tasks;
+      });
+    context.onTestFinished(() => {
+      spy.mockRestore();
+    });
+    await service.api.compareJobs(source.id, before, after, job.key);
+    await vi.waitFor(() => expect(service.tasks.size).toBe(0), {
+      timeout: 20000,
+    });
+    const rows = service.api.jobComparisons(source.id);
+    expect(rows).toHaveLength(2);
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const row of rows) {
+      const cwd = service.store.get(row.child).cwd;
+      expect(existsSync(join(cwd, "runs"))).toBe(false);
+      expect(row.state).toBe("failed");
+      expect(row.result).toBeUndefined();
+      expect(row.output).toContain("開始版");
+      expect(
+        service.store
+          .events(row.child)
+          .some(
+            (event) => event.kind === "command" || event.kind === "jobResult",
+          ),
+      ).toBe(false);
+    }
+  },
+);
+
 it(
   "同じタスクを異なる2版で実行し、後続の再実行や再起動で判定を変更しない",
   { timeout: 30000, skip: process.platform === "win32" },
-  async ({ onTestFinished }) => {
-    const directory = mkdtempSync(join(tmpdir(), "grove-comparison-"));
-    const repo = join(directory, "repo");
-    mkdirSync(repo);
-    vi.stubEnv("ADE_WORKTREES", join(directory, "trees"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
-    git("init", "-q");
-    writeFileSync(
-      join(repo, "Makefile"),
-      "test:\n\t@echo ran >> runs\n\t@cat value\n\t@grep -q good value\n",
-    );
-    writeFileSync(join(repo, "value"), "bad\n");
-    git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      "init",
-    );
-    const database = join(directory, "sessions.db");
-    let service = new Service(database, () => {});
-    onTestFinished(async () => {
-      await service.shutdown();
-      service.store.db.close();
-      vi.unstubAllEnvs();
-      rmSync(directory, { recursive: true, force: true });
-    });
-    const source = await service.api.create(repo, "source");
-    const before = (await service.api.inspect(source.id)).rev;
-    writeFileSync(join(source.cwd, "value"), "good\n");
-    const after = (await service.api.inspect(source.id)).rev;
-    const job = (await service.api.jobs(source.id)).find(
-      (entry) => entry.command === "make test",
-    );
-    if (!job) throw Error("タスクなし");
+  async (context) => {
+    const { service, source, before, after, job, restart } =
+      await setup(context);
     await expect(
       service.api.compareJobs(source.id, before, before, job.key),
     ).rejects.toThrow(/異なる2つ/);
@@ -93,9 +153,7 @@ it(
     });
     expect(service.store.get(rows[0].child).state).toBe("completed");
     expect(service.api.jobComparisons(source.id)).toEqual(rows);
-    await service.shutdown();
-    service.store.db.close();
-    service = new Service(database, () => {});
-    expect(service.api.jobComparisons(source.id)).toEqual(rows);
+    const reopened = await restart();
+    expect(reopened.api.jobComparisons(source.id)).toEqual(rows);
   },
 );

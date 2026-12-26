@@ -147,3 +147,20 @@ test("基準リビジョンが存在しない場合やコミット以外の場�
   await service.api.recoverSession(pending.id);
   assert.equal(service.api.list().length, 1);
 });
+
+test("作成途中の登録には同じIDの旧形式の作業ツリーを流用できない", async (context) => {
+  const { repo, database, git } = fixture(context);
+  const service = new Service(database, () => {});
+  context.onTestFinished(() => service.store.db.close());
+  const id = "abcd1234-0000-4000-8000-000000000000";
+  const legacy = join(repo, "..", "abcd1234-legacy");
+  git("worktree", "add", "--detach", legacy, "HEAD");
+  service.store.db
+    .prepare(
+      "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
+    )
+    .run(id, repo, legacy, "旧形式", git("rev-parse", "HEAD"));
+  await assert.rejects(service.api.recoverSession(id), /所有情報/);
+  assert.equal(service.api.pendingSessions().length, 1);
+  assert.deepEqual(service.api.list(), []);
+});

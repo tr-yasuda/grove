@@ -107,3 +107,28 @@ it("Rust の入れ子コメント全体を除外して後続の行番号を保�
   );
   expect(js.direct).toBe(1);
 });
+
+it.each([",", ", {}"])(
+  "動的 import の末尾に %s があっても固定の参照先と未解決数を記録する",
+  async (suffix) => {
+    const result = await report(
+      {
+        "src/core.ts": "",
+        "src/load.ts": `// load\nimport("./core.js"${suffix});`,
+        "src/load.test.ts": 'import "./load";',
+        "src/missing.ts": `import("./absent.js"${suffix});`,
+        "src/computed.ts": `import("./core.js" + name${suffix});`,
+      },
+      "src/core.ts",
+    );
+    expect(result.unresolved).toBe(1);
+    expect(result.results).toEqual([
+      expect.objectContaining({
+        path: "src/load.test.ts",
+        distance: 2,
+        test: true,
+      }),
+      expect.objectContaining({ path: "src/load.ts", distance: 1, line: 2 }),
+    ]);
+  },
+);
