@@ -22,6 +22,8 @@ export function Palette({
   meta,
   select,
   commands,
+  plugins,
+  pluginTitle,
   bindings,
 }: {
   sessions: Session[];
@@ -29,6 +31,8 @@ export function Palette({
   select: (result: Result) => void;
   commands: boolean;
   bindings: typeof shortcuts;
+  plugins?: Result[];
+  pluginTitle?: (id: string) => string | undefined;
 }) {
   const {
     results,
@@ -40,7 +44,7 @@ export function Palette({
     searchInput,
     isCurrent,
     queryChanged,
-  } = usePaletteSearch({ sessions, meta, commands, bindings });
+  } = usePaletteSearch({ sessions, meta, commands, plugins, bindings });
   const hasScrolled = useRef(false);
   const keyboardSelection = useRef(false);
   const stopFollowing = () => {
@@ -100,7 +104,11 @@ export function Palette({
           onClick={() => {
             select(result);
           }}
-          title={result.alias ?? result.label}
+          title={
+            result.type === "Plugin" && result.id
+              ? (pluginTitle?.(result.id) ?? result.label)
+              : (result.alias ?? result.label)
+          }
         >
           <small>{ja(result.type)}</small>
           <span className="ellipsis">{result.alias ?? result.label}</span>
@@ -134,6 +142,7 @@ export function Palette({
       contexts,
       results,
       historyLabels,
+      pluginTitle,
       selectedIndex,
       select,
       bindings,

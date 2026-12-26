@@ -46,7 +46,13 @@ try {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
   git("init", "-q");
   writeFileSync(join(repo, "main.ts"), "// Initial file\n");
-  git("add", "main.ts");
+  writeFileSync(
+    join(repo, "example.md"),
+    "# Grove Preview\n\n<!--" +
+      "x".repeat(1_500_000) +
+      "-->\n\n## End of preview",
+  );
+  git("add", "main.ts", "example.md");
   git(
     "-c",
     "user.name=Test",
@@ -138,6 +144,35 @@ try {
   await el("prompt").waitFor();
   assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
   assert.equal(service.api.pendingSessions().length, 0);
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await el("search").fill("example.md");
+  await waitText(page.locator(".palette .selected"), /example\.md/);
+  await page.keyboard.press("Enter");
+  const preview = page.getByRole("button", { name: "プレビュー", exact: true });
+  await preview.click();
+  await page.getByRole("heading", { name: "Grove Preview" }).waitFor();
+  await page.getByRole("heading", { name: "End of preview" }).waitFor();
+  const plugins = page.getByRole("button", { name: "プラグイン", exact: true });
+  await plugins.click();
+  await page.getByRole("button", { name: "このプロジェクトで無効化" }).click();
+  await page
+    .getByRole("button", { name: "このプロジェクトで有効化" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await page.getByRole("heading", { name: "Grove Preview" }).count(),
+    0,
+  );
+  assert.equal(await preview.count(), 0);
+  await plugins.click();
+  await page.getByRole("button", { name: "このプロジェクトで有効化" }).click();
+  await page
+    .getByRole("button", { name: "このプロジェクトで無効化" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await preview.waitFor();
+  await page.getByRole("button", { name: /^変更 \d/ }).click();
   await el("prompt").fill("挨拶のファイルを作ってください");
   await el("send").click();
   await waitText(el("state"), /^完了$/);
