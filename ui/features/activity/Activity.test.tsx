@@ -433,44 +433,76 @@ it("ほかのセッションへ移動中の失敗は送信元にだけ表示し�
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("GitHub を開いて戻っても送信前の下書きとフォーカスを保つ", async () => {
-  const invoke = vi.fn().mockResolvedValue({ repositories: [] });
-  vi.stubGlobal("grove", { invoke });
-  HTMLElement.prototype.scrollTo = vi.fn();
-  render(
-    <Activity
-      session={{
-        id: "git-session",
-        name: "work",
-        repo: "repo",
-        cwd: "tree",
-        base: "base",
-        state: "ready",
-        archived: 0,
-      }}
-      detail={{ events: [], asks: [], notes: [], points: [] }}
-      rev="revision"
-      page={vi.fn()}
-      open={vi.fn()}
-      onCreated={vi.fn()}
-    />,
-  );
-  fireEvent.change(screen.getByTestId("prompt"), {
-    target: { value: "書きかけ" },
+it("末尾付近でスクロール通知より先に行が増えても追従する", () => {
+  const props = historyFixture();
+  HTMLElement.prototype.scrollTo = vi.fn(function (this: HTMLElement) {
+    this.scrollTop = this.scrollHeight - this.clientHeight;
   });
+  const { rerender } = render(<Activity {...props} />);
   const log = screen.getByRole("log");
-  Object.defineProperty(log, "scrollHeight", { value: 1200 });
-  log.scrollTop = 420;
+  let height = 1200;
+  Object.defineProperty(log, "scrollHeight", { get: () => height });
+  Object.defineProperty(log, "clientHeight", { value: 250 });
+  log.scrollTop = 950;
   fireEvent.scroll(log);
-  fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
-  fireEvent.click(await screen.findByRole("button", { name: /閉じる|Close/ }));
-  expect(screen.getByRole("log").scrollTop).toBe(420);
-  expect(screen.getByDisplayValue("書きかけ")).toBeTruthy();
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "GitHub" }),
-  );
-  expect(invoke.mock.calls.some(([key]) => key === "run")).toBe(false);
+  log.scrollTop = 949;
+  height += 150;
+  rerender(<Activity {...props} detail={{ ...props.detail, events: [] }} />);
+  expect(log.scrollTop).toBe(1100);
 });
+
+it.each(["通知前", "通知前の履歴更新後", "通知後"])(
+  "スクロール%sに GitHub を開いて戻っても閲覧位置と下書きとフォーカスを保つ",
+  async (timing) => {
+    const invoke = vi.fn().mockResolvedValue({ repositories: [] });
+    vi.stubGlobal("grove", { invoke });
+    HTMLElement.prototype.scrollTo = vi.fn();
+    const view = () => (
+      <Activity
+        session={{
+          id: "git-session",
+          name: "work",
+          repo: "repo",
+          cwd: "tree",
+          base: "base",
+          state: "ready",
+          archived: 0,
+        }}
+        detail={{ events: [], asks: [], notes: [], points: [] }}
+        rev="revision"
+        page={vi.fn()}
+        open={vi.fn()}
+        onCreated={vi.fn()}
+      />
+    );
+    const { rerender } = render(view());
+    fireEvent.change(screen.getByTestId("prompt"), {
+      target: { value: "書きかけ" },
+    });
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "scrollHeight", { value: 1200 });
+    Object.defineProperty(log, "clientHeight", { value: 250 });
+    log.scrollTop = 950;
+    fireEvent.scroll(log);
+    HTMLElement.prototype.scrollTo = vi.fn(function (this: HTMLElement) {
+      this.scrollTop = 950;
+    });
+    log.scrollTop = 420;
+    if (timing === "通知後") fireEvent.scroll(log);
+    if (timing === "通知前の履歴更新後") rerender(view());
+    expect(log.scrollTop).toBe(420);
+    fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /閉じる|Close/ }),
+    );
+    expect(screen.getByRole("log").scrollTop).toBe(420);
+    expect(screen.getByDisplayValue("書きかけ")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "GitHub" }),
+    );
+    expect(invoke.mock.calls.some(([key]) => key === "run")).toBe(false);
+  },
+);
 
 it.each([null, "編集済み", ""])(
   "Issue の初期下書きは手元の入力がない場合だけ復元する（%s）",

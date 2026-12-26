@@ -6,14 +6,7 @@ import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { useSubmission } from "./useSubmission.ts";
@@ -65,6 +58,7 @@ export function Activity({
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
+  const previousBottom = useRef(0);
   const [providerPanel, setProviderPanel] = useState<"github" | "gitlab">();
   const returnFocus = useRef<"prompt" | "github" | "gitlab" | undefined>(
     undefined,
@@ -74,6 +68,7 @@ export function Activity({
   const prompt = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (providerPanel || !returnFocus.current) return;
+    if (followLatest.current) previousBottom.current = 0;
     if (
       returnFocus.current !== "prompt" &&
       activityViewport.current &&
@@ -100,6 +95,7 @@ export function Activity({
   }
   useLayoutEffect(() => {
     followLatest.current = true;
+    previousBottom.current = 0;
   }, [until]);
   // A reply belongs to the view that submitted it. Moving away and back
   // must also invalidate it, even if the cursor has the same value again.
@@ -123,6 +119,7 @@ export function Activity({
     pendingNavigation.current = undefined;
     if (!shouldFollow) return;
     followLatest.current = true;
+    previousBottom.current = 0;
     setFilter("Activity");
     page();
   }
@@ -167,13 +164,21 @@ export function Activity({
         : call("run", sessionId, "", noteIds),
     );
   }
-  // Scroll when the rendered log or tab changes.
-  useEffect(() => {
-    if (followLatest.current)
-      activityViewport.current?.scrollTo(
-        0,
-        activityViewport.current.scrollHeight,
-      );
+  useLayoutEffect(() => {
+    const viewport = activityViewport.current;
+    if (!viewport || !followLatest.current) return;
+    // A detail update can arrive before the browser dispatches scroll.
+    const bottom = viewport.scrollHeight - viewport.clientHeight;
+    if (
+      previousBottom.current - viewport.scrollTop >=
+      FOLLOW_OUTPUT_THRESHOLD_PX
+    )
+      trackPosition(viewport, Math.min(previousBottom.current, bottom));
+    if (followLatest.current) {
+      viewport.scrollTo(0, viewport.scrollHeight);
+      previousBottom.current = bottom;
+      viewport.style.overflowAnchor = "none";
+    }
   }, [events, until, filter, providerPanel]);
   async function submit() {
     if (
@@ -185,6 +190,26 @@ export function Activity({
     )
       return;
     await sendFromHere("prompt", () => call("run", sessionId, draft));
+  }
+  function trackPosition(
+    viewport: HTMLDivElement,
+    bottom = viewport.scrollHeight - viewport.clientHeight,
+  ) {
+    savedScroll.current = viewport.scrollTop;
+    previousBottom.current = bottom;
+    followLatest.current =
+      bottom - viewport.scrollTop < FOLLOW_OUTPUT_THRESHOLD_PX;
+    // Dropping the first of 150 events otherwise looks like scrolling up.
+    viewport.style.overflowAnchor = followLatest.current ? "none" : "";
+    if (!followLatest.current) pendingNavigation.current = undefined;
+  }
+  function openProviderPanel(provider: "github" | "gitlab") {
+    const viewport = activityViewport.current;
+    if (viewport) {
+      // The last scroll event may still be queued when the log unmounts.
+      trackPosition(viewport);
+    }
+    setProviderPanel(provider);
   }
   function appendDraft(text: string, preserveReviewRecords = false) {
     if (!addToDraft(text, preserveReviewRecords)) return false;
@@ -237,6 +262,7 @@ export function Activity({
             className={filter === tabName ? "active" : ""}
             onClick={() => {
               followLatest.current = true;
+              previousBottom.current = 0;
               setFilter(tabName);
             }}
           >
@@ -248,10 +274,7 @@ export function Activity({
           <button
             type="button"
             ref={githubButton}
-            onClick={() => {
-              savedScroll.current = activityViewport.current?.scrollTop ?? 0;
-              setProviderPanel("github");
-            }}
+            onClick={() => openProviderPanel("github")}
           >
             GitHub
           </button>
@@ -260,10 +283,7 @@ export function Activity({
           <button
             type="button"
             ref={gitlabButton}
-            onClick={() => {
-              savedScroll.current = activityViewport.current?.scrollTop ?? 0;
-              setProviderPanel("gitlab");
-            }}
+            onClick={() => openProviderPanel("gitlab")}
           >
             GitLab
           </button>
@@ -282,13 +302,7 @@ export function Activity({
         aria-live="off"
         aria-label={ja(filter)}
         ref={activityViewport}
-        onScroll={(scrollEvent) => {
-          const viewport = scrollEvent.currentTarget;
-          followLatest.current =
-            viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <
-            FOLLOW_OUTPUT_THRESHOLD_PX;
-          if (!followLatest.current) pendingNavigation.current = undefined;
-        }}
+        onScroll={(event) => trackPosition(event.currentTarget)}
       >
         {filter !== "Review" && (
           <>
