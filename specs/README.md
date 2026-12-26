@@ -135,6 +135,10 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 
 `pnpm run specs` は送信中、結果不明、送信可能の3通りを TypeScript の受付判定に再生する。SQLite と再起動の照合は [送信の試験](../src/modules/github/delivery.test.ts) が担う。GitHub が送信前検査と書き込みを一括で実行することや、応答が必ず届くことは仮定しない。
 
+## プラグインの有効範囲
+
+[Plugins.qnt](Plugins.qnt) は未導入、初版、更新版とプロジェクト A・B の有効状態を扱う。導入、更新、A の切り替え、切り戻し、削除、失敗の 6 操作を固定シードで 100 系列、各最大 30 ステップ検査する。[plugins.ts](plugins.ts) が未導入に加え、初版・更新版・切り戻した初版で A の有効・無効を区別し、計 7 状態について 42 通りを Quint の結果と照合する。切り戻した初版は更新版へ戻せるため、導入直後の初版とは別に検査する。失敗は状態を変えない操作としてモデル化し、実際の保存失敗と起動失敗は [ブラウザー試験](../test/plugins.ts) で確認する。
+
 ## レビュー、検証履歴、作業ツリー
 
 - [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。

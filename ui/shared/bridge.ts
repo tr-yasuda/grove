@@ -1,5 +1,6 @@
 import type { Api } from "../../src/service.ts";
 type Calls = Api & {
+  pluginCatalog: (location: string) => Promise<string>;
   choose: () => string | undefined;
   terminal: (
     id: string,

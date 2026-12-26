@@ -122,6 +122,9 @@ try {
   const handlers = {
     ...backend.api,
     flushDraftStorage: () => {},
+    pluginCatalog: async () => {
+      throw Error("予期しないカタログ取得");
+    },
     setDialogLanguage: () => {},
     choose: async () => repo,
     terminal: async () => {},

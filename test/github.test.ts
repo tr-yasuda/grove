@@ -27,6 +27,9 @@ it("PR の関連付けは再起動後も対象セッションだけに残る", (
       ...service.api,
       choose: async () => undefined,
       flushDraftStorage: () => {},
+      pluginCatalog: async () => {
+        throw Error("予期しないカタログ取得");
+      },
       setDialogLanguage: () => {},
       terminal: async () => {},
       terminalDrained: () => {},

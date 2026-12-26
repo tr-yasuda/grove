@@ -153,6 +153,9 @@ process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
         ...service.api,
         choose: async () => undefined,
         flushDraftStorage: () => {},
+        pluginCatalog: async () => {
+          throw Error("予期しないカタログ取得");
+        },
         setDialogLanguage: () => {},
         terminal: async () => {},
         terminalDrained: () => {},
