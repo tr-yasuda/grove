@@ -119,6 +119,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    checkKotlin: [
+      sessionId,
+      "src/sample.kt",
+      "invalid request ID",
+      "private source",
+    ],
+    cancelKotlinCheck: [sessionId, "invalid request ID"],
     prepareEslint: [sessionId, false],
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],

@@ -17,6 +17,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 export class Service {
   readonly store: Store;
@@ -26,6 +27,7 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly kotlin: KotlinChecks;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
@@ -41,6 +43,7 @@ export class Service {
         this.tasks.has(id) ||
         this.turns.hasPendingOutcome(id),
     );
+    this.kotlin = new KotlinChecks(this.store);
     this.api = this.compose();
   }
   get tasks() {
@@ -55,10 +58,17 @@ export class Service {
   cancelEslintChecks() {
     this.eslint.cancelAll();
   }
+  cancelKotlinChecks() {
+    this.kotlin.cancelAll();
+  }
   async shutdown() {
     this.resetHttpRequests();
     this.cancelComposeRequests();
-    await Promise.all([this.turns.shutdown(), this.eslint.shutdown()]);
+    await Promise.all([
+      this.turns.shutdown(),
+      this.eslint.shutdown(),
+      this.kotlin.shutdown(),
+    ]);
   }
   cancelComposeRequests() {
     this.composeServices.cancelAll();
@@ -120,6 +130,7 @@ export class Service {
           this.turns.hasPendingOutcome(id),
       ),
       ...this.eslint.api,
+      ...this.kotlin.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>

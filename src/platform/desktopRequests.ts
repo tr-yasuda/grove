@@ -1,6 +1,7 @@
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
+import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -161,6 +162,13 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  checkKotlin: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(KOTLIN_INPUT_MAX_BYTES),
+  ]),
+  cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
   prepareEslint: fileRequest,
   runEslint: z.tuple([
     sessionId,

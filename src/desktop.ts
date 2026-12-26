@@ -84,6 +84,7 @@ export async function start() {
   );
   function resetRendererRequests() {
     service.cancelEslintChecks();
+    service.cancelKotlinChecks();
     service.resetHttpRequests();
     service.cancelComposeRequests();
   }
