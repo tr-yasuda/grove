@@ -1,5 +1,6 @@
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { launchChromium } from "./chromium.ts";
+import { generateCoverage, inspectCoverage } from "./coverage-journey.ts";
 // The renderer, git, SQLite and Service are real. The bridge replaces Electron
 // IPC, native picker and PTY. The child process is the offline protocol fixture.
 import assert from "node:assert/strict";
@@ -52,7 +53,8 @@ try {
       "x".repeat(1_500_000) +
       "-->\n\n## End of preview",
   );
-  git("add", "main.ts", "example.md");
+  writeFileSync(join(repo, ".gitignore"), "/coverage/\n");
+  git("add", "main.ts", "example.md", ".gitignore");
   git(...testGitIdentity, "commit", "-qm", "Initial");
   browser = await launchChromium();
   const page = await browser.newPage({
@@ -74,10 +76,13 @@ try {
   let simulateFullDisk = false;
   let saveAttempts = 0;
   let lostResponse: "write" | "read" | undefined;
+  let bookmarkInspectionFailure = false;
   await page.exposeFunction(
     "invoke",
     async (key: string, ...args: unknown[]) => {
       if (key === "choose") return repo;
+      if (key === "inspect" && bookmarkInspectionFailure)
+        throw new Error("File list unavailable");
       if (key === "write") {
         saveAttempts++;
         if (simulateFullDisk) throw new Error("ENOSPC");
@@ -124,6 +129,25 @@ try {
   });
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   assert.equal(await page.locator("html").getAttribute("lang"), "ja");
+  await el("repo").waitFor();
+  await page.keyboard.press("Escape");
+  const worktreeSearch = page.getByRole("dialog", {
+    name: "作業ツリー内を検索",
+  });
+  const noSearchSession = worktreeSearch.getByText(
+    "作業ツリーを検索するにはセッションを開いてください。",
+  );
+  await page.getByRole("button", { name: /すべてを検索/ }).click();
+  await page.getByRole("button", { name: "作業ツリー内を検索" }).click();
+  await noSearchSession.waitFor();
+  await page.keyboard.press("Escape");
+  await worktreeSearch.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+Shift+p");
+  const commands = page.getByRole("combobox", { name: "コマンドパレット" });
+  await commands.fill("作業ツリー内を検索");
+  await page.getByRole("option", { name: /作業ツリー内を検索/ }).click();
+  await noSearchSession.waitFor();
+  await worktreeSearch.getByRole("button", { name: "新規セッション" }).click();
   // Fail between checkout and registration, then recover using the same UI
   // and real SQLite and Git state after reloading the renderer.
   service.store.db.exec(
@@ -162,7 +186,10 @@ try {
     await waiting.waitFor();
     await page.keyboard.press("Escape");
     await waiting.waitFor({ state: "hidden" });
-    await page.locator("[data-file-text-focused]").waitFor();
+    await page
+      .locator(".gc-file-host :focus")
+      .first()
+      .waitFor({ state: "attached" });
     await page.keyboard.press(outlineShortcut);
     await waiting.waitFor();
   } finally {
@@ -174,6 +201,8 @@ try {
     .waitFor();
   await page.keyboard.press("Escape");
   await firstOutline.waitFor({ state: "hidden" });
+  generateCoverage(join(scratch, "coverage-fixture"), reserved.cwd);
+  await inspectCoverage(page, "ja");
   await page.keyboard.press("Shift");
   await page.keyboard.press("Shift");
   await el("search").fill("example.md");
@@ -501,6 +530,7 @@ try {
   );
   await page.keyboard.press("Escape");
   await switchLanguage("en", /^Completed$/);
+  await inspectCoverage(page, "en");
   await page.setViewportSize({ width: 1020, height: 660 });
   await page.getByRole("button", { name: /^Changes [0-9]+$/ }).click();
   await page.getByRole("button", { name: "Since last review" }).click();
@@ -606,6 +636,10 @@ try {
   await page.reload();
   await prompt.waitFor();
   assert.equal(service.api.list()[0].provider, "claude");
+  const { revisitBookmarks } = await import("./bookmarks-journey.ts");
+  await revisitBookmarks(page, service, repo, (fail) => {
+    bookmarkInspectionFailure = fail;
+  });
   assert.deepEqual(errors, []);
   logger.info(
     "OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",

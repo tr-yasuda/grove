@@ -147,11 +147,18 @@ export async function features(page: Page, service: Service, id: string) {
     await formatting.dispose();
   }
   await outline.waitFor({ state: "hidden" });
-  await page
-    .getByText("本文が更新されました。ファイル構造を開き直してください。", {
+  const reopen = page.getByText(
+    "本文が更新されました。ファイル構造を開き直してください。",
+    {
       exact: true,
-    })
-    .waitFor();
+    },
+  );
+  await reopen.waitFor();
+  const message = await reopen.boundingBox();
+  const save = await button("保存").boundingBox();
+  assert.ok(message && save && message.y >= save.y + save.height);
+  if (process.env.GROVE_OUTLINE_SCREENSHOT)
+    await page.screenshot({ path: process.env.GROVE_OUTLINE_SCREENSHOT });
   await button("ファイル構造").click();
   await amountDue.click();
   await page

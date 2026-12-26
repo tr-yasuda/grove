@@ -13,7 +13,9 @@ import {
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
+import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
+import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import {
   activityPane,
@@ -36,6 +38,7 @@ import {
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
+  History,
   PanelsTopLeft,
   PluginsIcon,
   RefreshCw,
@@ -47,6 +50,7 @@ import {
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
+import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   restoreBindings,
@@ -98,7 +102,9 @@ function App() {
     active,
     current,
     openView,
+    openWorktreeLocation,
     files,
+    recentFiles,
     cycleSession,
     compare,
     openNote,
@@ -145,6 +151,7 @@ function App() {
   function action(command: Action) {
     showModal("");
     switch (command) {
+      case "Find in worktree":
       case "Run tasks":
         showModal(command);
         break;
@@ -359,6 +366,15 @@ function App() {
             </button>
             <button
               type="button"
+              title={ja("Recent files")}
+              aria-label={ja("Recent files")}
+              disabled={!selectedSession}
+              onClick={() => showModal("Recent files")}
+            >
+              <History aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               title={ja("Refresh changes")}
               onClick={() => action("Refresh changes")}
             >
@@ -381,6 +397,28 @@ function App() {
               editing ? meta?.unsupportedPaths : unsupportedChanges
             }
             files={files}
+            bookmarks={
+              selectedSession && {
+                session: id,
+                availableFiles: meta?.files,
+                checkingFiles: updating || canvas.comparing,
+                reportBackgroundFailure: (path, adding) => {
+                  const name = selectedSession.name;
+                  const sameName = sessions.some(
+                    (session) => session.id !== id && session.name === name,
+                  );
+                  const label = sameName
+                    ? `${name} (${selectedSession.cwd})`
+                    : name;
+                  reportError(
+                    tr(
+                      `「${label}」のブックマーク「${path}」を${adding ? "追加" : "解除"}できませんでした。該当セッションを開いて再試行してください。`,
+                      `Couldn't ${adding ? "add" : "remove"} bookmark “${path}” in “${label}”. Open that session to try again.`,
+                    ),
+                  );
+                },
+              }
+            }
             current={current}
             dir={dir}
             folder={setDirectory}
@@ -483,7 +521,7 @@ function App() {
       </footer>
       {modal && (
         <Modal key={modal} title={ja(modal)} close={closeModal}>
-          {error && (
+          {error && modal !== "Find in worktree" && (
             <button
               type="button"
               className="toast"
@@ -531,6 +569,40 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
+          ) : modal === "Recent files" ? (
+            <RecentFilesList
+              paths={recentFiles}
+              files={meta?.files}
+              checking={updating || canvas.comparing}
+              current={editing && !canvas.warning ? current : undefined}
+              loadingCurrent={!canvas.previewReady}
+              open={(path) => openView(true, path)}
+              close={closeModal}
+            />
+          ) : modal === "Find in worktree" ? (
+            selectedSession ? (
+              <WorktreeSearch
+                key={id}
+                session={id}
+                scope={`${selectedSession.name} · ${sessionContexts(sessions).get(id) ?? short(selectedSession.repo)}`}
+                worktree={selectedSession.cwd}
+                error={error}
+                clearError={() => reportError("")}
+                open={openWorktreeLocation}
+              />
+            ) : (
+              <section className="dialog">
+                <p>
+                  {tr(
+                    "作業ツリーを検索するにはセッションを開いてください。",
+                    "Open a session to search its worktree.",
+                  )}
+                </p>
+                <button type="button" onClick={() => action("New session")}>
+                  {ja("New session")}
+                </button>
+              </section>
+            )
           ) : ["Commands", "Search everywhere"].includes(modal) ? (
             <Palette
               plugins={pluginResults}
@@ -554,6 +626,7 @@ function App() {
               meta={meta}
               select={pick}
               commands={modal === "Commands"}
+              openWorktreeSearch={() => action("Find in worktree")}
               bindings={bindings}
             />
           ) : (

@@ -225,11 +225,21 @@ try {
   const current = backend.api
     .list()
     .find((session) => session.name === primary)!;
-  for (let index = 0; index < 40; index++)
+  backend.store.log(current.id, "user", "複数行の履歴\n".repeat(6));
+  for (let index = 1; index < 150; index++)
     backend.store.log(current.id, "user", `履歴 ${index}`);
   await renderer.evaluate((id) => window.githubBrowserSignal(id), current.id);
   const activity = renderer.getByRole("log");
-  await activity.getByText("履歴 39", { exact: true }).waitFor();
+  await activity.getByText("履歴 149", { exact: true }).waitFor();
+  await activity.evaluate(() => new Promise(requestAnimationFrame));
+  backend.store.log(current.id, "user", "最新の履歴を追従");
+  await renderer.evaluate((id) => window.githubBrowserSignal(id), current.id);
+  await activity.getByText("最新の履歴を追従", { exact: true }).waitFor();
+  assert.ok(
+    await activity.evaluate(
+      (el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
+    ),
+  );
   await activity.evaluate(async (element) => {
     await new Promise(requestAnimationFrame);
     element.scrollTop = 420;

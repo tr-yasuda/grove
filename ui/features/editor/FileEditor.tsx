@@ -1,3 +1,4 @@
+import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
 import {
@@ -9,6 +10,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -25,15 +27,23 @@ import { language, options } from "./monaco.ts";
 import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
+export type EditorLocation = {
+  line: number;
+  column?: number;
+  excerpt?: Pick<TextMatch, "before" | "match" | "after">;
+};
+
 export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
+  projectFiles?: readonly string[];
+  location?: EditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
 export function FileEditor(props: FileEditorProps) {
-  const { path, after, onSave } = props;
+  const { path, after, onSave, location } = props;
   const lang = language(path);
   const [backup, recover] = useState<Draft>();
   const [written, mark] = useState(false);
@@ -41,6 +51,7 @@ export function FileEditor(props: FileEditorProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recoveryFailure, setRecoveryFailure] = useState("");
+  const [excerptVisible, showExcerpt] = useState(false);
   const retryRecovery = useRef<() => void>(() => {});
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
@@ -48,6 +59,13 @@ export function FileEditor(props: FileEditorProps) {
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(path, editing);
+  const symbols = useFileSymbols(
+    props.session,
+    path,
+    props.projectFiles,
+    editing,
+  );
+  const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
 
   useLayoutEffect(() => {
@@ -70,12 +88,6 @@ export function FileEditor(props: FileEditorProps) {
       readOnly: !latest.current.onSave,
     });
     editing.current = pane;
-    const editorTextFocus = pane.onDidFocusEditorText(() => {
-      container.setAttribute("data-file-text-focused", "");
-    });
-    const editorTextBlur = pane.onDidBlurEditorText(() => {
-      container.removeAttribute("data-file-text-focused");
-    });
     cursor.current = trackCursor(pane, bufferKey);
     const stop = monitor(
       model,
@@ -145,6 +157,8 @@ export function FileEditor(props: FileEditorProps) {
 
     function update() {
       callbacks.current.closePreview();
+      clearSymbols();
+      showExcerpt(false);
       mark(false);
       sequence++;
       clearTimeout(pending);
@@ -224,18 +238,53 @@ export function FileEditor(props: FileEditorProps) {
       cursor.current?.dispose();
       cursor.current = undefined;
       editing.current = null;
-      editorTextFocus.dispose();
-      editorTextBlur.dispose();
-      container.removeAttribute("data-file-text-focused");
       listener.dispose();
       saveAction?.dispose();
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path]);
+  }, [lang, path, clearSymbols]);
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    if (!pane || !location) return;
+    clearSymbols();
+    const position = {
+      lineNumber: location.line,
+      column: location.column ?? 1,
+    };
+    const renderLimit = pane.getOption(
+      editor.EditorOption.stopRenderingLineAfter,
+    );
+    const hidden =
+      !!location.excerpt &&
+      renderLimit >= 0 &&
+      position.column - 1 + location.excerpt.match.length > renderLimit;
+    showExcerpt(hidden);
+    pane.setPosition(position);
+    const frame = requestAnimationFrame(() => {
+      if (hidden) pane.revealLineInCenterIfOutsideViewport(location.line);
+      else pane.revealPositionInCenterIfOutsideViewport(position);
+      pane.focus();
+    });
+    const moved = hidden
+      ? pane.onDidChangeCursorPosition(({ position: next }) => {
+          if (
+            next.lineNumber !== position.lineNumber ||
+            next.column !== position.column
+          )
+            showExcerpt(false);
+        })
+      : undefined;
+    return () => {
+      moved?.dispose();
+      cancelAnimationFrame(frame);
+    };
+  }, [location, clearSymbols]);
   return (
     <div className={editorFrame}>
-      <div className={editorToolbar}>
+      <div
+        className={`${editorToolbar} @container has-[output:not([hidden])]:h-auto has-[output:not([hidden])]:flex-wrap`}
+      >
         <span>
           {dirty
             ? written
@@ -247,7 +296,12 @@ export function FileEditor(props: FileEditorProps) {
         </span>
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
-        {onSave && !recoveryFailure && !backup && tools.toolbar}
+        {onSave && !recoveryFailure && !backup && (
+          <>
+            {symbols.toolbar}
+            {tools.toolbar}
+          </>
+        )}
         {onSave && (
           <button
             className={editorAction}
@@ -306,8 +360,33 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {excerptVisible && location?.excerpt && (
+        <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
+          <span className="mb-1 block">
+            <strong>
+              {tr(
+                `${location.line} 行・${location.column ?? 1} 列`,
+                `Line ${location.line}, column ${location.column ?? 1}`,
+              )}
+            </strong>
+            {" · "}
+            {tr(
+              "エディターの表示範囲外の一致",
+              "Match beyond the editor’s rendered text",
+            )}
+          </span>
+          <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
+            {location.excerpt.before}
+            <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
+              {location.excerpt.match}
+            </mark>
+            {location.excerpt.after}
+          </code>
+        </output>
+      )}
       <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
+      {symbols.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

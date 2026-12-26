@@ -23,6 +23,7 @@ export function EditorCanvas({
     preview,
     key,
     isImage,
+    imageOpened,
     comparing,
     warning,
     setWarning,
@@ -68,6 +69,7 @@ export function EditorCanvas({
                 className="max-h-full max-w-full object-contain"
                 src={preview.after}
                 alt={current}
+                onLoad={imageOpened}
                 onError={() =>
                   setWarning(
                     tr(
@@ -84,9 +86,11 @@ export function EditorCanvas({
               modeChange={canvas.modeChange}
               anchor={anchor}
               session={id}
+              projectFiles={canvas.projectFiles}
               path={current}
               before={preview.before}
               after={preview.after}
+              location={canvas.fileLocation}
               split={split}
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;

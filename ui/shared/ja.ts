@@ -14,6 +14,7 @@ const labels = new Map(
   Object.entries({
     "Run tasks": "ビルド・テスト",
     "Search everywhere": "すべてを検索",
+    "Find in worktree": "作業ツリー内を検索",
     Commands: "コマンドパレット",
     Plugins: "プラグイン",
     Plugin: "プラグインの結果",
@@ -22,6 +23,7 @@ const labels = new Map(
     "Refresh changes": "変更を再読み込み",
     "Toggle terminal": "ターミナルの表示切り替え",
     Files: "ファイル",
+    "Recent files": "最近開いたファイル",
     Review: "レビュー",
     "Focus prompt": "依頼欄へ移動・送信",
     "Key bindings": "キーボードショートカット",

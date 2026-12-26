@@ -30,6 +30,8 @@ export {
   MdPlayArrow as Run,
   MdHistory as History,
   MdBookmarkBorder as Bookmark,
+  MdBookmark as BookmarkFilled,
+  MdBookmarkRemove as RemoveBookmark,
   MdOutlinePreview as Preview,
   MdOutlineFormatAlignLeft as Format,
   MdOutlineErrorOutline as Problem,

@@ -204,7 +204,7 @@ it("IMEや別欄の入力を妨げず、ファイル構造より設定済みの�
         <button type="button" data-file-outline onClick={openOutline}>
           ファイル構造
         </button>
-        <div data-file-text-focused>
+        <div className="gc-file-host">
           <textarea aria-label="ファイル本文" />
         </div>
       </div>

@@ -5,7 +5,7 @@ export const editorFrame =
 export const editorHost =
   "gc-host relative min-h-0 min-w-0 flex-1 overflow-hidden";
 export const editorToolbar =
-  "gc-bar flex h-[34px] min-h-[34px] flex-none items-center gap-[5px] overflow-x-auto whitespace-nowrap [&>button]:shrink-0 border-0 border-b border-solid border-grove-line px-[9px]";
+  "gc-bar flex h-[34px] min-h-[34px] flex-none items-center gap-[5px] overflow-x-auto whitespace-nowrap border-0 border-b border-solid border-grove-line px-[9px] [&>button]:shrink-0";
 export const editorAction =
   "inline-flex h-[25px] items-center gap-[6px] rounded-[4px] px-[5px] py-0 text-[#c3d2cb] enabled:hover:bg-[#29342e] enabled:hover:text-white disabled:opacity-55";
 export const editorError =

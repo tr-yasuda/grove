@@ -9,7 +9,7 @@ import {
 function focusNextPane(backwards: boolean) {
   const paneSelectors = [
     ".sessions",
-    ".tree",
+    "[data-file-pane], .tree",
     ".activity, [data-github-panel]",
     ".work .canvas",
     ".work .xterm",
@@ -31,6 +31,9 @@ function focusNextPane(backwards: boolean) {
     const field =
       visiblePane.querySelector<HTMLElement>(
         '.ask input:not([readonly]),.ask button[data-decision="decline"]:not(:disabled)',
+      ) ??
+      visiblePane.querySelector<HTMLElement>(
+        "[data-pane-entry]:not(:disabled)",
       ) ??
       visiblePane.querySelector<HTMLElement>(
         '#prompt:not(:disabled), .selected:not(:disabled), .gc-host [role="textbox"]:not([aria-hidden="true"]), textarea:not(:disabled):not([aria-hidden="true"])',
@@ -84,6 +87,7 @@ export function useWorkspaceKeys({
     const mac = navigator.userAgent.includes("Macintosh");
     function assignedCommand(event: KeyboardEvent) {
       const pressedChord = chord(event);
+      if (!pressedChord) return;
       return (Object.keys(bindings) as Action[]).find(
         (candidate) => bindings[candidate] === pressedChord,
       );
@@ -113,7 +117,7 @@ export function useWorkspaceKeys({
         event.metaKey === mac &&
         event.ctrlKey !== mac &&
         event.target instanceof HTMLElement &&
-        event.target.closest("[data-file-text-focused]")
+        event.target.closest(".gc-file-host")
       ) {
         const outline = event.target
           .closest(".grove-code")

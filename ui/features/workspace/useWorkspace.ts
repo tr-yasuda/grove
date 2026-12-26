@@ -1,8 +1,17 @@
+import type { EditorLocation } from "../editor/FileEditor.tsx";
+import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
 import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
 import { saveBuffer } from "../editor/saveBuffer.ts";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Session } from "../../../src/store.ts";
 import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
@@ -10,6 +19,7 @@ import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
+import { useRecentFiles } from "./recentFiles.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
@@ -33,6 +43,7 @@ export function useWorkspace() {
   const [sessions, setSessions] = useState<Session[]>([]),
     [id, selectSession] = usePref("current", "");
   const selectedSession = sessions.find((session) => session.id === id);
+  const { recentFiles, rememberFile } = useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
   const [archive, showArchive] = usePref("archive", false);
@@ -77,6 +88,7 @@ export function useWorkspace() {
   }>();
   const [updating, setRefreshing] = useState(false);
   const dirty = useRef(false);
+  const requestedFileOpen = useRef<string | undefined>(undefined);
   // Undo can return to the old clean version while a write is still queued.
   // Only the mounted editor can reconcile that undo with the new disk version.
   const saving = useRef(false);
@@ -111,6 +123,7 @@ export function useWorkspace() {
     if (next !== id && !canLeaveFile()) return;
     if (next !== id) {
       dirty.current = false;
+      requestedFileOpen.current = undefined;
       requestedInspection.current = undefined;
       if (meta && !baseRevision && !target)
         views.remember(id, {
@@ -327,6 +340,7 @@ export function useWorkspace() {
     setWarning,
     retryPreview,
     reloadPreview,
+    openTextPreview,
     cancelReload,
   } = usePreview({
     id,
@@ -336,8 +350,95 @@ export function useWorkspace() {
     base,
     rev,
     canReload: () => !dirty.current && !saving.current,
+    onFileOpened: recordOpenedFile,
     reportError,
   });
+  const previewReady =
+    preview?.key === key && (!isImage || !!preview.imageDecoded);
+  function recordOpenedFile(path: string) {
+    const explicit = requestedFileOpen.current === path;
+    if (explicit) requestedFileOpen.current = undefined;
+    rememberFile(path, explicit);
+  }
+  const [fileLocation, setFileLocation] = useState<
+    EditorLocation & { key: string }
+  >();
+  if (fileLocation && fileLocation.key !== key) setFileLocation(undefined);
+  const pendingLocation = useRef(0);
+  const editedFileKey = editing ? key : undefined;
+  useLayoutEffect(
+    () => () => {
+      pendingLocation.current++;
+    },
+    [id, editing, file, editedFileKey, modal],
+  );
+
+  async function openWorktreeLocation(
+    location: WorktreeLocation,
+    excerpt?: EditorLocation["excerpt"],
+  ) {
+    if (!selectedSession || location.session !== id) return false;
+    const sameFile = editing && current === location.path;
+    const canJump = () => {
+      if (saving.current) return canLeaveFile();
+      if (sameFile && dirty.current) {
+        reportError(
+          tr(
+            "編集中の内容を保存してから、この行を開いてください。",
+            "Save your edits before opening this line.",
+          ),
+        );
+        return false;
+      }
+      return true;
+    };
+    if (!canJump()) return false;
+    const request = ++pendingLocation.current;
+    let opened;
+    try {
+      opened = await call("readWorktreeLocation", location);
+    } catch {
+      if (request === pendingLocation.current)
+        reportError(
+          tr(
+            "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
+            "Could not read the file. Check the worktree and search again.",
+          ),
+        );
+      return false;
+    }
+    if (request !== pendingLocation.current) return false;
+    if (!opened) {
+      reportError(
+        tr(
+          "ファイルが変更されたか、行が存在しません。再検索してください。",
+          "The file changed or the line is missing. Search again.",
+        ),
+      );
+      return false;
+    }
+    if (!canJump() || !canLeaveFile()) return false;
+
+    dirty.current = false;
+    requestedFileOpen.current = undefined;
+    setDirectory(parentDirectory(location.path));
+    setEditing(true);
+    selectFile(location.path);
+    setFileLocation({
+      key: openTextPreview(location.path, opened.content),
+      line: location.line,
+      column: location.column,
+      excerpt,
+    });
+    rememberFile(location.path);
+    if (!meta?.files.includes(location.path)) {
+      requestedInspection.current = { sessionId: id };
+      invalidateGit((version) => version + 1);
+    }
+    reportError("");
+    showModal("");
+    return true;
+  }
   const reviewFailure =
     !editing && (matchingComparison?.error || (!target && inspectionFailure));
   function retryCanvas() {
@@ -345,7 +446,10 @@ export function useWorkspace() {
       setInspectionFailure("");
       setComparison(undefined);
       invalidateGit((version) => version + 1);
-    } else retryPreview();
+    } else {
+      if (editing && warning) requestedFileOpen.current = current;
+      retryPreview();
+    }
   }
   async function saveFile(text: string) {
     if (saving.current || !editing || !current || preview?.key !== key)
@@ -353,6 +457,7 @@ export function useWorkspace() {
         tr("現在のファイルを保存できません。", "Cannot save the current file."),
       );
     cancelReload();
+    pendingLocation.current++;
     saving.current = true;
     try {
       const warning = await saveBuffer(id, current, preview.after, text);
@@ -372,13 +477,18 @@ export function useWorkspace() {
       editing === isFile &&
       (path === file || (warning && path === current))
     ) {
-      if (isFile && path) setDirectory(parentDirectory(path));
+      if (isFile && path) {
+        setDirectory(parentDirectory(path));
+        if (!warning && previewReady) rememberFile(path);
+        else requestedFileOpen.current = path;
+      }
       reloadPreview();
       showModal("");
       return;
     }
     if (!canLeaveFile()) return;
     dirty.current = false;
+    requestedFileOpen.current = isFile && path ? path : undefined;
     // Never reuse a mutable buffer across A → B → A while B is loading.
     if (editing || isFile) setPreview(undefined);
     if (isFile && path) setDirectory(parentDirectory(path));
@@ -409,6 +519,7 @@ export function useWorkspace() {
   function compare(revision: string) {
     if (!canLeaveFile()) return;
     dirty.current = false;
+    requestedFileOpen.current = undefined;
     setEditing(false);
     setBaseRevision(revision);
     setTargetRevision("");
@@ -419,6 +530,7 @@ export function useWorkspace() {
     if (!selectedSession) return;
     if (canLeaveFile()) {
       dirty.current = false;
+      requestedFileOpen.current = undefined;
       setBaseRevision(note.base === selectedSession.base ? "" : note.base);
       // Keep the reviewed snapshot pinned even if a worktree refresh is in flight.
       setTargetRevision(note.target);
@@ -470,7 +582,9 @@ export function useWorkspace() {
     active,
     current,
     openView,
+    openWorktreeLocation,
     files,
+    recentFiles,
     cycleSession,
     compare,
     openNote,
@@ -478,9 +592,22 @@ export function useWorkspace() {
     canvas: {
       id,
       current,
+      projectFiles: editing ? meta?.files : undefined,
       preview,
+      previewReady,
       key,
       isImage,
+      imageOpened: () => {
+        if (!id || !current || preview?.key !== key || preview.imageDecoded)
+          return;
+        setPreview((displayed) =>
+          displayed === preview
+            ? { ...preview, imageDecoded: true }
+            : displayed,
+        );
+        recordOpenedFile(current);
+      },
+      fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { english, ja, savedLocale, tr } from "../../shared/ja.ts";
+import { storeWithRecentFilesEviction } from "../../shared/reviewStorage.ts";
 import {
   type Action,
   chord,
@@ -38,7 +39,7 @@ export function Settings({
             }
             const next = event.target.value === "en" ? "en" : "ja";
             try {
-              localStorage.setItem("grove.locale", next);
+              storeWithRecentFilesEviction("grove.locale", next);
             } catch {
               fail(
                 tr(
@@ -92,6 +93,7 @@ export function Settings({
             className="push"
             readOnly
             value={bindings[action]}
+            placeholder={tr("未設定", "Unassigned")}
             onKeyDown={(event) => {
               if (isCompositionKey(event.nativeEvent) || event.repeat) return;
               if (event.key === "Tab" && event.ctrlKey) {

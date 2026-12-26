@@ -1,7 +1,15 @@
+import { resolve } from "node:path";
+import { searchText, type SearchTextCursor } from "./searchText.ts";
+import {
+  readWorktreeLocation,
+  type WorktreeLocation,
+} from "../editor/location.ts";
 import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import { git as gitCommand } from "../git/cli.ts";
+import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
@@ -15,6 +23,10 @@ import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
+  const activeTextSearches = new Map<
+    string,
+    { id: string; requestId?: string; controller: AbortController }
+  >();
   async function ownedCwd(id: string) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo);
@@ -22,10 +34,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   // Queue before the first await. A read must observe earlier editor saves,
   // and ownership can change while waiting for the checkout.
-  async function queuedRead<T>(id: string, read: (cwd: string) => Promise<T>) {
+  async function queuedRead<T>(
+    id: string,
+    read: (cwd: string) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
     const { cwd, repo } = store.get(id);
     return withWorktreeLock(cwd, async () => {
-      await git.assertOwner(cwd, repo);
+      signal?.throwIfAborted();
+      await git.assertOwner(cwd, repo, undefined, undefined, signal);
+      signal?.throwIfAborted();
       return read(cwd);
     });
   }
@@ -57,6 +75,36 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
+    searchText: async (
+      id: string,
+      query: string,
+      cursor?: SearchTextCursor,
+      requestId?: string,
+    ) => {
+      const worktree = resolve(store.get(id).cwd);
+      activeTextSearches.get(worktree)?.controller.abort();
+      const controller = new AbortController();
+      activeTextSearches.set(worktree, { id, requestId, controller });
+      try {
+        return await queuedRead(
+          id,
+          (cwd) => searchText(cwd, id, query, cursor, controller.signal),
+          controller.signal,
+        );
+      } finally {
+        if (activeTextSearches.get(worktree)?.controller === controller)
+          activeTextSearches.delete(worktree);
+      }
+    },
+    cancelTextSearch: (id: string, requestId: string) => {
+      const active = activeTextSearches.get(resolve(store.get(id).cwd));
+      if (active?.id === id && active.requestId === requestId)
+        active.controller.abort();
+    },
+    readWorktreeLocation: (location: WorktreeLocation) =>
+      queuedRead(location.session, (cwd) =>
+        readWorktreeLocation(cwd, location),
+      ),
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);
@@ -78,6 +126,58 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    testSource: async (
+      id: string,
+      runId: string,
+      before: string,
+      path: string,
+    ) => {
+      const cwd = await ownedCwd(id);
+      const after = store.testAfterRevision(id, runId, before);
+      if (!after) return { unavailable: "unchecked" as const };
+      validatePath(path);
+      try {
+        if (
+          before !== after &&
+          (
+            await gitCommand(cwd, [
+              "--no-replace-objects",
+              "diff",
+              "--name-only",
+              "--no-renames",
+              "-z",
+              revision(before),
+              revision(after),
+              "--",
+              path,
+            ])
+          ).length > 0
+        )
+          return { unavailable: "changed" as const };
+        for (const tree of new Set([before, after])) {
+          // A driver can be named "unspecified" or "unset". Only --all
+          // distinguishes an absent filter from a driver with that name.
+          const attributes = await gitCommand(cwd, [
+            "--no-replace-objects",
+            "check-attr",
+            `--source=${revision(tree)}`,
+            "-z",
+            "--all",
+            "--",
+            path,
+          ]);
+          // Only attribute names are ASCII. Values can contain arbitrary bytes.
+          const fields = attributes.toString("latin1").split("\0");
+          if (
+            fields.some((field, index) => index % 3 === 1 && field === "filter")
+          )
+            return { unavailable: "filtered" as const };
+        }
+      } catch {
+        return { unavailable: "unchecked" as const };
+      }
+      return snapshotFile(cwd, before, path);
+    },
     diff: async (
       id: string,
       base: string,

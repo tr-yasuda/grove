@@ -98,9 +98,12 @@ export function FileOutline({
         }}
       >
         <FileCode2 size={14} aria-hidden="true" />
-        {label}
+        <span className="@max-[560px]:sr-only">{label}</span>
       </button>
-      <output hidden={!status} className="text-[#a8b6ae]">
+      <output
+        hidden={!status}
+        className="order-last basis-full whitespace-normal pb-1 text-[#a8b6ae]"
+      >
         {status === "loading" && tr("構造を読み込み中…", "Loading structure…")}
         {status === "failed" &&
           tr(

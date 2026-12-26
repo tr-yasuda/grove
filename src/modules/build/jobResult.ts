@@ -1,30 +1,20 @@
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
-import { validatePath } from "../git/validation.ts";
+import {
+  jobLocationSchema,
+  jobPathSchema,
+  locationInCheckout,
+} from "./jobLocation.ts";
+import { testFailuresSchema } from "./vitestFailures.ts";
 
 // One event per job. Limit both stored diagnostics and work on untrusted output.
 const MAX_LOCATIONS = 12;
-const MAX_PATH_CHARS = 512;
 const MAX_DIAGNOSTIC_CHARS = 2048;
 const MAX_SUMMARY_CHARS = 200;
-const pathSchema = z
-  .string()
-  .min(1)
-  .max(MAX_PATH_CHARS)
-  .refine((path) => {
-    if (/[\\:\p{Cc}]/u.test(path)) return false;
-    try {
-      validatePath(path);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-const locationSchema = z.object({ path: pathSchema, line: z.int().positive() });
 export const QUINT_OUTPUT_CHARS = 8192; // Keep the end of traces beside their run result.
 const quintResult = z.object({
-  path: pathSchema,
+  path: jobPathSchema,
   mode: z.enum(["typecheck", "test", "run"]),
   output: z.string().max(QUINT_OUTPUT_CHARS),
 });
@@ -34,7 +24,9 @@ const resultSchema = z.object({
   quint: quintResult.optional(),
   revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   summary: z.string().max(MAX_SUMMARY_CHARS).optional(),
-  locations: z.array(locationSchema).max(MAX_LOCATIONS),
+  locations: z.array(jobLocationSchema).max(MAX_LOCATIONS),
+  testFailures: testFailuresSchema.optional(),
+  testRunId: z.uuid().optional(),
 });
 export type JobResult = z.infer<typeof resultSchema>;
 export type JobEvidence = Omit<JobResult, "state">;
@@ -109,14 +101,12 @@ export class JobDiagnostics {
       }
     }
     // Child processes can change directories. Only link paths rooted in this checkout.
-    if (!file.startsWith(this.cwd + "/")) return;
-    const path = file.slice(this.cwd.length + 1);
-    const location = locationSchema.safeParse({
-      path,
-      line: Number(match[2] ?? match[3]),
-    });
-    if (location.success)
-      this.locations.set(JSON.stringify(location.data), location.data);
+    const location = locationInCheckout(
+      this.cwd,
+      file,
+      Number(match[2] ?? match[3]),
+    );
+    if (location) this.locations.set(JSON.stringify(location), location);
   }
   evidence(command: string, revision: string): JobEvidence {
     return {

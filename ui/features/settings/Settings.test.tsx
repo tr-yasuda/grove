@@ -150,3 +150,42 @@ it("壊れた設定で通常の文字入力を全体操作に割り当てない"
     shortcuts,
   );
 });
+
+it("言語設定に必要な容量が足りないときは最近開いたファイルの履歴を解放する", () => {
+  const recent = "grove.recentFiles";
+  localStorage.setItem(recent, "[]");
+  const original = Storage.prototype.setItem;
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key, value) {
+      if (key === "grove.locale" && this.getItem(recent) !== null)
+        throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+  try {
+    const fail = vi.fn();
+    render(
+      <Settings
+        dirty={false}
+        hasOpenedTerminal
+        bindings={shortcuts}
+        bind={vi.fn()}
+        fail={fail}
+      />,
+    );
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "en" } });
+    expect(localStorage.getItem("grove.locale")).toBe("en");
+    expect(localStorage.getItem(recent)).toBeNull();
+    expect(fail).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+    localStorage.removeItem("grove.locale");
+    localStorage.removeItem(recent);
+  }
+});
+
+it("本文検索が追加されても以前の Ctrl+Shift+F の割り当てを復元する", () => {
+  const restored = restoreBindings({ "Focus prompt": "Ctrl+Shift+F" });
+  expect(restored["Focus prompt"]).toBe("Ctrl+Shift+F");
+  expect(restored["Find in worktree"]).toBe("");
+});

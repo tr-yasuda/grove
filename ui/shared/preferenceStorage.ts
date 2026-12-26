@@ -1,4 +1,8 @@
-import { storeDraft } from "./reviewStorage.ts";
+import {
+  RECENT_FILES_KEY,
+  storeDraft,
+  storeWithRecentFilesEviction,
+} from "./reviewStorage.ts";
 import { tr } from "./ja.ts";
 
 const failed = new Set<string>();
@@ -23,28 +27,38 @@ function warnFailure(key: string) {
   );
 }
 
-export function writePreference(key: string, value: unknown): boolean {
+export function writePreference(
+  key: string,
+  value: unknown,
+  { preserveReviewRecords = false } = {},
+): boolean {
   try {
     const serialized = JSON.stringify(value);
     if (localStorage.getItem(key) !== serialized) {
-      if (key.startsWith("draft")) storeDraft(key, serialized);
-      else localStorage.setItem(key, serialized);
+      const planningDraft = key.startsWith("grove.plan.draft.");
+      if (key === RECENT_FILES_KEY) localStorage.setItem(key, serialized);
+      else if (key.startsWith("draft") && !preserveReviewRecords)
+        storeDraft(key, serialized);
+      else storeWithRecentFilesEviction(key, serialized);
       // Chromium batches localStorage writes. Ask Electron to flush
       // draft changes and the selection needed to reopen them.
       if (
         key.startsWith("draft") ||
-        key.startsWith("grove.plan.draft.") ||
+        planningDraft ||
         key === "current" ||
         key === "selected" ||
-        key === "editing"
+        key === "editing" ||
+        key === RECENT_FILES_KEY
       )
-        void window.grove?.flushDraftStorage?.().catch(() => warnFailure(key));
+        void window.grove?.flushDraftStorage?.().catch(() => {
+          if (key !== RECENT_FILES_KEY) warnFailure(key);
+        });
     }
 
     failed.delete(key);
     return true;
   } catch {
-    warnFailure(key);
+    if (key !== RECENT_FILES_KEY && !preserveReviewRecords) warnFailure(key);
     return false;
   }
 }
