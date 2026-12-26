@@ -22,7 +22,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| TestNG-J                                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | XPathView                                     | 中核・部分対応 | [編集中の XML を XPath で検索](editor.md)            |
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
