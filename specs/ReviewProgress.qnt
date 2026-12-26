@@ -31,4 +31,19 @@ module ReviewProgress {
   pure val moveCases = requests.map(r =>
     List(r.delivery, r.original, r.target, r.blocked, if (allowed(r, false)) 1 else 0))
     .fold(List(), (rows, row) => rows.append(row))
+
+  // 新旧2件、容量2単位。新しい記録から残し、単独で上限を超す記録は除く。
+  pure val sizes = Set(1,2,3)
+  pure def retained(older:int, newest:int, limit:int, fault:bool): List[int] = {
+    val recent = newest<=2
+    val previous = older<=2 and (not(recent) or (limit==2 and (fault or newest+older<=2)))
+    [older,newest,limit,if(previous) 1 else 0,if(recent) 1 else 0]
+  }
+  pure def bounded(fault:bool):bool =
+    sizes.forall(a=>sizes.forall(b=>versions.forall(limit=>{
+      val row=retained(a,b,limit,fault)
+      a*row[3]+b*row[4]<=2 and row[3]+row[4]<=limit
+    })))
+  pure val retentionCases = sizes.map(a=>sizes.map(b=>versions.map(limit=>
+    retained(a,b,limit,false)))).flatten().flatten().fold(List(),(rows,row)=>rows.append(row))
 }

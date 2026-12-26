@@ -1,3 +1,4 @@
+import { expiredReviews } from "../ui/shared/reviewStorage.ts";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { canReanchor } from "../src/modules/review/reanchor.ts";
@@ -63,4 +64,25 @@ for (const [state, original, target, blocked, allowed] of moves) {
     target: String(original),
   };
   assert.equal(canReanchor(note, "1", String(target), !!blocked), !!allowed);
+}
+
+const retention = z
+  .array(z.tuple([z.int(), z.int(), version, flag, flag]))
+  .length(18)
+  .parse(cases("bounded", "retentionCases"));
+assert.equal(
+  new Set(retention.map((row) => row.slice(0, 3).join(","))).size,
+  18,
+);
+for (const [old, newest, limit, keepOld, keepNew] of retention) {
+  const expired = expiredReviews(
+    [
+      { key: "old", bytes: old, updated: 1 },
+      { key: "new", bytes: newest, updated: 2 },
+    ],
+    limit,
+    2,
+  );
+  assert.equal(!expired.includes("old"), !!keepOld);
+  assert.equal(!expired.includes("new"), !!keepNew);
 }

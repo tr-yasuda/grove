@@ -52,7 +52,6 @@ const result = z.object({
   title: z.string(),
   url: z.url(),
   headRefOid: id,
-  baseRefOid: id,
   baseRefName: branch,
   headRefName: branch,
   isCrossRepository: z.boolean(),
@@ -77,6 +76,20 @@ const result = z.object({
       body: z.string(),
     }),
   ),
+});
+// gh 2.46 exposes headRefOid but not baseRefOid in "pr list --json".
+const pullRef = z.object({
+  ref: branch,
+  sha: id,
+  repo: z.object({ full_name: name }),
+});
+const pullDetail = z.object({
+  number: z.int().positive(),
+  state: z.string(),
+  draft: z.boolean(),
+  mergeable: z.boolean().nullable(),
+  head: pullRef,
+  base: pullRef,
 });
 const exec = promisify(execFile);
 const fields = Object.keys(result.shape).join(",");
@@ -195,8 +208,40 @@ export async function githubPull(
       );
     return prs[0] ?? null;
   };
+  const changed = () =>
+    Error("PR、承認または CI が変わりました。再取得してください。");
+  async function withBase(pr: z.infer<typeof result>) {
+    const response = await gh([
+      "api",
+      "repos/" + repository + "/pulls/" + pr.number,
+    ]);
+    const detail = pullDetail.safeParse(JSON.parse(response)).data;
+    if (
+      !detail ||
+      detail.number !== pr.number ||
+      detail.state !== "open" ||
+      detail.draft !== pr.isDraft ||
+      detail.head.repo.full_name.toLowerCase() !== repository.toLowerCase() ||
+      detail.base.repo.full_name.toLowerCase() !== repository.toLowerCase() ||
+      detail.head.ref !== pr.headRefName ||
+      detail.head.sha !== pr.headRefOid ||
+      detail.base.ref !== pr.baseRefName
+    )
+      throw changed();
+    return {
+      ...pr,
+      baseRefOid: detail.base.sha,
+      mergeable:
+        detail.mergeable === false
+          ? "CONFLICTING"
+          : detail.mergeable === null
+            ? "UNKNOWN"
+            : pr.mergeable,
+    };
+  }
   if (request.kind === "read") {
-    const pr = await read();
+    const listed = await read();
+    const pr = listed ? await withBase(listed) : null;
     const comments = pr
       ? z
           .array(
@@ -253,15 +298,21 @@ export async function githubPull(
       request.body,
     ]);
   } else {
-    const pr = await read();
-    if (
-      !pr ||
-      pr.number !== request.number ||
-      pr.baseRefOid !== request.base ||
-      pr.baseRefName !== request.baseName ||
-      !ready(pr, head)
-    )
-      throw Error("PR、承認または CI が変わりました。再取得してください。");
+    const confirmPull = async () => {
+      const pr = await read();
+      if (
+        !pr ||
+        pr.number !== request.number ||
+        pr.baseRefName !== request.baseName ||
+        !ready(pr, head)
+      )
+        throw changed();
+      return pr;
+    };
+    const pr = await withBase(await confirmPull());
+    if (pr.baseRefOid !== request.base || !ready(pr, head)) throw changed();
+    // REST has no review decision or CI rollup. Recheck both after the extra request.
+    await confirmPull();
     await confirmWorkspace();
     await gh([
       "pr",

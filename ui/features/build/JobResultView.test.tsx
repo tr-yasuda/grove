@@ -75,7 +75,7 @@ it("指定行のない版から別の行へ移らず、失敗時も再試行で�
   );
 });
 
-it.each(["\n", "\r\n"])(
+it.each(["\n", "\r\n", "\r"])(
   "末尾改行 %j の直後を示す EOF 診断で最後の空行を強調する",
   async (newline) => {
     const invoke = vi

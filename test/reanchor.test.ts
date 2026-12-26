@@ -80,13 +80,14 @@ test(
     await expect(move()).rejects.toThrow("disk full");
     expect(app.store.notes(id)).toEqual([original]);
     app.store.db.exec("DROP TRIGGER reject_move");
-    await move();
+    const movedId = await move();
     await expect(move()).rejects.toThrow("下書き");
     await app.shutdown();
     app.store.db.close();
     app = new Service(db, () => {});
     const [moved] = app.store.notes(id);
     expect(moved.id).not.toBe(original.id);
+    expect(movedId).toBe(moved.id);
     expect(moved).toEqual({
       ...original,
       id: moved.id,

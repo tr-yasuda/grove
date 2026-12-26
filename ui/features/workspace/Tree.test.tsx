@@ -280,3 +280,33 @@ it("キーボードで比較元を切り替えると、読み込み中も変更�
     localStorage.removeItem(key);
   }
 });
+
+it("保存上限を超える確認状況は画面内に残し、一時的な状態であることを知らせる", () => {
+  const review = {
+    session: "large",
+    base: "main",
+    defaultBase: "main",
+    target: "a".repeat(40),
+    from: vi.fn(),
+  };
+  const change = {
+    path: "a",
+    oldPath: "a",
+    status: "M",
+    version: "x".repeat(512 * 1024),
+  };
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      review={review}
+      current="a"
+      changes={[change]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  expect(screen.getByRole("checkbox", { name: "確認済み 1/1" })).toBeTruthy();
+  expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  expect(screen.queryByText(/確認状況を保存できません/)).toBeNull();
+});
