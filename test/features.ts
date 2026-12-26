@@ -19,6 +19,7 @@ export async function features(page: Page, service: Service, id: string) {
       "CREATE TABLE sample(id int); INSERT INTO sample VALUES (101); SELECT * FROM sample;",
     "settings.yaml": "missing: [a,b",
     "bad.json": '{ "invalid": }',
+    "outline.json": '{"header":1,"amountDue":21}\n',
     "types.ts": 'const value: number = "wrong";',
     "example.xml": "<top></other>",
     "app.toml": "name = [",
@@ -93,6 +94,72 @@ export async function features(page: Page, service: Service, id: string) {
     if (file === "types.ts") assert.match(await issue.innerText(), /number/);
     await issue.click();
   }
+  await open("outline.json");
+  const outline = page.locator(".quick-input-widget");
+  const amountDue = outline.getByRole("option", { name: /amountDue/ });
+  await button("ファイル構造").click();
+  await amountDue.waitFor();
+  await page.keyboard.press("Escape");
+  await outline.waitFor({ state: "hidden" });
+  const formatting = await page.evaluateHandle(() => {
+    const postMessage = Worker.prototype.postMessage;
+    let applyFormat: (() => void) | undefined;
+    Worker.prototype.postMessage = function (
+      this: Worker,
+      message: unknown,
+      ...options: unknown[]
+    ) {
+      // Monaco 0.58 sends language service calls as $fmr requests.
+      if (
+        message &&
+        typeof message === "object" &&
+        "method" in message &&
+        message.method === "$fmr" &&
+        "args" in message &&
+        Array.isArray(message.args) &&
+        message.args[0] === "format"
+      ) {
+        applyFormat = () =>
+          Reflect.apply(postMessage, this, [message, ...options]);
+        return;
+      }
+      Reflect.apply(postMessage, this, [message, ...options]);
+    };
+    return {
+      get pending() {
+        return !!applyFormat;
+      },
+      release() {
+        Worker.prototype.postMessage = postMessage;
+        const apply = applyFormat;
+        applyFormat = undefined;
+        apply?.();
+      },
+    };
+  });
+  try {
+    await button("整形").click();
+    await page.waitForFunction((format) => format.pending, formatting);
+    await button("ファイル構造").click();
+    await amountDue.waitFor();
+  } finally {
+    await formatting.evaluate((format) => format.release());
+    await formatting.dispose();
+  }
+  await outline.waitFor({ state: "hidden" });
+  await page
+    .getByText("本文が更新されました。ファイル構造を開き直してください。", {
+      exact: true,
+    })
+    .waitFor();
+  await button("ファイル構造").click();
+  await amountDue.click();
+  await page
+    .locator(".gc-host .active-line-number")
+    .filter({ hasText: /^3$/ })
+    .waitFor();
+  await button("保存").click();
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
   await open("sample.png");
   await page.waitForFunction(
     () =>

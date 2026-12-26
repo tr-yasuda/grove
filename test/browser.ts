@@ -114,6 +114,14 @@ try {
   const waitText = async (locator: Locator, pattern: string | RegExp) => {
     await locator.filter({ hasText: pattern }).waitFor({ state: "visible" });
   };
+  let allowLanguageService!: () => void;
+  const languageServiceGate = new Promise<void>((resolve) => {
+    allowLanguageService = resolve;
+  });
+  await page.route("**/tsMode-*.js", async (route) => {
+    await languageServiceGate;
+    await route.continue();
+  });
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   assert.equal(await page.locator("html").getAttribute("lang"), "ja");
   // Fail between checkout and registration, then recover using the same UI
@@ -136,6 +144,36 @@ try {
   await el("prompt").waitFor();
   assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
   assert.equal(service.api.pendingSessions().length, 0);
+  try {
+    await page.keyboard.press("Shift");
+    await page.keyboard.press("Shift");
+    await el("search").fill("main.ts");
+    await waitText(page.locator(".palette .selected"), /main\.ts/);
+    await page.keyboard.press("Enter");
+    await waitText(
+      page.locator(".gc-file-host .view-line").first(),
+      /Initial\s+file/,
+    );
+    await page.locator(".gc-file-host .view-line").first().click();
+    const outlineShortcut =
+      process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O";
+    const waiting = page.getByText("構造を読み込み中…", { exact: true });
+    await page.keyboard.press(outlineShortcut);
+    await waiting.waitFor();
+    await page.keyboard.press("Escape");
+    await waiting.waitFor({ state: "hidden" });
+    await page.locator("[data-file-text-focused]").waitFor();
+    await page.keyboard.press(outlineShortcut);
+    await waiting.waitFor();
+  } finally {
+    allowLanguageService();
+  }
+  const firstOutline = page.locator(".quick-input-widget");
+  await firstOutline
+    .getByRole("option", { name: "エディター シンボルがありません" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await firstOutline.waitFor({ state: "hidden" });
   await page.keyboard.press("Shift");
   await page.keyboard.press("Shift");
   await el("search").fill("example.md");

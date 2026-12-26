@@ -70,6 +70,12 @@ export function FileEditor(props: FileEditorProps) {
       readOnly: !latest.current.onSave,
     });
     editing.current = pane;
+    const editorTextFocus = pane.onDidFocusEditorText(() => {
+      container.setAttribute("data-file-text-focused", "");
+    });
+    const editorTextBlur = pane.onDidBlurEditorText(() => {
+      container.removeAttribute("data-file-text-focused");
+    });
     cursor.current = trackCursor(pane, bufferKey);
     const stop = monitor(
       model,
@@ -218,6 +224,9 @@ export function FileEditor(props: FileEditorProps) {
       cursor.current?.dispose();
       cursor.current = undefined;
       editing.current = null;
+      editorTextFocus.dispose();
+      editorTextBlur.dispose();
+      container.removeAttribute("data-file-text-focused");
       listener.dispose();
       saveAction?.dispose();
       pane.dispose();
