@@ -150,3 +150,9 @@ it("壊れた設定で通常の文字入力を全体操作に割り当てない"
     shortcuts,
   );
 });
+
+it("本文検索が追加されても以前の Ctrl+Shift+F の割り当てを復元する", () => {
+  const restored = restoreBindings({ "Focus prompt": "Ctrl+Shift+F" });
+  expect(restored["Focus prompt"]).toBe("Ctrl+Shift+F");
+  expect(restored["Find in worktree"]).toBe("");
+});

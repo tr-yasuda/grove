@@ -92,6 +92,7 @@ export function Settings({
             className="push"
             readOnly
             value={bindings[action]}
+            placeholder={tr("未設定", "Unassigned")}
             onKeyDown={(event) => {
               if (isCompositionKey(event.nativeEvent) || event.repeat) return;
               if (event.key === "Tab" && event.ctrlKey) {

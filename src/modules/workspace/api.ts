@@ -1,3 +1,8 @@
+import { searchText, type SearchTextCursor } from "./searchText.ts";
+import {
+  readWorktreeLocation,
+  type WorktreeLocation,
+} from "../editor/location.ts";
 import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
@@ -57,6 +62,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
+    searchText: (id: string, query: string, cursor?: SearchTextCursor) =>
+      queuedRead(id, (cwd) => searchText(cwd, id, query, cursor)),
+    readWorktreeLocation: (location: WorktreeLocation) =>
+      queuedRead(location.session, (cwd) =>
+        readWorktreeLocation(cwd, location),
+      ),
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);

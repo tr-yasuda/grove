@@ -99,6 +99,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     discard: [sessionId],
     diagnose: [new Uint8Array()],
     read: [sessionId, "../secret"],
+    searchText: [sessionId, "one\ntwo"],
+    readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
     indentation: [sessionId, ".git/index"],
     image: [sessionId, false],

@@ -27,6 +27,7 @@ export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
+  location?: { line: number; column?: number };
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
@@ -222,6 +223,21 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [path]);
+  const location = props.location;
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    if (!pane || !location) return;
+    const position = {
+      lineNumber: location.line,
+      column: location.column ?? 1,
+    };
+    pane.setPosition(position);
+    const frame = requestAnimationFrame(() => {
+      pane.revealPositionInCenterIfOutsideViewport(position);
+      pane.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location]);
   return (
     <div className={editorFrame}>
       <div className={editorToolbar}>

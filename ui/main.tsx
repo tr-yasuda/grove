@@ -13,6 +13,7 @@ import {
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
+import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import {
@@ -47,6 +48,8 @@ import {
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
+import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
+import { call } from "./shared/bridge.ts";
 import {
   type Action,
   restoreBindings,
@@ -98,6 +101,7 @@ function App() {
     active,
     current,
     openView,
+    openWorktreeLocation,
     files,
     cycleSession,
     compare,
@@ -145,6 +149,9 @@ function App() {
   function action(command: Action) {
     showModal("");
     switch (command) {
+      case "Find in worktree":
+        if (selectedSession) showModal(command);
+        break;
       case "Run tasks":
         showModal(command);
         break;
@@ -483,7 +490,7 @@ function App() {
       </footer>
       {modal && (
         <Modal key={modal} title={ja(modal)} close={closeModal}>
-          {error && (
+          {error && modal !== "Find in worktree" && (
             <button
               type="button"
               className="toast"
@@ -531,6 +538,18 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
+          ) : modal === "Find in worktree" && selectedSession ? (
+            <WorktreeSearch
+              key={id}
+              scope={`${selectedSession.name} · ${sessionContexts(sessions).get(id) ?? short(selectedSession.repo)}`}
+              worktree={selectedSession.cwd}
+              error={error}
+              search={(query, cursor) => {
+                reportError("");
+                return call("searchText", id, query, cursor);
+              }}
+              open={openWorktreeLocation}
+            />
           ) : ["Commands", "Search everywhere"].includes(modal) ? (
             <Palette
               plugins={pluginResults}
@@ -554,6 +573,9 @@ function App() {
               meta={meta}
               select={pick}
               commands={modal === "Commands"}
+              openWorktreeSearch={
+                selectedSession ? () => action("Find in worktree") : undefined
+              }
               bindings={bindings}
             />
           ) : (
