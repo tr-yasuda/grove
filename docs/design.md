@@ -68,6 +68,16 @@ SQLite のバージョン 4 ではセッションと登録途中の作業ツリ�
 
 セッション別の完了地点は既存の `grove.lastReview.` キーと形式を使う。DB の移行は不要で、旧版に戻しても記録を読める。ファイルごとの確認状況は引き続き比較元ごとに保存する。
 
+## モジュールのビルドとテスト
+
+Grove は作業ツリーのルートと、Git が列挙する追跡済み・無視されていないビルド定義のあるサブディレクトリを候補にする。ルートと同じ定義に対応し、`package.json`、`pom.xml`、`build.gradle(.kts)`、`settings.gradle(.kts)`、`build.xml`、`Cargo.toml`、`go.mod`、`Dockerfile`、Compose の設定、`pyproject.toml`、`Makefile`、`CMakeLists.txt` を探す。選んだディレクトリからコマンドを起動する。設定に別の配置で登録されたプロジェクトや依存先の選択は各ビルドツールの仕様に従う。[git ls-files](https://git-scm.com/docs/git-ls-files) · [Gradle の複数プロジェクト](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html) · [Maven の複数モジュール](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
+
+Node のスクリプトは、選んだディレクトリからルートに向けて最初に見つけた `packageManager` またはロックファイルなどの設定で起動する。明示指定は同じディレクトリのロックファイルより優先する。Maven と Gradle は見つかった最寄りのラッパーを使う。TypeScript は子の `tsconfig.json` を指定し、作業ツリー内で最も近い `node_modules/.bin/tsc` を使う。依存のインストールは Grove が自動で実行しない。フックやビルド定義はローカルユーザーの権限で動くため、信頼できるプロジェクトで使う。[npm のワークスペース](https://docs.npmjs.com/cli/v11/using-npm/workspaces/) · [pnpm のワークスペース](https://pnpm.io/workspaces) · [Maven Wrapper](https://maven.apache.org/tools/wrapper/) · [TypeScript の設定ファイル](https://www.typescriptlang.org/docs/handbook/tsconfig-json.html)
+
+同名タスクの選択が混ざらないよう、履歴とセットアップ手順のキーにルートからの相対パスを含める。表示名や絶対パスで照合する案は、別モジュールの誤選択や新しい作業ツリーでの再利用に問題があるため採用しない。ファイルやフォルダをシンボリックリンクに置き換えた場合は候補から外す。選択時と実行直前にディレクトリと検出に使った定義・ラッパーを照合し、置き換わっていれば実行せず、履歴にエラーを残す。確認されたディレクトリを基点にビルドツールが追加で読み込むファイルは、そのツールの設定に従う。
+
+履歴に作業先の相対パスを追加する。DB の移行は不要で、旧版に戻すと追加属性を無視して履歴を読み込む。ルートのタスクキーは従来の形式を使う。追加されたモジュールのタスクは、対応する版の Grove で再び選べる。
+
 ## タスク履歴からの再実行
 
 タスクの表示名やコマンド文字列は説明に使う。再実行には新しい通常タスクの結果に保存したキーを使う。同じコマンド名でスクリプト本体が変わった場合でも履歴に基づく再実行を拒否できる。実行前の版を復元する案は現在の編集を上書きするため採用せず、確認画面に現在の作業ツリーと再検出したタスクを表示する。Make、Gradle 等のキーは起動コマンドを識別し、過去のビルド定義や依存関係の一致は判定しない。

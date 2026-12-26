@@ -121,6 +121,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     image: [sessionId, false],
     bytecode: [sessionId, []],
     jobs: [""],
+    runModuleTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
     previewTaskRerun: [sessionId, 0],
     rerunTask: [sessionId, 1, "not-a-job", comment.base],
     quintChecks: [sessionId, "model.qnt", "--help"],

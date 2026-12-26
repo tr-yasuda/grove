@@ -7,12 +7,16 @@ import {
   rmSync,
   writeFileSync,
   readFileSync,
+  renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as definitions from "../src/modules/build/jobs.ts";
 import { Service } from "../src/service.ts";
-async function setup({ onTestFinished }: TestContext) {
+async function setup(
+  { onTestFinished }: TestContext,
+  notify: (id: string) => void = () => {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "grove-comparison-"));
   const repo = join(directory, "repo");
   mkdirSync(repo);
@@ -37,7 +41,7 @@ async function setup({ onTestFinished }: TestContext) {
     "init",
   );
   const database = join(directory, "sessions.db");
-  let service = new Service(database, () => {});
+  let service = new Service(database, notify);
   onTestFinished(async () => {
     await service.shutdown();
     service.store.db.close();
@@ -61,7 +65,7 @@ async function setup({ onTestFinished }: TestContext) {
     restart: async () => {
       await service.shutdown();
       service.store.db.close();
-      service = new Service(database, () => {});
+      service = new Service(database, notify);
       return service;
     },
   };
@@ -177,5 +181,53 @@ it(
     const rows = service.api.jobComparisons(source.id);
     expect(rows[0].output).toBe(tail + "!" + status);
     expect(rows[1].output).toBe("🌱" + tail + status);
+  },
+);
+
+it(
+  "比較の作業先が同じ内容の別ディレクトリに置き換わると、その側の失敗理由を表示する",
+  { timeout: 30000, skip: process.platform === "win32" },
+  async (context) => {
+    const changes: { replaceDirectory?: (id: string) => void } = {};
+    const { service, source } = await setup(context, (id) =>
+      changes.replaceDirectory?.(id),
+    );
+    const modulePath = "packages/api";
+    const original = join(source.cwd, modulePath);
+    const definition = "test:\n\t@touch started\n";
+    mkdirSync(original, { recursive: true });
+    writeFileSync(join(original, "Makefile"), definition);
+    const before = (await service.api.inspect(source.id)).rev;
+    writeFileSync(join(source.cwd, "value"), "second rev\n");
+    const after = (await service.api.inspect(source.id)).rev;
+    const job = (await service.api.jobs(source.id)).find(
+      ({ modulePath: path, command }) =>
+        path === modulePath && command === "make test",
+    );
+    expect(job?.moduleVersion).toBeDefined();
+    if (!job) throw Error("モジュールのタスクなし");
+    let replaced: string | undefined;
+    changes.replaceDirectory = (id) => {
+      if (replaced || !service.tasks.has(id)) return;
+      replaced = id;
+      const cwd = service.store.get(id).cwd;
+      const child = join(cwd, modulePath);
+      renameSync(child, join(cwd, "..", id + "-previous"));
+      mkdirSync(child);
+      writeFileSync(join(child, "Makefile"), definition);
+    };
+    await service.api.compareJobs(source.id, before, after, job.key);
+    await vi.waitFor(() => expect(service.tasks.size).toBe(0), {
+      timeout: 10000,
+    });
+    expect(replaced).toBeDefined();
+    const rows = service.api.jobComparisons(source.id);
+    const failed = rows.find((row) => row.child === replaced);
+    const completed = rows.find((row) => row.child !== replaced);
+    expect(failed?.state).toBe("failed");
+    expect(failed?.output).toContain("もう一度選択");
+    expect(failed?.taskFailure).toBe("taskModuleChanged");
+    expect(completed?.result?.modulePath).toBe(modulePath);
+    expect(completed?.state).toBe("completed");
   },
 );

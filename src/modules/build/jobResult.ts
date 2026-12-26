@@ -8,6 +8,7 @@ import {
 } from "./jobLocation.ts";
 import { testFailuresSchema } from "./vitestFailures.ts";
 import { taskKeySchema } from "./jobs.ts";
+import { modulePathSchema } from "./moduleTarget.ts";
 
 // One event per job. Limit both stored diagnostics and work on untrusted output.
 const MAX_LOCATIONS = 12;
@@ -23,6 +24,7 @@ const resultSchema = z.object({
   state: z.enum(["completed", "failed", "interrupted"]),
   command: z.string().min(1),
   taskKey: taskKeySchema.optional(),
+  modulePath: modulePathSchema.optional(),
   quint: quintResult.optional(),
   revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   summary: z.string().max(MAX_SUMMARY_CHARS).optional(),
