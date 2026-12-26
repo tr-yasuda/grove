@@ -8,6 +8,7 @@ import {
   type JobResult,
 } from "./jobResult.ts";
 import { jobs } from "./jobs.ts";
+import { VitestFailures } from "./vitestFailures.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
 const OUTPUT_FLUSH_MS = 300;
@@ -15,14 +16,17 @@ const TERMINATION_GRACE_MS = 2000;
 const PIPE_DRAIN_GRACE_MS = 2000;
 export class LocalJob {
   private readonly diagnostics: JobDiagnostics;
+  private readonly vitestFailures: VitestFailures;
   private command?: string;
   private quint?: JobResult["quint"];
   evidence(revision: string) {
-    if (this.command)
-      return {
-        ...this.diagnostics.evidence(this.command, revision),
-        ...(this.quint && { quint: { ...this.quint } }),
-      };
+    if (!this.command) return;
+    const testFailures = this.vitestFailures.evidence();
+    return {
+      ...this.diagnostics.evidence(this.command, revision),
+      ...(testFailures && { testFailures }),
+      ...(this.quint && { quint: { ...this.quint } }),
+    };
   }
   private child?: ChildProcess;
   private stopped = false;
@@ -39,6 +43,7 @@ export class LocalJob {
   ) {
     this.cwd = cwd;
     this.diagnostics = new JobDiagnostics(cwd);
+    this.vitestFailures = new VitestFailures(cwd);
     this.key = key;
     this.log = log;
   }
@@ -121,11 +126,9 @@ export class LocalJob {
       };
       for (const pipe of [child.stdout, child.stderr]) {
         const collect = this.diagnostics.stream();
-        // destroy() skips end. Finalize each pipe once, before its close
-        // can trigger child.close and publish the job's evidence.
-        pipe.prependOnceListener("close", () => collect("\n"));
-        pipe.once("error", failed);
-        pipe.setEncoding("utf8").on("data", (chunk: string) => {
+        const readsVitest = pipe === child.stdout && !this.quint;
+        const appendOutput = (chunk: string) => {
+          if (!chunk) return;
           collect(chunk);
           if (this.quint) {
             const tail = (
@@ -138,6 +141,16 @@ export class LocalJob {
           const tail = (buffer + chunk).slice(-OUTPUT_TAIL_UTF16);
           buffer = /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
           timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
+        };
+        // destroy() skips end. Finalize each pipe once, before its close
+        // can trigger child.close and publish the job's evidence.
+        pipe.prependOnceListener("close", () => {
+          if (readsVitest) appendOutput(this.vitestFailures.finish());
+          collect("\n");
+        });
+        pipe.once("error", failed);
+        pipe.setEncoding("utf8").on("data", (chunk: string) => {
+          appendOutput(readsVitest ? this.vitestFailures.write(chunk) : chunk);
         });
       }
       child.once("error", failed);

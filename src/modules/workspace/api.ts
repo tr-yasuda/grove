@@ -2,6 +2,8 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import { git as gitCommand, nulFields } from "../git/cli.ts";
+import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
@@ -78,6 +80,61 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    testSource: async (
+      id: string,
+      runId: string,
+      before: string,
+      path: string,
+    ) => {
+      const cwd = await ownedCwd(id);
+      const after = store.testAfterRevision(id, runId, before);
+      if (!after) return { unavailable: "unchecked" as const };
+      validatePath(path);
+      try {
+        if (
+          before !== after &&
+          (
+            await gitCommand(cwd, [
+              "diff",
+              "--name-only",
+              "--no-renames",
+              "-z",
+              revision(before),
+              revision(after),
+              "--",
+              path,
+            ])
+          ).length > 0
+        )
+          return { unavailable: "changed" as const };
+      } catch {
+        return { unavailable: "unchecked" as const };
+      }
+      const filters = await Promise.all(
+        [...new Set([before, after])].map(async (tree) => {
+          // Older Git versions cannot check attributes from an arbitrary tree.
+          const attributes = await gitCommand(cwd, [
+            "check-attr",
+            `--source=${revision(tree)}`,
+            "-z",
+            "filter",
+            "--",
+            path,
+          ]).catch(() => undefined);
+          if (!attributes) return;
+          return nulFields(attributes)[2];
+        }),
+      );
+      if (filters.includes(undefined))
+        return { unavailable: "unchecked" as const };
+      if (
+        filters.some(
+          (filter) => filter && filter !== "unset" && filter !== "unspecified",
+        )
+      )
+        return { unavailable: "filtered" as const };
+      return snapshotFile(cwd, before, path);
+    },
     diff: async (
       id: string,
       base: string,

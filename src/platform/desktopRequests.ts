@@ -167,6 +167,7 @@ const requestSchemas = {
     z.boolean().optional(),
   ]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([
     sessionId,
     gitRevision,
