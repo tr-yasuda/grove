@@ -10,7 +10,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | --------------------------------------------- | -------------- | ---------------------------------------------------- |
 | AngularJS                                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
-| Coverage                                      | 中核・部分対応 | [既存の LCOV レポートの未実行行を確認](lcov.md)      |
+| Coverage                                      | 中核・部分対応 | [LCOV](lcov.md)・[JaCoCo XML](jacoco.md) の未実行行  |
 | Docker                                        | 中核・部分対応 | Docker build と Compose の限定コマンド               |
 | Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、worktree、ブランチ検索、競合解消 |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |

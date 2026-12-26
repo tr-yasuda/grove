@@ -1,3 +1,5 @@
+import { formatLineRanges } from "./lineRanges.ts";
+
 const MAX_LCOV_RECORDS = 250_000;
 const INVALID_REPORT = { error: "invalid" } as const;
 
@@ -14,23 +16,12 @@ type RecordCoverage = {
 function summarizeFile(path: string, { lines }: FileCoverage) {
   const missed = Array.from(lines)
     .filter(([, line]) => !line.covered)
-    .map(([number]) => number)
-    .sort((left, right) => left - right);
-  const missedRanges: string[] = [];
-  for (let index = 0; index < missed.length; index++) {
-    const first = missed[index]!;
-    let last = first;
-    while (index + 1 < missed.length && missed[index + 1] === last + 1) {
-      last++;
-      index++;
-    }
-    missedRanges.push(first === last ? String(first) : `${first}–${last}`);
-  }
+    .map(([number]) => number);
   return {
     path,
     lineCount: lines.size,
     missedCount: missed.length,
-    missedRanges,
+    missedRanges: formatLineRanges(missed),
   };
 }
 
