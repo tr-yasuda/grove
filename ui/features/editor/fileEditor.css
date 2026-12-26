@@ -1,0 +1,12 @@
+.gc-file-host {
+  container-type: inline-size;
+}
+
+@container (width < 480px) {
+  /* Monaco sizes Quick Input to 62% of the pane with inline styles.
+     Below this width even short container names can be clipped. */
+  .gc-file-host .quick-input-widget:not(.quick-input-widget-overlay) {
+    width: calc(100cqw - 16px) !important;
+    left: 8px !important;
+  }
+}

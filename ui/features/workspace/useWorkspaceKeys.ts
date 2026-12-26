@@ -84,6 +84,14 @@ export function useWorkspaceKeys({
     }
     const independentDialog = () =>
       !modal && !!document.querySelector("dialog[open]");
+    const mac = navigator.userAgent.includes("Macintosh");
+    function assignedCommand(event: KeyboardEvent) {
+      const pressedChord = chord(event);
+      if (!pressedChord) return;
+      return (Object.keys(bindings) as Action[]).find(
+        (candidate) => bindings[candidate] === pressedChord,
+      );
+    }
     function captureNavigation(event: KeyboardEvent) {
       if (
         composing ||
@@ -101,6 +109,29 @@ export function useWorkspaceKeys({
       )
         clearShiftPair();
       else if (!event.repeat) shiftOnly = true;
+      if (
+        !event.defaultPrevented &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "o" &&
+        event.metaKey === mac &&
+        event.ctrlKey !== mac &&
+        event.target instanceof HTMLElement &&
+        event.target.closest(".gc-file-host")
+      ) {
+        const outline = event.target
+          .closest(".grove-code")
+          ?.querySelector<HTMLButtonElement>("button[data-file-outline]");
+        if (outline) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          const command = assignedCommand(event);
+          if (command) runCommand(command);
+          else outline.click();
+          return;
+        }
+      }
       if (event.repeat) return;
       if (event.ctrlKey && event.key === "Tab") {
         event.preventDefault();
@@ -133,11 +164,7 @@ export function useWorkspaceKeys({
       }
       clearShiftPair();
       if (modal) return;
-      const pressedChord = chord(event);
-      if (!pressedChord) return;
-      const command = (Object.keys(bindings) as Action[]).find(
-        (candidate) => bindings[candidate] === pressedChord,
-      );
+      const command = assignedCommand(event);
       if (command) {
         event.preventDefault();
         runCommand(command);

@@ -119,6 +119,14 @@ try {
   const waitText = async (locator: Locator, pattern: string | RegExp) => {
     await locator.filter({ hasText: pattern }).waitFor({ state: "visible" });
   };
+  let allowLanguageService!: () => void;
+  const languageServiceGate = new Promise<void>((resolve) => {
+    allowLanguageService = resolve;
+  });
+  await page.route("**/tsMode-*.js", async (route) => {
+    await languageServiceGate;
+    await route.continue();
+  });
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   assert.equal(await page.locator("html").getAttribute("lang"), "ja");
   await el("repo").waitFor();
@@ -160,6 +168,39 @@ try {
   await el("prompt").waitFor();
   assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
   assert.equal(service.api.pendingSessions().length, 0);
+  try {
+    await page.keyboard.press("Shift");
+    await page.keyboard.press("Shift");
+    await el("search").fill("main.ts");
+    await waitText(page.locator(".palette .selected"), /main\.ts/);
+    await page.keyboard.press("Enter");
+    await waitText(
+      page.locator(".gc-file-host .view-line").first(),
+      /Initial\s+file/,
+    );
+    await page.locator(".gc-file-host .view-line").first().click();
+    const outlineShortcut =
+      process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O";
+    const waiting = page.getByText("構造を読み込み中…", { exact: true });
+    await page.keyboard.press(outlineShortcut);
+    await waiting.waitFor();
+    await page.keyboard.press("Escape");
+    await waiting.waitFor({ state: "hidden" });
+    await page
+      .locator(".gc-file-host :focus")
+      .first()
+      .waitFor({ state: "attached" });
+    await page.keyboard.press(outlineShortcut);
+    await waiting.waitFor();
+  } finally {
+    allowLanguageService();
+  }
+  const firstOutline = page.locator(".quick-input-widget");
+  await firstOutline
+    .getByRole("option", { name: "エディター シンボルがありません" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await firstOutline.waitFor({ state: "hidden" });
   generateCoverage(join(scratch, "coverage-fixture"), reserved.cwd);
   await inspectCoverage(page, "ja");
   await page.keyboard.press("Shift");
@@ -426,6 +467,31 @@ try {
   assert.match(await service.api.read(id, "hello.ts"), /uncertain/);
   await page.reload();
   await page.getByRole("button", { name: "下書きを復元" }).click();
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存済み/);
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  await editorLine.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("function findSummary() { return 42; }");
+  await page.keyboard.press("Control+Home");
+  await page.getByRole("button", { name: "ファイル構造", exact: true }).click();
+  const outline = page.locator(".quick-input-widget");
+  await outline.getByRole("textbox").waitFor();
+  await page.keyboard.insertText("findSummary");
+  await outline
+    .getByRole("option", { name: /greeting/ })
+    .waitFor({ state: "hidden" });
+  await outline.getByRole("option", { name: /findSummary/ }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await outline.waitFor({ state: "hidden" });
+  await waitText(page.locator(".gc-host .active-line-number"), /^2$/);
+  await page
+    .locator('.gc-host [role="textbox"]:focus')
+    .waitFor({ state: "attached" });
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  await page.keyboard.press("Control+Shift+End");
+  await page.keyboard.press("Backspace");
   await page.keyboard.press("Control+s");
   await waitText(page.locator(".gc-bar"), /保存済み/);
   assert.equal(await service.api.read(id, "hello.ts"), savedEdit);

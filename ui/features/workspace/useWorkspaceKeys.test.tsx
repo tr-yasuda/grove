@@ -183,3 +183,58 @@ it.each([false, true])(
     expect(document.activeElement).toBe(button);
   },
 );
+
+it("IMEや別欄の入力を妨げず、ファイル構造より設定済みのショートカットを優先する", () => {
+  const action = vi.fn();
+  const openOutline = vi.fn();
+  const { rerender } = renderHook(
+    ({ bindings }) =>
+      useWorkspaceKeys({
+        modal: "",
+        action,
+        bindings,
+        dismiss: vi.fn(),
+        cycleSession: vi.fn(),
+      }),
+    { initialProps: { bindings: shortcuts } },
+  );
+  render(
+    <>
+      <div className="grove-code">
+        <button type="button" data-file-outline onClick={openOutline}>
+          ファイル構造
+        </button>
+        <div className="gc-file-host">
+          <textarea aria-label="ファイル本文" />
+        </div>
+      </div>
+      <textarea aria-label="依頼欄" />
+    </>,
+  );
+  const outlineKey = { key: "O", ctrlKey: true, shiftKey: true };
+  const editor = screen.getByRole("textbox", { name: "ファイル本文" });
+  expect(
+    fireEvent.keyDown(
+      screen.getByRole("textbox", { name: "依頼欄" }),
+      outlineKey,
+    ),
+  ).toBe(true);
+  fireEvent.compositionStart(editor);
+  expect(fireEvent.keyDown(editor, outlineKey)).toBe(true);
+  fireEvent.compositionEnd(editor);
+  expect(fireEvent.keyDown(editor, { ...outlineKey, keyCode: 229 })).toBe(true);
+  expect(fireEvent.keyDown(editor, { ...outlineKey, metaKey: true })).toBe(
+    true,
+  );
+  expect(
+    fireEvent.keyDown(editor, { ...outlineKey, ctrlKey: false, metaKey: true }),
+  ).toBe(true);
+  expect(openOutline).not.toHaveBeenCalled();
+  expect(action).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(editor, outlineKey)).toBe(false);
+  expect(openOutline).toHaveBeenCalledOnce();
+  rerender({ bindings: { ...shortcuts, Commands: "Ctrl+Shift+O" } });
+  fireEvent.keyDown(editor, outlineKey);
+  expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
+  expect(openOutline).toHaveBeenCalledOnce();
+});

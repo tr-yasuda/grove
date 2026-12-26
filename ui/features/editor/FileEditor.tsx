@@ -15,6 +15,7 @@ import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
+import { FileOutline } from "./FileOutline.tsx";
 import {
   editorAction,
   editorError,
@@ -23,6 +24,7 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
 export type EditorLocation = {
@@ -42,6 +44,7 @@ export type FileEditorProps = {
 };
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
+  const lang = language(path);
   const [backup, recover] = useState<Draft>();
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -73,7 +76,6 @@ export function FileEditor(props: FileEditorProps) {
   useLayoutEffect(() => {
     if (!host.current) return;
     const container = host.current;
-    const lang = language(path);
     const bufferKey = JSON.stringify([latest.current.session, path]);
     const model = editor.createModel(
       latest.current.after,
@@ -241,7 +243,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [path, clearSymbols]);
+  }, [lang, path, clearSymbols]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
@@ -280,7 +282,9 @@ export function FileEditor(props: FileEditorProps) {
   }, [location, clearSymbols]);
   return (
     <div className={editorFrame}>
-      <div className={`${editorToolbar} @container`}>
+      <div
+        className={`${editorToolbar} @container has-[output:not([hidden])]:h-auto has-[output:not([hidden])]:flex-wrap`}
+      >
         <span>
           {dirty
             ? written
@@ -291,6 +295,7 @@ export function FileEditor(props: FileEditorProps) {
               : tr("読み取り専用", "Read only")}
         </span>
         <span className="gc-spacer flex-1" />
+        <FileOutline language={lang} editorRef={editing} />
         {onSave && !recoveryFailure && !backup && (
           <>
             {symbols.toolbar}
@@ -379,7 +384,7 @@ export function FileEditor(props: FileEditorProps) {
           </code>
         </output>
       )}
-      <div className={editorHost} ref={host} />
+      <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {symbols.panel}
       {error && (

@@ -102,17 +102,21 @@ export function useInspection(
           }
         >
           <Format aria-hidden="true" />
-          <span className="@max-[430px]:sr-only">{tr("整形", "Format")}</span>
+          <span className="@max-[480px]:sr-only">{tr("整形", "Format")}</span>
         </button>
       )}
       <button
         className={editorAction}
         type="button"
         data-testid="issues"
+        title={tr("問題", "Problems")}
         onClick={() => setIssuesVisible(!visible)}
       >
         <Problem />
-        {tr("問題", "Problems")} {issues.length}
+        <span className="@max-[430px]:sr-only">
+          {tr("問題", "Problems")}
+        </span>{" "}
+        {issues.length}
       </button>
     </>
   );

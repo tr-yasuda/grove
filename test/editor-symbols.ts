@@ -152,6 +152,10 @@ try {
   );
   await page.addInitScript((id) => {
     if (localStorage.getItem("current") === null) {
+      localStorage.setItem(
+        "bindings",
+        JSON.stringify({ Commands: "Ctrl+Shift+O" }),
+      );
       localStorage.setItem("current", JSON.stringify(id));
       localStorage.setItem("editing", "true");
       localStorage.setItem(
@@ -458,6 +462,15 @@ try {
     await service.api.read(session.id, "日本語/main.ts"),
     /const draft/,
   );
+  const modifier = process.platform === "darwin" ? "Meta" : "Control";
+  await code.getByText("draft", { exact: true }).click();
+  await page.keyboard.press(modifier + "+f");
+  await page
+    .locator(".gc-file-host .find-widget :focus")
+    .first()
+    .waitFor({ state: "attached" });
+  await page.keyboard.press(modifier + "+Shift+O");
+  await page.getByRole("combobox", { name: "Command palette" }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
