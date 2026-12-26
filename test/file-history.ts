@@ -160,15 +160,22 @@ try {
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("Unsaved line\n");
 
+  async function expectDiffLine(dialog: Locator, text: string) {
+    // Monaco can render both sides during the transition to an inline diff.
+    await dialog
+      .locator(".monaco-diff-editor")
+      .getByText(text, { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor();
+  }
+
   async function compareHistoricalText() {
     await historyButton.click();
     await selectCheckpoint(history, "チェックポイント", revision);
-    await history
-      .locator(".monaco-diff-editor")
-      .getByText("Historical line", { exact: true })
-      .waitFor();
-    await history.getByText("Current line", { exact: true }).waitFor();
-    await history.getByText("Unsaved line", { exact: true }).waitFor();
+    await expectDiffLine(history, "Historical line");
+    await expectDiffLine(history, "Current line");
+    await expectDiffLine(history, "Unsaved line");
   }
 
   await compareHistoricalText();
@@ -219,10 +226,7 @@ try {
   writeFileSync(attributes, config);
   await historyButton.click();
   await selectCheckpoint(history, "チェックポイント", filtered);
-  await history
-    .locator(".monaco-diff-editor")
-    .getByText("Filtered text", { exact: true })
-    .waitFor();
+  await expectDiffLine(history, "Filtered text");
   await history
     .getByText("Git の変換設定があるため", { exact: false })
     .waitFor();
@@ -232,10 +236,7 @@ try {
 
   await historyButton.click();
   await selectCheckpoint(history, "チェックポイント", lfs);
-  await history
-    .locator(".monaco-diff-editor")
-    .getByText(lfsPointer, { exact: true })
-    .waitFor();
+  await expectDiffLine(history, lfsPointer);
   await history.getByText("Git LFS のポインタです", { exact: false }).waitFor();
   assert.equal(await replaceText.count(), 0);
   await page.keyboard.press("Escape");
@@ -264,10 +265,8 @@ try {
   await narrow.getByRole("button", { name: "File history" }).click();
   const englishHistory = narrow.getByRole("dialog", { name: "File history" });
   await selectCheckpoint(englishHistory, "Checkpoint", revision);
-  await englishHistory
-    .locator(".monaco-diff-editor")
-    .getByText("Historical line", { exact: true })
-    .waitFor();
+  await expectDiffLine(englishHistory, "Historical line");
+  await expectDiffLine(englishHistory, "Current line");
   await englishHistory.getByText("Text to copy", { exact: true }).click();
   const copy = englishHistory.getByRole("textbox", {
     name: "Checkpoint text to copy",
