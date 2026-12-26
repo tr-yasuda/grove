@@ -7,6 +7,10 @@ import {
 } from "../editor/location.ts";
 import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
+import {
+  checkCheckpointReplacement,
+  readCheckpointFile,
+} from "./checkpointHistory.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import {
@@ -20,9 +24,10 @@ import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
+import { sqliteSnapshot } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
 import { quintJobs } from "../build/quint.ts";
-import { availableJobs } from "../build/jobs.ts";
+import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
@@ -42,6 +47,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo);
     return cwd;
+  }
+  function assertCheckpoint(id: string, rev: string) {
+    if (!store.points(id).some((point) => point.rev === rev))
+      throw Error("このセッションのチェックポイントではありません。");
   }
   // Queue before the first await. A read must observe earlier editor saves,
   // and ownership can change while waiting for the checkout.
@@ -101,9 +110,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           ({ key, mode, command }) => ({ key, mode, command }),
         ),
       ),
-    jobs: async (id: string) => availableJobs(await ownedCwd(id)),
+    jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
+    sqliteSnapshot: (id: string, path: string) =>
+      queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
     searchText: (
@@ -179,6 +190,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       commitOriginPatch(await ownedCwd(id), commit),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    checkpointFile: async (id: string, rev: string, path: string) => {
+      const cwd = await ownedCwd(id);
+      assertCheckpoint(id, rev);
+      return readCheckpointFile(cwd, rev, path);
+    },
+    checkCheckpointReplacement: (id: string, rev: string, path: string) =>
+      queuedRead(id, (cwd) => {
+        assertCheckpoint(id, rev);
+        return checkCheckpointReplacement(cwd, rev, path);
+      }),
     testSource: async (
       id: string,
       runId: string,

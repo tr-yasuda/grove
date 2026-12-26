@@ -108,7 +108,12 @@
   }
   .search {
     margin: 0 auto;
-    width: min(34vw, 490px);
+    flex: 1 1 184px;
+    max-width: 490px;
+    @media (width < 900px) {
+      flex: 0 0 auto;
+      margin-left: 0;
+    }
     font-size: 12px;
     background: #101312;
     border: 1px solid #323a36;

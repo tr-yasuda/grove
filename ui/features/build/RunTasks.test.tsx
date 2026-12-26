@@ -217,3 +217,49 @@ it("2ページ目とファイル名の絞り込みで末尾の記録にも到達
   expect(screen.getByText("module-4.ts")).toBeTruthy();
   expect(screen.queryByText("module-20.ts")).toBeNull();
 });
+
+it("作業先を切り替えると選択を解除し、手順から元の作業先を選び直せる", async () => {
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async (key: string) =>
+      key === "jobs"
+        ? [
+            { key: "root", group: "Make", command: "make all" },
+            {
+              key: "first",
+              group: "Make",
+              command: "make all",
+              modulePath: "packages/api",
+              moduleVersion: "current",
+            },
+            {
+              key: "second",
+              group: "Make",
+              command: "make all",
+              modulePath: "packages/web",
+              moduleVersion: "other",
+            },
+          ]
+        : undefined,
+    ),
+  });
+  render(<RunTasks {...props} repo="pinned-module-test" />);
+  const directory = await screen.findByRole("combobox", { name: "作業先" });
+  fireEvent.change(directory, { target: { value: "packages/api" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make make all" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "手順に追加 packages/api · make all" }),
+  );
+  fireEvent.change(directory, { target: { value: "packages/web" } });
+  expect(screen.queryByRole("button", { name: /^実行する$/ })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "1. packages/api · make all" }),
+  );
+  expect(directory).toHaveProperty("value", "packages/api");
+  fireEvent.click(screen.getByRole("button", { name: /^実行する$/ }));
+  expect(window.grove.invoke).toHaveBeenLastCalledWith(
+    "runModuleTask",
+    "first",
+    "first",
+    "current",
+  );
+});

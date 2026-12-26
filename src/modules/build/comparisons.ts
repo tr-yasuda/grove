@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Store, Session } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import { revision } from "../git/validation.ts";
-import { availableJobs } from "./jobs.ts";
+import { findWorktreeJob } from "./jobs.ts";
 
 // Bound output transferred per dialog. Full logs remain in the two sessions.
 const OUTPUT_CHARS = 4096;
@@ -21,7 +21,7 @@ const rowSchema = z.object({
 type ComparisonRow = z.infer<typeof rowSchema>;
 type Actions = {
   fork: (source: string, tree: string, name: string) => Promise<Session>;
-  run: (id: string, key: string, tree: string) => void;
+  run: (id: string, key: string, tree: string, moduleVersion?: string) => void;
   blocked: (id: string) => boolean;
   notify: (id: string) => void;
 };
@@ -42,7 +42,7 @@ function readResult(store: Store, row: ComparisonRow) {
       ? []
       : store.db
           .prepare(
-            "SELECT kind,substr(text,-?) AS text FROM events WHERE sid=? AND seq<=? AND kind IN ('output','error') ORDER BY seq DESC LIMIT 4",
+            "SELECT kind,substr(text,-?) AS text FROM events WHERE sid=? AND seq<=? AND kind IN ('output','error','taskModuleChanged','taskModuleTreeChanged') ORDER BY seq DESC LIMIT 4",
           )
           .all(OUTPUT_CHARS, row.child, row.ceiling)
           .map((entry) =>
@@ -60,6 +60,10 @@ function readResult(store: Store, row: ComparisonRow) {
     ...row,
     name: session.name,
     result: valid ? result : undefined,
+    taskFailure: events.findLast(
+      ({ kind }) =>
+        kind === "taskModuleChanged" || kind === "taskModuleTreeChanged",
+    )?.kind,
     output: events
       .map((event) => event.text)
       .join("\n")
@@ -74,7 +78,7 @@ export function comparisonApi(store: Store, actions: Actions) {
   }
   async function definition(session: Session, key: string) {
     await assertOwner(session.cwd, session.repo, session.id.slice(0, 8));
-    return (await availableJobs(session.cwd)).find((job) => job.key === key);
+    return findWorktreeJob(session.cwd, key);
   }
   return {
     jobComparisons: (source: string) => {
@@ -129,7 +133,11 @@ export function comparisonApi(store: Store, actions: Actions) {
             (session) =>
               available(session.id) && store.get(session.id).state === "ready",
           );
-        if (!comparisonAllowed(before, after, ready, !!leftJob, !!rightJob))
+        if (
+          !leftJob ||
+          !rightJob ||
+          !comparisonAllowed(before, after, ready, true, true)
+        )
           throw Error(
             "両方の作業先で同じタスクを実行できません。作成済みのセッションを確認してください。",
           );
@@ -152,9 +160,15 @@ export function comparisonApi(store: Store, actions: Actions) {
             ),
           );
         });
+        const approvedJobs = [leftJob, rightJob];
         for (const [index, session] of sides.entries()) {
           try {
-            actions.run(session.id, key, trees[index]);
+            actions.run(
+              session.id,
+              key,
+              trees[index],
+              approvedJobs[index].moduleVersion,
+            );
           } catch (error) {
             store.db
               .prepare(

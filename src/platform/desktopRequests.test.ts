@@ -108,6 +108,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
+    sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     searchTodos: [
       sessionId,
@@ -120,6 +121,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     image: [sessionId, false],
     bytecode: [sessionId, []],
     jobs: [""],
+    runModuleTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
     previewTaskRerun: [sessionId, 0],
     rerunTask: [sessionId, 1, "not-a-job", comment.base],
     quintChecks: [sessionId, "model.qnt", "--help"],
@@ -152,6 +154,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     commitOriginPatch: [sessionId, "HEAD"],
     snapshotFile: [sessionId, comment.base, "../file"],
+    checkpointFile: [sessionId, comment.base, "../file"],
+    checkCheckpointReplacement: [sessionId, comment.base, "../file"],
     testSource: [sessionId, sessionId, comment.base, "../file"],
     diff: [sessionId, comment.base, comment.target, "file", false],
     terminal: [sessionId, 80, 24, "false"],
@@ -160,7 +164,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    sqliteSnapshot: invalidPath,
     snapshotFile: invalidPath,
+    checkpointFile: invalidPath,
+    checkCheckpointReplacement: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
