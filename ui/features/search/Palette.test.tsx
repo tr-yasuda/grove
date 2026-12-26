@@ -263,6 +263,7 @@ it("手動スクロールでは先頭に戻らず、先頭への追加後も初�
   show(["B", "C"]);
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   show(["A", "B", "C"]);
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   fireEvent.keyDown(field, { key: "Enter" });
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
 });

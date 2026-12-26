@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { validatePath } from "../git/validation.ts";
@@ -92,7 +93,17 @@ export class JobDiagnostics {
         point.replace(/^file:\/\//, ""),
       );
     if (!match) return;
-    const file = match[1];
+    let file = match[1];
+    if (point.startsWith("file://")) {
+      try {
+        file = fileURLToPath("file://" + file);
+      } catch {
+        return;
+      }
+    }
+    // Go test reports package-local filenames even for recursive runs.
+    // A root file with that basename can be unrelated to the failing test.
+    if (/^(?:\.\/)?[^/]+\.go$/.test(file)) return;
     const path = file.startsWith(this.cwd + "/")
       ? file.slice(this.cwd.length + 1)
       : file.replace(/^\.\//, "");
