@@ -1,0 +1,169 @@
+import { spawn } from "node:child_process";
+import { z } from "zod";
+import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
+
+export const ESLINT_INPUT_MAX_BYTES = 1024 * 1024;
+const ESLINT_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
+const ESLINT_TIMEOUT_MS = 15_000;
+const ESLINT_ISSUE_LIMIT = 100;
+const ESLINT_MESSAGE_LIMIT = 1_000;
+
+export type EslintFailure = {
+  kind:
+    | "unavailable"
+    | "noConfig"
+    | "changed"
+    | "busy"
+    | "inputLimit"
+    | "timeout"
+    | "outputLimit"
+    | "configuration"
+    | "invalidOutput"
+    | "failed"
+    | "cancelled";
+};
+
+const messageSchema = z.object({
+  severity: z.union([z.literal(1), z.literal(2)]),
+  ruleId: z.string().nullable(),
+  message: z.string(),
+  line: z.int().nonnegative().optional(),
+  column: z.int().nonnegative().optional(),
+});
+const reportSchema = z.tuple([
+  z.object({
+    filePath: z.string(),
+    messages: z.custom<unknown[]>(Array.isArray),
+  }),
+]);
+export type EslintIssue = z.infer<typeof messageSchema>;
+export type EslintResult =
+  | EslintFailure
+  | { kind: "ignored" }
+  | { kind: "checked"; total: number; issues: EslintIssue[] };
+
+function diagnostics(json: string, filename: string): EslintResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return { kind: "invalidOutput" };
+  }
+  if (Array.isArray(value) && value.length === 0) return { kind: "ignored" };
+  const report = reportSchema.safeParse(value);
+  if (!report.success || report.data[0].filePath !== filename)
+    return { kind: "invalidOutput" };
+  const { messages } = report.data[0];
+  const parsed = z
+    .array(messageSchema)
+    .safeParse(messages.slice(0, ESLINT_ISSUE_LIMIT));
+  if (!parsed.success) return { kind: "invalidOutput" };
+  const [first] = parsed.data;
+  // ESLint reports ignored and unconfigured paths as warnings without
+  // a rule or position.
+  if (
+    messages.length === 1 &&
+    first?.severity === 1 &&
+    first.ruleId === null &&
+    first.line === undefined &&
+    first.message.startsWith("File ignored ")
+  )
+    return { kind: "ignored" };
+  return {
+    kind: "checked",
+    total: messages.length,
+    issues: parsed.data.map((issue) => ({
+      ...issue,
+      ruleId: issue.ruleId?.slice(0, ESLINT_MESSAGE_LIMIT) ?? null,
+      message: issue.message.slice(0, ESLINT_MESSAGE_LIMIT),
+    })),
+  };
+}
+
+export function runEslintProcess(
+  cwd: string,
+  executable: string,
+  filename: string,
+  config: string,
+  text: string,
+  signal: AbortSignal,
+): Promise<EslintResult> {
+  if (signal.aborted) return Promise.resolve({ kind: "cancelled" });
+  return new Promise((resolve) => {
+    const hasProcessGroup = process.platform !== "win32";
+    const child = spawn(
+      executable,
+      [
+        "--stdin",
+        "--stdin-filename",
+        filename,
+        "--format",
+        "json",
+        "--no-config-lookup",
+        "--config",
+        config,
+      ],
+      {
+        cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: hasProcessGroup,
+        windowsHide: true,
+        env: {
+          ...worktreeEnvironment(cwd),
+          ESLINT_USE_FLAT_CONFIG: "true",
+          NO_COLOR: "1",
+        },
+      },
+    );
+    const stdout: Buffer[] = [];
+    let outputBytes = 0;
+    let failure: EslintFailure["kind"] | undefined;
+    let stopped = false;
+    function stopGroup() {
+      if (stopped || !child.pid || child.pid <= 1) return;
+      stopped = true;
+      try {
+        if (hasProcessGroup) process.kill(-child.pid, "SIGKILL");
+        else if (child.exitCode === null) child.kill("SIGKILL");
+      } catch {
+        // The PID may already have exited.
+      }
+    }
+    function fail(kind: EslintFailure["kind"]) {
+      failure ??= kind;
+      stopGroup();
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
+    function cancel() {
+      fail("cancelled");
+    }
+    function collect(chunk: Buffer, keep: boolean) {
+      outputBytes += chunk.byteLength;
+      if (outputBytes > ESLINT_OUTPUT_MAX_BYTES) fail("outputLimit");
+      else if (keep) stdout.push(chunk);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    const timeout = setTimeout(() => fail("timeout"), ESLINT_TIMEOUT_MS);
+    child.once("error", () => fail("failed"));
+    child.once("exit", stopGroup);
+    child.stdin.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") fail("failed");
+    });
+    child.stdout.on("data", (chunk: Buffer) => collect(chunk, true));
+    child.stderr.on("data", (chunk: Buffer) => collect(chunk, false));
+    for (const stream of [child.stdout, child.stderr])
+      stream.once("error", () => fail("failed"));
+    child.once("close", (code) => {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      if (failure) resolve({ kind: failure });
+      else if (code === 2) resolve({ kind: "configuration" });
+      else if (code === 0 || code === 1)
+        resolve(diagnostics(Buffer.concat(stdout).toString("utf8"), filename));
+      else resolve({ kind: "failed" });
+    });
+    child.stdin.end(text);
+  });
+}

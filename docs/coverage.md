@@ -139,7 +139,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.git.commit.modal                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.indexing.shared.core                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | intellij.java.aetherDependencyResolver.plugin | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.javascript.eslint                    | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| intellij.javascript.eslint                    | 中核・部分対応 | 作業ツリーの ESLint で未保存の JS・TS を検査         |
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.prettierJS                           | 中核・未実装   | 実装・検査・レビューの往復に必要                     |

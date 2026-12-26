@@ -1,3 +1,4 @@
+import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -145,6 +146,14 @@ const requestSchemas = {
   ]),
   discard: z.tuple([sessionId, referenceId]),
   diagnose: z.tuple([z.string()]),
+  prepareEslint: fileRequest,
+  runEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(ESLINT_INPUT_MAX_BYTES),
+  ]),
+  cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
