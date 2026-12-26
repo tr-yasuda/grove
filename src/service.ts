@@ -124,7 +124,8 @@ export class Service {
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
-        run: (id, key, tree) => run(id, "", [], key, [], tree),
+        run: (id, key, tree, moduleVersion) =>
+          run(id, "", [], key, [], tree, moduleVersion),
         blocked: (id) =>
           this.turns.isClosing ||
           this.tasks.has(id) ||
@@ -137,9 +138,12 @@ export class Service {
           delivery.assertIdle(id);
           return this.turns.requireIdleSession(id);
         },
-        (id, key, rerunTree) => run(id, "", [], key, [], { rerunTree }),
+        (id, key, rerunTree, moduleVersion) =>
+          run(id, "", [], key, [], { rerunTree }, moduleVersion),
       ),
       run,
+      runModuleTask: (id: string, key: string, moduleVersion: string) =>
+        run(id, "", [], key, [], { pinBefore: true }, moduleVersion),
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");

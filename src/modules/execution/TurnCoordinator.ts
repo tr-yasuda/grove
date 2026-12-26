@@ -95,6 +95,7 @@ export class TurnCoordinator {
     job?: string,
     confirmations: string[] = [],
     startTree?: StartTree,
+    moduleVersion?: string,
   ) {
     const rerunTree =
       typeof startTree === "object" && "rerunTree" in startTree
@@ -165,13 +166,18 @@ export class TurnCoordinator {
     };
     const createAgent = () => {
       if (job) {
-        return new LocalJob(cwd, job, (kind, text) => {
-          // 保存に失敗した出力は終了状態と一緒に再試行する。
-          if (kind === "output") pendingBuildOutput = { kind, text };
-          db.log(id, kind, text);
-          pendingBuildOutput = undefined;
-          this.notify(id);
-        });
+        return new LocalJob(
+          cwd,
+          job,
+          (kind, text) => {
+            // 保存に失敗した出力は終了状態と一緒に再試行する。
+            if (kind === "output") pendingBuildOutput = { kind, text };
+            db.log(id, kind, text);
+            pendingBuildOutput = undefined;
+            this.notify(id);
+          },
+          moduleVersion,
+        );
       }
       if (session.provider === "claude") {
         return new Claude(cwd, recordAgentEvent, saveThread, verifyCheckout);
@@ -249,7 +255,22 @@ export class TurnCoordinator {
         complete();
         return;
       }
-      const before = await git.snapshot(cwd, session.repo);
+      const jobAgent =
+        moduleVersion && task.agent instanceof LocalJob
+          ? task.agent
+          : undefined;
+      const before = jobAgent
+        ? await git.withSnapshot(
+            cwd,
+            session.repo,
+            async (tree) => tree,
+            async () => {
+              checkCancelled();
+              await jobAgent.findSelectedTask();
+              checkCancelled();
+            },
+          )
+        : await git.snapshot(cwd, session.repo);
       assertExpectedTree(before, expectedTree);
       await assertTurnDirectory(cwd, task.checkout);
       checkCancelled();
@@ -356,17 +377,24 @@ export class TurnCoordinator {
             : "failed";
         const error = streamFailure ?? e;
         const text = String(error);
-        let rerunFailure: Exclude<TurnError, string>["kind"] | undefined;
-        if (rerunTree !== undefined && state === "failed") {
-          if (error instanceof StartTreeChanged)
-            rerunFailure = "taskRerunTreeChanged";
-          if (error instanceof TaskDefinitionChanged)
-            rerunFailure = "taskRerunDefinitionChanged";
+        let taskFailure: Exclude<TurnError, string>["kind"] | undefined;
+        if (state === "failed") {
+          if (rerunTree !== undefined) {
+            if (error instanceof StartTreeChanged)
+              taskFailure = "taskRerunTreeChanged";
+            if (error instanceof TaskDefinitionChanged)
+              taskFailure = "taskRerunDefinitionChanged";
+          } else if (moduleVersion) {
+            if (error instanceof StartTreeChanged)
+              taskFailure = "taskModuleTreeChanged";
+            if (error instanceof TaskDefinitionChanged)
+              taskFailure = "taskModuleChanged";
+          }
         }
         this.persistence.settle(id, {
           state,
           reviewIds,
-          error: rerunFailure ? { kind: rerunFailure, text } : text,
+          error: taskFailure ? { kind: taskFailure, text } : text,
           bufferedOutput: bufferedOutput(),
           jobEvidence: jobEvidence(),
         });
@@ -417,6 +445,7 @@ export class TurnCoordinator {
       job?: string,
       confirmations: string[] = [],
       startTree?: StartTree,
+      moduleVersion?: string,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -451,6 +480,7 @@ export class TurnCoordinator {
         job,
         confirmations,
         startTree,
+        moduleVersion,
       )
         .catch((error) => {
           logSessionFailure(id, error);
