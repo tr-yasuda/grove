@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { test, vi, type TestContext } from "vitest";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { pinnedPnpm, pnpmManagerLock } from "./fixtures/pnpmProject.ts";
 
 const buildTest = { timeout: 30000, skip: process.platform === "win32" };
 
@@ -435,8 +436,12 @@ test(
     );
     writeFileSync(
       join(cwd, "package.json"),
-      JSON.stringify({ scripts: { check: "touch root-ran" } }),
+      JSON.stringify({
+        packageManager: pinnedPnpm,
+        scripts: { check: "touch root-ran" },
+      }),
     );
+    writeFileSync(join(cwd, "pnpm-lock.yaml"), pnpmManagerLock);
     writeFileSync(
       join(directory, "package.json"),
       JSON.stringify({
