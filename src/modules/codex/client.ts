@@ -14,6 +14,7 @@ import type {
 } from "./protocol.ts";
 import { TurnActivity } from "./activity.ts";
 import { ServerRequests } from "./requests.ts";
+import { AUTHENTICATION_REJECTED } from "./errors.ts";
 
 // Each server process receives each of these client requests at most once.
 const requestIds = { initialize: 1, thread: 2, turn: 3, interrupt: 4 } as const;
@@ -114,13 +115,25 @@ export class Codex {
         this.finish?.(
           err.code === "ENOENT"
             ? new Error(
-                "Codex を起動できません。CLI のインストール、PATH、作業ディレクトリを確認してください。",
+                "Codex を起動できません。Grove を起動した環境で codex --version を実行し、Codex CLI のインストールと PATH を確認してください。PATH を変更した場合は Grove を起動し直してください。作業ディレクトリが存在するかも確認してください。",
                 { cause: err },
               )
             : err,
         ),
       );
-      child.stdin.on("error", (err) => this.finish?.(err));
+      const unsentGuidance =
+        "今回の依頼は送信されていません。Codex の設定と保存先の書き込み権限を確認してから、もう一度依頼してください。";
+      child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+        if (!this.dispatched && err.code === "EPIPE") {
+          this.finish?.(
+            new Error("Codex との通信が切れました。" + unsentGuidance, {
+              cause: err,
+            }),
+          );
+          return;
+        }
+        this.finish?.(err);
+      });
       child.stdout.on("error", (err) => this.finish?.(err));
       child.stderr.resume();
       child.stderr.on("error", (error) => this.finish?.(error));
@@ -145,11 +158,11 @@ export class Codex {
         drainTimeout.unref();
         child.once("close", () => clearTimeout(drainTimeout));
       });
-      child.on("close", (code, signal) =>
-        this.finish?.(
-          new Error(`Codex が予期せず終了しました（${signal ?? code}）。`),
-        ),
-      );
+      child.on("close", (code, signal) => {
+        const reason = `Codex が予期せず終了しました（${signal ?? code}）。`;
+        const guidance = this.dispatched ? "" : unsentGuidance;
+        this.finish?.(new Error(reason + guidance));
+      });
       const earlyEvents: ServerMessage[] = [];
       let earlyEventBytes = 0;
       let initialized = false;
@@ -314,14 +327,18 @@ export class Codex {
     if (turn.status === "completed") {
       this.onSuccess?.();
       this.finish?.();
-    } else if (turn.status === "interrupted") this.close();
-    else
-      this.finish?.(
-        new Error(
-          turn.error?.message ??
-            `Codex の実行に失敗しました（${turn.status}）。`,
-        ),
-      );
+      return;
+    }
+    if (turn.status === "interrupted") {
+      this.close();
+      return;
+    }
+    const message = turn.error?.authenticationRejected
+      ? AUTHENTICATION_REJECTED +
+        " 認証を直したら、このセッションの履歴と作業ツリーを確認してから依頼を送ってください。"
+      : (turn.error?.message ??
+        `Codex の実行に失敗しました（${turn.status}）。`);
+    this.finish(new Error(message));
   }
 
   private handleServerEvent(
