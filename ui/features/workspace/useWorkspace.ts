@@ -622,6 +622,7 @@ export function useWorkspace() {
           ? anchor
           : undefined,
       rev,
+      worktreeHead: !target && meta?.rev === rev ? meta?.originHead : undefined,
       compiled,
       dirty,
       editing,

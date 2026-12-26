@@ -17,6 +17,7 @@ import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
   activityPane,
   columns,
@@ -523,7 +524,9 @@ function App() {
             open={(path) => openView(true, path)}
           />
           <ActivePlugins value={plugins.extensions}>
-            <EditorCanvas split={split} canvas={canvas} />
+            <SnippetLibrary>
+              <EditorCanvas split={split} canvas={canvas} />
+            </SnippetLibrary>
           </ActivePlugins>
           {selectedSession && terminal && (
             <Grip

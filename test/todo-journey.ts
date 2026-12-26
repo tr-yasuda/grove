@@ -93,6 +93,7 @@ try {
       .getByRole("button", { name: "TODO・FIXME", exact: true })
       .click();
   }
+  await page.getByTestId("prompt").focus();
   await openTodos();
   const dialog = page.getByRole("dialog", { name: "TODO・FIXME" });
   const results = dialog.getByRole("listbox").getByRole("option");
@@ -114,10 +115,59 @@ try {
   const filter = dialog.getByRole("combobox", {
     name: "コメント・パスで絞り込む",
   });
+  const releaseRead = deferred<void>();
+  await page.exposeFunction("waitForDraft", () => releaseRead.promise);
+  await page.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (this.name === "buffers") {
+        IDBObjectStore.prototype.get = get;
+        request.addEventListener(
+          "success",
+          async (event) => {
+            event.stopImmediatePropagation();
+            await Reflect.get(window, "waitForDraft")();
+            request.onsuccess?.call(request, event);
+          },
+          { once: true },
+        );
+      }
+      return request;
+    };
+  });
   await filter.press("Enter");
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(".gc-host :focus").first().waitFor({ state: "attached" });
+  await page.locator('.gc-host[aria-busy="true"]').waitFor();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  assert.equal(await page.locator(".gc-host :focus").count(), 0);
+  assert.equal(
+    await page.locator(".gc-bar [data-pane-entry]:focus").count(),
+    1,
+  );
+  await snapshot("todo-ja-loading");
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("search").waitFor();
+  releaseRead.resolve();
+  await page.locator('.gc-host[aria-busy="false"]').waitFor();
+  assert.equal(
+    await page
+      .getByTestId("search")
+      .evaluate((el) => el === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await page
+    .locator('.gc-host[aria-busy="false"] :focus')
+    .first()
+    .waitFor({ state: "attached" });
   await page.keyboard.insertText("確認 ");
+  await page.locator(".gc-bar").filter({ hasText: "未保存" }).waitFor();
   await page.keyboard.press("Control+s");
   await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
   assert.equal(
