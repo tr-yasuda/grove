@@ -13,6 +13,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { jobs } from "../src/modules/build/jobs.ts";
 
+const revision = "a".repeat(40);
+const finalDiagnostics = {
+  revision,
+  summary: "Tests  1 failed",
+  locations: [{ path: "src/main.ts", line: 8 }],
+};
+
 // The background process owns another process group. It deliberately retains
 // the wrapper's output pipes, but it never writes to the checkout after ready.
 test.for(["interrupt", "complete"] as const)(
@@ -40,7 +47,8 @@ test.for(["interrupt", "complete"] as const)(
 require("node:child_process").spawn(process.execPath, ["helper.cjs"], {
  detached:true, stdio:["ignore","inherit","inherit"]
 }).unref();
-process.stdout.write("wrapper ready\\n");
+process.stdout.write("wrapper ready\\nTests  1 failed");
+process.stderr.write(process.cwd()+"/src/main.ts:8:1");
 ${action === "interrupt" ? "setTimeout(()=>process.exit(),10000);" : ""}
 `,
       { mode: 0o755 },
@@ -79,6 +87,10 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
     if (action === "interrupt") job.interrupt();
     await done;
     assert.match(output, /wrapper ready/);
+    assert.deepEqual(job.evidence(revision), {
+      command: definition.command,
+      ...finalDiagnostics,
+    });
     if (action === "complete") assert.match(output, /終了コード 0/);
     assert.equal(existsSync(join(directory, "timed-out")), false);
     writeFileSync(join(directory, "ping"), "");
@@ -110,5 +122,32 @@ test(
       [32767, "終了コード 0".length],
     );
     assert.equal(output[0], "a".repeat(32767));
+  },
+);
+
+test(
+  "通常終了でも標準出力と標準エラーの改行なしの最終行を個別に記録する",
+  { skip: process.platform === "win32" },
+  async (context) => {
+    const checkout = mkdtempSync(join(tmpdir(), "grove-job-eof-"));
+    context.onTestFinished(() =>
+      rmSync(checkout, { recursive: true, force: true }),
+    );
+    writeFileSync(join(checkout, "build.gradle"), "");
+    writeFileSync(
+      join(checkout, "gradlew"),
+      `#!/usr/bin/env node
+process.stdout.write("Tests  1 failed");
+process.stderr.write(process.cwd()+"/src/main.ts:8:1");
+`,
+      { mode: 0o755 },
+    );
+    const [definition] = await jobs(checkout);
+    const job = new LocalJob(checkout, definition.key, () => {});
+    await job.run();
+    assert.deepEqual(job.evidence(revision), {
+      command: definition.command,
+      ...finalDiagnostics,
+    });
   },
 );
