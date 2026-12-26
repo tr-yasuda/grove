@@ -2,11 +2,12 @@ name: Grove
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 permissions: {}
 concurrency:
-  group: grove-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: grove-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   dependencies:
     if: github.event_name == 'pull_request'
@@ -28,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -46,7 +48,8 @@ jobs:
         env:
           pnpm_config_offline: "true"
         run: |
-          export npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          export npm_config_nodedir
           test -f "$npm_config_nodedir/include/node/node.h"
           pnpm rebuild node-pty
       - name: Use the runner's JDK and browser
@@ -63,6 +66,7 @@ jobs:
       - run: pnpm run lint
       - run: pnpm run format:check
       - run: pnpm test
+      - run: bash test/publish-linux.sh
       - name: Fuzz Codex frames and messages with V8 coverage
         timeout-minutes: 3
         run: pnpm run fuzz
@@ -71,7 +75,14 @@ jobs:
       - name: Search 100,000 files and 10,000 messages in Chromium
         run: pnpm run perf:search-scale
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
+      - name: main と PR の開発版にコミットを記録する
+        if: github.ref_type != 'tag'
+        run: node scripts/release.ts stamp
       - run: node scripts/stage-linux.ts
+      - name: 配布用アーカイブを作成する
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node scripts/archive-linux.ts "$RELEASE_TAG"
       - run: sh test/staged-linux.sh
       - name: Measure 60 searches during four streams and 120 after completion (p95 ≤ 300 ms)
         env:
@@ -80,7 +91,52 @@ jobs:
           BENCH_VARIED: "1"
         run: |
           pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
-          echo "### Search during four streams" >> "$GITHUB_STEP_SUMMARY"
-          node -p "JSON.stringify(require(process.argv[1]).busySearchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"
-          echo "### Search after completion" >> "$GITHUB_STEP_SUMMARY"
-          node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Search during four streams"
+            node -p "JSON.stringify(require(process.argv[1]).busySearchBudget)" "$RUNNER_TEMP/grove-perf.json"
+            echo "### Search after completion"
+            node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: linux-x64
+          path: release/assets/
+          if-no-files-found: error
+          compression-level: 0
+  nix:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build "path:$PWD" --no-update-lock-file
+      - run: test -x result/bin/grove && test -s result/share/applications/grove.desktop
+  publish:
+    if: github.event_name == 'push'
+    needs: [linux, nix]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x64
+          path: release/assets
+      - name: 開発版を公開するか安定版の下書きを作成する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/publish-linux.sh

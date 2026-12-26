@@ -1,8 +1,26 @@
-# Grove ADE 0.1.0
+# Grove ADE
 
 Linux 向けの開発版。左にセッションとファイル、中央に Codex または Claude Code の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
 
 開発に参加する場合は [AGENTS.md](AGENTS.md) の設計方針、変更範囲ごとの検証手順、レビュー項目を確認する。
+
+## インストール
+
+NixOS x86_64 では次のコマンドで検証済みの開発版を起動する。継続して使う場合は [Home Manager での導入と更新](docs/release.md) を参照。
+
+```bash
+nix run https://github.com/tr-yasuda/grove/archive/refs/heads/development.tar.gz
+```
+
+一般の Linux x64 では [Releases](https://github.com/tr-yasuda/grove/releases) から同じリリースの `grove-<版>-linux-x64.tar.gz` と `SHA256SUMS` を空のディレクトリに保存し、そこで実行する。Git と Electron の実行ライブラリが必要。
+
+```bash
+sha256sum --check SHA256SUMS &&
+  tar -xzf grove-*-linux-x64.tar.gz &&
+  ./grove-*-x64/grove
+```
+
+利用する [Codex](docs/codex.md) または [Claude Code](docs/claude.md) の公式 CLI を導入してログインし、Grove を起動する環境の PATH に `codex` または `claude` を入れる。
 
 ## 起動
 
@@ -40,7 +58,7 @@ test -f "$npm_config_nodedir/include/node/node.h" &&
 - [Codex](docs/codex.md) は `codex login status` で確認し、未認証なら `codex login` で ChatGPT にログインする。
 - [Claude Code](docs/claude.md) は `claude auth login` で Claude プランにログインする。Grove は Claude Code の送信前に認証方式を確認し、API キーなどの別の認証を検出したら送信を止める。
 
-NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_config_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
+NixOS で開発する場合は先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。Node のヘッダーが別の場所にある場合は `npm_config_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
 
 ## 最初のレビュー
 
@@ -116,8 +134,8 @@ fast-check公式の `@fast-check/vitest` を使ったプロパティベーステ
 - ビルドとテストは作業ツリー直下の定義から選ぶ。開いたプロジェクトでは `package.json` の `packageManager` を優先し、指定がなければ `pnpm-lock.yaml` または `pnpm-workspace.yaml` を検出して pnpm を使う。Yarn、Bun、npm のプロジェクトにも対応する。依存パッケージのインストールは自動で行わない。シェルと同じ権限でフックやラッパーも実行する。Codex の承認設定は適用されない。信頼できるプロジェクトでのみ利用する。
 - Shift 2 回の候補は最大60件。履歴は全セッションの直近の会話イベント最大1万件、各先頭4096文字。古い記録は「以前の履歴」から150件ずつ遡る。
 
-## Linux で起動用ディレクトリを作る
+## 配布物を作る
 
-通常の Linux で上記の依存導入と PTY ビルドの後に `pnpm run package:linux` を実行する。x64 の場合は release/grove-0.1.0-x64/grove を起動する。既存の同名ディレクトリは上書きしない。配布先には互換性のあるシステムライブラリ、Git、必要な CLI が必要。NixOS は上の nix-shell 手順を使用する。署名・自動更新・他の OS 向けインストーラは未対応。通常利用で Electron のサンドボックスを無効にしないこと。
+Linux x64 では依存導入と PTY ビルドの後に `pnpm run package:linux` を実行する。NixOS ではクリーンなソースで `nix build "path:$PWD"` を使う。[開発版の配布と安定版のリリース手順](docs/release.md) を参照。
 
 [実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [機能調査](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)
