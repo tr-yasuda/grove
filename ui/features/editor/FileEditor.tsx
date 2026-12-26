@@ -17,6 +17,7 @@ import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { FileSnippets } from "./FileSnippets.tsx";
 import {
   editorAction,
   editorError,
@@ -54,6 +55,7 @@ export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
   const [backup, recover] = useState<Draft>();
+  const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -133,12 +135,14 @@ export function FileEditor(props: FileEditorProps) {
     }
     function loadRecovery() {
       container.ariaBusy = "true";
+      setCheckingDraft(true);
       setRecoveryFailure("");
       pane.updateOptions({ readOnly: true });
       void getDraft(bufferKey)
         .then((d) => {
           if (model.isDisposed()) return;
           container.ariaBusy = "false";
+          setCheckingDraft(false);
           if (d && d.text !== expected) recover(d);
           else {
             if (d) checkpoint();
@@ -148,6 +152,7 @@ export function FileEditor(props: FileEditorProps) {
         .catch((e) => {
           if (model.isDisposed()) return;
           container.ariaBusy = "false";
+          setCheckingDraft(false);
           // Never overwrite a recovery copy that we could not inspect.
           setRecoveryFailure(String(e));
         });
@@ -312,6 +317,7 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
+            {!checkingDraft && <FileSnippets editorRef={editing} />}
           </>
         )}
         {onSave && (
