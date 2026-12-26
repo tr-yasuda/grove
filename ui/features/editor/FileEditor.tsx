@@ -26,6 +26,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
+import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import {
   editorAction,
@@ -439,6 +440,7 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
+            {!checkingDraft && <FileSnippets editorRef={editing} />}
             {http.toolbar}
           </>
         )}
