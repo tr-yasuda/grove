@@ -1,7 +1,47 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
-import { read } from "../../git.ts";
+import { join, resolve } from "node:path";
 import { z } from "zod";
+import {
+  buildTool,
+  installedTypeScriptLauncher,
+  packageManifest,
+  scriptManager,
+} from "./launchers.ts";
+import {
+  buildDirectories,
+  buildModuleVersion,
+  isUnavailableBuildPath,
+  parentDirectories,
+  type ModuleDirectory,
+} from "./moduleTarget.ts";
+
+const gradleFiles = [
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+];
+const composeFiles = [
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+];
+const buildFiles = [
+  "package.json",
+  "tsconfig.json",
+  "pom.xml",
+  ...gradleFiles,
+  "build.xml",
+  "Cargo.toml",
+  "go.mod",
+  "Dockerfile",
+  ...composeFiles,
+  "pyproject.toml",
+  "Makefile",
+  "CMakeLists.txt",
+];
 
 export const taskKeySchema = z.string().regex(/^[0-9a-f]{64}$/);
 export type Job = {
@@ -9,137 +49,233 @@ export type Job = {
   group: string;
   command: string;
   script?: string;
+  modulePath?: string;
+  moduleVersion?: string;
 };
-type ExecutableJob = Job & { exe: string; args: string[] };
-
-// An explicit project pin takes priority over stale lockfiles. Only the
-// allowlisted executable name may reach spawn, never the version or URL.
-function scriptManager(pin: unknown, files: Set<string>) {
-  if (pin !== undefined) {
-    if (typeof pin !== "string") return;
-    return /^(pnpm|npm|yarn|bun)@\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(
-      pin,
-    )?.[1];
-  }
-  if (files.has("pnpm-lock.yaml") || files.has("pnpm-workspace.yaml"))
-    return "pnpm";
-  if (files.has("yarn.lock")) return "yarn";
-  if (files.has("bun.lock") || files.has("bun.lockb")) return "bun";
-  return "npm";
-}
+type ExecutableJob = Job & {
+  exe: string;
+  args: string[];
+  cwd: string;
+  moduleInputs?: string[];
+  installedLauncher?: string;
+};
 
 // Only generated argv may leave this module. A renderer cannot supply a shell command.
-export async function jobs(cwd: string) {
+export async function jobs(root: string, module?: ModuleDirectory) {
+  const modulePath = module?.path;
+  const cwd = resolve(root, modulePath ?? ".");
+  if (modulePath && !buildModuleVersion(cwd)) return [];
+  const ancestors = parentDirectories(cwd, resolve(root));
   const files = new Set(
     (await readdir(cwd, { withFileTypes: true }))
-      .filter((f) => f.isFile())
-      .map((f) => f.name),
+      .filter((file) => file.isFile())
+      .map((file) => file.name),
   );
+  const hasDefinition = (file: string) =>
+    files.has(file) && (!module || module.definitions.has(file));
   const discoveredJobs: ExecutableJob[] = [];
-  function add(
+  function addTasks(
     group: string,
     exe: string,
-    args: string[],
-    script?: string,
+    inputs: string[],
+    commands: { args: string[]; script?: string }[],
     managerPin?: unknown,
+    installedLauncher?: string,
   ) {
-    const key = createHash("sha256")
-      .update(JSON.stringify([exe, args, script, managerPin]))
-      .digest("hex");
-    discoveredJobs.push({
-      key,
-      group,
-      exe,
-      args,
-      command: [exe, ...args].join(" "),
-      script,
-    });
-  }
-  if (files.has("package.json")) {
-    const text = await read(cwd, "package.json");
-    let manifest: { packageManager?: unknown; scripts?: unknown } | undefined;
-    try {
-      manifest = JSON.parse(text);
-    } catch {
-      /* Invalid JSON is diagnosed in the editor. */
+    const moduleInputs = modulePath
+      ? inputs.map((file) => resolve(cwd, file))
+      : undefined;
+    const moduleVersion =
+      moduleInputs && buildModuleVersion(cwd, moduleInputs, installedLauncher);
+    if (moduleInputs && !moduleVersion) return;
+    for (const { args, script } of commands) {
+      const identity = [exe, args, script, managerPin];
+      // Saved root tasks use the original key. Module keys survive new worktrees.
+      if (modulePath) identity.push(modulePath, inputs);
+      const key = createHash("sha256")
+        .update(JSON.stringify(identity))
+        .digest("hex");
+      discoveredJobs.push({
+        key,
+        group,
+        exe,
+        args,
+        cwd,
+        modulePath,
+        moduleVersion,
+        moduleInputs,
+        installedLauncher,
+        command: [exe, ...args].join(" "),
+        script,
+      });
     }
-    const manager = scriptManager(manifest?.packageManager, files);
+  }
+  if (
+    hasDefinition("package.json") &&
+    (!modulePath || buildModuleVersion(cwd, [join(cwd, "package.json")]))
+  ) {
+    const manifest = await packageManifest(cwd);
+    const launcher = await scriptManager(cwd, ancestors, files, manifest);
     const scripts = manifest?.scripts;
     if (
-      manager &&
+      launcher &&
       scripts &&
       typeof scripts === "object" &&
       !Array.isArray(scripts)
-    )
+    ) {
+      const commands: { args: string[]; script: string }[] = [];
       for (const [name, script] of Object.entries(scripts)) {
         if (typeof script === "string" && /^[a-zA-Z0-9_][\w.:/-]*$/.test(name))
-          add(
-            manager,
-            manager,
-            ["run", name],
-            script,
-            manifest?.packageManager,
-          );
+          commands.push({ args: ["run", name], script });
       }
+      addTasks(
+        launcher.manager,
+        launcher.manager,
+        launcher.inputs,
+        commands,
+        launcher.pin,
+      );
+    }
   }
-  const group = (name: string, bin: string, commands: string[]) => {
-    for (const cmd of commands) add(name, bin, cmd.split(" "));
-  };
-  if (files.has("pom.xml"))
-    group("Maven", files.has("mvnw") ? "./mvnw" : "mvn", [
-      "compile",
-      "test",
-      "package",
-      "verify",
-    ]);
-  if (
-    [
-      "build.gradle",
-      "build.gradle.kts",
-      "settings.gradle",
-      "settings.gradle.kts",
-    ].some((f) => files.has(f))
-  )
-    group("Gradle", files.has("gradlew") ? "./gradlew" : "gradle", [
-      "tasks",
-      "build",
-      "test",
-      "check",
-    ]);
-  if (files.has("build.xml"))
-    group("Ant", "ant", ["-projecthelp", "compile", "test"]);
-  if (files.has("Cargo.toml"))
-    group("Cargo", "cargo", ["check", "test", "clippy", "build"]);
-  if (files.has("go.mod"))
-    group("Go", "go", ["test ./...", "vet ./...", "build ./..."]);
-  if (files.has("tsconfig.json") && files.has("package.json"))
-    group("TypeScript", "./node_modules/.bin/tsc", ["--noEmit"]);
-  if (files.has("Dockerfile")) group("Docker", "docker", ["build ."]);
-  if (
-    [
-      "docker-compose.yml",
-      "docker-compose.yaml",
-      "compose.yml",
-      "compose.yaml",
-    ].some((f) => files.has(f))
-  )
-    group("Docker Compose", "docker", [
+  const group = (
+    name: string,
+    bin: string,
+    inputs: string[],
+    commands: string[],
+  ) =>
+    addTasks(
+      name,
+      bin,
+      inputs,
+      commands.map((command) => ({ args: command.split(" ") })),
+    );
+  if (hasDefinition("pom.xml")) {
+    const { exe, inputs } = buildTool(cwd, ancestors, files, "mvn", "mvnw");
+    group(
+      "Maven",
+      exe,
+      ["pom.xml", ...inputs],
+      ["compile", "test", "package", "verify"],
+    );
+  }
+  if (gradleFiles.some(hasDefinition)) {
+    const { exe, inputs } = buildTool(
+      cwd,
+      ancestors,
+      files,
+      "gradle",
+      "gradlew",
+    );
+    group(
+      "Gradle",
+      exe,
+      [...gradleFiles, ...inputs],
+      ["tasks", "build", "test", "check"],
+    );
+  }
+  if (hasDefinition("build.xml"))
+    group("Ant", "ant", ["build.xml"], ["-projecthelp", "compile", "test"]);
+  if (hasDefinition("Cargo.toml"))
+    group(
+      "Cargo",
+      "cargo",
+      ["Cargo.toml"],
+      ["check", "test", "clippy", "build"],
+    );
+  if (hasDefinition("go.mod"))
+    group("Go", "go", ["go.mod"], ["test ./...", "vet ./...", "build ./..."]);
+  if (hasDefinition("tsconfig.json") && hasDefinition("package.json")) {
+    const inputs = ["tsconfig.json", "package.json"];
+    if (module) {
+      const installed = installedTypeScriptLauncher(cwd, ancestors);
+      if (installed) {
+        addTasks(
+          "TypeScript",
+          installed.exe,
+          inputs,
+          [{ args: ["--project", "tsconfig.json", "--noEmit"] }],
+          undefined,
+          installed.launcher,
+        );
+      }
+    } else group("TypeScript", "./node_modules/.bin/tsc", inputs, ["--noEmit"]);
+  }
+  if (hasDefinition("Dockerfile"))
+    group("Docker", "docker", ["Dockerfile"], ["build ."]);
+  if (composeFiles.some(hasDefinition))
+    group("Docker Compose", "docker", composeFiles, [
       "compose config --quiet",
       "compose build",
       "compose ps",
     ]);
-  if (files.has("pyproject.toml"))
-    group("Python", "python3", ["-m pytest", "-m unittest discover"]);
-  if (files.has("Makefile")) group("Make", "make", ["all", "test"]);
-  if (files.has("CMakeLists.txt"))
-    group("CMake", "cmake", ["-S . -B build", "--build build"]);
+  if (hasDefinition("pyproject.toml"))
+    group(
+      "Python",
+      "python3",
+      ["pyproject.toml"],
+      ["-m pytest", "-m unittest discover"],
+    );
+  if (hasDefinition("Makefile"))
+    group(
+      "Make",
+      "make",
+      ["GNUmakefile", "makefile", "Makefile"],
+      ["all", "test"],
+    );
+  if (hasDefinition("CMakeLists.txt"))
+    group(
+      "CMake",
+      "cmake",
+      ["CMakeLists.txt"],
+      ["-S . -B build", "--build build"],
+    );
   return discoveredJobs;
 }
-export async function availableJobs(cwd: string): Promise<Job[]> {
-  return (await jobs(cwd)).map(({ key, group, command, script }) => ({
+export function presentJob({
+  key,
+  group,
+  command,
+  script,
+  modulePath,
+  moduleVersion,
+}: ExecutableJob): Job {
+  return {
     key,
     group,
     command,
     script,
-  }));
+    ...(modulePath && { modulePath, moduleVersion }),
+  };
+}
+
+export async function availableJobs(cwd: string): Promise<Job[]> {
+  return (await jobs(cwd)).map(presentJob);
+}
+
+async function* moduleJobs(cwd: string) {
+  for (const module of await buildDirectories(cwd, buildFiles)) {
+    try {
+      yield* await jobs(cwd, module);
+    } catch (error) {
+      if (!isUnavailableBuildPath(error)) throw error;
+    }
+  }
+}
+
+export async function availableWorktreeJobs(cwd: string): Promise<Job[]> {
+  const available = await availableJobs(cwd);
+  for await (const job of moduleJobs(cwd)) available.push(presentJob(job));
+  return available;
+}
+
+export async function findModuleJob(cwd: string, key: string) {
+  for await (const job of moduleJobs(cwd)) {
+    if (job.key === key) return job;
+  }
+}
+
+export async function findWorktreeJob(cwd: string, key: string) {
+  return (
+    (await jobs(cwd)).find((job) => job.key === key) ?? findModuleJob(cwd, key)
+  );
 }

@@ -4,17 +4,11 @@ import { call } from "../../shared/bridge.ts";
 import { Run } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
+import { taskDefinitionChangedMessage } from "./taskMessages.ts";
 
 type Preview = NonNullable<
   Awaited<ReturnType<typeof call<"previewTaskRerun">>>
 >;
-
-export function taskDefinitionChangedMessage() {
-  return tr(
-    "タスクの定義が変更されています。ビルド・テストから選び直してください。",
-    "This task changed or is no longer available. Choose a task in Build & test.",
-  );
-}
 
 export function RerunTask({
   session,
@@ -92,7 +86,15 @@ function RerunConfirmation({
     if (!preview || starting || blocked) return;
     setStarting(true);
     try {
-      await call("rerunTask", session, sequence, preview.job.key, preview.tree);
+      const confirmation = [
+        session,
+        sequence,
+        preview.job.key,
+        preview.tree,
+      ] as const;
+      if (preview.job.moduleVersion)
+        await call("rerunTask", ...confirmation, preview.job.moduleVersion);
+      else await call("rerunTask", ...confirmation);
       if (!active.current) return;
       close();
       onStarted();
@@ -130,6 +132,14 @@ function RerunConfirmation({
               <dd>
                 <code>{preview.cwd}</code>
               </dd>
+              {preview.job.modulePath && (
+                <>
+                  <dt>{tr("作業先", "Working directory")}</dt>
+                  <dd>
+                    <code>{preview.job.modulePath}</code>
+                  </dd>
+                </>
+              )}
               <dt>{tr("コマンド", "Command")}</dt>
               <dd>
                 <pre>

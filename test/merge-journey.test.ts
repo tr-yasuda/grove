@@ -106,7 +106,14 @@ test(
 
     await app.api.write(b.id, path, markers, resolved);
     assert.equal(unmerged(), stages);
-    inB("add", path);
+    const preview = await app.api.conflictFile(b.id, path);
+    assert.deepEqual(
+      preview.stages.map((stage) => stage.text),
+      [base, ours, theirs],
+    );
+    assert.equal(preview.working.text, resolved);
+    assert.ok(preview.token);
+    await app.api.stageConflict(b.id, path, preview.token);
     assert.equal(unmerged(), "");
     inB("commit", "-qm", "resolve theme");
     assert.equal(

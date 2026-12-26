@@ -4,6 +4,8 @@ import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
 import type { useWorkspace } from "./useWorkspace.ts";
 
+const SqliteSnapshot = lazy(() => import("../sqlite/SqliteSnapshot.tsx"));
+
 const Code = lazy(async () => {
   if (!english) await import("monaco-editor/nls/lang/ja.js");
   return { default: (await import("./Code.tsx")).Code };
@@ -23,6 +25,9 @@ export function EditorCanvas({
     preview,
     key,
     isImage,
+    sqliteOpened,
+    readingSnapshot,
+    reloadPreview,
     imageOpened,
     comparing,
     warning,
@@ -62,7 +67,15 @@ export function EditorCanvas({
         }
       >
         {current && preview?.key === key ? (
-          isImage ? (
+          preview.sqlite ? (
+            <SqliteSnapshot
+              key={key}
+              bytes={preview.sqlite}
+              readingSource={readingSnapshot}
+              onOpened={sqliteOpened}
+              onReload={reloadPreview}
+            />
+          ) : isImage ? (
             <div className="image-preview grid h-full place-items-center overflow-auto">
               <img
                 key={key}
@@ -87,6 +100,7 @@ export function EditorCanvas({
               anchor={anchor}
               session={id}
               projectFiles={canvas.projectFiles}
+              historyPoints={canvas.historyPoints}
               path={current}
               before={preview.before}
               after={preview.after}

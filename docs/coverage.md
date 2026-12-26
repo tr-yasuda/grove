@@ -10,9 +10,9 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | --------------------------------------------- | -------------- | ---------------------------------------------------- |
 | AngularJS                                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
-| Coverage                                      | 中核・部分対応 | [既存の LCOV レポートの未実行行を確認](lcov.md)      |
+| Coverage                                      | 中核・部分対応 | [LCOV](lcov.md)・[JaCoCo XML](jacoco.md) の未実行行  |
 | Docker                                        | 中核・部分対応 | Docker build と Compose の限定コマンド               |
-| Git4Idea                                      | 中核・部分対応 | 差分行のコミット、履歴比較、worktree、ブランチ検索   |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、worktree、ブランチ検索、競合解消 |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
@@ -20,7 +20,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| NodeJS                                        | 中核・部分対応 | package.json scripts の検出と実行                    |
+| NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | 使い捨て SQLite。接続管理なし                        |
+| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの表定義と先頭行の閲覧        |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -119,7 +119,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.structuralSearch                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structureView                    | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | com.intellij.stylelint                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.swagger                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.swagger                          | 中核・部分対応 | [OpenAPI から HTTP の下書きを作成](editor.md)        |
 | com.intellij.tailwindcss                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.thymeleaf                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.todo                             | 中核・部分対応 | [JS・TS の TODO と FIXME の検索](editor.md)          |
@@ -156,13 +156,13 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.idea.maven                      | 中核・部分対応 | ルートのビルド・テスト実行                           |
+| org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.kotlin                          | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | org.jetbrains.plugins.docker.gateway          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
-| org.jetbrains.plugins.gradle                  | 中核・部分対応 | ルートのビルド・テスト実行                           |
+| org.jetbrains.plugins.gradle                  | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.plugins.javaFX                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.less                    | 中核・部分対応 | Monaco の Less 支援                                  |
 | org.jetbrains.plugins.node-remote-interpreter | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
