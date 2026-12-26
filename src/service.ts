@@ -1,6 +1,7 @@
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
+import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -30,9 +31,9 @@ export class Service {
   shutdown() {
     return this.turns.shutdown();
   }
-  async create(path: string, name: string) {
+  async create(path: string, name: string, provider?: Provider) {
     if (this.turns.isClosing) throw Error("終了中です");
-    const session = await this.registration.create(path, name);
+    const session = await this.registration.create(path, name, provider);
     this.notify(session.id);
     return session;
   }
@@ -77,7 +78,8 @@ export class Service {
             : session;
         });
       },
-      create: (path: string, name: string) => this.create(path, name),
+      create: (path: string, name: string, provider?: Provider) =>
+        this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
       detail: (id: string, until?: number) => ({
         ...(!this.tasks.has(id) &&

@@ -1,3 +1,4 @@
+import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
 import { saveBuffer } from "../editor/saveBuffer.ts";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
@@ -33,6 +34,7 @@ export function useWorkspace() {
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
   const [archive, showArchive] = usePref("archive", false);
+  const [inbox, setInbox] = useState(false);
   // Wait for the initial checkpoint before inspecting. Otherwise the first After
   // record starts a second full snapshot immediately after switching sessions.
   const [detailOwner, setDetailOwner] = useState<string>();
@@ -136,7 +138,9 @@ export function useWorkspace() {
       setDetail(emptyDetail);
       setComparison(saved?.comparison);
     }
-    showArchive(!!sessions.find((session) => session.id === next)?.archived);
+    const destination = sessions.find((session) => session.id === next);
+    if (!destination || !matches(destination, "@inbox")) setInbox(false);
+    showArchive(!!destination?.archived);
     setHistoryCursor(seq);
     showModal("");
   }
@@ -381,23 +385,9 @@ export function useWorkspace() {
   }, [dir, editing, meta?.files]);
 
   function cycleSession(back: boolean) {
-    const visibleSessions = sessions.filter(
-      (session) => !!session.archived === archive,
-    );
-    if (!visibleSessions.length) return;
-    const selectedIndex = visibleSessions.findIndex(
-      (session) => session.id === id,
-    );
-    if (selectedIndex < 0) {
-      navigate(visibleSessions[back ? visibleSessions.length - 1 : 0].id);
-      return;
-    }
-    navigate(
-      visibleSessions[
-        (selectedIndex + (back ? -1 : 1) + visibleSessions.length) %
-          visibleSessions.length
-      ].id,
-    );
+    const { visibleSessions } = sessionRows(sessions, archive, inbox);
+    const next = cycleTarget(visibleSessions, id, back);
+    if (next !== undefined) navigate(next);
   }
   function compare(branch: string) {
     if (!canLeaveFile()) return;
@@ -436,6 +426,8 @@ export function useWorkspace() {
     error,
     reportError,
     archive,
+    inbox,
+    setInbox,
     showArchive,
     activateSession,
     detail,

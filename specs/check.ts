@@ -1,4 +1,5 @@
 import { canExecute } from "../src/modules/github/delivery.ts";
+import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { quint } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
@@ -21,6 +22,12 @@ const models = {
     generated: 41,
     depth: 7,
     faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
+  },
+  Provider: {
+    distinct: 16,
+    generated: 22,
+    depth: 4,
+    faults: { forget: "WrongProvider", fallback: "Billing" },
   },
   Submission: {
     distinct: 54,
@@ -133,14 +140,15 @@ const models = {
     },
   },
   Reviews: {
-    distinct: 66,
-    generated: 151,
+    distinct: 74,
+    generated: 167,
     depth: 10,
     faults: {
       lateStart: "Cancellation",
       stale: "ExactTarget",
       unconfirmed: "FreshConsent",
       splitCommit: "AtomicDelivery",
+      waitForExit: "AtomicDelivery",
       forget: "AtomicDelivery",
     },
   },
@@ -175,6 +183,7 @@ async function verify(model: keyof typeof models) {
       ([fault, invariant]) =>
         `check("${fault}").failures.contains("${invariant}")`,
     ),
+    ...(model === "Provider" ? ["cases(normal.seen)"] : []),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
     ...(model === "Submission" || model === "GitHubDelivery"
       ? ["decisions(normal.seen)"]
@@ -208,6 +217,39 @@ async function verify(model: keyof typeof models) {
       .parse(JSON.parse(result.join("\n")));
     for (const [active, uncertain, allowed] of decisions)
       assert.equal(canExecute(active, uncertain), allowed);
+  } else if (model === "Provider") {
+    const cases = z
+      .array(z.tuple([z.enum(["codex", "claude"]), z.string(), z.string()]))
+      .length(6)
+      .parse(JSON.parse(result.join("\n")));
+    const store = new Store(":memory:");
+    try {
+      for (const [provider, auth, expected] of cases) {
+        const id = provider + auth;
+        store.add({
+          id,
+          provider,
+          cwd: id,
+          repo: id,
+          base: "base",
+          name: id,
+          state: "ready",
+          archived: 0,
+        });
+        const actual = store.get(id).provider;
+        const status = {
+          loggedIn: auth !== "unknown",
+          apiProvider: "firstParty",
+          authMethod: auth === "subscription" ? "claude.ai" : "api_key",
+        };
+        assert.equal(
+          actual === "claude" && !hasSubscription(status) ? "" : actual,
+          expected,
+        );
+      }
+    } finally {
+      store.db.close();
+    }
   } else if (model === "Sessions") replay(JSON.parse(result.join("\n")));
   else if (model === "Submission") {
     const flag = z.boolean();

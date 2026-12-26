@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { matches, sessionQuery } from "../sessions/inbox.ts";
+import { useMemo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { FileSlots } from "./fileSlots.ts";
 import type { Session } from "../../../src/store.ts";
 import { call, type Meta } from "../../shared/bridge.ts";
@@ -37,9 +38,41 @@ export function usePaletteSearch({
     selectedIndex: 0,
     query: "",
   });
-  const { results, selectedIndex } = selection;
+  const [filterQuery, setFilterQuery] = useState("");
+  const [filterId, setFilterId] = useState<string>();
+  const filter = useMemo(
+    () => (commands ? undefined : sessionQuery(filterQuery)),
+    [commands, filterQuery],
+  );
+  const filteredResults = useMemo(
+    () =>
+      filter
+        ? rank(
+            sessions
+              .filter((session) => matches(session, filter.filter))
+              .map((session) => ({
+                type: "Session",
+                id: session.id,
+                label: session.name,
+              })),
+            filter.text,
+          )
+        : undefined,
+    [sessions, filter],
+  );
+  const results = filteredResults ?? selection.results;
+  const selectedIndex = filter
+    ? Math.max(
+        0,
+        results.findIndex((row) => row.id === filterId),
+      )
+    : selection.selectedIndex;
+  // 初期選択や選択中の候補が消えたときも、次の更新より先に ID を固定する。
+  if (filter && results[selectedIndex]?.id !== filterId)
+    setFilterId(results[selectedIndex]?.id);
   function setSelectedIndex(index: number) {
-    setSelection((previous) => ({ ...previous, selectedIndex: index }));
+    if (filter) setFilterId(results[index]?.id);
+    else setSelection((previous) => ({ ...previous, selectedIndex: index }));
   }
   const [pending, setPending] = useState(true),
     [failure, setFailure] = useState("");
@@ -105,6 +138,7 @@ export function usePaletteSearch({
     const requestSearch = () => {
       if (!isSearchActive || activeRequestId) return;
       const query = searchInput.current?.value ?? "";
+      if (sessionQuery(query)) return;
       activeRequestId = ++requestSequence;
       const files = meta?.files ?? emptyFiles;
       try {
@@ -193,13 +227,24 @@ export function usePaletteSearch({
 
   return {
     results,
+    scrollKey: filter ? filterQuery : results,
     selectedIndex,
     setSelectedIndex,
-    pending,
-    failure,
+    pending: filter ? false : pending,
+    failure: filter ? "" : failure,
     searchInput,
-    isCurrent: () => !pending && selection.query === searchInput.current?.value,
+    isCurrent: () =>
+      filter
+        ? filterQuery === searchInput.current?.value
+        : !pending && selection.query === searchInput.current?.value,
     queryChanged: () => {
+      const query = searchInput.current?.value ?? "";
+      const filtered = !commands && sessionQuery(query);
+      setFilterQuery(filtered ? query : "");
+      if (filtered) {
+        setFilterId(undefined);
+        return;
+      }
       setPending(true);
       requestLatestSearch.current();
     },

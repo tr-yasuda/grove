@@ -235,6 +235,7 @@ export function githubApi(
       const session = await registration.create(
         origin.repo,
         `${repo} #${number} · ${title}`,
+        origin.provider,
         source,
       );
       try {
