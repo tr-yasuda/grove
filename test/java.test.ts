@@ -85,3 +85,58 @@ test("Javaビューアは作業領域外のパス、シンボリックリンク�
     await assert.rejects(bytecode(dir, "Link.class"), /リンク/);
   }
 });
+
+test(
+  "型検査は編集中のファイル名とJDKだけを使い、解析プログラムを参照させない",
+  { skip: !compiler, timeout: 50000 },
+  async () => {
+    const options = {
+      fileName: "例.java",
+      locale: "en",
+      mode: "types",
+    } as const;
+    const code =
+      'public class 例 { static { if (true) throw new Error(); }\r\n\tString 値 = "🌱"; int x = 値; GroveParser helper; }';
+    const issues = await diagnose(code, options);
+    assert.equal(issues.length, 2);
+    const [assignment, helper] = [...issues].sort(
+      (a, b) => a.column - b.column,
+    );
+    assert.equal(assignment.line, 2);
+    assert.equal(
+      assignment.column,
+      code.split("\r\n")[1].lastIndexOf("値") + 1,
+    );
+    assert.match(assignment.message, /incompatible types/);
+    assert.match(helper.message, /GroveParser/);
+    assert.deepEqual(
+      await diagnose(
+        "public class 例 { java.util.List<String> names; }",
+        options,
+      ),
+      [],
+    );
+    await assert.rejects(
+      diagnose("", { ...options, fileName: "../例.java" }),
+      /ファイル名/,
+    );
+  },
+);
+
+test(
+  "モジュール宣言でJDKのモジュールと存在しないモジュールを区別する",
+  { skip: !compiler, timeout: 50000 },
+  async () => {
+    const options = {
+      mode: "types",
+      fileName: "module-info.java",
+      locale: "en",
+    } as const;
+    const issues = await diagnose(
+      "module app { requires java.sql; requires absent.example; }",
+      options,
+    );
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /absent.example/);
+  },
+);
