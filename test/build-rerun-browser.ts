@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,7 +28,16 @@ try {
   git("init", "-q");
   writeFileSync(join(repo, "Makefile"), "all:\n\t@cat input.txt >> runs.txt\n");
   writeFileSync(join(repo, "input.txt"), "最初の版\n");
-  git("add", "Makefile", "input.txt");
+  for (const path of ["packages/api", "packages/web"]) {
+    const directory = join(repo, path);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      join(directory, "Makefile"),
+      "all:\n\t@cat input.txt >> module-runs.txt\n",
+    );
+    writeFileSync(join(directory, "input.txt"), path + "\n");
+  }
+  git("add", "Makefile", "input.txt", "packages");
   git(...testGitIdentity, "commit", "-qm", "base");
 
   browser = await launchChromium();
@@ -206,6 +216,103 @@ try {
   await englishConfirmation
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
+  const apiRuns = join(session.cwd, "packages/api/module-runs.txt");
+  const webRuns = join(session.cwd, "packages/web/module-runs.txt");
+  await page.getByTestId("run-tasks").click();
+  const englishTasks = page.getByRole("dialog", { name: "Build & test" });
+  const englishModule = englishTasks.getByRole("combobox", {
+    name: "Working directory",
+  });
+  await englishModule.selectOption("packages/api");
+  await englishTasks.getByRole("button", { name: "Make make all" }).click();
+  await englishTasks
+    .getByRole("button", { name: "Add step packages/api · make all" })
+    .click();
+  await englishModule.selectOption("packages/web");
+  await englishTasks
+    .getByRole("button", { name: "Run", exact: true })
+    .waitFor({ state: "hidden" });
+  await englishTasks
+    .getByRole("button", { name: "1. packages/api · make all" })
+    .click();
+  assert.equal(await englishModule.inputValue(), "packages/api");
+  const englishBounds = await englishTasks
+    .locator("section.run-tasks")
+    .boundingBox();
+  assert.ok(
+    englishBounds &&
+      englishBounds.x >= 0 &&
+      englishBounds.x + englishBounds.width <= 780,
+  );
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "module-tasks-en.png") });
+  await englishTasks.getByRole("button", { name: "Run", exact: true }).click();
+  await englishTasks.waitFor({ state: "hidden" });
+  await activity
+    .getByText("Completed · packages/api · make all", { exact: true })
+    .waitFor();
+  assert.equal(readFileSync(apiRuns, "utf8"), "packages/api\n");
+  assert.equal(existsSync(webRuns), false);
+
+  const moduleResult = activity.locator("article").filter({
+    has: page.getByText("Completed · packages/api · make all", { exact: true }),
+  });
+  await moduleResult.getByRole("button", { name: "Review rerun" }).click();
+  await englishConfirmation
+    .getByText("packages/api", { exact: true })
+    .waitFor();
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "module-rerun-en.png") });
+  await englishConfirmation
+    .getByRole("button", { name: "Rerun task", exact: true })
+    .click();
+  await moduleResult.nth(1).waitFor();
+  assert.equal(readFileSync(apiRuns, "utf8"), "packages/api\npackages/api\n");
+  assert.equal(existsSync(webRuns), false);
+
+  await page.keyboard.press("Control+Alt+k");
+  await page
+    .getByRole("combobox", { name: "言語 / Language" })
+    .selectOption("ja");
+  await page.locator('html[lang="ja"]').waitFor({ state: "attached" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByTestId("run-tasks").click();
+  await tasks
+    .getByRole("button", { name: "1. packages/api · make all" })
+    .click();
+  assert.equal(
+    await tasks.getByRole("combobox", { name: "作業先" }).inputValue(),
+    "packages/api",
+  );
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "module-tasks-ja.png") });
+  await page.keyboard.press("Escape");
+  await tasks.waitFor({ state: "hidden" });
+  assert.equal(
+    await page
+      .getByTestId("run-tasks")
+      .evaluate((button) => button === document.activeElement),
+    true,
+  );
+
+  rmSync(join(session.cwd, "packages/api/Makefile"));
+  await page.getByTestId("run-tasks").click();
+  assert.equal(
+    await tasks
+      .getByRole("button", { name: "1. packages/api · make all" })
+      .isDisabled(),
+    true,
+  );
+  await tasks
+    .getByRole("combobox", { name: "作業先" })
+    .selectOption("packages/web");
+  assert.equal(
+    await tasks
+      .getByRole("button", { name: "1. packages/api · make all" })
+      .isDisabled(),
+    true,
+  );
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
 } finally {
   try {

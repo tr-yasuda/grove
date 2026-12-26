@@ -199,12 +199,14 @@ const requestSchemas = {
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([
     sessionId,
     z.int().positive(),
     taskKeySchema,
     gitRevision,
+    taskKeySchema.optional(),
   ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
@@ -254,6 +256,8 @@ const requestSchemas = {
   ]),
   commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkpointFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkCheckpointReplacement: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([
     sessionId,

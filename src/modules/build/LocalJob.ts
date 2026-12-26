@@ -7,7 +7,8 @@ import {
   QUINT_OUTPUT_CHARS,
   type JobResult,
 } from "./jobResult.ts";
-import { jobs } from "./jobs.ts";
+import { findModuleJob, jobs, type Job } from "./jobs.ts";
+import { buildModuleVersion } from "./moduleTarget.ts";
 import { VitestFailures } from "./vitestFailures.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
@@ -24,6 +25,8 @@ export class LocalJob {
   private readonly diagnostics: JobDiagnostics;
   private readonly vitestFailures: VitestFailures;
   private command?: string;
+  private modulePath?: string;
+  private readonly moduleVersion?: string;
   private quint?: JobResult["quint"];
   evidence(revision: string) {
     if (!this.command) return;
@@ -31,6 +34,7 @@ export class LocalJob {
     return {
       ...this.diagnostics.evidence(this.command, revision),
       ...(!this.quint && { taskKey: this.key }),
+      ...(this.modulePath && { modulePath: this.modulePath }),
       ...(testFailures && { testFailures }),
       ...(this.quint && { quint: { ...this.quint } }),
     };
@@ -47,12 +51,14 @@ export class LocalJob {
     cwd: string,
     key: string,
     log: (kind: string, text: string) => void,
+    moduleVersion?: string,
   ) {
     this.cwd = cwd;
     this.diagnostics = new JobDiagnostics(cwd);
     this.vitestFailures = new VitestFailures(cwd);
     this.key = key;
     this.log = log;
+    this.moduleVersion = moduleVersion;
   }
   get isQuint() {
     return isQuintJob(this.key);
@@ -64,6 +70,16 @@ export class LocalJob {
       return this.start(quint, verifyDirectory);
     };
   }
+  async findSelectedTask() {
+    const job = this.moduleVersion
+      ? await findModuleJob(this.cwd, this.key)
+      : (await jobs(this.cwd)).find(
+          (definition) => definition.key === this.key,
+        );
+    if (!job || job.moduleVersion !== this.moduleVersion)
+      throw new TaskDefinitionChanged();
+    return job;
+  }
   async run(
     verifyOwner: () => Promise<void>,
     verifyDirectory: () => undefined,
@@ -73,15 +89,11 @@ export class LocalJob {
     ) => Promise<void>,
   ) {
     await verifyOwner();
-    const findTask = async () => {
-      const job = (await jobs(this.cwd)).find(
-        (definition) => definition.key === this.key,
-      );
-      if (!job) throw new TaskDefinitionChanged();
-      return job;
-    };
-    if (!prepare) return this.start(await findTask(), verifyDirectory);
-    let matchedTask: Awaited<ReturnType<typeof findTask>> | undefined;
+    if (!prepare)
+      return this.start(await this.findSelectedTask(), verifyDirectory);
+    let matchedTask:
+      | Awaited<ReturnType<LocalJob["findSelectedTask"]>>
+      | undefined;
     let completion: Promise<void> | undefined;
     await prepare(
       () => {
@@ -89,24 +101,40 @@ export class LocalJob {
           completion ??= this.start(matchedTask, verifyDirectory);
       },
       async () => {
-        matchedTask = await findTask();
+        matchedTask = await this.findSelectedTask();
       },
     );
     if (!completion) throw Error("タスクの起動を確認できませんでした。");
     return completion;
   }
   private start(
-    job: { command: string; exe: string; args: string[] },
+    job: Pick<Job, "command" | "modulePath" | "moduleVersion"> & {
+      exe: string;
+      args: string[];
+      cwd?: string;
+      moduleInputs?: string[];
+      installedLauncher?: string;
+    },
     verifyDirectory: () => undefined,
   ) {
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
-    this.log("command", job.command);
+    this.log(
+      "command",
+      job.modulePath ? `${job.modulePath} · ${job.command}` : job.command,
+    );
     verifyDirectory();
+    const cwd = job.cwd ?? this.cwd;
+    if (
+      job.moduleVersion &&
+      buildModuleVersion(cwd, job.moduleInputs, job.installedLauncher) !==
+        job.moduleVersion
+    )
+      throw new TaskDefinitionChanged();
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
     return new Promise<void>((resolve, reject) => {
-      const environment = worktreeEnvironment(this.cwd);
+      const environment = worktreeEnvironment(cwd);
       if (job.exe === "pnpm") {
         // Approval covers running the script, not fetching another manager
         // or automatically installing missing dependencies before it runs.
@@ -117,7 +145,7 @@ export class LocalJob {
         environment.npm_config_manage_package_manager_versions = "false";
       }
       const child = spawn(job.exe, job.args, {
-        cwd: this.cwd,
+        cwd,
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
@@ -125,6 +153,7 @@ export class LocalJob {
       });
       this.child = child;
       this.command = job.command;
+      this.modulePath = job.modulePath;
       let buffer = "",
         timer: NodeJS.Timeout | undefined;
       // A stream or log failure must not free the session before child.close.

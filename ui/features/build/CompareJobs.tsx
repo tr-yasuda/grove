@@ -5,6 +5,10 @@ import { call } from "../../shared/bridge.ts";
 import { clock } from "../../shared/common.tsx";
 import { ja, tr } from "../../shared/ja.ts";
 import { JobResultView } from "./JobResultView.tsx";
+import {
+  taskDefinitionChangedMessage,
+  taskModuleTreeChangedMessage,
+} from "./taskMessages.ts";
 
 type Rows = Awaited<ReturnType<typeof call<"jobComparisons">>>;
 type Props = {
@@ -32,8 +36,9 @@ function Results({ rows }: { rows: Rows }) {
         >
           {pairs.map((pair) => (
             <option key={pair.batch} value={pair.batch}>
-              {clock(pair.created)} · {pair.command} ·{" "}
-              {pair.target.slice(0, SHORT_REVISION_LENGTH)}
+              {clock(pair.created)} ·{" "}
+              {pair.result?.modulePath && `${pair.result.modulePath} · `}
+              {pair.command} · {pair.target.slice(0, SHORT_REVISION_LENGTH)}
             </option>
           ))}
         </select>
@@ -59,7 +64,11 @@ function Results({ rows }: { rows: Rows }) {
               )}
               {row.output && (
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                  {row.output}
+                  {row.taskFailure === "taskModuleChanged"
+                    ? taskDefinitionChangedMessage()
+                    : row.taskFailure === "taskModuleTreeChanged"
+                      ? taskModuleTreeChangedMessage()
+                      : row.output}
                 </pre>
               )}
             </section>
@@ -175,6 +184,8 @@ function Comparison({ source, points, selected, disabled }: Props) {
             </label>
           </div>
           <pre className="whitespace-pre-wrap wrap-anywhere">
+            {selected.modulePath &&
+              `${tr("作業先", "Working directory")} · ${selected.modulePath}\n`}
             {selected.command}
             {"\n"}
             {selected.script}

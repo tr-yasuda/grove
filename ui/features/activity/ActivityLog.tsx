@@ -1,8 +1,9 @@
-import { JobResultView } from "../build/JobResultView.tsx";
 import {
-  RerunTask,
   taskDefinitionChangedMessage,
-} from "../build/RerunTask.tsx";
+  taskModuleTreeChangedMessage,
+} from "../build/taskMessages.ts";
+import { JobResultView } from "../build/JobResultView.tsx";
+import { RerunTask } from "../build/RerunTask.tsx";
 import { memo } from "react";
 import type { Entry } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
@@ -50,7 +51,9 @@ function LogText({ event }: { event: Entry }) {
         )}
       </pre>
     );
-  if (kind === "taskRerunDefinitionChanged")
+  if (kind === "taskModuleTreeChanged")
+    return <pre>{taskModuleTreeChangedMessage()}</pre>;
+  if (kind === "taskModuleChanged" || kind === "taskRerunDefinitionChanged")
     return <pre>{taskDefinitionChangedMessage()}</pre>;
   if (kind === "decision") {
     const decision = /^(#\d+) (accept|decline|cancel)$/.exec(text);
@@ -111,7 +114,9 @@ function ActivityRowContent(
 ) {
   const kind =
     activityEntry.kind === "taskRerunTreeChanged" ||
-    activityEntry.kind === "taskRerunDefinitionChanged"
+    activityEntry.kind === "taskRerunDefinitionChanged" ||
+    activityEntry.kind === "taskModuleChanged" ||
+    activityEntry.kind === "taskModuleTreeChanged"
       ? "error"
       : activityEntry.kind;
   return (
