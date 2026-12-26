@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   accessSync,
   constants,
+  copyFileSync,
   mkdirSync,
   renameSync,
   rmdirSync,
@@ -22,7 +23,10 @@ const plist = join(contents, "Info.plist");
 
 mkdirSync("release", { recursive: true });
 mkdirSync(bundle);
-execFileSync("/usr/bin/ditto", [resolve(electron, "../../.."), bundle]);
+const runtime = resolve(electron, "../../..");
+execFileSync("/usr/bin/ditto", [runtime, bundle]);
+for (const file of ["LICENSE", "LICENSES.chromium.html"])
+  copyFileSync(resolve(runtime, "..", file), join(resources, file));
 execFileSync(process.execPath, ["scripts/stage-linux.ts", "--app-only"]);
 const staged = "release/app-only";
 renameSync(join(staged, "resources/app"), join(resources, "app"));
