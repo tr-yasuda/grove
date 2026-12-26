@@ -57,7 +57,8 @@ it("質問が複数ある場合は全回答を同じ要求に返す", () => {
   const { receive, emit, requests, send } = start();
   const questions = ["どこ", "いつ"].map((question) => ({
     question,
-    options: [{ label: "未定" }],
+    multiSelect: false,
+    options: [{ label: "未定", description: "後で決める" }],
   }));
   receive({
     type: "control_request",
@@ -69,6 +70,8 @@ it("質問が複数ある場合は全回答を同じ要求に返す", () => {
       input: { questions },
     },
   });
+  expect(emit.mock.calls[0][0].text).toBe("どこ\n未定 — 後で決める");
+  expect(emit.mock.calls[0][0].options).toBeUndefined();
   requests.answer(emit.mock.calls[0][0].id, "ここ", vi.fn());
   expect(send).not.toHaveBeenCalled();
   requests.answer(emit.mock.calls[1][0].id, "いま", vi.fn());

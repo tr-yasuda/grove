@@ -105,7 +105,7 @@ export class ClaudeRequests {
       return;
     }
     const answers = new Map<string, string>();
-    for (const { question, options, multiSelect } of questions) {
+    for (const { question, options } of questions) {
       const id = randomUUID();
       this.pending.set(id, {
         kind: "input",
@@ -122,7 +122,6 @@ export class ClaudeRequests {
         kind: "input",
         id,
         text: [question, ...choices].join("\n"),
-        options: multiSelect ? undefined : options.map(({ label }) => label),
       });
     }
   }
