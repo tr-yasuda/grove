@@ -154,7 +154,9 @@ export function useWorkspaceKeys({
               ?.querySelector<HTMLButtonElement>("button[data-file-outline]")
           : undefined;
         const command =
-          multiCursorKey || outline || snippetShortcut ? assignedCommand(event) : undefined;
+          multiCursorKey || outline || snippetShortcut
+            ? assignedCommand(event)
+            : undefined;
         if (command || outline) {
           event.preventDefault();
           event.stopPropagation();
