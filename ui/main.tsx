@@ -62,6 +62,8 @@ function App() {
     error,
     reportError,
     archive,
+    inbox,
+    setInbox,
     showArchive,
     activateSession,
     detail,
@@ -235,6 +237,8 @@ function App() {
             sessions={sessions}
             id={id}
             archive={archive}
+            inbox={inbox}
+            setInbox={setInbox}
             showArchive={showArchive}
             navigate={navigate}
             create={() => action("New session")}

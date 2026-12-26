@@ -127,4 +127,4 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 
 ## 要対応セッション
 
-[Inbox.qnt](Inbox.qnt) の表示条件を [inbox.ts](inbox.ts) で検査する。Lifecycle の6状態 × アーカイブ有無 × 6種類の絞り込みの全72組を実装と照合する。状態の変化は既存の Lifecycle で扱い、画面の更新と遅延応答は UI テストで確認する。
+[Inbox.qnt](Inbox.qnt) の表示条件を [inbox.ts](inbox.ts) で検査する。Lifecycle の6状態 × アーカイブ有無 × 6種類の絞り込みの全72組を実装と照合する。さらに4セッションでの要対応の組合せ8通り × 一覧3種類 × 選択位置4通り × 移動方向2通りの192組を照合する。一覧外の選択からの移動と空の一覧を含み、要対応を無視する場合の反例も検査する。状態の変化は既存の Lifecycle で扱い、画面の更新と遅延応答は UI テストで確認する。

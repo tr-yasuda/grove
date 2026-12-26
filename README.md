@@ -161,4 +161,4 @@ Linux x64 では依存導入と PTY ビルドの後に `pnpm run package:linux` 
 
 ## 要対応セッション
 
-左の「要対応」で承認・質問待ち、失敗、中断を絞り込む。Shift 2回からも `@inbox`、`@waiting`、`@failed`、`@interrupted`、`@review`（実行完了）、`@running` を指定できる。続けて空白とセッション名を入力し、Enter で移動する。アーカイブは対象外。実行完了には差分がない場合も含まれる。
+左の「要対応」で承認・質問待ち、失敗、中断を絞り込む。Ctrl+Tab と Ctrl+Shift+Tab は表示中の一覧だけを順方向・逆方向に切り替える。検索で一覧外のセッションへ移動すると「要対応」は解除される。Shift 2回からも `@inbox`、`@waiting`、`@failed`、`@interrupted`、`@review`（実行完了）、`@running` を指定できる。続けて空白とセッション名を入力し、Enter で移動する。アーカイブは対象外。実行完了には差分がない場合も含まれる。
