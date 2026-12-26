@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import type { Stats } from "node:fs";
 import { z } from "zod";
 import { git } from "../git/cli.ts";
-import { checked, readCheckedBytes } from "../git/files.ts";
+import { checked, fileIdentity, readCheckedBytes } from "../git/files.ts";
 import { text, utf8 } from "../git/validation.ts";
 import {
   editorLines,
@@ -26,6 +27,7 @@ const CONTEXT_UNITS = 72;
 export type TextMatch = WorktreeLocation & {
   column: number;
   version: string;
+  identity: string;
   before: string;
   match: string;
   after: string;
@@ -160,6 +162,7 @@ export async function scanWorktreeText(
       cursor?.offset === pathOffset ? cursor.file : undefined;
     let path: string;
     let content: string;
+    let stat: Stats;
     let version: string | undefined;
     try {
       path = utf8(encodedPath);
@@ -184,6 +187,7 @@ export async function scanWorktreeText(
         continue;
       }
       content = text(buffer);
+      stat = file.stat;
       if (previousPage) {
         version = fileTextVersion(content);
         if (version !== previousPage.version) return changed;
@@ -208,6 +212,7 @@ export async function scanWorktreeText(
       result.omitted++;
       continue;
     }
+    let identity: string | undefined;
     for await (const { line, column, start, end, match } of matchingLines) {
       version ??= fileTextVersion(content);
       if (result.matches.length === MAX_MATCHED_LINES)
@@ -220,12 +225,14 @@ export async function scanWorktreeText(
             file: { line, version },
           },
         };
+      identity ??= fileIdentity(stat);
       result.matches.push({
         session,
         path,
         line,
         column,
         version,
+        identity,
         ...excerpt(content, start, end, column, match),
       });
     }

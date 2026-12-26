@@ -85,6 +85,7 @@ export async function start() {
   function resetEditorRequests() {
     service.cancelEslintChecks();
     service.resetHttpRequests();
+    service.resetReplacementPreview();
   }
   wc.on("did-navigate", resetEditorRequests);
   const terminals = new Shells(service.store, send);
@@ -128,6 +129,11 @@ export async function start() {
         key === "reviewCandidate" ||
         key === "partialApply" ||
         key === "partialUndo" ||
+        key === "previewTextReplacement" ||
+        key === "applyTextReplacement" ||
+        key === "textReplacementStatus" ||
+        key === "readTextReplacementBackup" ||
+        key === "restoreTextReplacement" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&

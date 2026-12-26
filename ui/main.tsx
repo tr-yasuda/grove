@@ -28,7 +28,7 @@ import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
 import { BranchComparison } from "./features/review/BranchComparison.tsx";
@@ -110,6 +110,8 @@ function App() {
     compare,
     openNote,
     refreshChanges,
+    editedPath,
+    worktreeFilesChanged,
     canvas,
   } = useWorkspace();
   const plugins = usePlugins(selectedSession?.repo);
@@ -179,7 +181,9 @@ function App() {
     }
   }
 
+  const replacementInProgress = useRef(false);
   function closeModal() {
+    if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
   }
 
@@ -634,6 +638,14 @@ function App() {
                 error={error}
                 clearError={() => reportError("")}
                 open={openWorktreeLocation}
+                replacement={{
+                  writable: !active && !selectedSession.archived,
+                  editedPath,
+                  filesChanged: worktreeFilesChanged,
+                  onBusy: (busy) => {
+                    replacementInProgress.current = busy;
+                  },
+                }}
               />
             ) : (
               <section className="dialog">

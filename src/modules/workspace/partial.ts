@@ -214,7 +214,9 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
               });
             else {
               await verify();
-              await saveUnderLock(cwd, path, working, updated, recordIntent);
+              await saveUnderLock(cwd, path, working, updated, {
+                beforeRename: recordIntent,
+              });
             }
           } catch (error) {
             // Rename can fail after persisting intent, or fsync after rename. Only
@@ -258,9 +260,9 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
             });
           else {
             const previous = await blob(cwd, work);
-            await saveUnderLock(cwd, path, await verify(), previous, () =>
-              ensureAvailable(id),
-            );
+            await saveUnderLock(cwd, path, await verify(), previous, {
+              beforeRename: () => ensureAvailable(id),
+            });
           }
           store.db.prepare("DELETE FROM partial_recovery WHERE sid=?").run(id);
         }),

@@ -155,3 +155,9 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 ## 依存関係の検査
 
 [Planning](Planning.qnt) では3頂点間の自己辺を除く有向グラフ64種に対して、追加する辺9種類の循環判定を照合する。実行枠・依存待ち・実行中の組み合わせ48種も照合する。利用者が直接開始する操作や外部の書き換えは管理対象外。
+
+## 作業ツリーの本文置換
+
+[ProjectReplace.qnt](ProjectReplace.qnt) は、2つのファイルで、確認済みの選択、下書きの有無、置換前後の版、外部変更、書き込み順と中断、再起動後の復元を扱う。正常モデルは到達416状態、生成2,055遷移、深さ14で未展開0件。不一致の選択を許す、記録より先に書く、外部変更を上書きする、別の版を復元する、前回の記録を途中で捨てる場合は、それぞれ反例が出る。
+
+[projectReplace.ts](projectReplace.ts) は正常適用、途中停止、外部変更との競合、明示復元の4経路を Quint で評価し、実Git・SQLite上で同じ操作を再生してファイルの状態と本文を照合する。モデル上の書き込みは最終照合からrenameまでを一つの遷移とする。OSの呼び出し間の競合、永続化の失敗、エディター内の下書きは実装側の試験で検査する。[統合試験](../test/project-replace.test.ts) と [Chromium の試験](../test/project-replace-browser.ts) を参照。

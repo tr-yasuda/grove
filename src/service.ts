@@ -17,6 +17,7 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
+import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
@@ -24,6 +25,7 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly replacements: ProjectReplace;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
@@ -32,6 +34,13 @@ export class Service {
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     this.eslint = new EslintChecks(
+      this.store,
+      (id) =>
+        this.turns.isClosing ||
+        this.tasks.has(id) ||
+        this.turns.hasPendingOutcome(id),
+    );
+    this.replacements = new ProjectReplace(
       this.store,
       (id) =>
         this.turns.isClosing ||
@@ -55,6 +64,9 @@ export class Service {
   async shutdown() {
     this.resetHttpRequests();
     await Promise.all([this.turns.shutdown(), this.eslint.shutdown()]);
+  }
+  resetReplacementPreview() {
+    this.replacements.resetPreview();
   }
   resetHttpRequests() {
     this.http.cancelAll();
@@ -111,6 +123,7 @@ export class Service {
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
       ),
+      ...this.replacements.api,
       ...this.eslint.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
