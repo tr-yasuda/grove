@@ -21,6 +21,7 @@ const service = new Service(":memory:", () => {});
 const handlers = {
   ...service.api,
   flushDraftStorage: vi.fn(),
+  reloadRenderer: vi.fn(async () => {}),
   setDialogLanguage: vi.fn(),
   pluginCatalog: vi.fn(async () => "[]"),
   choose: vi.fn(async () => undefined),
@@ -54,6 +55,7 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
     flushDraftStorage: [false],
+    reloadRenderer: ["https://example.invalid/"],
     setDialogLanguage: ["unknown"],
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],

@@ -13,11 +13,26 @@ export class DecodeError extends Error {
 const wireString = z.string().refine((value) => toUSVString(value) === value);
 const identifier = wireString.min(1);
 const requestId = z.union([wireString, z.int()]);
-const errorDetails = z.object({ message: wireString });
+const rpcError = z.object({ message: wireString });
+const httpUnauthorized = z.object({ httpStatusCode: z.literal(401) });
+const authRejection = z.union([
+  z.literal("unauthorized"),
+  z.object({ httpConnectionFailed: httpUnauthorized }),
+  z.object({ responseStreamConnectionFailed: httpUnauthorized }),
+  z.object({ responseStreamDisconnected: httpUnauthorized }),
+  z.object({ responseTooManyFailedAttempts: httpUnauthorized }),
+]);
+const turnError = z
+  .object({ message: wireString, codexErrorInfo: z.unknown().optional() })
+  .transform(({ message, codexErrorInfo }) =>
+    authRejection.safeParse(codexErrorInfo).success
+      ? { message, authenticationRejected: true }
+      : { message },
+  );
 const turn = z.object({
   id: identifier,
   status: identifier,
-  error: errorDetails.nullish().transform((error) => error ?? undefined),
+  error: turnError.nullish().transform((error) => error ?? undefined),
 });
 const reply = z.object({
   thread: z.object({ id: identifier }).optional(),
@@ -109,7 +124,8 @@ const params = z.looseObject({
     .transform((choices) => choices ?? undefined),
   command: wireString.nullish(),
   delta: wireString.optional(),
-  error: errorDetails.optional(),
+  error: turnError.optional(),
+  willRetry: z.boolean().optional(),
   message: wireString.optional(),
 });
 const envelope = z.object({
@@ -117,7 +133,7 @@ const envelope = z.object({
   method: identifier.optional(),
   params: z.unknown().optional(),
   result: reply.optional(),
-  error: errorDetails.optional(),
+  error: rpcError.optional(),
 });
 const notifications = new Set([
   "item/started",

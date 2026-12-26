@@ -153,6 +153,9 @@ process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
         ...service.api,
         choose: async () => undefined,
         flushDraftStorage: () => {},
+        reloadRenderer: async () => {
+          throw Error("予期しない画面の再読み込み");
+        },
         pluginCatalog: async () => {
           throw Error("予期しないカタログ取得");
         },

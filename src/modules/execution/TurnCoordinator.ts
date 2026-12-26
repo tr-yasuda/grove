@@ -11,12 +11,9 @@ import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 // Coalesce streaming tokens into at most ~8 UI notifications per second.
 const TOKEN_FLUSH_MS = 120;
-type Ask = {
+type Ask = AgentEvent & {
   approvalSeq?: number;
   id: string;
-  kind: string;
-  text: string;
-  options?: string[];
 };
 // A moved checkout can be copied back with the same .git link and ownership
 // record. Bind permissions to the directory that was present for this turn.

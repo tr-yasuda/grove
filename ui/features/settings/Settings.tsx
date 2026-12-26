@@ -1,4 +1,5 @@
-import { english, ja, tr } from "../../shared/ja.ts";
+import { useState } from "react";
+import { english, ja, savedLocale, tr } from "../../shared/ja.ts";
 import {
   type Action,
   chord,
@@ -11,9 +12,17 @@ type Props = {
   bindings: typeof shortcuts;
   bind: (value: typeof shortcuts) => void;
   dirty: boolean;
+  hasOpenedTerminal?: boolean;
   fail: (message: string) => void;
 };
-export function Settings({ bindings, bind, dirty, fail }: Props) {
+export function Settings({
+  bindings,
+  bind,
+  dirty,
+  hasOpenedTerminal,
+  fail,
+}: Props) {
+  const [locale, setLocale] = useState(savedLocale);
   return (
     <>
       <label className="bar">
@@ -21,14 +30,15 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
         <select
           aria-label="言語 / Language"
           className="push"
-          value={english ? "en" : "ja"}
+          value={locale}
           onChange={(event) => {
-            if (dirty) {
+            if (dirty && !hasOpenedTerminal) {
               fail(tr("先にファイルを保存してください", "Save the file first"));
               return;
             }
+            const next = event.target.value === "en" ? "en" : "ja";
             try {
-              localStorage.setItem("grove.locale", event.target.value);
+              localStorage.setItem("grove.locale", next);
             } catch {
               fail(
                 tr(
@@ -39,13 +49,42 @@ export function Settings({ bindings, bind, dirty, fail }: Props) {
               return;
             }
 
-            location.reload();
+            // 再読み込みで非表示の端末の出力購読が失われると、PTY が受信確認を待ち続ける。
+            if (hasOpenedTerminal) {
+              setLocale(next);
+              return;
+            }
+            if (window.grove.reloadRenderer) {
+              void window.grove.reloadRenderer().catch(() => {
+                fail(
+                  tr(
+                    "画面を再読み込みできませんでした。",
+                    "Couldn't reload the window.",
+                  ),
+                );
+              });
+            } else {
+              location.reload();
+            }
           }}
         >
           <option value="ja">日本語</option>
           <option value="en">English</option>
         </select>
       </label>
+      {hasOpenedTerminal && (
+        <output className="block">
+          {locale === (english ? "en" : "ja")
+            ? tr(
+                "ターミナルを開いた後の言語変更は次回起動時に反映されます。",
+                "After opening a terminal, language changes take effect the next time Grove starts.",
+              )
+            : tr(
+                "言語設定を保存しました。次回起動時に反映されます。",
+                "Language saved. The change takes effect the next time Grove starts.",
+              )}
+        </output>
+      )}
       {(Object.keys(bindings) as Action[]).map((action) => (
         <label className="bar" key={action}>
           {ja(action)}

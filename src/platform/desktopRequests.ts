@@ -9,6 +9,7 @@ import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
   flushDraftStorage: () => void;
+  reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
@@ -79,6 +80,7 @@ const requestSchemas = {
     .refine(([, , kind, , sha]) => (kind === "pull") === !!sha),
   githubLink: z.tuple([sessionId, linkSchema.nullable()]),
   flushDraftStorage: z.tuple([]),
+  reloadRenderer: z.tuple([]),
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),

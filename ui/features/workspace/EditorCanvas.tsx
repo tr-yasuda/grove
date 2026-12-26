@@ -121,7 +121,10 @@ export function EditorCanvas({
             ) : (
               <>
                 <Check aria-hidden="true" />
-                {tr("変更はありません", "No changes to review")}
+                {tr(
+                  "選択した2つの版に差分はありません",
+                  "No differences between the selected versions",
+                )}
               </>
             )}
           </output>
