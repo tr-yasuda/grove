@@ -1,0 +1,374 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import type { Store } from "../../store.ts";
+import { withWorktreeLock } from "../git/serialize.ts";
+import { assertOwner } from "../git/worktrees.ts";
+import {
+  advanceJavaRun,
+  javaRunOptions,
+  type JavaEvent,
+  type JavaMove,
+  type JavaRunFailure,
+  type JavaRunOptions,
+  type JavaRunPreview,
+  type JavaRunState,
+} from "./runContract.ts";
+import {
+  appendJavaOutput,
+  spawnJavaRun,
+  stageJavaSource,
+} from "./runProcess.ts";
+import {
+  javaRuntime,
+  javaSourceStillPresent,
+  javaWorktreeIdentity,
+  readJavaRunSource,
+} from "./runTarget.ts";
+
+type JavaApproval = {
+  preview: JavaRunPreview;
+  repository: string;
+  worktreeIdentity: string;
+  runtimeIdentity: string;
+};
+type JavaRun = {
+  session: string;
+  state: JavaRunState;
+  process?: ReturnType<typeof spawnJavaRun>;
+  completion?: Promise<void>;
+  retryCleanup?: () => Promise<void>;
+};
+
+export class JavaRuns {
+  private readonly requests = new Map<
+    string,
+    { key: string; approval?: JavaApproval }
+  >();
+  private readonly runs = new Map<string, JavaRun>();
+  private closing = false;
+
+  private readonly store: Store;
+  private readonly blocked: (session: string) => boolean;
+
+  constructor(store: Store, blocked: (session: string) => boolean) {
+    this.store = store;
+    this.blocked = blocked;
+  }
+
+  busy(session: string) {
+    const run = this.runs.get(session);
+    return !!run && run.state.phase !== "finished";
+  }
+
+  get active() {
+    return [...this.runs.keys()].some((session) => this.busy(session));
+  }
+
+  get unconfirmedExit() {
+    return [...this.runs.values()].some((run) => run.state.error === "cleanup");
+  }
+
+  async retryUnconfirmedExit() {
+    for (const run of this.runs.values()) this.retryCleanup(run);
+    await Promise.all([...this.runs.values()].map((run) => run.completion));
+  }
+
+  resetRequests() {
+    this.requests.clear();
+    for (const run of this.runs.values())
+      if (run.state.phase === "compiling") this.stop(run);
+  }
+
+  async shutdown() {
+    this.closing = true;
+    this.requests.clear();
+    for (const run of this.runs.values()) this.stop(run);
+    await Promise.all([...this.runs.values()].map((run) => run.completion));
+    await this.retryUnconfirmedExit();
+  }
+
+  private advance(run: JavaRun, event: JavaEvent, valid = true) {
+    if (this.runs.get(run.session) !== run) return;
+    const next = advanceJavaRun(run.state.phase, event, true, valid);
+    if (next === "idle" || next === "review") return;
+    run.state.phase = next;
+    if (next !== "paused") delete run.state.pause;
+  }
+
+  private stop(run: JavaRun) {
+    if (run.state.phase === "finished" || run.state.phase === "stopping")
+      return;
+    run.state.stopped = true;
+    this.advance(run, "stop");
+    run.process?.stop();
+  }
+
+  private retryCleanup(run: JavaRun) {
+    const retry = run.retryCleanup;
+    if (!retry) return false;
+    run.retryCleanup = undefined;
+    delete run.state.error;
+    run.completion = retry().finally(() => {
+      if (run.state.phase === "stopping") {
+        run.state.error = "cleanup";
+        run.retryCleanup = retry;
+      }
+    });
+    return true;
+  }
+
+  private async verifiedSource(run: JavaRun, approval: JavaApproval) {
+    if (run.state.phase !== "compiling") return;
+    const { preview, repository } = approval;
+    await assertOwner(preview.cwd, repository);
+    const source = await readJavaRunSource(
+      preview.cwd,
+      preview.path,
+      preview.version,
+    );
+    const session = this.store.get(run.session);
+    if (run.state.phase !== "compiling") return;
+    if (
+      session.archived ||
+      session.cwd !== preview.cwd ||
+      session.repo !== repository ||
+      javaWorktreeIdentity(preview.cwd) !== approval.worktreeIdentity ||
+      javaRuntime()?.identity !== approval.runtimeIdentity ||
+      !javaSourceStillPresent(source)
+    )
+      throw Error("Java の実行対象が変更されました。");
+    return source;
+  }
+
+  private async launch(run: JavaRun, approval: JavaApproval) {
+    const { preview } = approval;
+    let staging: string | undefined;
+    let released: Promise<void> | undefined;
+    let failure: JavaRunFailure | undefined;
+    let exitCode: number | undefined;
+    let cleaned = true;
+    try {
+      await withWorktreeLock(preview.cwd, async () => {
+        const source = await this.verifiedSource(run, approval);
+        if (!source) return;
+        try {
+          staging = await stageJavaSource(source.fileName, source.content);
+        } catch {
+          failure = "process";
+          return;
+        }
+        if (!(await this.verifiedSource(run, approval))) return;
+        run.process = spawnJavaRun(
+          staging,
+          source.fileName,
+          preview,
+          run.session,
+          {
+            compiled: () => {
+              released = withWorktreeLock(preview.cwd, async () => {
+                if (!(await this.verifiedSource(run, approval))) return;
+                if (!run.process?.release())
+                  throw Error("Java の起動指示を送れませんでした。");
+                this.advance(run, "compiled");
+              }).catch(() => {
+                failure = "changed";
+                this.advance(run, "compiled", false);
+                run.process?.stop();
+              });
+            },
+            output: (stream, chunk) => {
+              if (this.runs.get(run.session) !== run || !chunk) return;
+              const { tail, clipped } = appendJavaOutput(
+                run.state[stream],
+                chunk,
+              );
+              run.state[stream] = tail;
+              run.state.clipped ||= clipped;
+            },
+            bound: (line) => {
+              if (this.runs.get(run.session) !== run) return;
+              const requested = run.state.breakpoints.find(
+                (breakpoint) => breakpoint.line === line,
+              );
+              if (requested) requested.bound = true;
+            },
+            paused: (frames) => {
+              if (
+                this.runs.get(run.session) !== run ||
+                run.state.phase !== "running"
+              )
+                return;
+              this.advance(run, "pause");
+              run.state.pause = { id: randomUUID(), frames };
+            },
+            stopping: () => this.advance(run, "stop"),
+          },
+        );
+      });
+      const result = await run.process?.completion;
+      await released;
+      exitCode = result?.exitCode;
+      cleaned = result?.cleaned ?? true;
+      failure ??= result?.error;
+    } catch {
+      failure = "changed";
+      run.process?.stop();
+      cleaned = (await run.process?.completion)?.cleaned ?? true;
+    } finally {
+      this.advance(run, "stop");
+      if (exitCode !== undefined) run.state.exitCode = exitCode;
+      const finish = async () => {
+        if (staging) {
+          try {
+            await rm(staging, { recursive: true, force: true });
+          } catch {
+            failure ??= "process";
+          }
+        }
+        run.state.error = run.state.stopped ? undefined : failure;
+        this.advance(run, "cleaned");
+      };
+      if (cleaned) await finish();
+      else {
+        run.state.error = "cleanup";
+        run.retryCleanup = async () => {
+          if (await run.process?.confirmCleanup()) await finish();
+        };
+      }
+    }
+  }
+
+  readonly api = {
+    prepareJavaRun: async (
+      id: string,
+      path: string,
+      options: JavaRunOptions,
+    ): Promise<JavaRunPreview | { kind: JavaRunFailure }> => {
+      const parsed = javaRunOptions.safeParse(options);
+      const session = this.store.get(id);
+      if (!parsed.success || session.archived || this.closing)
+        return { kind: "changed" };
+      if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
+      const request: { key: string; approval?: JavaApproval } = {
+        key: randomUUID(),
+      };
+      this.requests.set(id, request);
+      return withWorktreeLock(session.cwd, async () => {
+        try {
+          await assertOwner(session.cwd, session.repo);
+          const worktreeIdentity = javaWorktreeIdentity(session.cwd);
+          const source = await readJavaRunSource(
+            session.cwd,
+            path,
+            parsed.data.version,
+          );
+          const runtime = javaRuntime();
+          if (!runtime) return { kind: "jdk" };
+          const latest = this.store.get(id);
+          if (
+            this.requests.get(id) !== request ||
+            this.closing ||
+            latest.archived ||
+            latest.cwd !== session.cwd ||
+            latest.repo !== session.repo ||
+            javaWorktreeIdentity(session.cwd) !== worktreeIdentity ||
+            !javaSourceStillPresent(source)
+          )
+            return { kind: "changed" };
+          if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
+          const preview = {
+            ...parsed.data,
+            breakpoints: [...new Set(parsed.data.breakpoints)].sort(
+              (a, b) => a - b,
+            ),
+            approval: request.key,
+            executable: runtime.executable,
+            jdk: runtime.version,
+            path,
+            cwd: session.cwd,
+          };
+          request.approval = {
+            preview,
+            repository: session.repo,
+            worktreeIdentity,
+            runtimeIdentity: runtime.identity,
+          };
+          return preview;
+        } catch {
+          return { kind: "changed" };
+        } finally {
+          if (!request.approval && this.requests.get(id) === request)
+            this.requests.delete(id);
+        }
+      });
+    },
+    cancelJavaRunReview: (id: string, approval: string) => {
+      if (this.requests.get(id)?.key === approval) this.requests.delete(id);
+    },
+    startJavaRun: (id: string, approvalId: string) => {
+      const approval = this.requests.get(id)?.approval;
+      if (!approval || approval.preview.approval !== approvalId) return false;
+      this.requests.delete(id);
+      const session = this.store.get(id);
+      const { path, mode, breakpoints } = approval.preview;
+      if (
+        advanceJavaRun(
+          "review",
+          "approve",
+          true,
+          !this.closing &&
+            !session.archived &&
+            !this.busy(id) &&
+            !this.blocked(id),
+        ) !== "compiling"
+      )
+        return false;
+      const run: JavaRun = {
+        session: id,
+        state: {
+          id: randomUUID(),
+          path,
+          mode,
+          phase: "compiling",
+          stdout: "",
+          stderr: "",
+          clipped: false,
+          breakpoints: breakpoints.map((line) => ({ line, bound: false })),
+        },
+      };
+      this.runs.set(id, run);
+      run.completion = this.launch(run, approval);
+      return true;
+    },
+    javaRunState: (id: string): JavaRunState | undefined => {
+      const state = this.runs.get(id)?.state;
+      return state && structuredClone(state);
+    },
+    moveJavaRun: (
+      id: string,
+      execution: string,
+      pause: string,
+      action: JavaMove,
+    ) => {
+      const run = this.runs.get(id);
+      if (
+        !run ||
+        run.state.id !== execution ||
+        run.state.phase !== "paused" ||
+        run.state.pause?.id !== pause
+      )
+        return false;
+      if (!run.process?.move(action)) return false;
+      this.advance(run, "move");
+      return true;
+    },
+    stopJavaRun: (id: string, execution: string) => {
+      const run = this.runs.get(id);
+      if (!run || run.state.id !== execution || run.state.phase === "finished")
+        return false;
+      if (run.state.phase === "stopping") return this.retryCleanup(run);
+      this.stop(run);
+      return true;
+    },
+  };
+}

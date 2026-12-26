@@ -21,6 +21,10 @@ const englishDialogs = {
   "保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。":
     "Check your storage and try again. This won’t resend the request to the agent.",
   保存を再試行: "Retry save",
+  "Java のプロセスグループが終了したか確認できませんでした。":
+    "Could not verify that the Java process group exited.",
+  終了を再確認: "Check exit again",
+  確認せずに終了: "Quit without verification",
 } as const;
 export function nativeDialogText(locale: "ja" | "en") {
   return (label: keyof typeof englishDialogs) =>

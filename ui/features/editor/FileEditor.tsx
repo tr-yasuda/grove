@@ -29,6 +29,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
@@ -76,6 +77,7 @@ export type FileEditorProps = {
   openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
+  onJavaRunChange?: () => void;
 };
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
@@ -584,6 +586,20 @@ export function FileEditor(props: FileEditorProps) {
             {symbols.toolbar}
             {tools.toolbar}
             {!checkingDraft && <FileSnippets editorRef={editing} />}
+            {props.onJavaRunChange &&
+              path.endsWith(".java") &&
+              !/(?:^|\/)(?:module|package)-info\.java$/.test(path) && (
+                <JavaRunLaunch
+                  session={props.session}
+                  path={path}
+                  source={after}
+                  selectedLine={() =>
+                    editing.current?.getPosition()?.lineNumber ?? 1
+                  }
+                  disabled={checkingDraft || dirty || busy}
+                  refresh={props.onJavaRunChange}
+                />
+              )}
             {http.toolbar}
             {openApi.toolbar}
           </>

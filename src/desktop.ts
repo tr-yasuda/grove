@@ -84,6 +84,7 @@ export async function start() {
   );
   function resetEditorRequests() {
     service.cancelEslintChecks();
+    service.resetJavaRunRequests();
     service.resetHttpRequests();
   }
   wc.on("did-navigate", resetEditorRequests);
@@ -148,22 +149,22 @@ export async function start() {
       : "";
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
+  const hasRunningTasks = () => service.tasks.size > 0 || service.hasJavaRuns;
   win.on("close", (e) => {
-    discardKnownOutcomes = !service.tasks.size && service.hasPendingOutcomes;
+    const running = hasRunningTasks();
+    discardKnownOutcomes = !running && service.hasPendingOutcomes;
     if (
       !confirmedCrashClose &&
-      (service.tasks.size || service.hasPendingOutcomes) &&
+      (running || service.hasPendingOutcomes) &&
       dialog.showMessageBoxSync(win, {
         type: "warning",
-        message: service.tasks.size
+        message: running
           ? dialogText("実行中のタスクを中断して終了しますか？")
           : dialogText("実行結果を保存せずに終了しますか？"),
         detail: pendingWarning(),
         buttons: [
           dialogText("作業に戻る"),
-          service.tasks.size
-            ? dialogText("中断して終了")
-            : dialogText("保存せずに終了"),
+          running ? dialogText("中断して終了") : dialogText("保存せずに終了"),
         ],
         defaultId: 0,
         cancelId: 0,
@@ -174,18 +175,18 @@ export async function start() {
   wc.on("render-process-gone", (_, details) => {
     resetEditorRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
-    const hasRunningTasks = service.tasks.size > 0;
+    const running = hasRunningTasks();
     const choice = dialog.showMessageBoxSync(win, {
       type: "error",
       detail: pendingWarning(),
-      message: hasRunningTasks
+      message: running
         ? dialogText(
             "表示プロセスが終了しました。実行中のタスクは継続しています。",
           )
         : dialogText("表示プロセスが終了しました。"),
       buttons: [
         dialogText("画面を再読み込み"),
-        hasRunningTasks ? dialogText("中断して終了") : dialogText("閉じる"),
+        running ? dialogText("中断して終了") : dialogText("閉じる"),
       ],
       defaultId: 0,
       cancelId: 0,
@@ -213,7 +214,20 @@ export async function start() {
       terminals.close(),
       service.shutdown(),
       ...pendingMutations,
-    ]).then(() => {
+    ]).then(async () => {
+      while (service.hasUnconfirmedJavaExit) {
+        const answer = dialog.showMessageBoxSync({
+          type: "warning",
+          message: dialogText(
+            "Java のプロセスグループが終了したか確認できませんでした。",
+          ),
+          buttons: [dialogText("終了を再確認"), dialogText("確認せずに終了")],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (answer === 1) break;
+        await service.retryJavaRunCleanup();
+      }
       // A cancellation may fail to commit only after the window has gone.
       // Keep the database and profile lease alive while recovery is possible.
       while (!discardKnownOutcomes && service.hasPendingOutcomes) {

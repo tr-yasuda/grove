@@ -1,4 +1,5 @@
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
@@ -168,6 +169,12 @@ const requestSchemas = {
   image: fileRequest,
   sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
+  prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
+  startJavaRun: z.tuple([sessionId, z.uuid()]),
+  javaRunState: sessionRequest,
+  moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
+  stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
   read: fileRequest,
   searchText: z.tuple([

@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
+import { JavaRunPanel } from "../javaRun/JavaRunPanel.tsx";
 import type { useWorkspace } from "./useWorkspace.ts";
 
 const SqliteSnapshot = lazy(() => import("../sqlite/SqliteSnapshot.tsx"));
@@ -10,6 +11,9 @@ const Code = lazy(async () => {
   if (!english) await import("monaco-editor/nls/lang/ja.js");
   return { default: (await import("./Code.tsx")).Code };
 });
+
+const canvasClass =
+  "canvas flex flex-col [&>:first-child]:min-h-0 [&>:first-child]:flex-1";
 
 type Canvas = ReturnType<typeof useWorkspace>["canvas"];
 export function EditorCanvas({
@@ -42,9 +46,20 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const [javaRunRevision, refreshJavaRun] = useState(0);
+  const javaRunPanel = id && (
+    <JavaRunPanel
+      key={id}
+      session={id}
+      revision={javaRunRevision}
+      openLocation={(location, signal) =>
+        canvas.openWorktreeLocation(location, undefined, signal)
+      }
+    />
+  );
   if (warning)
     return (
-      <div className="canvas">
+      <div className={canvasClass}>
         <div className="blank flex-col px-[16px]">
           <Problem aria-hidden="true" />
           <div role="alert" className="max-h-1/2 overflow-auto wrap-anywhere">
@@ -55,10 +70,11 @@ export function EditorCanvas({
             {tr("再試行", "Retry")}
           </button>
         </div>
+        {javaRunPanel}
       </div>
     );
   return (
-    <div className="canvas">
+    <div className={canvasClass}>
       <Suspense
         fallback={
           <div className="hint">
@@ -111,6 +127,7 @@ export function EditorCanvas({
                 dirtyRef.current = isDirty;
               }}
               onSave={compiled ? undefined : saveFile}
+              onJavaRunChange={() => refreshJavaRun((revision) => revision + 1)}
               originContext={
                 editing
                   ? undefined
@@ -164,6 +181,7 @@ export function EditorCanvas({
           </output>
         )}
       </Suspense>
+      {javaRunPanel}
     </div>
   );
 }

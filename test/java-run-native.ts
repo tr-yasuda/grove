@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { _electron } from "playwright";
+import { Service } from "../src/service.ts";
+import { javaDebugSource, javaRunJdkAvailable } from "./fixtures/javaRun.ts";
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+if (!javaRunJdkAvailable()) {
+  process.stdout.write(
+    "Java の Electron 試験には JDK 17 以降のコンパイラーと JDI が必要です。\n",
+  );
+  process.exit(0);
+}
+const root = resolve(import.meta.dirname, "..");
+const executablePath: unknown = createRequire(import.meta.url)("electron");
+assert(typeof executablePath === "string");
+const scratch = await realpath(
+  await mkdtemp(join(tmpdir(), "grove-java-native-")),
+);
+const profile = join(scratch, "profile");
+const repo = join(scratch, "repo");
+process.env.ADE_WORKTREES = join(scratch, "worktrees");
+try {
+  await mkdir(profile);
+  await mkdir(repo);
+  await writeFile(join(repo, "Example.java"), javaDebugSource);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  git("add", ".");
+  git(...testGitIdentity, "commit", "-qm", "base");
+  const service = new Service(join(profile, "grove.sqlite"), () => {});
+  const session = await service
+    .create(repo, "Java の検証")
+    .finally(async () => {
+      await service.shutdown();
+      service.store.db.close();
+    });
+  const app = await _electron.launch({
+    executablePath,
+    args: [root, `--user-data-dir=${profile}`, ...process.argv.slice(2)],
+    cwd: root,
+    chromiumSandbox: true,
+    timeout: 15_000,
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(24_000);
+    await page
+      .getByRole("region", { name: "セッション一覧" })
+      .getByRole("button", { name: /^Java の検証/ })
+      .click();
+    await page.getByRole("button", { name: "ファイル", exact: true }).click();
+    await page.getByTitle("Example.java", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Java を実行またはデバッグ", exact: true })
+      .and(page.locator("button:enabled"))
+      .press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Java を実行またはデバッグ",
+    });
+    await dialog.getByLabel("モード").selectOption("debug");
+    await dialog.getByLabel("停止点の行番号").fill("");
+    await dialog.getByRole("button", { name: "実行内容を確認" }).click();
+    await dialog.getByRole("button", { name: "実行を開始" }).click();
+    const panel = page.getByRole("region", {
+      name: "Java の実行",
+      exact: true,
+    });
+    await panel.getByText("一時停止中", { exact: true }).waitFor();
+    await panel
+      .getByRole("button", { name: /Example\.main.*Example\.java:6/ })
+      .waitFor();
+    await panel.getByRole("button", { name: "停止", exact: true }).click();
+    await panel.getByText("停止しました", { exact: true }).waitFor();
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+    process.stdout.write(
+      "Electron の Java デバッグが main の先頭で停止し、停止操作で JVM を終了しました。\n",
+    );
+  } finally {
+    await app.close();
+  }
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}

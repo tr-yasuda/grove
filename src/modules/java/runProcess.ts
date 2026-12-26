@@ -1,0 +1,217 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
+import type {
+  JavaFrame,
+  JavaMove,
+  JavaRunFailure,
+  JavaRunPreview,
+} from "./runContract.ts";
+import { javaRunHelper } from "./runHelper.ts";
+import { confirmJavaGroupExited } from "./runProcessGroup.ts";
+import { javaEnvironment } from "./runTarget.ts";
+
+const JAVA_START_TIMEOUT_MS = 35_000;
+const MAX_JAVA_OUTPUT_UNITS = 32 * 1024;
+export async function stageJavaSource(fileName: string, content: string) {
+  const temporary = tmpdir();
+  // A classpath entry containing the platform separator would add other directories.
+  const staging = await mkdtemp(
+    join(temporary.includes(delimiter) ? "/tmp" : temporary, "grove-java-run-"),
+  );
+  try {
+    await mkdir(join(staging, "source"));
+    await writeFile(join(staging, "source", fileName), content);
+    await writeFile(join(staging, "GroveJavaRun.java"), javaRunHelper);
+    return staging;
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+type Stream = "stdout" | "stderr";
+export function appendJavaOutput(previous: string, chunk: string) {
+  const full = previous + chunk;
+  const clipped = full.length > MAX_JAVA_OUTPUT_UNITS;
+  const tail = full.slice(-MAX_JAVA_OUTPUT_UNITS);
+  return {
+    tail: /^[\uDC00-\uDFFF]/u.test(tail) ? tail.slice(1) : tail,
+    clipped,
+  };
+}
+
+type JavaProcessEvents = {
+  compiled: () => void;
+  output: (stream: Stream, text: string) => void;
+  bound: (line: number) => void;
+  paused: (frames: JavaFrame[]) => void;
+  stopping: () => void;
+};
+
+export function spawnJavaRun(
+  staging: string,
+  fileName: string,
+  preview: JavaRunPreview,
+  session: string,
+  events: JavaProcessEvents,
+) {
+  const child = spawn(
+    preview.executable,
+    [
+      "-Xmx256m",
+      "-Dfile.encoding=UTF-8",
+      "-Djava.net.preferIPv4Stack=true",
+      "--add-modules",
+      "jdk.jdi",
+      join(staging, "GroveJavaRun.java"),
+      staging,
+      fileName,
+      preview.cwd,
+      preview.executable,
+      preview.mode,
+      preview.breakpoints.join(","),
+      "é漢🌱",
+      ...preview.args,
+    ],
+    {
+      cwd: staging,
+      env: javaEnvironment(),
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  let failure: JavaRunFailure | undefined;
+  let exitCode: number | undefined;
+  let signalled = false;
+  function stop() {
+    events.stopping();
+    if (!child.pid || signalled) return;
+    signalled = true;
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+        failure ??= "process";
+    }
+  }
+  function fail(kind: JavaRunFailure) {
+    failure ??= kind;
+    stop();
+  }
+  function send(command: string) {
+    if (signalled || child.stdin.destroyed || child.exitCode !== null)
+      return false;
+    child.stdin.write(`${command}\n`);
+    return true;
+  }
+  const startup = setTimeout(() => fail("timeout"), JAVA_START_TIMEOUT_MS);
+  child.stdin.on("error", () => {
+    if (!signalled) fail("process");
+  });
+  child.on("error", () => fail("process"));
+  child.on("exit", stop);
+  const decoders = {
+    stdout: new StringDecoder("utf8"),
+    stderr: new StringDecoder("utf8"),
+  };
+  const helperErrors = new StringDecoder("utf8");
+  child.stderr.on("data", (chunk: Buffer) =>
+    events.output("stderr", helperErrors.write(chunk)),
+  );
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let frames: JavaFrame[] = [];
+  const decode = (value: string) =>
+    Buffer.from(value, "base64").toString("utf8");
+  lines.on("line", (row: string) => {
+    const [kind, ...fields] = row.split("\t");
+    switch (kind) {
+      case "compiled":
+        events.compiled();
+        break;
+      case "online":
+        clearTimeout(startup);
+        break;
+      case "stdout":
+      case "stderr":
+        events.output(
+          kind,
+          decoders[kind].write(Buffer.from(fields[0], "base64")),
+        );
+        break;
+      case "bound":
+        events.bound(Number(fields[0]));
+        break;
+      case "frame": {
+        const line = Number(fields[2]);
+        frames.push({
+          method: decode(fields[0]),
+          source: decode(fields[1]),
+          line,
+          location:
+            fields[3] === "1" && Number.isSafeInteger(line) && line > 0
+              ? { session, path: preview.path, line, version: preview.version }
+              : undefined,
+          variables: [],
+        });
+        break;
+      }
+      case "local":
+        frames.at(-1)?.variables.push({
+          name: decode(fields[0]),
+          value: decode(fields[1]),
+        });
+        break;
+      case "paused":
+        events.paused(frames);
+        frames = [];
+        break;
+      case "failure":
+        fail(
+          fields[0] === "compile" || fields[0] === "encoding"
+            ? fields[0]
+            : "debugger",
+        );
+        break;
+      case "exit":
+        exitCode = Number(fields[0]);
+        stop();
+        break;
+      default:
+        fail("process");
+    }
+  });
+  const confirmCleanup = () =>
+    child.pid === undefined
+      ? Promise.resolve(true)
+      : confirmJavaGroupExited(child.pid);
+  const completion = new Promise<{
+    exitCode?: number;
+    error?: JavaRunFailure;
+    cleaned: boolean;
+  }>((resolve) => {
+    child.once("close", () => {
+      clearTimeout(startup);
+      lines.close();
+      events.output("stdout", decoders.stdout.end());
+      events.output("stderr", decoders.stderr.end() + helperErrors.end());
+      void confirmCleanup().then((cleaned) =>
+        resolve({
+          exitCode,
+          cleaned,
+          error: failure ?? (exitCode === undefined ? "process" : undefined),
+        }),
+      );
+    });
+  });
+  return {
+    completion,
+    stop,
+    confirmCleanup,
+    release: () => send("start"),
+    move: (action: JavaMove) => send(action),
+  };
+}
