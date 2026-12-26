@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { RunTasks } from "./RunTasks.tsx";
+
+const report =
+  "TN:\nSF:totals.mjs\nDA:1,1\nDA:5,0\nLH:1\nLF:2\nend_of_record\n";
+const props = { id: "first", repo: "repo", busy: false, done: () => {} };
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("ビルド・テストから指定したレポートだけを読み、未実行行を表示する", async () => {
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+    key === "read" ? report : [],
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  await screen.findByText(
+    "この作業ツリーのルートには対応する設定がありません。",
+  );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("jobs", "first");
+  fireEvent.click(screen.getByText("カバレッジレポート"));
+  fireEvent.change(screen.getByRole("textbox", { name: "レポートのパス" }), {
+    target: { value: "./coverage/report.info" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  expect(await screen.findByText("totals.mjs")).toBeTruthy();
+  fireEvent.click(screen.getByText("totals.mjs"));
+  expect(screen.getByText("未実行の行 5")).toBeTruthy();
+  expect(invoke.mock.calls).toEqual([
+    ["jobs", "first"],
+    ["read", "first", "coverage/report.info"],
+  ]);
+});
+
+it("破損したレポートを再試行でき、入力を変えると前の結果を消す", async () => {
+  let nextRead = "SF:truncated.ts";
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+    key === "read" ? nextRead : [],
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  const load = screen.getByRole("button", { name: "レポートを読み込む" });
+  fireEvent.click(load);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "有効な LCOV レポートを読み込んでください。",
+  );
+
+  nextRead = report;
+  fireEvent.click(load);
+  expect(await screen.findByText("totals.mjs")).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "レポートのパス" }), {
+    target: { value: "different.info" },
+  });
+  expect(screen.queryByText("totals.mjs")).toBeNull();
+});
+
+it("読込中に別のセッションへ移ると前の結果を表示しない", async () => {
+  let resolveRead!: (text: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    resolveRead = resolve;
+  });
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+    key === "read" ? pending : [],
+  );
+  vi.stubGlobal("grove", { invoke });
+  const view = render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  view.rerender(<RunTasks {...props} id="second" />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  await act(async () => resolveRead(report));
+  expect(screen.queryByText("totals.mjs")).toBeNull();
+  expect(invoke.mock.calls.filter(([key]) => key === "read")).toEqual([
+    ["read", "first", "coverage/lcov.info"],
+  ]);
+});
+
+it("2ページ目とファイル名の絞り込みで末尾の記録にも到達できる", async () => {
+  const manyFiles = Array.from(
+    { length: 21 },
+    (_, index) => `SF:module-${index}.ts\nDA:1,0\nend_of_record\n`,
+  ).join("");
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async (key: string, ..._args: unknown[]) =>
+      key === "read" ? manyFiles : [],
+    ),
+  });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  const next = await screen.findByRole("button", { name: "次のページ" });
+  expect(screen.queryByText("module-20.ts")).toBeNull();
+  fireEvent.click(next);
+  expect(screen.getByText("module-20.ts")).toBeTruthy();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "ファイル名で絞り込む" }),
+    {
+      target: { value: "MODULE-4" },
+    },
+  );
+  expect(screen.getByText("module-4.ts")).toBeTruthy();
+  expect(screen.queryByText("module-20.ts")).toBeNull();
+});
