@@ -357,3 +357,15 @@ it("同名のメソッドや非公開メンバーと実際のモジュール参�
     ["real.ts", 6],
   ]);
 });
+
+it("スプレッド構文の直後の参照をメソッドと取り違えない", () => {
+  const text = [
+    "const options = { ...require('./defaults') };",
+    "Object.assign({}, ...require('./parts'));",
+  ].join("\n");
+  const files = new Set(["defaults.ts", "parts.ts"]);
+  expect([...references("view.ts", text, files).edges]).toEqual([
+    ["defaults.ts", 1],
+    ["parts.ts", 2],
+  ]);
+});

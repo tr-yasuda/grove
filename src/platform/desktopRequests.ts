@@ -12,6 +12,7 @@ import { commentSchema } from "../modules/review/comment.ts";
 type DesktopHandlers = Api & {
   flushDraftStorage: () => void;
   setDialogLanguage: (locale: "ja" | "en") => void;
+  pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
   terminal: Shells["attach"];
   input: Shells["input"];
@@ -47,6 +48,7 @@ const requestSchemas = {
   list: z.tuple([]),
   flushDraftStorage: z.tuple([]),
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
+  pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,

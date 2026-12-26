@@ -17,44 +17,51 @@ export default function Preview({ text, sql }: { text: string; sql: boolean }) {
   useEffect(() => {
     if (!sql) {
       if (content.current) {
-        const html = marked.parse(text, { async: false });
-        content.current.replaceChildren(
-          DOMPurify.sanitize(html, {
-            RETURN_DOM_FRAGMENT: true,
-            USE_PROFILES: { html: true },
-            FORBID_TAGS: [
-              "dialog",
-              "details",
-              "select",
-              "textarea",
-              "img",
-              "form",
-              "input",
-              "style",
-              "audio",
-              "video",
-              "button",
-              "iframe",
-              "object",
-              "embed",
-              "source",
-              "link",
-              "meta",
-            ],
-            FORBID_ATTR: [
-              "autofocus",
-              "contenteditable",
-              "popover",
-              "style",
-              "href",
-              "src",
-              "id",
-              "name",
-              "class",
-              "tabindex",
-            ],
-          }) ?? "",
-        );
+        try {
+          const html = marked.parse(text, { async: false });
+          content.current.replaceChildren(
+            DOMPurify.sanitize(html, {
+              RETURN_DOM_FRAGMENT: true,
+              USE_PROFILES: { html: true },
+              FORBID_TAGS: [
+                "dialog",
+                "details",
+                "select",
+                "textarea",
+                "img",
+                "form",
+                "input",
+                "style",
+                "audio",
+                "video",
+                "button",
+                "iframe",
+                "object",
+                "embed",
+                "source",
+                "link",
+                "meta",
+              ],
+              FORBID_ATTR: [
+                "autofocus",
+                "contenteditable",
+                "popover",
+                "style",
+                "href",
+                "src",
+                "id",
+                "name",
+                "class",
+                "tabindex",
+              ],
+            }) ?? "",
+          );
+        } catch {
+          content.current.textContent = tr(
+            "Markdown を表示できませんでした。",
+            "Could not render Markdown.",
+          );
+        }
       }
       return;
     }

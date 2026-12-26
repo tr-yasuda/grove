@@ -56,6 +56,26 @@ void app.whenReady().then(async () => {
         "document.querySelector('.modified .view-lines')?.textContent.includes('Hi')",
       );
       const { rev } = await rpc("inspect", s.id);
+      await js("document.querySelector('[aria-label=プラグイン]').click()");
+      const pluginButton = async (name) => {
+        const button = `Array.from(document.querySelectorAll("dialog button")).find(b=>b.textContent.trim()===${JSON.stringify(name)})`;
+        await wait(`!!(${button})`);
+        await js(`(${button}).click()`);
+      };
+      await pluginButton("Marketplace");
+      await pluginButton("詳細");
+      await pluginButton("インストール");
+      await wait("!!document.querySelector('dialog form input[name=root]')");
+      await js("document.querySelector('.backdrop').click()");
+      await js("document.querySelector('[title=コマンドパレット]').click()");
+      await wait("!!document.querySelector('dialog [role=option]')");
+      await js(
+        "Array.from(document.querySelectorAll('dialog [role=option]')).find(b=>b.textContent.includes('Change folders')).click()",
+      );
+      await wait(
+        "document.querySelector('dialog output')?.innerText === '. · 1'",
+      );
+      await js("document.querySelector('.backdrop').click()");
       await rpc("note", s.id, {
         path: "hello.ts",
         oldPath: "hello.ts",
@@ -210,6 +230,9 @@ void app.whenReady().then(async () => {
         "PASS Electronの画面からpreloadとIPCを介してworktree、Codexの代替プロセス、Monaco、レビュー、端末を操作できる",
       );
     } else {
+      await js("document.querySelector('[aria-label=プラグイン]').click()");
+      await wait("!!document.querySelector('dialog form input[name=root]')");
+      await js("document.querySelector('.backdrop').click()");
       const s = (await rpc("list")).find(
         (row) => row.name === "Desktop session",
       );

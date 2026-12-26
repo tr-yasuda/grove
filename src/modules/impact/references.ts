@@ -116,7 +116,7 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
   const countLines = (chunk: string) => chunk.match(lineBreak)?.length ?? 0;
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|[\w]+|::|\n|[^\s]/g
-    : /\/\/[^\n\r\u2028\u2029]*|\/\*|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\r\n|[\n\r\u2028\u2029]|[^\s]/g;
+    : /\/\/[^\n\r\u2028\u2029]*|\/\*|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\.\.\.|\+\+|--|[\w$]+|\r\n|[\n\r\u2028\u2029]|[^\s]/g;
   // A Rust lifetime has no closing quote after one scalar or escape.
   const charEnd =
     /(?:[^'\\\n\r\t]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[nrt0'"\\]))'/uy;

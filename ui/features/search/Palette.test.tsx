@@ -284,3 +284,27 @@ it("手動スクロールでは先頭に戻らず、先頭への追加後も初�
   fireEvent.keyDown(field, { key: "Enter" });
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
 });
+
+it("パレットを開いた後に読み込んだプラグインも入力中の検索に反映する", () => {
+  const props = {
+    bindings: shortcuts,
+    sessions: [],
+    commands: true,
+    select: vi.fn(),
+  };
+  const { rerender } = render(<Palette {...props} plugins={[]} />);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Echo" } });
+  const plugin = { type: "Plugin", id: "team.test.echo", label: "Echo" };
+  rerender(
+    <Palette
+      {...props}
+      plugins={[plugin]}
+      pluginTitle={() => "team.test.echo"}
+    />,
+  );
+  expect(screen.getByRole("option", { name: /Echo/ }).title).toBe(
+    "team.test.echo",
+  );
+  fireEvent.click(screen.getByRole("option", { name: /Echo/ }));
+  expect(props.select).toHaveBeenCalledWith(plugin);
+});
