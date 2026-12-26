@@ -47,6 +47,29 @@
   },
   "overrides": [
     {
+      "files": ["ui/**/*.{tsx,ts,mts,cts,jsx,js,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "checkGlobalObject": true,
+            "globals": [
+              "Buffer",
+              "clearImmediate",
+              "exports",
+              "global",
+              "module",
+              "process",
+              "require",
+              "setImmediate",
+              "__dirname",
+              "__filename"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["ui/features/workspace/Grip.tsx"],
       "rules": {
         "jsx-a11y/no-noninteractive-tabindex": "off",

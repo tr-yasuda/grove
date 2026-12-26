@@ -82,6 +82,43 @@ test("セッションIDが同じでも各worktreeを分離し、元の作業デ�
   await assert.rejects(createTree(cwd, "../bad"));
 });
 
+test.skipIf(process.platform !== "linux")(
+  "UTF-8 で表せない名前の追跡ファイルを削除してもチェックポイントを作れる",
+  async (context) => {
+    const { cwd, git } = await fixture(context);
+    const path = Buffer.concat([Buffer.from(cwd + "/"), Buffer.from([0xff])]);
+    const base = git("rev-parse", "HEAD^{tree}").trim();
+    await writeFile(path, "old");
+    git("add", "-A");
+    execFileSync(
+      "git",
+      ["update-index", "--assume-unchanged", "-z", "--stdin"],
+      {
+        cwd,
+        input: Buffer.from([0xff, 0]),
+      },
+    );
+    await rm(path);
+    assert.equal(await snapshot(cwd), base);
+  },
+);
+
+test("assume-unchanged の編集と削除を記録しても利用者の index と指定を保つ", async (context) => {
+  const { cwd, git, put } = await fixture(context);
+  const file = "-明細\n表";
+  await put(file, "staged");
+  git("add", "--", file);
+  git("update-index", "--assume-unchanged", "--", file, "a");
+  const index = join(cwd, ".git/index");
+  const saved = await readFile(index);
+  await put(file, "updated");
+  await rm(join(cwd, "a"));
+  const tree = await snapshot(cwd);
+  assert.equal(await content(cwd, tree, file), "updated");
+  assert.equal(await content(cwd, tree, "a"), "");
+  assert.deepEqual(await readFile(index), saved);
+});
+
 test("追加・変更・改名・削除のチェックポイントは同じ内容なら一致し、ステージング領域を変えない", async (context) => {
   const { cwd, git, put } = await fixture(context);
   const base = (await info(cwd)).head;

@@ -9,7 +9,9 @@ import {
   constants,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -223,9 +225,51 @@ try {
   assert.match(anchor.code, /Hi/);
   if (process.env.GROVE_SCREENSHOT)
     await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
-  await el("submit-review").click();
-  await waitText(line, /world!/);
+  const receivedReviewLog = join(scratch, "review-receipts.jsonl");
+  const reviewReceipts = () =>
+    readFileSync(receivedReviewLog, "utf8").trim().split("\n");
+  process.env.GROVE_FIXTURE_REVIEW_LOG = receivedReviewLog;
+  process.env.GROVE_FIXTURE_DISCONNECT_REVIEW = "1";
+  await page.getByRole("button", { name: "修正を依頼 · 1" }).click();
+  await waitText(el("state"), /^失敗$/);
+  await waitText(el("note"), /送信結果不明/);
+  const [firstReceipt] = reviewReceipts();
+  assert.ok(firstReceipt.includes(note));
+  assert.equal(reviewReceipts().length, 1);
+  delete process.env.GROVE_FIXTURE_DISCONNECT_REVIEW;
+
+  service.store.db.close();
+  service = new Service(db, notify);
+  await page.reload();
+  await waitText(el("state"), /^失敗$/);
+  await waitText(el("note"), /送信結果不明/);
+  await waitText(el("note"), note);
   await waitText(page.locator(".stream article.user strong"), /修正依頼/);
+  await waitText(line, /Hi/);
+  assert.equal(await service.api.read(id, "hello.ts"), anchor.code + "\n");
+  assert.equal(service.tasks.size, 0);
+  assert.deepEqual(reviewReceipts(), [firstReceipt]);
+  const confirmResend = page.getByRole("button", { name: "再送を確認 · 1" });
+  await confirmResend.focus();
+  if (process.env.GROVE_REVIEW_RECOVERY_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.GROVE_REVIEW_RECOVERY_SCREENSHOT,
+    });
+  const cancellation = page.waitForEvent("dialog");
+  const openConfirmation = page.keyboard.press("Enter");
+  const cancelled = await cancellation;
+  assert.match(cancelled.message(), /履歴と差分/);
+  await cancelled.dismiss();
+  await openConfirmation;
+  await waitText(el("note"), /送信結果不明/);
+  assert(
+    await confirmResend.evaluate((button) => document.activeElement === button),
+  );
+  assert.equal(service.tasks.size, 0);
+  assert.deepEqual(reviewReceipts(), [firstReceipt]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.keyboard.press("Enter");
+  await waitText(line, /world!/);
   await page.getByLabel("比較元", { exact: true }).selectOption(anchor.target);
   await waitText(page.locator(".original .view-lines").first(), /Hi/);
   if (process.env.GROVE_COMPARE)
@@ -238,6 +282,9 @@ try {
   await waitText(line, /world!/);
   await waitText(el("state"), /^完了$/);
   assert(service.api.detail(id).notes[0].sent > 0);
+  assert.equal(await page.locator(".stream article.user strong").count(), 2);
+  assert.deepEqual(reviewReceipts(), [firstReceipt, firstReceipt]);
+  delete process.env.GROVE_FIXTURE_REVIEW_LOG;
   service.store.db.close();
   service = new Service(db, notify);
   await page.reload();
@@ -381,6 +428,54 @@ try {
   await chooseProject(page, service, repo);
   const { reviewLargeChange } = await import("./large-review-journey.ts");
   await reviewLargeChange(page, service, repo);
+  const gitOnly = join(scratch, "git-only");
+  mkdirSync(gitOnly);
+  symlinkSync(
+    execFileSync("/bin/sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim(),
+    join(gitOnly, "git"),
+  );
+  const fixturePath = process.env.PATH;
+  for (const [name, guidance] of [
+    ["CLI 未導入", "codex --version"],
+    ["認証拒否", "codex login status"],
+  ] as const) {
+    const session = await service.api.create(repo, name);
+    await page.reload();
+    await page.locator(".sessions button").filter({ hasText: name }).click();
+    const prompt = "挨拶を書いてください";
+    try {
+      if (name === "CLI 未導入") process.env.PATH = gitOnly;
+      else process.env.GROVE_FIXTURE_REJECT_AUTH = "1";
+      await el("prompt").fill(prompt);
+      await el("send").click();
+      await waitText(el("state"), /^失敗$/);
+      await waitText(page.locator(".stream"), guidance);
+    } finally {
+      process.env.PATH = fixturePath;
+      delete process.env.GROVE_FIXTURE_REJECT_AUTH;
+    }
+    service.store.db.close();
+    service = new Service(db, notify);
+    await page.reload();
+    const previous = await page.locator(".stream article.user pre").innerText();
+    assert.equal(previous, prompt);
+    await el("prompt").fill(previous);
+    await el("send").click();
+    await waitText(el("state"), /^完了$/);
+    assert.deepEqual(
+      service.api
+        .detail(session.id)
+        .events.filter((event) => event.kind === "user")
+        .map((event) => event.text),
+      [prompt, prompt],
+    );
+    assert.match(
+      readFileSync(join(session.cwd, "hello.ts"), "utf8"),
+      /export const greeting/,
+    );
+  }
   await page.keyboard.press("Control+Alt+n");
   const provider = page.getByRole("combobox", { name: "エージェント" });
   assert.equal(await provider.inputValue(), "codex");

@@ -414,6 +414,7 @@ function App() {
             sessionName={selectedSession?.name}
             base={selectedSession?.base}
             worktree={meta?.rev}
+            stagedChangesDiffer={meta?.stagedChangesDiffer}
             split={split}
             divide={setSplit}
             old={baseRevision}
@@ -533,6 +534,7 @@ function App() {
               <h3>{ja(modal)}</h3>
               {modal === "Key bindings" ? (
                 <Settings
+                  hasOpenedTerminal={openedTerminals.length > 0}
                   dirty={canvas.dirty.current}
                   bindings={bindings}
                   bind={setBindings}

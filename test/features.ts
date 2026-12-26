@@ -1,6 +1,7 @@
 // Exercise visible controls and rendered output. Only Codex and the browser IPC
 // adapter are substitutes; these are real Monaco models, workers and worktrees.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
@@ -212,6 +213,31 @@ export async function parallel(page: Page, service: Service, repo: string) {
     .list()
     .find((session) => session.state === "waiting");
   assert(waitingSession);
+  const mainFile = join(waitingSession.cwd, "main.ts");
+  const initialMain = readFileSync(mainFile);
+  writeFileSync(mainFile, "// staged while waiting for approval\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: waitingSession.cwd });
+  git("add", "--", "main.ts");
+  writeFileSync(mainFile, initialMain);
+  const refreshChanges = page.getByTitle("変更を再読み込み", { exact: true });
+  const stagedWarning = page
+    .locator(".work output code")
+    .filter({ hasText: /^git diff --cached --ignore-submodules=none$/ });
+  await refreshChanges.click();
+  await stagedWarning.waitFor();
+  assert.equal(
+    git("show", ":main.ts").toString(),
+    "// staged while waiting for approval\n",
+  );
+  await state("入力待ち");
+  if (process.env.GROVE_ACTIVE_REFRESH_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.GROVE_ACTIVE_REFRESH_SCREENSHOT,
+    });
+  git("restore", "--staged", "--", "main.ts");
+  await refreshChanges.click();
+  await stagedWarning.waitFor({ state: "hidden" });
   const currentRequest = () => service.api.detail(waitingSession.id).asks[0];
   const changeLanguage = async (language: "ja" | "en") => {
     await page.keyboard.press("Control+Alt+k");

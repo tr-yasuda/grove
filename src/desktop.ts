@@ -87,6 +87,7 @@ export async function start() {
     ...service.api,
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
+    reloadRenderer: () => win.loadURL(url),
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
     },

@@ -10,6 +10,7 @@ function review(files: string[]) {
       branches: [],
       trees: [],
       files,
+      stagedChangesDiffer: false,
     },
     editing: false,
     file: "active.ts",

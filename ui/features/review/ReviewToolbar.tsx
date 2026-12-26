@@ -6,6 +6,7 @@ import {
   Columns2,
   FileCode2,
   GitCommitHorizontal,
+  Problem,
   Rows2,
   SquareStack,
 } from "../../shared/icons.ts";
@@ -19,6 +20,7 @@ type Props = {
   sessionName?: string;
   base?: string;
   worktree?: string;
+  stagedChangesDiffer?: boolean;
   split: boolean;
   divide: (split: boolean) => void;
   old: string;
@@ -36,6 +38,7 @@ export function ReviewToolbar({
   sessionName,
   base,
   worktree,
+  stagedChangesDiffer,
   split,
   divide,
   old,
@@ -140,6 +143,20 @@ export function ReviewToolbar({
             </button>
           )}
         </div>
+      )}
+      {!editing && !target && stagedChangesDiffer && (
+        <output className="flex shrink-0 items-start gap-2 border-b border-grove-line px-3 py-2 text-amber-200">
+          <Problem aria-hidden="true" />
+          <span className="min-w-0 wrap-anywhere">
+            {tr(
+              "ステージ済みの内容が作業ツリーと異なります。コミット前にセッションのターミナルで確認してください。",
+              "Staged changes differ from the worktree. Check them in the session terminal before committing.",
+            )}{" "}
+            <code className="inline-block max-w-full">
+              git diff --cached --ignore-submodules=none
+            </code>
+          </span>
+        </output>
       )}
     </>
   );

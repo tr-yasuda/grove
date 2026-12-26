@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { fc, test } from "@fast-check/vitest";
 import { propertySettings } from "../../../test/properties/settings.ts";
-import type { AgentEvent } from "./protocol.ts";
+import type { AgentEvent, PendingPatch } from "./protocol.ts";
 import { ServerRequests } from "./requests.ts";
 
 const fileOperation = "item/fileChange/requestApproval";
@@ -35,7 +35,7 @@ test.prop(
 )(
   "保存失敗や承認要求の撤回後もファイル変更の判断は表示した版にのみ適用する",
   (requestId, choices, lengths, withdraw) => {
-    const patches = new Map<string, string>();
+    const patches = new Map<string, PendingPatch>();
     const prompts: AgentEvent[] = [];
     const replies: object[] = [];
     const requests = new ServerRequests(
@@ -50,7 +50,10 @@ test.prop(
     const obsolete: string[] = [];
     for (const [revision, length] of lengths.entries()) {
       const patch = String(revision).repeat(length);
-      patches.set("file", patch);
+      patches.set("file", {
+        json: patch,
+        changes: [{ path: "file", diff: patch }],
+      });
       if (!revision)
         assert.equal(
           requests.handle(

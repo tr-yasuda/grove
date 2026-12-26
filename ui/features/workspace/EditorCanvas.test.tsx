@@ -72,7 +72,7 @@ it("画像のデコードを再試行するたびに読み直し、読み込み�
   renderWorkspace(checkout, readImage);
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain(
-      "変更はありません",
+      "選択した2つの版に差分はありません",
     ),
   );
   fireEvent.click(screen.getByText("Open image"));
@@ -94,5 +94,5 @@ it("起動時に作業ツリーの検査が終わる前から比較エディタ�
   renderWorkspace(inspection.promise);
   await screen.findByText("比較エディターを準備中");
   await act(async () => inspection.resolve(checkout));
-  expect(screen.getByText("変更はありません")).toBeTruthy();
+  expect(screen.getByText("選択した2つの版に差分はありません")).toBeTruthy();
 });

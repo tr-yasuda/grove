@@ -6,10 +6,29 @@ import { test } from "vitest";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 
+function rendererAssetUrl(node: ts.NewExpression) {
+  if (!ts.isIdentifier(node.expression) || node.expression.text !== "URL") {
+    return;
+  }
+  const [url, base] = node.arguments ?? [];
+  if (
+    url &&
+    ts.isStringLiteralLikeNode(url) &&
+    base &&
+    ts.isPropertyAccessExpression(base) &&
+    base.name.text === "url" &&
+    ts.isMetaProperty(base.expression) &&
+    base.expression.keywordToken === ts.SyntaxKind.ImportKeyword
+  ) {
+    return url.text;
+  }
+}
+
 // Only explicit type references may cross the renderer / main boundary.
 // Inspect source before TS elides imports, including re-exports and lazy imports.
-function runtimeImports(api: API, file: string, source: string) {
+function runtimeReferences(api: API, file: string, source: string) {
   const specifiers: string[] = [];
+  const assetUrls: string[] = [];
   function record(expression: ts.Expression) {
     assert(
       ts.isStringLiteralLikeNode(expression),
@@ -55,12 +74,17 @@ function runtimeImports(api: API, file: string, source: string) {
           node.expression.text === "require"))
     ) {
       record(node.arguments[0]);
+    } else if (file.startsWith("ui/") && ts.isNewExpression(node)) {
+      const url = rendererAssetUrl(node);
+      if (url && (url.startsWith(".") || url.startsWith("/"))) {
+        assetUrls.push(url);
+      }
     }
     node.forEachChild(visit);
   }
   using parsed = api.createSourceFile(file, source);
   visit(parsed.sourceFile);
-  return specifiers;
+  return { specifiers, assetUrls };
 }
 
 // Collapse files within a slice. A cycle between slices matters even when
@@ -79,7 +103,8 @@ function checkBoundaries(sources: Map<string, string>) {
     const owner = boundary(file);
     const required = new Set(dependencies.get(owner));
     dependencies.set(owner, required);
-    for (const specifier of runtimeImports(api, file, source)) {
+    const { specifiers, assetUrls } = runtimeReferences(api, file, source);
+    for (const specifier of specifiers) {
       const target = specifier.startsWith(".")
         ? posix.join(posix.dirname(file), specifier)
         : specifier;
@@ -95,6 +120,15 @@ function checkBoundaries(sources: Map<string, string>) {
       } else if (target.startsWith("src/") && boundary(target) !== owner) {
         required.add(boundary(target));
       }
+    }
+    for (const url of assetUrls) {
+      // Vite can inline this file directly without adding it to the module graph.
+      const base = url.startsWith("/") ? "ui" : posix.dirname(file);
+      const target = posix.join(base, url.split(/[?#]/, 1)[0]);
+      assert(
+        !target.startsWith("src/"),
+        `${file}: forbidden renderer dependency ${url}`,
+      );
     }
   }
   const visited = new Set<string>();
@@ -117,7 +151,10 @@ test("レンダラーはバックエンドの型だけを参照し、バック�
       recursive: true,
       encoding: "utf8",
     })) {
-      if (!/\.[cm]?tsx?$/.test(name) || /\.(test|d)\.tsx?$/.test(name))
+      if (
+        !/\.(?:[cm]?[jt]s|[jt]sx)$/.test(name) ||
+        /\.(?:test\.[jt]sx?|d\.[cm]?ts)$/.test(name)
+      )
         continue;
       sources.set(
         `${root}/${name.split(sep).join("/")}`,
@@ -144,6 +181,17 @@ test("レンダラーの依存関係を検査するとき、型だけのイン�
     'import path = require("path")',
   ])
     assert.throws(() => renderer(source), /forbidden renderer dependency/);
+});
+
+test("レンダラーはバックエンドのソースを静的アセットとして参照できない", () => {
+  const renderer = (source: string) =>
+    checkBoundaries(new Map([["ui/features/view.ts", source]]));
+  renderer('new URL("/logo.svg", import.meta.url);');
+  renderer('new URL("./icon.svg", import.meta.url);');
+  assert.throws(
+    () => renderer('new URL("../../src/store.ts", import.meta.url);'),
+    /forbidden renderer dependency \.\.\/\.\.\/src\/store\.ts/,
+  );
 });
 
 test("公開用の再エクスポートや機能内の別ファイルを経由する循環依存を検出する", () => {
