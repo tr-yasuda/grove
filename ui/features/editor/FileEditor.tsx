@@ -9,6 +9,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -27,6 +28,7 @@ export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
+  projectFiles?: readonly string[];
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
@@ -45,6 +47,13 @@ export function FileEditor(props: FileEditorProps) {
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(path, editing);
+  const symbols = useFileSymbols(
+    props.session,
+    path,
+    props.projectFiles,
+    editing,
+  );
+  const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
 
   useLayoutEffect(() => {
@@ -137,6 +146,7 @@ export function FileEditor(props: FileEditorProps) {
 
     function update() {
       callbacks.current.closePreview();
+      clearSymbols();
       mark(false);
       sequence++;
       clearTimeout(pending);
@@ -221,7 +231,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [path]);
+  }, [path, clearSymbols]);
   return (
     <div className={editorFrame}>
       <div className={editorToolbar}>
@@ -235,7 +245,12 @@ export function FileEditor(props: FileEditorProps) {
               : tr("読み取り専用", "Read only")}
         </span>
         <span className="gc-spacer flex-1" />
-        {onSave && !recoveryFailure && !backup && tools.toolbar}
+        {onSave && !recoveryFailure && !backup && (
+          <>
+            {symbols.toolbar}
+            {tools.toolbar}
+          </>
+        )}
         {onSave && (
           <button
             className={editorAction}
@@ -296,6 +311,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       <div className={editorHost} ref={host} />
       {tools.panel}
+      {symbols.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}
