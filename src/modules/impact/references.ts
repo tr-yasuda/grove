@@ -71,15 +71,36 @@ function regexEnd(text: string, start: number) {
   return text.length;
 }
 
+// Consume even an unfinished string once. Retrying from every escaped
+// quote would repeatedly scan the same suffix of an incomplete edit.
+function quotedEnd(text: string, start: number, rust: boolean) {
+  const quote = text[start];
+  let end = start + 1;
+  while (end < text.length) {
+    const char = text[end];
+    // ECMAScript permits raw LS and PS in strings, but not raw CR or LF.
+    if (!rust && (char === "\r" || char === "\n")) break;
+    end++;
+    if (char === quote) return { end, closed: true };
+    if (char === "\\" && end < text.length) {
+      if (text[end] === "\r" && text[end + 1] === "\n") end++;
+      end++;
+    }
+  }
+  return { end, closed: false };
+}
+
 // Keep strings as single tokens so comments and quoted example code do not
 // generate imports. Only literal module names are resolved. No project code runs.
 function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
   const controlHeaders: boolean[] = [];
   const blocks: boolean[] = [];
+  const lineBreak = rust ? /\n/g : /\r\n|[\n\r\u2028\u2029]/g;
+  const countLines = (chunk: string) => chunk.match(lineBreak)?.length ?? 0;
   const pattern = rust
-    ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
-    : /\/\/[^\n]*|\/\*|"(?:[^"\\\r\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\r\n]|\\(?:\r\n|[\s\S]))*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
+    ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|[\w]+|::|\n|[^\s]/g
+    : /\/\/[^\n\r\u2028\u2029]*|\/\*|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\r\n|[\n\r\u2028\u2029]|[^\s]/g;
   // A Rust lifetime has no closing quote after one scalar or escape.
   const charEnd =
     /(?:[^'\\\n\r\t]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[nrt0'"\\]))'/uy;
@@ -87,9 +108,9 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
   type Mode = "code" | "template" | "tag" | "children";
   const modes: Mode[] = ["code"];
   const boundaries = {
-    template: /\\[\s\S]|\$\{|`|\n/g,
-    tag: /"[^"]*"|'[^']*'|\{|\/?>|\n/g,
-    children: /<\/[^>]*>|<|\{|\n/g,
+    template: /\\(?:\r\n|[\s\S])|\$\{|`/g,
+    tag: /"[^"]*"|'[^']*'|\{|\/?>/g,
+    children: /<\/[^>]*>|<|\{/g,
   };
   // Common TSX generic arrow functions also begin with "<" in expression position.
   const generic = /[\w$]+\s*(?:,|extends\b)/y;
@@ -101,9 +122,9 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       boundary.lastIndex = pattern.lastIndex;
       const match = boundary.exec(text);
       if (!match) break;
+      line += countLines(text.slice(pattern.lastIndex, boundary.lastIndex));
       pattern.lastIndex = boundary.lastIndex;
       const part = match[0];
-      line += part.split("\n").length - 1;
       if (part === "{" || part === "${") {
         modes.push("code");
         blocks.push(false);
@@ -119,7 +140,8 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
     const match = pattern.exec(text);
     if (!match) break;
     const value = match[0];
-    if (value === "\n") {
+    // The only whitespace tokens emitted by pattern are line terminators.
+    if (/^\s/.test(value)) {
       line++;
       continue;
     }
@@ -127,6 +149,19 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
     if (rust && value === "'") {
       charEnd.lastIndex = pattern.lastIndex;
       if (charEnd.test(text)) pattern.lastIndex = charEnd.lastIndex;
+      continue;
+    }
+    if (value === '"' || (!rust && value === "'")) {
+      const { end, closed } = quotedEnd(text, match.index, rust);
+      if (closed)
+        tokens.push({
+          value: text.slice(match.index + 1, end - 1),
+          line,
+          string: true,
+        });
+      else tokens.push({ value: "/unfinished/", line });
+      line += countLines(text.slice(match.index, end));
+      pattern.lastIndex = end;
       continue;
     }
     let startsStatement = false;
@@ -184,12 +219,12 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
         if (end < 0) break;
         pattern.lastIndex = end + close.length;
       }
-      line += text.slice(match.index, pattern.lastIndex).split("\n").length - 1;
+      line += countLines(text.slice(match.index, pattern.lastIndex));
       continue;
     }
-    if (value.startsWith('"') || (!rust && /^[`']/.test(value))) {
+    if (!rust && value.startsWith("`")) {
       tokens.push({ value: value.slice(1, -1), line, string: true });
-      line += value.split("\n").length - 1;
+      line += countLines(value);
     } else if (startsStatement) tokens.push({ value, line, startsStatement });
     else tokens.push({ value, line });
   }

@@ -223,7 +223,8 @@ it.each(["'", '"'])(
   },
 );
 
-it.each(["\n", "\r\n"])("行継続 %j を含む文字列内の参照を除く", (newline) => {
+const lineBreaks = ["\n", "\r\n", "\r", "\u2028", "\u2029"];
+it.each(lineBreaks)("行継続 %j を含む文字列内の参照を除く", (newline) => {
   const result = references(
     "entry.js",
     'const label = "sample\\' +
@@ -233,5 +234,76 @@ it.each(["\n", "\r\n"])("行継続 %j を含む文字列内の参照を除く", 
     new Set(["core.ts"]),
   );
   expect([...result.edges]).toEqual([["core.ts", 3]]);
+  expect(result.unresolved).toBe(0);
+});
+
+it.each(lineBreaks)(
+  "行終端 %j でコメントを終え、複数行の構文に続く参照位置を保つ",
+  (newline) => {
+    const result = references(
+      "view.tsx",
+      [
+        '// import "./ignored";',
+        'import "./core";',
+        "/*",
+        '*/ const view = <div title="a',
+        'b">text',
+        "more</div>;",
+        "const label = `a ${1}\\",
+        "b`;",
+        'import "./after";',
+        'import "./missing";',
+      ].join(newline),
+      new Set(["core.ts", "after.ts"]),
+    );
+    expect([...result.edges]).toEqual([
+      ["core.ts", 2],
+      ["after.ts", 9],
+    ]);
+    expect(result.unresolved).toBe(1);
+  },
+);
+
+it.each(["\u2028", "\u2029"])(
+  "文字列内の %j は引用符を閉じず行番号だけを進める",
+  (newline) => {
+    const result = references(
+      "entry.ts",
+      [
+        'const a = "',
+        "import('./ignored')\";",
+        "const b = '",
+        'import("./ignored")\';',
+        'import "./core";',
+      ].join(newline),
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 5]]);
+    expect(result.unresolved).toBe(0);
+  },
+);
+
+it.each(["'", '"'])(
+  "閉じない %s 内の大量のエスケープを読み飛ばして次の行から再開する",
+  (quote) => {
+    const result = references(
+      "entry.js",
+      quote +
+        ("\\" + quote).repeat(32000) +
+        "import('./ignored')\rimport './core';",
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 2]]);
+    expect(result.unresolved).toBe(0);
+  },
+);
+
+it("Rust の複数行文字列や行コメント内の参照を無視し LF で行番号を進める", () => {
+  const result = references(
+    "src/lib.rs",
+    'const S: &str = "a\nmod ignored;";\n// a\u2028mod ignored;\nmod core;',
+    new Set(["src/core.rs"]),
+  );
+  expect([...result.edges]).toEqual([["src/core.rs", 4]]);
   expect(result.unresolved).toBe(0);
 });
