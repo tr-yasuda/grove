@@ -58,6 +58,14 @@ export function migrateAndRecover(database: DatabaseSync) {
     if (
       !database
         .prepare(
+          "SELECT 1 FROM pragma_table_info('pending_sessions') WHERE name='github_link'",
+        )
+        .get()
+    )
+      database.exec("ALTER TABLE pending_sessions ADD COLUMN github_link TEXT");
+    if (
+      !database
+        .prepare(
           "SELECT 1 FROM pragma_table_info('github_sends') WHERE name='draft_version'",
         )
         .get()

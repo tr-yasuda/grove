@@ -271,21 +271,7 @@ export function githubApi(
           ? undefined
           : `GitHub Issue #${item.number} ${item.title}\n${item.url}\n\n${item.body}`,
       );
-      try {
-        if (pull)
-          setLink(store.db, session.id, {
-            repo,
-            number,
-            ci: "—",
-            unresolved: null,
-          });
-      } catch {
-        throw Error(
-          "セッションは作成済みです。一覧から開いて PR を関連付けてください。",
-        );
-      } finally {
-        notify(session.id);
-      }
+      notify(session.id);
       return session;
     },
     githubAcknowledge(id: string, receipt: string, applied = true) {

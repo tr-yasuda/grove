@@ -1,3 +1,4 @@
+import { linkSchema, setLink } from "../github/links.ts";
 import { prepareFork } from "./fork.ts";
 import { providerSchema, type Provider } from "../sessions/session.ts";
 import { randomUUID } from "node:crypto";
@@ -85,9 +86,24 @@ export class SessionRegistration {
             this.store.atomic(() => {
               this.store.db
                 .prepare(
-                  "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
+                  "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider,github_link) VALUES(?,?,?,?,?,?,?)",
                 )
-                .run(id, repo, cwd, name, base, provider);
+                .run(
+                  id,
+                  repo,
+                  cwd,
+                  name,
+                  base,
+                  provider,
+                  source
+                    ? JSON.stringify({
+                        repo: source.repo,
+                        number: source.number,
+                        ci: "—",
+                        unresolved: null,
+                      })
+                    : null,
+                );
               if (fork)
                 this.store.db
                   .prepare(
@@ -134,7 +150,7 @@ export class SessionRegistration {
   private async register(id: string): Promise<Session> {
     const row = this.store.db
       .prepare(
-        "SELECT id,repo,cwd,name,base,provider FROM pending_sessions WHERE id=?",
+        "SELECT id,repo,cwd,name,base,provider,github_link FROM pending_sessions WHERE id=?",
       )
       .get(id);
     if (!row) throw Error("復旧対象が見つかりません。");
@@ -149,6 +165,12 @@ export class SessionRegistration {
     const session: Session = { ...pending, state: "ready", archived: 0 };
     this.store.atomic(() => {
       this.store.add(session);
+      if (row.github_link !== null)
+        setLink(
+          this.store.db,
+          id,
+          linkSchema.parse(JSON.parse(z.string().parse(row.github_link))),
+        );
       this.removeRecord(id);
     });
     return session;
