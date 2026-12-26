@@ -23,6 +23,9 @@ import { english, ja, tr } from "../../shared/ja.ts";
 const GitHubPanel = lazy(async () => ({
   default: (await import("../github/GitHubPanel.tsx")).GitHubPanel,
 }));
+const GitLabPanel = lazy(async () => ({
+  default: (await import("../gitlab/GitLabPanel.tsx")).GitLabPanel,
+}));
 const FOLLOW_OUTPUT_THRESHOLD_PX = 50;
 // Keep aligned with the event store's page size for older-history navigation.
 const ACTIVITY_PAGE_SIZE = 150;
@@ -53,7 +56,7 @@ export function Activity({
     sessionId = session.id;
   const viewingHistory = until !== undefined;
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
-  const { draft, setDraft, sending, send, failure } = useSubmission(
+  const { draft, setDraft, addToDraft, sending, send, failure } = useSubmission(
     sessionId,
     detail.initialDraft?.id === sessionId
       ? detail.initialDraft.body
@@ -62,24 +65,25 @@ export function Activity({
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
-  const [github, setGithub] = useState(false);
-  const returnFocus = useRef<"prompt" | "github" | undefined>(undefined);
+  const [providerPanel, setProviderPanel] = useState<"github" | "gitlab">();
+  const returnFocus = useRef<"prompt" | "github" | "gitlab" | undefined>(
+    undefined,
+  );
   const githubButton = useRef<HTMLButtonElement>(null);
+  const gitlabButton = useRef<HTMLButtonElement>(null);
   const prompt = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    if (github || !returnFocus.current) return;
+    if (providerPanel || !returnFocus.current) return;
     if (
-      returnFocus.current === "github" &&
+      returnFocus.current !== "prompt" &&
       activityViewport.current &&
       !followLatest.current
     )
       activityViewport.current.scrollTop = savedScroll.current;
-    (returnFocus.current === "github"
-      ? githubButton.current
-      : prompt.current
-    )?.focus();
+    const controls = { github: githubButton, gitlab: gitlabButton, prompt };
+    controls[returnFocus.current].current?.focus();
     returnFocus.current = undefined;
-  }, [github]);
+  }, [providerPanel]);
   const [filter, setFilter] = useState("Activity");
   const { draftLinks, followMove } = useDraftFocus(
     sessionId,
@@ -104,7 +108,7 @@ export function Activity({
     () => () => {
       pendingNavigation.current = undefined;
     },
-    [sessionId, until, filter, github],
+    [sessionId, until, filter, providerPanel],
   );
 
   async function sendFromHere(
@@ -170,7 +174,7 @@ export function Activity({
         0,
         activityViewport.current.scrollHeight,
       );
-  }, [events, until, filter, github]);
+  }, [events, until, filter, providerPanel]);
   async function submit() {
     if (
       !draft.trim() ||
@@ -182,26 +186,43 @@ export function Activity({
       return;
     await sendFromHere("prompt", () => call("run", sessionId, draft));
   }
-  if (github && onCreated)
+  function appendDraft(text: string, preserveReviewRecords = false) {
+    if (!addToDraft(text, preserveReviewRecords)) return false;
+    returnFocus.current = "prompt";
+    setProviderPanel(undefined);
+    setFilter("Activity");
+    page();
+    return true;
+  }
+
+  if (providerPanel === "gitlab")
+    return (
+      <Suspense fallback={<div>GitLab…</div>}>
+        <GitLabPanel
+          session={sessionId}
+          archived={!!session.archived}
+          onClose={() => {
+            returnFocus.current = "gitlab";
+            setProviderPanel(undefined);
+          }}
+          onDraft={(text) => appendDraft(text, true)}
+        />
+      </Suspense>
+    );
+  if (providerPanel === "github" && onCreated)
     return (
       <Suspense fallback={<div>GitHub…</div>}>
         <GitHubPanel
           session={session}
           onCreated={(created) => {
-            setGithub(false);
+            setProviderPanel(undefined);
             onCreated(created);
           }}
           onClose={() => {
             returnFocus.current = "github";
-            setGithub(false);
+            setProviderPanel(undefined);
           }}
-          onDraft={(text) => {
-            setDraft(draft ? draft + "\n\n" + text : text);
-            returnFocus.current = "prompt";
-            setGithub(false);
-            setFilter("Activity");
-            page();
-          }}
+          onDraft={appendDraft}
         />
       </Suspense>
     );
@@ -229,10 +250,22 @@ export function Activity({
             ref={githubButton}
             onClick={() => {
               savedScroll.current = activityViewport.current?.scrollTop ?? 0;
-              setGithub(true);
+              setProviderPanel("github");
             }}
           >
             GitHub
+          </button>
+        )}
+        {onCreated && (
+          <button
+            type="button"
+            ref={gitlabButton}
+            onClick={() => {
+              savedScroll.current = activityViewport.current?.scrollTop ?? 0;
+              setProviderPanel("gitlab");
+            }}
+          >
+            GitLab
           </button>
         )}
         <span
