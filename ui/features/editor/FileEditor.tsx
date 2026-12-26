@@ -1,3 +1,4 @@
+import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
@@ -15,6 +16,7 @@ import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
+import { useHttpRequest } from "./HttpRequest.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import {
   editorAction,
@@ -33,12 +35,19 @@ export type EditorLocation = {
   excerpt?: Pick<TextMatch, "before" | "match" | "after">;
 };
 
+export type OpenEditorLocation = (
+  location: WorktreeLocation,
+  excerpt: EditorLocation["excerpt"],
+  signal: AbortSignal,
+) => Promise<boolean>;
+
 export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
   projectFiles?: readonly string[];
   location?: EditorLocation;
+  openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
@@ -64,9 +73,16 @@ export function FileEditor(props: FileEditorProps) {
     path,
     props.projectFiles,
     editing,
+    props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
+  const http = useHttpRequest(
+    props.session,
+    path,
+    !!onSave && !recoveryFailure && !backup,
+    editing,
+  );
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -171,6 +187,7 @@ export function FileEditor(props: FileEditorProps) {
     }
     const listener = model.onDidChangeContent(() => {
       callbacks.current.clearEslint();
+      callbacks.current.clearInspection();
       update();
     });
     async function persist() {
@@ -303,6 +320,7 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
+            {http.toolbar}
           </>
         )}
         {onSave && (
@@ -390,6 +408,7 @@ export function FileEditor(props: FileEditorProps) {
       <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {symbols.panel}
+      {http.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

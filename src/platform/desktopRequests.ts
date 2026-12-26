@@ -1,4 +1,5 @@
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -14,6 +15,7 @@ import {
 } from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
+import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -58,6 +60,15 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  httpPreview: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(MAX_HTTP_FILE_BYTES),
+    z.int().positive(),
+  ]),
+  httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
+  httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
   gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),
   gitlabDraft: z.tuple([
@@ -145,7 +156,10 @@ const requestSchemas = {
     z.int().positive(),
   ]),
   discard: z.tuple([sessionId, referenceId]),
-  diagnose: z.tuple([z.string()]),
+  diagnose: z.union([
+    z.tuple([z.string()]),
+    z.tuple([z.string(), javaInspection]),
+  ]),
   prepareEslint: fileRequest,
   runEslint: z.tuple([
     sessionId,

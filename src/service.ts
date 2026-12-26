@@ -5,6 +5,7 @@ import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
+import { LocalHttp } from "./modules/http/api.ts";
 import { gitLabApi } from "./modules/gitlab/api.ts";
 
 import { reanchorDraft } from "./modules/review/reanchor.ts";
@@ -18,6 +19,7 @@ import { workspaceApi } from "./modules/workspace/api.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
+  private readonly http: LocalHttp;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
@@ -25,6 +27,7 @@ export class Service {
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
     this.notify = notify;
+    this.http = new LocalHttp(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     this.eslint = new EslintChecks(
@@ -49,7 +52,11 @@ export class Service {
     this.eslint.cancelAll();
   }
   async shutdown() {
+    this.resetHttpRequests();
     await Promise.all([this.turns.shutdown(), this.eslint.shutdown()]);
+  }
+  resetHttpRequests() {
+    this.http.cancelAll();
   }
   async create(path: string, name: string, provider?: Provider) {
     if (this.turns.isClosing) throw Error("終了中です");
@@ -124,6 +131,7 @@ export class Service {
         return session;
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
+      ...this.http.api,
       ...gitLabApi(this.store),
       ...githubApi(
         this.store,
