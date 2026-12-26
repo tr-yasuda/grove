@@ -24,6 +24,7 @@ import { ChevronDown, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
+import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
@@ -102,6 +103,7 @@ export function FileEditor(props: FileEditorProps) {
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
+  const openApi = useOpenApiOperations(path, editable, editing);
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -467,6 +469,7 @@ export function FileEditor(props: FileEditorProps) {
             {tools.toolbar}
             {!checkingDraft && <FileSnippets editorRef={editing} />}
             {http.toolbar}
+            {openApi.toolbar}
           </>
         )}
         {onSave && (
@@ -574,6 +577,7 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {http.panel}
+      {openApi.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

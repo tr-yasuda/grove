@@ -1,3 +1,4 @@
+import { inspectToolbar } from "./toolbar-journey.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { launchChromium } from "./chromium.ts";
 import { generateCoverage, inspectCoverage } from "./coverage-journey.ts";
@@ -25,7 +26,10 @@ import { Service } from "../src/service.ts";
 const fixture = join(import.meta.dirname, "fixtures");
 accessSync(join(fixture, "codex"), constants.X_OK);
 const scratch = mkdtempSync(join(tmpdir(), "grove-browser-"));
-const repo = join(scratch, "test-project");
+const repo = join(
+  scratch,
+  "test-project-with-a-long-name-for-toolbar-layout-and-keyboard-navigation",
+);
 process.env.ADE_WORKTREES = join(scratch, "trees");
 process.env.PATH = fixture + delimiter + process.env.PATH;
 process.env.GROVE_FAKE = "1";
@@ -151,9 +155,9 @@ try {
   await worktreeSearch.getByRole("button", { name: "新規セッション" }).click();
   // Fail between checkout and registration, then recover using the same UI
   // and real SQLite and Git state after reloading the renderer.
-  service.store.db.exec(
-    "CREATE TEMP TRIGGER fail_registration BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'registration fault'); END",
-  );
+  const failRegistration =
+    "CREATE TEMP TRIGGER fail_registration BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'registration fault'); END";
+  service.store.db.exec(failRegistration);
   await el("repo").fill(repo);
   await el("create").click();
   const recoveryButton = page.getByRole("button", {
@@ -169,6 +173,7 @@ try {
   await el("prompt").waitFor();
   assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
   assert.equal(service.api.pendingSessions().length, 0);
+  await inspectToolbar(page, "ja");
   try {
     await page.keyboard.press("Shift");
     await page.keyboard.press("Shift");
@@ -532,7 +537,15 @@ try {
     await el("search").evaluate((input) => document.activeElement === input),
   );
   await page.keyboard.press("Escape");
+  service.store.db.exec(failRegistration);
+  await assert.rejects(service.api.create(repo, "登録待ち"));
+  service.store.db.exec("DROP TRIGGER fail_registration");
+  const [pending] = service.api.pendingSessions();
+  assert.ok(pending);
   await switchLanguage("en", /^Completed$/);
+  await page.getByRole("button", { name: "Recovery (1)" }).waitFor();
+  await inspectToolbar(page, "en");
+  await service.api.forgetPendingSession(pending.id);
   await inspectCoverage(page, "en");
   await inspectJUnitReport(page, "en", reserved.cwd);
   await page.setViewportSize({ width: 1020, height: 660 });
