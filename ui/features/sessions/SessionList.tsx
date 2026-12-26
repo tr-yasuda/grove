@@ -41,7 +41,7 @@ export function SessionList({
     return () => {
       selection.current = null;
     };
-  }, [id, archive]);
+  }, [id, archive, inbox]);
   async function changeArchive(target: boolean) {
     const origin = selection.current;
     if (!origin || pendingArchives.includes(id)) return;

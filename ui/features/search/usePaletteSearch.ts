@@ -1,5 +1,5 @@
 import { matches, sessionQuery } from "../sessions/inbox.ts";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useMemo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { FileSlots } from "./fileSlots.ts";
 import type { Session } from "../../../src/store.ts";
 import { call, type Meta } from "../../shared/bridge.ts";
@@ -40,25 +40,36 @@ export function usePaletteSearch({
   });
   const [filterQuery, setFilterQuery] = useState("");
   const [filterId, setFilterId] = useState<string>();
-  const filter = commands ? undefined : sessionQuery(filterQuery);
-  const results = filter
-    ? rank(
-        sessions
-          .filter((session) => matches(session, filter.filter))
-          .map((session) => ({
-            type: "Session",
-            id: session.id,
-            label: session.name,
-          })),
-        filter.text,
-      )
-    : selection.results;
+  const filter = useMemo(
+    () => (commands ? undefined : sessionQuery(filterQuery)),
+    [commands, filterQuery],
+  );
+  const filteredResults = useMemo(
+    () =>
+      filter
+        ? rank(
+            sessions
+              .filter((session) => matches(session, filter.filter))
+              .map((session) => ({
+                type: "Session",
+                id: session.id,
+                label: session.name,
+              })),
+            filter.text,
+          )
+        : undefined,
+    [sessions, filter],
+  );
+  const results = filteredResults ?? selection.results;
   const selectedIndex = filter
     ? Math.max(
         0,
         results.findIndex((row) => row.id === filterId),
       )
     : selection.selectedIndex;
+  // 初期選択や選択中の候補が消えたときも、次の更新より先に ID を固定する。
+  if (filter && results[selectedIndex]?.id !== filterId)
+    setFilterId(results[selectedIndex]?.id);
   function setSelectedIndex(index: number) {
     if (filter) setFilterId(results[index]?.id);
     else setSelection((previous) => ({ ...previous, selectedIndex: index }));
