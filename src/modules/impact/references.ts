@@ -26,7 +26,13 @@ function blockCommentEnd(text: string, start: number, rust: boolean) {
 
 // At an expression start a slash can open a literal. After an operand it
 // normally means division. Never let an unfinished pattern swallow later lines.
-function canStartExpression(previous?: Token) {
+function canStartExpression(tokens: Token[], opener: "/" | "<") {
+  const previous = tokens.at(-1);
+  const prefix = tokens.at(-2);
+  if (!prefix?.string && (prefix?.value === "." || prefix?.value === "#"))
+    return false;
+  // After a comparison, allow a regex without treating a shift (<<) as JSX.
+  if (previous?.value === "<" && !previous.string) return opener === "/";
   return (
     !previous ||
     previous.startsStatement ||
@@ -36,7 +42,7 @@ function canStartExpression(previous?: Token) {
       ))
   );
 }
-function opensControlHeader(tokens: Token[]) {
+function opensStatementHeader(tokens: Token[]) {
   const keyword = tokens.at(-1);
   const prefix = tokens.at(-2);
   // A method named if/for/etc. still ends an expression, e.g. obj.if(x) / y.
@@ -47,6 +53,16 @@ function opensControlHeader(tokens: Token[]) {
     prefix?.value === "#"
   )
     return false;
+  // A named function declaration ends a statement, whereas the same
+  // function after an assignment is an operand in a larger expression.
+  if (prefix?.value === "function" && !prefix.string) {
+    const before = tokens.at(-3);
+    return (
+      !before ||
+      !!before.startsStatement ||
+      (!before.string && /^(?:;|export|\{)$/.test(before.value))
+    );
+  }
   return (
     /^(?:if|while|for|with|switch|catch)$/.test(keyword.value) ||
     (keyword.value === "await" && prefix?.value === "for" && !prefix.string)
@@ -94,7 +110,7 @@ function quotedEnd(text: string, start: number, rust: boolean) {
 // generate imports. Only literal module names are resolved. No project code runs.
 function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
-  const controlHeaders: boolean[] = [];
+  const statementHeaders: boolean[] = [];
   const blocks: boolean[] = [];
   const lineBreak = rust ? /\n/g : /\r\n|[\n\r\u2028\u2029]/g;
   const countLines = (chunk: string) => chunk.match(lineBreak)?.length ?? 0;
@@ -169,8 +185,8 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       const previous = tokens.at(-1);
       // Only the matching outer ')' starts a statement. Calls and grouped
       // expressions nested inside the condition can still precede division.
-      if (value === "(") controlHeaders.push(opensControlHeader(tokens));
-      else if (value === ")") startsStatement = controlHeaders.pop() ?? false;
+      if (value === "(") statementHeaders.push(opensStatementHeader(tokens));
+      else if (value === ")") startsStatement = statementHeaders.pop() ?? false;
       else if (value === "{") {
         // A statement block can be followed by a regex. Object literals and
         // function expressions can be divided by the following expression.
@@ -191,7 +207,7 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       if (
         jsx &&
         value === "<" &&
-        canStartExpression(tokens.at(-1)) &&
+        canStartExpression(tokens, value) &&
         /[a-zA-Z_$>]/.test(text.charAt(pattern.lastIndex))
       ) {
         generic.lastIndex = pattern.lastIndex;
@@ -205,7 +221,7 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
         else if (value === "}") modes.pop();
       }
     }
-    if (!rust && value === "/" && canStartExpression(tokens.at(-1))) {
+    if (!rust && value === "/" && canStartExpression(tokens, value)) {
       pattern.lastIndex = regexEnd(text, pattern.lastIndex);
       tokens.push({ value: "/regex/", line });
       continue;
@@ -354,7 +370,8 @@ export function references(path: string, content: string, files: Set<string>) {
       next.value === "(" &&
       token.value !== "export" &&
       (tokens[index + 3]?.value === ")" ||
-        (token.value === "import" && tokens[index + 3]?.value === ","))
+        (tokens[index + 3]?.value === "," &&
+          (token.value === "import" || tokens[index + 4]?.value === ")")))
     )
       literal = tokens[index + 2];
     else if (next.string && token.value === "import") literal = next;
@@ -371,8 +388,14 @@ export function references(path: string, content: string, files: Set<string>) {
         }
       }
     }
-    if (literal?.string && /^\.\.?(?:\/|$)/.test(literal.value))
-      add(scriptModule(path, literal.value, files), token.line);
+    if (!literal?.string) continue;
+    // Strip line continuations only, leaving paired backslashes intact.
+    const reference = literal.value.replace(
+      /(\\\\)|\\(?:\r\n|[\n\r\u2028\u2029])/g,
+      "$1",
+    );
+    if (/^\.\.?(?:\/|$)/.test(reference))
+      add(scriptModule(path, reference, files), token.line);
   }
   return { edges, unresolved };
 }

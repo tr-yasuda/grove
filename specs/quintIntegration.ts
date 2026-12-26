@@ -68,6 +68,31 @@ try {
   const [check] = await quintJobs(cwd, path, "safe");
   const commands = ["sameVersion(false)", "sameVersion(true)"];
   const expected = ["true", "false"];
+  const original = await snapshot(cwd);
+  const empty = execFileSync("git", ["mktree"], {
+    cwd,
+    input: "",
+    encoding: "utf8",
+  }).trim();
+  for (const present of [true, false])
+    for (const same of [false, true]) {
+      writeFileSync(filePath, same ? source : source + "\n");
+      const [selected] = await quintJobs(cwd, path, "safe");
+      const task = new LocalJob(cwd, selected.key, () =>
+        assert.fail("照合時に起動しました"),
+      );
+      const accepted = await task
+        .prepareQuintUnderLock(present ? original : empty)
+        .then(
+          () => true,
+          (error: unknown) => {
+            assert.match(String(error), /実行前の版/);
+            return false;
+          },
+        );
+      commands.push(`recorded(${present},${same})`);
+      expected.push(String(accepted));
+    }
   commands.push("ordered(false)", "ordered(true)");
   expected.push("true", "false");
   for (const saveFirst of [true, false]) {
@@ -92,16 +117,15 @@ try {
         observed = readFileSync(filePath, "utf8") === source ? 1 : 2;
         throw stop;
       });
-      const run = async () => {
-        const start = await job.prepareQuintUnderLock();
+      const run = async (before: string) => {
+        const start = await job.prepareQuintUnderLock(before);
         pending = save();
         if (unlocked) await pending;
         await start();
       };
       try {
         if (unlocked) {
-          await snapshot(cwd);
-          await run();
+          await run(await snapshot(cwd));
         } else await withSnapshot(cwd, undefined, run);
         assert.fail("起動前の検査を通過しました");
       } catch (error) {

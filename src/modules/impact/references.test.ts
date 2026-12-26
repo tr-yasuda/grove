@@ -165,6 +165,10 @@ it.each([
   "obj.#for(value)",
   "obj.else",
   "obj.do",
+  "obj.return",
+  "obj?.in",
+  "obj.#delete",
+  "const fn = function named() {}",
   "const ratio = {}",
   "const ratio = { nested: {} }",
   "const ratio = function () {}",
@@ -307,3 +311,31 @@ it("Rust の複数行文字列や行コメント内の参照を無視し LF で�
   expect([...result.edges]).toEqual([["src/core.rs", 4]]);
   expect(result.unresolved).toBe(0);
 });
+
+it.each(["const x = value <", "function f() {}", "export function f() {}"])(
+  "%s の直後の正規表現が同じ行の参照を隠さない",
+  (prefix) => {
+    const result = references(
+      "entry.js",
+      prefix + ' /"/.test(value); import "./core";',
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 1]]);
+  },
+);
+
+it.each(lineBreaks)(
+  "相対パスの行継続 %j を取り除き、後続の行番号を保つ",
+  (newline) => {
+    const result = references(
+      "entry.js",
+      'import "./co\\' + newline + 're";\nrequire("./next",);',
+      new Set(["core.ts", "next.ts"]),
+    );
+    expect([...result.edges]).toEqual([
+      ["core.ts", 1],
+      ["next.ts", 3],
+    ]);
+    expect(result.unresolved).toBe(0);
+  },
+);

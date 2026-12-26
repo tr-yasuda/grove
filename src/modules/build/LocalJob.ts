@@ -45,8 +45,8 @@ export class LocalJob {
   get isQuint() {
     return isQuintJob(this.key);
   }
-  async prepareQuintUnderLock() {
-    const quint = await resolveQuintJob(this.cwd, this.key);
+  async prepareQuintUnderLock(before: string) {
+    const quint = await resolveQuintJob(this.cwd, this.key, before);
     return () => {
       this.quint = { path: quint.path, mode: quint.mode, output: "" };
       return this.start(quint);

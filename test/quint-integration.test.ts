@@ -81,6 +81,22 @@ it(
     writeFileSync(join(cwd, path), source);
     await run("typecheck");
     expect(app.api.detail(id).events.at(-1)?.text).toContain("変わりました");
+    // A private Git index inherits assume-unchanged from the checkout.
+    execFileSync("git", ["update-index", "--assume-unchanged", path], { cwd });
+    writeFileSync(join(cwd, path), source.replace("x<2", "x<5"));
+    const [updated] = await app.api.quintChecks(id, path, "safe");
+    const before = app.store.events(id).length;
+    app.api.run(id, "", [], updated.key);
+    await vi.waitFor(() => expect(app.tasks.has(id)).toBe(false), {
+      timeout: 25000,
+    });
+    const events = app.store.events(id).slice(before);
+    expect(
+      events.some(
+        (event) => event.kind === "command" || event.kind === "jobResult",
+      ),
+    ).toBe(false);
+    expect(events.at(-1)?.text).toContain("実行前の版");
     await expect(
       app.api.quintChecks(id, "../Counter.qnt", "safe"),
     ).rejects.toThrow("相対パス");

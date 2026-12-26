@@ -167,6 +167,41 @@ test(
 );
 
 test(
+  "依存関係から開始した依頼も初期化待ちで開始版が変わると送信しない",
+  { timeout: 20000 },
+  async (context) => {
+    const { parent, service, idle } = await setup(context);
+    const task = parent.id;
+    const log = join(parent.repo, "turns.log");
+    vi.stubEnv("GROVE_FIXTURE_REVIEW_LOG", log);
+    vi.stubEnv("GROVE_FIXTURE_HANDSHAKE", "change tree");
+    const { revision } = service.api.plan({ kind: "read", task }).rows[0];
+    service.api.plan({
+      kind: "start",
+      task,
+      revision,
+      prompt: "verify checkout",
+      limit: 1,
+    });
+    await idle();
+    expect(existsSync(log)).toBe(false);
+    expect(service.store.get(task).state).toBe("failed");
+    vi.stubEnv("GROVE_FIXTURE_HANDSHAKE", "");
+    const updated = service.api.plan({ kind: "read", task }).rows[0];
+    service.api.plan({
+      kind: "start",
+      task,
+      revision: updated.revision,
+      prompt: "verify checkout",
+      limit: 1,
+    });
+    await idle();
+    expect(service.store.get(task).state).toBe("completed");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+  },
+);
+
+test(
   "開始版と異なる作業先には依頼を送らない",
   { timeout: 20000 },
   async (context) => {

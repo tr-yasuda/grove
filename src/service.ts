@@ -56,7 +56,10 @@ export class Service {
               this.tasks.has(id) ||
               this.turns.isClosing ||
               this.turns.hasPendingOutcome(id),
-            run: (id, prompt) => this.turns.api.run(id, prompt),
+            run: (id, prompt) =>
+              this.turns.api.run(id, prompt, [], undefined, [], {
+                pinBefore: true,
+              }),
           },
           op,
         ),
