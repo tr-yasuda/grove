@@ -146,6 +146,7 @@ it("アーカイブ状態と再開用スレッドを一緒に保存する", () =
       state: "completed" as const,
       archived: 1,
       thread: "past",
+      provider: "codex" as const,
     };
     store.add(archived);
     expect(store.get(sessionId)).toEqual(archived);

@@ -1,3 +1,4 @@
+import { macPath } from "./platform/macPath.ts";
 import { pluginCatalog } from "./platform/pluginCatalog.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
@@ -11,6 +12,8 @@ import { pathToFileURL } from "node:url";
 import { Service } from "./service.ts";
 
 export async function start() {
+  if (process.platform === "darwin")
+    process.env.PATH = macPath(process.env.PATH, process.arch);
   const unlock = acquireProfile(
     join(app.getPath("userData"), "grove.lock.sqlite"),
   );

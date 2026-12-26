@@ -1,6 +1,5 @@
 import { Session } from "node:inspector/promises";
-const modules =
-  /\/src\/modules\/codex\/(framing|decode|activity|requests)\.ts$/;
+const modules = /\/src\/modules\/codex\/(decode|activity|requests)\.ts$/;
 export class CodexCoverage {
   private readonly inspector = new Session();
   private readonly seen = new Set<string>();
@@ -19,7 +18,9 @@ export class CodexCoverage {
     );
     const previous = this.seen.size;
     for (const script of result) {
-      const name = modules.exec(script.url)?.[1];
+      const name = script.url.endsWith("/src/platform/jsonLines.ts")
+        ? "framing"
+        : modules.exec(script.url)?.[1];
       if (!name) continue;
       for (const fn of script.functions)
         for (const range of fn.ranges) {

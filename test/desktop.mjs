@@ -201,6 +201,28 @@ void app.whenReady().then(async () => {
       assert.doesNotMatch(streams[other.id], /cd alpha/);
       assert(!streams[s.id].includes(other.cwd));
       assert(!streams[other.id].includes(s.cwd));
+      if (process.platform === "darwin") {
+        // The launchers set SHELL=/bin/sh. The middle session has no PTY yet.
+        const checkShell = async (id, expected) => {
+          await rpc("input", id, 'printf "grove-shell=%s\\n" "${0##*/}"\r');
+          await wait(
+            `window.streams[${JSON.stringify(id)}]?.includes("grove-shell=${expected}\\r\\n")`,
+          );
+        };
+        await checkShell(s.id, "sh");
+        const previous = process.env.ZDOTDIR;
+        try {
+          process.env.ZDOTDIR = tmp;
+          delete process.env.SHELL;
+          await rpc("terminal", middle.id, 80, 24);
+          await checkShell(middle.id, "zsh");
+        } finally {
+          process.env.SHELL = "/bin/sh";
+          if (previous === undefined) delete process.env.ZDOTDIR;
+          else process.env.ZDOTDIR = previous;
+        }
+        logger.info("PASS SHELL の指定を優先し、未設定時は zsh を起動する");
+      }
       logger.info(
         "PASS Ctrl+TabとCtrl+Shift+Tabで切り替えても各端末の作業ディレクトリと入力途中のコマンドが残る",
       );
