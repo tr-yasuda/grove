@@ -1,3 +1,4 @@
+import { ForkSelector, type ForkSource } from "./ForkSelector.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useState } from "react";
 import { call } from "../../shared/bridge.ts";
@@ -5,6 +6,7 @@ import { FolderOpen } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 type Props = {
+  source?: ForkSource;
   id: string;
   modal: string;
   initialRepo: string;
@@ -16,12 +18,14 @@ type Props = {
 export function SessionForm({
   id,
   modal,
+  source,
   initialRepo,
   initialName,
   close,
   created,
   refreshPending,
 }: Props) {
+  const [tree, selectTree] = useState("");
   const [provider, setProvider] = useState<"codex" | "claude">("codex");
   const [repo, setRepository] = useState(initialRepo);
   const [name, setName] = useState(initialName);
@@ -54,7 +58,9 @@ export function SessionForm({
             await call("rename", id, name);
             if (active.current) close();
           } else {
-            const newSession = await call("create", repo, name, provider);
+            const newSession = tree
+              ? await call("forkSession", id, tree, name)
+              : await call("create", repo, name, provider);
             if (active.current) created(newSession.id);
           }
         } catch (error) {
@@ -65,7 +71,15 @@ export function SessionForm({
         }
       }}
     >
-      {modal === "New session" && (
+      {modal === "New session" && source && source.points.length > 0 && (
+        <ForkSelector
+          source={source}
+          tree={tree}
+          select={selectTree}
+          busy={busy || choosing}
+        />
+      )}
+      {modal === "New session" && !tree && (
         <>
           <div className="bar mb-3">
             <label htmlFor="provider">{tr("エージェント", "Agent")}</label>
@@ -125,7 +139,7 @@ export function SessionForm({
         placeholder={tr("任意", "Optional")}
         onChange={(event) => setName(event.target.value)}
       />
-      {modal === "New session" && (
+      {modal === "New session" && !tree && (
         <p>
           {tr(
             "信頼できるリポジトリを選択してください。HEAD から専用の作業ツリーを作成します。無視対象を除く未追跡ファイルも履歴に残ります。",
@@ -152,7 +166,9 @@ export function SessionForm({
             ? tr("処理中…", "Opening…")
             : modal === "Rename"
               ? tr("保存", "Save")
-              : tr("セッションを作成", "Create session")}
+              : tree
+                ? tr("分岐して作成", "Fork session")
+                : tr("セッションを作成", "Create session")}
         </button>
       </div>
     </form>

@@ -1,3 +1,4 @@
+import { pullRequest } from "../modules/github/pulls.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
@@ -49,6 +50,8 @@ const requestSchemas = {
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
+  forkSession: z.tuple([sessionId, gitRevision, z.string()]),
+  forkHistory: z.tuple([sessionId, cursor]),
   create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
   detail: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
@@ -82,6 +85,20 @@ const requestSchemas = {
   jobs: sessionRequest,
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,
+  partialPaths: z.tuple([sessionId, gitRevision]),
+  partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
+  partialApply: z.tuple([
+    sessionId,
+    checkoutPath,
+    gitRevision,
+    z.string().regex(/^[a-f0-9]{64}$/),
+    z.int().nonnegative(),
+    z.enum(["stage", "discard"]),
+  ]),
+  partialLast: sessionRequest,
+  partialUndo: z.tuple([sessionId, z.uuid()]),
+  githubPull: z.tuple([sessionId, pullRequest]),
+  compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   changes: z.tuple([
     sessionId,

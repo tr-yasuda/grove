@@ -110,8 +110,13 @@ export async function start() {
     if (
       (key === "write" ||
         key === "create" ||
+        key === "forkSession" ||
         key === "recoverSession" ||
         key === "reanchor" ||
+        key === "partialApply" ||
+        key === "partialUndo" ||
+        key === "githubPull" ||
+        key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
       result instanceof Promise

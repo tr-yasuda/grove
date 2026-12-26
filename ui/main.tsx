@@ -1,6 +1,7 @@
 import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
 import { usePlugins } from "./features/plugins/registry.ts";
+import { PullPanel } from "./features/github/PullPanel.tsx";
 import {
   PluginResult,
   type Invocation,
@@ -262,6 +263,13 @@ function App() {
         </button>
         <button
           type="button"
+          disabled={!selectedSession}
+          onClick={() => showModal("GitHub")}
+        >
+          GitHub
+        </button>
+        <button
+          type="button"
           title={ja("Run tasks")}
           data-testid="run-tasks"
           disabled={!selectedSession}
@@ -393,6 +401,14 @@ function App() {
         />
         <section className="panel work">
           <ReviewToolbar
+            partial={
+              selectedSession &&
+              !selectedSession.archived &&
+              !active &&
+              !detail.pendingOutcome
+                ? { session: id, refresh: refreshChanges }
+                : undefined
+            }
             editing={editing}
             current={current}
             sessionName={selectedSession?.name}
@@ -464,11 +480,18 @@ function App() {
                 {tr("対象が変わりました", "Context changed")}
               </section>
             )
+          ) : modal === "GitHub" ? (
+            <PullPanel
+              key={id}
+              id={id}
+              disabled={active || !!selectedSession?.archived}
+            />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
                 key={id}
                 id={id}
+                repo={selectedSession.repo}
                 busy={active || !!selectedSession.archived}
                 done={() => {
                   setHistoryCursor(undefined);
@@ -518,7 +541,14 @@ function App() {
               ) : ["Rename", "New session"].includes(modal) ? (
                 <>
                   <SessionForm
-                    key={modal === "Rename" ? id : modal}
+                    key={JSON.stringify([modal, id])}
+                    source={
+                      selectedSession && {
+                        name: selectedSession.name,
+                        repo: selectedSession.repo,
+                        points: detail.points,
+                      }
+                    }
                     modal={modal}
                     id={id}
                     initialRepo={selectedSession?.repo ?? ""}

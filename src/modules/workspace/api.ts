@@ -1,3 +1,6 @@
+import { partialApi } from "./partial.ts";
+import { githubPull } from "../github/pulls.ts";
+import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
@@ -9,7 +12,8 @@ import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 
-export function workspaceApi(store: Store) {
+export function workspaceApi(store: Store, busy: (id: string) => boolean) {
+  let comparing = false;
   async function ownedCwd(id: string) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo);
@@ -17,7 +21,19 @@ export function workspaceApi(store: Store) {
   }
   return {
     diagnose,
+    ...partialApi(store, busy),
+    githubPull: (id: string, request: Parameters<typeof githubPull>[2]) =>
+      githubPull(store, id, request),
     worktreeUsage: worktreeInventory(store),
+    compareWorktrees: async (left: string, right: string) => {
+      if (comparing) throw Error("作業ツリーを比較中です。");
+      comparing = true;
+      try {
+        return await compareWorktrees(store.get(left), store.get(right));
+      } finally {
+        comparing = false;
+      }
+    },
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),

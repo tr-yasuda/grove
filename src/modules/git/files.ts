@@ -95,15 +95,16 @@ export async function write(
   await withWorktreeLock(cwd, async () => {
     // Ownership may have changed while an earlier snapshot occupied the queue.
     if (repository !== undefined) await assertOwner(cwd, repository);
-    await save(cwd, path, expected, value);
+    await saveUnderLock(cwd, path, expected, value);
   });
 }
 
-async function save(
+export async function saveUnderLock(
   cwd: string,
   path: string,
   expected: string,
   value: string,
+  beforeRename?: () => void,
 ) {
   const { file, stat } = await checked(cwd, path);
   await access(file, constants.W_OK);
@@ -119,7 +120,7 @@ async function save(
         )
       : undefined;
   try {
-    await replaceFile(cwd, path, expected, bytes, file, stat);
+    await replaceFile(cwd, path, expected, bytes, file, stat, beforeRename);
     if (parent) await syncDirectory(parent);
   } finally {
     await parent?.close();
@@ -147,6 +148,7 @@ async function replaceFile(
   bytes: Buffer,
   file: string,
   original: Stats,
+  beforeRename?: () => void,
 ) {
   const temporaryPath = join(dirname(file), `.ade-${randomUUID()}`);
   const temporary = await open(temporaryPath, "wx", 0o600);
@@ -179,6 +181,7 @@ async function replaceFile(
       throw new Error(
         "一時ファイルが外部で変更されたため、保存を中止しました。",
       );
+    beforeRename?.();
     await rename(temporaryPath, file);
     committed = true;
   } finally {
