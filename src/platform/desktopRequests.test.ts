@@ -54,6 +54,17 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    prepareNodeRun: [
+      sessionId,
+      "x.mjs",
+      { version: "bad", mode: "debug", args: [], breakpoints: [] },
+    ],
+    cancelNodeRunPreview: [sessionId, "bad"],
+    startNodeRun: [sessionId, "bad"],
+    nodeRunState: [""],
+    moveNodeRun: [sessionId, "bad", "bad", "evaluate"],
+    inspectNodeFrame: [sessionId, "bad", "bad", -1],
+    stopNodeRun: [sessionId, "bad"],
     flushDraftStorage: [false],
     reloadRenderer: ["https://example.invalid/"],
     setDialogLanguage: ["unknown"],

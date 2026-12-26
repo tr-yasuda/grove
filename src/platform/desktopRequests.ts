@@ -1,4 +1,5 @@
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
@@ -157,6 +158,18 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
+  cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
+  startNodeRun: z.tuple([sessionId, z.uuid()]),
+  nodeRunState: sessionRequest,
+  moveNodeRun: z.tuple([sessionId, z.uuid(), z.uuid(), nodeDebugMove]),
+  inspectNodeFrame: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.int().nonnegative(),
+  ]),
+  stopNodeRun: z.tuple([sessionId, z.uuid()]),
   prepareEslint: fileRequest,
   runEslint: z.tuple([
     sessionId,

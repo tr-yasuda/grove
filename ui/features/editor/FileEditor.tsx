@@ -1,3 +1,4 @@
+import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import {
@@ -27,6 +28,7 @@ import { useHttpRequest } from "./HttpRequest.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   editorAction,
   editorError,
@@ -59,6 +61,7 @@ export type FileEditorProps = {
   openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
+  onNodeRunChange?: (started?: NodeRunState) => void;
 };
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
@@ -423,6 +426,18 @@ export function FileEditor(props: FileEditorProps) {
             {tools.toolbar}
             {!checkingDraft && <FileSnippets editorRef={editing} />}
             {http.toolbar}
+            {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
+              <NodeRunLaunch
+                session={props.session}
+                path={path}
+                source={after}
+                selectedLine={() =>
+                  editing.current?.getPosition()?.lineNumber ?? 1
+                }
+                disabled={checkingDraft || dirty || busy}
+                onRunChange={props.onNodeRunChange}
+              />
+            )}
           </>
         )}
         {onSave && (
