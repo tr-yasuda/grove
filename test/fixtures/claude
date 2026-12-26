@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+assert.equal(process.env.GROVE_FAKE, "1");
+const args = process.argv.slice(2);
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+
+function option(name) {
+  const index = args.indexOf(name);
+  assert.notEqual(index, -1, name);
+  return args[index + 1];
+}
+
+assert.equal(option("--setting-sources"), "user");
+if (args.includes("auth")) {
+  send({
+    loggedIn: true,
+    apiProvider: "firstParty",
+    authMethod: process.env.GROVE_FAKE_AUTH ?? "claude.ai",
+  });
+} else {
+  await runTurn();
+}
+
+async function runTurn() {
+  assert.ok(args.includes("--strict-mcp-config"));
+  assert.equal(option("--permission-prompt-tool"), "stdio");
+  const resume = args.includes("--resume");
+  const session_id = option(resume ? "--resume" : "--session-id");
+  const input = { file_path: "hello.ts", content: "Hi" };
+  for await (const line of createInterface({ input: process.stdin })) {
+    const frame = JSON.parse(line);
+    if (frame.type === "user") {
+      send({ type: "system", subtype: "init", session_id });
+      if (!resume) {
+        send({
+          type: "control_request",
+          request_id: "1",
+          request: {
+            subtype: "can_use_tool",
+            tool_use_id: "tool",
+            tool_name: "Write",
+            input,
+          },
+        });
+        continue;
+      }
+      assert.match(frame.message.content, /change greeting/);
+      writeFileSync("hello.ts", "Hello");
+    } else {
+      assert.equal(frame.response.request_id, "1");
+      const decision = frame.response.response;
+      if (decision.behavior === "allow") {
+        assert.deepEqual(decision.updatedInput, input);
+        writeFileSync("hello.ts", "Hi");
+      }
+    }
+    send({
+      type: "result",
+      session_id,
+      subtype: "success",
+      is_error: false,
+      stop_reason: "end_turn",
+      result: "done",
+    });
+  }
+}

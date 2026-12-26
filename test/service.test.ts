@@ -376,3 +376,94 @@ test(
     }
   },
 );
+
+test(
+  "Claude Code を選んだ作業先で承認し、再起動後も同じ会話にレビューを送る",
+  opts,
+  async () => {
+    let app = service();
+    const { id, base, cwd } = await app.api.create(repo, "Claude", "claude");
+    assert.equal(app.store.get(id).provider, "claude");
+    app.api.run(id, "create");
+    await until(() => !app.tasks.has(id) || app.api.detail(id).asks.length > 0);
+    const [ask] = app.api.detail(id).asks;
+    assert.ok(ask, "Claude Code がファイルの書き込み許可を求める");
+    assert.match(ask.text, /hello.ts/);
+    await app.api.answer(id, ask.id, "accept");
+    await until(() => !app.tasks.has(id));
+    assert.equal(app.store.get(id).state, "completed");
+    const { rev } = await app.api.inspect(id);
+    app.api.note(id, {
+      path: "hello.ts",
+      oldPath: "hello.ts",
+      base,
+      target: rev,
+      side: "new",
+      start: 1,
+      end: 1,
+      code: "Hi",
+      text: "change greeting",
+    });
+    const [note] = app.api.detail(id).notes;
+    const thread = app.store.get(id).thread;
+    assert.ok(thread);
+    app.store.db.close();
+    app = service();
+    assert.equal(app.store.get(id).thread, thread);
+    app.api.run(id, "", [note.id]);
+    await until(() => !app.tasks.has(id));
+    assert.equal(app.store.get(id).state, "completed");
+    assert.ok(app.api.detail(id).notes[0].sent);
+    assert.equal(readFileSync(join(cwd, "hello.ts"), "utf8"), "Hello");
+    app.store.db.close();
+  },
+);
+
+test(
+  "Claude の API 認証では送信せず、中断後の承認を別セッションや次の依頼に再利用しない",
+  opts,
+  async () => {
+    const app = service();
+    const claudeSession = await app.api.create(repo, "Claude", "claude");
+    const codexSession = await app.api.create(repo, "Codex");
+    vi.stubEnv("GROVE_FAKE_AUTH", "api_key");
+    try {
+      app.api.run(claudeSession.id, "blocked");
+      await until(() => !app.tasks.has(claudeSession.id));
+      assert.equal(app.store.get(claudeSession.id).state, "failed");
+      assert.equal(app.store.get(claudeSession.id).thread, null);
+      assert.ok(
+        app.api
+          .detail(claudeSession.id)
+          .events.some((e) => e.kind === "error" && e.text.includes("API")),
+      );
+    } finally {
+      vi.stubEnv("GROVE_FAKE_AUTH", undefined);
+    }
+    app.api.run(claudeSession.id, "test");
+    app.api.run(codexSession.id, "create file");
+    await until(
+      () =>
+        app.api.detail(claudeSession.id).asks.length === 1 &&
+        !app.tasks.has(codexSession.id),
+    );
+    const [ask] = app.api.detail(claudeSession.id).asks;
+    assert.equal(app.store.get(codexSession.id).state, "completed");
+    await assert.rejects(
+      app.api.answer(codexSession.id, ask.id, "accept"),
+      /期限/,
+    );
+    app.api.interrupt(claudeSession.id);
+    await until(() => !app.tasks.has(claudeSession.id));
+    assert.equal(app.store.get(claudeSession.id).state, "interrupted");
+    await assert.rejects(
+      app.api.answer(claudeSession.id, ask.id, "accept"),
+      /期限/,
+    );
+    assert.equal(
+      (await app.api.inspect(claudeSession.id)).files.includes("hello.ts"),
+      false,
+    );
+    app.store.db.close();
+  },
+);

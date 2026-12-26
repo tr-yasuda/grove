@@ -1,6 +1,6 @@
 # Grove ADE 0.1.0
 
-Linux 向けの開発版。左にセッションとファイル、中央に Codex の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
+Linux 向けの開発版。左にセッションとファイル、中央に Codex または Claude Code の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
 
 開発に参加する場合は [AGENTS.md](AGENTS.md) の設計方針、変更範囲ごとの検証手順、レビュー項目を確認する。
 
@@ -35,21 +35,16 @@ test -f "$npm_config_nodedir/include/node/node.h" &&
   pnpm run build
 ```
 
-ビルドの成功を確認してから起動する。
+ビルド後、使うエージェントの公式 CLI を PATH に入れ、同じシェルから `pnpm start` を実行する。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。
 
-```bash
-codex --version
-codex login status
-pnpm start
-```
-
-Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
+- [Codex](docs/codex.md) は `codex login status` で確認し、未認証なら `codex login` で ChatGPT にログインする。
+- [Claude Code](docs/claude.md) は `claude auth login` で Claude プランにログインする。Grove は Claude Code の送信前に認証方式を確認し、API キーなどの別の認証を検出したら送信を止める。
 
 NixOS では先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。NixOS / Hyprland では未検証。Node のヘッダーが別の場所にある場合は `npm_config_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
 
 ## 最初のレビュー
 
-1. **新規セッション** でコミット済みの信頼できるローカル Git リポジトリを選ぶ。HEAD から新規ブランチと worktree が作られる。元の未コミット変更は元のディレクトリに残る。作業先は下部のパスで確認できる。
+1. **新規セッション** の **エージェント** で Codex または Claude Code を選ぶ。実行先を変えるときは別のセッションを作成する。コミット済みの信頼できるローカル Git リポジトリを選ぶ。HEAD から新規ブランチと worktree が作られる。元の未コミット変更は元のディレクトリに残る。作業先は下部のパスで確認できる。
 2. 初回は小さな修正を依頼する。例として「README の起動手順にこのプロジェクトのテストコマンドを追記して」。Ctrl+Enter で送信。実行中は 履歴とツール を確認し、承認時はコマンド、パッチ、権限を読んで判断する。
 3. **変更** でファイルを開き、行を選んで Alt+C。コメントを追加し、必要なだけ繰り返す。**修正を依頼** で未送信分をまとめて依頼する。送信直前に再取得した tree が違う場合は送信を止める。古いコメントを確認して 破棄し、最新差分に付け直す。
 4. 比較元を直近の **実行前**、比較先を **作業ツリー** にすると修正分を確認できる。履歴は中央の **レビュー** から開ける。外部エディタや端末で変更した場合は更新ボタンを押す。再起動時には保存されたセッションを選び、続きの依頼を送る。実行中だったターンは自動再送しない。
