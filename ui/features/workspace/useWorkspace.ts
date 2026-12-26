@@ -1,3 +1,4 @@
+import type { EditorLocation } from "../editor/FileEditor.tsx";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
@@ -347,11 +348,9 @@ export function useWorkspace() {
     canReload: () => !dirty.current && !saving.current,
     reportError,
   });
-  const [fileLocation, setFileLocation] = useState<{
-    key: string;
-    line: number;
-    column?: number;
-  }>();
+  const [fileLocation, setFileLocation] = useState<
+    EditorLocation & { key: string }
+  >();
   if (fileLocation && fileLocation.key !== key) setFileLocation(undefined);
   const pendingLocation = useRef(0);
   const editedFileKey = editing ? key : undefined;
@@ -362,7 +361,10 @@ export function useWorkspace() {
     [id, editing, file, editedFileKey, modal],
   );
 
-  async function openWorktreeLocation(location: WorktreeLocation) {
+  async function openWorktreeLocation(
+    location: WorktreeLocation,
+    excerpt?: EditorLocation["excerpt"],
+  ) {
     if (!selectedSession || location.session !== id) return false;
     const sameFile = editing && current === location.path;
     const canJump = () => {
@@ -413,6 +415,7 @@ export function useWorkspace() {
       key: openTextPreview(location.path, opened.content),
       line: location.line,
       column: location.column,
+      excerpt,
     });
     reportError("");
     showModal("");

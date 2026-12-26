@@ -139,7 +139,9 @@ const requestSchemas = {
     sessionId,
     searchTextQuery,
     searchTextCursor.optional(),
+    z.uuid().optional(),
   ]),
+  cancelTextSearch: z.tuple([sessionId, z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({

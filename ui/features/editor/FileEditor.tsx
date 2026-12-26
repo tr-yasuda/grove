@@ -1,3 +1,4 @@
+import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
 import {
@@ -23,22 +24,29 @@ import {
 import { language, options } from "./monaco.ts";
 
 const DRAFT_DEBOUNCE_MS = 180;
+export type EditorLocation = {
+  line: number;
+  column?: number;
+  excerpt?: Pick<TextMatch, "before" | "match" | "after">;
+};
+
 export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
-  location?: { line: number; column?: number };
+  location?: EditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
 export function FileEditor(props: FileEditorProps) {
-  const { path, after, onSave } = props;
+  const { path, after, onSave, location } = props;
   const [backup, recover] = useState<Draft>();
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recoveryFailure, setRecoveryFailure] = useState("");
+  const [excerptVisible, showExcerpt] = useState(false);
   const retryRecovery = useRef<() => void>(() => {});
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
@@ -138,6 +146,7 @@ export function FileEditor(props: FileEditorProps) {
 
     function update() {
       callbacks.current.closePreview();
+      showExcerpt(false);
       mark(false);
       sequence++;
       clearTimeout(pending);
@@ -223,7 +232,6 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [path]);
-  const location = props.location;
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
@@ -231,9 +239,18 @@ export function FileEditor(props: FileEditorProps) {
       lineNumber: location.line,
       column: location.column ?? 1,
     };
+    const renderLimit = pane.getOption(
+      editor.EditorOption.stopRenderingLineAfter,
+    );
+    const hidden =
+      !!location.excerpt &&
+      renderLimit >= 0 &&
+      position.column - 1 + location.excerpt.match.length > renderLimit;
+    showExcerpt(hidden);
     pane.setPosition(position);
     const frame = requestAnimationFrame(() => {
-      pane.revealPositionInCenterIfOutsideViewport(position);
+      if (hidden) pane.revealLineInCenterIfOutsideViewport(location.line);
+      else pane.revealPositionInCenterIfOutsideViewport(position);
       pane.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -309,6 +326,30 @@ export function FileEditor(props: FileEditorProps) {
             recover(undefined);
           }}
         />
+      )}
+      {excerptVisible && location?.excerpt && (
+        <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
+          <span className="mb-1 block">
+            <strong>
+              {tr(
+                `${location.line} 行・${location.column ?? 1} 列`,
+                `Line ${location.line}, column ${location.column ?? 1}`,
+              )}
+            </strong>
+            {" · "}
+            {tr(
+              "エディターの表示範囲外の一致",
+              "Match beyond the editor’s rendered text",
+            )}
+          </span>
+          <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
+            {location.excerpt.before}
+            <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
+              {location.excerpt.match}
+            </mark>
+            {location.excerpt.after}
+          </code>
+        </output>
       )}
       <div className={editorHost} ref={host} />
       {tools.panel}

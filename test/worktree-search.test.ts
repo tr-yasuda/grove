@@ -1,16 +1,20 @@
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expect, it, vi, type TestContext } from "vitest";
 import { Service } from "../src/service.ts";
+import * as checkedFiles from "../src/modules/git/files.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 async function checkout({ onTestFinished }: TestContext) {
@@ -117,4 +121,148 @@ it("同一ファイル内で101件目から続け、その本文が変わった�
   writeFileSync(path, "挿入した行\n" + "一致する\n".repeat(109));
   const changed = await api.searchText(session.id, "一致", first.next);
   expect(changed.changed).toBe(true);
+});
+
+it("古い検索は保存の前に走査せず、遅れて届いた取消が後続の検索を止めない", async (context) => {
+  const {
+    api,
+    session: { id },
+  } = await checkout(context);
+  const firstRequest = "e844907f-f082-451f-90b3-2f5249123c7c";
+  const nextRequest = "a4cc286f-da18-43ff-9d7f-ca080345d1fd";
+  const first = api.searchText(id, "元の版", undefined, firstRequest);
+  const save = api.write(id, "tracked.txt", "元の版\n", "保存した版\n");
+  const next = api.searchText(id, "保存した版", undefined, nextRequest);
+  api.cancelTextSearch(id, firstRequest);
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  await save;
+  expect((await next).matches).toMatchObject([
+    { path: "tracked.txt", line: 1 },
+  ]);
+
+  const closed = api.searchText(id, "保存した版", undefined, nextRequest);
+  api.cancelTextSearch(id, nextRequest);
+  await expect(closed).rejects.toMatchObject({ name: "AbortError" });
+  expect(await api.read(id, "tracked.txt")).toBe("保存した版\n");
+});
+
+it("走査中に検索を閉じると次のファイルを読まず、受付済みの保存を進める", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context);
+  const firstFile = join(cwd, "a.txt");
+  const nextFile = join(cwd, "b.txt");
+  writeFileSync(firstFile, "最初のファイル\n");
+  writeFileSync(nextFile, "次のファイル\n");
+  const enteredScan = deferred<void>();
+  const finishRead = deferred<void>();
+  const readCheckedBytes = checkedFiles.readCheckedBytes;
+  const reads = vi
+    .spyOn(checkedFiles, "readCheckedBytes")
+    .mockImplementation(async (file) => {
+      const bytes = await readCheckedBytes(file);
+      if (file.file === firstFile) {
+        enteredScan.resolve();
+        await finishRead.promise;
+      }
+      return bytes;
+    });
+  context.onTestFinished(() => {
+    finishRead.resolve();
+    reads.mockRestore();
+  });
+
+  const requestId = "e844907f-f082-451f-90b3-2f5249123c7c";
+  const search = api.searchText(id, "見つからない語", undefined, requestId);
+  const outcome = search.catch((error: unknown) => error);
+  await enteredScan.promise;
+  const save = api.write(id, "tracked.txt", "元の版\n", "保存した版\n");
+  api.cancelTextSearch(id, requestId);
+  finishRead.resolve();
+  await save;
+  expect(await outcome).toMatchObject({ name: "AbortError" });
+  expect(reads.mock.calls.some(([file]) => file.file === nextFile)).toBe(false);
+  expect(await api.read(id, "tracked.txt")).toBe("保存した版\n");
+});
+
+it("所有確認の Git が SIGTERM を無視しても、子の終了を確認してから保存を進める", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+    root,
+  } = await checkout(context);
+  const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  const bin = join(root, "bin");
+  const ownerProbeStarted = join(root, "owner-probe-started");
+  // Terminate the fixture before Vitest's timeout when Git lacks a signal.
+  const ownerProbeFallbackMs = 3000;
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+if [ "$PWD" = "$GROVE_TEST_BLOCKED_TREE" ] &&
+   [ "$2" = rev-parse ] && [ "$3" = --show-toplevel ]; then
+  if [ -e "$GROVE_TEST_OWNER_PROBE" ]; then
+    IFS= read -r owner_pid < "$GROVE_TEST_OWNER_PROBE"
+    if kill -0 "$owner_pid" 2>/dev/null; then
+      : > "$GROVE_TEST_OWNER_PROBE.overlap"
+    fi
+  else
+    exec "$GROVE_TEST_NODE" -e '
+      const { writeFileSync } = require("node:fs");
+      const probe = process.env.GROVE_TEST_OWNER_PROBE;
+      process.on("SIGTERM", () => {});
+      writeFileSync(probe, String(process.pid));
+      setTimeout(() => {
+        writeFileSync(probe + ".expired", "");
+        process.exit(42);
+      }, ${ownerProbeFallbackMs});
+    '
+  fi
+fi
+exec "$GROVE_TEST_REAL_GIT" "$@"
+`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv("GROVE_TEST_BLOCKED_TREE", cwd);
+  vi.stubEnv("GROVE_TEST_OWNER_PROBE", ownerProbeStarted);
+  vi.stubEnv("GROVE_TEST_NODE", process.execPath);
+  vi.stubEnv("GROVE_TEST_REAL_GIT", git);
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+
+  const requestId = "68c9028b-ca2e-492e-b2f2-cedd0ed93b96";
+  const search = api.searchText(id, "元の版", undefined, requestId);
+  const outcome = search.catch((error: unknown) => error);
+  const pid = await vi.waitFor(() => {
+    const childPid = Number(readFileSync(ownerProbeStarted, "utf8"));
+    expect(childPid).toBeGreaterThan(0);
+    return childPid;
+  });
+  const ownerProbeIsAlive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      throw error;
+    }
+  };
+
+  const save = api.write(id, "tracked.txt", "元の版\n", "保存した版\n");
+  api.cancelTextSearch(id, requestId);
+  try {
+    await save;
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(ownerProbeIsAlive()).toBe(false);
+    expect(existsSync(ownerProbeStarted + ".overlap")).toBe(false);
+    expect(existsSync(ownerProbeStarted + ".expired")).toBe(false);
+    expect(await api.read(id, "tracked.txt")).toBe("保存した版\n");
+  } finally {
+    await vi.waitFor(() => expect(ownerProbeIsAlive()).toBe(false), {
+      timeout: ownerProbeFallbackMs + 1000,
+    });
+  }
 });

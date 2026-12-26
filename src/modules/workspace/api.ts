@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import {
   readWorktreeLocation,
@@ -20,6 +21,10 @@ import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
+  const activeTextSearches = new Map<
+    string,
+    { id: string; requestId?: string; controller: AbortController }
+  >();
   async function ownedCwd(id: string) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo);
@@ -27,10 +32,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   // Queue before the first await. A read must observe earlier editor saves,
   // and ownership can change while waiting for the checkout.
-  async function queuedRead<T>(id: string, read: (cwd: string) => Promise<T>) {
+  async function queuedRead<T>(
+    id: string,
+    read: (cwd: string) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
     const { cwd, repo } = store.get(id);
     return withWorktreeLock(cwd, async () => {
-      await git.assertOwner(cwd, repo);
+      signal?.throwIfAborted();
+      await git.assertOwner(cwd, repo, undefined, undefined, signal);
+      signal?.throwIfAborted();
       return read(cwd);
     });
   }
@@ -62,8 +73,32 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
-    searchText: (id: string, query: string, cursor?: SearchTextCursor) =>
-      queuedRead(id, (cwd) => searchText(cwd, id, query, cursor)),
+    searchText: async (
+      id: string,
+      query: string,
+      cursor?: SearchTextCursor,
+      requestId?: string,
+    ) => {
+      const worktree = resolve(store.get(id).cwd);
+      activeTextSearches.get(worktree)?.controller.abort();
+      const controller = new AbortController();
+      activeTextSearches.set(worktree, { id, requestId, controller });
+      try {
+        return await queuedRead(
+          id,
+          (cwd) => searchText(cwd, id, query, cursor, controller.signal),
+          controller.signal,
+        );
+      } finally {
+        if (activeTextSearches.get(worktree)?.controller === controller)
+          activeTextSearches.delete(worktree);
+      }
+    },
+    cancelTextSearch: (id: string, requestId: string) => {
+      const active = activeTextSearches.get(resolve(store.get(id).cwd));
+      if (active?.id === id && active.requestId === requestId)
+        active.controller.abort();
+    },
     readWorktreeLocation: (location: WorktreeLocation) =>
       queuedRead(location.session, (cwd) =>
         readWorktreeLocation(cwd, location),

@@ -28,6 +28,7 @@ export async function* editorLines(
   content: string,
   fromLine: number,
   query?: string,
+  signal?: AbortSignal,
 ) {
   let start = content.charCodeAt(0) === 0xfeff ? 1 : 0;
   let line = 1;
@@ -38,6 +39,7 @@ export async function* editorLines(
     if (end >= nextYield) {
       nextYield = end + LINE_SCAN_CHUNK_UNITS;
       await yieldToEventLoop();
+      signal?.throwIfAborted();
     }
     const code = content.charCodeAt(end);
     if (code !== 10 && code !== 13 && end < content.length) continue;

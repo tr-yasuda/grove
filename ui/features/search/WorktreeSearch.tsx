@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { call } from "../../shared/bridge.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type {
   SearchTextCursor,
@@ -7,19 +8,25 @@ import type {
 import { Search } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
+import type { EditorLocation } from "../editor/FileEditor.tsx";
 
 export function WorktreeSearch({
+  session,
   scope,
   worktree,
   error,
-  search,
+  clearError,
   open,
 }: {
+  session: string;
   scope: string;
   worktree: string;
   error: string;
-  search: (query: string, cursor?: SearchTextCursor) => Promise<TextSearch>;
-  open: (location: WorktreeLocation) => Promise<boolean>;
+  clearError: () => void;
+  open: (
+    location: WorktreeLocation,
+    excerpt?: EditorLocation["excerpt"],
+  ) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
   const [report, setReport] = useState<{ query: string; data?: TextSearch }>();
@@ -28,6 +35,16 @@ export function WorktreeSearch({
   const [selected, select] = useState(0);
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const activeRequest = useRef<string | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      const cancelled = activeRequest.current;
+      activeRequest.current = undefined;
+      if (cancelled)
+        void call("cancelTextSearch", session, cancelled).catch(() => {});
+    },
+    [session],
+  );
   const listId = useId();
   const optionId = (index: number) => listId + "-" + index;
   const response = report?.query === query ? report : undefined;
@@ -53,27 +70,46 @@ export function WorktreeSearch({
   }
 
   async function submit(cursor?: SearchTextCursor) {
-    if (!query || pending || opening || composing.current) return;
+    if (!query || activeRequest.current || opening || composing.current) return;
+    const request = crypto.randomUUID();
+    activeRequest.current = request;
+    clearError();
     input.current?.focus();
     setReport(undefined);
     setPending(true);
     select(0);
     try {
-      setReport({ query, data: await search(query, cursor) });
+      const data = await call("searchText", session, query, cursor, request);
+      if (activeRequest.current === request) setReport({ query, data });
     } catch {
-      setReport({ query });
+      if (activeRequest.current === request) setReport({ query });
     } finally {
-      setPending(false);
+      if (activeRequest.current === request) {
+        activeRequest.current = undefined;
+        setPending(false);
+      }
     }
   }
 
   async function openResult(index: number) {
     const result = results[index];
     if (!result || opening || composing.current) return;
-    const { session, path, line, column, version } = result;
+    const {
+      session: resultSession,
+      path,
+      line,
+      column,
+      version,
+      before,
+      match,
+      after,
+    } = result;
     setOpening(true);
     try {
-      await open({ session, path, line, column, version });
+      await open(
+        { session: resultSession, path, line, column, version },
+        { before, match, after },
+      );
     } finally {
       setOpening(false);
     }

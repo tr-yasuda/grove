@@ -201,6 +201,34 @@ async function findInWorktree(page: Page, east: string, west: string) {
     "OK: 同名セッションを分離し、IME確定後の本文検索で版を再照合して一致行を編集し、検索中も未保存の内容を保持する",
   );
 
+  const longPath = join(east, "長い明細.txt");
+  const longText = "明細の見出し\n" + "x".repeat(12000) + "末尾の照合用の語\n";
+  writeFileSync(longPath, longText);
+  await openSearch();
+  await search.fill("末尾の照合用の語");
+  await search.press("Enter");
+  await dialog
+    .getByRole("option")
+    .filter({ hasText: "末尾の照合用の語" })
+    .waitFor();
+  await search.press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+  const excerpt = page
+    .getByRole("status")
+    .filter({ hasText: "2 行・12001 列" });
+  await excerpt.getByText("末尾の照合用の語", { exact: true }).waitFor();
+  await snapshot("ja-long-match");
+  await page.locator(".gc-host[aria-busy=false]").waitFor();
+  await page.locator(".gc-host :focus").first().waitFor({ state: "attached" });
+  await page.keyboard.insertText("確認済み");
+  await excerpt.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+s");
+  await saved.waitFor();
+  assert.equal(
+    readFileSync(longPath, "utf8"),
+    longText.replace("末尾", "確認済み末尾"),
+  );
+
   const viewport = page.viewportSize();
   assert(viewport);
   const changeLanguage = async (language: "ja" | "en") => {

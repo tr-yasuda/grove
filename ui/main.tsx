@@ -49,7 +49,6 @@ import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
-import { call } from "./shared/bridge.ts";
 import {
   type Action,
   restoreBindings,
@@ -150,8 +149,6 @@ function App() {
     showModal("");
     switch (command) {
       case "Find in worktree":
-        if (selectedSession) showModal(command);
-        break;
       case "Run tasks":
         showModal(command);
         break;
@@ -538,18 +535,30 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
-          ) : modal === "Find in worktree" && selectedSession ? (
-            <WorktreeSearch
-              key={id}
-              scope={`${selectedSession.name} · ${sessionContexts(sessions).get(id) ?? short(selectedSession.repo)}`}
-              worktree={selectedSession.cwd}
-              error={error}
-              search={(query, cursor) => {
-                reportError("");
-                return call("searchText", id, query, cursor);
-              }}
-              open={openWorktreeLocation}
-            />
+          ) : modal === "Find in worktree" ? (
+            selectedSession ? (
+              <WorktreeSearch
+                key={id}
+                session={id}
+                scope={`${selectedSession.name} · ${sessionContexts(sessions).get(id) ?? short(selectedSession.repo)}`}
+                worktree={selectedSession.cwd}
+                error={error}
+                clearError={() => reportError("")}
+                open={openWorktreeLocation}
+              />
+            ) : (
+              <section className="dialog">
+                <p>
+                  {tr(
+                    "作業ツリーを検索するにはセッションを開いてください。",
+                    "Open a session to search its worktree.",
+                  )}
+                </p>
+                <button type="button" onClick={() => action("New session")}>
+                  {ja("New session")}
+                </button>
+              </section>
+            )
           ) : ["Commands", "Search everywhere"].includes(modal) ? (
             <Palette
               plugins={pluginResults}
@@ -573,9 +582,7 @@ function App() {
               meta={meta}
               select={pick}
               commands={modal === "Commands"}
-              openWorktreeSearch={
-                selectedSession ? () => action("Find in worktree") : undefined
-              }
+              openWorktreeSearch={() => action("Find in worktree")}
               bindings={bindings}
             />
           ) : (

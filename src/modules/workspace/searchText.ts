@@ -83,16 +83,24 @@ export async function searchText(
   session: string,
   term: string,
   cursor?: SearchTextCursor,
+  signal?: AbortSignal,
 ): Promise<TextSearch> {
   const query = searchTextQuery.parse(term);
-  const listing = await git(cwd, [
-    "ls-files",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-    "--deduplicate",
-    "-z",
-  ]);
+  const listing = await git(
+    cwd,
+    [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--deduplicate",
+      "-z",
+    ],
+    undefined,
+    undefined,
+    signal,
+  );
+  signal?.throwIfAborted();
   const listingVersion = createHash("sha256")
     .update(JSON.stringify([session, query]))
     .update(listing)
@@ -118,6 +126,7 @@ export async function searchText(
   }
 
   for (let offset = cursor?.offset ?? 0; offset < listing.length;) {
+    signal?.throwIfAborted();
     const pathOffset = offset;
     if (paths++ === MAX_SEARCH_PATHS) return scanLimit(pathOffset);
     const end = listing.indexOf(0, offset);
@@ -132,16 +141,19 @@ export async function searchText(
       path = utf8(encodedPath);
       if (!isTextEditorPath(path)) continue;
       const file = await checked(cwd, path);
+      signal?.throwIfAborted();
       if (bytes + file.stat.size > MAX_SEARCH_BYTES)
         return scanLimit(pathOffset);
       bytes += file.stat.size;
       const buffer = await readCheckedBytes(file);
+      signal?.throwIfAborted();
       if (buffer.includes(0)) {
         if (previousPage) return changed;
         continue;
       }
       content = text(buffer);
     } catch (error) {
+      signal?.throwIfAborted();
       if (previousPage) return changed;
       // Tracked paths can be absent from the current worktree.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.omitted++;
@@ -157,6 +169,7 @@ export async function searchText(
       content,
       previousPage?.line ?? 1,
       query,
+      signal,
     )) {
       version ??= fileTextVersion(content);
       if (result.matches.length === MAX_MATCHED_LINES)
@@ -179,5 +192,6 @@ export async function searchText(
       });
     }
   }
+  signal?.throwIfAborted();
   return result;
 }
