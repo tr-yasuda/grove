@@ -46,14 +46,17 @@ export async function checkRecovery({
     wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
     wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
   }
-  async function focusEditorLine(selector: string) {
-    const coordinates = (await js(
-      `(()=>{const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(box.left+2),y:Math.round(box.top+box.height/2)}})()`,
-    )) as { x: number; y: number };
+  async function focusEditorLine(editor: "diff" | "file") {
+    const box = (await js(
+      editor === "diff"
+        ? "document.querySelector('.modified .view-lines .view-line').getBoundingClientRect().toJSON()"
+        : "document.querySelector('.gc-host .view-line').getBoundingClientRect().toJSON()",
+    )) as DOMRect;
     for (const type of ["mouseDown", "mouseUp"] as const)
       wc.sendInputEvent({
         type,
-        ...coordinates,
+        x: Math.round(box.left + 2),
+        y: Math.round(box.top + box.height / 2),
         button: "left",
         clickCount: 1,
       });
@@ -114,7 +117,7 @@ finally {window.confirm=confirm;}})()`);
     await wait(
       `document.querySelector('.modified .view-lines')?.textContent.includes('Hi') && ${state}?.textContent === '完了'`,
     );
-    await focusEditorLine(".modified .view-lines .view-line");
+    await focusEditorLine("diff");
     await wait("!!document.activeElement.closest('.modified')");
     press("Home");
     press("Down", ["shift"]);
@@ -134,7 +137,7 @@ finally {window.confirm=confirm;}})()`);
     await wait(
       "document.querySelector('.ask')?.textContent.includes('npm test')",
     );
-    await focusEditorLine(".gc-host .view-line");
+    await focusEditorLine("file");
     await wait("!!document.activeElement.closest('.gc-host')");
     press("Home");
     for (const letter of edit)
