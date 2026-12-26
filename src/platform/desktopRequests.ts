@@ -1,3 +1,4 @@
+import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -144,7 +145,10 @@ const requestSchemas = {
     z.int().positive(),
   ]),
   discard: z.tuple([sessionId, referenceId]),
-  diagnose: z.tuple([z.string()]),
+  diagnose: z.union([
+    z.tuple([z.string()]),
+    z.tuple([z.string(), javaInspection]),
+  ]),
   image: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
