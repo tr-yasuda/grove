@@ -84,6 +84,7 @@ export async function start() {
   );
   function resetRendererRequests() {
     service.cancelEslintChecks();
+    service.cancelNodeRuns();
     service.resetHttpRequests();
     service.resetReplacementPreview();
     service.cancelComposeRequests();
@@ -156,21 +157,20 @@ export async function start() {
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
   win.on("close", (e) => {
+    const running = service.tasks.size > 0 || service.hasActiveNodeRuns;
     discardKnownOutcomes = !service.tasks.size && service.hasPendingOutcomes;
     if (
       !confirmedCrashClose &&
-      (service.tasks.size || service.hasPendingOutcomes) &&
+      (running || service.hasPendingOutcomes) &&
       dialog.showMessageBoxSync(win, {
         type: "warning",
-        message: service.tasks.size
+        message: running
           ? dialogText("実行中のタスクを中断して終了しますか？")
           : dialogText("実行結果を保存せずに終了しますか？"),
         detail: pendingWarning(),
         buttons: [
           dialogText("作業に戻る"),
-          service.tasks.size
-            ? dialogText("中断して終了")
-            : dialogText("保存せずに終了"),
+          running ? dialogText("中断して終了") : dialogText("保存せずに終了"),
         ],
         defaultId: 0,
         cancelId: 0,

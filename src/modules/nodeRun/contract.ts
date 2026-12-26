@@ -1,0 +1,121 @@
+import { z } from "zod";
+import type { WorktreeLocation } from "../editor/location.ts";
+
+export const nodeRunOptions = z
+  .strictObject({
+    version: z.string().regex(/^[a-f0-9]{64}$/),
+    mode: z.enum(["run", "debug"]),
+    args: z
+      .array(
+        z
+          .string()
+          .max(1024)
+          .refine((arg) => !arg.includes("\0")),
+      )
+      .max(64),
+    breakpoints: z.array(z.int().positive()).max(32),
+  })
+  .refine(
+    ({ mode, breakpoints }) => mode === "debug" || breakpoints.length === 0,
+  );
+
+export type NodeRunOptions = z.infer<typeof nodeRunOptions>;
+export type NodeRunFailure =
+  | "unavailable"
+  | "changed"
+  | "busy"
+  | "failed"
+  | "inspector"
+  | "sourceChanged"
+  | "lineSeparators";
+export type NodeRunPreview = Pick<
+  NodeRunOptions,
+  "mode" | "args" | "breakpoints"
+> & {
+  kind: "ready";
+  token: string;
+  path: string;
+  cwd: string;
+  executable: string;
+};
+
+export type NodeRunPhase =
+  | "idle"
+  | "starting"
+  | "running"
+  | "paused"
+  | "moving"
+  | "stopping"
+  | "finished";
+export type NodeRunEvent =
+  | "start"
+  | "ready"
+  | "pause"
+  | "move"
+  | "resume"
+  | "stop"
+  | "close";
+
+export const nodeDebugMove = z.enum([
+  "resume",
+  "stepOver",
+  "stepInto",
+  "stepOut",
+]);
+export type NodeDebugMove = z.infer<typeof nodeDebugMove>;
+export type NodeBreakpoint = { line: number; bound: boolean };
+export type NodeDebugPause = {
+  id: string;
+  frames: {
+    functionName: string;
+    label: string;
+    line: number;
+    location?: WorktreeLocation;
+  }[];
+};
+export type NodeVariable = { scope: string; name: string; value: string };
+
+export type NodeRunState = {
+  id: string;
+  path: string;
+  mode: NodeRunOptions["mode"];
+  phase: NodeRunPhase;
+  stdout: string;
+  stderr: string;
+  clipped: boolean;
+  breakpoints?: NodeBreakpoint[];
+  pause?: NodeDebugPause;
+  stopped?: boolean;
+  exitCode?: number | null;
+  exitSignal?: string | null;
+  error?: NodeRunFailure;
+};
+
+export function advanceNodeRun(
+  phase: NodeRunPhase,
+  current: boolean,
+  pauseMatches: boolean,
+  event: NodeRunEvent,
+): NodeRunPhase {
+  if (event === "start" && (phase === "idle" || phase === "finished"))
+    return "starting";
+  if (!current) return phase;
+  switch (event) {
+    case "ready":
+      return phase === "starting" ? "running" : phase;
+    case "pause":
+      return phase === "starting" || phase === "running" || phase === "moving"
+        ? "paused"
+        : phase;
+    case "move":
+      return phase === "paused" && pauseMatches ? "moving" : phase;
+    case "resume":
+      return phase === "moving" ? "running" : phase;
+    case "stop":
+      return phase === "idle" || phase === "finished" ? phase : "stopping";
+    case "close":
+      return phase === "stopping" ? "finished" : phase;
+    default:
+      return phase;
+  }
+}
