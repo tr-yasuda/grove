@@ -1,3 +1,4 @@
+import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
@@ -15,6 +16,7 @@ import {
 } from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
+import { taskKeySchema } from "../modules/build/jobs.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
@@ -121,12 +123,7 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
-  compareJobs: z.tuple([
-    sessionId,
-    gitRevision,
-    gitRevision,
-    z.string().regex(/^[0-9a-f]{64}$/),
-  ]),
+  compareJobs: z.tuple([sessionId, gitRevision, gitRevision, taskKeySchema]),
   jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
@@ -160,6 +157,14 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  prepareEslint: fileRequest,
+  runEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(ESLINT_INPUT_MAX_BYTES),
+  ]),
+  cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
@@ -194,6 +199,13 @@ const requestSchemas = {
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
+  rerunTask: z.tuple([
+    sessionId,
+    z.int().positive(),
+    taskKeySchema,
+    gitRevision,
+  ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,

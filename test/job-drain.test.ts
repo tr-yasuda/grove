@@ -92,6 +92,7 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
     assert.match(output, /wrapper ready/);
     assert.deepEqual(job.evidence(revision), {
       command: definition.command,
+      taskKey: definition.key,
       ...finalDiagnostics,
     });
     if (action === "complete") assert.match(output, /終了コード 0/);
@@ -156,6 +157,7 @@ process.stderr.write(process.cwd()+"/src/main.ts:8:1");
     );
     assert.deepEqual(job.evidence(revision), {
       command: definition.command,
+      taskKey: definition.key,
       ...finalDiagnostics,
     });
   },
