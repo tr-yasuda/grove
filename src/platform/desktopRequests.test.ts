@@ -110,6 +110,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     image: [sessionId, false],
     bytecode: [sessionId, []],
     jobs: [""],
+    previewTaskRerun: [sessionId, 0],
+    rerunTask: [sessionId, 1, "not-a-job", comment.base],
     quintChecks: [sessionId, "model.qnt", "--help"],
     inspect: [null],
     worktreeUsage: [sessionId, "/foreign"],

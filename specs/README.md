@@ -148,7 +148,8 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 ## レビュー、検証履歴、作業ツリー
 
 - [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。
-- [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。
+- [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。履歴からの再実行ではセッション、保存済みタスクキー、確認したキー、実行可否を照合し、受付の16組を [jobResults.ts](jobResults.ts) から再生する。
+- [CompareJobs](CompareJobs.qnt) の起動経路は、確認した版の開始時と起動直前の一致、所有権、作業ディレクトリ、中断、新たに検出したタスクキーを [compareJobs.ts](compareJobs.ts) で検査する。開始時の版とタスクキーの組み合わせを加えたため、起動の照合は16組から64組、比較の受付・結果保存を含む照合は43組から91組になった。
 - [Worktree](Worktree.qnt) は再計測と別セッションの応答を含む15遷移を照合。実際のファイルシステムの変化はモデルに含めず一時リポジトリで検査する。
 
 ## 依存関係の検査

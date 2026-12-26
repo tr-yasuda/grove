@@ -1,4 +1,8 @@
 import { JobResultView } from "../build/JobResultView.tsx";
+import {
+  RerunTask,
+  taskDefinitionChangedMessage,
+} from "../build/RerunTask.tsx";
 import { memo } from "react";
 import type { Entry } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
@@ -6,6 +10,12 @@ import { FileCode2, TerminalSquare } from "../../shared/icons.ts";
 import { ja, tr } from "../../shared/ja.ts";
 const COLLAPSE_LOG_CHARS = 1_800;
 const LOG_SUMMARY_CHARS = 100;
+
+type TaskRerunControls = {
+  session: string;
+  blocked: boolean;
+  onStarted: () => void;
+};
 
 function parseReviewComments(text: string) {
   try {
@@ -31,6 +41,17 @@ function parseReviewComments(text: string) {
 
 function LogText({ event }: { event: Entry }) {
   const { text, kind } = event;
+  if (kind === "taskRerunTreeChanged")
+    return (
+      <pre>
+        {tr(
+          "確認後に作業ツリーが変わりました。履歴から再実行の確認を開き直してください。",
+          "The worktree changed after confirmation. Open the rerun confirmation again.",
+        )}
+      </pre>
+    );
+  if (kind === "taskRerunDefinitionChanged")
+    return <pre>{taskDefinitionChangedMessage()}</pre>;
   if (kind === "decision") {
     const decision = /^(#\d+) (accept|decline|cancel)$/.exec(text);
     return (
@@ -82,24 +103,33 @@ function LogText({ event }: { event: Entry }) {
 // IPC sends a fresh page on every stream flush. Compare scalar fields so
 // unchanged entries keep their DOM and skip formatting and review parsing.
 function ActivityRowContent(
-  activityEntry: Entry & { observed?: string; agent: string },
+  activityEntry: Entry & {
+    observed?: string;
+    agent: string;
+    taskRerun?: TaskRerunControls;
+  },
 ) {
+  const kind =
+    activityEntry.kind === "taskRerunTreeChanged" ||
+    activityEntry.kind === "taskRerunDefinitionChanged"
+      ? "error"
+      : activityEntry.kind;
   return (
-    <article className={activityEntry.kind}>
+    <article className={kind}>
       <div className="by">
-        {activityEntry.kind === "command" ? (
+        {kind === "command" ? (
           <TerminalSquare />
-        ) : activityEntry.kind === "file" ? (
+        ) : kind === "file" ? (
           <FileCode2 />
         ) : (
           <i />
         )}
-        {activityEntry.kind === "jobResult"
+        {kind === "jobResult"
           ? tr("タスク結果", "Task result")
-          : ["delta", "assistant"].includes(activityEntry.kind)
+          : ["delta", "assistant"].includes(kind)
             ? activityEntry.agent
-            : ja(activityEntry.kind)}
-        {activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
+            : ja(kind)}
+        {kind === "approval" && ` #${activityEntry.seq}`}
         <time>{clock(activityEntry.time)}</time>
       </div>
       {activityEntry.jobResult ? (
@@ -110,6 +140,9 @@ function ActivityRowContent(
         />
       ) : (
         <LogText event={activityEntry} />
+      )}
+      {activityEntry.taskRerun && (
+        <RerunTask {...activityEntry.taskRerun} sequence={activityEntry.seq} />
       )}
     </article>
   );
@@ -127,6 +160,7 @@ const ActivityRow = memo(
     previous.text === next.text &&
     previous.agent === next.agent &&
     previous.observed === next.observed &&
+    previous.taskRerun === next.taskRerun &&
     !!previous.jobResult === !!next.jobResult,
 );
 
@@ -136,11 +170,13 @@ export const ActivityLog = memo(function ActivityLog({
   agent = "Codex",
   filter,
   observed,
+  taskRerun,
 }: {
   events: Entry[];
   agent?: string;
   filter: string;
   observed?: string;
+  taskRerun?: TaskRerunControls;
 }) {
   const visibleEntries: Entry[] = [];
   for (const activityEntry of events) {
@@ -160,6 +196,12 @@ export const ActivityLog = memo(function ActivityLog({
           key={activityEntry.seq}
           {...activityEntry}
           observed={activityEntry.jobResult ? observed : undefined}
+          taskRerun={
+            activityEntry.jobResult?.taskKey &&
+            activityEntry.sid === taskRerun?.session
+              ? taskRerun
+              : undefined
+          }
         />
       ))}
       {!visibleEntries.length && (

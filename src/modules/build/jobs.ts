@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { read } from "../../git.ts";
+import { z } from "zod";
+
+export const taskKeySchema = z.string().regex(/^[0-9a-f]{64}$/);
 export type Job = {
   key: string;
   group: string;
