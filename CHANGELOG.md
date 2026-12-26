@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 (2026-12-26)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### その他の変更
+* feat(search): 作業ツリーの本文を検索して一致行を開けるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/31
+* feat(review): GitLab.com の公開 MR を確認して指摘を下書きに追加できるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/35
+* feat(build): 失敗した Vitest のテストを履歴から探して実行前の行を確認できるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/34
+* feat(workspace): セッションごとにファイルをブックマークして開き直せるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/30
+* feat(build): LCOV レポートからファイルごとの未実行行を確認できるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/36
+* feat(workspace): セッションごとに最近開いたファイルへ戻れるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/32
+* feat(editor): JavaScript と TypeScript の定義と参照を作業ツリーから探せるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/33
+* feat(editor): ファイル構造から未保存の定義にも移動できるようにする by @tr-yasuda in https://github.com/tr-yasuda/grove/pull/29
+
+
+**Full Changelog**: https://github.com/tr-yasuda/grove/compare/v0.2.0...v0.3.0
+
 ## 0.2.0 (2026-12-26)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
