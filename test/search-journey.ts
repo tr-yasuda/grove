@@ -181,6 +181,9 @@ async function findInWorktree(page: Page, east: string, west: string) {
     "西の請求 明細.[4]\n",
   );
 
+  const saveWarning = dialog.getByRole("alert").filter({
+    hasText: "編集中のファイルを保存してから、もう一度検索してください。",
+  });
   await page.keyboard.insertText("入力途中");
   await targetLine.filter({ hasText: /入力途中/ }).waitFor();
   await openSearch();
@@ -188,10 +191,19 @@ async function findInWorktree(page: Page, east: string, west: string) {
   await search.press("Enter");
   await match.waitFor();
   await search.press("Enter");
+  await saveWarning.waitFor();
+  await search.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await targetLine.filter({ hasText: /入力途中/ }).waitFor();
+  await openSearch();
+  await search.fill("east OK再開!");
+  await search.press("Enter");
   await dialog
-    .getByRole("alert")
-    .filter({ hasText: /編集中の内容を保存して/ })
+    .getByRole("option")
+    .filter({ hasText: "売上 [Q4] $price.ts" })
     .waitFor();
+  await search.press("Enter");
+  await saveWarning.waitFor();
   await search.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await targetLine.filter({ hasText: /入力途中/ }).waitFor();

@@ -925,3 +925,30 @@ it("本文検索から外部で追加されたファイルを開くと一覧を�
   expect(result.current.meta?.files).toContain("external.ts");
   expect(result.current.canvas.preview?.after).toBe("external");
 });
+
+it("別ファイルの照合中に編集が始まると、保存を案内して元のファイルに留まる", async () => {
+  const { result } = await openTwoReviews();
+  const readLocation = deferred<{ content: string }>();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "read") return "source";
+      if (method === "readWorktreeLocation") return readLocation.promise;
+      return invoke(method, ...args);
+    },
+  );
+  const confirmChange = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await act(async () => result.current.openView(true, "index.ts"));
+  const opening = result.current.openWorktreeLocation({
+    session: "bravo",
+    path: "src/result.ts",
+    line: 1,
+  });
+  result.current.canvas.dirty.current = true;
+  await act(async () => readLocation.resolve({ content: "destination" }));
+  expect(await opening).toBe(false);
+  expect(confirmChange).not.toHaveBeenCalled();
+  expect(result.current.current).toBe("index.ts");
+  expect(result.current.canvas.dirty.current).toBe(true);
+  expect(result.current.error).toContain("編集中のファイルを保存してから");
+});

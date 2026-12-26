@@ -378,19 +378,16 @@ export function useWorkspace() {
     excerpt?: EditorLocation["excerpt"],
   ) {
     if (!selectedSession || location.session !== id) return false;
-    const sameFile = editing && current === location.path;
     const canJump = () => {
       if (saving.current) return canLeaveFile();
-      if (sameFile && dirty.current) {
-        reportError(
-          tr(
-            "編集中の内容を保存してから、この行を開いてください。",
-            "Save your edits before opening this line.",
-          ),
-        );
-        return false;
-      }
-      return true;
+      if (!dirty.current) return true;
+      reportError(
+        tr(
+          "編集中のファイルを保存してから、もう一度検索してください。",
+          "Save the current file, then search again.",
+        ),
+      );
+      return false;
     };
     if (!canJump()) return false;
     const request = ++pendingLocation.current;
@@ -417,7 +414,7 @@ export function useWorkspace() {
       );
       return false;
     }
-    if (!canJump() || !canLeaveFile()) return false;
+    if (!canJump()) return false;
 
     dirty.current = false;
     requestedFileOpen.current = undefined;
