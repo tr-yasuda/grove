@@ -358,8 +358,9 @@ function App() {
               session: id,
               base: canvas.base,
               defaultBase: selectedSession?.base ?? "",
-              target: canvas.rev,
-              from: setBaseRevision,
+              target: comparisonReady ? canvas.rev : "",
+              pinnedTarget: !!target,
+              from: compare,
             }}
             key={JSON.stringify([id, editing])}
             editing={editing}
