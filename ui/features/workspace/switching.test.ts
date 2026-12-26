@@ -97,3 +97,16 @@ it("差分のパスで共有容量が埋まったら古い一覧からキャッ�
   expect(views.take("second")).toBeDefined();
   expect(views.take("third")).toBeDefined();
 });
+
+it("差分の版を識別する文字列もキャッシュの容量に合算する", () => {
+  const views = new Views();
+  const changes = deleted(10_000, 300).map((change) => ({
+    ...change,
+    version: "v".repeat(350),
+  }));
+  views.remember("review", {
+    ...review([]),
+    comparison: { key: "versions", changes },
+  });
+  expect(views.take("review")).toBeUndefined();
+});

@@ -54,6 +54,7 @@ export function FileEditor(props: FileEditorProps) {
 
   useLayoutEffect(() => {
     if (!host.current) return;
+    const container = host.current;
     const lang = language(path);
     const bufferKey = JSON.stringify([latest.current.session, path]);
     const model = editor.createModel(
@@ -102,11 +103,13 @@ export function FileEditor(props: FileEditorProps) {
         .catch((err) => setError(String(err)));
     }
     function loadRecovery() {
+      container.ariaBusy = "true";
       setRecoveryFailure("");
       pane.updateOptions({ readOnly: true });
       void getDraft(bufferKey)
         .then((d) => {
           if (model.isDisposed()) return;
+          container.ariaBusy = "false";
           if (d && d.text !== expected) recover(d);
           else {
             if (d) checkpoint();
@@ -115,6 +118,7 @@ export function FileEditor(props: FileEditorProps) {
         })
         .catch((e) => {
           if (model.isDisposed()) return;
+          container.ariaBusy = "false";
           // Never overwrite a recovery copy that we could not inspect.
           setRecoveryFailure(String(e));
         });

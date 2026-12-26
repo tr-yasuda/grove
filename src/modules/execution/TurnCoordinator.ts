@@ -147,6 +147,11 @@ export class TurnCoordinator {
     const task: Task = { cancelled: false, asks: [], agent: createAgent() };
     this.tasks.set(id, task);
 
+    let jobRevision: string | undefined;
+    const jobEvidence = () =>
+      jobRevision && task.agent instanceof LocalJob
+        ? task.agent.evidence(jobRevision)
+        : undefined;
     let finalized = false;
     const checkCancelled = () => {
       if (task.cancelled || this.tasks.get(id) !== task)
@@ -160,6 +165,7 @@ export class TurnCoordinator {
         state: "completed",
         reviewIds,
         bufferedOutput: bufferedOutput(),
+        jobEvidence: jobEvidence(),
       });
       finalized = true;
       task.asks = [];
@@ -218,6 +224,7 @@ export class TurnCoordinator {
           success: complete,
         });
       } else {
+        if (job) jobRevision = before;
         db.point(id, before, "Before");
         this.notify(id);
         checkCancelled();
@@ -243,6 +250,7 @@ export class TurnCoordinator {
           reviewIds,
           error: String(streamFailure ?? e),
           bufferedOutput: bufferedOutput(),
+          jobEvidence: jobEvidence(),
         });
         finalized = true;
       }

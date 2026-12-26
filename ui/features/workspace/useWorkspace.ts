@@ -284,7 +284,7 @@ export function useWorkspace() {
   useEffect(() => {
     let live = true;
     if (base && rev && !comparisonReady)
-      void call("changes", id, base, rev)
+      void call("changes", id, base, rev, true)
         .then((fileChanges) => {
           if (live) {
             setComparison({ key: comparisonKey, changes: fileChanges });

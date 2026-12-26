@@ -40,8 +40,15 @@ export function useWorkspaceKeys({
       composing = false;
       clearShiftPair();
     }
+    const independentDialog = () =>
+      !modal && !!document.querySelector("dialog[open]");
     function captureNavigation(event: KeyboardEvent) {
-      if (composing || isCompositionKey(event) || modal) {
+      if (
+        composing ||
+        isCompositionKey(event) ||
+        modal ||
+        independentDialog()
+      ) {
         clearShiftPair();
         return;
       }
@@ -103,6 +110,7 @@ export function useWorkspaceKeys({
       }
     }
     function handleKeyDown(event: KeyboardEvent) {
+      if (independentDialog()) return;
       if (
         composing ||
         isCompositionKey(event) ||
@@ -130,7 +138,7 @@ export function useWorkspaceKeys({
       }
     }
     function handleKeyUp(event: KeyboardEvent) {
-      if (composing || isCompositionKey(event)) {
+      if (composing || isCompositionKey(event) || independentDialog()) {
         clearShiftPair();
         return;
       }

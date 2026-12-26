@@ -1,3 +1,4 @@
+import type { JobEvidence } from "../build/jobResult.ts";
 import type { Store, BufferedOutput } from "../../store.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 
@@ -6,6 +7,7 @@ type Outcome = {
   reviewIds: string[];
   error?: string;
   bufferedOutput?: BufferedOutput;
+  jobEvidence?: JobEvidence;
 };
 type WriteKind = "result" | "checkpoint";
 type PendingWrites = Partial<Record<WriteKind, () => void>>;
@@ -46,10 +48,17 @@ export class TurnPersistence {
   }
   settle(
     sessionId: string,
-    { state, reviewIds, error, bufferedOutput }: Outcome,
+    { state, reviewIds, error, bufferedOutput, jobEvidence }: Outcome,
   ) {
     this.attempt(sessionId, "result", () =>
-      this.store.finish(sessionId, state, reviewIds, error, bufferedOutput),
+      this.store.finish(
+        sessionId,
+        state,
+        reviewIds,
+        error,
+        bufferedOutput,
+        jobEvidence,
+      ),
     );
   }
   checkpoint(sessionId: string, revision: string, time = Date.now()) {
