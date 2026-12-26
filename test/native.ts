@@ -12,11 +12,13 @@ import { createRequire } from "node:module";
 const electron: unknown = createRequire(import.meta.url)("electron");
 if (typeof electron !== "string") throw Error("Run this launcher via Node.js");
 const PHASE_TIMEOUT_MS = 60_000;
-execFileSync(
-  process.execPath,
-  [join(import.meta.dirname, "daily-journey.ts"), ...process.argv.slice(2)],
-  { stdio: "inherit", timeout: 2 * PHASE_TIMEOUT_MS },
-);
+for (const journey of ["daily-journey.ts", "http-request-native.ts"]) {
+  execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, journey), ...process.argv.slice(2)],
+    { stdio: "inherit", timeout: 2 * PHASE_TIMEOUT_MS },
+  );
+}
 const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");
 try {
