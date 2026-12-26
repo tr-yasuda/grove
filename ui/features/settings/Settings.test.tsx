@@ -35,6 +35,33 @@ it("未保存の編集があれば別の言語で再読み込みしない", asyn
   expect(localStorage.getItem("grove.locale")).toBeNull();
 });
 
+it("端末を開いた後は未保存の編集を残し、次回起動時の言語を選び直せる", () => {
+  const fail = vi.fn();
+  const settings = (
+    <Settings
+      dirty
+      hasOpenedTerminal
+      bindings={shortcuts}
+      bind={vi.fn()}
+      fail={fail}
+    />
+  );
+  try {
+    const first = render(settings);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "en" } });
+    expect(localStorage.getItem("grove.locale")).toBe("en");
+    first.unmount();
+    render(settings);
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("en");
+    expect(screen.getByRole("status").textContent).toContain("次回起動時");
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "ja" } });
+    expect(localStorage.getItem("grove.locale")).toBe("ja");
+    expect(fail).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem("grove.locale");
+  }
+});
+
 it("セッション移動とIME変換のキーは割り当てを拒否し、通常のTabは許可する", () => {
   const bind = vi.fn(),
     fail = vi.fn();

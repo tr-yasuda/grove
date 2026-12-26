@@ -107,6 +107,27 @@ it("未対応のRPCは拒否に必要なメソッドとIDを残し、解釈で�
     decodeMessage('{"method":"future/notification","params":false}'),
   ).toEqual({ method: "future/notification" });
 });
+it("認証以外の接続エラーや認証情報を含まない旧形式のエラーは元の文言を残す", () => {
+  const message = "provider unavailable";
+  for (const codexErrorInfo of [
+    undefined,
+    null,
+    { httpConnectionFailed: { httpStatusCode: 503 } },
+  ]) {
+    const error = { message, codexErrorInfo };
+    const warning = decodeMessage(
+      JSON.stringify({ method: "error", params: { error } }),
+    );
+    const completed = decodeMessage(
+      JSON.stringify({
+        method: "turn/completed",
+        params: { turn: { id: "turn", status: "failed", error } },
+      }),
+    );
+    expect(warning.params?.error).toEqual({ message });
+    expect(completed.params?.turn?.error).toEqual({ message });
+  }
+});
 it("承認に必要な情報を表示する前に入れ子の深さを制限する", () => {
   let context: unknown = false;
   for (let depth = 0; depth < 100; depth++) context = [context];

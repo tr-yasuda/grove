@@ -1,4 +1,6 @@
+import type { FileChange } from "../execution/agent.ts";
 export type { AgentEvent } from "../execution/agent.ts";
+export type PendingPatch = { json: string; changes: FileChange[] };
 export type RequestId = string | number;
 export type Question = {
   id: string;
@@ -6,7 +8,11 @@ export type Question = {
   isSecret?: boolean;
   options?: { label: string; description?: string }[];
 };
-export type Turn = { id: string; status: string; error?: { message: string } };
+export type TurnError = {
+  message: string;
+  authenticationRejected?: boolean;
+};
+export type Turn = { id: string; status: string; error?: TurnError };
 export type TurnItem = {
   id: string;
   type: string;
@@ -17,9 +23,11 @@ export type TurnItem = {
   aggregatedOutput?: string;
   tool?: string;
   server?: string;
-  changes?: { path: string }[];
+  changes?: FileChange[];
 };
 export type ServerParams = {
+  reason?: unknown;
+  willRetry?: boolean;
   threadId?: string;
   turnId?: string;
   turn?: Turn;
@@ -31,7 +39,7 @@ export type ServerParams = {
   permissions?: object;
   availableDecisions?: unknown[];
   delta?: string;
-  error?: { message: string };
+  error?: TurnError;
   message?: string;
 };
 export type ServerMessage = {

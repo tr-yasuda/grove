@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 // The launcher creates a unique profile so the test never touches a real session.
 import { app, dialog } from "electron";
 import { start } from "../out/desktop.js";
 import { logger } from "../out/platform/logger.js";
 
+const RENDERER_EXIT_TIMEOUT_MS = 15_000;
 const tmp = process.env.GROVE_TEST_DIR;
 assert(tmp && process.env.GROVE_FAKE === "1");
 const crashPhase = ["crash", "recover"].includes(process.env.GROVE_PHASE);
@@ -54,6 +58,68 @@ void app.whenReady().then(async () => {
       await assert.rejects(rpc("archive", s.id, "false"), /引数が不正/);
       assert.equal((await rpc("list"))[0].archived, 0);
       await js("document.querySelector('.backdrop')?.click()");
+      await wait(
+        "document.querySelector('.canvas .blank')?.textContent.includes('選択した2つの版に差分はありません')",
+      );
+      const { rev: beforeStaging } = await rpc("inspect", s.id);
+      const git = (...args) =>
+        execFileSync("git", args, { cwd: s.cwd, encoding: "utf8" });
+      writeFileSync(join(s.cwd, "main.ts"), "// old staged content\n");
+      git("add", "main.ts");
+      git("restore", "--source=HEAD", "--worktree", "main.ts");
+      const refresh = () =>
+        js("document.querySelector('[title=\"変更を再読み込み\"]').click()");
+      await refresh();
+      await wait(`document.querySelector('.work > output')?.getClientRects().length
+        && document.querySelector('.work > output code')?.textContent === 'git diff --cached --ignore-submodules=none'
+        && document.querySelector('.canvas .blank')?.textContent.includes('選択した2つの版に差分はありません')`);
+      assert.match(git("diff", "--cached"), /\+\/\/ old staged content/);
+      assert.equal((await rpc("inspect", s.id)).rev, beforeStaging);
+      const switchLocale = async (locale, warning) => {
+        await js("document.querySelector('[data-testid=settings]').click()");
+        const languageSelector = 'select[aria-label="言語 / Language"]';
+        await wait(
+          `!!document.querySelector(${JSON.stringify(languageSelector)})`,
+        );
+        await Promise.all([
+          once(wc, "did-finish-load", { signal: AbortSignal.timeout(5000) }),
+          js(`(() => {
+            const language = document.querySelector(${JSON.stringify(languageSelector)});
+            language.value = ${JSON.stringify(locale)};
+            language.dispatchEvent(new Event('change', { bubbles: true }));
+          })()`),
+        ]);
+        await wait(`document.documentElement.lang === ${JSON.stringify(locale)}
+          && document.querySelector('.sessions .selected')?.title === ${JSON.stringify(s.cwd)}
+          && document.querySelector('.work > output')?.textContent.includes(${JSON.stringify(warning)})`);
+      };
+      await switchLocale("en", "Staged changes differ from the worktree.");
+      const rendererUrl = wc.getURL();
+      const otherFile = join(tmp, "other-page.html");
+      writeFileSync(otherFile, "<title>Outside Grove</title>");
+      for (const destination of [
+        pathToFileURL(otherFile).href,
+        "https://example.invalid/",
+      ]) {
+        const [[event]] = await Promise.all([
+          once(wc, "will-navigate", { signal: AbortSignal.timeout(3000) }),
+          js(`location.assign(${JSON.stringify(destination)})`),
+        ]);
+        assert.equal(event.url, destination);
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(wc.getURL(), rendererUrl);
+      }
+      await switchLocale("ja", "ステージ済みの内容が作業ツリーと異なります。");
+      logger.info(
+        "PASS Electronの設定で言語を往復してもセッションは開いたままで、別のページへの移動は拒否する",
+      );
+      git("add", "main.ts");
+      await refresh();
+      await wait("!document.querySelector('.work > output')");
+      assert.equal((await rpc("inspect", s.id)).rev, beforeStaging);
+      logger.info(
+        "PASS 作業ツリーの差分が空でも、ステージに残る差分の確認方法がレビューに表示される",
+      );
       await rpc("run", s.id, "Create a greeting");
       await wait(
         "document.querySelector('.modified .view-lines')?.textContent.includes('Hi')",
@@ -171,12 +237,13 @@ void app.whenReady().then(async () => {
       const finishPwd = async (session, suffix, folder = "") => {
         const path = join(session.cwd, folder);
         const marker = "done" + (folder || "root");
-        // Match consecutive output lines, excluding prompts and command echoes.
         type(suffix + " && echo " + marker);
         press("Enter");
+        // Bash の Readline はコマンドのエコーと出力の間に貼り付けモード解除と CR を挟む。
+        const endPaste = JSON.stringify("\x1b[?2004l\r");
         const lines = JSON.stringify("\r\n" + path + "\r\n" + marker + "\r\n");
         await wait(
-          `window.streams[${JSON.stringify(session.id)}]?.includes(${lines})`,
+          `window.streams[${JSON.stringify(session.id)}]?.replaceAll(${endPaste}, "").includes(${lines})`,
         );
         await wait(
           `document.activeElement.closest('.xterm').querySelector('.xterm-rows').textContent.includes(${JSON.stringify(path + marker)})`,
@@ -229,6 +296,32 @@ void app.whenReady().then(async () => {
         }
         logger.info("PASS SHELL の指定を優先し、未設定時は zsh を起動する");
       }
+      await js("document.querySelector('[data-testid=settings]').click()");
+      await wait(
+        "!!document.querySelector('select[aria-label=\"言語 / Language\"]')",
+      );
+      await js(`(() => {
+        const language = document.querySelector('select[aria-label="言語 / Language"]');
+        language.value = "en";
+        language.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await wait(
+        "document.querySelector('.dialog')?.textContent.includes('次回起動時')",
+      );
+      assert.equal(await js("document.documentElement.lang"), "ja");
+      assert.equal(await js("localStorage.getItem('grove.locale')"), "en");
+      await rpc(
+        "input",
+        other.id,
+        `awk 'BEGIN { for (i=0; i<131072; i++) print "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; print "finished-" i }'\r`,
+      );
+      await wait(
+        `window.streams[${JSON.stringify(other.id)}].includes("finished-131072")`,
+      );
+      await wait(
+        "Array.from(document.querySelectorAll('.xterm-rows')).some(rows => rows.textContent.includes('donealpha'))",
+      );
+      logger.info("PASS 言語変更後も端末の表示と非表示の端末の出力が保たれる");
       logger.info(
         "PASS Ctrl+TabとCtrl+Shift+Tabで切り替えても各端末の作業ディレクトリと入力途中のコマンドが残る",
       );
@@ -236,7 +329,7 @@ void app.whenReady().then(async () => {
         "PASS Electronの画面からpreloadとIPCを介してworktree、Codexの代替プロセス、Monaco、レビュー、端末を操作できる",
       );
     } else {
-      await js("document.querySelector('[aria-label=プラグイン]').click()");
+      await js("document.querySelector('[aria-label=Plugins]').click()");
       await wait("!!document.querySelector('dialog form input[name=root]')");
       await js("document.querySelector('.backdrop').click()");
       const s = (await rpc("list")).find(
@@ -246,34 +339,47 @@ void app.whenReady().then(async () => {
       await wait(
         `document.querySelector('.sessions .selected')?.title === ${JSON.stringify(s.cwd)}`,
       );
+      assert.equal(await js("document.documentElement.lang"), "en");
       assert.equal(s.state, "completed");
       const d = await rpc("detail", s.id);
       assert(d.notes[0].sent > 0);
       await wait(
         "document.querySelector('.modified .view-lines')?.textContent.includes('world!')",
       );
-      await js(`${sinceReview}.click()`);
+      await js(`${buttonByText("Since last review")}.click()`);
       await wait(
         "document.querySelector('.original .view-lines')?.textContent.includes('Hi')",
       );
       logger.info(
         "PASS Electronを再起動するとSQLiteに保存したセッションとレビュー済みの差分が復元される",
       );
-      // Only automate the user's native dialog choice. Let Electron actually
-      // lose the renderer and require shutdown through the normal close path.
-      let crashPrompts = 0;
+      const crashPrompts = [];
       dialog.showMessageBoxSync = (_parent, options) => {
-        assert.equal(options.type, "error");
-        assert.equal(options.cancelId, 0);
-        assert.match(options.buttons[1], /閉じる|Close/);
-        crashPrompts++;
+        crashPrompts.push(options);
         return 1;
       };
-      win.once("closed", () => {
-        assert.equal(crashPrompts, 1);
-        logger.info("PASS レンダラーの異常終了後にウィンドウを閉じられる");
-      });
-      wc.forcefullyCrashRenderer();
+      const rendererPid = wc.getOSProcessId();
+      assert(Number.isInteger(rendererPid) && rendererPid > 1);
+      assert.notEqual(rendererPid, process.pid);
+      assert.equal(
+        app.getAppMetrics().find(({ pid }) => pid === rendererPid)?.type,
+        "Tab",
+        "テストウィンドウのレンダラープロセスを確認できません。",
+      );
+      const signal = AbortSignal.timeout(RENDERER_EXIT_TIMEOUT_MS);
+      const shutdown = Promise.all([
+        once(wc, "render-process-gone", { signal }),
+        once(win, "closed", { signal }),
+      ]);
+      // forcefullyCrashRenderer() がコアダンプで止まる Linux 環境でも、レンダラー終了後の処理を検査する。
+      process.kill(rendererPid, "SIGKILL");
+      const [[, details]] = await shutdown;
+      assert.equal(details.reason, "killed");
+      assert.equal(crashPrompts.length, 1);
+      assert.equal(crashPrompts[0].type, "error");
+      assert.equal(crashPrompts[0].cancelId, 0);
+      assert.match(crashPrompts[0].buttons[1], /閉じる|Close/);
+      logger.info("PASS レンダラーの異常終了後にウィンドウを閉じられる");
       return;
     }
     win.close();
