@@ -20,6 +20,7 @@ type PreviewSource = {
   base: string;
   rev: string;
   canReload: () => boolean;
+  onFileOpened: (path: string) => void;
   reportError: (message: string) => void;
 };
 
@@ -31,6 +32,7 @@ export function usePreview({
   base,
   rev,
   canReload,
+  onFileOpened,
   reportError,
 }: PreviewSource) {
   const [preview, setPreview] = useState<Preview>();
@@ -133,6 +135,7 @@ export function usePreview({
       .then((content) => {
         if (request !== reloadRequest.current) return;
         replacePreview({ ...content, key });
+        if (editing && id && !isImage) onFileOpened(current);
       })
       .catch((error) => {
         if (request === reloadRequest.current) setWarning(String(error));

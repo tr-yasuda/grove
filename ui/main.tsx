@@ -14,6 +14,7 @@ import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
 import { Settings } from "./features/settings/Settings.tsx";
+import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import {
   activityPane,
@@ -36,6 +37,7 @@ import {
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
+  History,
   PanelsTopLeft,
   PluginsIcon,
   RefreshCw,
@@ -99,6 +101,7 @@ function App() {
     current,
     openView,
     files,
+    recentFiles,
     cycleSession,
     compare,
     openNote,
@@ -359,6 +362,15 @@ function App() {
             </button>
             <button
               type="button"
+              title={ja("Recent files")}
+              aria-label={ja("Recent files")}
+              disabled={!selectedSession}
+              onClick={() => showModal("Recent files")}
+            >
+              <History aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               title={ja("Refresh changes")}
               onClick={() => action("Refresh changes")}
             >
@@ -531,6 +543,19 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
+          ) : modal === "Recent files" ? (
+            <RecentFilesList
+              paths={recentFiles}
+              files={meta?.files}
+              checking={updating || canvas.comparing}
+              current={
+                editing && !canvas.warning && canvas.preview?.key === canvas.key
+                  ? current
+                  : undefined
+              }
+              open={(path) => openView(true, path)}
+              close={closeModal}
+            />
           ) : ["Commands", "Search everywhere"].includes(modal) ? (
             <Palette
               plugins={pluginResults}

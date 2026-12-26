@@ -155,7 +155,7 @@ async function openTwoReviews() {
       }
     },
   };
-  const { result } = renderHook(useWorkspace);
+  const { result, unmount } = renderHook(useWorkspace);
   const navigate = (id: string) => act(async () => result.current.navigate(id));
   const preview = () => result.current.canvas.preview?.after;
   await waitFor(() => expect(preview()).toBe("alpha-1"));
@@ -169,6 +169,7 @@ async function openTwoReviews() {
   vi.useFakeTimers();
   return {
     result,
+    unmount,
     navigate,
     preview,
     revisions,
@@ -435,6 +436,7 @@ it("別のファイルを読み込み中に元のファイルに戻っても古�
   expect(preview()).toBeUndefined();
   await act(async () => reopened.resolve("changed on disk"));
   expect(preview()).toBe("changed on disk");
+  expect(result.current.recentFiles).toEqual(["index.ts"]);
 });
 
 it("固定した比較と対象版を保ったまま同じ差分の取得を再試行する", async () => {
@@ -775,4 +777,39 @@ it("変更前後の本文がUTF-16で合計8MiBを超える比較は別のファ
   await open("b.ts");
   await open("a.ts");
   expect(readDiff).toHaveBeenCalledTimes(3);
+});
+
+it("読み込みに成功したファイルをセッション別に記録し、再起動後も開いた順に表示する", async () => {
+  const { result, navigate, unmount } = await openTwoReviews();
+  const previousInvoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "read" ? args.join("/") : previousInvoke(method, ...args),
+  );
+  await navigate("alpha");
+  await act(async () => result.current.openView(true, "index.ts"));
+  await act(async () => result.current.openView(true, "nested/index.ts"));
+  expect(result.current.recentFiles).toEqual(["nested/index.ts", "index.ts"]);
+  await act(async () => result.current.openView(true, "index.ts"));
+  expect(result.current.recentFiles).toEqual(["index.ts", "nested/index.ts"]);
+  await navigate("bravo");
+  expect(result.current.recentFiles).toEqual([]);
+  await act(async () => result.current.openView(true, "index.ts"));
+  expect(result.current.canvas.preview?.after).toBe("bravo/index.ts");
+  expect(result.current.recentFiles).toEqual(["index.ts"]);
+  await navigate("alpha");
+  expect(result.current.canvas.preview?.after).toBe("alpha/index.ts");
+  expect(result.current.recentFiles).toEqual(["index.ts", "nested/index.ts"]);
+  unmount();
+  vi.useRealTimers();
+
+  const reopened = renderHook(useWorkspace);
+  expect(reopened.result.current.recentFiles).toEqual([
+    "index.ts",
+    "nested/index.ts",
+  ]);
+  await waitFor(() =>
+    expect(reopened.result.current.canvas.preview?.after).toBe(
+      "alpha/index.ts",
+    ),
+  );
 });

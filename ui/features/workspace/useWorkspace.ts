@@ -10,6 +10,7 @@ import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
+import { useRecentFiles } from "./recentFiles.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
@@ -33,6 +34,7 @@ export function useWorkspace() {
   const [sessions, setSessions] = useState<Session[]>([]),
     [id, selectSession] = usePref("current", "");
   const selectedSession = sessions.find((session) => session.id === id);
+  const { recentFiles, rememberFile } = useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
   const [archive, showArchive] = usePref("archive", false);
@@ -336,6 +338,7 @@ export function useWorkspace() {
     base,
     rev,
     canReload: () => !dirty.current && !saving.current,
+    onFileOpened: rememberFile,
     reportError,
   });
   const reviewFailure =
@@ -471,6 +474,7 @@ export function useWorkspace() {
     current,
     openView,
     files,
+    recentFiles,
     cycleSession,
     compare,
     openNote,
@@ -481,6 +485,9 @@ export function useWorkspace() {
       preview,
       key,
       isImage,
+      imageOpened: () => {
+        if (id && current) rememberFile(current);
+      },
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

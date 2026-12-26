@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, it, expect, vi } from "vitest";
-import { writePreference } from "./preferenceStorage.ts";
+import { readPreference, writePreference } from "./preferenceStorage.ts";
 import {
   REVIEW_BYTES,
   REVIEW_RECORDS,
@@ -43,6 +43,82 @@ it("容量不足なら古いレビュー記録から解放し、既存の下書�
   } finally {
     spy.mockRestore();
   }
+});
+
+it("保存容量が足りない依頼は最近開いたファイルの履歴を解放して再試行し、レビューと別の下書きを残す", () => {
+  const recent = "grove.recentFiles";
+  const review = "grove.lastReview.other";
+  const prompt = "draftpriority";
+  const warn = vi.fn();
+  vi.stubGlobal("alert", warn);
+  writeReview(review, "a".repeat(40));
+  localStorage.setItem(
+    recent,
+    JSON.stringify([{ sessionId: "session", paths: ["foo.ts"] }]),
+  );
+  localStorage.setItem("draftother", JSON.stringify("別の依頼"));
+  const original = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key === prompt && this.getItem(recent))
+      throw new DOMException("full", "QuotaExceededError");
+    original.call(this, key, value);
+  });
+
+  expect(writePreference(prompt, "新しい依頼")).toBe(true);
+  expect(localStorage.getItem(recent)).toBeNull();
+  expect(readReview(review)).toBe("a".repeat(40));
+  expect(localStorage.getItem("draftother")).toBe(JSON.stringify("別の依頼"));
+  expect(localStorage.getItem(prompt)).toBe(JSON.stringify("新しい依頼"));
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it.each([
+  { key: "selected", write: writePreference, read: readPreference },
+  {
+    key: "grove.plan.draft.session",
+    write: writePreference,
+    read: readPreference,
+  },
+  { key: "grove.lastReview.session", write: writeReview, read: readReview },
+])(
+  "容量不足の際に履歴だけを解放して $key を保存する",
+  ({ key, write, read }) => {
+    const recent = "grove.recentFiles";
+    const other = "grove.lastReview.other";
+    localStorage.setItem(recent, "[]");
+    writeReview(other, "a".repeat(40));
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      keyToSave,
+      value,
+    ) {
+      if (keyToSave === key && this.getItem(recent) !== null)
+        throw new DOMException("full", "QuotaExceededError");
+      original.call(this, keyToSave, value);
+    });
+
+    expect(write(key, "b".repeat(40))).toBe(true);
+    expect(localStorage.getItem(recent)).toBeNull();
+    expect(read(key)).toBe("b".repeat(40));
+    expect(readReview(other)).toBe("a".repeat(40));
+  },
+);
+
+it("最近開いたファイルの履歴を保存できなくても下書きの保存失敗を通知しない", () => {
+  const warn = vi.fn();
+  vi.stubGlobal("alert", warn);
+  localStorage.setItem("draftother", JSON.stringify("別の依頼"));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(writePreference("grove.recentFiles", [])).toBe(false);
+  expect(localStorage.getItem("draftother")).toBe(JSON.stringify("別の依頼"));
+  expect(warn).not.toHaveBeenCalled();
 });
 
 it("旧形式の確認状況も起動時の整理対象とし、他の設定は残す", () => {
