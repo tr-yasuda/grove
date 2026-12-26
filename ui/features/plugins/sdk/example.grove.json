@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "examples.folders",
+  "name": "Change folders",
+  "version": "1.0.0",
+  "description": "変更ファイルをディレクトリごとに集計します。Groups changes by directory.",
+  "permissions": ["changes"],
+  "commands": [{ "id": "count", "title": "変更を集計 / Group changes" }],
+  "settings": [
+    { "id": "root", "title": "ルートの表示名 / Root label", "initial": "." }
+  ],
+  "source": "function activate({changes,settings}){const counts=new Map();for(const {path} of changes){const dir=path.includes('/')?path.slice(0,path.lastIndexOf('/')):settings.root;counts.set(dir,(counts.get(dir)??0)+1)}return [...counts].map(([name,count])=>name+' · '+count).join('\\n')||'0'}"
+}

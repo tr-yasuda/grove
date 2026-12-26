@@ -16,7 +16,7 @@ export function Modal({
     const prior = document.activeElement;
     const field =
       dialog.querySelector<HTMLElement>(
-        "input:not([disabled]),textarea,select:not([disabled])",
+        "input:not([disabled]):not([hidden]),textarea,select:not([disabled])",
       ) ??
       dialog.querySelector<HTMLElement>(
         "button:not(.backdrop):not(.toast):not([disabled])",
