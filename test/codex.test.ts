@@ -164,7 +164,7 @@ test(
       noop,
     );
     await agent.run("already completed", undefined, {
-      prepare: async () => noop,
+      prepare: async (dispatch) => dispatch(),
       success: () => log.push("committed"),
     });
     assert.deepEqual(log, ["delta:届いた", "delta:\n\n", "committed"]);
@@ -188,9 +188,9 @@ test(
         let prepared = false;
         await assert.rejects(
           fixtureCodex(noop, noop).run("unused", undefined, {
-            prepare: async () => {
+            prepare: async (dispatch) => {
               prepared = true;
-              return noop;
+              dispatch();
             },
             success: noop,
           }),
@@ -355,7 +355,7 @@ test(
   async () => {
     const acknowledgeCompletion = vi.fn<() => void>();
     await fixtureCodex(noop, noop).run("pipe-success", undefined, {
-      prepare: async () => noop,
+      prepare: async (dispatch) => dispatch(),
       success: acknowledgeCompletion,
     });
     expect(acknowledgeCompletion).toHaveBeenCalledOnce();
@@ -399,7 +399,7 @@ test(
   async () => {
     const acknowledgeCompletion = vi.fn<() => void>();
     await fixtureCodex(noop, noop).run("final without newline", undefined, {
-      prepare: async () => noop,
+      prepare: async (dispatch) => dispatch(),
       success: acknowledgeCompletion,
     });
     expect(acknowledgeCompletion).toHaveBeenCalledOnce();

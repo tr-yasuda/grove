@@ -158,3 +158,28 @@ it("IMEの変換中にフラグのないキーが届いても、検索・ペイ�
   fireEvent.keyDown(field, { key: "Tab", ctrlKey: true });
   expect(cycleSession).toHaveBeenCalledExactlyOnceWith(false);
 });
+
+it.each([false, true])(
+  "GitHub 表示中も中央ペインに F6 で移動する（逆順 %s）",
+  (reverse) => {
+    render(
+      <>
+        <Harness action={vi.fn()} />
+        <section data-github-panel>
+          <button className="selected" disabled>
+            処理中
+          </button>
+          <button>再読み込み</button>
+        </section>
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "再読み込み" });
+    Object.defineProperty(button.parentElement, "getClientRects", {
+      value: () => [new DOMRect()],
+    });
+    const editor = screen.getByRole("textbox");
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "F6", shiftKey: reverse });
+    expect(document.activeElement).toBe(button);
+  },
+);

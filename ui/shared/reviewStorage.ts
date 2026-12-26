@@ -34,6 +34,14 @@ export function readReview(key: string): unknown {
   }
 }
 
+export function readReviewPoint(session: string) {
+  const value = readReview("grove.lastReview." + session);
+  return typeof value === "string" &&
+    /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
+    ? value
+    : "";
+}
+
 function records() {
   const rows: RecordSize[] = [];
   for (let i = 0; i < localStorage.length; i++) {

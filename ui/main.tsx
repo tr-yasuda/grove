@@ -1,7 +1,7 @@
 import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
 import { usePlugins } from "./features/plugins/registry.ts";
-import { PullPanel } from "./features/github/PullPanel.tsx";
+import { Plan } from "./features/planning/Plan.tsx";
 import {
   PluginResult,
   type Invocation,
@@ -274,10 +274,10 @@ function App() {
         </button>
         <button
           type="button"
-          disabled={!selectedSession}
-          onClick={() => showModal("GitHub")}
+          disabled={!selectedSession || !!selectedSession.archived}
+          onClick={() => showModal("Dependencies")}
         >
-          GitHub
+          {tr("依存関係", "Dependencies")}
         </button>
         <button
           type="button"
@@ -370,8 +370,9 @@ function App() {
               session: id,
               base: canvas.base,
               defaultBase: selectedSession?.base ?? "",
-              target: canvas.rev,
-              from: setBaseRevision,
+              target: comparisonReady ? canvas.rev : "",
+              pinnedTarget: !!target,
+              from: compare,
             }}
             key={JSON.stringify([id, editing])}
             editing={editing}
@@ -395,6 +396,7 @@ function App() {
         />
         {selectedSession ? (
           <Activity
+            onCreated={activateSession}
             promptShortcut={bindings["Focus prompt"]}
             key={id}
             detail={detail}
@@ -418,6 +420,7 @@ function App() {
         />
         <section className="panel work">
           <ReviewToolbar
+            session={id}
             partial={
               selectedSession &&
               !selectedSession.archived &&
@@ -499,18 +502,24 @@ function App() {
                 {tr("対象が変わりました", "Context changed")}
               </section>
             )
-          ) : modal === "GitHub" ? (
-            <PullPanel
-              key={id}
-              id={id}
-              disabled={active || !!selectedSession?.archived}
-            />
+          ) : modal === "Dependencies" ? (
+            <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
+                quint={
+                  meta && {
+                    files: meta.files,
+                    current,
+                    open: (path) => openView(true, path),
+                    events: detail.events,
+                    observed: meta.rev,
+                  }
+                }
                 key={id}
                 id={id}
                 repo={selectedSession.repo}
+                points={detail.points}
                 busy={active || !!selectedSession.archived}
                 done={() => {
                   setHistoryCursor(undefined);

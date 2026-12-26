@@ -38,6 +38,7 @@ for await (const line of createInterface({input:process.stdin})) {
     resume=method==='thread/resume'
     if(resume) assert.equal(params.threadId,threadId)
     else assert.equal(method,'thread/start')
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='change tree') writeFileSync('code.ts','changed during setup\n',{flag:'a'})
     send({id,result:{thread:{id:threadId},cwd:process.cwd()}})
     phase='turn/start'
   }else if(phase==='turn/start'){
@@ -45,6 +46,16 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.equal(params.threadId,threadId)
     const text=params.input[0].text
     if(process.env.GROVE_FIXTURE_REVIEW_LOG) writeFileSync(process.env.GROVE_FIXTURE_REVIEW_LOG,JSON.stringify(params.input)+"\n",{flag:"a"})
+    if(text==='usage'){
+      const counts={totalTokens:19,inputTokens:13,cachedInputTokens:6,outputTokens:6,reasoningOutputTokens:1}
+      const tokenUsage={total:counts,last:counts,modelContextWindow:8192}
+      notify('thread/tokenUsage/updated',{tokenUsage})
+      send({id,result:{turn:{id:turnId,status:'inProgress'}}})
+      notify('thread/tokenUsage/updated',{turnId:'other',tokenUsage})
+      send({method:'account/rateLimits/updated',params:{rateLimits:{limitId:'codex',primary:{usedPercent:27,resetsAt:1900000000},private:'secret'}}})
+      finish()
+      continue
+    }
     if(text==='already completed'){
       notify('item/agentMessage/delta',{turnId:'foreign',itemId:'m',delta:'not ours'})
       notify('item/agentMessage/delta',{itemId:'m',delta:'届いた'})

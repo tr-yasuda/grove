@@ -169,6 +169,36 @@ it.each([true, false])(
   },
 );
 
+it("確認済みの件数を変えずに表示中の版を記録し、同じ版とも比較できる", () => {
+  const from = vi.fn();
+  const flushDraftStorage = vi.fn(async () => {});
+  vi.stubGlobal("grove", { flushDraftStorage });
+  const target = "e".repeat(40);
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      current="a"
+      changes={[{ path: "a", oldPath: "a", status: "M", version: "one" }]}
+      review={{
+        session: "direct",
+        base: "main",
+        defaultBase: "main",
+        target,
+        from,
+      }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "この版をレビュー済みにする" }),
+  );
+  expect(screen.getByRole("checkbox", { name: "確認済み 0/1" })).toBeTruthy();
+  expect(flushDraftStorage).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "前回レビュー以降" }));
+  expect(from).toHaveBeenCalledWith(target);
+  localStorage.clear();
+});
+
 it("確認済みの版を再起動後も保持し、更新されたファイルだけを再表示して前回の版と比較できる", () => {
   localStorage.clear();
   const from = vi.fn();
@@ -191,7 +221,9 @@ it("確認済みの版を再起動後も保持し、更新されたファイル�
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
   pane.rerender(<Tree {...props} current="b" />);
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
-  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "この版をレビュー済みにする" }),
+  );
   pane.unmount();
   const updated = {
     ...props,
@@ -202,7 +234,7 @@ it("確認済みの版を再起動後も保持し、更新されたファイル�
   fireEvent.click(screen.getByRole("button", { name: "未確認のみ" }));
   expect(screen.queryByTitle("a")).toBeNull();
   expect(screen.getByRole("button", { name: /b · 確認後に変更/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "前回レビューから" }));
+  fireEvent.click(screen.getByRole("button", { name: "前回レビュー以降" }));
   expect(from).toHaveBeenCalledExactlyOnceWith(target);
   resumed.rerender(
     <Tree
@@ -213,8 +245,10 @@ it("確認済みの版を再起動後も保持し、更新されたファイル�
     />,
   );
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
-  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
-  fireEvent.click(screen.getByRole("button", { name: "基準に戻す" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "この版をレビュー済みにする" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "すべての変更" }));
   expect(from).toHaveBeenLastCalledWith("");
   resumed.rerender(
     <Tree
@@ -223,7 +257,7 @@ it("確認済みの版を再起動後も保持し、更新されたファイル�
       current="a"
     />,
   );
-  expect(screen.queryByRole("button", { name: "前回レビューから" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "前回レビュー以降" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "確認済み 0/2" })).toBeTruthy();
   localStorage.clear();
 });
@@ -257,7 +291,7 @@ it("キーボードで比較元を切り替えると、読み込み中も変更�
   );
   try {
     const pane = render(tree("main"));
-    screen.getByRole("button", { name: "前回レビューから" }).focus();
+    screen.getByRole("button", { name: "前回レビュー以降" }).focus();
     await user.keyboard("{Enter}");
     expect(from).toHaveBeenLastCalledWith(baseline);
     pane.rerender(tree(baseline, true));
@@ -266,14 +300,14 @@ it("キーボードで比較元を切り替えると、読み込み中も変更�
     pane.rerender(tree(baseline));
     await user.tab();
     expect(document.activeElement).toBe(screen.getByTitle(change.path));
-    screen.getByRole("button", { name: "基準に戻す" }).focus();
+    screen.getByRole("button", { name: "すべての変更" }).focus();
     await user.keyboard(" ");
     expect(from).toHaveBeenLastCalledWith("");
     pane.rerender(tree("main"));
     expect(document.activeElement).toBe(screen.getByTitle(change.path));
     const otherPane = render(<button type="button">Agent</button>);
     const agent = otherPane.getByText("Agent");
-    await user.click(screen.getByRole("button", { name: "前回レビューから" }));
+    await user.click(screen.getByRole("button", { name: "前回レビュー以降" }));
     agent.focus();
     pane.rerender(tree(baseline));
     expect(document.activeElement).toBe(agent);
@@ -308,7 +342,9 @@ it("保存上限を超える確認状況は画面内に残し、一時的な状�
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
   expect(screen.getByRole("checkbox", { name: "確認済み 1/1" })).toBeTruthy();
   expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "この版をレビュー済みにする" }),
+  );
   expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
   expect(screen.queryByText(/確認状況を保存できません/)).toBeNull();
@@ -338,7 +374,9 @@ it("完了地点の保存失敗は再試行に成功すると解消し、未保�
     />,
   );
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
-  const save = screen.getByRole("button", { name: "レビュー完了を記録" });
+  const save = screen.getByRole("button", {
+    name: "この版をレビュー済みにする",
+  });
   const spy = vi
     .spyOn(Storage.prototype, "setItem")
     .mockImplementationOnce(() => {
@@ -350,7 +388,7 @@ it("完了地点の保存失敗は再試行に成功すると解消し、未保�
     fireEvent.click(save);
     expect(screen.queryByText(/記録できません|失われます/)).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "レビュー完了を記録" }),
+      screen.queryByRole("button", { name: "この版をレビュー済みにする" }),
     ).toBeNull();
     expect(localStorage.getItem("grove.lastReview.retry")).toContain(
       review.target,
@@ -380,14 +418,14 @@ it("保存上限で削除された完了地点は表示中の比較元からも�
       />,
     );
     expect(
-      screen.getByRole("button", { name: "前回レビューから" }),
+      screen.getByRole("button", { name: "前回レビュー以降" }),
     ).toBeTruthy();
     act(() => {
       for (let i = 0; i < REVIEW_RECORDS; i++)
         writeReview("grove.lastReview." + i, "c".repeat(40));
     });
     expect(
-      screen.queryByRole("button", { name: "前回レビューから" }),
+      screen.queryByRole("button", { name: "前回レビュー以降" }),
     ).toBeNull();
   } finally {
     localStorage.clear();
@@ -417,7 +455,7 @@ it("読めないパスを操作対象から外し、残りを確認してもレ�
   expect(screen.getAllByTestId("change")).toHaveLength(1);
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み 0\/2/ }));
   expect(
-    screen.queryByRole("button", { name: "レビュー完了を記録" }),
+    screen.queryByRole("button", { name: "この版をレビュー済みにする" }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "未確認のみ" }));
   expect(screen.getByText(label)).toBeTruthy();

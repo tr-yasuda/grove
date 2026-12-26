@@ -60,15 +60,35 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    githubLocal: [],
+    githubOverview: ["owner/.."],
+    githubPullTarget: ["owner/repo", 0],
+    githubIssue: ["owner/project", -1],
+    githubPull: ["owner/project", 1.1],
+    githubLogs: ["owner/project", 1],
+    githubBranch: ["owner/project", ""],
+    githubViewer: ["unexpected"],
+    githubExecute: [sessionId, "owner/project", { kind: "merge", number: 1 }],
+    githubAcknowledge: [sessionId, ""],
+    githubCreate: [sessionId, "owner/project", "pull", 1],
+    githubLink: [
+      sessionId,
+      { repo: "../bad", number: 1, ci: "", unresolved: 0 },
+    ],
     pendingSessions: [1],
     recoverSession: [false],
     forgetPendingSession: [],
     create: ["", "empty path"],
+    impact: [sessionId, comment.target, false],
+    compareJobs: [sessionId, comment.target, comment.base, "not-a-job"],
+    jobComparisons: [false],
     forkSession: [sessionId, comment.target, false],
     forkHistory: [sessionId, -1],
     rename: [sessionId, null],
     archive: [sessionId, "false"],
+    initialDraftStored: [],
     detail: [sessionId, Number.NaN],
+    usageHistory: [sessionId, -1],
     history: [-1],
     run: [sessionId, "private prompt", [1]],
     retryOutcome: [],
@@ -84,14 +104,19 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     image: [sessionId, false],
     bytecode: [sessionId, []],
     jobs: [""],
+    quintChecks: [sessionId, "model.qnt", "--help"],
     inspect: [null],
     worktreeUsage: [sessionId, "/foreign"],
+    candidateIndex: [],
+    createCandidates: [sessionId, comment.target, "test", 5],
+    candidateBoard: ["invalid"],
+    reviewCandidate: ["invalid", sessionId, comment.target],
     partialPaths: [sessionId, "HEAD"],
     partialPreview: [sessionId, "a", "HEAD"],
     partialApply: [sessionId, "a", comment.base, comment.target, -1, "stage"],
     partialLast: [],
     partialUndo: [sessionId, "bad"],
-    githubPull: [sessionId, { kind: "merge" }],
+    plan: [{ kind: "start", limit: 0 }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
@@ -165,4 +190,24 @@ it("Gitの両オブジェクト形式を受け付け、不正なレビュー項�
   expect(note).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
   expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);
+});
+
+it("旧画面のコミット要求を実行前に拒否する", () => {
+  const execute = vi
+    .spyOn(handlers, "githubExecute")
+    .mockRejectedValue(Error("unexpected"));
+  expect(() =>
+    dispatchDesktopRequest(handlers, "githubExecute", [
+      sessionId,
+      "owner/repo",
+      {
+        kind: "commit",
+        branch: "main",
+        head: "a".repeat(40),
+        tree: "b".repeat(40),
+        message: "test",
+      },
+    ]),
+  ).toThrow("引数が不正");
+  expect(execute).not.toHaveBeenCalled();
 });

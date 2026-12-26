@@ -10,7 +10,7 @@ function focusNextPane(backwards: boolean) {
   const paneSelectors = [
     ".sessions",
     ".tree",
-    ".activity",
+    ".activity, [data-github-panel]",
     ".work .canvas",
     ".work .xterm",
   ];
@@ -33,10 +33,10 @@ function focusNextPane(backwards: boolean) {
         '.ask input:not([readonly]),.ask button[data-decision="decline"]:not(:disabled)',
       ) ??
       visiblePane.querySelector<HTMLElement>(
-        '#prompt, .selected, .gc-host [role="textbox"]:not([aria-hidden="true"]), textarea:not([aria-hidden="true"])',
+        '#prompt:not(:disabled), .selected:not(:disabled), .gc-host [role="textbox"]:not([aria-hidden="true"]), textarea:not(:disabled):not([aria-hidden="true"])',
       ) ??
       visiblePane.querySelector<HTMLElement>(
-        'button:not(:disabled),[tabindex="0"]',
+        'button:not(:disabled),[tabindex="0"]:not(:disabled)',
       );
     if (field) {
       field.focus();

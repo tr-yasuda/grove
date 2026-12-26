@@ -70,7 +70,7 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
     });
     const execution = job.run(
       async () => {},
-      async () => {},
+      () => undefined,
     );
     const done =
       action === "interrupt"
@@ -121,7 +121,7 @@ test(
       if (kind === "output") output.push(text);
     }).run(
       async () => {},
-      async () => {},
+      () => undefined,
     );
     assert.deepEqual(
       output.map((text) => text.length),
@@ -152,7 +152,7 @@ process.stderr.write(process.cwd()+"/src/main.ts:8:1");
     const job = new LocalJob(checkout, definition.key, () => {});
     await job.run(
       async () => {},
-      async () => {},
+      () => undefined,
     );
     assert.deepEqual(job.evidence(revision), {
       command: definition.command,

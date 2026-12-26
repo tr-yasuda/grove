@@ -1,3 +1,4 @@
+import { updateUsage, tokenMethod, limitsMethod, type Usage } from "./usage.ts";
 import type { ReviewHooks, TurnAgent } from "../execution/agent.ts";
 import { logger } from "../../platform/logger.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
@@ -39,6 +40,8 @@ const aborted = () =>
 // A process owns exactly one turn. Resuming by thread ID keeps unrelated
 // sessions independent and avoids stale requests surviving process restarts.
 export class Codex implements TurnAgent {
+  private usage: Usage = { quotas: [] };
+  private readonly onUsage?: (method: string, usage: Usage) => void;
   private cwd: string;
   private emit: (event: AgentEvent) => void;
   private saveThread: (id: string) => void;
@@ -59,7 +62,9 @@ export class Codex implements TurnAgent {
     emit: (event: AgentEvent) => void,
     saveThread: (id: string) => void,
     verifyCheckout: () => Promise<void>,
+    onUsage?: (method: string, usage: Usage) => void,
   ) {
+    this.onUsage = onUsage;
     this.cwd = cwd;
     this.verifyCheckout = verifyCheckout;
     this.emit = emit;
@@ -213,8 +218,8 @@ export class Codex implements TurnAgent {
           this.thread = id;
           // Re-check the checkout after slow thread/start or resume. A process
           // closed while awaiting Git cannot claim notes or send the turn.
-          const dispatch = (commit: void | (() => void)) => {
-            if (!this.finish || this.stopping) return;
+          const dispatch = (commit?: () => void) => {
+            if (!this.finish || this.stopping || this.dispatched) return;
             commit?.();
             this.dispatched = true;
             this.send({
@@ -226,12 +231,12 @@ export class Codex implements TurnAgent {
               },
             });
           };
-          const prepared = hooks ? hooks.prepare() : this.verifyCheckout();
-          void prepared
-            .then(dispatch)
-            .catch((e) =>
-              this.finish?.(e instanceof Error ? e : new Error(String(e))),
-            );
+          const prepared = hooks
+            ? hooks.prepare(dispatch)
+            : this.verifyCheckout().then(() => dispatch());
+          void prepared.catch((e) =>
+            this.finish?.(e instanceof Error ? e : new Error(String(e))),
+          );
         } else if (message.id === requestIds.turn) {
           if (!this.dispatched) throw Error("開始前のターン応答です。");
           if (this.turn) throw Error("ターン応答が重複しています。");
@@ -366,6 +371,22 @@ export class Codex implements TurnAgent {
         kind: "warning",
         text: `リクエストを拒否しました（${method}）。`,
       });
+      return;
+    }
+    if (method === tokenMethod || method === limitsMethod) {
+      if (this.stopping) return;
+      const next = updateUsage(
+        this.usage,
+        method,
+        params,
+        this.thread,
+        this.turn,
+        Date.now(),
+      );
+      if (next !== this.usage) {
+        this.usage = next;
+        this.onUsage?.(method, next);
+      }
       return;
     }
     if (!this.dispatched) return;

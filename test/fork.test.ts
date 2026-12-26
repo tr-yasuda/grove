@@ -180,9 +180,8 @@ test(
     );
     // A non-GitHub origin stops before invoking gh or contacting a remote.
     git(repo, "config", "remote.origin.url", repo);
-    await assert.rejects(
-      service.api.githubPull(id, { kind: "read" }),
-      /github.com の origin/,
-    );
+    const local = await service.api.githubLocal(id);
+    assert("repositories" in local);
+    assert.deepEqual(local.repositories, []);
   },
 );

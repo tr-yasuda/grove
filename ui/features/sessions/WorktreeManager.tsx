@@ -1,3 +1,4 @@
+import { CandidatePanel } from "./CandidatePanel.tsx";
 import { ConflictPreview } from "./ConflictPreview.tsx";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -154,6 +155,13 @@ function Inventory({
           "Estimated disk use excludes shared Git objects. Refresh to see ongoing changes.",
         )}
       </p>
+      <CandidatePanel
+        sessions={visible}
+        open={(id) => {
+          close();
+          navigate(id);
+        }}
+      />
       <ConflictPreview
         key={JSON.stringify([generation, archivedOnly])}
         sessions={visible}

@@ -30,3 +30,11 @@ export function toggleViewed(viewed: Viewed, change: Change) {
   else if (change.version) updated.set(change.path, change.version);
   return updated;
 }
+
+export function isSinceReview(
+  base: string,
+  point: string,
+  pinnedTarget: boolean,
+) {
+  return !!point && base === point && !pinnedTarget;
+}

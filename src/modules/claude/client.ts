@@ -58,19 +58,16 @@ export class Claude implements TurnAgent {
       : { option: "--session-id", id: randomUUID() };
     await checkSubscription(this.cwd, env, signal);
     signal.throwIfAborted();
-    const review = hooks
-      ? { begin: await hooks.prepare(), success: hooks.success }
-      : undefined;
-    if (!review) await this.verifyCheckout();
+    await this.verifyCheckout();
     signal.throwIfAborted();
-    await this.runProcess(prompt, session, env, review);
+    await this.runProcess(prompt, session, env, hooks);
   }
 
   private runProcess(
     prompt: string,
     session: { option: string; id: string },
     env: NodeJS.ProcessEnv,
-    review?: { begin: () => void; success: () => void },
+    review?: ReviewHooks,
   ) {
     const { signal } = this.abort;
     const args = [
@@ -138,9 +135,28 @@ export class Claude implements TurnAgent {
       });
       child.once("spawn", () => {
         if (failure) return;
-        try {
-          review?.begin();
+        let sent = false;
+        const dispatch = (commit?: () => void) => {
+          if (
+            failure ||
+            sent ||
+            signal.aborted ||
+            child.exitCode !== null ||
+            child.signalCode !== null
+          )
+            return;
+          commit?.();
+          sent = true;
           send({ type: "user", message: { role: "user", content: prompt } });
+        };
+        try {
+          if (review)
+            void review
+              .prepare(dispatch)
+              .catch((error: unknown) =>
+                fail(error instanceof Error ? error : unconfirmedTurnError()),
+              );
+          else dispatch();
         } catch (error) {
           fail(error instanceof Error ? error : unconfirmedTurnError());
         }

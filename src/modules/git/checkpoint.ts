@@ -8,12 +8,21 @@ import { assertOwner, checkoutRefs, root } from "./worktrees.ts";
 import { withWorktreeLock } from "./serialize.ts";
 
 export async function snapshot(cwd: string, repository?: string) {
+  return withSnapshot(cwd, repository, async (tree) => tree);
+}
+
+// Keep editor saves queued until the caller has used this exact tree.
+export async function withSnapshot<T>(
+  cwd: string,
+  repository: string | undefined,
+  use: (tree: string) => Promise<T>,
+) {
   return withWorktreeLock(cwd, async () => {
     // A session checkout can be replaced while a previous save is running.
     if (repository !== undefined) await assertOwner(cwd, repository);
     else if ((await root(cwd)) !== resolve(cwd))
       throw new Error("作業ツリーのルートが移動しました。");
-    return (await checkpoint(cwd, "turn")).tree;
+    return use((await checkpoint(cwd, "turn")).tree);
   });
 }
 

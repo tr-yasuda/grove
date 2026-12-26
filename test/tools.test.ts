@@ -43,7 +43,7 @@ test("実行時にビルドコマンドを再構成し、任意の引数を受�
       async () => {
         project("echo replaced");
       },
-      async () => {},
+      () => undefined,
     ),
     /定義が変更/,
   );
@@ -52,7 +52,7 @@ test("実行時にビルドコマンドを再構成し、任意の引数を受�
     await assert.rejects(
       new LocalJob(dir, key, () => assert.fail()).run(
         async () => {},
-        async () => {},
+        () => undefined,
       ),
       /変更/,
     );
@@ -99,7 +99,7 @@ test(
         if (kind === "output") rejectedOutput += text;
       }).run(
         async () => {},
-        async () => {},
+        () => undefined,
       ),
       /タスクが失敗/,
     );
@@ -110,14 +110,14 @@ test(
       if (kind === "output") output += text;
     }).run(
       async () => {},
-      async () => {},
+      () => undefined,
     );
     assert.match(output, /0pnpm\//);
     configure("pnpm@9.0.0");
     await assert.rejects(
       new LocalJob(directory, job.key, () => assert.fail()).run(
         async () => {},
-        async () => {},
+        () => undefined,
       ),
       /変更/,
     );

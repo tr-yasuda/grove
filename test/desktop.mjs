@@ -21,6 +21,9 @@ void app.whenReady().then(async () => {
     const win = await start();
     const wc = win.webContents;
     const js = (code) => wc.executeJavaScript(code, true);
+    const buttonByText = (text) =>
+      `Array.from(document.querySelectorAll("button")).find(button => button.textContent === ${JSON.stringify(text)})`;
+    const sinceReview = buttonByText("前回レビュー以降");
     const rpc = (...args) =>
       js(`window.grove.invoke(...${JSON.stringify(args)})`);
     const wait = async (expr) => {
@@ -121,6 +124,8 @@ void app.whenReady().then(async () => {
       await wait(
         "document.querySelector('.modified .view-lines')?.textContent.includes('Hi')",
       );
+      await js(`${buttonByText("この版をレビュー済みにする")}.click()`);
+      await wait(`!!${sinceReview}`);
       const { rev } = await rpc("inspect", s.id);
       await js("document.querySelector('[aria-label=プラグイン]').click()");
       const pluginButton = async (name) => {
@@ -250,6 +255,7 @@ void app.whenReady().then(async () => {
       press("Enter");
       type("p");
       await switchTo(other);
+      assert.equal(await js(`!!${sinceReview}`), false);
       // Focus can move before the new shell has attached and emitted its prompt.
       await wait(`!!window.streams[${JSON.stringify(other.id)}]`);
       await finishPwd(other, "pwd");
@@ -339,6 +345,10 @@ void app.whenReady().then(async () => {
       assert(d.notes[0].sent > 0);
       await wait(
         "document.querySelector('.modified .view-lines')?.textContent.includes('world!')",
+      );
+      await js(`${buttonByText("Since last review")}.click()`);
+      await wait(
+        "document.querySelector('.original .view-lines')?.textContent.includes('Hi')",
       );
       logger.info(
         "PASS Electronを再起動するとSQLiteに保存したセッションとレビュー済みの差分が復元される",

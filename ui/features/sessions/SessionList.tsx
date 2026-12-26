@@ -1,3 +1,5 @@
+import type { GitHubLink } from "../../../src/modules/github/links.ts";
+
 import { WorktreeManager } from "./WorktreeManager.tsx";
 import { sessionRows } from "./inbox.ts";
 import { sessionContexts } from "./sessionContext.ts";
@@ -9,7 +11,7 @@ import { Archive, Pencil, Plus } from "../../shared/icons.ts";
 import { ja, tr } from "../../shared/ja.ts";
 
 type Props = {
-  sessions: Session[];
+  sessions: (Session & { github?: GitHubLink })[];
   id: string;
   archive: boolean;
   inbox: boolean;
@@ -142,6 +144,19 @@ export function SessionList({
                 {contexts.get(session.id) ?? short(session.repo)} ·{" "}
                 {ja(session.state)}
               </small>
+              {session.github && (
+                <small
+                  className="whitespace-normal break-words"
+                  title={tr(
+                    "最後に取得した GitHub の状態",
+                    "Last fetched GitHub status",
+                  )}
+                >
+                  #{session.github.number} · head CI {session.github.ci} ·{" "}
+                  {tr("未解決", "Unresolved")}{" "}
+                  {session.github.unresolved ?? "—"}
+                </small>
+              )}
             </span>
           </button>
         ))}

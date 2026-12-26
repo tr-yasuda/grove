@@ -3,10 +3,12 @@ import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import {
   readReview,
+  readReviewPoint,
   writeReview,
   subscribeReviewPoints,
 } from "../../shared/reviewStorage.ts";
 import {
+  isSinceReview,
   restoreViewed,
   reviewState,
   toggleViewed,
@@ -18,6 +20,7 @@ export type ReviewScope = {
   base: string;
   defaultBase: string;
   target: string;
+  pinnedTarget?: boolean;
   from: (revision: string) => void;
 };
 
@@ -28,20 +31,13 @@ type Props = ReviewScope & {
   children: (changes: Change[], viewed: Viewed) => ReactNode;
 };
 
-function readBaseline(key: string) {
-  const value = readReview(key);
-  return typeof value === "string" &&
-    /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
-    ? value
-    : "";
-}
-
 // Remount on session or base changes. A new target keeps unchanged file marks.
 export function ReviewProgress({
   session,
   base,
   defaultBase,
   target,
+  pinnedTarget = false,
   from,
   changes,
   unavailableCount,
@@ -54,7 +50,7 @@ export function ReviewProgress({
     restoreViewed(readReview(storageKey)),
   );
   const baseline = useSyncExternalStore(subscribeReviewPoints, () =>
-    readBaseline(baselineKey),
+    readReviewPoint(session),
   );
   const [temporary, setTemporary] = useState(false);
   const [failedPoint, setFailedPoint] = useState<string>();
@@ -68,6 +64,8 @@ export function ReviewProgress({
   const total = changes.length + unavailableCount;
   const viewedCount = changes.length - pending.length;
   const complete = total > 0 && viewedCount === total;
+  const sinceReview = isSinceReview(base, baseline, pinnedTarget);
+  const allChanges = base === defaultBase && !pinnedTarget;
   function toggle() {
     if (!selected?.version) return;
     const next = toggleViewed(viewed, selected);
@@ -75,14 +73,25 @@ export function ReviewProgress({
     setViewed(next);
   }
   function finish() {
-    if (!complete) return;
-    if (writeReview(baselineKey, target)) {
-      setFailedPoint(undefined);
-    } else setFailedPoint(target);
+    if (unavailableCount) return;
+    if (!writeReview(baselineKey, target)) {
+      setFailedPoint(target);
+      return;
+    }
+    setFailedPoint(undefined);
+    void window.grove?.flushDraftStorage?.().catch(() => {
+      window.alert(
+        tr(
+          "レビュー済みの版をディスクに保存できたか確認できません。再起動後に比較元を確認してください。",
+          "Could not confirm that the reviewed version was saved to disk. Check the comparison base after restarting.",
+        ),
+      );
+    });
+    if (sinceReview) from(target);
   }
   return (
     <>
-      {(total > 0 || baseline) && (
+      {(target || baseline || !allChanges) && (
         <div className="flex flex-wrap items-center gap-1 px-2 py-1 text-xs">
           {total > 0 && (
             <>
@@ -105,28 +114,42 @@ export function ReviewProgress({
               </button>
             </>
           )}
-          {complete && target && target !== baseline && (
+          {!unavailableCount && target && target !== baseline && (
             <button type="button" onClick={finish}>
-              {tr("レビュー完了を記録", "Save review point")}
+              {tr(
+                "この版をレビュー済みにする",
+                "Mark this version as reviewed",
+              )}
             </button>
           )}
-          {base !== defaultBase && (
-            <button type="button" onClick={() => from("")}>
-              {tr("基準に戻す", "Use base")}
-            </button>
-          )}
-          {baseline && baseline !== target && base !== baseline && (
+          <button
+            type="button"
+            aria-pressed={allChanges}
+            className={allChanges ? "selected" : ""}
+            onClick={() => {
+              setPendingOnly(false);
+              from("");
+            }}
+          >
+            {tr("すべての変更", "All changes")}
+          </button>
+          {baseline && (
             <button
               type="button"
               title={baseline}
-              onClick={() => from(baseline)}
+              aria-pressed={sinceReview}
+              className={sinceReview ? "selected" : ""}
+              onClick={() => {
+                setPendingOnly(false);
+                from(baseline);
+              }}
             >
-              {tr("前回レビューから", "Since last review")}
+              {tr("前回レビュー以降", "Since last review")}
             </button>
           )}
         </div>
       )}
-      {complete && failedPoint === target && (
+      {failedPoint === target && (
         <output className="hint">
           {tr(
             "レビュー完了を記録できません。再試行してください。",

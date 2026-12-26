@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { recordUsage, startUsage } from "../../persistence/usage.ts";
 import type { AgentEvent, TurnAgent } from "./agent.ts";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
+import { assertExpectedTree, prepareTurn } from "./prepareTurn.ts";
 import * as git from "../../git.ts";
 
 import { Claude } from "../claude/client.ts";
@@ -11,6 +15,9 @@ import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 // Coalesce streaming tokens into at most ~8 UI notifications per second.
 const TOKEN_FLUSH_MS = 120;
+// Candidates pin an existing tree. Planned turns pin the snapshot taken
+// when work starts, since the plan revision only identifies session history.
+type StartTree = string | { pinBefore: true };
 type Ask = AgentEvent & {
   approvalSeq?: number;
   id: string;
@@ -18,7 +25,9 @@ type Ask = AgentEvent & {
 // A moved checkout can be copied back with the same .git link and ownership
 // record. Bind permissions to the directory that was present for this turn.
 async function checkoutIdentity(cwd: string) {
-  const directory = await lstat(cwd, { bigint: true });
+  return directoryIdentity(await lstat(cwd, { bigint: true }));
+}
+function directoryIdentity(directory: BigIntStats) {
   if (!directory.isDirectory())
     throw Error("作業ツリーのルートが移動しました。");
   return [directory.dev, directory.ino, directory.birthtimeNs].join(":");
@@ -70,11 +79,14 @@ export class TurnCoordinator {
   }
   private async execute(
     session: Session,
+    runId: string,
     prompt: string,
     reviewIds: string[],
     job?: string,
     confirmations: string[] = [],
+    startTree?: StartTree,
   ) {
+    const expectedTree = typeof startTree === "string" ? startTree : undefined;
     const { id, cwd } = session,
       db = this.store;
     let streamFailure: Error | undefined;
@@ -127,10 +139,15 @@ export class TurnCoordinator {
     };
     const saveThread = (thread: string) => db.setThread(id, thread);
     const verifyOwner = () => git.assertOwner(cwd, session.repo);
-    const verifyDirectory = () => assertTurnDirectory(cwd, task.checkout);
+    const verifyBeforeSpawn = () => {
+      // ピン留めした版の確認から spawn まで、作業ツリーのロックを解放しない。
+      if (task.checkout !== directoryIdentity(lstatSync(cwd, { bigint: true })))
+        throw Error("作業ディレクトリが置き換えられました。");
+      return undefined;
+    };
     const verifyCheckout = async () => {
       await verifyOwner();
-      await verifyDirectory();
+      await assertTurnDirectory(cwd, task.checkout);
     };
     const createAgent = () => {
       if (job) {
@@ -142,9 +159,23 @@ export class TurnCoordinator {
           this.notify(id);
         });
       }
-      return session.provider === "claude"
-        ? new Claude(cwd, recordAgentEvent, saveThread, verifyCheckout)
-        : new Codex(cwd, recordAgentEvent, saveThread, verifyCheckout);
+      if (session.provider === "claude") {
+        return new Claude(cwd, recordAgentEvent, saveThread, verifyCheckout);
+      }
+      return new Codex(
+        cwd,
+        recordAgentEvent,
+        saveThread,
+        verifyCheckout,
+        (method, usage) => {
+          try {
+            recordUsage(db.db, id, method, usage, runId);
+            this.notify(id);
+          } catch (error) {
+            logSessionFailure(id, error);
+          }
+        },
+      );
     };
     const task: Task = { cancelled: false, asks: [], agent: createAgent() };
     this.tasks.set(id, task);
@@ -176,7 +207,31 @@ export class TurnCoordinator {
       this.notify(id);
       task.checkout = await checkoutIdentity(cwd);
       checkCancelled();
+      if (task.agent instanceof LocalJob && task.agent.isQuint) {
+        const agent = task.agent;
+        const { completion } = await git.withSnapshot(
+          cwd,
+          session.repo,
+          async (before) => {
+            assertExpectedTree(before, expectedTree);
+            checkCancelled();
+            const start = await agent.prepareQuintUnderLock(before);
+            await assertTurnDirectory(cwd, task.checkout);
+            checkCancelled();
+            jobRevision = before;
+            db.point(id, before, "Before");
+            this.notify(id);
+            checkCancelled();
+            // Keep the lock through spawn, never through process completion.
+            return { completion: start(verifyBeforeSpawn) };
+          },
+        );
+        await completion;
+        complete();
+        return;
+      }
       const before = await git.snapshot(cwd, session.repo);
+      assertExpectedTree(before, expectedTree);
       await assertTurnDirectory(cwd, task.checkout);
       checkCancelled();
       const notes = db
@@ -213,15 +268,16 @@ export class TurnCoordinator {
         if (task.agent instanceof LocalJob)
           throw Error("ビルドにレビューは送れません。");
         await task.agent.run(prompt, session.thread || undefined, {
-          prepare: async () => {
+          prepare: async (dispatch) => {
             checkCancelled();
-            const current = await git.snapshot(cwd, session.repo);
-            if (current !== before) throw stale();
-            await assertTurnDirectory(cwd, task.checkout);
-            return () => {
+            await git.withSnapshot(cwd, session.repo, async (current) => {
+              if (current !== before) throw stale();
+              await assertTurnDirectory(cwd, task.checkout);
               checkCancelled();
-              db.beginReview(id, notes, confirmations, current, prompt);
-            };
+              dispatch(() =>
+                db.beginReview(id, notes, confirmations, current, prompt),
+              );
+            });
           },
           success: complete,
         });
@@ -230,10 +286,29 @@ export class TurnCoordinator {
         db.point(id, before, "Before");
         this.notify(id);
         checkCancelled();
-        if (task.agent instanceof LocalJob)
-          await task.agent.run(verifyOwner, verifyDirectory);
-        else await task.agent.run(prompt, session.thread || undefined);
-        complete();
+        const prepare =
+          startTree === undefined
+            ? undefined
+            : (dispatch: () => void) =>
+                prepareTurn(
+                  before,
+                  (use) => git.withSnapshot(cwd, session.repo, use),
+                  () => assertTurnDirectory(cwd, task.checkout),
+                  checkCancelled,
+                  dispatch,
+                );
+        if (task.agent instanceof LocalJob) {
+          await task.agent.run(verifyOwner, verifyBeforeSpawn, prepare);
+          complete();
+        } else if (prepare) {
+          await task.agent.run(prompt, session.thread || undefined, {
+            prepare,
+            success: complete,
+          });
+        } else {
+          await task.agent.run(prompt, session.thread || undefined);
+          complete();
+        }
       }
     } catch (e) {
       if (!finalized) {
@@ -287,6 +362,7 @@ export class TurnCoordinator {
       reviewIds: string[] = [],
       job?: string,
       confirmations: string[] = [],
+      startTree?: StartTree,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -315,16 +391,21 @@ export class TurnCoordinator {
       // The renderer clears its draft as soon as the IPC call returns.
       // Persist a plain prompt before acknowledging. Review batches already
       // have durable comments, and are claimed only after anchor checks.
+      const runId = randomUUID();
       this.store.atomic(() => {
         this.store.transition(id, "start");
+        if (!job && session.provider !== "claude")
+          startUsage(this.store.db, id, runId);
         if (!job && !reviewIds.length) this.store.log(id, "user", prompt);
       });
       const execution = this.execute(
         session,
+        runId,
         prompt,
         reviewIds,
         job,
         confirmations,
+        startTree,
       )
         .catch((error) => {
           logSessionFailure(id, error);

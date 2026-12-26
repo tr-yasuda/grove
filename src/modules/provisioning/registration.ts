@@ -1,3 +1,4 @@
+import { linkSchema, setLink } from "../github/links.ts";
 import { prepareFork } from "./fork.ts";
 import { providerSchema, type Provider } from "../sessions/session.ts";
 import { randomUUID } from "node:crypto";
@@ -5,6 +6,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import { assertBaseCommit, assertOwner, createTree, root } from "../../git.ts";
 import type { Store, Session } from "../../store.ts";
+import { type PullRequestHead, withPullRequestHead } from "../github/local.ts";
 
 const WORKTREE_ID_LENGTH = 8;
 const SESSION_LABEL_LENGTH = 6;
@@ -35,8 +37,17 @@ export class SessionRegistration {
       .map((row) => pendingSchema.parse(row))
       .filter((session) => !this.active.has(session.id));
   }
-  async create(path: string, label: string, provider: Provider = "codex") {
-    return this.provision(await root(path), label, provider);
+  async create(
+    path: string,
+    label: string,
+    provider: Provider = "codex",
+    source?: PullRequestHead,
+    initialDraft?: string,
+  ) {
+    return this.provision(await root(path), label, provider, {
+      source,
+      initialDraft,
+    });
   }
   async fork(source: string, tree: string, label: string) {
     const fork = await prepareFork(this.store, source, tree);
@@ -44,14 +55,22 @@ export class SessionRegistration {
       fork.repo,
       label,
       this.store.get(source).provider ?? "codex",
-      fork,
+      { fork },
     );
   }
   private async provision(
     repo: string,
     label: string,
     provider: Provider,
-    fork?: Awaited<ReturnType<typeof prepareFork>>,
+    {
+      fork,
+      source,
+      initialDraft,
+    }: {
+      fork?: Awaited<ReturnType<typeof prepareFork>>;
+      source?: PullRequestHead;
+      initialDraft?: string;
+    },
   ) {
     const id = randomUUID();
     const name =
@@ -59,26 +78,47 @@ export class SessionRegistration {
       `${basename(repo)} / ${id.slice(0, SESSION_LABEL_LENGTH)}`;
     this.active.add(id);
     try {
-      await createTree(
-        repo,
-        id.slice(0, WORKTREE_ID_LENGTH),
-        (cwd, base) => {
-          this.store.atomic(() => {
-            this.store.db
-              .prepare(
-                "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
-              )
-              .run(id, repo, cwd, name, base, provider);
-            if (fork)
+      const create = (start?: string) =>
+        createTree(
+          repo,
+          id.slice(0, WORKTREE_ID_LENGTH),
+          (cwd, base) =>
+            this.store.atomic(() => {
               this.store.db
                 .prepare(
-                  "INSERT INTO session_forks(child,source,tree,until) VALUES(?,?,?,?)",
+                  "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider,github_link) VALUES(?,?,?,?,?,?,?)",
                 )
-                .run(id, fork.source, fork.tree, fork.until);
-          });
-        },
-        fork?.base,
-      );
+                .run(
+                  id,
+                  repo,
+                  cwd,
+                  name,
+                  base,
+                  provider,
+                  source
+                    ? JSON.stringify({
+                        repo: source.repo,
+                        number: source.number,
+                        ci: "—",
+                        unresolved: null,
+                      })
+                    : null,
+                );
+              if (fork)
+                this.store.db
+                  .prepare(
+                    "INSERT INTO session_forks(child,source,tree,until) VALUES(?,?,?,?)",
+                  )
+                  .run(id, fork.source, fork.tree, fork.until);
+              if (initialDraft)
+                this.store.db
+                  .prepare("INSERT INTO initial_drafts(sid,body) VALUES(?,?)")
+                  .run(id, initialDraft);
+            }),
+          start,
+        );
+      if (source) await withPullRequestHead(repo, source, create);
+      else await create(fork?.base);
       return await this.register(id);
     } finally {
       this.active.delete(id);
@@ -97,6 +137,7 @@ export class SessionRegistration {
     if (this.active.has(id)) throw Error("セッションを作成中です。");
     this.store.atomic(() => {
       this.removeRecord(id);
+      this.store.clearInitialDraft(id);
       this.store.db.prepare("DELETE FROM session_forks WHERE child=?").run(id);
     });
   }
@@ -109,7 +150,7 @@ export class SessionRegistration {
   private async register(id: string): Promise<Session> {
     const row = this.store.db
       .prepare(
-        "SELECT id,repo,cwd,name,base,provider FROM pending_sessions WHERE id=?",
+        "SELECT id,repo,cwd,name,base,provider,github_link FROM pending_sessions WHERE id=?",
       )
       .get(id);
     if (!row) throw Error("復旧対象が見つかりません。");
@@ -124,6 +165,12 @@ export class SessionRegistration {
     const session: Session = { ...pending, state: "ready", archived: 0 };
     this.store.atomic(() => {
       this.store.add(session);
+      if (row.github_link !== null)
+        setLink(
+          this.store.db,
+          id,
+          linkSchema.parse(JSON.parse(z.string().parse(row.github_link))),
+        );
       this.removeRecord(id);
     });
     return session;
