@@ -4,17 +4,22 @@ import type { AgentEvent, TurnAgent } from "./agent.ts";
 import { lstatSync, type BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
-import { assertExpectedTree, prepareTurn } from "./prepareTurn.ts";
+import {
+  assertExpectedTree,
+  prepareTurn,
+  StartTreeChanged,
+} from "./prepareTurn.ts";
 import * as git from "../../git.ts";
 
 import { Claude } from "../claude/client.ts";
 import { Codex } from "../../codex.ts";
-import { LocalJob } from "../build/LocalJob.ts";
+import { LocalJob, TaskDefinitionChanged } from "../build/LocalJob.ts";
 import type {
   Store,
   Session,
   BufferedOutput,
   TestCheckpointRef,
+  TurnError,
 } from "../../store.ts";
 import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
@@ -22,7 +27,7 @@ import { logSessionFailure } from "../../platform/logger.ts";
 const TOKEN_FLUSH_MS = 120;
 // Candidates pin an existing tree. Planned turns pin the snapshot taken
 // when work starts, since the plan revision only identifies session history.
-type StartTree = string | { pinBefore: true };
+type StartTree = string | { pinBefore: true } | { rerunTree: string };
 type Ask = AgentEvent & {
   approvalSeq?: number;
   id: string;
@@ -91,7 +96,11 @@ export class TurnCoordinator {
     confirmations: string[] = [],
     startTree?: StartTree,
   ) {
-    const expectedTree = typeof startTree === "string" ? startTree : undefined;
+    const rerunTree =
+      typeof startTree === "object" && "rerunTree" in startTree
+        ? startTree.rerunTree
+        : undefined;
+    const expectedTree = typeof startTree === "string" ? startTree : rerunTree;
     const { id, cwd } = session,
       db = this.store;
     let streamFailure: Error | undefined;
@@ -299,10 +308,21 @@ export class TurnCoordinator {
         const prepare =
           startTree === undefined
             ? undefined
-            : (dispatch: () => void) =>
+            : (dispatch: () => void, discover?: () => Promise<void>) =>
                 prepareTurn(
                   before,
-                  (use) => git.withSnapshot(cwd, session.repo, use),
+                  (use) =>
+                    git.withSnapshot(
+                      cwd,
+                      session.repo,
+                      use,
+                      discover &&
+                        (async () => {
+                          checkCancelled();
+                          await discover();
+                          checkCancelled();
+                        }),
+                    ),
                   () => assertTurnDirectory(cwd, task.checkout),
                   checkCancelled,
                   dispatch,
@@ -334,10 +354,19 @@ export class TurnCoordinator {
           (task.cancelled || (e as Error).name === "AbortError")
             ? "interrupted"
             : "failed";
+        const error = streamFailure ?? e;
+        const text = String(error);
+        let rerunFailure: Exclude<TurnError, string>["kind"] | undefined;
+        if (rerunTree !== undefined && state === "failed") {
+          if (error instanceof StartTreeChanged)
+            rerunFailure = "taskRerunTreeChanged";
+          if (error instanceof TaskDefinitionChanged)
+            rerunFailure = "taskRerunDefinitionChanged";
+        }
         this.persistence.settle(id, {
           state,
           reviewIds,
-          error: String(streamFailure ?? e),
+          error: rerunFailure ? { kind: rerunFailure, text } : text,
           bufferedOutput: bufferedOutput(),
           jobEvidence: jobEvidence(),
         });
@@ -355,6 +384,21 @@ export class TurnCoordinator {
         db.log(id, "error", `チェックポイントの保存失敗　${String(e)}`);
       }
     }
+  }
+  requireIdleSession(id: string) {
+    if (this.closing) throw Error("終了中です");
+    const session = this.store.get(id);
+    if (this.hasPendingOutcome(id))
+      throw Error("先に実行結果の保存を再試行してください。");
+    if (
+      session.archived ||
+      this.tasks.has(id) ||
+      session.state === "running" ||
+      session.state === "waiting"
+    ) {
+      throw Error("実行中またはアーカイブ済みのセッションでは開始できません。");
+    }
+    return session;
   }
   api = {
     retryOutcome: (id: string) => {
@@ -384,20 +428,11 @@ export class TurnCoordinator {
         confirmations.length > reviewIds.length
       )
         throw Error("レビューの指定が不正です。");
-      if (this.closing) throw Error("終了中です");
       if (job && (prompt || reviewIds.length))
         throw Error("タスクと依頼は同時に送れません");
-      const session = this.store.get(id);
-      if (this.hasPendingOutcome(id))
-        throw Error("先に実行結果の保存を再試行してください。");
-      if (
-        session.archived ||
-        this.tasks.has(id) ||
-        session.state === "running" ||
-        session.state === "waiting" ||
-        !(prompt.trim() || reviewIds.length || job)
-      )
-        throw Error("実行中またはアーカイブ済みのセッションか、依頼が空です");
+      const session = this.requireIdleSession(id);
+      if (!(prompt.trim() || reviewIds.length || job))
+        throw Error("依頼を入力してください。");
       // The renderer clears its draft as soon as the IPC call returns.
       // Persist a plain prompt before acknowledging. Review batches already
       // have durable comments, and are claimed only after anchor checks.
