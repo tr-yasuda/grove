@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("GitHub の再取得中は確認できず、マージ先が変わった版には改めて確認が必要になる", async () => {
+it("マージ方式の変更や再取得で確認を解除し、確認済みの方式で一度だけ送信する", async () => {
   const user = userEvent.setup();
   const snapshot = (baseRefName: string) => ({
     repository: "org/repo",
@@ -42,10 +42,23 @@ it("GitHub の再取得中は確認できず、マージ先が変わった版に
   const merge = screen.getByRole<HTMLButtonElement>("button", {
     name: "この版をマージ",
   });
+  const method = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "マージ方式",
+  });
+  expect(check.disabled).toBe(true);
+  expect(merge.disabled).toBe(true);
+  await user.selectOptions(method, "merge");
   await user.click(check);
   expect(merge.disabled).toBe(false);
+  await user.selectOptions(method, "squash");
+  expect(check.checked).toBe(false);
+  expect(merge.disabled).toBe(true);
+  await user.selectOptions(method, "merge");
+  expect(check.checked).toBe(false);
+  await user.click(check);
   await user.click(refresh);
   expect(check.disabled).toBe(true);
+  expect(method.disabled).toBe(true);
   await user.click(check);
   expect(check.checked).toBe(false);
   await act(async () => {
@@ -57,10 +70,30 @@ it("GitHub の再取得中は確認できず、マージ先が変わった版に
   });
   expect(current.checked).toBe(false);
   expect(merge.disabled).toBe(true);
+  expect(method.value).toBe("");
+  await user.selectOptions(method, "rebase");
+  expect(screen.getByRole("checkbox", { name: /rebase/ })).toBe(current);
   await user.click(current);
   expect(merge.disabled).toBe(false);
+  invoke.mockRejectedValueOnce(Error("送信結果が不明です"));
+  await user.click(merge);
+  expect(await screen.findByText(/送信結果が不明です/)).toBeTruthy();
   expect(invoke.mock.calls).toEqual([
     ["githubPull", "session", { kind: "read" }],
     ["githubPull", "session", { kind: "read" }],
+    [
+      "githubPull",
+      "session",
+      {
+        kind: "merge",
+        method: "rebase",
+        repository: "org/repo",
+        branch: "feature/日本語",
+        head: "a".repeat(40),
+        number: 17,
+        base: "b".repeat(40),
+        baseName: "統合先",
+      },
+    ],
   ]);
 });

@@ -73,7 +73,8 @@ function readResult(store: Store, row: ComparisonRow) {
     output: events
       .map((event) => event.text)
       .join("\n")
-      .slice(-OUTPUT_CHARS),
+      .slice(-OUTPUT_CHARS)
+      .replace(/^[\uDC00-\uDFFF]/, ""),
   };
 }
 export function comparisonApi(store: Store, actions: Actions) {

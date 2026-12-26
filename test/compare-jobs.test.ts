@@ -157,3 +157,25 @@ it(
     expect(reopened.api.jobComparisons(source.id)).toEqual(rows);
   },
 );
+
+it(
+  "比較出力の先頭で分断した絵文字だけを除き、上限に収まる絵文字は残す",
+  { timeout: 30000, skip: process.platform === "win32" },
+  async (context) => {
+    const { service, source, job } = await setup(context);
+    const status = "\n終了コード 0";
+    const tail = "good".padEnd(4096 - "🌱".length - status.length, "x");
+    const value = join(source.cwd, "value");
+    writeFileSync(value, "🌱" + tail + "!");
+    const before = (await service.api.inspect(source.id)).rev;
+    writeFileSync(value, "🌱" + tail);
+    const after = (await service.api.inspect(source.id)).rev;
+    await service.api.compareJobs(source.id, before, after, job.key);
+    await vi.waitFor(() => expect(service.tasks.size).toBe(0), {
+      timeout: 20000,
+    });
+    const rows = service.api.jobComparisons(source.id);
+    expect(rows[0].output).toBe(tail + "!" + status);
+    expect(rows[1].output).toBe("🌱" + tail + status);
+  },
+);

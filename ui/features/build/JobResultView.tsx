@@ -48,8 +48,18 @@ function SourceLine({
     // Diagnostics can name files generated during the job. Never fall back
     // to today's worktree or infer existence from a diff buffer.
     void call("snapshotFile", session, revision, path)
-      .then(({ exists, text }) => {
+      .then((file) => {
+        const { exists, text } = file;
         if (!active) return;
+        if ("symlink" in file && file.symlink) {
+          setError(
+            tr(
+              "シンボリックリンク先の診断行は表示できません。",
+              "Source lines aren’t available for symbolic links.",
+            ),
+          );
+          return;
+        }
         if (!exists) {
           setError(
             tr(

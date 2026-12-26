@@ -94,7 +94,7 @@ export class JobDiagnostics {
     const point = message
       .replace(/^thread '.+'(?: \(\d+\))? panicked at /, "")
       .replace(/^at\s+[^():]+ \((.+)\)$/, "$1")
-      .replace(/^(?:❯|-->|at)\s+/u, "");
+      .replace(/^(?:❯|-->|at(?:\s+async)?)\s+/u, "");
     const match =
       /^([^:]+\.[\w-]+)(?::(\d+)(?::\d+)?(?=[:\s]|$)|\((\d+),\d+\):)/.exec(
         point.replace(/^file:\/\//, ""),
@@ -108,12 +108,9 @@ export class JobDiagnostics {
         return;
       }
     }
-    // Go test reports package-local filenames even for recursive runs.
-    // A root file with that basename can be unrelated to the failing test.
-    if (/^(?:\.\/)?[^/]+\.go$/.test(file)) return;
-    const path = file.startsWith(this.cwd + "/")
-      ? file.slice(this.cwd.length + 1)
-      : file.replace(/^\.\//, "");
+    // Child processes can change directories. Only link paths rooted in this checkout.
+    if (!file.startsWith(this.cwd + "/")) return;
+    const path = file.slice(this.cwd.length + 1);
     const location = locationSchema.safeParse({
       path,
       line: Number(match[2] ?? match[3]),

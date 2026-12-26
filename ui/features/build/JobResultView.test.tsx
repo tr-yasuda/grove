@@ -117,3 +117,17 @@ it("実行前に存在した空ファイルなら1行目を表示する", async 
     "1 \n",
   );
 });
+
+it("シンボリックリンクのリンク先パスをソース行として表示しない", async () => {
+  vi.stubGlobal("grove", {
+    invoke: vi
+      .fn()
+      .mockResolvedValue({ exists: true, symlink: true, text: "" }),
+  });
+  render(<ActivityLog events={[event]} filter="Tools" observed={revision} />);
+  fireEvent.click(screen.getByRole("button", { name: "a.ts:1" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "シンボリックリンク",
+  );
+  expect(document.querySelector("mark")).toBeNull();
+});
