@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -42,15 +43,7 @@ test(
     writeFileSync(join(repo, "original.txt"), original);
     writeFileSync(join(repo, "legacy.txt"), removed);
     git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
 
     const open = () => new Service(join(root, "app.sqlite"), () => {});
     let app = open();

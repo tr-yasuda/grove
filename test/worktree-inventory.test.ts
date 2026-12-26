@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { settleTogether } from "../src/modules/git/settle.ts";
 import { deferred } from "./deferred.ts";
 import { execFileSync } from "node:child_process";
@@ -26,19 +27,10 @@ test("作業ツリーの再計測は未追跡・無視・未統合の変更や�
     rmSync(root, { recursive: true, force: true });
   });
   function git(cwd: string, ...args: string[]) {
-    return execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      { cwd, encoding: "utf8" },
-    ).trim();
+    return execFileSync("git", [...testGitIdentity, ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
   }
   git(repo, "init", "-q");
   writeFileSync(join(repo, "a"), "base");

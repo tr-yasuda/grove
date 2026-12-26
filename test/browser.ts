@@ -1,5 +1,5 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { launchChromium } from "./chromium.ts";
-// Run after pnpm run build on a POSIX host with Chromium and Node 24.
 // The renderer, git, SQLite and Service are real. The bridge replaces Electron
 // IPC, native picker and PTY. The child process is the offline protocol fixture.
 import assert from "node:assert/strict";
@@ -53,15 +53,7 @@ try {
       "-->\n\n## End of preview",
   );
   git("add", "main.ts", "example.md");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "commit",
-    "-qm",
-    "Initial",
-  );
+  git(...testGitIdentity, "commit", "-qm", "Initial");
   browser = await launchChromium();
   const page = await browser.newPage({
     viewport: { width: 1536, height: 960 },

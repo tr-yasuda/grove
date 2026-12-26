@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -42,17 +43,7 @@ test(
     writeFileSync(join(repo, "empty.ts"), "");
     symlinkSync("empty.ts", join(repo, "linked.ts"));
     git("add", "Makefile", "empty.ts", "linked.ts");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
     const { id, cwd } = await service.api.create(repo, "Build");
     const job = (await service.api.jobs(id)).find(
       (definition) => definition.command === "make all",

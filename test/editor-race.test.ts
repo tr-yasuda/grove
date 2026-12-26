@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -52,17 +53,7 @@ test(
     const original = "export const untouched = true;\n";
     await writeFile(join(repo, differentCase), original);
     git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
     const { api } = service;
     const { id, cwd } = await api.create(repo, "編集の競合");
     const run = async (prompt: string) => {

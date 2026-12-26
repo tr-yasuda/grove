@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { expect, test } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -16,16 +17,7 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
     }).trim();
   const commit = (subject: string) => {
     git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      subject,
-    );
+    git(...testGitIdentity, "commit", "--allow-empty", "-qm", subject);
   };
   try {
     git("init", "-q", "-b", "main", "--object-format=sha256");

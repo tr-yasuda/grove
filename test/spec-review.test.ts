@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -59,15 +60,7 @@ test(
     git("init", "-q");
     writeFileSync(join(repo, "x.ts"), "previous\n");
     git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "initial",
-    );
+    git(...testGitIdentity, "commit", "-qm", "initial");
     const path = join(dir, "state");
     let svc = new Service(path, () => {});
     testContext.onTestFinished(async () => {

@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -34,15 +35,7 @@ async function workspace(context: TestContext) {
   git("init", "-q");
   writeFileSync(join(repo, "initial.ts"), "// initial\n");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "commit",
-    "-qm",
-    "base",
-  );
+  git(...testGitIdentity, "commit", "-qm", "base");
   const { id } = await service.api.create(repo, "Test");
   return { service, id, database };
 }

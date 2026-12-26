@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -17,18 +18,7 @@ test(
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     git("init", "-q");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "--allow-empty", "-qm", "base");
     const commit = git("rev-parse", "HEAD");
     await mkdir(join(cwd, "folder"));
     await writeFile(join(cwd, "folder/file\t\n.txt"), "text");
