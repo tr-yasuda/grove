@@ -136,6 +136,26 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     read: [sessionId, "../secret"],
     sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
+    previewTextReplacement: [
+      sessionId,
+      {
+        query: "old",
+        replacement: "new",
+        rows: [
+          {
+            path: "../outside",
+            line: 1,
+            version: "0".repeat(64),
+            identity: "0".repeat(64),
+          },
+        ],
+      },
+    ],
+    applyTextReplacement: [sessionId, "bad key"],
+    textReplacementStatus: [""],
+    cancelTextReplacementPreview: [sessionId, "bad key"],
+    readTextReplacementBackup: [sessionId, "bad batch", "bad file"],
+    restoreTextReplacement: [sessionId, "bad batch", "bad file"],
     searchTodos: [
       sessionId,
       { scope: "changed", marker: "all", filter: "one\ntwo" },
@@ -194,6 +214,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
     sqliteSnapshot: invalidPath,
+    previewTextReplacement: invalidPath,
     snapshotFile: invalidPath,
     checkpointFile: invalidPath,
     checkCheckpointReplacement: invalidPath,

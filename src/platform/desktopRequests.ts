@@ -7,6 +7,7 @@ import {
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -200,6 +201,12 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
+  applyTextReplacement: z.tuple([sessionId, z.uuid()]),
+  textReplacementStatus: sessionRequest,
+  cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
+  readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
