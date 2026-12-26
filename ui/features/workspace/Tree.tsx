@@ -3,6 +3,7 @@ import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
 import { reviewState, type Viewed } from "../review/progress.ts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
+import { FileBookmarks } from "./FileBookmarks.tsx";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
 import { Check, FileCode2, Folder } from "../../shared/icons.ts";
@@ -10,6 +11,12 @@ import { tr } from "../../shared/ja.ts";
 
 type Props = {
   editing: boolean;
+  bookmarks?: {
+    session: string;
+    availableFiles?: string[];
+    checkingFiles: boolean;
+    reportBackgroundFailure: (path: string, adding: boolean) => void;
+  };
   changes: Change[];
   files: string[];
   unsupportedPaths?: string[];
@@ -47,7 +54,22 @@ export function Tree(props: Props & { review?: ReviewScope }) {
   const unavailable = (
     <UnsupportedPaths paths={props.unsupportedPaths} review={!editing} />
   );
-  if (!review || editing)
+  if (editing)
+    return (
+      <div data-file-pane className="flex min-h-0 flex-1 flex-col">
+        {unavailable}
+        {props.bookmarks && (
+          <FileBookmarks
+            key={props.bookmarks.session}
+            {...props.bookmarks}
+            current={props.current}
+            open={(path) => props.view(true, path)}
+          />
+        )}
+        <TreeRows {...props} />
+      </div>
+    );
+  if (!review)
     return (
       <>
         {unavailable}
