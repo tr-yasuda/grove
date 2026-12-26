@@ -101,6 +101,7 @@ export function FileBookmarks({
           type="button"
           className="min-w-0 flex-1 text-xs"
           ref={disclosure}
+          data-pane-entry
           aria-expanded={showing}
           aria-controls={listId}
           onClick={() => setExpanded(!showing)}

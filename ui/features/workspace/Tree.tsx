@@ -54,11 +54,11 @@ export function Tree(props: Props & { review?: ReviewScope }) {
   const unavailable = (
     <UnsupportedPaths paths={props.unsupportedPaths} review={!editing} />
   );
-  if (!review || editing)
+  if (editing)
     return (
-      <>
+      <div data-file-pane className="flex min-h-0 flex-1 flex-col">
         {unavailable}
-        {editing && props.bookmarks && (
+        {props.bookmarks && (
           <FileBookmarks
             key={props.bookmarks.session}
             {...props.bookmarks}
@@ -66,6 +66,13 @@ export function Tree(props: Props & { review?: ReviewScope }) {
             open={(path) => props.view(true, path)}
           />
         )}
+        <TreeRows {...props} />
+      </div>
+    );
+  if (!review)
+    return (
+      <>
+        {unavailable}
         <TreeRows {...props} />
       </>
     );

@@ -53,8 +53,8 @@ export async function revisitBookmarks(
 
   await page.reload();
   const sessions = page.getByRole("region", { name: "セッション一覧" });
-  const selectPrimary = () =>
-    sessions.getByRole("button", { name: /ブックマークの確認/ }).click();
+  const primary = sessions.getByRole("button", { name: /ブックマークの確認/ });
+  const selectPrimary = () => primary.click();
   const fileTab = page.getByRole("button", { name: "ファイル", exact: true });
   await selectPrimary();
   await fileTab.click();
@@ -85,6 +85,59 @@ export async function revisitBookmarks(
   assert.equal(await mainBookmark.count(), 0);
   await add("main.ts");
   await mainBookmark.waitFor();
+
+  const disclosure = bookmark("ブックマーク 1");
+  const prompt = page.getByTestId("prompt");
+  const focused = page.locator(":focus");
+  await disclosure.focus();
+  await page.keyboard.press("F6");
+  assert.equal(await prompt.and(focused).count(), 1, "F6 で依頼欄へ移動する");
+  await page.keyboard.press("Shift+F6");
+  assert.equal(
+    await disclosure.and(focused).count(),
+    1,
+    "Shift+F6 でファイル欄の先頭へ戻る",
+  );
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await mainBookmark.and(focused).count(),
+    1,
+    "Tab で登録したファイルへ移動する",
+  );
+  const screenshots = process.env.GROVE_BOOKMARKS_SCREENSHOTS;
+  if (screenshots) await page.screenshot({ path: `${screenshots}-focus.png` });
+  await page.keyboard.press("F6");
+  assert.equal(
+    await prompt.and(focused).count(),
+    1,
+    "項目からも F6 で依頼欄へ移動する",
+  );
+  await mainBookmark.focus();
+  await page.keyboard.press("Shift+F6");
+  assert.equal(
+    await primary.and(focused).count(),
+    1,
+    "項目から Shift+F6 でセッション一覧へ移動する",
+  );
+  await page.keyboard.press("F6");
+  assert.equal(
+    await disclosure.and(focused).count(),
+    1,
+    "セッション一覧から F6 でファイル欄に入る",
+  );
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await files
+      .getByRole("button", { name: "main.ts", exact: true })
+      .and(focused)
+      .count(),
+    1,
+    "Tab でブックマークからファイル一覧へ移動する",
+  );
 
   await openFile(`フォルダー ${directory}/`);
   await openFile(path);
@@ -163,7 +216,6 @@ export async function revisitBookmarks(
     .waitFor({ state: "hidden" });
   const missing = bookmark("main.ts · ファイル一覧にありません");
   assert.equal(await missing.isDisabled(), true);
-  const screenshots = process.env.GROVE_BOOKMARKS_SCREENSHOTS;
   if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
 
   await removeMain.press("Enter");
@@ -202,6 +254,6 @@ export async function revisitBookmarks(
     true,
   );
   logger.info(
-    "OK: ファイルのブックマークを登録・再表示・解除し、保存中断、別セッション、未保存の編集、削除されたパスを確認",
+    "OK: ファイルのブックマークを登録・再表示・解除し、保存中断、別セッション、未保存の編集、削除されたパス、F6 と Tab の移動を確認",
   );
 }
