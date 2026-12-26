@@ -30,7 +30,7 @@ home.packages = [ grove.packages.x86_64-linux.default ];
 
 ## main の変更を配布する
 
-PR では Linux と Nix の検証だけを実行する。通常の PR を main にマージすると、検証が通った時点で GitHub Actions が `dev-<コミットID>` タグを付け、Linux x64 アーカイブと SHA-256 を GitHub のプレリリースとして公開する。開発版は Latest に指定しない。NixOS の更新先の `development` は main の配布に成功した後でのみ早送りする。
+PR では依存関係のレビューと Linux、macOS、Nix の検証を実行する。配布は行わない。通常の PR を main にマージすると、検証が通った時点で GitHub Actions が `dev-<コミットID>` タグを付け、Linux x64 アーカイブと SHA-256 を GitHub のプレリリースとして公開する。開発版は Latest に指定しない。NixOS の更新先の `development` は main の配布に成功した後でのみ早送りする。
 
 ## 安定版を準備する
 
