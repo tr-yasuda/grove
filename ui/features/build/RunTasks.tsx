@@ -1,3 +1,5 @@
+import type { Point } from "../../../src/store.ts";
+import { CompareJobs } from "./CompareJobs.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useEffect, useState } from "react";
@@ -9,11 +11,13 @@ import { tr } from "../../shared/ja.ts";
 export function RunTasks({
   id,
   repo,
+  points,
   busy,
   done,
 }: {
   id: string;
   repo: string;
+  points?: Point[];
   busy: boolean;
   done: () => void;
 }) {
@@ -43,6 +47,14 @@ export function RunTasks({
           jobs={jobs}
           selected={selectedJob}
           select={setSelectedJob}
+        />
+      )}
+      {points && (
+        <CompareJobs
+          source={id}
+          points={points}
+          selected={selectedJob}
+          disabled={busy}
         />
       )}
       {jobs?.map((job) => (

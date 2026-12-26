@@ -1,3 +1,4 @@
+import { candidateCount } from "../modules/candidates/api.ts";
 import { pullRequest } from "../modules/github/pulls.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
@@ -48,9 +49,17 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   create: z.tuple([z.string().min(1), z.string()]),
+  compareJobs: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    z.string().regex(/^[0-9a-f]{64}$/),
+  ]),
+  jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
   detail: z.tuple([sessionId, cursor]),
+  usageHistory: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
   rename: z.tuple([sessionId, z.string()]),
   archive: z.tuple([sessionId, z.boolean()]),
@@ -82,6 +91,15 @@ const requestSchemas = {
   jobs: sessionRequest,
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,
+  candidateIndex: sessionRequest,
+  createCandidates: z.tuple([
+    sessionId,
+    gitRevision,
+    z.string().trim().min(1),
+    candidateCount,
+  ]),
+  candidateBoard: z.tuple([z.uuid()]),
+  reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
     sessionId,

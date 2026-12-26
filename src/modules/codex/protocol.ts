@@ -25,6 +25,8 @@ export type TurnItem = {
   changes?: { path: string }[];
 };
 export type ServerParams = {
+  tokenUsage?: unknown;
+  rateLimits?: unknown;
   threadId?: string;
   turnId?: string;
   turn?: Turn;

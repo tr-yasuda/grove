@@ -1,4 +1,5 @@
 import { ForkHistory } from "../sessions/ForkHistory.tsx";
+import { UsagePanel } from "./UsagePanel.tsx";
 import { Reanchor } from "../review/Reanchor.tsx";
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
@@ -349,6 +350,11 @@ export function Activity({
               ? tr("会話を再開", "Resume thread")
               : tr("新しい会話", "New thread")}
           </small>
+          <UsagePanel
+            key={sessionId}
+            session={sessionId}
+            usage={detail.usage}
+          />
           {isRunning ? (
             <button
               type="button"

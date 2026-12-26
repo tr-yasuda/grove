@@ -1,3 +1,4 @@
+import { updateUsage, tokenMethod, limitsMethod, type Usage } from "./usage.ts";
 import { logger } from "../../platform/logger.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -37,6 +38,8 @@ const aborted = () =>
 // A process owns exactly one turn. Resuming by thread ID keeps unrelated
 // sessions independent and avoids stale requests surviving process restarts.
 export class Codex {
+  private usage: Usage = { quotas: [] };
+  private readonly onUsage?: (method: string, usage: Usage) => void;
   private cwd: string;
   private emit: (event: AgentEvent) => void;
   private saveThread: (id: string) => void;
@@ -55,7 +58,9 @@ export class Codex {
     cwd: string,
     emit: (event: AgentEvent) => void,
     saveThread: (id: string) => void,
+    onUsage?: (method: string, usage: Usage) => void,
   ) {
+    this.onUsage = onUsage;
     this.cwd = cwd;
     this.emit = emit;
     this.activity = new TurnActivity(emit);
@@ -351,6 +356,22 @@ export class Codex {
         kind: "warning",
         text: `リクエストを拒否しました（${method}）。`,
       });
+      return;
+    }
+    if (method === tokenMethod || method === limitsMethod) {
+      if (this.stopping) return;
+      const next = updateUsage(
+        this.usage,
+        method,
+        params,
+        this.thread,
+        this.turn,
+        Date.now(),
+      );
+      if (next !== this.usage) {
+        this.usage = next;
+        this.onUsage?.(method, next);
+      }
       return;
     }
     if (!this.dispatched) return;

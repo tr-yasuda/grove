@@ -241,6 +241,7 @@ PRAGMA user_version=1;`,
   old.close();
   const recovered = new Store(path);
   assert.equal(recovered.get("s").state, "interrupted");
+  assert.deepEqual(recovered.events("s"), []);
   assert.equal(recovered.notes("s")[0].text, comment.text);
   assert.deepEqual(
     recovered.notes("s").map((n) => n.delivery),

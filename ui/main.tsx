@@ -401,6 +401,7 @@ function App() {
                 key={id}
                 id={id}
                 repo={selectedSession.repo}
+                points={detail.points}
                 busy={active || !!selectedSession.archived}
                 done={() => {
                   setHistoryCursor(undefined);

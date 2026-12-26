@@ -1,3 +1,6 @@
+import { candidateApi } from "./modules/candidates/api.ts";
+import { comparisonApi } from "./modules/build/comparisons.ts";
+import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
@@ -42,6 +45,17 @@ export class Service {
   }
   private compose() {
     return {
+      ...candidateApi(this.store, {
+        fork: (source, tree, name) =>
+          this.registration.fork(source, tree, name),
+        run: (id, prompt, tree) =>
+          this.turns.api.run(id, prompt, [], undefined, [], tree),
+        blocked: (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+        notify: this.notify,
+      }),
       ...workspaceApi(
         this.store,
         (id) =>
@@ -50,6 +64,16 @@ export class Service {
           this.turns.hasPendingOutcome(id),
       ),
       ...this.turns.api,
+      ...comparisonApi(this.store, {
+        fork: (source, tree, name) =>
+          this.registration.fork(source, tree, name),
+        run: (id, key, tree) => this.turns.api.run(id, "", [], key, [], tree),
+        blocked: (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+        notify: this.notify,
+      }),
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
@@ -78,7 +102,10 @@ export class Service {
       forkHistory: (id: string, cursor?: number) =>
         forkHistory(this.store, id, cursor),
       history: (after?: number) => this.store.history(after),
+      usageHistory: (id: string, before?: number) =>
+        usageHistory(this.store.db, id, before),
       detail: (id: string, until?: number) => ({
+        ...currentUsage(this.store.db, id),
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
         ...this.origin(id),

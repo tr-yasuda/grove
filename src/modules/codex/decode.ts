@@ -1,3 +1,4 @@
+import { decodeUsage, tokenMethod, limitsMethod } from "./usage.ts";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { ServerMessage } from "./protocol.ts";
@@ -171,6 +172,9 @@ export function decodeMessage(line: string): ServerMessage {
     return error ? { id, error } : { id, result };
   }
   if (result !== undefined || error !== undefined) throw new DecodeError();
+  if (id === undefined && (method === tokenMethod || method === limitsMethod)) {
+    return { method, params: decodeUsage(method, decoded.data.params) };
+  }
   // Unknown requests still reach the client's unsupported-method reply. Their
   // payloads are opaque and must never be interpreted as approval information.
   const request = requests.has(method);

@@ -1,3 +1,6 @@
+import { ensureUsage } from "./usage.ts";
+import { ensureCandidateTables } from "./candidateTables.ts";
+import { ensureJobComparisons } from "./jobComparisons.ts";
 import type { DatabaseSync } from "node:sqlite";
 const WRITE_LOCK_TIMEOUT_MS = 3000;
 export function migrateAndRecover(database: DatabaseSync) {
@@ -18,6 +21,7 @@ export function migrateAndRecover(database: DatabaseSync) {
   else if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3)
     throw Error("このデータベースのバージョンには対応していません。");
   atomic(database, () => {
+    ensureCandidateTables(database);
     if (schemaVersion === 0 || schemaVersion === 1) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts
       // from a session interrupted during migration rather than assuming delivery.
@@ -34,6 +38,12 @@ export function migrateAndRecover(database: DatabaseSync) {
  id TEXT PRIMARY KEY, repo TEXT NOT NULL, cwd TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL, base TEXT NOT NULL);
  PRAGMA user_version=3;`);
+    ensureUsage(database);
+    // Early v1 profiles can lack the activity table referenced by the comparison trigger.
+    if (schemaVersion === 1)
+      database.exec(`CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,sid TEXT REFERENCES sessions,kind TEXT,text TEXT,time INTEGER);
+        CREATE INDEX IF NOT EXISTS log ON events(sid,seq);`);
+    ensureJobComparisons(database);
     database.exec(`CREATE TABLE IF NOT EXISTS session_forks(
  child TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sessions(id),
  tree TEXT NOT NULL, until INTEGER NOT NULL);

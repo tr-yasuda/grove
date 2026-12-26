@@ -1,3 +1,4 @@
+import { recordUsage, startUsage } from "../../persistence/usage.ts";
 import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
 import * as git from "../../git.ts";
@@ -75,6 +76,7 @@ export class TurnCoordinator {
     reviewIds: string[],
     job?: string,
     confirmations: string[] = [],
+    expectedTree?: string,
   ) {
     const { id, cwd } = session,
       db = this.store;
@@ -142,6 +144,15 @@ export class TurnCoordinator {
             (thread) => {
               db.setThread(id, thread);
             },
+            (method, usage) => {
+              try {
+                recordUsage(db.db, id, method, usage);
+                this.notify(id);
+              } catch (error) {
+                // Optional accounting must not abort a running agent.
+                logSessionFailure(id, error);
+              }
+            },
           ),
     };
     this.tasks.set(id, task);
@@ -174,6 +185,10 @@ export class TurnCoordinator {
       task.checkout = await checkoutIdentity(cwd);
       checkCancelled();
       const before = await git.snapshot(cwd, session.repo);
+      if (expectedTree !== undefined && before !== expectedTree)
+        throw Error(
+          "開始版が変わったため実行しませんでした。作業ツリーを確認してください。",
+        );
       await assertTurnDirectory(cwd, task.checkout);
       checkCancelled();
       const notes = db
@@ -283,6 +298,7 @@ export class TurnCoordinator {
       reviewIds: string[] = [],
       job?: string,
       confirmations: string[] = [],
+      expectedTree?: string,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -315,12 +331,20 @@ export class TurnCoordinator {
         this.store.transition(id, "start");
         if (!job && !reviewIds.length) this.store.log(id, "user", prompt);
       });
+      if (!job) {
+        try {
+          startUsage(this.store.db, id);
+        } catch (error) {
+          logSessionFailure(id, error);
+        }
+      }
       const execution = this.execute(
         session,
         prompt,
         reviewIds,
         job,
         confirmations,
+        expectedTree,
       )
         .catch((error) => {
           logSessionFailure(id, error);
