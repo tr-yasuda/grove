@@ -1,6 +1,6 @@
 import { createWriteStream } from "node:fs";
+import { createRequire } from "node:module";
 import { finished } from "node:stream/promises";
-import { pathToFileURL } from "node:url";
 import {
   PRETTIER_RESULT_MAX_BYTES,
   type PrettierRequest,
@@ -35,9 +35,9 @@ async function format(request: PrettierRequest): Promise<PrettierResult> {
     editorConfig,
     endOfLine,
   } = request;
-  const { default: prettier } = (await import(pathToFileURL(entry).href)) as {
-    default: Prettier;
-  };
+  const require = createRequire(entry);
+  if (require.resolve("prettier") !== entry) return { kind: "configuration" };
+  const prettier: Prettier = require("prettier");
   if (prettier.version !== version) return { kind: "configuration" };
   const fileInfo = await prettier.getFileInfo(filename, {
     resolveConfig: false,
