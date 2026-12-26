@@ -64,6 +64,7 @@ export class Service {
           this.turns.isClosing ||
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
+        () => this.turns.isClosing,
       ),
       list: () => {
         const linked = links(this.store.db);

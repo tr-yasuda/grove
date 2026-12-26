@@ -21,7 +21,17 @@ const review = {
 };
 
 test.each([
+  ...[401, 403, 422, 500].map((status) => ({
+    name: "HTTP " + status + " の拒否と結果不明を区別する",
+    status,
+    currentHead: headSha,
+    outcome: { error: expect.any(String) },
+    transcript: `GET user\nGET ${pullPath}\nGET user\nPOST ${pullPath}/reviews\n`,
+    switched: false,
+    viewer: 1,
+  })),
   {
+    status: 200,
     name: "確認後にアカウントが切り替わったら投稿しない",
     viewer: 2,
     currentHead: headSha,
@@ -29,6 +39,7 @@ test.each([
     transcript: "GET user\n",
   },
   {
+    status: 200,
     name: "対象の照合中にアカウントが変わったら投稿しない",
     switched: true,
     currentHead: headSha,
@@ -36,12 +47,14 @@ test.each([
     transcript: `GET user\nGET ${pullPath}\nGET user\n`,
   },
   {
+    status: 200,
     name: "確認した版へ投稿する",
     currentHead: headSha,
     outcome: { result: expect.stringContaining("42") },
     transcript: `GET user\nGET ${pullPath}\nGET user\nPOST ${pullPath}/reviews\n`,
   },
   {
+    status: 200,
     name: "確認後に版が変わったら投稿しない",
     currentHead: "c".repeat(40),
     outcome: {
@@ -57,6 +70,7 @@ test.each([
     transcript,
     viewer = 1,
     switched = false,
+    status = 200,
   }) => {
     const work = await mkdtemp(join(tmpdir(), "grove-github-write-"));
     const service = new Service(join(work, "sessions.db"), () => {});
@@ -100,6 +114,7 @@ else if (method === "GET") {
     body: review.body,
     event: review.event,
   })});
+  if(${status}!==200){process.stdout.write("HTTP/2.0 ${status} Error\\r\\n\\r\\n{}");process.exitCode=1;return;}
   body = ${JSON.stringify({ id: 42, state: "COMMENTED", commit_id: headSha })};
 }
 process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
@@ -177,7 +192,7 @@ process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
       expect(await readFile(requests, "utf8")).toBe(transcript);
       expect(
         service.store.db.prepare("SELECT * FROM github_sends").all(),
-      ).toEqual([]);
+      ).toHaveLength(status === 500 ? 1 : 0);
     } finally {
       vi.unstubAllEnvs();
       service.store.db.close();

@@ -46,6 +46,7 @@ const requestSchemas = {
   githubLocal: sessionRequest,
   githubOverview: z.tuple([repository]),
   githubPull: z.tuple([repository, z.int().positive(), sessionId.optional()]),
+  githubPullTarget: z.tuple([repository, z.int().positive()]),
   githubIssue: z.tuple([repository, z.int().positive()]),
   githubLogs: z.tuple([repository, z.int().positive(), z.int().positive()]),
   githubBranch: z.tuple([repository, z.string().min(1)]),

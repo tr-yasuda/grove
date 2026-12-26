@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { gh } from "./client.ts";
+import { gh, GitHubRequestError } from "./client.ts";
 import { GitHubWritePreflightError } from "./preflight.ts";
 import type { SessionRegistration } from "../provisioning/registration.ts";
 import type { Session } from "../sessions/session.ts";
@@ -48,6 +48,7 @@ export function githubApi(
   delivery: GitHubDelivery,
   notify: (id: string) => void,
   blocked: (id: string) => boolean,
+  isClosing: () => boolean,
 ) {
   const latestRefresh = new Map<string, symbol>();
 
@@ -63,7 +64,7 @@ export function githubApi(
     repo: string,
     action: Extract<GitHubAction, { kind: "pushToPull" }>,
   ) {
-    const pull = await read.pull(repo, action.number).catch(() => {
+    const pull = await read.pullTarget(repo, action.number).catch(() => {
       throw new GitHubWritePreflightError("PR の送信先を再確認できません。");
     });
     const linked = sessionLink(store.db, session.id);
@@ -134,7 +135,24 @@ export function githubApi(
     return remote.write(
       async (...args) => {
         await checkAccount();
-        return gh(...args);
+        try {
+          return await gh(...args);
+        } catch (error) {
+          if (
+            error instanceof GitHubRequestError &&
+            error.kind === "http" &&
+            (error.status === 401 ||
+              error.status === 403 ||
+              error.status === 404 ||
+              (error.status === 422 && args[0] !== "graphql"))
+          ) {
+            throw new GitHubWritePreflightError(
+              `GitHub が操作を拒否しました (HTTP ${error.status})。認証、権限と入力を確認してください。`,
+              { cause: error },
+            );
+          }
+          throw error;
+        }
       },
       repo,
       action,
@@ -169,6 +187,7 @@ export function githubApi(
         ...delivery.pending(id),
       };
     },
+    githubPullTarget: read.pullTarget,
     githubOverview: (repo: string) => read.overview(repo),
     async githubPull(repo: string, number: number, id?: string) {
       const request = Symbol();
@@ -176,7 +195,7 @@ export function githubApi(
       try {
         const pull = await read.pull(repo, number);
         const summary = pullSummary(repo, pull);
-        if (id && latestRefresh.get(id) === request) {
+        if (id && latestRefresh.get(id) === request && !isClosing()) {
           const linked = sessionLink(store.db, id);
           if (
             linked?.repo === repo &&
@@ -205,7 +224,8 @@ export function githubApi(
       number: number,
       headSha?: string,
     ) {
-      const pull = kind === "pull" ? await read.pull(repo, number) : undefined;
+      const pull =
+        kind === "pull" ? await read.pullTarget(repo, number) : undefined;
       const { title } = pull ?? (await read.issue(repo, number));
       if (pull && (!headSha || pull.headSha !== headSha))
         throw Error("PR の版が変わりました。更新してください。");
@@ -225,7 +245,13 @@ export function githubApi(
         source,
       );
       try {
-        if (pull) setLink(store.db, session.id, pullSummary(repo, pull));
+        if (pull)
+          setLink(store.db, session.id, {
+            repo,
+            number,
+            ci: "—",
+            unresolved: null,
+          });
       } catch {
         throw Error(
           "セッションは作成済みです。一覧から開いて PR を関連付けてください。",

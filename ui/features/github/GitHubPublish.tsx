@@ -109,7 +109,7 @@ function PublishForm({
     void checkDestination(
       "linked",
       async (signal, fail) => {
-        const pull = await call("githubPull", repo, linkedNumber);
+        const pull = await call("githubPullTarget", repo, linkedNumber);
         if (signal.aborted) return;
         if (pull.number !== linkedNumber || pull.state !== "open") {
           fail(

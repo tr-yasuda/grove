@@ -104,6 +104,27 @@ export type GitHubIssueSummary = ReturnType<typeof summarizeIssue>;
 export type GitHubPullSummary = ReturnType<typeof summarizePull>;
 export type GitHubRun = ReturnType<typeof summarizeRun>;
 
+// Bound sequential requests even when every open item is a pull request.
+const maxIssuePages = 5;
+async function openIssues(path: string) {
+  const issues: GitHubIssueSummary[] = [];
+  for (let page = 1; page <= maxIssuePages; page++) {
+    const rows = await fetchOptional(
+      page === 1 ? path : path + "&page=" + page,
+      z.array(issueSchema).max(pageSize),
+    );
+    if (!rows) return { issues, incomplete: true, available: page > 1 };
+    for (const row of rows)
+      if (!row.pull_request) issues.push(summarizeIssue(row));
+    if (issues.length >= pageSize || rows.length < pageSize)
+      return {
+        issues: issues.slice(0, pageSize),
+        incomplete: issues.length > pageSize || rows.length === pageSize,
+        available: true,
+      };
+  }
+  return { issues, incomplete: true, available: true };
+}
 export async function overview(repo: string) {
   const root = repositoryPath(repo);
   const open = `state=open&per_page=${pageSize}`;
@@ -112,22 +133,19 @@ export async function overview(repo: string) {
       `${root}/pulls?${open}`,
       z.array(pullSummarySchema).max(pageSize),
     ),
-    fetchOptional(`${root}/issues?${open}`, z.array(issueSchema).max(pageSize)),
+    openIssues(`${root}/issues?${open}`),
     fetchOptional(`${root}/actions/runs?per_page=${pageSize}`, runsSchema),
   ]);
-  if (!pulls && !issues && !runs)
+  if (!pulls && !issues.available && !runs)
     throw Error("GitHub のリポジトリと閲覧権限を確認してください。");
   return {
     pulls: pulls?.map(summarizePull) ?? [],
-    issues: (issues ?? [])
-      .filter((issue) => !issue.pull_request)
-      .map(summarizeIssue),
+    issues: issues.issues,
     runs: runs?.workflow_runs.map(summarizeRun) ?? [],
     incomplete:
       pulls === null ||
-      issues === null ||
+      issues.incomplete ||
       pulls.length === pageSize ||
-      issues.length === pageSize ||
       runs === null ||
       runs.total_count > runs.workflow_runs.length,
   };
@@ -300,11 +318,33 @@ async function fetchPullDiff(pullPath: string): Promise<string | null> {
   }
 }
 
+async function pullMetadata(repo: string, number: number) {
+  const metadata = await fetchJson(
+    `${repositoryPath(repo)}/pulls/${positiveId.parse(number)}`,
+    pullSchema,
+  );
+  verifyPull(metadata, repo, number);
+  return metadata;
+}
+function summarizeTarget(last: z.infer<typeof pullSchema>) {
+  return {
+    ...summarizePull(last),
+    state: last.merged ? "merged" : last.state,
+    baseSha: last.base.sha,
+    headSha: last.head.sha,
+    baseRef: last.base.ref,
+    headRef: last.head.ref,
+    headRepo: last.head.repo?.full_name ?? null,
+  };
+}
+export async function pullTarget(repo: string, number: number) {
+  return summarizeTarget(await pullMetadata(repo, number));
+}
+
 export async function pull(repo: string, number: number) {
   const root = repositoryPath(repo);
   const pullPath = `${root}/pulls/${positiveId.parse(number)}`;
-  const first = await fetchJson(pullPath, pullSchema);
-  verifyPull(first, repo, number);
+  const first = await pullMetadata(repo, number);
   const [owner, name] = repo.split("/");
   const [diff, threadResult, checks, commitStatus, runs] = await Promise.all([
     fetchPullDiff(pullPath),
@@ -325,8 +365,7 @@ export async function pull(repo: string, number: number) {
       runsSchema,
     ),
   ]);
-  const last = await fetchJson(pullPath, pullSchema);
-  verifyPull(last, repo, number);
+  const last = await pullMetadata(repo, number);
   const graphRepository = threadResult.data.repository;
   const graphPull = graphRepository.pullRequest;
   if (
@@ -379,13 +418,7 @@ export async function pull(repo: string, number: number) {
     runs === null ||
     runs.total_count > runs.workflow_runs.length;
   return {
-    ...summarizePull(last),
-    state: last.merged ? "merged" : last.state,
-    baseSha: last.base.sha,
-    headSha: last.head.sha,
-    baseRef: last.base.ref,
-    headRef: last.head.ref,
-    headRepo: last.head.repo?.full_name ?? null,
+    ...summarizeTarget(last),
     diff: diffIncomplete ? "" : (diff ?? ""),
     threads: reviewThreads.nodes.map(summarizeThread),
     checks: pullChecks,

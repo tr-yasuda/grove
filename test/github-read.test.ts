@@ -487,3 +487,48 @@ test("Issues の閲覧権限がなくても PR と Actions を表示する", asy
     incomplete: true,
   });
 });
+
+test("先頭30件が PR でも次のページの Issue を表示する", async () => {
+  const path = repository + "/issues?state=open&per_page=30";
+  await fakeGitHub({
+    [repository + "/pulls?state=open&per_page=30"]: { value: [] },
+    [path]: {
+      value: Array.from({ length: 30 }, (_, index) => ({
+        ...pullSummary,
+        number: index + 100,
+        pull_request: {},
+      })),
+    },
+    [path + "&page=2"]: { value: [issueSummary] },
+    [repository + "/actions/runs?per_page=30"]: {
+      value: { total_count: 0, workflow_runs: [] },
+    },
+  });
+  expect((await overview(repo)).issues.map((item) => item.number)).toEqual([3]);
+});
+
+test("送信先の確認には PR 本体だけを取得し、リポジトリの違いを拒否する", async () => {
+  const { pullTarget } = await import("../src/modules/github/read.ts");
+  const metadata = {
+    ...pullSummary,
+    base: { repo: { full_name: repo }, sha: headSha, ref: "main" },
+    head: { repo: { full_name: repo }, sha: headSha, ref: "fix" },
+    merged: false,
+    changed_files: 1,
+  };
+  await fakeGitHub({
+    [repository + "/pulls/12"]: {
+      value: metadata,
+      nextValue: {
+        ...metadata,
+        base: { ...metadata.base, repo: { full_name: "other/repo" } },
+      },
+    },
+  });
+  expect(await pullTarget(repo, 12)).toMatchObject({
+    headSha,
+    headRef: "fix",
+    headRepo: repo,
+  });
+  await expect(pullTarget(repo, 12)).rejects.toThrow("リポジトリ");
+});

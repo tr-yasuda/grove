@@ -80,9 +80,14 @@ it("紐付けた PR を開き直すと CI と古い版を含む未解決件数�
     service.api.githubLink(id, null);
     await updating;
     expect(service.api.list()[0].github).toBeUndefined();
+    service.api.githubLink(id, link);
+    const closing = service.api.githubPull(repository, 12, id);
+    await service.shutdown();
+    service.store.db.close();
+    await expect(closing).resolves.toMatchObject({ number: 12 });
   } finally {
     vi.unstubAllEnvs();
-    service.store.db.close();
+    if (service.store.db.isOpen) service.store.db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

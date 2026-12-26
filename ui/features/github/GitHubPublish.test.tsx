@@ -106,7 +106,7 @@ it("紐付けた PR を更新するときはローカルのブランチ名と異
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "紐付けた PR を更新" }));
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("githubPull", repo, 17);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("githubPullTarget", repo, 17);
   await waitFor(() =>
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

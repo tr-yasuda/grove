@@ -58,6 +58,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     list: [""],
     githubLocal: [],
     githubOverview: ["owner/.."],
+    githubPullTarget: ["owner/repo", 0],
     githubIssue: ["owner/project", -1],
     githubPull: ["owner/project", 1.1],
     githubLogs: ["owner/project", 1],
