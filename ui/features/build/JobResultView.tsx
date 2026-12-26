@@ -27,7 +27,8 @@ export function JobResultView({
   return (
     <div className="wrap-anywhere">
       <strong>
-        {ja(state)} · {command}
+        {ja(state)} · {result.modulePath && `${result.modulePath} · `}
+        {command}
       </strong>
       <div>
         <small title={revision}>
