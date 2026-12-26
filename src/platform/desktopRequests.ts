@@ -6,6 +6,11 @@ import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
 import { linkSchema, repository } from "../modules/github/links.ts";
+import {
+  gitLabDraftSelection,
+  gitLabMrNumber,
+  gitLabProject,
+} from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
@@ -52,6 +57,15 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  gitlabProjects: sessionRequest,
+  gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),
+  gitlabDraft: z.tuple([
+    sessionId,
+    gitLabProject,
+    gitLabMrNumber,
+    gitLabDraftSelection,
+    z.enum(["ja", "en"]),
+  ]),
   githubLocal: sessionRequest,
   githubOverview: z.tuple([repository]),
   githubPull: z.tuple([repository, z.int().positive(), sessionId.optional()]),
