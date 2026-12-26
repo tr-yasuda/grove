@@ -215,6 +215,14 @@ function MatchList({
             )}
           </span>
         )}
+        {result.caseConflicts > 0 && (
+          <span className="block">
+            {tr(
+              `ファイル名やフォルダー名が大文字・小文字だけ異なる ${result.caseConflicts} ファイルを省いています。`,
+              `Results exclude ${result.caseConflicts} files with case conflicts in their paths.`,
+            )}
+          </span>
+        )}
         <span className="block">
           {tr(
             "相対 import を解析します。パス別名とブラウザーのグローバルは対象外です。",

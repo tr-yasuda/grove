@@ -234,7 +234,7 @@ export function FileEditor(props: FileEditorProps) {
   }, [path, clearSymbols]);
   return (
     <div className={editorFrame}>
-      <div className={editorToolbar}>
+      <div className={`${editorToolbar} @container`}>
         <span>
           {dirty
             ? written

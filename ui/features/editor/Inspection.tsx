@@ -101,8 +101,8 @@ export function useInspection(
             void pane.current?.getAction("editor.action.formatDocument")?.run()
           }
         >
-          <Format />
-          {tr("整形", "Format")}
+          <Format aria-hidden="true" />
+          <span className="@max-[430px]:sr-only">{tr("整形", "Format")}</span>
         </button>
       )}
       <button

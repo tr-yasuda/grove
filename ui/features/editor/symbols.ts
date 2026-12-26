@@ -42,6 +42,7 @@ export type SymbolResults = {
   directory: string | undefined;
   total: number;
   unreadable: number;
+  caseConflicts: number;
   matches: SymbolMatch[];
 };
 
@@ -61,15 +62,43 @@ type LookupRequest = {
   signal: AbortSignal;
 };
 
-function* candidateDirectories(path: string): Iterable<string | undefined> {
-  yield "";
+function parentDirectories(path: string) {
+  const directories: string[] = [];
   for (
     let slash = path.indexOf("/");
     slash !== -1;
     slash = path.indexOf("/", slash + 1)
   )
-    yield path.slice(0, slash + 1);
-  yield undefined;
+    directories.push(path.slice(0, slash + 1));
+  return directories;
+}
+
+function pathsWithCaseConflicts(paths: string[]) {
+  const byCanonicalPath = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const path of paths) {
+    // TypeScript also keys its module-resolution cache by containing directory.
+    // Match its file-name casing, which preserves dotted I, dotless i, and sharp s.
+    for (const entry of [...parentDirectories(path), path]) {
+      const canonical = entry.replace(
+        /[^\u0130\u0131\u00dfa-z0-9\\/:\-_. ]+/g,
+        (part) => part.toLowerCase(),
+      );
+      const previousPath = byCanonicalPath.get(canonical);
+      if (previousPath === undefined) byCanonicalPath.set(canonical, entry);
+      else if (previousPath !== entry) {
+        conflicts.add(previousPath);
+        conflicts.add(entry);
+      }
+    }
+  }
+  return new Set(
+    paths.filter(
+      (path) =>
+        conflicts.has(path) ||
+        parentDirectories(path).some((directory) => conflicts.has(directory)),
+    ),
+  );
 }
 
 async function loadSources({
@@ -89,8 +118,16 @@ async function loadSources({
   const candidates = files.filter(
     (candidate) => candidate !== path && isSymbolSource(candidate),
   );
+  const conflictingPaths = pathsWithCaseConflicts([path, ...candidates]);
+  if (conflictingPaths.has(path))
+    throw new Error(
+      tr(
+        "編集中のファイルか親フォルダーに大文字・小文字だけが異なる名前があるため、検索できません。",
+        "The current file or a parent directory has a name that differs only by letter case. Cannot search this file.",
+      ),
+    );
   const read = new Map<string, string | null>();
-  for (const directory of candidateDirectories(path)) {
+  for (const directory of ["", ...parentDirectories(path), undefined]) {
     const paths =
       directory === undefined
         ? []
@@ -100,8 +137,14 @@ async function loadSources({
       if (!paths.includes(cached)) read.delete(cached);
     const sources: { path: string; text: string | null }[] = [{ path, text }];
     let characters = text.length;
+    let caseConflicts = 0;
     for (const candidate of paths) {
       signal.throwIfAborted();
+      if (conflictingPaths.has(candidate)) {
+        sources.push({ path: candidate, text: null });
+        caseConflicts++;
+        continue;
+      }
       let source = read.get(candidate);
       if (source === undefined) {
         try {
@@ -115,7 +158,8 @@ async function loadSources({
       if (characters > PROJECT_UTF16_LIMIT) break;
       sources.push({ path: candidate, text: source });
     }
-    if (characters <= PROJECT_UTF16_LIMIT) return { directory, sources };
+    if (characters <= PROJECT_UTF16_LIMIT)
+      return { directory, sources, caseConflicts };
   }
   throw new Error(
     tr(
@@ -171,7 +215,7 @@ function untilAbort<T>(operation: Promise<T>, signal: AbortSignal) {
 export async function findSymbols(
   request: LookupRequest,
 ): Promise<SymbolResults> {
-  const { directory, sources } = await loadSources(request);
+  const { directory, sources, caseConflicts } = await loadSources(request);
   const signal = AbortSignal.any([
     request.signal,
     AbortSignal.timeout(WORKER_TIMEOUT_MS),
@@ -189,12 +233,12 @@ export async function findSymbols(
   try {
     const extraLibs: IExtraLibs = {};
     for (const { path, text } of sources) {
-      // Keep an unreadable module's path present. Resolving a different file
-      // as a fallback could attribute its symbols to the unreadable module.
+      // Reserve skipped module paths so resolution cannot attribute symbols
+      // from a fallback, such as a .js file, to a skipped .ts file.
       const model = editor.createModel(
         text ?? "export {};",
         "plaintext",
-        Uri.file(`${root}/${path}`),
+        Uri.from({ scheme: "grove-symbols", path: `${root}/${path}` }),
       );
       const source = { path, model, readable: text !== null };
       models.push(source);
@@ -291,7 +335,9 @@ export async function findSymbols(
     return {
       directory,
       total: ordered.length,
-      unreadable: sources.filter(({ text }) => text === null).length,
+      unreadable:
+        sources.filter(({ text }) => text === null).length - caseConflicts,
+      caseConflicts,
       matches,
     };
   } catch {

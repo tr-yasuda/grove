@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -52,6 +53,60 @@ try {
     join(repository, "日本語", "zz-generated.js"),
     `import { describe } from "./文言";\n${" ".repeat(600)}${"describe();".repeat(5000)}\n`,
   );
+  const temporaryModelPath = "__grove-symbols-1";
+  mkdirSync(join(repository, temporaryModelPath, temporaryModelPath), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(repository, temporaryModelPath, "file.ts"),
+    'export const shared = "from disk";\n',
+  );
+  writeFileSync(
+    join(repository, temporaryModelPath, temporaryModelPath, "file.ts"),
+    'import { shared } from "../file";\nexport const result = shared;\n',
+  );
+  const cases = join(repository, "cases");
+  mkdirSync(cases);
+  writeFileSync(
+    join(cases, "Widget.ts"),
+    'export const value = "uppercase";\n',
+  );
+  const lowerCaseFile = join(cases, "widget.ts");
+  const distinctCasePaths = !existsSync(lowerCaseFile);
+  if (distinctCasePaths) {
+    writeFileSync(lowerCaseFile, 'export const value = "lowercase";\n');
+    writeFileSync(
+      join(cases, "widget.js"),
+      'export const value = "fallback";\n',
+    );
+    writeFileSync(
+      join(cases, "main.ts"),
+      'import { value as uppercase } from "./Widget";\nimport { value as lowercase } from "./widget";\nexport const useBoth = [uppercase, lowercase];\n',
+    );
+    const directories = join(repository, "directory-cases");
+    mkdirSync(join(directories, "dir"), { recursive: true });
+    mkdirSync(join(directories, "Dir"));
+    writeFileSync(
+      join(directories, "dir", "first.ts"),
+      'export { value as first } from "./shared";\n',
+    );
+    writeFileSync(
+      join(directories, "dir", "shared.ts"),
+      'export const value = "lowercase directory";\n',
+    );
+    writeFileSync(
+      join(directories, "Dir", "second.ts"),
+      'export { value as second } from "./shared";\n',
+    );
+    writeFileSync(
+      join(directories, "Dir", "shared.js"),
+      'export const value = "uppercase directory";\n',
+    );
+    writeFileSync(
+      join(directories, "main.ts"),
+      'import { first } from "./dir/first";\nimport { second } from "./Dir/second";\nexport const useBoth = [first, second];\n',
+    );
+  }
   git("add", ".");
   git(...testGitIdentity, "commit", "-qm", "Initial");
   const session = await service.api.create(repository, "文言を調べる");
@@ -95,12 +150,38 @@ try {
     if (localStorage.getItem("current") === null) {
       localStorage.setItem("current", JSON.stringify(id));
       localStorage.setItem("editing", "true");
-      localStorage.setItem("selected", JSON.stringify("日本語/main.ts"));
+      localStorage.setItem(
+        "selected",
+        JSON.stringify("__grove-symbols-1/__grove-symbols-1/file.ts"),
+      );
     }
     window.grove = { invoke: window.invoke, on: () => () => {} };
   }, session.id);
+  async function openSource(path: string) {
+    await page.keyboard.press("Shift");
+    await page.keyboard.press("Shift");
+    await page.getByTestId("search").fill(path);
+    await page
+      .locator(".palette .selected")
+      .filter({ hasText: path })
+      .waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator('.grove-code .gc-host[aria-busy="false"]').waitFor();
+  }
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   await page.locator('.grove-code .gc-host[aria-busy="false"]').waitFor();
+  const code = page.locator(".grove-code .view-line");
+  const definition = page.getByRole("region", { name: "シンボルの検索結果" });
+  const findDefinition = page.getByRole("button", {
+    name: "定義を調べる",
+    exact: true,
+  });
+  await code.getByText("shared", { exact: true }).last().click();
+  await findDefinition.click();
+  await definition
+    .getByText("__grove-symbols-1/file.ts:1:14", { exact: true })
+    .waitFor();
+  await openSource("日本語/main.ts");
   await page
     .locator(".grove-code .view-line")
     .getByText("describe", { exact: true })
@@ -108,7 +189,6 @@ try {
     .click();
   await page.getByRole("button", { name: "定義を調べる", exact: true }).click();
   const screenshot = process.env.GROVE_SYMBOL_SCREENSHOTS;
-  const definition = page.getByRole("region", { name: "シンボルの検索結果" });
   await definition.getByText("検索範囲 · 日本語/", { exact: true }).waitFor();
   await definition
     .getByText("読み込めなかった 1 ファイルを省いて表示しています。", {
@@ -162,12 +242,7 @@ try {
     .getByText("current_describe", { exact: true })
     .waitFor({ state: "hidden" });
 
-  const code = page.locator(".grove-code .view-line");
   await code.getByText("hint", { exact: true }).last().click();
-  const findDefinition = page.getByRole("button", {
-    name: "定義を調べる",
-    exact: true,
-  });
   await findDefinition.click();
   await definition
     .getByText("該当する箇所が見つかりませんでした。", { exact: true })
@@ -234,9 +309,105 @@ try {
     await englishResults.evaluate((panel) => document.activeElement === panel),
     true,
   );
+  const toolbarBounds = await page.locator(".grove-code .gc-bar").boundingBox();
+  const saveBounds = await page
+    .getByRole("button", { name: "Save", exact: true })
+    .boundingBox();
+  assert.ok(
+    toolbarBounds &&
+      saveBounds &&
+      saveBounds.x + saveBounds.width <= toolbarBounds.x + toolbarBounds.width,
+    "Save ボタン全体がツールバー内に見える",
+  );
   if (screenshot) await page.screenshot({ path: `${screenshot}-en.png` });
   await page.keyboard.press("Escape");
   await englishResults.waitFor({ state: "hidden" });
+
+  if (distinctCasePaths) {
+    await openSource("cases/main.ts");
+    await code.getByText("lowercase", { exact: true }).last().click();
+    const caseWarning = englishResults
+      .getByRole("status")
+      .filter({ hasNotText: "Searching…" });
+    for (const name of ["Find definition", "Find references"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await caseWarning.waitFor();
+      assert.equal(
+        await englishResults.getByRole("listitem").count(),
+        0,
+        await englishResults.innerText(),
+      );
+      await caseWarning
+        .getByText(
+          "Results exclude 2 files with case conflicts in their paths.",
+          { exact: true },
+        )
+        .waitFor();
+    }
+    if (screenshot) await page.screenshot({ path: `${screenshot}-case.png` });
+    await code.getByText("useBoth", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Find definition", exact: true })
+      .click();
+    await englishResults
+      .getByText("cases/main.ts:3:14", { exact: true })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await englishResults.waitFor({ state: "hidden" });
+
+    await page.getByTitle("cases/Widget.ts", { exact: true }).click();
+    await code.getByText("value", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Find definition", exact: true })
+      .click();
+    await englishResults
+      .getByText(
+        "The current file or a parent directory has a name that differs only by letter case. Cannot search this file.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(await englishResults.getByRole("listitem").count(), 0);
+
+    await openSource("directory-cases/main.ts");
+    await code.getByText("second", { exact: true }).last().click();
+    for (const name of ["Find definition", "Find references"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await caseWarning
+        .getByText(
+          "Results exclude 4 files with case conflicts in their paths.",
+          { exact: true },
+        )
+        .waitFor();
+      assert.equal(
+        await englishResults.getByRole("listitem").count(),
+        0,
+        await englishResults.innerText(),
+      );
+    }
+    if (screenshot)
+      await page.screenshot({ path: `${screenshot}-directory-case.png` });
+
+    await code.getByText("useBoth", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Find definition", exact: true })
+      .click();
+    await englishResults
+      .getByText("directory-cases/main.ts:3:14", { exact: true })
+      .waitFor();
+
+    await openSource("directory-cases/Dir/second.ts");
+    await code.getByText("second", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Find definition", exact: true })
+      .click();
+    await englishResults
+      .getByText(
+        "The current file or a parent directory has a name that differs only by letter case. Cannot search this file.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(await englishResults.getByRole("listitem").count(), 0);
+  }
 
   await page
     .getByRole("region", { name: "Session list" })
