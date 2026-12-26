@@ -62,6 +62,17 @@ const models = {
   Reload: {
     faults: { overtake: "ReadAfterSave", discard: "PreserveUndo" },
   },
+  LanguageServer: {
+    distinct: 328,
+    generated: 919,
+    depth: 15,
+    faults: {
+      auto: "ExplicitOwnedStart",
+      ownership: "ExplicitOwnedStart",
+      stale: "CurrentDraftOnly",
+      premature: "ExitedBeforeReconnect",
+    },
+  },
   SearchGesture: {
     distinct: 62,
     generated: 112,
@@ -193,6 +204,7 @@ async function verify(model: keyof typeof models) {
     ...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
+    ...(model === "LanguageServer" ? ["reachable(normal.seen)"] : []),
   );
   const count = z.number().int().nonnegative();
   const [distinct, generated, depth, frontier, failureCount] = z
@@ -217,6 +229,12 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
+  if (model === "LanguageServer")
+    assert.equal(
+      result.shift(),
+      "true",
+      "言語サーバーの成功・失効経路が不足しています",
+    );
   if (model === "GitHubDelivery") {
     const rows = z.array(z.tuple([z.boolean(), z.boolean(), z.boolean()]));
     const [recovery, decisions] = z

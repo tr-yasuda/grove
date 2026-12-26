@@ -1,0 +1,79 @@
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+
+export const LANGUAGE_SERVER_BUFFER_BYTES = 1024 * 1024;
+
+function printable(text: string) {
+  for (let index = 0; index < text.length; index++) {
+    const character = text.charCodeAt(index);
+    if (character < 32 || character === 127) return false;
+  }
+  return true;
+}
+
+export const languageServerConfiguration = z
+  .object({
+    executable: z
+      .string()
+      .max(4096)
+      .refine((path) => isAbsolute(path) && printable(path)),
+    args: z.array(z.string().max(4096).refine(printable)).max(32),
+    language: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_+.-]{0,39}$/),
+    suffix: z.string().regex(/^\.[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}$/),
+  })
+  .strict();
+
+export const languageServerPosition = z.object({
+  line: z.int().min(0).max(0x7fffffff),
+  character: z.int().min(0).max(0x7fffffff),
+});
+export const languageServerFeature = z.enum([
+  "definition",
+  "references",
+  "completion",
+  "hover",
+]);
+export const languageServerSnapshot = z
+  .object({
+    path: z.string().min(1).max(4096),
+    view: z.int().positive(),
+    version: z.int().positive(),
+    text: z.string().max(LANGUAGE_SERVER_BUFFER_BYTES),
+  })
+  .strict();
+
+export type LanguageServerConfig = z.infer<typeof languageServerConfiguration>;
+export type Position = z.infer<typeof languageServerPosition>;
+export type Feature = z.infer<typeof languageServerFeature>;
+export type Snapshot = z.infer<typeof languageServerSnapshot>;
+export type Range = { start: Position; end: Position };
+export type Target = { path: string; range: Range; version?: string };
+export type Diagnostic = { range: Range; severity: number; message: string };
+export type Completion = {
+  label: string;
+  detail?: string;
+  text: string;
+  range?: Range;
+};
+export type ConnectionStatus = {
+  id: string;
+  cwd: string;
+  config: LanguageServerConfig;
+} & (
+  | { state: "starting" | "stopping" }
+  | { state: "connected"; features: Feature[] }
+  | {
+      state: "failed";
+      reason: "changed" | "protocol" | "ended" | "timeout" | "unsupported";
+    }
+);
+export type LanguageResult =
+  | { kind: "stale" | "unsupported" | "limit" | "failed" }
+  | {
+      kind: "definition" | "references";
+      targets: Target[];
+      excluded: boolean;
+      changed?: boolean;
+    }
+  | { kind: "completion"; items: Completion[] }
+  | { kind: "hover"; text: string | undefined };

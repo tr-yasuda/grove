@@ -22,6 +22,7 @@ import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
+import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
@@ -34,12 +35,14 @@ export class Service {
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
+  private readonly languageServers: LanguageServers;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
     this.composeServices = dockerComposeServices(this.store);
+    this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     const turnBusy = (id: string) =>
@@ -83,6 +86,9 @@ export class Service {
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
+  resetLanguageServers() {
+    this.languageServers.reset();
+  }
   cancelPrettierFormats() {
     this.prettier.cancelAll();
   }
@@ -101,6 +107,7 @@ export class Service {
       this.kotlin.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
+      this.languageServers.shutdown(),
     ]);
   }
   resetReplacementPreview() {
@@ -173,6 +180,7 @@ export class Service {
       ...this.kotlin.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
+      ...this.languageServers.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
@@ -277,6 +285,7 @@ export class Service {
           throw Error("先に実行結果の保存を再試行してください。");
         this.nodeRuns.forgetApproval(id);
         this.store.archive(id, value);
+        if (value) this.languageServers.retire(id);
         this.notify(id);
       },
       note: (id: string, note: Comment) => {
