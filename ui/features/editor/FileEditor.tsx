@@ -10,6 +10,7 @@ import {
   Uri,
 } from "monaco-editor/editor/editor.api.js";
 import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
@@ -311,10 +312,9 @@ export function FileEditor(props: FileEditorProps) {
       )
         throw Error(diskChanged);
       replaceCheckpointText(pane, model, text, original, normalized);
-      setHistory(undefined);
-      requestAnimationFrame(() => {
-        if (!model.isDisposed()) pane.focus();
-      });
+      // The open modal makes the editor inert until React commits the close.
+      flushSync(() => setHistory(undefined));
+      if (!model.isDisposed()) pane.focus();
     };
     const saveAction = latest.current.onSave
       ? pane.addAction({
