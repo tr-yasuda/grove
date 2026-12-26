@@ -16,6 +16,7 @@ import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
+import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
@@ -28,6 +29,7 @@ export class Service {
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
   private readonly prettier: PrettierFormats;
+  private readonly nodeRuns: NodeRuns;
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
@@ -42,11 +44,15 @@ export class Service {
       this.turns.hasPendingOutcome(id);
     this.eslint = new EslintChecks(
       this.store,
-      (id) => turnBusy(id) || this.prettier.busy(id),
+      (id) => turnBusy(id) || this.prettier.busy(id) || this.nodeRuns.busy(id),
     );
     this.prettier = new PrettierFormats(
       this.store,
-      (id) => turnBusy(id) || this.eslint.busy(id),
+      (id) => turnBusy(id) || this.eslint.busy(id) || this.nodeRuns.busy(id),
+    );
+    this.nodeRuns = new NodeRuns(
+      this.store,
+      (id) => turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id),
     );
     this.api = this.compose();
   }
@@ -65,6 +71,12 @@ export class Service {
   cancelPrettierFormats() {
     this.prettier.cancelAll();
   }
+  get hasActiveNodeRuns() {
+    return this.nodeRuns.active;
+  }
+  cancelNodeRuns() {
+    this.nodeRuns.cancelAll();
+  }
   async shutdown() {
     this.resetHttpRequests();
     this.cancelComposeRequests();
@@ -72,6 +84,7 @@ export class Service {
       this.turns.shutdown(),
       this.eslint.shutdown(),
       this.prettier.shutdown(),
+      this.nodeRuns.shutdown(),
     ]);
   }
   cancelComposeRequests() {
@@ -97,6 +110,7 @@ export class Service {
       delivery.assertIdle(args[0]);
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
+      if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
       return this.turns.api.run(...args);
     };
     return {
@@ -136,6 +150,7 @@ export class Service {
       ),
       ...this.eslint.api,
       ...this.prettier.api,
+      ...this.nodeRuns.api,
       ...this.turns.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
@@ -232,11 +247,13 @@ export class Service {
         if (
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
-          this.prettier.busy(id)
+          this.prettier.busy(id) ||
+          this.nodeRuns.busy(id)
         )
           throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");
+        this.nodeRuns.forgetApproval(id);
         this.store.archive(id, value);
         this.notify(id);
       },
