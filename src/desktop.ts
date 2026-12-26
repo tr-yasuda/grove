@@ -126,6 +126,7 @@ export async function start() {
         key === "reanchor" ||
         key === "createCandidates" ||
         key === "reviewCandidate" ||
+        key === "stageConflict" ||
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "compareWorktrees" ||

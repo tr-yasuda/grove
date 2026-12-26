@@ -601,6 +601,8 @@ export function useWorkspace() {
     compare,
     openNote,
     refreshChanges,
+    canStageConflict: (path: string) =>
+      !editing || current !== path || (!dirty.current && !saving.current),
     canvas: {
       id,
       current,

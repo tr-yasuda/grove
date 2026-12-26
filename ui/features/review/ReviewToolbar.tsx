@@ -1,5 +1,6 @@
 import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
+import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
 import {
@@ -18,6 +19,12 @@ type Props = {
   editing: boolean;
   session?: string;
   partial?: { session: string; refresh: () => void };
+  conflictResolution?: {
+    session: string;
+    cwd: string;
+    canStage: (path: string) => boolean;
+    refresh: () => void;
+  };
   current?: string;
   sessionName?: string;
   base?: string;
@@ -37,6 +44,7 @@ export function ReviewToolbar({
   editing,
   session,
   partial,
+  conflictResolution,
   current,
   sessionName,
   base,
@@ -77,6 +85,14 @@ export function ReviewToolbar({
         <ChevronRight />
         <span className="ellipsis">{current || sessionName}</span>
         <div className="push" />
+        {conflictResolution && (
+          <WorkingConflicts
+            key={conflictResolution.session}
+            {...conflictResolution}
+            current={current}
+            open={open}
+          />
+        )}
         {!editing && (
           <>
             {session && fromRevision && toRevision && current && (
