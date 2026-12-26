@@ -109,6 +109,7 @@ function App() {
     compare,
     openNote,
     refreshChanges,
+    canStageConflict,
     canvas,
   } = useWorkspace();
   const plugins = usePlugins(selectedSession?.repo);
@@ -465,6 +466,19 @@ function App() {
               !active &&
               !detail.pendingOutcome
                 ? { session: id, refresh: refreshChanges }
+                : undefined
+            }
+            conflictResolution={
+              selectedSession &&
+              !selectedSession.archived &&
+              !active &&
+              !detail.pendingOutcome
+                ? {
+                    session: id,
+                    cwd: selectedSession.cwd,
+                    canStage: canStageConflict,
+                    refresh: refreshChanges,
+                  }
                 : undefined
             }
             editing={editing}

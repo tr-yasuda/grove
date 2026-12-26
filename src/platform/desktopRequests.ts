@@ -217,6 +217,13 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  conflictPaths: sessionRequest,
+  conflictFile: fileRequest,
+  stageConflict: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
