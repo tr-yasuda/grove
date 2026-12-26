@@ -8,8 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, expect, vi } from "vitest";
 import { Service } from "../src/service.ts";
 
@@ -67,6 +68,40 @@ test(
     await expect(apply("stage", 0)).rejects.toThrow("EEXIST");
     expect(readFileSync(indexLock, "utf8")).toBe("foreign");
     rmSync(indexLock);
+    async function verifyDirectorySyncFailure() {
+      const parent = await open(dirname(indexFile), "r");
+      const expected = await parent.stat();
+      const prototype: FileHandle = Object.getPrototypeOf(parent);
+      await parent.close();
+      const sync = prototype.sync;
+      let stagedAtSync: string | undefined;
+      let lockedAtSync: boolean | undefined;
+      const fault = vi
+        .spyOn(prototype, "sync")
+        .mockImplementation(async function (this: FileHandle) {
+          const stat = await this.stat();
+          if (stat.dev === expected.dev && stat.ino === expected.ino) {
+            stagedAtSync = git(cwd, "show", ":" + path);
+            lockedAtSync = existsSync(indexLock);
+            throw Object.assign(Error("disk full"), { code: "ENOSPC" });
+          }
+          await sync.call(this);
+        });
+      try {
+        await expect(apply("stage", 0)).rejects.toThrow(
+          /書き込み済み.*永続化.*ENOSPC/,
+        );
+      } finally {
+        fault.mockRestore();
+      }
+      expect(stagedAtSync).toBe("編集\r\n" + middle + "\r\nlast");
+      expect(lockedAtSync).toBe(false);
+      const recovery = app.api.partialLast(id);
+      expect(recovery?.action).toBe("stage");
+      await app.api.partialUndo(id, recovery!.key);
+      expect(git(cwd, "show", ":" + path)).toBe(original);
+    }
+    if (process.platform === "linux") await verifyDirectorySyncFailure();
     await apply("stage", 0);
     expect(git(cwd, "show", ":" + path)).toBe("編集\r\n" + middle + "\r\nlast");
     expect(git(cwd, "show", ":other")).toBe("staged");

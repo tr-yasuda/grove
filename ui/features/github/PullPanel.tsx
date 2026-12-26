@@ -21,6 +21,7 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
     setMessage("");
     try {
       const value = await call("githubPull", id, request);
+      setConfirmed(false);
       setData(value ?? undefined);
       if (!value)
         setMessage(
@@ -109,6 +110,7 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
                   <label>
                     <input
                       type="checkbox"
+                      disabled={pending || disabled}
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
