@@ -166,6 +166,7 @@ const requestSchemas = {
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
+  sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,
@@ -238,6 +239,20 @@ const requestSchemas = {
     gitRevision,
     z.boolean().optional(),
   ]),
+  lineOrigin: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      oldPath: checkoutPath,
+      base: gitRevision,
+      target: gitRevision,
+      head: gitRevision.optional(),
+      side: z.enum(["old", "new"]),
+      line: z.int().positive(),
+      code: z.string().max(8 * 1024 * 1024),
+    }),
+  ]),
+  commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([

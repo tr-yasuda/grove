@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
+  GitCommitHorizontal,
   MessageSquarePlus,
 } from "../../shared/icons.ts";
 import type { Change } from "../../shared/bridge.ts";
@@ -17,6 +18,8 @@ import {
 } from "../editor/editorStyles.ts";
 import { language, options } from "../editor/monaco.ts";
 import { CommentForm, readNote } from "./CommentForm.tsx";
+import { LineOrigin, originLabel } from "./LineOrigin.tsx";
+import type { LineOriginSelection } from "../../../src/modules/review/lineOrigin.ts";
 import {
   type AddComment,
   type Anchor,
@@ -36,6 +39,10 @@ export type DiffReviewProps = ReviewText & {
   modeChange?: Change["modeChange"];
   anchor?: Omit<Anchor, "code">;
   onComment?: AddComment;
+  originContext?: Pick<
+    LineOriginSelection,
+    "base" | "target" | "oldPath" | "head"
+  >;
 };
 // The Monaco instance owns these mutable resources independently of React props.
 class DiffHost {
@@ -158,7 +165,7 @@ function missingFinalNewline(text: string) {
 function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   const { diffHost } = props;
   const { node, view } = diffHost;
-  const { path, before, after, split, onComment, modeChange } = props;
+  const { session, path, before, after, split, onComment, modeChange } = props;
   const missingBefore = missingFinalNewline(before);
   const missingAfter = missingFinalNewline(after);
   const noteKey = `grove.note.${props.revisionKey}`;
@@ -166,11 +173,19 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
     onComment ? readNote(noteKey)?.anchor : undefined,
   );
   const [error, setError] = useState("");
+  const [originError, setOriginError] = useState("");
+  const [origin, setOrigin] = useState<{
+    request: LineOriginSelection;
+    serial: number;
+  }>();
+  if (origin && origin.request.head !== props.originContext?.head)
+    setOrigin(undefined);
   const [count, setCount] = useState<number>();
   const [previousSplit, setPreviousSplit] = useState(split);
   if (previousSplit !== split) {
     setPreviousSplit(split);
     setError("");
+    setOriginError("");
   }
 
   const active = useRef<Side>("new");
@@ -179,32 +194,68 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   useLayoutEffect(() => {
     latest.current = props;
   });
+  const readSelection = useCallback(
+    (reportError: (message: string) => void) => {
+      if (!latest.current.split && deletedZone.current) {
+        reportError(
+          tr(
+            "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
+            "Select deleted lines on the original side in split view.",
+          ),
+        );
+        return;
+      }
+      const side = active.current;
+      const target = anchor(
+        side === "old" ? view.getOriginalEditor() : view.getModifiedEditor(),
+        side,
+      );
+      if (!target) {
+        reportError(
+          tr(
+            "内容がある側の行を選択してください。",
+            "Select a non-empty side.",
+          ),
+        );
+        return;
+      }
+      reportError("");
+      return target;
+    },
+    [view],
+  );
   const comment = useCallback(() => {
     if (!latest.current.onComment || document.getElementById("gc-comment"))
       return;
-    if (!latest.current.split && deletedZone.current) {
-      setError(
+    const target = readSelection(setError);
+    if (target) setDraft(target);
+  }, [readSelection]);
+  function inspectOrigin() {
+    if (!props.originContext) return;
+    const selected = readSelection(setOriginError);
+    if (!selected) {
+      setOrigin(undefined);
+      return;
+    }
+    if (selected.start !== selected.end) {
+      setOrigin(undefined);
+      setOriginError(
         tr(
-          "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
-          "Select deleted lines on the original side in split view.",
+          "由来を調べる行を1行選んでください。",
+          "Select one line to look up.",
         ),
       );
       return;
     }
-    const side = active.current;
-    const target = anchor(
-      side === "old" ? view.getOriginalEditor() : view.getModifiedEditor(),
-      side,
-    );
-    if (!target) {
-      setError(
-        tr("内容がある側の行を選択してください。", "Select a non-empty side."),
-      );
-      return;
-    }
-    setError("");
-    setDraft(target);
-  }, [view]);
+    const request: LineOriginSelection = {
+      ...props.originContext,
+      path,
+      side: selected.side,
+      line: selected.start,
+      code: selected.code,
+    };
+    setOrigin((previous) => ({ request, serial: (previous?.serial ?? 0) + 1 }));
+  }
   useLayoutEffect(() => {
     const lang = reviewLanguage(language(path));
     view.updateOptions({
@@ -218,6 +269,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       deletedZone.current =
         event.target instanceof Element &&
         !!event.target.closest(".line-delete");
+      setOriginError("");
       if (deletedZone.current)
         setError(
           tr(
@@ -334,6 +386,16 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           </span>
         )}
         <span className="gc-spacer flex-1" />
+        {session && props.originContext && (
+          <button
+            className={editorAction}
+            type="button"
+            onClick={inspectOrigin}
+          >
+            <GitCommitHorizontal size={15} aria-hidden="true" />
+            {originLabel}
+          </button>
+        )}
         {onComment && (
           <button
             className={editorAction}
@@ -347,8 +409,26 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           </button>
         )}
       </div>
-      {(error || (draft && onComment)) && (
+      {session && origin && (
+        <LineOrigin
+          key={origin.serial}
+          session={session}
+          selection={origin.request}
+          close={() => {
+            setOrigin(undefined);
+            if (split && origin.request.side === "old")
+              view.getOriginalEditor().focus();
+            else view.getModifiedEditor().focus();
+          }}
+        />
+      )}
+      {(error || originError || (draft && onComment)) && (
         <div className="order-last">
+          {originError && (
+            <div role="alert" className={editorError}>
+              {originError}
+            </div>
+          )}
           {error && (
             <div role="alert" className={editorError}>
               {error}

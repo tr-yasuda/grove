@@ -17,6 +17,7 @@ import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
   activityPane,
   columns,
@@ -130,6 +131,7 @@ function App() {
   )
     setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
+  const [showRepoPath, setShowRepoPath] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(
@@ -252,80 +254,118 @@ function App() {
     }
   }
   return (
-    <main className="grid h-screen grid-rows-[47px_1fr_26px] overflow-hidden">
-      <header className="bar border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px]">
-        <div className="brand">
-          <PanelsTopLeft /> Grove
-        </div>
-        <button
-          type="button"
-          onClick={() => action("New session")}
-          title={selectedSession?.repo}
-        >
-          <FolderOpen />
-          {selectedSession
-            ? short(selectedSession.repo)
-            : tr("リポジトリを開く", "Open repository")}
-        </button>
-        {registration.pending.length > 0 && (
-          <button type="button" onClick={() => action("New session")}>
-            {tr("復旧", "Recovery")} ({registration.pending.length})
+    <main className="grid h-screen grid-rows-[auto_minmax(0,1fr)_26px] overflow-hidden">
+      <header className="bar relative min-h-[47px] flex-wrap gap-y-1 border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px] max-[800px]:px-2 max-[800px]:py-1">
+        <div className="bar max-w-[max(32%,350px)] max-[800px]:w-full max-[800px]:max-w-none">
+          <div className="brand shrink-0">
+            <PanelsTopLeft /> Grove
+          </div>
+          <button
+            type="button"
+            onClick={() => action("New session")}
+            onFocus={(event) =>
+              setShowRepoPath(event.currentTarget.matches(":focus-visible"))
+            }
+            onBlur={() => setShowRepoPath(false)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing)
+                setShowRepoPath(false);
+            }}
+            title={selectedSession?.repo}
+            aria-label={
+              selectedSession
+                ? `${ja("New session")} · ${selectedSession.repo}`
+                : undefined
+            }
+          >
+            <FolderOpen />
+            <span className="ellipsis">
+              {selectedSession
+                ? short(selectedSession.repo)
+                : tr("リポジトリを開く", "Open repository")}
+            </span>
+            {selectedSession && showRepoPath && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-full left-2 z-20 max-w-[90vw] rounded border border-solid border-grove-line bg-[#181c1a] p-2 whitespace-normal [overflow-wrap:anywhere]"
+              >
+                {selectedSession.repo}
+              </span>
+            )}
           </button>
-        )}
-        <button
-          type="button"
-          className="search"
-          onClick={() => showModal("Search everywhere")}
-        >
-          <Search /> {ja("Search everywhere")} <kbd>⇧ ⇧</kbd>
-        </button>
-        <button
-          type="button"
-          disabled={!selectedSession || !!selectedSession.archived}
-          onClick={() => showModal("Dependencies")}
-        >
-          {tr("依存関係", "Dependencies")}
-        </button>
-        <button
-          type="button"
-          title={ja("Run tasks")}
-          data-testid="run-tasks"
-          disabled={!selectedSession}
-          onClick={() => showModal("Run tasks")}
-        >
-          <Run />
-        </button>
-        <button
-          type="button"
-          title={ja("Commands")}
-          onClick={() => showModal("Commands")}
-        >
-          <Command />
-        </button>
-        <button
-          type="button"
-          title={ja("Toggle terminal")}
-          className={terminal ? "selected" : ""}
-          onClick={() => toggleTerminal(!terminal)}
-        >
-          <TerminalSquare />
-        </button>
-        <button
-          type="button"
-          aria-label={ja("Plugins")}
-          title={ja("Plugins")}
-          onClick={() => showModal("Plugins")}
-        >
-          <PluginsIcon />
-        </button>
-        <button
-          type="button"
-          title={ja("Key bindings")}
-          data-testid="settings"
-          onClick={() => showModal("Key bindings")}
-        >
-          <Settings2 />
-        </button>
+          {registration.pending.length > 0 && (
+            <button
+              type="button"
+              className="shrink-0"
+              onClick={() => action("New session")}
+            >
+              {tr("復旧", "Recovery")} ({registration.pending.length})
+            </button>
+          )}
+        </div>
+        <div className="bar min-[800px]:flex-1 flex-wrap justify-end max-[800px]:w-full max-[800px]:gap-1 [&>button:not(.search)]:shrink-0">
+          <button
+            type="button"
+            className="search"
+            aria-label={ja("Search everywhere")}
+            title={`${ja("Search everywhere")} (⇧ ⇧)`}
+            onClick={() => showModal("Search everywhere")}
+          >
+            <Search />
+            <span className="max-[900px]:hidden">
+              {ja("Search everywhere")}
+            </span>
+            <span className="min-[900px]:hidden">{tr("検索", "Search")}</span>
+            <kbd className="max-[900px]:hidden">⇧ ⇧</kbd>
+          </button>
+          <button
+            type="button"
+            disabled={!selectedSession || !!selectedSession.archived}
+            onClick={() => showModal("Dependencies")}
+          >
+            {tr("依存関係", "Dependencies")}
+          </button>
+          <button
+            type="button"
+            title={ja("Run tasks")}
+            data-testid="run-tasks"
+            disabled={!selectedSession}
+            onClick={() => showModal("Run tasks")}
+          >
+            <Run />
+          </button>
+          <button
+            type="button"
+            title={ja("Commands")}
+            onClick={() => showModal("Commands")}
+          >
+            <Command />
+          </button>
+          <button
+            type="button"
+            title={ja("Toggle terminal")}
+            className={terminal ? "selected" : ""}
+            onClick={() => toggleTerminal(!terminal)}
+          >
+            <TerminalSquare />
+          </button>
+          <button
+            type="button"
+            aria-label={ja("Plugins")}
+            title={ja("Plugins")}
+            onClick={() => showModal("Plugins")}
+          >
+            <PluginsIcon />
+          </button>
+          <button
+            type="button"
+            title={ja("Key bindings")}
+            data-testid="settings"
+            onClick={() => showModal("Key bindings")}
+          >
+            <Settings2 />
+          </button>
+        </div>
       </header>
       <div
         className="layout grid min-h-0"
@@ -484,7 +524,9 @@ function App() {
             open={(path) => openView(true, path)}
           />
           <ActivePlugins value={plugins.extensions}>
-            <EditorCanvas split={split} canvas={canvas} />
+            <SnippetLibrary>
+              <EditorCanvas split={split} canvas={canvas} />
+            </SnippetLibrary>
           </ActivePlugins>
           {selectedSession && terminal && (
             <Grip

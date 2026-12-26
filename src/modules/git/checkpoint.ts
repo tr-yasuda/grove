@@ -1,6 +1,6 @@
 import { copyFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { git, gitText } from "./cli.ts";
+import { git, gitReadLocalText, gitText } from "./cli.ts";
 import { pathFields } from "./pathFields.ts";
 import {
   clearIndexReadHints,
@@ -34,6 +34,11 @@ export async function withSnapshot<T>(
 export async function inspectCheckout(cwd: string, repository: string) {
   return withWorktreeLock(cwd, async () => {
     await assertOwner(cwd, repository);
+    const headBefore = await gitReadLocalText(cwd, [
+      "rev-parse",
+      "--verify",
+      "HEAD",
+    ]);
     // If metadata fails, the checkpoint may still be writing its private ref.
     // Keep both operations under the same lease until they settle.
     const [metadata, checkpointResult] = await Promise.allSettled([
@@ -42,6 +47,15 @@ export async function inspectCheckout(cwd: string, repository: string) {
     ]);
     if (metadata.status === "rejected") throw metadata.reason;
     if (checkpointResult.status === "rejected") throw checkpointResult.reason;
+    const headAfter = await gitReadLocalText(cwd, [
+      "rev-parse",
+      "--verify",
+      "HEAD",
+    ]);
+    const originHead =
+      headBefore === headAfter && headAfter === metadata.value.head
+        ? metadata.value.head
+        : undefined;
     // The file list and review must describe one tree. Avoid racing a second
     // filesystem scan against git add or including paths absent from this revision.
     const { tree: rev, stagedChangesDiffer } = checkpointResult.value;
@@ -57,6 +71,7 @@ export async function inspectCheckout(cwd: string, repository: string) {
     return {
       ...metadata.value,
       rev,
+      ...(originHead && { originHead }),
       files,
       stagedChangesDiffer,
       ...(unsupportedPaths.length && { unsupportedPaths }),

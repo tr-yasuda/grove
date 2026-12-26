@@ -12,7 +12,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [既存の LCOV レポートの未実行行を確認](lcov.md)      |
 | Docker                                        | 中核・部分対応 | Docker build と Compose の限定コマンド               |
-| Git4Idea                                      | 中核・部分対応 | 差分、履歴比較、worktree 作成とブランチ検索          |
+| Git4Idea                                      | 中核・部分対応 | 差分行のコミット、履歴比較、worktree、ブランチ検索   |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | 使い捨て SQLite。接続管理なし                        |
+| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの表定義と先頭行の閲覧        |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
