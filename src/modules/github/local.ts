@@ -44,8 +44,11 @@ async function githubRemotes(cwd: string, direction: "fetch" | "push") {
       "--",
       name,
     ]).catch(() => "");
-    const repo = repositoryFromUrl(urls);
-    if (repo && !entries.has(repo)) entries.set(repo, urls);
+    for (const url of urls.split("\n")) {
+      const repo = repositoryFromUrl(url);
+      if (repo && !entries.has(repo)) entries.set(repo, url);
+      if (direction === "fetch") break;
+    }
   }
   return entries;
 }

@@ -75,13 +75,34 @@ test("確認した GitHub の送信先にセッションの HEAD だけを push 
   const { directory, repo, session, cwd } = await fixture(context);
   const remote = pushFixture(directory, repo);
   git(cwd, "switch", "-qc", "review/fix");
+  git(
+    repo,
+    "remote",
+    "set-url",
+    "--add",
+    "origin",
+    "https://github.com/ignored/second.git",
+  );
+  git(
+    repo,
+    "remote",
+    "set-url",
+    "--add",
+    "--push",
+    "origin",
+    "https://github.com/other/target.git",
+  );
   git(repo, "tag", "extra-tag");
   writeFileSync(join(cwd, "work.txt"), "not for push\n");
   git(cwd, "add", "work.txt");
 
   const preview = await localInfo(session);
-  assert.deepEqual(preview.repositories, ["read/project", "write/project"]);
-  assert.deepEqual(preview.pushRepositories, ["write/project"]);
+  assert.deepEqual(preview.repositories, [
+    "read/project",
+    "write/project",
+    "other/target",
+  ]);
+  assert.deepEqual(preview.pushRepositories, ["write/project", "other/target"]);
   await push(session, "write/project", preview.head, "review/fix");
 
   assert.equal(
