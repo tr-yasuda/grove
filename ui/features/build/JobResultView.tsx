@@ -45,12 +45,21 @@ function SourceLine({
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    // Identical revisions use the existing read-only Git API; a removed file
-    // must never silently fall back to today's file at the same path.
-    void call("diff", session, revision, revision, path, path)
-      .then(({ after }) => {
+    // Diagnostics can name files generated during the job. Never fall back
+    // to today's worktree or infer existence from a diff buffer.
+    void call("snapshotFile", session, revision, path)
+      .then(({ exists, text }) => {
         if (!active) return;
-        const context = excerpt(after, line);
+        if (!exists) {
+          setError(
+            tr(
+              "実行前の版にこのファイルはありません。",
+              "This file wasn't in the pre-run snapshot.",
+            ),
+          );
+          return;
+        }
+        const context = excerpt(text, line);
         if (context) setRows(context);
         else
           setError(
