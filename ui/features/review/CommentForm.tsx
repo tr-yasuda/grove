@@ -1,5 +1,5 @@
 import { storeDraft } from "../../shared/reviewStorage.ts";
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
@@ -10,9 +10,20 @@ function focusNote(node: HTMLTextAreaElement | null) {
   node?.focus();
 }
 
+type PendingComment = {
+  draft: { anchor: Anchor; text: string };
+  edited: boolean;
+  storageError?: string;
+  storedEdit: boolean;
+  finish: (edited: boolean, error?: string) => void;
+};
+const pendingComments = new Map<string, PendingComment>();
+
 export function readNote(
   key: string,
 ): { anchor: Anchor; text: string } | undefined {
+  const pending = pendingComments.get(key);
+  if (pending) return pending.draft;
   try {
     const savedNote = JSON.parse(localStorage.getItem(key) ?? "null");
     const savedAnchor = savedNote?.anchor;
@@ -45,7 +56,23 @@ export function CommentForm({
   onClose: () => void;
   setError: (error: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => pendingComments.has(noteKey));
+  const [submitting, setSubmitting] = useState(false);
+  const finish = useCallback(
+    (edited: boolean, error?: string) => {
+      setBusy(false);
+      setSubmitting(false);
+      if (error !== undefined) setError(error);
+      else if (!edited) onClose();
+    },
+    [onClose, setError],
+  );
+  useLayoutEffect(() => {
+    const pending = pendingComments.get(noteKey);
+    if (!pending) return;
+    pending.finish = finish;
+    if (pending.storageError) setError(pending.storageError);
+  }, [noteKey, finish, setError]);
   const [initialText] = useState(() => readNote(noteKey)?.text ?? "");
   function clearNote(submittedNote?: string) {
     try {
@@ -60,7 +87,7 @@ export function CommentForm({
     } catch (err) {
       setError(String(err));
     }
-    onClose();
+    if (submittedNote === undefined) onClose();
   }
 
   return (
@@ -71,16 +98,26 @@ export function CommentForm({
         const rawText = String(new FormData(e.currentTarget).get("note") ?? "");
         const text = rawText.trim();
         if (!text) return;
-        if (busy) return;
+        if (busy || pendingComments.has(noteKey)) return;
+        const pending: PendingComment = {
+          draft: { anchor: draft, text: rawText },
+          edited: false,
+          storedEdit: false,
+          finish,
+        };
+        pendingComments.set(noteKey, pending);
+        setSubmitting(true);
         setBusy(true);
         setError("");
         try {
           await onComment(draft.side, draft.start, draft.end, draft.code, text);
-          clearNote(JSON.stringify({ anchor: draft, text: rawText }));
+          if (!pending.storedEdit)
+            clearNote(JSON.stringify({ anchor: draft, text: rawText }));
+          pending.finish(pending.edited);
         } catch (err) {
-          setError(String(err));
+          pending.finish(pending.edited, String(err));
         } finally {
-          setBusy(false);
+          pendingComments.delete(noteKey);
         }
       }}
     >
@@ -100,16 +137,26 @@ export function CommentForm({
         id="gc-comment"
         ref={focusNote}
         name="note"
-        readOnly={busy}
+        readOnly={submitting}
         defaultValue={initialText}
         onChange={(e) => {
+          const pending = pendingComments.get(noteKey);
+          if (pending) {
+            pending.draft = { anchor: draft, text: e.target.value };
+            pending.edited = true;
+          }
           try {
             storeDraft(
               noteKey,
               JSON.stringify({ anchor: draft, text: e.target.value }),
             );
+            if (pending) {
+              pending.storedEdit = true;
+              delete pending.storageError;
+            }
             void window.grove?.flushDraftStorage?.();
           } catch (err) {
+            if (pending) pending.storageError = String(err);
             setError(String(err));
           }
         }}

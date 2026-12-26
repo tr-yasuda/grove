@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { z } from "zod";
+import { evaluateQuint } from "../../../specs/quintCli.ts";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -228,6 +230,66 @@ it("差分が同一でも元のセッションに戻ったときだけ下書き�
   expect(monaco.editor.createDiffEditor).toHaveBeenCalledOnce();
   expect(monaco.view.createViewModel).toHaveBeenCalledTimes(3);
 });
+
+const flag = z.boolean();
+const registrations = z
+  .array(z.tuple([flag, flag, flag, flag, flag]))
+  .length(6)
+  .parse(
+    JSON.parse(
+      evaluateQuint("specs/Submission.qnt::Submission", [
+        "commentCases(false)",
+      ]),
+    ),
+  );
+it.each(registrations)(
+  "登録中の再送と受領後の下書きを検査する（比較の往復=%s、再編集=%s、成功=%s）",
+  async (returned, edited, success, duplicate, clear) => {
+    const user = userEvent.setup();
+    const submission = deferred<void>();
+    const onComment = vi.fn(async () => {
+      await submission.promise;
+      if (!success) throw Error("登録失敗");
+    });
+    const props = {
+      path: "file.ts",
+      before: "one",
+      after: "two",
+      split: true,
+      onComment,
+    };
+    const first = <DiffReview {...props} revisionKey="first" />;
+    const { rerender } = render(first);
+    act(() => monaco.modifiedPane.comment());
+    await user.type(screen.getByRole("textbox"), "確認");
+    const submit = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "コメントを追加" });
+    await user.click(submit());
+    if (returned) {
+      rerender(<DiffReview {...props} revisionKey="second" />);
+      rerender(first);
+    }
+    if (edited) {
+      await user.clear(screen.getByRole("textbox"));
+      await user.type(screen.getByRole("textbox"), "確認");
+    }
+    await user.click(submit());
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await act(async () => submission.resolve());
+    expect(duplicate).toBe(false);
+    expect(onComment).toHaveBeenCalledOnce();
+    const field = screen.queryByRole<HTMLTextAreaElement>("textbox");
+    const button = screen.queryByRole<HTMLButtonElement>("button", {
+      name: "コメントを追加",
+    });
+    expect(field?.value).toBe(clear ? undefined : "確認");
+    expect(button?.disabled).toBe(clear ? undefined : false);
+    expect(localStorage.getItem("grove.note.first") === null).toBe(clear);
+    expect(screen.queryByRole("alert")?.textContent).toBe(
+      success ? undefined : "Error: 登録失敗",
+    );
+  },
+);
 
 it("元のセッションに戻ってから以前の送信が完了しても新しい下書きを残す", async () => {
   const user = userEvent.setup();

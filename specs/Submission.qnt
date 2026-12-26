@@ -25,6 +25,12 @@ module Submission {
     (if (s.clear == mustClear) Set() else Set("SubmittedDraftOnly"))
       .union(if (s.follow == mayMove) Set() else Set("OriginViewOnly"))
   }
+  // 同じ比較へ戻っても登録結果を受け取るまで再送しない。
+  pure def commentCases(losePending: bool): List[List[bool]] =
+    Set(false,true).map(returned => (if (returned) Set(false,true) else Set(false)).map(edited =>
+      Set(false,true).map(success =>
+        List(returned, edited, success, returned and losePending, success and not(edited))
+      ))).flatten().flatten().fold(List(), (rows,row) => rows.append(row))
   pure def check(fault:str):ExplorationResult[State] =
     explore(initial, s => successors(s,fault), violations, explorationLimit)
   pure def decisions(states:Set[State]):List[List[bool]] =

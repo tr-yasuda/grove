@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { deferred } from "../../../test/deferred.ts";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommentForm, readNote } from "./CommentForm.tsx";
@@ -100,5 +107,72 @@ it("保存済みのレビュー位置が壊れていたら無視する", () => {
     noteKey,
     JSON.stringify({ anchor: { ...draft, end: 1 }, text: "comment" }),
   );
+  expect(readNote(noteKey)).toBeUndefined();
+});
+
+it("再編集したコメントが容量不足で保存できなくても入力を残し、登録済みの下書きは復元しない", async () => {
+  const reply = deferred<void>();
+  const original = props();
+  original.onComment.mockReturnValue(reply.promise);
+  const form = render(<CommentForm {...original} />);
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "登録済み" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "コメントを追加" }));
+  form.unmount();
+  const current = props();
+  const edited = render(<CommentForm {...current} />);
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("容量不足", "QuotaExceededError");
+    });
+  try {
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "新しい入力" },
+    });
+    expect(current.setError).toHaveBeenCalledWith(
+      expect.stringContaining("容量不足"),
+    );
+    edited.unmount();
+    const reopened = props();
+    render(<CommentForm {...reopened} />);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "新しい入力",
+    );
+    expect(reopened.setError).toHaveBeenCalledWith(
+      expect.stringContaining("容量不足"),
+    );
+    await act(async () => reply.resolve());
+    expect(reopened.onClose).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("新しい入力")).toBeTruthy();
+    expect(readNote(noteKey)).toBeUndefined();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+it("保存領域が使えないときも登録中は同じ比較と対象行に入力を復元する", async () => {
+  const reply = deferred<void>();
+  const original = props();
+  original.onComment.mockReturnValue(reply.promise);
+  const form = render(<CommentForm {...original} />);
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("容量不足", "QuotaExceededError");
+    });
+  try {
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "未保存" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "コメントを追加" }));
+    form.unmount();
+    expect(readNote(noteKey)).toEqual({ anchor: draft, text: "未保存" });
+    expect(readNote("grove.note.other")).toBeUndefined();
+  } finally {
+    storage.mockRestore();
+    await act(async () => reply.resolve());
+  }
   expect(readNote(noteKey)).toBeUndefined();
 });
