@@ -1,4 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { call } from "../../shared/bridge.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type {
@@ -6,11 +12,13 @@ import type {
   TextSearch,
 } from "../../../src/modules/workspace/searchText.ts";
 import { Search } from "../../shared/icons.ts";
+import type { TodoSearchFilters } from "../../../src/modules/workspace/searchTodos.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import type { EditorLocation } from "../editor/FileEditor.tsx";
 
 export function WorktreeSearch({
+  comments,
   session,
   scope,
   worktree,
@@ -18,6 +26,7 @@ export function WorktreeSearch({
   clearError,
   open,
 }: {
+  comments: boolean;
   session: string;
   scope: string;
   worktree: string;
@@ -29,6 +38,9 @@ export function WorktreeSearch({
   ) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
+  const [commentScope, setCommentScope] =
+    useState<TodoSearchFilters["scope"]>("worktree");
+  const [marker, setMarker] = useState<TodoSearchFilters["marker"]>("all");
   const [report, setReport] = useState<{ query: string; data?: TextSearch }>();
   const [pending, setPending] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -36,25 +48,35 @@ export function WorktreeSearch({
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const activeRequest = useRef<string | undefined>(undefined);
-  useLayoutEffect(
-    () => () => {
+  const scanOnOpen = useEffectEvent(() => {
+    if (comments) void submit();
+  });
+  useLayoutEffect(() => {
+    scanOnOpen();
+    return () => {
       const cancelled = activeRequest.current;
       activeRequest.current = undefined;
       if (cancelled)
         void call("cancelTextSearch", session, cancelled).catch(() => {});
-    },
-    [session],
-  );
+    };
+  }, [session, comments]);
   const listId = useId();
   const optionId = (index: number) => listId + "-" + index;
   const response = report?.query === query ? report : undefined;
   const current = response?.data;
   const results = current?.matches ?? [];
-  const inputLabel = tr("本文を検索", "Search file contents");
-  let status = tr(
-    "この作業ツリーに保存されたファイルを検索します。",
-    "Search files saved in this worktree.",
-  );
+  const inputLabel = comments
+    ? tr("コメント・パスで絞り込む", "Filter by comment or path")
+    : tr("本文を検索", "Search file contents");
+  let status = comments
+    ? tr(
+        "保存済みの JavaScript・TypeScript ファイルからコメントを探します。",
+        "Search comments in saved JavaScript and TypeScript files.",
+      )
+    : tr(
+        "この作業ツリーに保存されたファイルを検索します。",
+        "Search files saved in this worktree.",
+      );
   if (pending) status = tr("検索中…", "Searching…");
   else if (opening)
     status = tr("一致した行を開いています…", "Opening the matching line…");
@@ -63,14 +85,25 @@ export function WorktreeSearch({
     status =
       count === 0
         ? tr("表示できる一致はありません", "No matches to show")
-        : tr(
-            `${count} 行が一致`,
-            count === 1 ? "1 matching line" : `${count} matching lines`,
-          );
+        : comments
+          ? tr(
+              `${count} 件のコメント`,
+              count === 1 ? "1 comment" : `${count} comments`,
+            )
+          : tr(
+              `${count} 行が一致`,
+              count === 1 ? "1 matching line" : `${count} matching lines`,
+            );
   }
 
   async function submit(cursor?: SearchTextCursor) {
-    if (!query || activeRequest.current || opening || composing.current) return;
+    if (
+      (!comments && !query) ||
+      activeRequest.current ||
+      opening ||
+      composing.current
+    )
+      return;
     const request = crypto.randomUUID();
     activeRequest.current = request;
     clearError();
@@ -79,7 +112,15 @@ export function WorktreeSearch({
     setPending(true);
     select(0);
     try {
-      const data = await call("searchText", session, query, cursor, request);
+      const data = comments
+        ? await call(
+            "searchTodos",
+            session,
+            { scope: commentScope, marker, filter: query },
+            cursor,
+            request,
+          )
+        : await call("searchText", session, query, cursor, request);
       if (activeRequest.current === request) setReport({ query, data });
     } catch {
       if (activeRequest.current === request) setReport({ query });
@@ -133,7 +174,9 @@ export function WorktreeSearch({
           }
           autoComplete="off"
           spellCheck={false}
-          placeholder={tr("検索する文字列", "Text to find")}
+          placeholder={
+            comments ? inputLabel : tr("検索する文字列", "Text to find")
+          }
           maxLength={512}
           readOnly={opening}
           value={query}
@@ -173,7 +216,7 @@ export function WorktreeSearch({
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!query || pending || opening}
+          disabled={(!comments && !query) || pending || opening}
         >
           {tr("検索", "Search")}
         </button>
@@ -183,9 +226,62 @@ export function WorktreeSearch({
           {scope}
         </span>
         <span className="shrink-0 text-[#acbcb2]">
-          {tr("大文字と小文字を区別", "Case sensitive")}
+          {comments
+            ? "JavaScript / TypeScript"
+            : tr("大文字と小文字を区別", "Case sensitive")}
         </span>
       </div>
+      {comments && (
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 border-b border-grove-line px-4 py-2 text-xs">
+          <label className="inline-flex items-baseline gap-2">
+            {tr("ファイル", "Files")}
+            <select
+              className="max-w-none"
+              value={commentScope}
+              disabled={pending || opening}
+              onChange={(event) => {
+                setCommentScope(
+                  event.currentTarget.value === "changed"
+                    ? "changed"
+                    : "worktree",
+                );
+                setReport(undefined);
+                select(0);
+              }}
+            >
+              <option value="worktree">
+                {tr("作業ツリー全体", "Entire worktree")}
+              </option>
+              <option value="changed">
+                {tr(
+                  "セッション開始時からの変更",
+                  "Changed since session start",
+                )}
+              </option>
+            </select>
+          </label>
+          <label className="inline-flex items-baseline gap-2">
+            {tr("種類", "Marker")}
+            <select
+              className="max-w-none"
+              value={marker}
+              disabled={pending || opening}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setMarker(
+                  value === "TODO" || value === "FIXME" ? value : "all",
+                );
+                setReport(undefined);
+                select(0);
+              }}
+            >
+              <option value="all">{tr("すべて", "All")}</option>
+              <option>TODO</option>
+              <option>FIXME</option>
+            </select>
+          </label>
+        </div>
+      )}
       <div
         id={listId}
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Native options cannot display both a path and a highlighted excerpt.
