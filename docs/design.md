@@ -108,6 +108,20 @@ Linux と同じアプリ本体を `--app-only` で組み立て、Electron のフ
 
 macOS では `pnpm run package:mac` 後に `node test/native.ts` と `sh test/staged-mac.sh` を実行する。後者はアプリの一時コピーに試験用の入口を設定して再署名し、実際の端末とセッション復元を検査する。Finder からの起動と実サービスでの認証は別途確認する。
 
+## GitHub.com との接続
+
+[GitHub の操作](github.md)はセッションから明示的に開く。Grove がトークンを保管する方式は採らず、[gh api](https://cli.github.com/manual/gh_api) に REST と GraphQL の認証を任せる。追加の npm 依存はない。GitHub CLI の導入と更新は利用者が担う。GitHub.com の API に宛先を限定し、投稿本文は標準入力で渡す。Git の送受信は remote の設定を独立に確認する。
+
+PR の表示には GitHub が返した差分を使う。ローカルのブランチ比較では [PR と比較の基点が異なる場合](https://docs.github.com/en/pull-requests/reference/pull-requests) がある。取得の前後で両端の版を検査し、[レビュー投稿](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request) の前にも対象行の抜粋を照合する。[マージ](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) では GitHub にも期待する head SHA を渡す。base ブランチや gh の認証アカウントの読み取りと投稿は別のリクエストなので、直前の検査後の変更までは排除できない。
+
+既存の DB に関連付け、操作の確認記録、反映済みの下書きの識別子、初期下書きを格納する4表を追加する。登録待ちのセッションには `github_link` 列を追加する。既存の行は空のままにする。PR からセッションを作るときはこの列に紐付けを保存し、復旧時もセッションと同じトランザクションで登録する。Issue の題名と本文を作成時に取得し、登録待ちのセッションと同じトランザクションで初期下書きを保存する。画面が閉じても登録の復旧に使えるよう、次の起動で保存済みの依頼欄を読み出せるまで残す。
+
+操作前にセッションごとの確認記録を保存し、送信前の検査で止めた場合、認証・権限・対象のエラー（401、403、404）や [REST の入力エラー](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)（422）で拒否された場合、[マージ API が 405 または 409 で拒否した場合](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)、画面が成功応答を受け取って下書きの処理を終えた場合に消す。GitHub で成功しても画面に結果が届く前に終了すると送信済みの下書きが残るため、画面からの受領通知を待つ。強制終了後も残った記録については、再送前に結果の確認が必要になる。
+
+下書きは編集ごとに識別子を更新し、SQLite の確認記録には下書き本文を複製せず識別子だけを添える。再起動後に反映済みと確認した場合も、同じセッションの識別子が一致する下書きだけを消す。画面の保存と SQLite の更新は一緒に確定できない。反映済みの識別子は確認記録の削除と同時に SQLite に残し、強制終了で復活した下書きの表示と再送を防ぐ。識別子がない以前の記録では下書きを残す。
+
+旧版に戻す際は登録待ちのセッションを復旧し、処理中の操作を終え、結果不明の操作を確認してから終了する。旧版は追加の表と列を参照しない。Git に作成したコミット、GitHub 上の操作は切り戻しても残る。
+
 ## プラグインの配布と実行
 
 [API 1](plugins.md) は配布元が用意した静的カタログと単体ファイルを扱う。Grove の本体を配布し直さず、第三者が同じ形式で公開できる。カタログは利用者が選んだときだけ取得し、メインプロセスから認証なしの HTTPS で読み込む。検索語やセッションの内容を配布元へ送らない。

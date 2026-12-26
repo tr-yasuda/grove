@@ -1,5 +1,4 @@
 import { partialApi } from "./partial.ts";
-import { githubPull } from "../github/pulls.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { worktreeInventory } from "./inventory.ts";
@@ -22,8 +21,6 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   return {
     diagnose,
     ...partialApi(store, busy),
-    githubPull: (id: string, request: Parameters<typeof githubPull>[2]) =>
-      githubPull(store, id, request),
     worktreeUsage: worktreeInventory(store),
     compareWorktrees: async (left: string, right: string) => {
       if (comparing) throw Error("作業ツリーを比較中です。");

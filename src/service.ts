@@ -1,3 +1,7 @@
+import { GitHubDelivery } from "./modules/github/delivery.ts";
+import { githubApi } from "./modules/github/api.ts";
+import { links } from "./modules/github/links.ts";
+
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import type { Provider } from "./modules/sessions/session.ts";
@@ -42,6 +46,7 @@ export class Service {
     return origin ? { origin } : {};
   }
   private compose() {
+    const delivery = new GitHubDelivery(this.store.db);
     return {
       ...workspaceApi(
         this.store,
@@ -51,6 +56,10 @@ export class Service {
           this.turns.hasPendingOutcome(id),
       ),
       ...this.turns.api,
+      run: (...args: Parameters<typeof this.turns.api.run>) => {
+        delivery.assertIdle(args[0]);
+        return this.turns.api.run(...args);
+      },
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
@@ -59,8 +68,21 @@ export class Service {
         return session;
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
-      list: () =>
-        this.store.list().map((session) => {
+      ...githubApi(
+        this.store,
+        this.registration,
+        delivery,
+        this.notify,
+        (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+        () => this.turns.isClosing,
+      ),
+      list: () => {
+        const linked = links(this.store.db);
+        return this.store.list().map((row) => {
+          const session = { ...row, github: linked.get(row.id) };
           if (this.tasks.has(session.id))
             return session.state === "waiting"
               ? session
@@ -68,7 +90,8 @@ export class Service {
           return this.turns.hasUncommittedResult(session.id)
             ? { ...session, state: "failed" as const }
             : session;
-        }),
+        });
+      },
       forkSession: async (source: string, tree: string, name: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
         const session = await this.registration.fork(source, tree, name);
@@ -80,7 +103,12 @@ export class Service {
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
+      initialDraftStored: (id: string) => {
+        this.store.get(id);
+        this.store.clearInitialDraft(id);
+      },
       detail: (id: string, until?: number) => ({
+        ...this.store.initialDraft(id),
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
         ...this.origin(id),
@@ -95,6 +123,7 @@ export class Service {
         this.notify(id);
       },
       archive: (id: string, value: boolean) => {
+        delivery.assertIdle(id);
         if (this.tasks.has(id)) throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");

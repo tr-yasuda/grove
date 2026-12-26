@@ -1,7 +1,6 @@
 import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
 import { usePlugins } from "./features/plugins/registry.ts";
-import { PullPanel } from "./features/github/PullPanel.tsx";
 import {
   PluginResult,
   type Invocation,
@@ -263,13 +262,6 @@ function App() {
         </button>
         <button
           type="button"
-          disabled={!selectedSession}
-          onClick={() => showModal("GitHub")}
-        >
-          GitHub
-        </button>
-        <button
-          type="button"
           title={ja("Run tasks")}
           data-testid="run-tasks"
           disabled={!selectedSession}
@@ -380,6 +372,7 @@ function App() {
         />
         {selectedSession ? (
           <Activity
+            onCreated={activateSession}
             promptShortcut={bindings["Focus prompt"]}
             key={id}
             detail={detail}
@@ -482,12 +475,6 @@ function App() {
                 {tr("対象が変わりました", "Context changed")}
               </section>
             )
-          ) : modal === "GitHub" ? (
-            <PullPanel
-              key={id}
-              id={id}
-              disabled={active || !!selectedSession?.archived}
-            />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks

@@ -28,8 +28,8 @@ export function sessionQuery(query: string) {
 }
 
 // Keep keyboard navigation in exactly the same order as the sidebar.
-export function sessionRows(
-  sessions: Session[],
+export function sessionRows<T extends Session>(
+  sessions: T[],
   archive: boolean,
   inbox: boolean,
 ) {

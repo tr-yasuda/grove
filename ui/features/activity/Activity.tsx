@@ -5,13 +5,23 @@ import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { useSubmission } from "./useSubmission.ts";
 import { ArrowUp, ChevronDown, Square } from "../../shared/icons.ts";
 import { english, ja, tr } from "../../shared/ja.ts";
 
+const GitHubPanel = lazy(async () => ({
+  default: (await import("../github/GitHubPanel.tsx")).GitHubPanel,
+}));
 const FOLLOW_OUTPUT_THRESHOLD_PX = 50;
 // Keep aligned with the event store's page size for older-history navigation.
 const ACTIVITY_PAGE_SIZE = 150;
@@ -21,6 +31,7 @@ const SHORT_REVISION_LENGTH = 8;
 export type Detail = Awaited<ReturnType<typeof call<"detail">>>;
 export function Activity({
   session,
+  onCreated,
   promptShortcut = shortcuts["Focus prompt"],
   detail,
   until,
@@ -29,6 +40,7 @@ export function Activity({
   rev,
 }: {
   session: Session;
+  onCreated?: (id: string) => void;
   promptShortcut?: string;
   detail: Detail;
   until?: number;
@@ -40,7 +52,33 @@ export function Activity({
     sessionId = session.id;
   const viewingHistory = until !== undefined;
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
-  const { draft, setDraft, sending, send, failure } = useSubmission(sessionId);
+  const { draft, setDraft, sending, send, failure } = useSubmission(
+    sessionId,
+    detail.initialDraft?.id === sessionId
+      ? detail.initialDraft.body
+      : undefined,
+  );
+  const activityViewport = useRef<HTMLDivElement>(null),
+    followLatest = useRef(true);
+  const savedScroll = useRef(0);
+  const [github, setGithub] = useState(false);
+  const returnFocus = useRef<"prompt" | "github" | undefined>(undefined);
+  const githubButton = useRef<HTMLButtonElement>(null);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (github || !returnFocus.current) return;
+    if (
+      returnFocus.current === "github" &&
+      activityViewport.current &&
+      !followLatest.current
+    )
+      activityViewport.current.scrollTop = savedScroll.current;
+    (returnFocus.current === "github"
+      ? githubButton.current
+      : prompt.current
+    )?.focus();
+    returnFocus.current = undefined;
+  }, [github]);
   const [filter, setFilter] = useState("Activity");
   const { draftLinks, followMove } = useDraftFocus(
     sessionId,
@@ -55,8 +93,6 @@ export function Activity({
     setPreviousCursor(until);
     setFilter("Activity");
   }
-  const activityViewport = useRef<HTMLDivElement>(null),
-    followLatest = useRef(true);
   useLayoutEffect(() => {
     followLatest.current = true;
   }, [until]);
@@ -67,7 +103,7 @@ export function Activity({
     () => () => {
       pendingNavigation.current = undefined;
     },
-    [sessionId, until, filter],
+    [sessionId, until, filter, github],
   );
 
   async function sendFromHere(
@@ -133,7 +169,7 @@ export function Activity({
         0,
         activityViewport.current.scrollHeight,
       );
-  }, [events, until, filter]);
+  }, [events, until, filter, github]);
   async function submit() {
     if (
       !draft.trim() ||
@@ -145,6 +181,29 @@ export function Activity({
       return;
     await sendFromHere("prompt", () => call("run", sessionId, draft));
   }
+  if (github && onCreated)
+    return (
+      <Suspense fallback={<div>GitHub…</div>}>
+        <GitHubPanel
+          session={session}
+          onCreated={(created) => {
+            setGithub(false);
+            onCreated(created);
+          }}
+          onClose={() => {
+            returnFocus.current = "github";
+            setGithub(false);
+          }}
+          onDraft={(text) => {
+            setDraft(draft ? draft + "\n\n" + text : text);
+            returnFocus.current = "prompt";
+            setGithub(false);
+            setFilter("Activity");
+            page();
+          }}
+        />
+      </Suspense>
+    );
   return (
     <section className="panel activity">
       <div className="tabs">
@@ -163,6 +222,18 @@ export function Activity({
             {tabName === "Review" && notes.length > 0 ? ` ${notes.length}` : ""}
           </button>
         ))}
+        {onCreated && (
+          <button
+            type="button"
+            ref={githubButton}
+            onClick={() => {
+              savedScroll.current = activityViewport.current?.scrollTop ?? 0;
+              setGithub(true);
+            }}
+          >
+            GitHub
+          </button>
+        )}
         <span
           className={`state ${session.state}`}
           data-testid="state"
@@ -339,6 +410,7 @@ export function Activity({
       {failure && <div role="alert">{failure}</div>}
       <div className="composer">
         <textarea
+          ref={prompt}
           data-testid="prompt"
           id="prompt"
           rows={PROMPT_ROWS}

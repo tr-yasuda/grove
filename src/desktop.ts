@@ -113,10 +113,12 @@ export async function start() {
         key === "create" ||
         key === "forkSession" ||
         key === "recoverSession" ||
+        key === "githubCreate" ||
+        key === "githubExecute" ||
+        key === "githubLocal" ||
         key === "reanchor" ||
         key === "partialApply" ||
         key === "partialUndo" ||
-        key === "githubPull" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&

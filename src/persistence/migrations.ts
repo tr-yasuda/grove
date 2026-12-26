@@ -43,7 +43,11 @@ export function migrateAndRecover(database: DatabaseSync) {
       database.exec(`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  PRAGMA user_version=4;`);
-    database.exec(`CREATE TABLE IF NOT EXISTS session_forks(
+    database.exec(`CREATE TABLE IF NOT EXISTS github_sends(sid TEXT PRIMARY KEY REFERENCES sessions,receipt TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS github_applied(sid TEXT NOT NULL REFERENCES sessions,version TEXT NOT NULL,PRIMARY KEY(sid,version));
+ CREATE TABLE IF NOT EXISTS initial_drafts(sid TEXT PRIMARY KEY,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS github_links(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS session_forks(
  child TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sessions(id),
  tree TEXT NOT NULL, until INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
@@ -51,6 +55,22 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
+    if (
+      !database
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('pending_sessions') WHERE name='github_link'",
+        )
+        .get()
+    )
+      database.exec("ALTER TABLE pending_sessions ADD COLUMN github_link TEXT");
+    if (
+      !database
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('github_sends') WHERE name='draft_version'",
+        )
+        .get()
+    )
+      database.exec("ALTER TABLE github_sends ADD COLUMN draft_version TEXT");
   });
 }
 export function atomic(database: DatabaseSync, fn: () => void) {

@@ -1,3 +1,5 @@
+import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
+import { canExecute } from "../src/modules/github/delivery.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { quint } from "./quintCli.ts";
@@ -16,6 +18,12 @@ import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
 const models = {
+  GitHubDelivery: {
+    distinct: 16,
+    generated: 41,
+    depth: 7,
+    faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
+  },
   Provider: {
     distinct: 16,
     generated: 22,
@@ -175,6 +183,9 @@ async function verify(model: keyof typeof models) {
     ),
     ...(model === "Provider" ? ["cases(normal.seen)"] : []),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+    ...(model === "GitHubDelivery"
+      ? ["List(recoveryCases,decisions(normal.seen))"]
+      : []),
     ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
     ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
@@ -208,7 +219,19 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "Provider") {
+  if (model === "GitHubDelivery") {
+    const rows = z.array(z.tuple([z.boolean(), z.boolean(), z.boolean()]));
+    const [recovery, decisions] = z
+      .tuple([rows.length(4), rows.length(3)])
+      .parse(JSON.parse(result.join("\n")));
+    for (const [applied, same, clear] of recovery)
+      assert.equal(
+        shouldClearDraft(applied, "sent", same ? "sent" : "edited"),
+        clear,
+      );
+    for (const [active, uncertain, allowed] of decisions)
+      assert.equal(canExecute(active, uncertain), allowed);
+  } else if (model === "Provider") {
     const cases = z
       .array(z.tuple([z.enum(["codex", "claude"]), z.string(), z.string()]))
       .length(6)
