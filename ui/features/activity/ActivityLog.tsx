@@ -81,9 +81,7 @@ function LogText({ event }: { event: Entry }) {
 
 // IPC sends a fresh page on every stream flush. Compare scalar fields so
 // unchanged entries keep their DOM and skip formatting and review parsing.
-const ActivityRow = memo(function ActivityRow(
-  activityEntry: Entry & { observed?: string },
-) {
+function ActivityRowContent(activityEntry: Entry & { observed?: string }) {
   return (
     <article className={activityEntry.kind}>
       <div className="by">
@@ -111,7 +109,21 @@ const ActivityRow = memo(function ActivityRow(
       )}
     </article>
   );
-});
+}
+
+// jobResult is decoded from text on each IPC response. Comparing the source
+// text avoids invalidating the row when only the decoded object identity changes.
+const ActivityRow = memo(
+  ActivityRowContent,
+  (previous, next) =>
+    previous.seq === next.seq &&
+    previous.sid === next.sid &&
+    previous.kind === next.kind &&
+    previous.time === next.time &&
+    previous.text === next.text &&
+    previous.observed === next.observed &&
+    !!previous.jobResult === !!next.jobResult,
+);
 
 // Prompt edits and search dialogs must not rebuild a page of tool output.
 export const ActivityLog = memo(function ActivityLog({

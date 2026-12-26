@@ -111,6 +111,7 @@ export async function start() {
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "githubPull" ||
+        key === "worktreeUsage" ||
         key === "inspect") &&
       result instanceof Promise
     ) {
