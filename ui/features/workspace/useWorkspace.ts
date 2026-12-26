@@ -593,6 +593,7 @@ export function useWorkspace() {
       id,
       current,
       projectFiles: editing ? meta?.files : undefined,
+      historyPoints: editing && known ? detail.points : undefined,
       preview,
       previewReady,
       key,

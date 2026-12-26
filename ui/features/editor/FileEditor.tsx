@@ -1,3 +1,4 @@
+import type { Point } from "../../../src/modules/activity/records.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
@@ -12,10 +13,19 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { Save } from "../../shared/icons.ts";
+import { History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
+import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import {
+  FileHistory,
+  fileHistoryTitle,
+  checkpointConversionMessage,
+  checkpointAttributesUnavailable,
+  type ApplyCheckpoint,
+} from "./FileHistory.tsx";
+import { checkpointTextFormat } from "./checkpointTextFormat.ts";
 import {
   editorAction,
   editorError,
@@ -38,6 +48,7 @@ export type FileEditorProps = {
   path: string;
   after: string;
   projectFiles?: readonly string[];
+  historyPoints?: readonly Point[];
   location?: EditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
@@ -45,6 +56,11 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const [history, setHistory] = useState<{
+    current: string;
+    points: readonly Point[];
+    apply?: ApplyCheckpoint;
+  }>();
   const [backup, recover] = useState<Draft>();
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -56,6 +72,15 @@ export function FileEditor(props: FileEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const save = useRef<() => void>(() => {});
+  const applyCheckpoint = useRef<
+    | ((
+        revision: string,
+        text: string,
+        version: number,
+        signal: AbortSignal,
+      ) => Promise<void>)
+    | undefined
+  >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(path, editing);
@@ -224,6 +249,54 @@ export function FileEditor(props: FileEditorProps) {
       }
     }
     save.current = persist;
+    applyCheckpoint.current = async (
+      revision,
+      text,
+      comparedVersion,
+      signal,
+    ) => {
+      const canApply = () =>
+        !model.isDisposed() &&
+        model.getVersionId() === comparedVersion &&
+        !!latest.current.onSave &&
+        !pane.getOption(editor.EditorOption.readOnly) &&
+        pendingSaveText === undefined &&
+        uncertainSaveText === undefined;
+      const editorChanged = tr(
+        "エディターの状態が変わりました。履歴を閉じて現在の編集を確認してください。",
+        "The editor changed. Close file history and check your edits.",
+      );
+      if (!canApply()) throw Error(editorChanged);
+      const diskChanged = tr(
+        "ディスク上の内容を照合できません。編集中の内容をコピーして、ファイルを開き直してください。",
+        "Couldn't verify the file on disk. Copy your edits before reopening it.",
+      );
+      const original = expected;
+      const checked = await call(
+        "checkCheckpointReplacement",
+        latest.current.session,
+        revision,
+        path,
+      ).catch(() => {
+        throw Error(diskChanged);
+      });
+      if (signal.aborted || model.isDisposed()) return;
+      if (!canApply()) throw Error(editorChanged);
+      if (checked.transformed === undefined)
+        throw Error(checkpointAttributesUnavailable);
+      if (checked.transformed) throw Error(checkpointConversionMessage);
+      if (
+        checked.disk !== original ||
+        expected !== original ||
+        latest.current.after !== original
+      )
+        throw Error(diskChanged);
+      replaceCheckpointText(pane, model, text, original, normalized);
+      setHistory(undefined);
+      requestAnimationFrame(() => {
+        if (!model.isDisposed()) pane.focus();
+      });
+    };
     const saveAction = latest.current.onSave
       ? pane.addAction({
           id: "grove.file.save",
@@ -296,6 +369,36 @@ export function FileEditor(props: FileEditorProps) {
         </span>
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {onSave && props.historyPoints && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-label={fileHistoryTitle}
+            title={fileHistoryTitle}
+            disabled={busy}
+            onClick={() => {
+              const pane = editing.current;
+              const model = pane?.getModel();
+              if (!model || !pane || !props.historyPoints) return;
+              const version = model.getVersionId();
+              const apply = applyCheckpoint.current;
+              setHistory({
+                current: model.getValue(undefined, true),
+                points: props.historyPoints,
+                apply:
+                  apply && !pane.getOption(editor.EditorOption.readOnly)
+                    ? (revision, text, signal) =>
+                        apply(revision, text, version, signal)
+                    : undefined,
+              });
+            }}
+          >
+            <History size={14} aria-hidden="true" />
+            <span className="hidden @min-[540px]:inline">
+              {tr("変更履歴", "History")}
+            </span>
+          </button>
+        )}
         {onSave && !recoveryFailure && !backup && (
           <>
             {symbols.toolbar}
@@ -385,6 +488,17 @@ export function FileEditor(props: FileEditorProps) {
         </output>
       )}
       <div className={`${editorHost} gc-file-host`} ref={host} />
+      {history && (
+        <FileHistory
+          session={props.session}
+          path={path}
+          points={history.points}
+          current={history.current}
+          language={lang}
+          apply={history.apply}
+          close={() => setHistory(undefined)}
+        />
+      )}
       {tools.panel}
       {symbols.panel}
       {error && (
@@ -394,4 +508,39 @@ export function FileEditor(props: FileEditorProps) {
       )}
     </div>
   );
+}
+
+function replaceCheckpointText(
+  pane: editor.IStandaloneCodeEditor,
+  model: editor.ITextModel,
+  text: string,
+  original: string,
+  normalized: boolean,
+) {
+  const { bom, ending } = checkpointTextFormat(text);
+  if (
+    normalized ||
+    bom !== original.startsWith("\uFEFF") ||
+    ending === "CR" ||
+    ending === "mixed"
+  ) {
+    throw Error(
+      tr(
+        "改行コードや BOM を保ったまま取り込めません。必要な箇所を比較画面からコピーしてください。",
+        "The editor can't preserve these line endings or BOM. Copy the lines you need from the comparison.",
+      ),
+    );
+  }
+  // Monaco inserts edits using the open model's line endings.
+  pane.pushUndoStop();
+  if (
+    !pane.executeEdits("fileHistory", [
+      { range: model.getFullModelRange(), text: bom ? text.slice(1) : text },
+    ])
+  ) {
+    throw Error(
+      tr("本文を取り込めませんでした。", "Couldn't replace the editor text."),
+    );
+  }
+  pane.pushUndoStop();
 }

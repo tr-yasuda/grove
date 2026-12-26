@@ -127,6 +127,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
     snapshotFile: [sessionId, comment.base, "../file"],
+    checkpointFile: [sessionId, comment.base, "../file"],
+    checkCheckpointReplacement: [sessionId, comment.base, "../file"],
     testSource: [sessionId, sessionId, comment.base, "../file"],
     diff: [sessionId, comment.base, comment.target, "file", false],
     terminal: [sessionId, 80, 24, "false"],
@@ -136,6 +138,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
     snapshotFile: invalidPath,
+    checkpointFile: invalidPath,
+    checkCheckpointReplacement: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,

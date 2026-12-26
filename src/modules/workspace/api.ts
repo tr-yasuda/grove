@@ -6,6 +6,10 @@ import {
 } from "../editor/location.ts";
 import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
+import {
+  checkCheckpointReplacement,
+  readCheckpointFile,
+} from "./checkpointHistory.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { git as gitCommand } from "../git/cli.ts";
@@ -31,6 +35,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo);
     return cwd;
+  }
+  function assertCheckpoint(id: string, rev: string) {
+    if (!store.points(id).some((point) => point.rev === rev))
+      throw Error("このセッションのチェックポイントではありません。");
   }
   // Queue before the first await. A read must observe earlier editor saves,
   // and ownership can change while waiting for the checkout.
@@ -126,6 +134,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    checkpointFile: async (id: string, rev: string, path: string) => {
+      const cwd = await ownedCwd(id);
+      assertCheckpoint(id, rev);
+      return readCheckpointFile(cwd, rev, path);
+    },
+    checkCheckpointReplacement: (id: string, rev: string, path: string) =>
+      queuedRead(id, (cwd) => {
+        assertCheckpoint(id, rev);
+        return checkCheckpointReplacement(cwd, rev, path);
+      }),
     testSource: async (
       id: string,
       runId: string,
