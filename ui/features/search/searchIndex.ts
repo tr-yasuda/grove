@@ -1,5 +1,6 @@
 import { rankSnapshot } from "./rankedSnapshot.ts";
 import { createFileIndex } from "./fileIndex.ts";
+import { FILE_INDEX_SLOTS } from "./fileSlots.ts";
 import { type Result, rankGroups, searchText } from "./search.ts";
 
 // The SQLite and renderer windows are checked together in test/search.test.ts.
@@ -17,17 +18,21 @@ export type SearchRequest = {
   historyEntries?: Result[];
 };
 export function createSearchIndex() {
-  const fileIndexes = new Map<number, ReturnType<typeof createFileIndex>>();
+  const fileIndexes: {
+    slot: number;
+    match?: ReturnType<typeof createFileIndex>;
+  }[] = Array.from({ length: FILE_INDEX_SLOTS }, (_, slot) => ({ slot }));
   let historyEntries = indexResults(),
     workspaceEntries = indexResults();
   let matchHistory = rankSnapshot(historyEntries);
   return function search(data: SearchRequest) {
     const { id, query } = data;
+    const fileIndex = fileIndexes.find((index) => index.slot === data.slot);
+    if (!fileIndex) throw Error("Invalid file search slot");
     if (data.workspaceEntries)
       workspaceEntries = indexResults(data.workspaceEntries);
-    if (data.files) fileIndexes.set(data.slot, createFileIndex(data.files));
-    const matchFiles = fileIndexes.get(data.slot);
-    if (!matchFiles) throw Error("Missing file search index");
+    if (data.files) fileIndex.match = createFileIndex(data.files);
+    if (!fileIndex.match) throw Error("Missing file search index");
     if (data.historyEntries?.length) {
       const newEntries = indexResults(data.historyEntries);
       historyEntries = {
@@ -46,7 +51,7 @@ export function createSearchIndex() {
       results: rankGroups(
         [
           workspaceEntries,
-          { rows: matchFiles(query) },
+          { rows: fileIndex.match(query) },
           { rows: matchHistory(query) },
         ],
         query,
