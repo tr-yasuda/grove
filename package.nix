@@ -63,7 +63,7 @@ stdenv.mkDerivation (final: {
     inherit (final) pname version src;
     inherit pnpm;
     fetcherVersion = 5;
-    hash = "sha256-207AKOgsqfI5Yj5jcqyqgYdgvVgcVfm6YJ6yE1GSjC8=";
+    hash = "sha256-wmBv43u+cduTcy0CbfZON7PwKeOUoA586uydWs3uzRo=";
   };
   buildPhase = ''
     node scripts/supply-chain.ts

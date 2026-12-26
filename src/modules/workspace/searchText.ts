@@ -55,10 +55,10 @@ function excerpt(
   start: number,
   end: number,
   column: number,
-  query: string,
+  match: string,
 ) {
   const matchStart = start + column - 1;
-  const matchEnd = matchStart + query.length;
+  const matchEnd = matchStart + match.length;
   let contextStart = Math.max(start, matchStart - CONTEXT_UNITS);
   let contextEnd = Math.min(end, matchEnd + CONTEXT_UNITS);
   // Include both UTF-16 units when an excerpt boundary lands inside a pair.
@@ -73,20 +73,13 @@ function excerpt(
     before:
       (contextStart > start ? "…" : "") +
       content.slice(contextStart, matchStart),
-    match: query,
+    match,
     after: content.slice(matchEnd, contextEnd) + (contextEnd < end ? "…" : ""),
   };
 }
 
-export async function searchText(
-  cwd: string,
-  session: string,
-  term: string,
-  cursor?: SearchTextCursor,
-  signal?: AbortSignal,
-): Promise<TextSearch> {
-  const query = searchTextQuery.parse(term);
-  const listing = await git(
+export function listSearchPaths(cwd: string, signal?: AbortSignal) {
+  return git(
     cwd,
     [
       "ls-files",
@@ -100,9 +93,39 @@ export async function searchText(
     undefined,
     signal,
   );
+}
+
+type MatchingLine = {
+  line: number;
+  column: number;
+  start: number;
+  end: number;
+  match: string;
+};
+
+export async function scanWorktreeText(
+  cwd: string,
+  session: string,
+  listing: Buffer,
+  search: {
+    key: string;
+    accepts: (path: string) => boolean;
+    maxFileBytes?: number;
+    lines: (
+      path: string,
+      content: string,
+      fromLine: number,
+      signal?: AbortSignal,
+    ) =>
+      | AsyncIterable<MatchingLine>
+      | Promise<AsyncIterable<MatchingLine> | undefined>;
+  },
+  cursor?: SearchTextCursor,
+  signal?: AbortSignal,
+): Promise<TextSearch> {
   signal?.throwIfAborted();
   const listingVersion = createHash("sha256")
-    .update(JSON.stringify([session, query]))
+    .update(JSON.stringify([session, search.key]))
     .update(listing)
     .digest("hex");
   const changed: TextSearch = { matches: [], omitted: 0, changed: true };
@@ -137,11 +160,20 @@ export async function searchText(
       cursor?.offset === pathOffset ? cursor.file : undefined;
     let path: string;
     let content: string;
+    let version: string | undefined;
     try {
       path = utf8(encodedPath);
-      if (!isTextEditorPath(path)) continue;
+      if (!search.accepts(path)) continue;
       const file = await checked(cwd, path);
       signal?.throwIfAborted();
+      if (
+        search.maxFileBytes !== undefined &&
+        file.stat.size > search.maxFileBytes
+      ) {
+        if (previousPage) return changed;
+        result.omitted++;
+        continue;
+      }
       if (bytes + file.stat.size > MAX_SEARCH_BYTES)
         return scanLimit(pathOffset);
       bytes += file.stat.size;
@@ -152,6 +184,10 @@ export async function searchText(
         continue;
       }
       content = text(buffer);
+      if (previousPage) {
+        version = fileTextVersion(content);
+        if (version !== previousPage.version) return changed;
+      }
     } catch (error) {
       signal?.throwIfAborted();
       if (previousPage) return changed;
@@ -160,17 +196,19 @@ export async function searchText(
       continue;
     }
 
-    let version: string | undefined;
-    if (previousPage) {
-      version = fileTextVersion(content);
-      if (version !== previousPage.version) return changed;
-    }
-    for await (const { line, column, start, end } of editorLines(
+    const matchingLines = await search.lines(
+      path,
       content,
       previousPage?.line ?? 1,
-      query,
       signal,
-    )) {
+    );
+    signal?.throwIfAborted();
+    if (!matchingLines) {
+      if (previousPage) return changed;
+      result.omitted++;
+      continue;
+    }
+    for await (const { line, column, start, end, match } of matchingLines) {
       version ??= fileTextVersion(content);
       if (result.matches.length === MAX_MATCHED_LINES)
         return {
@@ -188,10 +226,35 @@ export async function searchText(
         line,
         column,
         version,
-        ...excerpt(content, start, end, column, query),
+        ...excerpt(content, start, end, column, match),
       });
     }
   }
   signal?.throwIfAborted();
   return result;
+}
+
+export async function searchText(
+  cwd: string,
+  session: string,
+  term: string,
+  cursor?: SearchTextCursor,
+  signal?: AbortSignal,
+): Promise<TextSearch> {
+  const query = searchTextQuery.parse(term);
+  return scanWorktreeText(
+    cwd,
+    session,
+    await listSearchPaths(cwd, signal),
+    {
+      key: JSON.stringify(["text", query]),
+      accepts: isTextEditorPath,
+      lines: async function* (_path, content, fromLine, signal) {
+        for await (const line of editorLines(content, fromLine, query, signal))
+          yield { ...line, match: query };
+      },
+    },
+    cursor,
+    signal,
+  );
 }

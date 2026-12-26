@@ -4,7 +4,6 @@ import type { Store, Session } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import { revision } from "../git/validation.ts";
 import { availableJobs } from "./jobs.ts";
-import { decodeJobResult } from "./jobResult.ts";
 
 // Bound output transferred per dialog. Full logs remain in the two sessions.
 const OUTPUT_CHARS = 4096;
@@ -50,17 +49,8 @@ function readResult(store: Store, row: ComparisonRow) {
             z.object({ kind: z.string(), text: z.string() }).parse(entry),
           )
           .reverse();
-  const receipt =
-    row.ceiling === null
-      ? undefined
-      : store.db
-          .prepare(
-            "SELECT text FROM events WHERE sid=? AND seq=? AND kind='jobResult'",
-          )
-          .get(row.child, row.ceiling);
-  const result = receipt
-    ? decodeJobResult(z.string().parse(receipt.text))
-    : undefined;
+  const result =
+    row.ceiling === null ? undefined : store.jobResult(row.child, row.ceiling);
   const valid =
     result &&
     result.revision === row.target &&

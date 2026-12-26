@@ -1,5 +1,12 @@
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
+import {
+  changeEndings,
+  originalEndings,
+  modelEndings,
+  restoreEditorText,
+  type LineEndings,
+} from "./lineEndings.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
 import {
@@ -16,8 +23,10 @@ import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
+import { useHttpRequest } from "./HttpRequest.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { XPathPanel } from "./XPathPanel.tsx";
 import {
   editorAction,
   editorError,
@@ -55,20 +64,24 @@ export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
   const [backup, recover] = useState<Draft>();
-  const [checkingDraft, setCheckingDraft] = useState(!!onSave);
+  const [endings, setEndings] = useState<LineEndings>(() =>
+    originalEndings(after),
+  );
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [checkingDraft, setCheckingDraft] = useState(true);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
+  const [xpathOpen, setXPathOpen] = useState(false);
   const retryRecovery = useRef<() => void>(() => {});
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const save = useRef<() => void>(() => {});
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const tools = useInspection(path, editing);
+  const tools = useInspection(props.session, path, editing);
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -78,6 +91,12 @@ export function FileEditor(props: FileEditorProps) {
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
+  const http = useHttpRequest(
+    props.session,
+    path,
+    !!onSave && !recoveryFailure && !backup,
+    editing,
+  );
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -119,7 +138,10 @@ export function FileEditor(props: FileEditorProps) {
       clearTimeout(pending);
       pending = undefined;
       const seq = ++sequence;
-      const value = model.getValue(undefined, true);
+      const value =
+        normalized && model.getAlternativeVersionId() === cleanVersion
+          ? expected
+          : model.getValue(undefined, true);
       // A write may already have committed when the renderer loses the
       // acknowledgement. Both versions are valid recovery bases until then.
       void putDraft(
@@ -143,7 +165,13 @@ export function FileEditor(props: FileEditorProps) {
           if (model.isDisposed()) return;
           container.ariaBusy = "false";
           setCheckingDraft(false);
-          if (d && d.text !== expected) recover(d);
+          // Older versions backed up normalized newlines even after Undo.
+          const unchangedDraft =
+            normalized &&
+            d?.base === expected &&
+            d.pendingBase === undefined &&
+            d.text === model.getValue(undefined, true);
+          if (d && d.text !== expected && !unchangedDraft) recover(d);
           else {
             if (d) checkpoint();
             pane.updateOptions({ readOnly: false });
@@ -184,7 +212,9 @@ export function FileEditor(props: FileEditorProps) {
       reportDirty(!atCleanVersion || saveUnconfirmed);
     }
     const listener = model.onDidChangeContent(() => {
+      callbacks.current.clearEslint();
       callbacks.current.clearInspection();
+      if (!normalized) setEndings(modelEndings(model));
       update();
     });
     async function persist() {
@@ -193,8 +223,8 @@ export function FileEditor(props: FileEditorProps) {
       if (normalized) {
         setError(
           tr(
-            "改行コードが混在しています。他の行の改行を変えないよう、外部エディターで保存してください。",
-            "Mixed line endings. Save externally to preserve unrelated lines.",
+            "改行コードが混在しているか、CR が使われています。元の改行を保つには外部エディターで保存してください。",
+            "Mixed or CR line endings. Save externally to preserve them.",
           ),
         );
         return;
@@ -300,7 +330,7 @@ export function FileEditor(props: FileEditorProps) {
   return (
     <div className={editorFrame}>
       <div
-        className={`${editorToolbar} ${/\.java$/i.test(path) ? "h-auto! flex-wrap" : ""} @container has-[output:not([hidden])]:h-auto has-[output:not([hidden])]:flex-wrap`}
+        className={`${editorToolbar} @container h-auto! flex-wrap content-center py-[4px]`}
       >
         <span>
           {dirty
@@ -311,13 +341,58 @@ export function FileEditor(props: FileEditorProps) {
               ? tr("保存済み", "Saved")
               : tr("読み取り専用", "Read only")}
         </span>
+        {onSave &&
+          !recoveryFailure &&
+          !backup &&
+          (endings === "LF" || endings === "CRLF" ? (
+            <select
+              aria-label={tr("改行コード", "Line endings")}
+              value={endings}
+              className="w-auto! text-xs"
+              disabled={busy || checkingDraft}
+              onChange={(event) => {
+                const pane = editing.current;
+                const model = pane?.getModel();
+                if (
+                  !pane ||
+                  !model ||
+                  pane.getOption(editor.EditorOption.readOnly)
+                )
+                  return;
+                changeEndings(model, event.currentTarget.value);
+                pane.focus();
+              }}
+            >
+              <option value="LF">LF</option>
+              <option value="CRLF">CRLF</option>
+            </select>
+          ) : (
+            <span className="text-grove-dim">
+              {endings === "mixed"
+                ? tr("改行混在", "Mixed EOL")
+                : endings === "CR"
+                  ? "CR"
+                  : tr("改行なし", "No line breaks")}
+            </span>
+          ))}
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {lang === "xml" && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={xpathOpen}
+            onClick={() => setXPathOpen((open) => !open)}
+          >
+            XPath
+          </button>
+        )}
         {onSave && !recoveryFailure && !backup && (
           <>
             {symbols.toolbar}
             {tools.toolbar}
             {!checkingDraft && <FileSnippets editorRef={editing} />}
+            {http.toolbar}
           </>
         )}
         {onSave && (
@@ -358,9 +433,7 @@ export function FileEditor(props: FileEditorProps) {
             const model = pane?.getModel();
             if (pane && model) {
               pane.updateOptions({ readOnly: false });
-              const restored = pane.executeEdits("recover", [
-                { range: model.getFullModelRange(), text: backup.text },
-              ]);
+              const restored = restoreEditorText(pane, model, backup.text);
               if (!restored) {
                 pane.updateOptions({ readOnly: true });
                 setError(tr("復元に失敗しました。", "Restore failed."));
@@ -405,6 +478,16 @@ export function FileEditor(props: FileEditorProps) {
       <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {symbols.panel}
+      {xpathOpen && (
+        <XPathPanel
+          editorRef={editing}
+          close={() => {
+            setXPathOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
+      {http.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

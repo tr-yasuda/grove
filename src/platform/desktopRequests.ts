@@ -1,8 +1,10 @@
+import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
+import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -14,6 +16,8 @@ import {
 } from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
+import { taskKeySchema } from "../modules/build/jobs.ts";
+import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -58,6 +62,15 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  httpPreview: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(MAX_HTTP_FILE_BYTES),
+    z.int().positive(),
+  ]),
+  httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
+  httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
   gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),
   gitlabDraft: z.tuple([
@@ -110,12 +123,7 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
-  compareJobs: z.tuple([
-    sessionId,
-    gitRevision,
-    gitRevision,
-    z.string().regex(/^[0-9a-f]{64}$/),
-  ]),
+  compareJobs: z.tuple([sessionId, gitRevision, gitRevision, taskKeySchema]),
   jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
@@ -149,6 +157,14 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  prepareEslint: fileRequest,
+  runEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(ESLINT_INPUT_MAX_BYTES),
+  ]),
+  cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
@@ -156,6 +172,12 @@ const requestSchemas = {
   searchText: z.tuple([
     sessionId,
     searchTextQuery,
+    searchTextCursor.optional(),
+    z.uuid().optional(),
+  ]),
+  searchTodos: z.tuple([
+    sessionId,
+    todoSearchFilters,
     searchTextCursor.optional(),
     z.uuid().optional(),
   ]),
@@ -176,6 +198,13 @@ const requestSchemas = {
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
+  rerunTask: z.tuple([
+    sessionId,
+    z.int().positive(),
+    taskKeySchema,
+    gitRevision,
+  ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,

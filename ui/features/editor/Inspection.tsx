@@ -1,3 +1,4 @@
+import { useEslintCheck } from "./EslintCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
@@ -15,11 +16,15 @@ type JavaMode = "syntax" | "types";
 type PreviewState = { provider: PreviewProvider; text: string };
 
 export function useInspection(
+  sessionId: string,
   path: string,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
 ) {
   const [issues, report] = useState<editor.IMarker[]>([]);
   const [visible, setIssuesVisible] = useState(false);
+  const eslint = useEslintCheck(sessionId, path, pane, () =>
+    setIssuesVisible(true),
+  );
   const plugins = useContext(ActivePlugins);
   const lowerPath = path.toLowerCase();
   const providers: PreviewProvider[] = plugins.filter(({ plugin }) =>
@@ -113,6 +118,7 @@ export function useInspection(
 
   const toolbar = (
     <>
+      {eslint.toolbar}
       {providers.map((provider) => {
         const plugin = provider === "sql" ? undefined : provider.plugin;
         let label = tr("プレビュー", "Preview");
@@ -175,14 +181,19 @@ export function useInspection(
         <span className="@max-[430px]:sr-only">
           {tr("問題", "Problems")}
         </span>{" "}
-        {issues.length}
+        {issues.length + eslint.count}
       </button>
     </>
   );
   const panel = (
     <>
+      {eslint.confirmation}
       {visible && (
-        <div className={`issues ${editorPanel}`}>
+        <section
+          aria-label={tr("問題", "Problems")}
+          className={`issues ${editorPanel}`}
+        >
+          {eslint.results}
           {inspection === "changed" && (
             <output>
               {tr(
@@ -214,6 +225,7 @@ export function useInspection(
             inspection !== "failed" &&
             inspection !== "changed" &&
             issues.length === 0 &&
+            !eslint.results &&
             tr("現在の診断結果はありません", "No diagnostics")}
           {issues.map((issue) => (
             <button
@@ -245,7 +257,7 @@ export function useInspection(
               </span>
             </button>
           ))}
-        </div>
+        </section>
       )}
       {visiblePreview &&
         (visiblePreview.provider === "sql" ? (
@@ -265,6 +277,7 @@ export function useInspection(
     toolbar,
     panel,
     report,
+    clearEslint: eslint.clear,
     closePreview: () => setPreview(undefined),
     clearInspection: () => {
       setInspection(undefined);
