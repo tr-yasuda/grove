@@ -112,6 +112,8 @@ export async function start() {
         key === "githubCreate" ||
         key === "githubExecute" ||
         key === "githubLocal" ||
+        key === "reanchor" ||
+        key === "worktreeUsage" ||
         key === "inspect") &&
       result instanceof Promise
     ) {

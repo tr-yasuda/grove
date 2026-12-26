@@ -1,3 +1,5 @@
+import { snapshotFile } from "../git/diff.ts";
+import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
 import { bytecode, diagnose } from "../java/java.ts";
@@ -15,6 +17,7 @@ export function workspaceApi(store: Store) {
   }
   return {
     diagnose,
+    worktreeUsage: worktreeInventory(store),
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
@@ -42,8 +45,14 @@ export function workspaceApi(store: Store) {
     },
     branch: async (id: string, name: string) =>
       git.branchTip(await ownedCwd(id), name),
-    changes: async (id: string, base: string, target: string) =>
-      git.changes(await ownedCwd(id), base, target),
+    changes: async (
+      id: string,
+      base: string,
+      target: string,
+      includeVersions?: boolean,
+    ) => git.changes(await ownedCwd(id), base, target, includeVersions),
+    snapshotFile: async (id: string, rev: string, path: string) =>
+      snapshotFile(await ownedCwd(id), rev, path),
     diff: async (
       id: string,
       base: string,

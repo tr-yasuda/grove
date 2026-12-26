@@ -1,6 +1,8 @@
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
+
+import { reanchorDraft } from "./modules/review/reanchor.ts";
 import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
@@ -106,6 +108,25 @@ export class Service {
       note: (id: string, note: Comment) => {
         this.store.note(id, note);
         this.notify(id);
+      },
+      reanchor: async (
+        id: string,
+        noteId: string,
+        previous: string,
+        target: string,
+        start: number,
+      ) => {
+        const movedId = await reanchorDraft(
+          this.store,
+          id,
+          noteId,
+          previous,
+          target,
+          start,
+          () => this.tasks.has(id) || this.turns.hasPendingOutcome(id),
+        );
+        this.notify(id);
+        return movedId;
       },
       discard: (id: string, key: string) => {
         if (this.tasks.has(id)) throw Error("実行中です");

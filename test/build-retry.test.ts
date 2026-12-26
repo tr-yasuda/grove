@@ -5,12 +5,14 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
+import { content } from "../src/modules/git/diff.ts";
 
 test(
   "SQLiteへの書き込みに失敗しても、保存を再試行するとビルドを再実行せずに出力を一度だけ記録する",
@@ -35,9 +37,11 @@ test(
     const marker = "grove-build-output-7281";
     writeFileSync(
       join(repo, "Makefile"),
-      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n`,
+      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "$(CURDIR)/src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
     );
-    git("add", "Makefile");
+    writeFileSync(join(repo, "empty.ts"), "");
+    symlinkSync("empty.ts", join(repo, "linked.ts"));
+    git("add", "Makefile", "empty.ts", "linked.ts");
     git(
       "-c",
       "user.name=Test",
@@ -65,6 +69,7 @@ test(
     db.exec(`CREATE TEMP TRIGGER block_output BEFORE INSERT ON events
       WHEN NEW.kind = 'output'
       BEGIN SELECT RAISE(ABORT, 'build output blocked'); END;`);
+    const before = (await service.api.inspect(id)).rev;
     service.api.run(id, "", [], job.key);
     await vi.waitFor(() => assert(!service.tasks.has(id)), { timeout: 15000 });
     assert.equal(runs(), "ran\n");
@@ -89,5 +94,36 @@ test(
     assert.equal(output().split(marker).length - 1, 1);
     assert.equal(runs(), "ran\n");
     assert.equal(service.tasks.size, 0);
+    const events = service.api
+      .detail(id)
+      .events.filter((event) => event.kind === "jobResult");
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].jobResult, {
+      state: "failed",
+      command: "make all",
+      revision: before,
+      summary: "Tests  1 failed",
+      locations: [{ path: "src/a.ts", line: 2 }],
+    });
+    const after = (await service.api.inspect(id)).rev;
+    assert.notEqual(after, before);
+    assert.equal(await content(cwd, before, "linked.ts"), "empty.ts");
+    assert.deepEqual(await service.api.snapshotFile(id, before, "linked.ts"), {
+      exists: true,
+      symlink: true,
+      text: "",
+    });
+    assert.deepEqual(await service.api.snapshotFile(id, before, "runs.txt"), {
+      exists: false,
+      text: "",
+    });
+    assert.deepEqual(await service.api.snapshotFile(id, before, "empty.ts"), {
+      exists: true,
+      text: "",
+    });
+    assert.deepEqual(await service.api.snapshotFile(id, after, "runs.txt"), {
+      exists: true,
+      text: "ran\n",
+    });
   },
 );

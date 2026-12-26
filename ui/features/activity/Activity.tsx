@@ -1,3 +1,5 @@
+import { useDraftFocus } from "./useDraftFocus.ts";
+import { Reanchor } from "../review/Reanchor.tsx";
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
@@ -72,6 +74,12 @@ export function Activity({
     returnFocus.current = undefined;
   }, [github]);
   const [filter, setFilter] = useState("Activity");
+  const { draftLinks, followMove } = useDraftFocus(
+    sessionId,
+    rev,
+    until,
+    filter,
+  );
   // Keep session drafts mounted when paging. Only the tab and scroll
   // position belong to a particular history page.
   const [previousCursor, setPreviousCursor] = useState(until);
@@ -256,7 +264,12 @@ export function Activity({
                 {tr("これより前の履歴はありません。", "No earlier activity.")}
               </div>
             ) : (
-              <ActivityLog agent={agent} events={events} filter={filter} />
+              <ActivityLog
+                agent={agent}
+                events={events}
+                filter={filter}
+                observed={rev}
+              />
             )}
             {viewingHistory && (
               <button type="button" onClick={() => page()}>
@@ -283,6 +296,10 @@ export function Activity({
               <button
                 type="button"
                 className="link"
+                ref={(link) => {
+                  if (link) draftLinks.current.set(reviewNote.id, link);
+                  else draftLinks.current.delete(reviewNote.id);
+                }}
                 onClick={() => open(reviewNote)}
               >
                 {reviewNote.path} ·{" "}
@@ -310,6 +327,18 @@ export function Activity({
                   : ""}
                 {reviewNote.target.slice(0, SHORT_REVISION_LENGTH)}
               </small>
+              {rev &&
+                reviewNote.target !== rev &&
+                reviewNote.delivery === "draft" &&
+                !reviewNote.sent && (
+                  <Reanchor
+                    key={rev}
+                    followMove={followMove}
+                    note={reviewNote}
+                    target={rev}
+                    disabled={reviewBlocked}
+                  />
+                )}
               {!reviewNote.sent && (
                 <button
                   type="button"

@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
+import { reviewState, type Viewed } from "../review/progress.ts";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
-import { FileCode2, Folder } from "../../shared/icons.ts";
+import { Check, FileCode2, Folder } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 type Props = {
@@ -22,7 +24,53 @@ const changeType: Record<string, string> = {
   R: tr("名前変更", "Renamed"),
   T: tr("種類変更", "Type changed"),
 };
-export function Tree({
+export function Tree(props: Props & { review?: ReviewScope }) {
+  const { review, editing } = props;
+  const focusRequest = useRef<string | undefined>(undefined);
+  const scope = JSON.stringify([review?.session, review?.base]);
+  const restoreFocus = useCallback(
+    (region: HTMLElement) => {
+      const requested = focusRequest.current;
+      focusRequest.current = undefined;
+      if (requested !== scope || document.activeElement !== document.body)
+        return;
+      // The new comparison can still be loading. Tab enters the list once ready.
+      const row = region.querySelector<HTMLButtonElement>(
+        'button[tabindex="0"]',
+      );
+      (row ?? region).focus();
+    },
+    [scope],
+  );
+  if (!review || editing) return <TreeRows {...props} />;
+  return (
+    <ReviewProgress
+      key={scope}
+      {...review}
+      from={(revision) => {
+        focusRequest.current = JSON.stringify([
+          review.session,
+          revision || review.defaultBase,
+        ]);
+        review.from(revision);
+      }}
+      changes={props.changes}
+      current={props.current}
+    >
+      {(changes, viewed) => (
+        <TreeRows
+          {...props}
+          changes={changes}
+          viewed={viewed}
+          restoreFocus={restoreFocus}
+        />
+      )}
+    </ReviewProgress>
+  );
+}
+function TreeRows({
+  restoreFocus,
+  viewed,
   editing,
   changes,
   files,
@@ -30,7 +78,7 @@ export function Tree({
   dir,
   folder,
   view,
-}: Props) {
+}: Props & { viewed?: Viewed; restoreFocus?: (region: HTMLElement) => void }) {
   const count = editing ? files.length : changes.length;
   const entries = editing ? files : changes;
   const selectedIndex = useMemo(() => {
@@ -57,6 +105,9 @@ export function Tree({
     dir,
     files,
   });
+  useLayoutEffect(() => {
+    if (container.current) restoreFocus?.(container.current);
+  }, [container, restoreFocus]);
   function enter(next: string) {
     requestFolder(next);
     folder(next);
@@ -67,6 +118,13 @@ export function Tree({
       name = editing ? files[index] : change.path;
     const full = editing ? dir + name : name;
     const directory = editing && name.endsWith("/");
+    const state = !editing && viewed ? reviewState(viewed, change) : "unseen";
+    const status =
+      state === "viewed"
+        ? tr("確認済み", "Viewed")
+        : state === "changed"
+          ? tr("確認後に変更", "Changed since review")
+          : "";
     const displayName =
       !editing && change.status === "R" ? `${change.oldPath} → ${name}` : name;
     return (
@@ -91,7 +149,7 @@ export function Tree({
               ? `${tr("フォルダー", "Folder")} ${full}`
               : editing
                 ? full
-                : `${changeType[change.status] ?? change.status} ${displayName}`
+                : `${changeType[change.status] ?? change.status} ${displayName}${status ? " · " + status : ""}`
           }
           tabIndex={index === focusRow ? 0 : -1}
           onFocus={() => setCursor(index)}
@@ -156,6 +214,10 @@ export function Tree({
             <b className={change.status}>{change.status}</b>
           )}
           <span className="ellipsis">{displayName}</span>
+          {state === "viewed" && <Check aria-hidden="true" />}
+          {state === "changed" && (
+            <small className="shrink-0 text-amber-300">{status}</small>
+          )}
         </button>
       </li>
     );
@@ -169,6 +231,7 @@ export function Tree({
           : tr("変更ファイル", "Changed files")
       }
       ref={container}
+      tabIndex={editing ? undefined : -1}
       onScroll={(event) => setOffset(event.currentTarget.scrollTop)}
     >
       {editing && dir && (
