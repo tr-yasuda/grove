@@ -10,6 +10,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -34,6 +35,7 @@ export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
+  projectFiles?: readonly string[];
   location?: EditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
@@ -54,6 +56,13 @@ export function FileEditor(props: FileEditorProps) {
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(path, editing);
+  const symbols = useFileSymbols(
+    props.session,
+    path,
+    props.projectFiles,
+    editing,
+  );
+  const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
 
   useLayoutEffect(() => {
@@ -146,6 +155,7 @@ export function FileEditor(props: FileEditorProps) {
 
     function update() {
       callbacks.current.closePreview();
+      clearSymbols();
       showExcerpt(false);
       mark(false);
       sequence++;
@@ -231,10 +241,11 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [path]);
+  }, [path, clearSymbols]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
+    clearSymbols();
     const position = {
       lineNumber: location.line,
       column: location.column ?? 1,
@@ -253,11 +264,23 @@ export function FileEditor(props: FileEditorProps) {
       else pane.revealPositionInCenterIfOutsideViewport(position);
       pane.focus();
     });
-    return () => cancelAnimationFrame(frame);
-  }, [location]);
+    const moved = hidden
+      ? pane.onDidChangeCursorPosition(({ position: next }) => {
+          if (
+            next.lineNumber !== position.lineNumber ||
+            next.column !== position.column
+          )
+            showExcerpt(false);
+        })
+      : undefined;
+    return () => {
+      moved?.dispose();
+      cancelAnimationFrame(frame);
+    };
+  }, [location, clearSymbols]);
   return (
     <div className={editorFrame}>
-      <div className={editorToolbar}>
+      <div className={`${editorToolbar} @container`}>
         <span>
           {dirty
             ? written
@@ -268,7 +291,12 @@ export function FileEditor(props: FileEditorProps) {
               : tr("読み取り専用", "Read only")}
         </span>
         <span className="gc-spacer flex-1" />
-        {onSave && !recoveryFailure && !backup && tools.toolbar}
+        {onSave && !recoveryFailure && !backup && (
+          <>
+            {symbols.toolbar}
+            {tools.toolbar}
+          </>
+        )}
         {onSave && (
           <button
             className={editorAction}
@@ -353,6 +381,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       <div className={editorHost} ref={host} />
       {tools.panel}
+      {symbols.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

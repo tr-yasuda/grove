@@ -86,6 +86,7 @@ export function EditorCanvas({
               modeChange={canvas.modeChange}
               anchor={anchor}
               session={id}
+              projectFiles={canvas.projectFiles}
               path={current}
               before={preview.before}
               after={preview.after}

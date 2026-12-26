@@ -592,6 +592,7 @@ export function useWorkspace() {
     canvas: {
       id,
       current,
+      projectFiles: editing ? meta?.files : undefined,
       preview,
       previewReady,
       key,
