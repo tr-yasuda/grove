@@ -17,6 +17,18 @@ export function sameVersion(left: DiffVersion, right: DiffVersion) {
   );
 }
 
+export function pathLabel(path: string, quote = false) {
+  if (!quote && !/["\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path)) return path;
+  return JSON.stringify(path).replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (character) =>
+      character
+        .split("")
+        .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+        .join(""),
+  );
+}
+
 export const positionSchema = z.object({
   diffRefs: z.object({
     baseSha: revision,

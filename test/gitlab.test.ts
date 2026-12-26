@@ -125,6 +125,32 @@ it("実作業ツリーの remote にある MR を開き、現在の行会話を�
     expect(draft).toContain(gitLabOldPath);
     expect(draft).toContain(gitLabNewPath + ":5");
     expect(draft).not.toContain("旧版に対するコメント");
+    const unusual = gitLabFixture(
+      (_path, data, headers) =>
+        new Response(
+          JSON.stringify(data).replaceAll(gitLabNewPath, "src/ab\u202ecd.ts"),
+          { headers },
+        ),
+    );
+    vi.stubGlobal("fetch", unusual.fetch);
+    const reviewWithControl = await service.api.gitlabReview(
+      session.id,
+      gitLabProject,
+      7,
+    );
+    if ("issue" in reviewWithControl) throw Error(reviewWithControl.issue);
+    const selected = reviewWithControl.discussions[0];
+    expect(selected.newPath).toContain("\\u202e");
+    expect(reviewWithControl.files[0].newPath).toBe(selected.newPath);
+    const quotedDraft = await service.api.gitlabDraft(
+      session.id,
+      gitLabProject,
+      7,
+      [selected.fingerprint!],
+      "ja",
+    );
+    expect(quotedDraft).not.toContain("\u202e");
+    expect(quotedDraft).toContain('変更後 "src/ab\\u202ecd.ts":5');
     const edited = gitLabFixture((path, data, headers) => {
       if (path !== gitLabGraphReplies) return;
       return new Response(
@@ -242,4 +268,15 @@ it("現在版でも照合できない改名先と省略された差分から指�
   expect(
     review.files.find((file) => file.status === "deleted")?.patch,
   ).toBeNull();
+});
+
+it("差分取得中に同じ SHA へ戻っても MR の更新を検出したら表示しない", async () => {
+  const { fetch } = gitLabFixture((path, data) => {
+    if (path !== gitLabEndpoint || typeof data !== "object" || !data) return;
+    return Response.json({ ...data, updated_at: "2026-01-01T10:00:01.000Z" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  await expect(readGitLabReview(gitLabProject, 7)).rejects.toMatchObject({
+    issue: "changed",
+  });
 });

@@ -19,30 +19,27 @@ function statusText(status: GitLabDiscussion["status"]) {
 function LineExcerpt({ discussion }: { discussion: GitLabDiscussion }) {
   const location = discussion.location;
   if (!location) return null;
+  const [{ marker, text, oldLine, newLine }] = location.lines;
   return (
     <div className="min-w-0 rounded border border-grove-line bg-grove-dark px-2 py-1 font-mono text-xs">
-      {location.lines.map(({ marker, text, oldLine, newLine }, index) => (
-        <div key={index}>
-          <div className="flex flex-wrap gap-x-3 text-grove-dim">
-            {oldLine !== undefined && (
-              <span>
-                {tr("変更前", "Before")} L{oldLine}
-              </span>
-            )}
-            {newLine !== undefined && (
-              <span>
-                {tr("変更後", "After")} L{newLine}
-              </span>
-            )}
-          </div>
-          <code
-            className={`wrap-anywhere whitespace-pre-wrap ${marker === "+" ? "text-emerald-200" : marker === "-" ? "text-rose-300" : ""}`}
-          >
-            {marker}
-            {text}
-          </code>
-        </div>
-      ))}
+      <div className="flex flex-wrap gap-x-3 text-grove-dim">
+        {oldLine !== undefined && (
+          <span>
+            {tr("変更前", "Before")} L{oldLine}
+          </span>
+        )}
+        {newLine !== undefined && (
+          <span>
+            {tr("変更後", "After")} L{newLine}
+          </span>
+        )}
+      </div>
+      <code
+        className={`wrap-anywhere whitespace-pre-wrap ${marker === "+" ? "text-emerald-200" : marker === "-" ? "text-rose-300" : ""}`}
+      >
+        {marker}
+        {text}
+      </code>
     </div>
   );
 }

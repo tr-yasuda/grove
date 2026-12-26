@@ -16,7 +16,7 @@ const note = z.object({
   id: z
     .string()
     .regex(
-      /^gid:\/\/gitlab\/(?:DiffNote|DiscussionNote|Note)\/[1-9][0-9]{0,18}$/,
+      /^gid:\/\/gitlab\/(?:DiffNote|LegacyDiffNote|DiscussionNote|Note)\/[1-9][0-9]{0,18}$/,
     ),
   author: z.object({ username: z.string() }).nullable(),
   body: z.string(),

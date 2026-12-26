@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   matchingLine,
+  pathLabel,
   positionSchema,
   sameVersion,
   type DiffLine,
@@ -8,10 +9,10 @@ import {
 } from "./patch.ts";
 import type { Discussion } from "./discussionQuery.ts";
 
-export type DiffLocation = {
+type DiffLocation = {
   oldPath: string;
   newPath: string;
-  lines: DiffLine[];
+  lines: [DiffLine];
 };
 export type GitLabDiscussion = {
   id: string;
@@ -26,7 +27,7 @@ export type GitLabDiscussion = {
 export function matchDiscussions(
   discussions: Discussion[],
   version: DiffVersion,
-  files: Map<string, { hunks: DiffLine[][] | undefined }>,
+  hunksByPathPair: Map<string, DiffLine[][] | undefined>,
   url: string,
 ) {
   const result: GitLabDiscussion[] = [];
@@ -44,8 +45,8 @@ export function matchDiscussions(
     const base = {
       id,
       notes: visibleNotes,
-      oldPath: position?.oldPath,
-      newPath: position?.newPath,
+      oldPath: position && pathLabel(position.oldPath),
+      newPath: position && pathLabel(position.newPath),
     };
     if (!position || !first.body.trim()) {
       result.push({ ...base, status: "unverified" });
@@ -58,15 +59,15 @@ export function matchDiscussions(
       result.push({ ...base, status: "outdated" });
       continue;
     }
-    const hunks = files.get(
+    const hunks = hunksByPathPair.get(
       JSON.stringify([position.oldPath, position.newPath]),
-    )?.hunks;
+    );
     const line = hunks && matchingLine(hunks, position);
     if (!line) {
       result.push({ ...base, status: "unverified" });
       continue;
     }
-    const location = {
+    const location: DiffLocation = {
       oldPath: position.oldPath,
       newPath: position.newPath,
       lines: [line],

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { GitLabReadError, gitLabReader, type GitLabReader } from "./client.ts";
 import { readDiscussions } from "./discussionQuery.ts";
 import { matchDiscussions } from "./discussions.ts";
-import { diffVersion, parsePatch, sameVersion } from "./patch.ts";
+import { diffVersion, parsePatch, pathLabel, sameVersion } from "./patch.ts";
 import { gitLabOrigin } from "./project.ts";
 
 const mergeRequestSchema = z.object({
@@ -14,6 +14,7 @@ const mergeRequestSchema = z.object({
   web_url: z.string(),
   sha: z.string(),
   changes_count: z.string(),
+  updated_at: z.string().min(1),
   diff_refs: z.object({
     base_sha: diffVersion.shape.base,
     start_sha: diffVersion.shape.start,
@@ -95,24 +96,21 @@ export async function readGitLabReview(project: string, number: number) {
   const version = refs(mr);
   const endpoint = `/api/v4/projects/${mr.target_project_id}/merge_requests/${number}`;
   const diffs = await readDiffs(get, endpoint, mr);
-  const filesForMatching = new Map<
-    string,
-    { hunks: ReturnType<typeof parsePatch> }
-  >();
+  const hunksByPathPair = new Map<string, ReturnType<typeof parsePatch>>();
   const files = diffs.map((file) => {
     const { new_path: newPath, old_path: oldPath } = file;
     const key = JSON.stringify([oldPath, newPath]);
-    if (filesForMatching.has(key)) throw new GitLabReadError("incomplete");
+    if (hunksByPathPair.has(key)) throw new GitLabReadError("incomplete");
     const omitted = file.collapsed || file.too_large;
-    const hunks = omitted ? undefined : parsePatch(file.diff);
-    const valid = hunks?.every((hunk) =>
+    const parsedHunks = omitted ? undefined : parsePatch(file.diff);
+    const valid = parsedHunks?.every((hunk) =>
       hunk.every(
         (line) =>
           (!file.deleted_file || line.newLine === undefined) &&
           (!file.new_file || line.oldLine === undefined),
       ),
     );
-    filesForMatching.set(key, { hunks: valid ? hunks : undefined });
+    hunksByPathPair.set(key, valid ? parsedHunks : undefined);
     const status = file.deleted_file
       ? "deleted"
       : file.new_file
@@ -121,8 +119,8 @@ export async function readGitLabReview(project: string, number: number) {
           ? "renamed"
           : "modified";
     return {
-      oldPath,
-      newPath,
+      oldPath: pathLabel(oldPath),
+      newPath: pathLabel(newPath),
       status,
       patch: valid ? file.diff : null,
     } as const;
@@ -141,6 +139,7 @@ export async function readGitLabReview(project: string, number: number) {
     current.id !== mr.id ||
     current.target_project_id !== mr.target_project_id ||
     current.changes_count !== mr.changes_count ||
+    current.updated_at !== mr.updated_at ||
     !sameVersion(version, refs(current))
   )
     throw new GitLabReadError("changed");
@@ -150,7 +149,7 @@ export async function readGitLabReview(project: string, number: number) {
     url,
     version,
     files,
-    discussions: matchDiscussions(discussions, version, filesForMatching, url),
+    discussions: matchDiscussions(discussions, version, hunksByPathPair, url),
   };
 }
 

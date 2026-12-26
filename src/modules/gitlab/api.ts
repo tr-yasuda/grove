@@ -1,3 +1,4 @@
+import { pathLabel } from "./patch.ts";
 import type { Store } from "../../store.ts";
 import { GitLabReadError, type GitLabIssue } from "./client.ts";
 import { gitLabProjects } from "./project.ts";
@@ -7,12 +8,9 @@ function issue(error: unknown, fallback: GitLabIssue) {
   return { issue: error instanceof GitLabReadError ? error.issue : fallback };
 }
 
-function locationLabel(path: string, lines: number[]) {
-  const first = lines[0];
-  const last = lines.at(-1);
-  if (first === undefined) return undefined;
-  const safePath = /[\p{Cc}\p{Cf}]/u.test(path) ? JSON.stringify(path) : path;
-  return `${safePath}:${first}${first === last ? "" : `–${last}`}`;
+function locationLabel(path: string, line: number | undefined) {
+  if (line === undefined) return undefined;
+  return `${pathLabel(path)}:${line}`;
 }
 
 const maxDraftBytes = 128 * 1024;
@@ -30,26 +28,20 @@ function draftFor(
     );
     if (!discussion?.location || discussion.status !== "current")
       throw new GitLabReadError("changed");
-    const { oldPath, newPath, lines } = discussion.location;
-    const before = locationLabel(
+    const {
       oldPath,
-      lines.flatMap((line) =>
-        line.oldLine === undefined ? [] : [line.oldLine],
-      ),
-    );
-    const after = locationLabel(
       newPath,
-      lines.flatMap((line) =>
-        line.newLine === undefined ? [] : [line.newLine],
-      ),
-    );
+      lines: [line],
+    } = discussion.location;
+    const before = locationLabel(oldPath, line.oldLine);
+    const after = locationLabel(newPath, line.newLine);
     return [
       review.url + "#note_" + discussion.notes[0].id,
       before && `${english ? "Before" : "変更前"} ${before}`,
       after && `${english ? "After" : "変更後"} ${after}`,
       oldPath !== newPath &&
-        `${english ? "Rename" : "改名"} ${JSON.stringify(oldPath)} → ${JSON.stringify(newPath)}`,
-      lines.map((line) => line.marker + line.text).join("\n"),
+        `${english ? "Rename" : "改名"} ${pathLabel(oldPath, true)} → ${pathLabel(newPath, true)}`,
+      line.marker + line.text,
       ...discussion.notes.map((note) =>
         note.body
           .split("\n")

@@ -57,6 +57,7 @@ const mr = {
   diff_refs: gitLabRefs,
   sha: gitLabRefs.head_sha,
   changes_count: String(files.length),
+  updated_at: "2026-01-01T10:00:00.000Z",
 };
 type Position = {
   diffRefs: typeof graphRefs;
@@ -104,7 +105,7 @@ const pageOne = [
   thread("bbb", false, [
     {
       ...note,
-      id: "gid://gitlab/DiffNote/26",
+      id: "gid://gitlab/LegacyDiffNote/26",
       body: gitLabOutdated,
       position: {
         ...note.position,

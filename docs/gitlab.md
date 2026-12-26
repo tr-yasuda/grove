@@ -11,7 +11,7 @@
 
 ## 接続と検証
 
-MR の版と変更ファイル数には [Merge requests REST API](https://docs.gitlab.com/api/merge_requests/) を使う。差分の全ページを取得してファイル数を照合し、各会話と返信には [GraphQL API](https://docs.gitlab.com/api/graphql/reference/objects/#discussion) を使う。GitLab が返す base・start・head SHA、変更前後のパス、行位置が一致した指摘だけを取り込める。読み込みの前後と、下書きへの追加時に版を照合する。GitLab の差分とローカル作業ツリーは別の比較対象であり、GitLab の差分を取り込む操作や GitLab 上の更新は行わない。
+MR の版と変更ファイル数には [Merge requests REST API](https://docs.gitlab.com/api/merge_requests/) を使う。差分の全ページを取得してファイル数を照合し、各会話と返信には [GraphQL API](https://docs.gitlab.com/api/graphql/reference/objects/#discussion) を使う。GitLab が返す base・start・head SHA、変更前後のパス、行位置が一致した指摘だけを取り込める。読み込みの前後で MR の更新時刻や版が変わると取得を中止する。下書きへの追加時にも版と指摘を再照合する。GitLab の差分とローカル作業ツリーは別の比較対象であり、GitLab の差分を取り込む操作や GitLab 上の更新は行わない。
 
 MR の読み込みや追加前の再照合では、GitLab API からの取得に合計で最大25秒を使う。応答の合計8 MiB、変更480ファイル、会話480件、各会話100コメントまで取得する。これを超えたりページが欠けたりした場合は取得を中止する。テキスト差分が省略されたファイルは内容を確認できないと表示する。追加する依頼文は128 KiBまで。GitLab Self-Managed と認証が必要な MR は GitLab 上で確認する。
 
