@@ -68,3 +68,29 @@ it("Rust の panic の位置を抽出し後続の成功で失敗集計を隠さ�
     { path: "src/lib.rs", line: 14 },
   ]);
 });
+
+it("スタックの file URL だけを一度復号して作業先内の実際のパスに対応させる", () => {
+  const diagnostics = new JobDiagnostics("/my work");
+  const output = diagnostics.stream();
+  output("    at run (file:///my%20work/failure%20case.mjs:1:7)\n");
+  output("file:///my%20work/%E4%BE%8B%2520.ts:2:8\n");
+  output("literal%20space.ts:3:7\n");
+  output(
+    "file:///my%20work/%2E%2E/outside.ts:4:8\nfile:///my%20work/%2Fbad.ts:5:8\nfile:///my%20work/%zz.ts:6:8\nfile://host/my%20work/file.ts:7:8\n",
+  );
+  expect(diagnostics.evidence("npm run test", revision).locations).toEqual([
+    { path: "failure case.mjs", line: 1 },
+    { path: "例%20.ts", line: 2 },
+    { path: "literal%20space.ts", line: 3 },
+  ]);
+});
+it("go test のパッケージ内のファイル名をルートの同名ファイルと取り違えない", () => {
+  const diagnostics = new JobDiagnostics("/work");
+  diagnostics.stream()(
+    "    calc_test.go:17: got 1\n    ./calc_test.go:18: got 2\n    /work/calc_test.go:19: got 3\n    pkg/calc_test.go:20:2: other\n",
+  );
+  expect(diagnostics.evidence("go test ./...", revision).locations).toEqual([
+    { path: "calc_test.go", line: 19 },
+    { path: "pkg/calc_test.go", line: 20 },
+  ]);
+});
