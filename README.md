@@ -1,6 +1,6 @@
 # Grove ADE
 
-Linux 向けの開発版。左にセッションとファイル、中央に Codex の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
+Linux・macOS 向けの開発版。左にセッションとファイル、中央に Codex または Claude Code の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
 
 開発に参加する場合は [AGENTS.md](AGENTS.md) の設計方針、変更範囲ごとの検証手順、レビュー項目を確認する。
 
@@ -20,11 +20,30 @@ sha256sum --check SHA256SUMS &&
   ./grove-*-x64/grove
 ```
 
-Codex を使う場合は [CLI の導入と認証](docs/codex.md) を済ませ、起動する環境の PATH に `codex` を入れる。
+利用する [Codex](docs/codex.md) または [Claude Code](docs/claude.md) の公式 CLI を導入してログインし、Grove を起動する環境の PATH に `codex` または `claude` を入れる。
+
+## macOS で使う
+
+Xcode Command Line Tools（未導入なら `xcode-select --install`）と下記の Node.js、Corepack、Python 3 を用意する。Apple Silicon では arm64 版、Intel Mac では x64 版の Node.js を使う。依存の導入前に同じターミナルで次を実行し、続けて「起動」の手順に進む。
+
+```bash
+export npm_config_build_from_source=true
+```
+
+これにより node-pty は端末の起動に必要な spawn-helper もローカルでビルドする。`pnpm start` で動作を確認したら、次の手順で自分の Mac 用のアプリを作成できる。
+
+```bash
+pnpm run package:mac
+open release/Grove.app
+```
+
+既存の `release/Grove.app` と `release/app-only` は上書きしない。再作成時は先に退避する。ローカル用のアドホック署名のみで、Developer ID 署名・公証や自動配布は行わない。
+
+Finder 起動では Homebrew の標準パスを補う。独自の PATH やバージョンマネージャーが必要なら、認証済みのシェルで `./release/Grove.app/Contents/MacOS/Electron` を実行する。横断検索は Shift 2 回または ⌘K、コマンドは ⌘⇧P、セッション切り替えは Control+Tab を使う。
 
 ## 起動
 
-Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 12.30.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
+Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。両 OS とも node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 12.30.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
 
 ```bash
 node scripts/supply-chain.ts
@@ -53,21 +72,16 @@ test -f "$npm_config_nodedir/include/node/node.h" &&
   pnpm run build
 ```
 
-ビルドの成功を確認してから起動する。
+ビルド後、使うエージェントの公式 CLI を PATH に入れ、同じシェルから `pnpm start` を実行する。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。
 
-```bash
-codex --version
-codex login status
-pnpm start
-```
-
-Codex を導入していない場合は [公式 CLI](https://developers.openai.com/codex/cli/) を PATH に入れ、未認証なら `codex login` を実行する。認証済みのシェルから起動する。App Server の利用には対応する CLI が必要。Grove の起動やファイル操作だけならログイン不要。初回は Electron 本体がダウンロードされる。Codex の設定、承認、権限の扱いは [接続手順](docs/codex.md) を参照。
+- [Codex](docs/codex.md) は `codex login status` で確認し、未認証なら `codex login` で ChatGPT にログインする。
+- [Claude Code](docs/claude.md) は `claude auth login` で Claude プランにログインする。Grove は Claude Code の送信前に認証方式を確認し、API キーなどの別の認証を検出したら送信を止める。
 
 NixOS で開発する場合は先に `nix-shell` を実行する。nixpkgs の Electron を使用するためバージョン差がある。Node のヘッダーが別の場所にある場合は `npm_config_nodedir` に `include/node/node.h` がある親ディレクトリを指定する。例えばキャッシュ済みの Node 24.24.0 なら `$HOME/.cache/node-gyp/24.24.0` を使う。
 
 ## 最初のレビュー
 
-1. **新規セッション** でコミット済みの信頼できるローカル Git リポジトリを選ぶ。HEAD から新規ブランチと worktree が作られる。元の未コミット変更は元のディレクトリに残る。作業先は下部のパスで確認できる。
+1. **新規セッション** の **エージェント** で Codex または Claude Code を選ぶ。実行先を変えるときは別のセッションを作成する。コミット済みの信頼できるローカル Git リポジトリを選ぶ。HEAD から新規ブランチと worktree が作られる。元の未コミット変更は元のディレクトリに残る。作業先は下部のパスで確認できる。
 2. 初回は小さな修正を依頼する。例として「README の起動手順にこのプロジェクトのテストコマンドを追記して」。Ctrl+Enter で送信。実行中は 履歴とツール を確認し、承認時はコマンド、パッチ、権限を読んで判断する。
 3. **変更** でファイルを開き、行を選んで Alt+C。コメントを追加し、必要なだけ繰り返す。**修正を依頼** で未送信分をまとめて依頼する。送信直前に再取得した tree が違う場合は送信を止める。古いコメントを確認して 破棄し、最新差分に付け直す。
 4. 比較元を直近の **実行前**、比較先を **作業ツリー** にすると修正分を確認できる。履歴は中央の **レビュー** から開ける。外部エディタや端末で変更した場合は更新ボタンを押す。再起動時には保存されたセッションを選び、続きの依頼を送る。実行中だったターンは自動再送しない。

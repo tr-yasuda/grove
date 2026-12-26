@@ -126,6 +126,7 @@ export function SessionList({
             <span className="ellipsis">
               {session.name}
               <small>
+                {session.provider === "claude" ? "Claude Code · " : "Codex · "}
                 {contexts.get(session.id) ?? short(session.repo)} ·{" "}
                 {ja(session.state)}
               </small>
