@@ -15,7 +15,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | Git4Idea                                      | 中核・部分対応 | 行の由来、履歴比較、worktree、ブランチ検索、競合解消 |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| JUnit                                         | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [JS・TS の定義と参照を探して移動](editor.md)         |
 | JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | 使い捨て SQLite。接続管理なし                        |
+| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの表定義と先頭行の閲覧        |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -93,7 +93,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.platform.serviceView             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.ssh                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.tasks                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.platform.testRunner              | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.intellij.platform.testRunner              | 中核・部分対応 | [Vitest の失敗箇所を確認](test-results.md)           |
 | com.intellij.platform.vcs                     | 中核・部分対応 | Git のみ                                             |
 | com.intellij.plugins.eclipsekeymap            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.plugins.netbeanskeymap           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

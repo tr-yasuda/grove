@@ -134,7 +134,9 @@ export function useWorkspace() {
           dir,
           lastTurn,
           preview:
-            comparisonReady && preview?.key === key ? preview : undefined,
+            comparisonReady && preview?.key === key && !preview.sqlite
+              ? preview
+              : undefined,
         });
       const saved = views.take(next);
       restoredReview.current =
@@ -336,6 +338,7 @@ export function useWorkspace() {
     key,
     compiled,
     isImage,
+    readingSnapshot,
     warning,
     setWarning,
     retryPreview,
@@ -354,7 +357,9 @@ export function useWorkspace() {
     reportError,
   });
   const previewReady =
-    preview?.key === key && (!isImage || !!preview.imageDecoded);
+    preview?.key === key &&
+    (!isImage || !!preview.imageDecoded) &&
+    (!preview.sqlite || !!preview.sqliteOpened);
   function recordOpenedFile(path: string) {
     const explicit = requestedFileOpen.current === path;
     if (explicit) requestedFileOpen.current = undefined;
@@ -453,7 +458,13 @@ export function useWorkspace() {
     }
   }
   async function saveFile(text: string) {
-    if (saving.current || !editing || !current || preview?.key !== key)
+    if (
+      saving.current ||
+      !editing ||
+      !current ||
+      preview?.key !== key ||
+      preview.after === undefined
+    )
       throw new Error(
         tr("現在のファイルを保存できません。", "Cannot save the current file."),
       );
@@ -600,8 +611,32 @@ export function useWorkspace() {
       previewReady,
       key,
       isImage,
+      readingSnapshot,
+      sqliteOpened: () => {
+        if (
+          !id ||
+          !current ||
+          preview?.key !== key ||
+          !preview.sqlite ||
+          preview.sqliteOpened
+        )
+          return;
+        setPreview((displayed) =>
+          displayed === preview
+            ? { ...preview, sqliteOpened: true }
+            : displayed,
+        );
+        recordOpenedFile(current);
+      },
+      reloadPreview,
       imageOpened: () => {
-        if (!id || !current || preview?.key !== key || preview.imageDecoded)
+        if (
+          !id ||
+          !current ||
+          preview?.key !== key ||
+          preview.sqlite ||
+          preview.imageDecoded
+        )
           return;
         setPreview((displayed) =>
           displayed === preview
@@ -624,6 +659,7 @@ export function useWorkspace() {
           ? anchor
           : undefined,
       rev,
+      worktreeHead: !target && meta?.rev === rev ? meta?.originHead : undefined,
       compiled,
       dirty,
       editing,

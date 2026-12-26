@@ -108,6 +108,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
+    sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     searchTodos: [
       sessionId,
@@ -141,6 +142,19 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
+    lineOrigin: [
+      sessionId,
+      {
+        path: comment.path,
+        oldPath: comment.oldPath,
+        base: comment.base,
+        target: comment.target,
+        side: "new",
+        line: 0,
+        code: comment.code,
+      },
+    ],
+    commitOriginPatch: [sessionId, "HEAD"],
     snapshotFile: [sessionId, comment.base, "../file"],
     testSource: [sessionId, sessionId, comment.base, "../file"],
     diff: [sessionId, comment.base, comment.target, "file", false],
@@ -150,11 +164,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    sqliteSnapshot: invalidPath,
     snapshotFile: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
     conflictFile: invalidPath,
+    commitOriginPatch: invalidRevision,
     partialPaths: invalidRevision,
     partialPreview: invalidRevision,
   };
