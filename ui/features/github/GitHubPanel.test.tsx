@@ -393,16 +393,13 @@ it("GitHub アカウントを確認できるまで外部操作を送らず、確
   expect(await screen.findByText("再実行を依頼しました")).toBeTruthy();
 });
 
-it("ステージ済みコミットでは作業ツリーと内容を確認し、GitHub アカウントを照会しない", async () => {
+it("プッシュでは作業ツリーと送信先を確認し、GitHub アカウントを照会しない", async () => {
   const local = {
     id: session.id,
     repositories: ["owner/repo"],
     pushRepositories: ["owner/repo"],
     branch: "feature",
     head: "a".repeat(40),
-    tree: "b".repeat(40),
-    staged: true,
-    stagedFiles: ["settings.ts"],
   };
   const invoke = vi.fn().mockImplementation(async (key) => {
     if (key === "githubLocal") return local;
@@ -410,21 +407,17 @@ it("ステージ済みコミットでは作業ツリーと内容を確認し、G
       return { pulls: [], issues: [], runs: [], incomplete: false };
     if (key === "githubAcknowledge") return;
     if (key === "githubExecute")
-      return { result: "コミットを作成しました", receipt: "received" };
+      return { result: "プッシュしました", receipt: "received" };
     throw Error(String(key));
   });
   renderPanel(invoke);
   fireEvent.click(await screen.findByRole("button", { name: "公開" }));
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "コミットメッセージ" }),
-    { target: { value: "Update settings" } },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "コミットを確認" }));
+  fireEvent.click(screen.getByRole("button", { name: "プッシュを確認" }));
   const dialog = screen.getByRole("dialog");
   expect(dialog.textContent).toContain("/worktree");
-  expect(dialog.textContent).toContain("settings.ts");
+  expect(dialog.textContent).toContain("owner/repo / feature");
   fireEvent.click(screen.getByRole("button", { name: "実行する" }));
-  expect(await screen.findByText("コミットを作成しました")).toBeTruthy();
+  expect(await screen.findByText("プッシュしました")).toBeTruthy();
   expect(invoke.mock.calls).toContainEqual([
     "githubAcknowledge",
     session.id,
@@ -436,11 +429,9 @@ it("ステージ済みコミットでは作業ツリーと内容を確認し、G
     "session-a",
     "owner/repo",
     {
-      kind: "commit",
+      kind: "push",
       branch: "feature",
       head: local.head,
-      tree: local.tree,
-      message: "Update settings",
     },
   ]);
 });

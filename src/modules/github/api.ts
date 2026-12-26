@@ -25,8 +25,6 @@ async function githubViewer() {
 
 function actionTarget(action: GitHubAction) {
   switch (action.kind) {
-    case "commit":
-      return `${action.branch} · HEAD ${action.head} · tree ${action.tree}`;
     case "push":
       return `${action.branch} · ${action.head}`;
     case "pushToPull":
@@ -97,18 +95,6 @@ export function githubApi(
     action: GitHubAction,
     viewer?: number,
   ) {
-    if (action.kind === "commit") {
-      const result = await local.commit(
-        session,
-        action.head,
-        action.tree,
-        action.message,
-        action.branch,
-      );
-      return result.treeMatches
-        ? result.head
-        : `コミット作成済み (${result.head})。確認時と内容が異なります。push 前に差分を確認してください。`;
-    }
     if (action.kind === "push") {
       await local.push(session, repo, action.head, action.branch);
       return `${repo} · ${action.branch} · ${action.head}`;

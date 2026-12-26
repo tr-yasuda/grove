@@ -1,16 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  copyFile,
-  lstat,
-  mkdtemp,
-  rm,
-  stat,
-  utimes,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { git, gitText, nulFields } from "../git/cli.ts";
+import { lstat } from "node:fs/promises";
+import { git, gitText } from "../git/cli.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { revision } from "../git/validation.ts";
 import { assertOwner } from "../git/worktrees.ts";
@@ -23,9 +13,6 @@ export type PullRequestHead = { repo: string; number: number; head: string };
 type LocalInfo = {
   head: string;
   branch: string | null;
-  tree: string | null;
-  staged: boolean;
-  stagedFiles: string[];
   repositories: string[];
   pushRepositories: string[];
 };
@@ -34,34 +21,6 @@ async function checkout(cwd: string) {
   const branch = (await gitText(cwd, ["branch", "--show-current"])) || null;
   const head = revision(await gitText(cwd, ["rev-parse", "--verify", "HEAD"]));
   return { branch, head };
-}
-
-async function indexTree(cwd: string, index?: string) {
-  return revision(await gitText(cwd, ["write-tree"], index));
-}
-
-async function assertOrdinaryCommit(cwd: string) {
-  const directory = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
-  for (const marker of [
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "rebase-apply",
-    "rebase-merge",
-    "sequencer",
-  ]) {
-    const exists = await lstat(join(directory, marker)).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-        return undefined;
-      },
-    );
-    if (exists) {
-      throw new GitHubWritePreflightError(
-        "マージなどの操作が進行中です。Git の操作を完了してからコミットしてください。",
-      );
-    }
-  }
 }
 
 function repositoryFromUrl(url: string) {
@@ -96,21 +55,6 @@ export async function localInfo(session: Session): Promise<LocalInfo> {
   return withWorktreeLock(cwd, async () => {
     await assertOwner(cwd, repo);
     const current = await checkout(cwd);
-    const tree = await indexTree(cwd).catch(() => null);
-    const stagedFiles = tree
-      ? nulFields(
-          await git(cwd, [
-            "diff-tree",
-            "-r",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            current.head,
-            tree,
-            "--",
-          ]),
-        )
-      : [];
     const fetchRepositories = await githubRemotes(cwd, "fetch");
     const pushRepositories = [...(await githubRemotes(cwd, "push")).keys()];
     const repositories = [
@@ -118,9 +62,6 @@ export async function localInfo(session: Session): Promise<LocalInfo> {
     ];
     return {
       ...current,
-      tree,
-      staged: stagedFiles.length > 0,
-      stagedFiles,
       repositories,
       pushRepositories,
     };
@@ -129,81 +70,6 @@ export async function localInfo(session: Session): Promise<LocalInfo> {
 
 function rejectLocalPreflight(): never {
   throw new GitHubWritePreflightError("セッションの作業先を確認できません。");
-}
-
-export async function commit(
-  session: Session,
-  head: string,
-  tree: string,
-  message: string,
-  branch: string,
-): Promise<{ head: string; treeMatches: boolean }> {
-  revision(head);
-  revision(tree);
-  const { cwd, repo } = session;
-  return withWorktreeLock(cwd, async () => {
-    await assertOwner(cwd, repo).catch(rejectLocalPreflight);
-    const temporary = await mkdtemp(join(tmpdir(), "grove-commit-")).catch(
-      rejectLocalPreflight,
-    );
-    const index = join(temporary, "index");
-    const messageFile = join(temporary, "message");
-    try {
-      try {
-        const liveIndex = await gitText(cwd, [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-path",
-          "index",
-        ]);
-        const { mtime } = await stat(liveIndex);
-        await copyFile(liveIndex, index);
-        await utimes(index, mtime, mtime);
-        await writeFile(messageFile, message, { mode: 0o600 });
-        const current = await checkout(cwd).catch(rejectLocalPreflight);
-        if (
-          current.head !== head ||
-          current.branch !== branch ||
-          (await indexTree(cwd, index)) !== tree
-        ) {
-          throw new GitHubWritePreflightError(
-            "確認したステージ済み変更またはブランチが変わりました。",
-          );
-        }
-        await assertOwner(cwd, repo).catch(rejectLocalPreflight);
-        await assertOrdinaryCommit(cwd);
-      } catch (error) {
-        if (error instanceof GitHubWritePreflightError) throw error;
-        throw new GitHubWritePreflightError(
-          "ステージ済み変更を確認できません。Git の index を確認してください。",
-        );
-      }
-      try {
-        await git(cwd, ["commit", "-F", messageFile], index);
-        const commitRef = `refs/heads/${branch}`;
-        const [created, parent, actualTree] = (
-          await gitText(cwd, [
-            "show",
-            "-s",
-            "--format=%H%n%P%n%T",
-            commitRef,
-            "--",
-          ])
-        ).split("\n");
-        if (parent !== head) throw Error("コミットの親が変わりました。");
-        return {
-          head: revision(created),
-          treeMatches: revision(actualTree) === tree,
-        };
-      } catch {
-        throw Error(
-          "コミットの完了を確認できません。セッションの履歴と Git の設定を確認してください。",
-        );
-      }
-    } finally {
-      await rm(temporary, { recursive: true, force: true });
-    }
-  });
 }
 
 async function pushCheckedHead(

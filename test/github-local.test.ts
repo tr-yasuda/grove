@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
-import {
-  commit,
-  localInfo,
-  push,
-  pushToPull,
-} from "../src/modules/github/local.ts";
+import { localInfo, push, pushToPull } from "../src/modules/github/local.ts";
 import { SessionRegistration } from "../src/modules/provisioning/registration.ts";
 import { Store } from "../src/store.ts";
 
@@ -39,116 +34,6 @@ async function fixture(context: TestContext) {
   const session = await new SessionRegistration(store).create(repo, "PR fixes");
   return { directory, repo, session, cwd: session.cwd };
 }
-
-test("確認した index の内容だけをセッションでコミットできる", async (context) => {
-  const { repo, session, cwd } = await fixture(context);
-  writeFileSync(join(repo, "work.txt"), "old work\n");
-  git(repo, "add", "work.txt");
-  const index = readFileSync(join(repo, ".git", "index"));
-  writeFileSync(join(cwd, "work.txt"), "staged\n");
-  git(cwd, "add", "work.txt");
-  writeFileSync(join(cwd, "work.txt"), "unstaged\n");
-  writeFileSync(join(cwd, "untracked.txt"), "untracked\n");
-
-  const preview = await localInfo(session);
-  assert(preview.staged && preview.branch && preview.tree);
-  assert.deepEqual(preview.stagedFiles, ["work.txt"]);
-  const delivered = await commit(
-    session,
-    preview.head,
-    preview.tree,
-    "fix: 指摘に対応する",
-    preview.branch,
-  );
-  assert.equal(delivered.treeMatches, true);
-  assert.equal(git(cwd, "rev-parse", "HEAD"), delivered.head);
-  assert.equal(git(cwd, "rev-parse", "HEAD^"), session.base);
-  assert.equal(git(cwd, "show", "HEAD:work.txt"), "staged");
-  assert.equal(git(cwd, "log", "-1", "--format=%s"), "fix: 指摘に対応する");
-  assert.equal(
-    git(cwd, "status", "--porcelain"),
-    " M work.txt\n?? untracked.txt",
-  );
-  assert.equal(readFileSync(join(cwd, "work.txt"), "utf8"), "unstaged\n");
-  assert.equal(git(repo, "rev-parse", "HEAD"), session.base);
-  assert.deepEqual(readFileSync(join(repo, ".git", "index")), index);
-});
-
-test("マージ途中の index を通常のステージ済み変更としてコミットしない", async (context) => {
-  const { session, cwd } = await fixture(context);
-  const originalBranch = git(cwd, "branch", "--show-current");
-  git(cwd, "switch", "-qc", "to-merge");
-  writeFileSync(join(cwd, "work.txt"), "merge candidate\n");
-  git(cwd, "add", "work.txt");
-  git(cwd, "commit", "-qm", "candidate");
-  git(cwd, "switch", "-q", originalBranch);
-  git(cwd, "merge", "-q", "--no-commit", "--no-ff", "to-merge");
-  const mergeHead = git(cwd, "rev-parse", "MERGE_HEAD");
-  const preview = await localInfo(session);
-  assert(preview.branch && preview.tree);
-
-  await assert.rejects(
-    commit(
-      session,
-      preview.head,
-      preview.tree,
-      "unintended merge",
-      preview.branch,
-    ),
-    /マージなどの操作が進行中/,
-  );
-  assert.equal(git(cwd, "rev-parse", "HEAD"), preview.head);
-  assert.equal(git(cwd, "rev-parse", "MERGE_HEAD"), mergeHead);
-  assert.equal(git(cwd, "show", ":work.txt"), "merge candidate");
-});
-
-test("確認後に index が変わった場合はコミットせず両方の変更を保持する", async (context) => {
-  const { session, cwd } = await fixture(context);
-  writeFileSync(join(cwd, "work.txt"), "confirmed\n");
-  git(cwd, "add", "work.txt");
-  const preview = await localInfo(session);
-  assert(preview.branch && preview.tree);
-  writeFileSync(join(cwd, "work.txt"), "new staging\n");
-  git(cwd, "add", "work.txt");
-  writeFileSync(join(cwd, "work.txt"), "new edit\n");
-
-  await assert.rejects(
-    commit(session, preview.head, preview.tree, "stale", preview.branch),
-    /ステージ済み変更またはブランチが変わりました/,
-  );
-  assert.equal(git(cwd, "rev-parse", "HEAD"), preview.head);
-  assert.equal(git(cwd, "show", ":work.txt"), "new staging");
-  assert.equal(readFileSync(join(cwd, "work.txt"), "utf8"), "new edit\n");
-});
-
-test("Git のコミットフックが tree を変更したときは追加の確認が必要と分かる", async (context) => {
-  const { repo, session, cwd } = await fixture(context);
-  writeFileSync(
-    join(repo, ".git/hooks/pre-commit"),
-    `#!/bin/sh
-printf '%s\n' 'hook edit' > work.txt
-git add -- work.txt
-`,
-    { mode: 0o700 },
-  );
-  writeFileSync(join(cwd, "work.txt"), "preview\n");
-  git(cwd, "add", "work.txt");
-  const preview = await localInfo(session);
-  assert(preview.branch && preview.tree);
-
-  const delivered = await commit(
-    session,
-    preview.head,
-    preview.tree,
-    "with hook",
-    preview.branch,
-  );
-
-  assert.equal(delivered.head, git(cwd, "rev-parse", "HEAD"));
-  assert.equal(delivered.treeMatches, false);
-  assert.equal(git(cwd, "show", "HEAD:work.txt"), "hook edit");
-  assert.equal(git(cwd, "show", ":work.txt"), "preview");
-});
 
 function pushFixture(directory: string, repo: string, beforeReceive = "") {
   const remote = join(directory, "remote.git");

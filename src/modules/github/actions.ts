@@ -15,13 +15,6 @@ export const actionSchema = z.union([
     headRef: branch,
     headSha: objectId,
   }),
-  z.strictObject({
-    kind: z.literal("commit"),
-    head: objectId,
-    tree: objectId,
-    branch,
-    message: z.string().refine((text) => !!text.trim()),
-  }),
   z.strictObject({ kind: z.literal("push"), head: objectId, branch }),
 ]);
 export type GitHubAction = z.infer<typeof actionSchema>;

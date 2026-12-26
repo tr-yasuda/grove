@@ -161,3 +161,23 @@ it("Gitの両オブジェクト形式を受け付け、不正なレビュー項�
   dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
   expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);
 });
+
+it("旧画面のコミット要求を実行前に拒否する", () => {
+  const execute = vi
+    .spyOn(handlers, "githubExecute")
+    .mockRejectedValue(Error("unexpected"));
+  expect(() =>
+    dispatchDesktopRequest(handlers, "githubExecute", [
+      sessionId,
+      "owner/repo",
+      {
+        kind: "commit",
+        branch: "main",
+        head: "a".repeat(40),
+        tree: "b".repeat(40),
+        message: "test",
+      },
+    ]),
+  ).toThrow("引数が不正");
+  expect(execute).not.toHaveBeenCalled();
+});

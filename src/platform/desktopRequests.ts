@@ -54,8 +54,7 @@ const requestSchemas = {
     .tuple([sessionId, repository, actionSchema, z.int().positive().optional()])
     .refine(
       ([, , action, viewer]) =>
-        ["commit", "push", "pushToPull"].includes(action.kind) ===
-        (viewer === undefined),
+        ["push", "pushToPull"].includes(action.kind) === (viewer === undefined),
     ),
   githubAcknowledge: z.tuple([sessionId, referenceId]),
   githubCreate: z

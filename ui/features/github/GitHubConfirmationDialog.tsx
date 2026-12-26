@@ -22,10 +22,7 @@ export function GitHubConfirmationDialog({
   onExecute: (account?: number) => void;
 }) {
   const { action, title, details } = request;
-  const usesGit =
-    action.kind === "commit" ||
-    action.kind === "push" ||
-    action.kind === "pushToPull";
+  const usesGit = action.kind === "push" || action.kind === "pushToPull";
   const [revision, setRevision] = useState(0);
   const lookup = useCallback(
     async () => (usesGit ? undefined : call("githubViewer")),

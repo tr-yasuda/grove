@@ -20,63 +20,25 @@ afterEach(() => {
 
 const repo = "octo/project";
 const head = "a".repeat(40);
-const tree = "b".repeat(40);
+
 const local = {
   id: "session-a",
   head,
   branch: "grove/topic",
-  staged: true,
-  tree,
-  stagedFiles: ["README.md"],
   pushRepositories: [repo],
   link: undefined,
 };
 
-it("ステージ済みファイルと入力したメッセージをコミット前に確認する", () => {
-  const confirm = vi.fn();
-  const invoke = vi.fn();
-  vi.stubGlobal("grove", { invoke });
-  render(
-    <GitHubPublish repo={repo} local={local} confirm={confirm} revision={0} />,
-  );
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "コミットメッセージ" }),
-    {
-      target: { value: "docs: 起動手順を修正する" },
-    },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "コミットを確認" }));
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      details: expect.stringContaining("README.md"),
-      action: expect.objectContaining({
-        kind: "commit",
-        head,
-        tree,
-        message: "docs: 起動手順を修正する",
-      }),
-    }),
-  );
-  expect(invoke).not.toHaveBeenCalled();
-});
-
-it("別セッションから戻ると下書きが復元され、コミット成功時はメッセージだけを消す", () => {
+it("端末でのコミットを案内し、別セッションから戻ると PR の下書きを復元する", () => {
   const confirm = vi.fn<(request: Confirmation) => void>();
   const pane = render(
     <GitHubPublish repo={repo} local={local} confirm={confirm} revision={0} />,
   );
-  const message = () =>
-    screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: "コミットメッセージ",
-    });
+  expect(screen.getByText(/git commit/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "コミットを確認" })).toBeNull();
   const body = () =>
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "PR の本文" });
-  fireEvent.change(message(), {
-    target: { value: "docs: 起動手順を修正する" },
-  });
   fireEvent.change(body(), { target: { value: "手順を整理した。" } });
-  fireEvent.click(screen.getByRole("button", { name: "コミットを確認" }));
-  const commit = confirm.mock.calls[0][0];
   pane.rerender(
     <GitHubPublish
       repo={repo}
@@ -85,14 +47,14 @@ it("別セッションから戻ると下書きが復元され、コミット成�
       revision={0}
     />,
   );
-  expect(message().value).toBe("");
+
   expect(body().value).toBe("");
   pane.rerender(
     <GitHubPublish repo={repo} local={local} confirm={confirm} revision={0} />,
   );
-  expect(message().value).toBe("docs: 起動手順を修正する");
+
   expect(body().value).toBe("手順を整理した。");
-  act(() => commit.onSuccess?.());
+
   pane.rerender(
     <GitHubPublish
       repo={repo}
@@ -101,7 +63,7 @@ it("別セッションから戻ると下書きが復元され、コミット成�
       revision={1}
     />,
   );
-  expect(message().value).toBe("");
+
   expect(body().value).toBe("手順を整理した。");
 });
 
@@ -240,18 +202,6 @@ it("プッシュ先が設定されていないリポジトリでは公開操作�
   fireEvent.click(draft);
   expect(invoke).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "コミットメッセージ" }),
-    {
-      target: { value: "docs: 起動手順を修正する" },
-    },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "コミットを確認" }));
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      action: expect.objectContaining({ kind: "commit" }),
-    }),
-  );
 });
 
 it("Draft PR を作る前に GitHub のベースと公開済みコミットを照合する", async () => {

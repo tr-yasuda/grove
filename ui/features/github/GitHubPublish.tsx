@@ -11,14 +11,7 @@ type Props = {
   repo: string;
   local: Pick<
     Extract<Awaited<ReturnType<Api["githubLocal"]>>, { head: string }>,
-    | "id"
-    | "link"
-    | "branch"
-    | "head"
-    | "staged"
-    | "tree"
-    | "stagedFiles"
-    | "pushRepositories"
+    "id" | "link" | "branch" | "head" | "pushRepositories"
   >;
   confirm: (request: Confirmation) => void;
   revision: number;
@@ -30,7 +23,6 @@ const draftPullSchema = z.object({
   body: z.string(),
 });
 const emptyPull = { base: "", title: "", body: "" };
-const commitMessageSchema = z.string();
 
 type Destination = "linked" | "draft";
 
@@ -53,25 +45,19 @@ function PublishForm({
   scope,
 }: Props & { scope: string }) {
   const active = useDialogLifetime();
-  const commitDraft = useGitHubDraft(
-    `draft:github:commit:${scope}`,
-    commitMessageSchema,
-    "",
-  );
   const pullDraft = useGitHubDraft(
     `draft:github:pull:${scope}`,
     draftPullSchema,
     emptyPull,
   );
-  const message = commitDraft.value;
+
   const { base, title, body } = pullDraft.value;
   const [checking, setChecking] = useState<Destination | null>(null);
   const [destinationError, setDestinationError] = useState<{
     destination: Destination;
     message: string;
   }>();
-  const { branch, head, link, staged, tree, stagedFiles, pushRepositories } =
-    local;
+  const { branch, head, link, pushRepositories } = local;
   const currentRepo = repo.toLowerCase();
   const canPush = pushRepositories.includes(currentRepo);
   const linkedNumber =
@@ -243,57 +229,20 @@ function PublishForm({
 
   return (
     <section className="grid min-w-0 gap-2">
+      <p>
+        {tr(
+          "セッションのターミナルでブランチを確認し、git add、git diff --cached、git commit の順に進めてください。GitHub を再読み込みし、プッシュ前に HEAD を確認してください。",
+          "Check the branch in the session terminal, then run git add, git diff --cached and git commit. Reload GitHub and verify HEAD before pushing.",
+        )}
+      </p>
       {!branch && (
         <p>
           {tr(
-            "ブランチをチェックアウトすると、コミットとプッシュができます。",
-            "Check out a branch to commit and push.",
+            "プッシュするにはブランチをチェックアウトしてください。",
+            "Check out a branch to push.",
           )}
         </p>
       )}
-      <h3>{tr("コミット", "Commit")}</h3>
-      {branch && !staged && (
-        <p>
-          {tr(
-            "セッション内のターミナルで git add を実行し、GitHub パネルを再読み込みしてください。",
-            "Run git add in the session terminal, then refresh the GitHub panel.",
-          )}
-        </p>
-      )}
-      <label className="grid gap-1">
-        {tr("コミットメッセージ", "Commit message")}
-        <textarea
-          className="min-w-0 border border-grove-line p-2"
-          value={message}
-          onChange={(event) => commitDraft.save(event.target.value)}
-        />
-      </label>
-      <button
-        className="whitespace-normal"
-        type="button"
-        disabled={!!checking || !branch || !staged || !tree || !message.trim()}
-        onClick={() => {
-          if (!branch || !staged || !tree || !message.trim()) return;
-          confirm({
-            title: tr("ステージ済みの変更をコミット", "Commit staged changes"),
-            details: [
-              tr(`ブランチ: ${branch}`, `Branch: ${branch}`),
-              `HEAD: ${head}`,
-              tr(
-                `ステージ済みのファイル (tree: ${tree})`,
-                `Staged files (tree: ${tree})`,
-              ),
-              ...stagedFiles,
-              "",
-              message,
-            ].join("\n"),
-            action: { kind: "commit", head, tree, message, branch },
-            onSuccess: commitDraft.clearSubmitted,
-          });
-        }}
-      >
-        {tr("コミットを確認", "Review commit")}
-      </button>
       <h3>{tr("プッシュ", "Push")}</h3>
       {!canPush && (
         <p>

@@ -200,11 +200,9 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
     service.api.githubAcknowledge(id, "review #12");
     await expect(
       service.api.githubExecute(id, repository, {
-        kind: "commit",
+        kind: "push",
         branch: "main",
         head,
-        tree: head,
-        message: "test",
       }),
     ).rejects.toThrow("作業先");
     expect(
