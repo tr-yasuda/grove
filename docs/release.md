@@ -34,22 +34,16 @@ PR では依存関係のレビューと Linux、macOS、Nix の検証を実行�
 
 GitHub がマージ済み PR と比較リンクを本文に載せる。開発版は main の履歴を親方向にたどり、直近の公開済み開発版と比較する。PR の作成者またはレビュー担当者はマージ前に、新機能・改善に `enhancement`、不具合修正に `bug`、文書に `documentation`、依存更新に `dependencies` を付ける。該当するラベルがない PR は「その他の変更」に入る。[分類の設定](../.github/release.yml)を参照。
 
-## 安定版を準備する
+## 安定版を公開する
 
-1. リリース担当者は最新の main から専用ブランチを作り、`git fetch origin --tags` の後に変更のない状態で `pnpm run release` を実行する。現在の package.json に対応する `v<版>` タグからの変更がない場合は停止する。
-2. package.json の次の版と CHANGELOG.md の見出しを確認する。`!` 付きの Conventional Commit または `BREAKING CHANGE:` は major、`feat` は minor、それ以外は patch を上げる。移行・復旧の注意事項や PR 一覧に出ない変更は見出しの下に書き、両ファイルを一緒に PR に出す。マージ前に main が進んだ場合は版と注意事項を再確認する。
-3. 版を更新した PR を main にマージすると、検証後に Actions が `v<版>` タグを作る。タグとソースはこの時点で公開される。手動でタグを push する場合もタグ名と package.json の版を一致させる。この段階では Release は作られない。
-4. Actions の **Grove** で対象コミットの push が成功したことを確認する。実行 URL の `/actions/runs/` 直後の数値を控え、同じ実行の **linux-x64** をダウンロードして空のディレクトリに展開する。[インストール手順](../README.md#インストール)で SHA-256 を照合して起動する。Nix では対象タグを指定する。通常のサンドボックスで一時 Git リポジトリ、内蔵端末、認証済み Codex、再起動後の履歴を確認する。旧版のテスト用プロファイルのコピーでも復旧を検証する。失敗した場合は公開しない。
-5. 確認したアーカイブの SHA-256 と実行 ID を使い、リポジトリ直下から次を実行する。タグ、実行 ID、ハッシュは対象の値に置き換える。
+**版更新 PR のマージが公開の決定になる。** main への通常の変更を配布すると、[release-please](https://github.com/googleapis/release-please-action) が次の版を計算し、package.json、.release-please-manifest.json、CHANGELOG.md を更新する PR を作る。次の変更も同じ PR に反映される。破壊的変更は major、`feat` は minor、その他の Conventional Commits は patch を上げる。通常の PR は安定版を公開しない。
 
-   ```bash
-   gh workflow run publish-stable.yml --ref 'v<版>' -f run_id='<実行ID>' -f sha256='<SHA256SUMSの先頭64文字>'
-   ```
+1. リリース担当者は `autorelease: pending` ラベルが付いた版更新 PR を開く。Actions に実行の承認待ちが表示されたら、差分とワークフローを確認して承認する。main が進んでいたら最新の変更が反映されるまで待つ。
+2. 版番号、変更一覧、CI の結果を確認する。保存形式を変更した場合はマージ前に旧版のテスト用プロファイルのコピーで復旧を試す。認証済み Codex との接続など、CI が代替プロセスを使う操作も必要に応じて確認する。移行や復旧の注意事項は CHANGELOG.md の対象版の見出し直下、GitHub の自動生成部分の前に書く。PR の自動更新で書き換わるため、マージ直前に内容を確認する。
+3. 公開してよければ版更新 PR を main にマージする。Actions がマージ後の Linux と Nix の検証に成功すると、タグを作り、Linux アーカイブと SHA256SUMS を添えて通常の Release を Latest として公開する。別途ワークフローを手動実行する必要はない。Releases で前の公開済み安定版からの変更と添付ファイルを確認する。
 
-   **安定版の公開** が同じコミットの成功した push から配布物を取得し、ハッシュが一致すると通常の Release を Latest として公開する。Releases でアーカイブと SHA256SUMS、注意事項、前の公開済み安定版からの PR 一覧を確認する。以前の安定版がまだ公開されていない場合は最初の安定版タグから比較する。
+## 配布が止まった場合
 
-## 公開を再試行する
-
-タグや添付の途中で通信が止まった場合は、タグのコミットと既存の Release を照合する。タグ作成前なら元の CI を、安定版のタグ作成後で Release がなければ確認済みの実行 ID とハッシュで公開を再試行する。成果物が期限切れなら同じコミットの CI を再実行し、新しい成果物を再確認する。
-
-添付中に残った Draft は自動公開しない。元の実行の配布物と照合して不足分だけを補い、本文と両ファイルを確認してから、開発版は Pre-release、安定版は通常の Release として公開する。開発版では元の CI を再実行して development の更新を確認する。既存のタグや配布物は上書きしない。ソースに修正が必要なら新しい版を用意する。
+- 版更新 PR が作成・更新されない場合は、対象の main の **Grove** で `publish` と `release-please` を確認する。リポジトリの **Settings → Actions → General → Workflow permissions** では **Allow GitHub Actions to create and approve pull requests** が必要になる。既定の権限は読み取りのままでよい。
+- マージ後の検証に失敗した場合は原因を確認する。一時的な障害なら同じ実行で失敗したジョブを再実行する。タグがある場合は対象コミットと一致するか確かめる。既存のタグや配布物は上書きしない。
+- 添付中に Draft が残った場合は、同じ実行の **linux-x64** と照合して不足分だけを補う。本文、アーカイブ、SHA256SUMS を確認し、開発版は Pre-release、安定版は通常の Release として公開してから元の配布ジョブを再実行する。公開が完了するまで版更新 PR の `autorelease: pending` は外さない。このラベルがマージ済み PR に残ると次の版更新 PR が作成されない。

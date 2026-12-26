@@ -15,7 +15,6 @@
     "test": "vitest run",
     "lint": "oxlint --deny-warnings --report-unused-disable-directives .",
     "e2e": "node test/browser.ts && node test/plugins.ts && node test/github-browser.ts",
-    "release": "node scripts/release.ts prepare",
     "package:mac": "pnpm run build && node scripts/stage-mac.ts",
     "package:linux": "pnpm run build && node scripts/stage-linux.ts && node scripts/archive-linux.ts",
     "specs:quint": "node specs/plugins.ts && node specs/quint.ts && node specs/registration.ts && node specs/check.ts && node specs/inbox.ts && node specs/reviewProgress.ts && node specs/jobResults.ts && node specs/worktree.ts && node specs/github.ts && node specs/conflicts.ts && node specs/forkSetup.ts && node specs/partial.ts && node specs/candidates.ts && node specs/compareJobs.ts && node specs/usage.ts && node specs/planning.ts && node specs/impact.ts && node specs/quintIntegration.ts",

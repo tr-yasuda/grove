@@ -1,0 +1,11 @@
+{
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "include-component-in-tag": false,
+      "changelog-type": "github",
+      "pull-request-title-pattern": "chore${scope}: 安定版を準備する${component} ${version}"
+    }
+  },
+  "last-release-sha": "468e0234b75ed832cd53d435585acbb81844830b661ec73d3630c1bdc73d054a"
+}
