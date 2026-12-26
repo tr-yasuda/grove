@@ -74,10 +74,13 @@ try {
   let simulateFullDisk = false;
   let saveAttempts = 0;
   let lostResponse: "write" | "read" | undefined;
+  let bookmarkInspectionFailure = false;
   await page.exposeFunction(
     "invoke",
     async (key: string, ...args: unknown[]) => {
       if (key === "choose") return repo;
+      if (key === "inspect" && bookmarkInspectionFailure)
+        throw new Error("File list unavailable");
       if (key === "write") {
         saveAttempts++;
         if (simulateFullDisk) throw new Error("ENOSPC");
@@ -543,6 +546,10 @@ try {
   await page.reload();
   await prompt.waitFor();
   assert.equal(service.api.list()[0].provider, "claude");
+  const { revisitBookmarks } = await import("./bookmarks-journey.ts");
+  await revisitBookmarks(page, service, repo, (fail) => {
+    bookmarkInspectionFailure = fail;
+  });
   assert.deepEqual(errors, []);
   logger.info(
     "OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",

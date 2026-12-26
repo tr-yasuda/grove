@@ -381,6 +381,28 @@ function App() {
               editing ? meta?.unsupportedPaths : unsupportedChanges
             }
             files={files}
+            bookmarks={
+              selectedSession && {
+                session: id,
+                availableFiles: meta?.files,
+                checkingFiles: updating || canvas.comparing,
+                reportBackgroundFailure: (path, adding) => {
+                  const name = selectedSession.name;
+                  const sameName = sessions.some(
+                    (session) => session.id !== id && session.name === name,
+                  );
+                  const label = sameName
+                    ? `${name} (${selectedSession.cwd})`
+                    : name;
+                  reportError(
+                    tr(
+                      `「${label}」のブックマーク「${path}」を${adding ? "追加" : "解除"}できませんでした。該当セッションを開いて再試行してください。`,
+                      `Couldn't ${adding ? "add" : "remove"} bookmark “${path}” in “${label}”. Open that session to try again.`,
+                    ),
+                  );
+                },
+              }
+            }
             current={current}
             dir={dir}
             folder={setDirectory}

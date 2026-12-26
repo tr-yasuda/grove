@@ -3,6 +3,7 @@ import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
 import { reviewState, type Viewed } from "../review/progress.ts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
+import { FileBookmarks } from "./FileBookmarks.tsx";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
 import { Check, FileCode2, Folder } from "../../shared/icons.ts";
@@ -10,6 +11,12 @@ import { tr } from "../../shared/ja.ts";
 
 type Props = {
   editing: boolean;
+  bookmarks?: {
+    session: string;
+    availableFiles?: string[];
+    checkingFiles: boolean;
+    reportBackgroundFailure: (path: string, adding: boolean) => void;
+  };
   changes: Change[];
   files: string[];
   unsupportedPaths?: string[];
@@ -51,6 +58,14 @@ export function Tree(props: Props & { review?: ReviewScope }) {
     return (
       <>
         {unavailable}
+        {editing && props.bookmarks && (
+          <FileBookmarks
+            key={props.bookmarks.session}
+            {...props.bookmarks}
+            current={props.current}
+            open={(path) => props.view(true, path)}
+          />
+        )}
         <TreeRows {...props} />
       </>
     );
