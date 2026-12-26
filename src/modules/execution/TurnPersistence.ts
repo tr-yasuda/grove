@@ -1,11 +1,16 @@
 import type { JobEvidence } from "../build/jobResult.ts";
-import type { Store, BufferedOutput, TestCheckpointRef } from "../../store.ts";
+import type {
+  Store,
+  BufferedOutput,
+  TestCheckpointRef,
+  TurnError,
+} from "../../store.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 
 type Outcome = {
   state: "completed" | "failed" | "interrupted";
   reviewIds: string[];
-  error?: string;
+  error?: TurnError;
   bufferedOutput?: BufferedOutput;
   jobEvidence?: JobEvidence;
 };

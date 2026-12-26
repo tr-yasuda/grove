@@ -209,6 +209,11 @@ paths:
     logger.info(
       "Electron で OpenAPI の下書きを貼り付け、送信せずにプレビューする",
     );
+    await page
+      .getByRole("button", { name: "保存", exact: true })
+      .press("Enter");
+    await page.getByText("保存済み", { exact: true }).waitFor();
+    assert.deepEqual(received, ["/slow", "/slow"]);
   } finally {
     await app.close();
   }

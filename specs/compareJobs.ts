@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalJob } from "../src/modules/build/LocalJob.ts";
 import { jobs } from "../src/modules/build/jobs.ts";
-import { prepareTurn } from "../src/modules/execution/prepareTurn.ts";
+import {
+  assertExpectedTree,
+  prepareTurn,
+} from "../src/modules/execution/prepareTurn.ts";
 import { Store } from "../src/store.ts";
 import { comparisonAllowed } from "../src/modules/build/comparisons.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
@@ -33,52 +36,67 @@ for (const different of flags)
 // コマンド記録に到達した時点で停止し、外部コマンドは起動しない。
 const cwd = mkdtempSync(join(tmpdir(), "grove-job-spec-"));
 try {
-  writeFileSync(join(cwd, "Makefile"), "");
+  const manifest = join(cwd, "package.json");
+  const scripts = JSON.stringify({ scripts: { test: "echo test" } });
+  writeFileSync(manifest, scripts);
   const [job] = await jobs(cwd);
-  for (const sameTree of flags)
-    for (const owned of flags)
-      for (const sameDir of flags)
-        for (const stopped of flags) {
-          const launched = Error("起動直前");
-          const refused = Error("作業先不一致");
-          const task = new LocalJob(cwd, job.key, () => {
-            throw launched;
-          });
-          let cancelled = false;
-          let actual = false;
-          try {
-            await task.run(
-              async () => {
-                if (!owned) throw refused;
-              },
-              () => undefined,
-              (dispatch) =>
-                prepareTurn(
-                  "A",
-                  async (use) => {
-                    if (!owned) throw refused;
-                    await use(sameTree ? "A" : "B");
-                  },
+  for (const startTree of flags)
+    for (const finalTree of flags)
+      for (const owned of flags)
+        for (const sameDir of flags)
+          for (const stopped of flags)
+            for (const sameTask of flags) {
+              writeFileSync(manifest, scripts);
+              const launched = Error("起動直前");
+              const refused = Error("作業先不一致");
+              const task = new LocalJob(cwd, job.key, () => {
+                throw launched;
+              });
+              let cancelled = false;
+              let actual = false;
+              try {
+                assertExpectedTree(startTree ? "A" : "B", "A");
+                await task.run(
                   async () => {
-                    if (!sameDir) throw refused;
-                    cancelled = stopped;
+                    if (!owned) throw refused;
                   },
-                  () => {
-                    if (cancelled) throw refused;
-                  },
-                  dispatch,
-                ),
-            );
-            assert.fail("起動判定を確認できませんでした");
-          } catch (error) {
-            if (error === launched) actual = true;
-            else if (error !== refused) assert.match(String(error), /開始版/);
-          }
-          cases.push({
-            expression: `launch(${sameTree},${owned},${sameDir},${stopped})`,
-            actual,
-          });
-        }
+                  () => undefined,
+                  (dispatch, discover) =>
+                    prepareTurn(
+                      "A",
+                      async (use) => {
+                        if (!owned) throw refused;
+                        if (!sameTask)
+                          writeFileSync(
+                            manifest,
+                            JSON.stringify({
+                              scripts: { test: "echo changed" },
+                            }),
+                          );
+                        await discover();
+                        await use(finalTree ? "A" : "B");
+                      },
+                      async () => {
+                        if (!sameDir) throw refused;
+                        cancelled = stopped;
+                      },
+                      () => {
+                        if (cancelled) throw refused;
+                      },
+                      dispatch,
+                    ),
+                );
+                assert.fail("起動判定を確認できませんでした");
+              } catch (error) {
+                if (error === launched) actual = true;
+                else if (error !== refused)
+                  assert.match(String(error), /開始版|タスクの定義/);
+              }
+              cases.push({
+                expression: `launch(${startTree},${finalTree},${owned},${sameDir},${stopped},${sameTask})`,
+                actual,
+              });
+            }
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }
@@ -123,7 +141,7 @@ const output = quintLines(
   file + "::CompareJobs",
   ...cases.map((row) => row.expression),
 );
-assert.equal(cases.length, 43);
+assert.equal(cases.length, 91);
 assert.equal(output.length, cases.length);
 cases.forEach(({ expression, actual }, i) =>
   assert.equal(output[i], String(actual), expression),

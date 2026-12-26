@@ -92,6 +92,7 @@ test(
     assert.deepEqual(events[0].jobResult, {
       state: "failed",
       command: "make all",
+      taskKey: job.key,
       revision: before,
       summary: "Tests  1 failed",
       locations: [{ path: "src/a.ts", line: 2 }],

@@ -18,6 +18,8 @@ export async function features(page: Page, service: Service, id: string) {
     "query.sql":
       "CREATE TABLE sample(id int); INSERT INTO sample VALUES (101); SELECT * FROM sample;",
     "settings.yaml": "missing: [a,b",
+    "eol.txt": "\uFEFF一行目\r\n次の行",
+    "mixed.txt": "one\ntwo\r\nthree",
     "bad.json": '{ "invalid": }',
     "outline.json": '{"header":1,"amountDue":21}\n',
     "types.ts": 'const value: number = "wrong";',
@@ -142,6 +144,57 @@ export async function features(page: Page, service: Service, id: string) {
   await button("保存").click();
   await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
   assert.match(await page.locator(".issues").innerText(), /JDK/);
+
+  await open("mixed.txt");
+  await page.getByText("改行混在", { exact: true }).waitFor();
+  const endings = page.getByRole("combobox", { name: "改行コード" });
+  assert.equal(await endings.count(), 0);
+  const readyEditor = page.locator('.grove-code .gc-host[aria-busy="false"]');
+  await readyEditor.waitFor();
+  await readyEditor.click();
+  await page.keyboard.type("x");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  await open("eol.txt");
+  await open("mixed.txt");
+  await readyEditor.waitFor();
+  assert.equal(await button("下書きを復元").count(), 0);
+  assert.equal(
+    readFileSync(join(cwd, "mixed.txt"), "utf8"),
+    files["mixed.txt"],
+  );
+  await open("eol.txt");
+  await endings.waitFor();
+  assert.equal(await endings.inputValue(), "CRLF");
+  await endings.selectOption("LF");
+  assert.equal(readFileSync(join(cwd, "eol.txt"), "utf8"), files["eol.txt"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  assert.equal(await endings.inputValue(), "CRLF");
+  await endings.selectOption("LF");
+  await page.locator(".gc-bar").filter({ hasText: "下書きあり" }).waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await button("下書きを復元").click();
+  assert.equal(await endings.inputValue(), "LF");
+  await button("保存").click();
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  assert.equal(
+    readFileSync(join(cwd, "eol.txt"), "utf8"),
+    "\uFEFF一行目\n次の行",
+  );
+  await endings.selectOption("CRLF");
+  await page.locator(".gc-bar").filter({ hasText: "下書きあり" }).waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await button("下書きを復元").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  assert.equal(await endings.inputValue(), "LF");
+  await endings.selectOption("CRLF");
+  await button("保存").click();
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  assert.equal(readFileSync(join(cwd, "eol.txt"), "utf8"), files["eol.txt"]);
   await open("outline.json");
   const outline = page.locator(".quick-input-widget");
   const amountDue = outline.getByRole("option", { name: /amountDue/ });

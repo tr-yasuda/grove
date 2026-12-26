@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { activitySchema, checkpointSchema } from "./records.ts";
+import { decodeJobResult } from "../build/jobResult.ts";
 // Bound each renderer IPC page and the in-memory conversation search index.
 const ACTIVITY_PAGE_SIZE = 150;
 const HISTORY_EXCERPT_CHARS = 4096;
@@ -24,6 +25,14 @@ export class ActivityRepository {
       .all(sessionId, until, ACTIVITY_PAGE_SIZE)
       .reverse()
       .map((row) => activitySchema.parse(row));
+  }
+  jobResult(sessionId: string, sequence: number) {
+    const row = this.database
+      .prepare(
+        "SELECT text FROM events WHERE sid=? AND seq=? AND kind='jobResult'",
+      )
+      .get(sessionId, sequence);
+    if (typeof row?.text === "string") return decodeJobResult(row.text);
   }
   history(after = 0) {
     return this.database

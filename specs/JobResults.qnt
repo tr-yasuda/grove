@@ -12,6 +12,8 @@ module JobResults {
   pure val states = initial.map(s => Set(0,1,2).map(rev => scan(s,rev))).flatten()
   pure def safe(fault:bool):bool =
     states.forall(s => target(s,fault) == 0 or target(s,fault) == s.before)
+  pure def rerunAllowed(sameSession:bool, hasKey:bool, confirmedKey:bool, idle:bool):bool =
+    sameSession and hasKey and confirmedKey and idle
   pure val cases = states.map(s => List(s.before,s.observed,if (s.failed) 1 else 0,if(s.location) 1 else 0,if (badge(s) == "same") 1 else if (badge(s) == "changed") 2 else 0,target(s,false)))
     .fold(List(), (acc, row) => acc.append(row))
 }
