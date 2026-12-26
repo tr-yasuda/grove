@@ -1,16 +1,17 @@
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
-import type { editor } from "monaco-editor/editor/editor.api.js";
+import { editor } from "monaco-editor/editor/editor.api.js";
 import { lazy, Suspense, useState, useContext } from "react";
 import { call } from "../../shared/bridge.ts";
 import { showIssues } from "./editorTools.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import { Format, Preview, Problem, Run } from "../../shared/icons.ts";
-import { tr } from "../../shared/ja.ts";
+import { english, tr } from "../../shared/ja.ts";
 
 const DocumentPreview = lazy(() => import("../preview/Preview.tsx"));
 type PreviewProvider = "sql" | Installed;
+type JavaMode = "syntax" | "types";
 type PreviewState = { provider: PreviewProvider; text: string };
 
 export function useInspection(
@@ -26,7 +27,77 @@ export function useInspection(
   );
   if (lowerPath.endsWith(".sql")) providers.unshift("sql");
   const [preview, setPreview] = useState<PreviewState>();
-  const [waiting, setWaiting] = useState(false);
+  const [waiting, setWaiting] = useState<JavaMode>();
+  const [inspection, setInspection] = useState<
+    JavaMode | "failed" | "changed"
+  >();
+  const [excerpt, setExcerpt] = useState<{
+    issue: editor.IMarker;
+    before: string;
+    after: string;
+  }>();
+  function reveal(issue: editor.IMarker) {
+    const view = pane.current;
+    const model = view?.getModel();
+    if (!view || !model) return;
+    const position = {
+      lineNumber: issue.startLineNumber,
+      column: issue.startColumn,
+    };
+    const renderLimit = view.getOption(
+      editor.EditorOption.stopRenderingLineAfter,
+    );
+    view.setPosition(position);
+    if (renderLimit >= 0 && position.column > renderLimit) {
+      const text = model.getLineContent(position.lineNumber);
+      const offset = position.column - 1;
+      const contextCharacters = 80;
+      setExcerpt({
+        issue,
+        before: text.slice(Math.max(0, offset - contextCharacters), offset),
+        after: text.slice(offset, offset + contextCharacters),
+      });
+      view.revealLineInCenter(position.lineNumber);
+    } else {
+      setExcerpt(undefined);
+      view.revealPositionInCenter(position);
+    }
+    view.focus();
+  }
+
+  const scope = tr(
+    "このファイルと JDK のみ。外部の型は解決できません。",
+    "This file and the JDK only. External types cannot be resolved.",
+  );
+
+  async function inspect(mode: JavaMode) {
+    const model = pane.current?.getModel();
+    if (!model || waiting) return;
+    const version = model.getVersionId();
+    const isCurrentModel = () =>
+      pane.current?.getModel() === model && !model.isDisposed();
+    setExcerpt(undefined);
+    setWaiting(mode);
+    setInspection(undefined);
+    showIssues(model, []);
+    setIssuesVisible(true);
+    try {
+      const result = await call("diagnose", model.getValue(), {
+        fileName: path.slice(path.lastIndexOf("/") + 1),
+        locale: english ? "en" : "ja",
+        mode,
+      });
+      if (!isCurrentModel() || model.getVersionId() !== version) return;
+      showIssues(model, result);
+      setInspection(mode);
+    } catch {
+      if (isCurrentModel()) setInspection("failed");
+    } finally {
+      if (isCurrentModel() && model.getVersionId() !== version)
+        setInspection("changed");
+      setWaiting(undefined);
+    }
+  }
   const visiblePreview =
     preview && providers.includes(preview.provider) ? preview : undefined;
   if (preview && !visiblePreview) setPreview(undefined);
@@ -62,36 +133,24 @@ export function useInspection(
           </button>
         );
       })}
-      {/\.java$/i.test(path) && (
-        <button
-          className={editorAction}
-          type="button"
-          disabled={waiting}
-          onClick={async () => {
-            const model = pane.current?.getModel();
-            if (!model) return;
-            const inspectedVersion = model.getVersionId();
-            setWaiting(true);
-            try {
-              const result = await call("diagnose", model.getValue());
-              if (
-                !model.isDisposed() &&
-                model.getVersionId() === inspectedVersion
-              ) {
-                showIssues(model, result);
-                setIssuesVisible(true);
-              }
-            } finally {
-              setWaiting(false);
-            }
-          }}
-        >
-          <Run />
-          {waiting
-            ? tr("検査中…", "Checking…")
-            : tr("構文検査", "Check syntax")}
-        </button>
-      )}
+      {/\.java$/i.test(path) &&
+        (["syntax", "types"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className={editorAction}
+            disabled={!!waiting}
+            title={mode === "types" ? scope : undefined}
+            onClick={() => void inspect(mode)}
+          >
+            <Run aria-hidden="true" className="@max-[490px]:hidden" />
+            {waiting === mode
+              ? tr("検査中…", "Checking…")
+              : mode === "types"
+                ? tr("型検査", "Check types")
+                : tr("構文検査", "Check syntax")}
+          </button>
+        ))}
       {/\.(ts|js|mjs|cjs|mts|cts|html?|css|less|scss|json)$/i.test(path) && (
         <button
           className={editorAction}
@@ -124,34 +183,68 @@ export function useInspection(
     <>
       {visible && (
         <div className={`issues ${editorPanel}`}>
-          {issues.length === 0
-            ? tr("現在の診断結果はありません", "No diagnostics")
-            : issues.map((issue) => (
-                <button
-                  className="whitespace-pre-wrap"
-                  type="button"
-                  key={JSON.stringify([
-                    issue.startLineNumber,
-                    issue.startColumn,
-                    issue.message,
-                    issue.owner,
-                    issue.code,
-                  ])}
-                  onClick={() => {
-                    pane.current?.revealLineInCenter(issue.startLineNumber);
-                    pane.current?.setPosition({
-                      lineNumber: issue.startLineNumber,
-                      column: issue.startColumn,
-                    });
-                    pane.current?.focus();
-                  }}
-                >
-                  <small className="text-[#ef928b]">
-                    {issue.startLineNumber}:{issue.startColumn}
-                  </small>
-                  {issue.message}
-                </button>
-              ))}
+          {inspection === "changed" && (
+            <output>
+              {tr(
+                "検査中に内容が変わりました。もう一度検査してください。",
+                "The file changed during inspection. Run the check again.",
+              )}
+            </output>
+          )}
+          {inspection === "failed" && (
+            <div role="alert" className="text-[#ffaaa2]">
+              {tr(
+                "検査できませんでした。JDK 17 以降とファイルサイズ（8 MiB まで）を確認して再試行してください。",
+                "Check failed. Verify JDK 17 or later and file size (up to 8 MiB), then retry.",
+              )}
+            </div>
+          )}
+          {inspection === "types" && (
+            <output className="block mb-1">
+              {tr("型検査", "Type check")} · {scope}
+            </output>
+          )}
+          {inspection === "syntax" && (
+            <output className="block mb-1">
+              {tr("構文検査のみ", "Syntax only")}
+            </output>
+          )}
+          {waiting && <output>{tr("検査中…", "Checking…")}</output>}
+          {!waiting &&
+            inspection !== "failed" &&
+            inspection !== "changed" &&
+            issues.length === 0 &&
+            tr("現在の診断結果はありません", "No diagnostics")}
+          {issues.map((issue) => (
+            <button
+              className="whitespace-pre-wrap"
+              type="button"
+              key={JSON.stringify([
+                issue.startLineNumber,
+                issue.startColumn,
+                issue.message,
+                issue.owner,
+                issue.code,
+              ])}
+              onClick={() => reveal(issue)}
+            >
+              <small className="shrink-0 whitespace-nowrap text-[#ef928b]">
+                {issue.startLineNumber}:{issue.startColumn}
+              </small>
+              <span>
+                {issue.message}
+                {excerpt?.issue === issue && (
+                  <code className="block wrap-anywhere whitespace-pre-wrap">
+                    {excerpt.before}
+                    <mark aria-label={tr("診断位置", "Diagnostic location")}>
+                      ▏
+                    </mark>
+                    {excerpt.after}
+                  </code>
+                )}
+              </span>
+            </button>
+          ))}
         </div>
       )}
       {visiblePreview &&
@@ -168,5 +261,14 @@ export function useInspection(
         ))}
     </>
   );
-  return { toolbar, panel, report, closePreview: () => setPreview(undefined) };
+  return {
+    toolbar,
+    panel,
+    report,
+    closePreview: () => setPreview(undefined),
+    clearInspection: () => {
+      setInspection(undefined);
+      setExcerpt(undefined);
+    },
+  };
 }
