@@ -12,7 +12,11 @@ import { createRequire } from "node:module";
 const electron: unknown = createRequire(import.meta.url)("electron");
 if (typeof electron !== "string") throw Error("Run this launcher via Node.js");
 const PHASE_TIMEOUT_MS = 60_000;
-for (const journey of ["daily-journey.ts", "http-request-native.ts"]) {
+for (const journey of [
+  "daily-journey.ts",
+  "http-request-native.ts",
+  "sqlite-snapshot-native.ts",
+]) {
   execFileSync(
     process.execPath,
     [join(import.meta.dirname, journey), ...process.argv.slice(2)],
