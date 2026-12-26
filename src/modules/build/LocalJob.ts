@@ -31,10 +31,14 @@ export class LocalJob {
     this.key = key;
     this.log = log;
   }
-  async run() {
+  async run(prepare?: () => Promise<() => void>) {
     const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
     if (!job)
       throw Error("タスクの定義が変更されています。もう一度選択してください。");
+    if (prepare) {
+      const commit = await prepare();
+      commit();
+    }
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
     this.log("command", job.command);

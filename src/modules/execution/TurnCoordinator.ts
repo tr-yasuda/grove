@@ -240,15 +240,22 @@ export class TurnCoordinator {
         db.point(id, before, "Before");
         this.notify(id);
         checkCancelled();
-        if (expectedTree !== undefined && task.agent instanceof Codex) {
+        const prepare =
+          expectedTree === undefined
+            ? undefined
+            : () =>
+                prepareTurn(
+                  expectedTree,
+                  () => git.snapshot(cwd, session.repo),
+                  () => assertTurnDirectory(cwd, task.checkout),
+                  checkCancelled,
+                );
+        if (task.agent instanceof LocalJob) {
+          await task.agent.run(prepare);
+          complete();
+        } else if (prepare) {
           await task.agent.run(prompt, session.thread || undefined, {
-            prepare: () =>
-              prepareTurn(
-                expectedTree,
-                () => git.snapshot(cwd, session.repo),
-                () => assertTurnDirectory(cwd, task.checkout),
-                checkCancelled,
-              ),
+            prepare,
             success: complete,
           });
         } else {

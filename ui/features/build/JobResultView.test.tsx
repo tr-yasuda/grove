@@ -34,11 +34,11 @@ const event: Entry = {
   },
 };
 it("作業ツリーが変わっても実行前の指定行を開き、前の行の遅い応答を無視する", async () => {
-  const late = deferred<{ after: string }>();
+  const late = deferred<{ exists: boolean; text: string }>();
   const invoke = vi
     .fn()
     .mockReturnValueOnce(late.promise)
-    .mockResolvedValue({ after: "first\nsecond\nthird" });
+    .mockResolvedValue({ exists: true, text: "first\nsecond\nthird" });
   vi.stubGlobal("grove", { invoke });
   render(
     <ActivityLog events={[event]} filter="Tools" observed={"b".repeat(40)} />,
@@ -47,22 +47,20 @@ it("作業ツリーが変わっても実行前の指定行を開き、前の行�
   fireEvent.click(screen.getByRole("button", { name: "a.ts:1" }));
   fireEvent.click(screen.getByRole("button", { name: "b.ts:2" }));
   expect(invoke).toHaveBeenLastCalledWith(
-    "diff",
+    "snapshotFile",
     "work",
     revision,
-    revision,
-    "b.ts",
     "b.ts",
   );
   expect((await screen.findByText("2 second")).tagName).toBe("MARK");
-  await act(async () => late.resolve({ after: "stale" }));
+  await act(async () => late.resolve({ exists: true, text: "stale" }));
   expect(screen.queryByText(/stale/)).toBeNull();
 });
 it("指定行のない版から別の行へ移らず、失敗時も再試行できる", async () => {
   const invoke = vi
     .fn()
     .mockRejectedValueOnce(Error())
-    .mockResolvedValue({ after: "first" });
+    .mockResolvedValue({ exists: true, text: "first" });
   vi.stubGlobal("grove", { invoke });
   render(
     <ActivityLog events={[event]} filter="Activity" observed={revision} />,
@@ -80,7 +78,9 @@ it("指定行のない版から別の行へ移らず、失敗時も再試行で�
 it.each(["\n", "\r\n"])(
   "末尾改行 %j の直後を示す EOF 診断で最後の空行を強調する",
   async (newline) => {
-    const invoke = vi.fn().mockResolvedValue({ after: "first" + newline });
+    const invoke = vi
+      .fn()
+      .mockResolvedValue({ exists: true, text: "first" + newline });
     vi.stubGlobal("grove", { invoke });
     render(
       <ActivityLog events={[event]} filter="Activity" observed={revision} />,
@@ -92,3 +92,28 @@ it.each(["\n", "\r\n"])(
     expect(screen.getByText("1 first")).toBeTruthy();
   },
 );
+
+it("実行前に存在しないファイルの1行目を空行として表示しない", async () => {
+  const invoke = vi.fn().mockResolvedValue({ text: "", exists: false });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog events={[event]} filter="Activity" observed={revision} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "a.ts:1" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "実行前の版にこのファイルはありません",
+  );
+  expect(screen.queryByText("1", { selector: "mark" })).toBeNull();
+});
+
+it("実行前に存在した空ファイルなら1行目を表示する", async () => {
+  const invoke = vi.fn().mockResolvedValue({ text: "", exists: true });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog events={[event]} filter="Activity" observed={revision} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "a.ts:1" }));
+  expect((await screen.findByText("1", { selector: "mark" })).textContent).toBe(
+    "1 \n",
+  );
+});
