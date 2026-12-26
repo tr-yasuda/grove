@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -45,10 +46,7 @@ test(
     execFileSync("git", [
       "-C",
       repo,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
+      ...testGitIdentity,
       "commit",
       "--allow-empty",
       "-qm",

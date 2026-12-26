@@ -1,4 +1,4 @@
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, checkSafety, quintLines } from "./quintCli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,45 +13,38 @@ import { Store } from "../src/store.ts";
 
 import { logger } from "../src/platform/logger.ts";
 const spec = "specs/Lifecycle.qnt";
-logger.info(quint("typecheck", spec));
-logger.info(
-  quint(
-    "run",
-    spec,
-    "--backend=typescript",
-    "--invariant=safe",
-    "--max-steps=30",
-    "--max-samples=100",
-    "--seed=42",
-    "--verbosity=1",
-  ),
-);
-const transitions = phases.flatMap((phase, s) =>
-  sessionEvents.map((event, a) => ({ phase, event, s, a })),
+logger.info(typecheckQuint(spec));
+logger.info(checkSafety(spec));
+const transitions = phases.flatMap((phase, phaseIndex) =>
+  sessionEvents.map((event, eventIndex) => ({
+    phase,
+    event,
+    phaseIndex,
+    eventIndex,
+  })),
 );
 assert.equal(transitions.length, 48);
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const outputs = quintLines(
   `${spec}::Lifecycle`,
-  ...transitions.map(({ s, a }) => `advance(${s}, ${a})`),
-)
-  .trim()
-  .split(/\r?\n/);
+  ...transitions.map(
+    ({ phaseIndex, eventIndex }) => `advance(${phaseIndex}, ${eventIndex})`,
+  ),
+);
 assert.equal(outputs.length, transitions.length);
 const scratch = mkdtempSync(join(tmpdir(), "grove-spec-"));
 try {
   const database = join(scratch, "sessions.db");
   const initial = new Store(database);
   let proof = readFileSync("specs/Grove.lean", "utf8");
-  for (const [index, { phase, event, s, a }] of transitions.entries()) {
+  for (const [
+    index,
+    { phase, event, phaseIndex, eventIndex },
+  ] of transitions.entries()) {
     const result = outputs[index];
     assert.match(result, /^[0-5]$/);
     const expected = phases[Number(result)];
     assert.equal(advance(phase, event), expected, `${phase} / ${event}`);
-    proof += `\nexample : nextState ${s} ${a} = ${result} := rfl\n`;
+    proof += `\nexample : nextState ${phaseIndex} ${eventIndex} = ${result} := rfl\n`;
     const id = String(index);
     initial.add({
       id,

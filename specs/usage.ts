@@ -12,15 +12,11 @@ import {
   recordUsage,
   startUsage,
 } from "../src/persistence/usage.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 const file = "specs/Usage.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const [normal, add, drop, foreign, cap, negative, bound, stale, ...lines] =
-  quint(
-    "repl",
-    "-q",
-    "--backend=typescript",
-    "-r",
+  quintLines(
     file + "::Usage",
     "safe(0)",
     "safe(1)",
@@ -31,9 +27,7 @@ const [normal, add, drop, foreign, cap, negative, bound, stale, ...lines] =
     "boundToRun(false)",
     "boundToRun(true)",
     "[pairs,runCases]",
-  )
-    .trim()
-    .split(/\r?\n/);
+  );
 assert.deepEqual(
   [normal, add, drop, foreign, cap, negative],
   ["true", "false", "false", "false", "false", "false"],

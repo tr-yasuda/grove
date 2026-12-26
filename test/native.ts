@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import {
   execFileSync,
@@ -24,15 +25,7 @@ try {
   git("init", "-q");
   writeFileSync(join(cwd, "main.ts"), "// base\n");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "commit",
-    "-qm",
-    "base",
-  );
+  git(...testGitIdentity, "commit", "-qm", "base");
   for (const phase of ["run", "reopen", "crash", "recover"]) {
     const electronRun: SpawnSyncReturns<Buffer> = spawnSync(
       electron,

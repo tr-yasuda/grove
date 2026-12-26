@@ -90,13 +90,18 @@ jobs:
           BENCH_BUSY: "1"
           BENCH_VARIED: "1"
         run: |
-          pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json"
+          status=0
+          pnpm --silent run perf:search --ozone-platform=headless --no-sandbox --disable-gpu > "$RUNNER_TEMP/grove-perf.json" || status=$?
+          if [ ! -s "$RUNNER_TEMP/grove-perf.json" ]; then exit 1; fi
           {
             echo "### Search during four streams"
             node -p "JSON.stringify(require(process.argv[1]).busySearchBudget)" "$RUNNER_TEMP/grove-perf.json"
             echo "### Search after completion"
             node -p "JSON.stringify(require(process.argv[1]).searchBudget)" "$RUNNER_TEMP/grove-perf.json"
+            echo "### Search focus interventions"
+            jq -c 'with_entries(select(.key | endswith("miss")))' "$RUNNER_TEMP/grove-perf.json"
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
         with:

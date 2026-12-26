@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -16,19 +17,10 @@ import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
 
 function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      ...args,
-    ],
-    { cwd, encoding: "utf8" },
-  ).trim();
+  return execFileSync("git", [...testGitIdentity, ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
 }
 
 test(

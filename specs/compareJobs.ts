@@ -7,9 +7,9 @@ import { jobs } from "../src/modules/build/jobs.ts";
 import { prepareTurn } from "../src/modules/execution/prepareTurn.ts";
 import { Store } from "../src/store.ts";
 import { comparisonAllowed } from "../src/modules/build/comparisons.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 const file = "specs/CompareJobs.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const cases: { expression: string; actual: boolean | number }[] = [
   { expression: "stable(false)", actual: true },
   { expression: "stable(true)", actual: false },
@@ -47,22 +47,27 @@ try {
           let cancelled = false;
           let actual = false;
           try {
-            await task.run((dispatch) =>
-              prepareTurn(
-                "A",
-                async (use) => {
-                  if (!owned) throw refused;
-                  await use(sameTree ? "A" : "B");
-                },
-                async () => {
-                  if (!sameDir) throw refused;
-                  cancelled = stopped;
-                },
-                () => {
-                  if (cancelled) throw refused;
-                },
-                dispatch,
-              ),
+            await task.run(
+              async () => {
+                if (!owned) throw refused;
+              },
+              () => undefined,
+              (dispatch) =>
+                prepareTurn(
+                  "A",
+                  async (use) => {
+                    if (!owned) throw refused;
+                    await use(sameTree ? "A" : "B");
+                  },
+                  async () => {
+                    if (!sameDir) throw refused;
+                    cancelled = stopped;
+                  },
+                  () => {
+                    if (cancelled) throw refused;
+                  },
+                  dispatch,
+                ),
             );
             assert.fail("起動判定を確認できませんでした");
           } catch (error) {
@@ -114,16 +119,10 @@ try {
 } finally {
   store.db.close();
 }
-const output = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const output = quintLines(
   file + "::CompareJobs",
   ...cases.map((row) => row.expression),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(cases.length, 43);
 assert.equal(output.length, cases.length);
 cases.forEach(({ expression, actual }, i) =>

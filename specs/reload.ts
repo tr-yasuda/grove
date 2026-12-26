@@ -1,3 +1,4 @@
+import { testGitIdentity } from "../test/fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -41,17 +42,7 @@ export async function replayReloads(data: unknown) {
     git("init", "-q");
     writeFileSync(join(repo, path), base);
     git("add", path);
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
 
     const { api } = service;
     for (const [outcome, order, version] of scenarios) {

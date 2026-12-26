@@ -88,6 +88,7 @@ function App() {
     target,
     setTargetRevision,
     changes,
+    unsupportedChanges,
     comparisonReady,
     editing,
     dir,
@@ -187,8 +188,18 @@ function App() {
     const selected = pluginCommands.find((command) => command.id === commandId);
     if (!selected) return;
     const access = selected.entry.plugin.permissions;
+    const needsChanges = access.includes("changes");
+    if (needsChanges && unsupportedChanges.length) {
+      reportError(
+        tr(
+          "UTF-8 で読めない変更パスをプラグインに渡せません。",
+          "Can't pass changed paths that aren't valid UTF-8 to plugins.",
+        ),
+      );
+      return;
+    }
     if (
-      (access.includes("changes") && !comparisonReady) ||
+      (needsChanges && !comparisonReady) ||
       (access.includes("session") && !selectedSession)
     ) {
       reportError(
@@ -208,7 +219,7 @@ function App() {
           name: selectedSession.name,
           state: selectedSession.state,
         },
-        changes: access.includes("changes")
+        changes: needsChanges
           ? changes.map(({ path, status }) => ({ path, status }))
           : undefined,
       },
@@ -336,7 +347,8 @@ function App() {
               className={!editing ? "active" : ""}
               onClick={() => openView(false)}
             >
-              {tr("変更", "Changes")} {changes.length}
+              {tr("変更", "Changes")}{" "}
+              {changes.length + unsupportedChanges.length}
             </button>
             <button
               type="button"
@@ -365,6 +377,9 @@ function App() {
             key={JSON.stringify([id, editing])}
             editing={editing}
             changes={changes}
+            unsupportedPaths={
+              editing ? meta?.unsupportedPaths : unsupportedChanges
+            }
             files={files}
             current={current}
             dir={dir}
@@ -373,6 +388,7 @@ function App() {
           />
         </aside>
         <Grip
+          label={tr("サイドバーの幅", "Sidebar width")}
           value={left}
           set={setSidebarWidth}
           min={sidebar.min}
@@ -396,6 +412,7 @@ function App() {
           <div />
         )}
         <Grip
+          label={tr("履歴の幅", "Activity width")}
           value={middle}
           set={setActivityWidth}
           min={activityPane.min}
@@ -434,6 +451,7 @@ function App() {
           {selectedSession && terminal && (
             <Grip
               vertical
+              label={tr("ターミナルの高さ", "Terminal height")}
               value={bottom}
               set={setTerminalHeight}
               min={terminalPane.min}

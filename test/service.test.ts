@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { afterAll, afterEach, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -7,6 +8,7 @@ import {
   existsSync,
   constants,
   readFileSync,
+  renameSync,
   writeFileSync,
   mkdirSync,
   rmSync,
@@ -38,15 +40,7 @@ if (!opts.skip) {
   git("init", "-q");
   writeFileSync(join(repo, "index.ts"), "// committed\n");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "commit",
-    "-qm",
-    "base",
-  );
+  git(...testGitIdentity, "commit", "-qm", "base");
   writeFileSync(join(repo, "index.ts"), "// local changes\n");
 }
 
@@ -547,5 +541,89 @@ test(
       false,
     );
     app.store.db.close();
+  },
+);
+
+test(
+  "UTF-8 で表せないパスと同じ表示の通常ファイルを区別して差分を開く",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const app = service();
+    try {
+      const { id, cwd, base } = await app.api.create(repo, "パスの比較");
+      const raw = Buffer.concat([
+        Buffer.from(cwd + "/bad-"),
+        Buffer.from([255]),
+      ]);
+      const label = "bad-\\xff";
+      writeFileSync(raw, "raw");
+      execFileSync("git", ["add", "."], { cwd });
+      writeFileSync(join(cwd, label), "literal");
+      const checkout = await app.api.inspect(id);
+      assert.deepEqual(checkout.files, [label, "index.ts"]);
+      assert.deepEqual(checkout.unsupportedPaths, [label]);
+      const changes = await app.api.changes(id, base, checkout.rev, true);
+      assert.equal(changes.length, 2);
+      const blocked = changes.find(
+        (change) => change.unsupportedLabel === label,
+      );
+      assert.ok(blocked);
+      assert.equal(blocked.version, undefined);
+      assert.equal(blocked.path, "");
+      const valid = changes.find((change) => change.path === label);
+      assert.ok(valid?.version);
+      assert.deepEqual(
+        await app.api.diff(id, base, checkout.rev, valid.path, valid.oldPath),
+        { before: "", after: "literal" },
+      );
+      assert.equal(readFileSync(raw, "utf8"), "raw");
+    } finally {
+      app.store.db.close();
+    }
+  },
+);
+
+test(
+  "読めない名前の追跡ファイルが未変更なら比較に含めず、変更・改名・削除は見落とさない",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const app = service();
+    try {
+      const { id, cwd } = await app.api.create(repo, "改名");
+      const raw = Buffer.concat([Buffer.from(cwd + "/a"), Buffer.from([254])]);
+      writeFileSync(raw, "one");
+      execFileSync("git", ["add", "."], { cwd });
+      const base = (await app.api.inspect(id)).rev;
+      writeFileSync(join(cwd, "index.ts"), "updated");
+      const compare = async () =>
+        app.api.changes(id, base, (await app.api.inspect(id)).rev, true);
+      assert.deepEqual(
+        (await compare()).map((change) => change.path),
+        ["index.ts"],
+      );
+      writeFileSync(raw, "two");
+      const target = (await app.api.inspect(id)).rev;
+      assert.deepEqual(await app.api.partialPaths(id, target), [
+        { escaped: "a\\xfe" },
+        "index.ts",
+      ]);
+      assert.equal(
+        (await compare()).find((change) => change.unsupportedLabel)?.status,
+        "M",
+      );
+      writeFileSync(raw, "one");
+      renameSync(raw, join(cwd, "renamed"));
+      const rename = (await compare()).find((change) => change.status === "R");
+      assert.equal(rename?.unsupportedLabel, 'a\\xfe → "renamed"');
+      assert.equal(rename?.path, "");
+      renameSync(join(cwd, "renamed"), join(root, "moved"));
+      assert.equal(
+        (await compare()).find((change) => change.status === "D")
+          ?.unsupportedLabel,
+        "a\\xfe",
+      );
+    } finally {
+      app.store.db.close();
+    }
   },
 );

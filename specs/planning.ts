@@ -1,18 +1,11 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, evaluateQuint } from "./quintCli.ts";
 import { launchAllowed, reaches } from "../src/modules/planning/policy.ts";
 const file = "specs/Planning.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const run = (...args: string[]) =>
-  quint(
-    "repl",
-    "-q",
-    "--backend=typescript",
-    "-r",
-    file + "::Planning",
-    ...args,
-  ).trim();
+  evaluateQuint(file + "::Planning", args).trim();
 const rows = z
   .array(z.tuple([z.int(), z.int(), z.int(), z.int()]))
   .parse(JSON.parse(run("graphCases")));

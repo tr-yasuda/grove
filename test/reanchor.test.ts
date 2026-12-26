@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,15 +27,7 @@ test(
     const path = "table.txt";
     writeFileSync(join(repo, path), "old\n");
     git("add", path);
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
     const { id, cwd, base } = await app.api.create(repo, "Review");
     const file = join(cwd, path);
     writeFileSync(file, "one\ntwo\n");

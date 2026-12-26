@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -33,16 +34,7 @@ async function fixture({ onTestFinished }: TestContext) {
   const path = "a b.txt";
   writeFileSync(join(repo, path), "base\n");
   git(repo, "add", path);
-  git(
-    repo,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "commit",
-    "-qm",
-    "base",
-  );
+  git(repo, ...testGitIdentity, "commit", "-qm", "base");
   const { id, cwd } = await app.api.create(repo, "Review");
   const file = join(cwd, path);
   return {

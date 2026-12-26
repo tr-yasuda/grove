@@ -118,3 +118,26 @@ it("レビュー一覧が空でもステージとの差分から対象を切り�
     "discard",
   );
 });
+
+it("部分操作では UTF-8 で読めないパスを表示だけにして通常ファイルを選ぶ", async () => {
+  const user = userEvent.setup();
+  const invoke = vi.fn(async (method: string) => {
+    if (method === "partialPaths") return [{ escaped: "bad-\\xff" }, "main.ts"];
+    if (method === "partialPreview") return { token: "t", hunks: [] };
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <PartialChanges session="A" target="tree" path="" refresh={vi.fn()} />,
+  );
+  await user.click(screen.getByRole("button", { name: "部分操作" }));
+  expect(await screen.findByText("bad-\\xff")).toBeTruthy();
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "partialPreview",
+      "A",
+      "main.ts",
+      "tree",
+    ),
+  );
+});

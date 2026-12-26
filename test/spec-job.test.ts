@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -60,15 +61,7 @@ setTimeout(()=>process.exit(),8000)
 `,
     );
     git("add", ".");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "base",
-    );
+    git(...testGitIdentity, "commit", "-qm", "base");
     const service = new Service(join(dir, "db"), () => {});
     const api = service.api;
     async function until(done: () => boolean) {

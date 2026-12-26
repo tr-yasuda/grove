@@ -1,5 +1,4 @@
 import { launchChromium } from "./chromium.ts";
-// Run with CHROMIUM=/path/to/chromium node test/search-scale.ts after building.
 // Real renderer and search worker. The in-page bridge supplies synthetic rows,
 // excluding disk enumeration, SQLite and Electron IPC from these timings.
 import assert from "node:assert/strict";

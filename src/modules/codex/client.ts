@@ -45,6 +45,7 @@ export class Codex implements TurnAgent {
   private cwd: string;
   private emit: (event: AgentEvent) => void;
   private saveThread: (id: string) => void;
+  private readonly verifyCheckout: () => Promise<void>;
   private child?: ChildProcessWithoutNullStreams;
   private thread?: string;
   private turn?: string;
@@ -60,10 +61,12 @@ export class Codex implements TurnAgent {
     cwd: string,
     emit: (event: AgentEvent) => void,
     saveThread: (id: string) => void,
+    verifyCheckout: () => Promise<void>,
     onUsage?: (method: string, usage: Usage) => void,
   ) {
     this.onUsage = onUsage;
     this.cwd = cwd;
+    this.verifyCheckout = verifyCheckout;
     this.emit = emit;
     this.activity = new TurnActivity(emit);
     this.requests = new ServerRequests(
@@ -228,13 +231,12 @@ export class Codex implements TurnAgent {
               },
             });
           };
-          if (hooks)
-            void hooks
-              .prepare(dispatch)
-              .catch((e) =>
-                this.finish?.(e instanceof Error ? e : new Error(String(e))),
-              );
-          else dispatch();
+          const prepared = hooks
+            ? hooks.prepare(dispatch)
+            : this.verifyCheckout().then(() => dispatch());
+          void prepared.catch((e) =>
+            this.finish?.(e instanceof Error ? e : new Error(String(e))),
+          );
         } else if (message.id === requestIds.turn) {
           if (!this.dispatched) throw Error("開始前のターン応答です。");
           if (this.turn) throw Error("ターン応答が重複しています。");

@@ -2,7 +2,7 @@ import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
 import { canExecute } from "../src/modules/github/delivery.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
 import { replayReviewAnchors } from "./reviewAnchor.ts";
@@ -25,10 +25,14 @@ const models = {
     faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
   },
   Provider: {
-    distinct: 16,
-    generated: 22,
+    distinct: 22,
+    generated: 34,
     depth: 4,
-    faults: { forget: "WrongProvider", fallback: "Billing" },
+    faults: {
+      forget: "WrongProvider",
+      fallback: "Billing",
+      staleCheckout: "SameCheckout",
+    },
   },
   Submission: {
     distinct: 54,
@@ -165,15 +169,11 @@ const models = {
 async function verify(model: keyof typeof models) {
   const spec = `specs/${model}.qnt`;
   const profile = models[model];
-  quint("typecheck", spec);
+  typecheckQuint(spec);
   const checks = Object.entries(profile.faults);
   // REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
   // 故障時は同じ最短距離で複数の不変条件が同時に破れることがある。
-  const result = quint(
-    "repl",
-    "-q",
-    "--backend=typescript",
-    "-r",
+  const result = quintLines(
     `${spec}::${model}`,
     'val normal = check("none")',
     "List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
@@ -193,9 +193,7 @@ async function verify(model: keyof typeof models) {
     ...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
-  )
-    .trim()
-    .split(/\r?\n/);
+  );
   const count = z.number().int().nonnegative();
   const [distinct, generated, depth, frontier, failureCount] = z
     .tuple([count, count, count, count, count])

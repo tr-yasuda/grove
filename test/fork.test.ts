@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -22,18 +23,7 @@ function fixture(context: TestContext) {
   git(repo, "init", "-q");
   writeFileSync(join(repo, "base.txt"), "base");
   git(repo, "add", ".");
-  git(
-    repo,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "-c",
-    "commit.gpgSign=false",
-    "commit",
-    "-qm",
-    "root",
-  );
+  git(repo, ...testGitIdentity, "commit", "-qm", "root");
   const database = join(directory, "sessions.sqlite");
   let service = new Service(database, () => {});
   context.onTestFinished(async () => {

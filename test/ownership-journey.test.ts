@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { evaluateQuint } from "../specs/quintCli.ts";
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -24,12 +27,15 @@ const observeStopMs = 5_000;
 const waitFor = (assertion: () => void) =>
   vi.waitFor(assertion, { timeout: 10_000, interval: 25 });
 
-function workspace(context: TestContext) {
+function workspace(
+  context: TestContext,
+  notify: (id: string) => void = () => {},
+) {
   const root = mkdtempSync(join(tmpdir(), "grove-ownership-"));
   const repo = join(root, "repo");
   const database = join(root, "history.sqlite");
   const approvalLog = join(root, "approvals");
-  let service = new Service(database, () => {});
+  let service = new Service(database, notify);
   context.onTestFinished(async () => {
     try {
       await service.shutdown();
@@ -52,19 +58,7 @@ function workspace(context: TestContext) {
   vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
   mkdirSync(repo);
   const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      { cwd: repo },
-    );
+    execFileSync("git", [...testGitIdentity, ...args], { cwd: repo });
   git("init", "-q");
   writeFileSync(join(repo, "shared.txt"), "base\n");
   git("add", ".");
@@ -82,6 +76,63 @@ function workspace(context: TestContext) {
     },
   };
 }
+
+const dispatchCases = z
+  .array(z.tuple([z.boolean(), z.boolean()]))
+  .length(2)
+  .parse(
+    JSON.parse(
+      evaluateQuint("specs/Provider.qnt::Provider", [
+        'codexDispatch(check("none").seen)',
+      ]),
+    ),
+  );
+test.for(
+  dispatchCases.flatMap(([replaced, sent]) =>
+    ["thread/start", "thread/resume"].map((method) => ({
+      method,
+      replaced,
+      sent,
+    })),
+  ),
+)(
+  "$method の応答時に作業先を照合する（置換=$replaced、送信=$sent）",
+  options,
+  async ({ method, replaced, sent }, context) => {
+    const { service, repo, approvalLog } = workspace(context);
+    const { id, cwd } = await service.api.create(repo, "送信前の照合");
+    if (method === "thread/resume")
+      service.store.setThread(id, "thread-" + cwd);
+    const gate = approvalLog + ".thread";
+    vi.stubEnv("GROVE_THREAD_GATE", gate);
+    service.api.run(id, method === "thread/start" ? "A" : "resume A");
+    await waitFor(() => assert.equal(readFileSync(gate, "utf8"), method));
+    if (replaced) {
+      renameSync(cwd, cwd + ".old");
+      cpSync(cwd + ".old", cwd, { recursive: true });
+    }
+    writeFileSync(gate + ".resume", "");
+    await waitFor(() =>
+      assert(!service.tasks.has(id) || existsSync(gate + ".sent")),
+    );
+    assert.equal(existsSync(gate + ".sent"), sent);
+    if (sent) {
+      await waitFor(() =>
+        assert.equal(service.api.detail(id).asks[0]?.kind, "approval"),
+      );
+      service.api.interrupt(id);
+      return;
+    }
+    assert.equal(service.store.get(id).state, "failed");
+    assert.ok(
+      service.api
+        .detail(id)
+        .events.some(
+          (event) => event.kind === "error" && event.text.includes("置き換え"),
+        ),
+    );
+  },
+);
 
 test.for([
   "削除",
@@ -268,5 +319,30 @@ test(
     );
     assert.equal(readFileSync(approvalLog, "utf8"), "declined\n");
     assert.equal(readFileSync(join(cwd, "shared.txt"), "utf8"), "base\n");
+  },
+);
+
+test(
+  "ビルド開始通知で作業先が置き換わったらコマンドを起動しない",
+  options,
+  async (context) => {
+    const { service, repo } = workspace(context, (sessionId) => {
+      if (service.api.detail(sessionId).events.at(-1)?.kind !== "command")
+        return;
+      const path = service.store.get(sessionId).cwd;
+      renameSync(path, path + ".old");
+      cpSync(path + ".old", path, { recursive: true });
+    });
+    const { id, cwd } = await service.api.create(repo, "ビルド");
+    writeFileSync(join(cwd, "Makefile"), "all:\n\t@echo ran > runs.txt\n");
+    const job = (await service.api.jobs(id)).find(
+      (job) => job.command === "make all",
+    );
+    assert.ok(job);
+    service.api.run(id, "", [], job.key);
+    await waitFor(() => assert(!service.tasks.has(id)));
+    assert.ok(existsSync(cwd + ".old"));
+    assert.equal(existsSync(join(cwd, "runs.txt")), false);
+    assert.equal(service.store.get(id).state, "failed");
   },
 );

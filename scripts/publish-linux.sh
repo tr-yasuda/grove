@@ -55,8 +55,15 @@ else
 fi
 
 if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-  # 遅れて完了した古い実行から更新先を巻き戻さない。
-  if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/development 2>/dev/null; then
-    git push origin "$GITHUB_SHA:refs/heads/development"
-  fi
+  # 別の配布が先に完了した場合だけ、公開済みの版を巻き戻さずに追いつく。
+  previous=$(git rev-parse --verify --quiet refs/remotes/origin/development || true)
+  until git push origin "$GITHUB_SHA:refs/heads/development"; do
+    git fetch --no-tags origin refs/heads/development
+    current=$(git rev-parse FETCH_HEAD)
+    if git merge-base --is-ancestor "$GITHUB_SHA" "$current"; then break; fi
+    test "$previous" != "$current"
+    git merge-base --is-ancestor "$current" "$GITHUB_SHA"
+    if [ -n "$previous" ]; then git merge-base --is-ancestor "$previous" "$current"; fi
+    previous=$current
+  done
 fi

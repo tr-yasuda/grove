@@ -10,22 +10,16 @@ import {
   partialPaths,
 } from "../src/modules/git/partialDiff.ts";
 import { matchesRecovery } from "../src/modules/workspace/partial.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/Partial.qnt";
-quint("typecheck", file);
-const [ok, faulty, ...rows] = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+typecheckQuint(file);
+const [ok, faulty, ...rows] = quintLines(
   file + "::Partial",
   "safe(false)",
   "safe(true)",
   "[edits,undo,emptySides,paths]",
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(ok, "true");
 assert.equal(faulty, "false");
 const [edits, undo, emptySides, paths] = z

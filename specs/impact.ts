@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { selectSources } from "../src/modules/impact/api.ts";
 import { affected } from "../src/modules/impact/graph.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/Impact.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const names = ["a", "b", "c"];
 const graphs = Array.from({ length: 64 }, (_, mask) =>
   Array.from({ length: 6 }, (_, bit) => !!(mask & (1 << bit))),
@@ -27,17 +27,11 @@ for (const present of [true, false])
         ],
       });
     }
-const output = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const output = quintLines(
   file + "::Impact",
   ...graphs.map((graph) => "cases(List(" + graph.join(",") + "))"),
   ...scans.map((row) => row.expression),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(output.length, graphs.length + 8);
 scans.forEach(({ actual, expression }, index) =>
   assert.deepEqual(

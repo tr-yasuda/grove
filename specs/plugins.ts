@@ -1,4 +1,4 @@
-import { quint } from "./quintCli.ts";
+import { checkSafety, quintLines } from "./quintCli.ts";
 import assert from "node:assert/strict";
 import {
   install,
@@ -9,16 +9,7 @@ import {
 import { manifest } from "../ui/features/plugins/sdk/manifest.ts";
 import example from "../ui/features/plugins/sdk/example.grove.json" with { type: "json" };
 const file = "specs/Plugins.qnt";
-quint(
-  "run",
-  file,
-  "--backend=typescript",
-  "--invariant=safe",
-  "--max-steps=30",
-  "--max-samples=100",
-  "--seed=42",
-  "--verbosity=1",
-);
+checkSafety(file);
 const first = manifest.parse(example);
 const second = { ...first, version: "2.0.0" };
 const initial = install(first);
@@ -51,16 +42,7 @@ const cases = [
     actual: state(result),
   }));
 });
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
-  file + "::Plugins",
-  ...cases.map((c) => c.expr),
-)
-  .trim()
-  .split(/\r?\n/);
+const outputs = quintLines(file + "::Plugins", ...cases.map((c) => c.expr));
 assert.equal(outputs.length, 42);
 for (const [index, c] of cases.entries())
   assert.equal(c.actual, outputs[index], c.expr);

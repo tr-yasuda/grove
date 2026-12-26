@@ -1,5 +1,4 @@
 import { tr } from "../../shared/ja.ts";
-import { sidebar } from "./layout.ts";
 const RESIZE_STEP_PX = 12;
 export function Grip({
   value,
@@ -10,31 +9,24 @@ export function Grip({
   label,
 }: {
   value: number;
-  set: (v: number) => void;
+  set: (size: number) => void;
   min: number;
   max: number;
   vertical?: boolean;
-  label?: string;
+  label: string;
 }) {
-  const resize = (v: number) => set(Math.max(min, Math.min(max, v)));
-  const name =
-    label ??
-    (vertical
-      ? tr("ターミナルの高さ", "Terminal height")
-      : min === sidebar.min
-        ? tr("サイドバーの幅", "Sidebar width")
-        : tr("履歴の幅", "Activity width"));
+  const resize = (size: number) => set(Math.max(min, Math.min(max, size)));
   return (
     <hr
       className={vertical ? "grip vertical" : "grip"}
-      aria-label={name}
+      aria-label={label}
       aria-orientation={vertical ? "horizontal" : "vertical"}
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
       aria-valuetext={`${value} px`}
       tabIndex={0}
-      title={`${name} · ${tr("矢印キーで調整、Shift で微調整", "Use arrows to resize, hold Shift for fine adjustment")}`}
+      title={`${label} · ${tr("矢印キーで調整、Shift で微調整", "Use arrows to resize, hold Shift for fine adjustment")}`}
       style={{ touchAction: "none", margin: 0, border: 0 }}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 1 : RESIZE_STEP_PX;

@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -19,19 +20,7 @@ export async function reviewLargeChange(
   const project = join(dirname(repo), "archive");
   execFileSync("git", ["clone", "--quiet", "--local", repo, project]);
   const git = (cwd: string, ...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.org",
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      { cwd },
-    );
+    execFileSync("git", [...testGitIdentity, ...args], { cwd });
   git(project, "config", "core.filemode", "true");
   const prefix = Array.from(
     { length: LAST_LINE - 2 },

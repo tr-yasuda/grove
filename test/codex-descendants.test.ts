@@ -48,6 +48,7 @@ process.stdout.write("ready");
         if (event.kind === "approval") agent.interrupt();
       },
       () => {},
+      async () => {},
     );
     const running = agent.run(prompt);
     if (prompt === "writer-interrupt")

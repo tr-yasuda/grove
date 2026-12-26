@@ -3,7 +3,6 @@ import {
   REFERENCE_FILE_COUNT,
   summarizeWorkflow,
 } from "./performance/searchBudget.ts";
-// Benchmark launcher. Use a fresh isolated profile and throwaway repositories.
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,

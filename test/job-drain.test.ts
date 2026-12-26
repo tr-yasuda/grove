@@ -68,7 +68,10 @@ setTimeout(()=>{fs.writeFileSync("../timed-out","");process.exit()},8000);
     const job = new LocalJob(checkout, definition.key, (kind, text) => {
       if (kind === "output") output += text;
     });
-    const execution = job.run();
+    const execution = job.run(
+      async () => {},
+      () => undefined,
+    );
     const done =
       action === "interrupt"
         ? assert.rejects(execution, { name: "AbortError" })
@@ -116,7 +119,10 @@ test(
     const output: string[] = [];
     await new LocalJob(checkout, job.key, (kind, text) => {
       if (kind === "output") output.push(text);
-    }).run();
+    }).run(
+      async () => {},
+      () => undefined,
+    );
     assert.deepEqual(
       output.map((text) => text.length),
       [32767, "終了コード 0".length],
@@ -144,7 +150,10 @@ process.stderr.write(process.cwd()+"/src/main.ts:8:1");
     );
     const [definition] = await jobs(checkout);
     const job = new LocalJob(checkout, definition.key, () => {});
-    await job.run();
+    await job.run(
+      async () => {},
+      () => undefined,
+    );
     assert.deepEqual(job.evidence(revision), {
       command: definition.command,
       ...finalDiagnostics,

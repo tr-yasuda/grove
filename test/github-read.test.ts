@@ -169,7 +169,13 @@ async function fakePull({
   ciDenied,
   moved,
   diffStatus,
-}: { ciDenied?: boolean; moved?: boolean; diffStatus?: number } = {}) {
+  line = 1,
+}: {
+  line?: number | null;
+  ciDenied?: boolean;
+  moved?: boolean;
+  diffStatus?: number;
+} = {}) {
   await fakeGitHub({
     [`${repository}/pulls/12`]: {
       value: details,
@@ -211,7 +217,7 @@ async function fakePull({
                   {
                     id: "PRRT_review",
                     path: "readme",
-                    line: 1,
+                    line,
                     diffSide: "LEFT",
                     startLine: null,
                     startDiffSide: null,
@@ -548,4 +554,19 @@ test("送信先の確認には PR 本体だけを取得し、リポジトリの�
     headRepo: repo,
   });
   await expect(pullTarget(repo, 12)).rejects.toThrow("リポジトリ");
+});
+
+test("行番号がないレビュースレッドも PR の差分と一緒に取得できる", async () => {
+  await fakePull({ line: null });
+  await expect(pull(repo, 12)).resolves.toMatchObject({
+    diff,
+    threads: [
+      {
+        id: "PRRT_review",
+        path: "readme",
+        line: null,
+        comments: [{ id: 3000000000 }],
+      },
+    ],
+  });
 });

@@ -1,3 +1,4 @@
+import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { call } from "../../shared/bridge.ts";
@@ -37,7 +38,11 @@ function PartialDialog({
   refresh,
   close,
 }: Props & { close: () => void }) {
-  const [paths, setPaths] = useState<string[]>();
+  const [listing, setListing] = useState<{
+    paths: string[];
+    unsupportedPaths: string[];
+  }>();
+  const paths = listing?.paths;
   const [selected, setSelected] = useState(initialPath);
   const path = selected || paths?.[0];
   const [preview, setPreview] = useState<Preview>();
@@ -58,8 +63,15 @@ function PartialDialog({
         if (current) setFailure(String(error));
       });
     void call("partialPaths", session, target)
-      .then((value) => {
-        if (current) setPaths(value);
+      .then((entries) => {
+        if (!current) return;
+        const paths: string[] = [];
+        const unsupportedPaths: string[] = [];
+        for (const entry of entries) {
+          if (typeof entry === "string") paths.push(entry);
+          else unsupportedPaths.push(entry.escaped);
+        }
+        setListing({ paths, unsupportedPaths });
       })
       .catch((error) => {
         if (current) setFailure(String(error));
@@ -140,6 +152,7 @@ function PartialDialog({
             "Comparing the index and working file in this session, including your edits.",
           )}
         </p>
+        <UnsupportedPaths paths={listing?.unsupportedPaths} />
         {paths && paths.length > 0 && (
           <label className="bar">
             {tr("部分操作の対象ファイル", "File for hunk actions")}
@@ -165,7 +178,7 @@ function PartialDialog({
             </select>
           </label>
         )}
-        {!path && !failure && (
+        {!path && !failure && !listing?.unsupportedPaths.length && (
           <output>
             {paths
               ? tr("未ステージの変更はありません。", "No unstaged changes.")

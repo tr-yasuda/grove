@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { runQuint } from "../specs/quintCli.ts";
+import { evaluateQuint } from "../specs/quintCli.ts";
 import { renderHook, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,15 +17,9 @@ afterEach(cleanup);
 it(
   "Quintで列挙したShiftの間隔と割り込みを実際のキーボード処理に再生する",
   () => {
-    const output = runQuint(
-      [
-        "repl",
-        "-q",
-        "--backend=typescript",
-        "-r",
-        "specs/SearchGesture.qnt::SearchGesture",
-        'gestures(check("none").seen)',
-      ],
+    const output = evaluateQuint(
+      "specs/SearchGesture.qnt::SearchGesture",
+      ['gestures(check("none").seen)'],
       quintTimeoutMs,
     );
     const cases = z.array(gesture).parse(JSON.parse(output));

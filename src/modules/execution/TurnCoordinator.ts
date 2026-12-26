@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { recordUsage, startUsage } from "../../persistence/usage.ts";
 import type { AgentEvent, TurnAgent } from "./agent.ts";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { TurnPersistence } from "./TurnPersistence.ts";
 import { assertExpectedTree, prepareTurn } from "./prepareTurn.ts";
@@ -24,7 +25,9 @@ type Ask = AgentEvent & {
 // A moved checkout can be copied back with the same .git link and ownership
 // record. Bind permissions to the directory that was present for this turn.
 async function checkoutIdentity(cwd: string) {
-  const directory = await lstat(cwd, { bigint: true });
+  return directoryIdentity(await lstat(cwd, { bigint: true }));
+}
+function directoryIdentity(directory: BigIntStats) {
   if (!directory.isDirectory())
     throw Error("作業ツリーのルートが移動しました。");
   return [directory.dev, directory.ino, directory.birthtimeNs].join(":");
@@ -135,6 +138,17 @@ export class TurnCoordinator {
       this.notify(id);
     };
     const saveThread = (thread: string) => db.setThread(id, thread);
+    const verifyOwner = () => git.assertOwner(cwd, session.repo);
+    const verifyBeforeSpawn = () => {
+      // ピン留めした版の確認から spawn まで、作業ツリーのロックを解放しない。
+      if (task.checkout !== directoryIdentity(lstatSync(cwd, { bigint: true })))
+        throw Error("作業ディレクトリが置き換えられました。");
+      return undefined;
+    };
+    const verifyCheckout = async () => {
+      await verifyOwner();
+      await assertTurnDirectory(cwd, task.checkout);
+    };
     const createAgent = () => {
       if (job) {
         return new LocalJob(cwd, job, (kind, text) => {
@@ -146,19 +160,22 @@ export class TurnCoordinator {
         });
       }
       if (session.provider === "claude") {
-        return new Claude(cwd, recordAgentEvent, saveThread, async () => {
-          await git.assertOwner(cwd, session.repo);
-          await assertTurnDirectory(cwd, task.checkout);
-        });
+        return new Claude(cwd, recordAgentEvent, saveThread, verifyCheckout);
       }
-      return new Codex(cwd, recordAgentEvent, saveThread, (method, usage) => {
-        try {
-          recordUsage(db.db, id, method, usage, runId);
-          this.notify(id);
-        } catch (error) {
-          logSessionFailure(id, error);
-        }
-      });
+      return new Codex(
+        cwd,
+        recordAgentEvent,
+        saveThread,
+        verifyCheckout,
+        (method, usage) => {
+          try {
+            recordUsage(db.db, id, method, usage, runId);
+            this.notify(id);
+          } catch (error) {
+            logSessionFailure(id, error);
+          }
+        },
+      );
     };
     const task: Task = { cancelled: false, asks: [], agent: createAgent() };
     this.tasks.set(id, task);
@@ -206,7 +223,7 @@ export class TurnCoordinator {
             this.notify(id);
             checkCancelled();
             // Keep the lock through spawn, never through process completion.
-            return { completion: start() };
+            return { completion: start(verifyBeforeSpawn) };
           },
         );
         await completion;
@@ -281,7 +298,7 @@ export class TurnCoordinator {
                   dispatch,
                 );
         if (task.agent instanceof LocalJob) {
-          await task.agent.run(prepare);
+          await task.agent.run(verifyOwner, verifyBeforeSpawn, prepare);
           complete();
         } else if (prepare) {
           await task.agent.run(prompt, session.thread || undefined, {

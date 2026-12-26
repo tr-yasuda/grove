@@ -4,7 +4,7 @@ import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
 import { saveBuffer } from "../editor/saveBuffer.ts";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
-import { call, type Meta } from "../../shared/bridge.ts";
+import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
 import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
@@ -281,6 +281,7 @@ export function useWorkspace() {
   const comparisonReady =
     !!matchingComparison && matchingComparison.error === undefined;
   const changes = matchingComparison?.changes ?? [];
+  const unsupportedChanges = matchingComparison?.unsupportedPaths ?? [];
   const comparing = !!base && !!rev && !matchingComparison;
   // Refresh retries a failed comparison even for an unchanged revision.
   useEffect(() => {
@@ -288,9 +289,15 @@ export function useWorkspace() {
     if (base && rev && !comparisonReady)
       void call("changes", id, base, rev, true)
         .then((fileChanges) => {
-          if (live) {
-            setComparison({ key: comparisonKey, changes: fileChanges });
+          if (!live) return;
+          const changes: Change[] = [];
+          const unsupportedPaths: string[] = [];
+          for (const change of fileChanges) {
+            if (change.unsupportedLabel)
+              unsupportedPaths.push(change.unsupportedLabel);
+            else changes.push(change);
           }
+          setComparison({ key: comparisonKey, changes, unsupportedPaths });
         })
         .catch((error) => {
           if (live) {
@@ -453,6 +460,7 @@ export function useWorkspace() {
     target,
     setTargetRevision,
     changes,
+    unsupportedChanges,
     comparisonReady,
     editing,
     dir,
@@ -473,6 +481,7 @@ export function useWorkspace() {
       preview,
       key,
       isImage,
+      hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,
       retryCanvas,

@@ -3,20 +3,11 @@ import { reviewAllowed } from "../src/modules/candidates/policy.ts";
 import { prepareTurn } from "../src/modules/execution/prepareTurn.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { logger } from "../src/platform/logger.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, checkSafety, quintLines } from "./quintCli.ts";
 
 const spec = "specs/Candidates.qnt";
-quint("typecheck", spec);
-quint(
-  "run",
-  spec,
-  "--backend=typescript",
-  "--invariant=safe",
-  "--max-steps=30",
-  "--max-samples=100",
-  "--seed=42",
-  "--verbosity=1",
-);
+typecheckQuint(spec);
+checkSafety(spec);
 const cases = [];
 for (const archived of [true, false])
   for (const busy of [true, false])
@@ -113,16 +104,10 @@ for (const save of flags)
       actual: observed,
     });
   }
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const outputs = quintLines(
   spec + "::Candidates",
   ...cases.map((row) => row.expression),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(outputs.length, 124);
 cases.forEach(({ expression, actual }, index) =>
   assert.equal(outputs[index], String(actual), expression),

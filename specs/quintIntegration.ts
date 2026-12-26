@@ -9,22 +9,16 @@ import { quintJobs } from "../src/modules/build/quint.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { z } from "zod";
 import { updateLinks, type SpecLink } from "../ui/features/quint/links.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/QuintIntegration.qnt";
-quint("typecheck", file);
-const [normal, wrongRemoval, ...lines] = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+typecheckQuint(file);
+const [normal, wrongRemoval, ...lines] = quintLines(
   file + "::QuintIntegration",
   "safe(false)",
   "safe(true)",
   "pairs",
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.deepEqual([normal, wrongRemoval], ["true", "false"]);
 const op = z.int().min(0).max(3);
 const bit = z.int().min(0).max(1);
@@ -121,7 +115,7 @@ try {
         const start = await job.prepareQuintUnderLock(before);
         pending = save();
         if (unlocked) await pending;
-        await start();
+        await start(() => undefined);
       };
       try {
         if (unlocked) {
@@ -136,15 +130,8 @@ try {
       commands.push(`launch(${earlier},${unlocked})`);
       expected.push(String(observed));
     }
-  const output = quint(
-    "repl",
-    "-q",
-    "--backend=typescript",
-    "-r",
-    file + "::QuintIntegration",
-    ...commands,
-  );
-  assert.deepEqual(output.trim().split(/\r?\n/), expected);
+  const output = quintLines(file + "::QuintIntegration", ...commands);
+  assert.deepEqual(output, expected);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

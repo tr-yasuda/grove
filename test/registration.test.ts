@@ -1,3 +1,4 @@
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { test, type TestContext } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -29,18 +30,7 @@ function fixture(context: TestContext) {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "-c",
-    "commit.gpgSign=false",
-    "commit",
-    "--allow-empty",
-    "-qm",
-    "root",
-  );
+  git(...testGitIdentity, "commit", "--allow-empty", "-qm", "root");
   const database = join(directory, "sessions.sqlite");
   return { directory, repo, database, git };
 }

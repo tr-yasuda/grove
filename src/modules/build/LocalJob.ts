@@ -47,28 +47,37 @@ export class LocalJob {
   }
   async prepareQuintUnderLock(before: string) {
     const quint = await resolveQuintJob(this.cwd, this.key, before);
-    return () => {
+    return (verifyDirectory: () => undefined) => {
       this.quint = { path: quint.path, mode: quint.mode, output: "" };
-      return this.start(quint);
+      return this.start(quint, verifyDirectory);
     };
   }
-  async run(prepare?: (dispatch: () => void) => Promise<void>) {
+  async run(
+    verifyOwner: () => Promise<void>,
+    verifyDirectory: () => undefined,
+    prepare?: (dispatch: () => void) => Promise<void>,
+  ) {
+    await verifyOwner();
     const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
     if (!job)
       throw Error("タスクの定義が変更されています。もう一度選択してください。");
-    if (!prepare) return this.start(job);
+    if (!prepare) return this.start(job, verifyDirectory);
     // Only the synchronous spawn belongs inside the checkout lock.
     let completion: Promise<void> | undefined;
     await prepare(() => {
-      completion ??= this.start(job);
+      completion ??= this.start(job, verifyDirectory);
     });
     if (!completion) throw Error("タスクの起動を確認できませんでした。");
     return completion;
   }
-  private start(job: { command: string; exe: string; args: string[] }) {
+  private start(
+    job: { command: string; exe: string; args: string[] },
+    verifyDirectory: () => undefined,
+  ) {
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
     this.log("command", job.command);
+    verifyDirectory();
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
     return new Promise<void>((resolve, reject) => {

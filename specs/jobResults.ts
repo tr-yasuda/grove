@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { jobRevision } from "../ui/features/build/jobRevision.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/JobResults.qnt";
-quint("typecheck", file);
-const [normal, faulty, ...rows] = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+typecheckQuint(file);
+const [normal, faulty, ...rows] = quintLines(
   file + "::JobResults",
   "safe(false)",
   "safe(true)",
   "cases",
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(normal, "true");
 assert.equal(faulty, "false");
 const index = z.int().min(0).max(2);

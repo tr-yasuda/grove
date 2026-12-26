@@ -33,7 +33,7 @@ function sameInode(current: Stats, original: Stats) {
   return current.dev === original.dev && current.ino === original.ino;
 }
 
-function sameVersion(current: Stats, original: Stats) {
+export function sameVersion(current: Stats, original: Stats) {
   return (
     sameInode(current, original) &&
     current.isFile() &&
@@ -45,16 +45,40 @@ function sameVersion(current: Stats, original: Stats) {
   );
 }
 
-// Limit reads to the size of the validated file. Compilers and editors
-// may replace or extend files between the directory lookup and open().
-export async function readBytes(cwd: string, path: string) {
-  const { file, stat } = await checked(cwd, path);
-  const fd = await open(
+export function openForRead(file: string) {
+  return open(
     file,
     constants.O_RDONLY |
       (constants.O_NOFOLLOW ?? 0) |
       (constants.O_NONBLOCK ?? 0),
   );
+}
+
+// Limit reads to the size of the validated file. Compilers and editors
+// may replace or extend files between the directory lookup and open().
+export async function readExactBytes(
+  fd: FileHandle,
+  size: number,
+  onEarlyEnd: () => Error,
+) {
+  const bytes = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesRead } = await fd.read(
+      bytes,
+      offset,
+      bytes.length - offset,
+      offset,
+    );
+    if (bytesRead === 0) throw onEarlyEnd();
+    offset += bytesRead;
+  }
+  return bytes;
+}
+
+export async function readBytes(cwd: string, path: string) {
+  const { file, stat } = await checked(cwd, path);
+  const fd = await openForRead(file);
   const changed = () =>
     Error("ファイルが読み込み中に変更されました。開き直してください。");
   const verify = async () => {
@@ -62,18 +86,7 @@ export async function readBytes(cwd: string, path: string) {
   };
   try {
     await verify();
-    const bytes = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await fd.read(
-        bytes,
-        offset,
-        bytes.length - offset,
-        offset,
-      );
-      if (bytesRead === 0) throw changed();
-      offset += bytesRead;
-    }
+    const bytes = await readExactBytes(fd, stat.size, changed);
     await verify();
     return bytes;
   } finally {

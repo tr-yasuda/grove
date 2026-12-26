@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 import {
   canMerge,
   completeChecks,
   withMerge,
 } from "../src/modules/github/policy.ts";
 const spec = "specs/Github.qnt";
-quint("typecheck", spec);
+typecheckQuint(spec);
 const cases: { expression: string; actual: string }[] = [];
 for (let mask = 0; mask < 16; mask++) {
   cases.push({
@@ -47,16 +47,10 @@ async function compareDispatch(busy: boolean) {
 // Compare while the first PR is held and again after the slot is released.
 await withMerge(first, () => compareDispatch(true));
 await compareDispatch(false);
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const outputs = quintLines(
   spec + "::Github",
   ...cases.map(({ expression }) => expression),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(outputs.length, cases.length);
 cases.forEach(({ expression, actual }, index) =>
   assert.equal(outputs[index], actual, expression),
