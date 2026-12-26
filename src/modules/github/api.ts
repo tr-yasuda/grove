@@ -207,6 +207,7 @@ export function githubApi(
         ...info,
         id,
         link: sessionLink(store.db, id),
+        appliedVersions: delivery.appliedVersions(id),
         ...delivery.pending(id),
       };
     },
@@ -287,8 +288,8 @@ export function githubApi(
       }
       return session;
     },
-    githubAcknowledge(id: string, receipt: string) {
-      delivery.acknowledge(id, receipt);
+    githubAcknowledge(id: string, receipt: string, applied = true) {
+      delivery.acknowledge(id, receipt, applied);
       notify(id);
     },
     async githubExecute(
@@ -299,7 +300,14 @@ export function githubApi(
       draftVersion?: string,
     ) {
       const session = requireAvailableSession(id);
-      const label = `${repo} ${actionTarget(action)} · ${action.kind}`;
+      const label = [
+        `${repo} ${actionTarget(action)}`,
+        action.kind,
+        action.kind === "review" ? action.event : undefined,
+        viewer ? `GitHub ID ${viewer}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       try {
         const send = () =>
           delivery.execute(

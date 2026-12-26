@@ -260,6 +260,7 @@ it("再実行の結果が不明なら結果確認を受け付けるまで再実�
     "githubAcknowledge",
     "session-a",
     "owner/repo run 1234 · rerun",
+    false,
   ]);
 });
 
@@ -604,6 +605,7 @@ it("作業先が読めない場合も前回の送信記録を確認できる", a
     "githubAcknowledge",
     session.id,
     "review #12",
+    false,
   ]);
 });
 
@@ -634,7 +636,7 @@ it.each([
       if (key === "githubViewer") return viewer;
       if (key === "githubExecute") {
         draftVersion = args[4];
-        uncertain = "createDraft";
+        uncertain = "createPull";
         throw Error("切断");
       }
       if (key === "githubAcknowledge") {
@@ -658,7 +660,7 @@ it.each([
     fireEvent.click(screen.getByRole("button", { name: "Draft PR を確認" }));
     await screen.findByText(viewer.login);
     fireEvent.click(screen.getByRole("button", { name: "実行する" }));
-    await screen.findByText("createDraft");
+    await screen.findByText("createPull");
     expect(draftVersion).toEqual(expect.any(String));
     if (edited) fireEvent.change(body(), { target: { value: "追記した本文" } });
     pane.unmount();
@@ -672,3 +674,37 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+it("強制終了で反映済みの古い下書きが戻っても公開欄に復元しない", async () => {
+  const version = crypto.randomUUID();
+  const key =
+    "draft:github:pull:" +
+    JSON.stringify([session.id, "owner/repo", "feature", null]);
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version,
+      value: { base: "main", title: "公開済み", body: "反映済み" },
+    }),
+  );
+  const invoke = vi.fn(async (key) => {
+    if (key === "githubLocal")
+      return {
+        id: session.id,
+        repositories: ["owner/repo"],
+        pushRepositories: ["owner/repo"],
+        branch: "feature",
+        head: run.headSha,
+        appliedVersions: [version],
+      };
+    if (key === "githubOverview")
+      return { pulls: [], issues: [], runs: [], incomplete: false };
+    throw Error(key);
+  });
+  renderPanel(invoke);
+  fireEvent.click(await screen.findByRole("button", { name: "公開" }));
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: "PR のタイトル" })
+      .value,
+  ).toBe("");
+});

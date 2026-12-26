@@ -7,7 +7,7 @@ import { GitHubConfirmationDialog } from "./GitHubConfirmationDialog.tsx";
 import { focusGitHubHeading, GitHubQueryStatus } from "./GitHubFeedback.tsx";
 import { GitHubRepository } from "./GitHubRepository.tsx";
 import type { Confirmation } from "./confirmation.ts";
-import { recoverGitHubDraft } from "./useGitHubDraft.ts";
+import { discardAppliedDrafts } from "./useGitHubDraft.ts";
 import { useGitHubCommands } from "./useGitHubCommands.ts";
 import { useGitHubQuery } from "./useGitHubQuery.ts";
 
@@ -25,7 +25,12 @@ export function GitHubPanel(props: Props) {
 function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
-  const load = useCallback(() => call("githubLocal", session.id), [session.id]);
+  const load = useCallback(async () => {
+    const info = await call("githubLocal", session.id);
+    if ("appliedVersions" in info)
+      discardAppliedDrafts(session.id, info.appliedVersions);
+    return info;
+  }, [session.id]);
   const local = useGitHubQuery(load, revision);
   const commands = useGitHubCommands(session.id, refresh);
   const [selectedRepo, setSelectedRepo] = useState<string>();
@@ -152,14 +157,16 @@ function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
                     const receipt = pending?.uncertain;
                     if (receipt)
                       void commands.run(async () => {
-                        if (pending?.draftVersion) {
-                          await recoverGitHubDraft(
-                            session.id,
+                        await call(
+                          "githubAcknowledge",
+                          session.id,
+                          receipt,
+                          applied,
+                        );
+                        if (applied && pending?.draftVersion)
+                          discardAppliedDrafts(session.id, [
                             pending.draftVersion,
-                            applied,
-                          );
-                        }
-                        await call("githubAcknowledge", session.id, receipt);
+                          ]);
                       });
                   }}
                 >

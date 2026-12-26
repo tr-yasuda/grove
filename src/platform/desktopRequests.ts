@@ -64,7 +64,7 @@ const requestSchemas = {
       ([, , action, viewer]) =>
         ["push", "pushToPull"].includes(action.kind) === (viewer === undefined),
     ),
-  githubAcknowledge: z.tuple([sessionId, referenceId]),
+  githubAcknowledge: z.tuple([sessionId, referenceId, z.boolean().optional()]),
   githubCreate: z
     .tuple([
       sessionId,

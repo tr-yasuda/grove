@@ -41,12 +41,9 @@ function clearDraft(key: string, version: string, applied: boolean) {
   clearedDrafts.dispatchEvent(new CustomEvent(key, { detail: version }));
 }
 
-export async function recoverGitHubDraft(
-  sessionId: string,
-  version: string,
-  applied: boolean,
-) {
-  if (!applied) return;
+export function discardAppliedDrafts(sessionId: string, versions: string[]) {
+  if (!versions.length) return;
+  const applied = new Set(versions);
   const scope = "[" + JSON.stringify(sessionId) + ",";
   const prefixes = [
     "draft-github-review:",
@@ -58,10 +55,11 @@ export async function recoverGitHubDraft(
     ...unsaved.keys(),
     ...Object.keys(localStorage),
   ])) {
-    if (prefixes.some((prefix) => key.startsWith(prefix)))
-      clearDraft(key, version, applied);
+    if (!prefixes.some((prefix) => key.startsWith(prefix))) continue;
+    const saved = envelope.safeParse(readDraft(key)).data;
+    if (saved && applied.has(saved.version))
+      clearDraft(key, saved.version, true);
   }
-  await window.grove.flushDraftStorage?.();
 }
 
 export function useGitHubDraft<T>(key: string, schema: z.ZodType<T>, empty: T) {

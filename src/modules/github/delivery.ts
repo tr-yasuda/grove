@@ -1,3 +1,4 @@
+import { atomic } from "../../persistence/migrations.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -33,9 +34,23 @@ export class GitHubDelivery {
         }
       : undefined;
   }
-  acknowledge(id: string, receipt: string) {
+  appliedVersions(id: string) {
+    return this.db
+      .prepare("SELECT version FROM github_applied WHERE sid=?")
+      .all(id)
+      .map((row) => z.uuid().parse(row.version));
+  }
+  acknowledge(id: string, receipt: string, applied = true) {
     if (this.active.has(id)) throw Error("操作中です。");
-    this.clear(id, receipt);
+    atomic(this.db, () => {
+      if (applied)
+        this.db
+          .prepare(
+            "INSERT INTO github_applied(sid,version) SELECT sid,draft_version FROM github_sends WHERE sid=? AND receipt=? AND draft_version IS NOT NULL",
+          )
+          .run(id, receipt);
+      this.clear(id, receipt);
+    });
   }
   private clear(id: string, receipt: string) {
     if (
@@ -53,7 +68,14 @@ export class GitHubDelivery {
   ) {
     if (!canExecute(this.active.has(id), !!this.uncertain(id)))
       throw Error("直前の操作の結果を確認してください。");
-    const receipt = label + " · " + randomUUID();
+    if (
+      draftVersion &&
+      this.db
+        .prepare("SELECT 1 FROM github_applied WHERE sid=? AND version=?")
+        .get(id, draftVersion)
+    )
+      throw Error("反映済みの下書きです。再読み込みしてください。");
+    const receipt = [label, new Date().toISOString(), randomUUID()].join(" · ");
     this.db
       .prepare(
         "INSERT INTO github_sends(sid,receipt,draft_version) VALUES(?,?,?)",

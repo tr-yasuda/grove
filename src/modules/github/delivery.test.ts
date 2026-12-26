@@ -38,12 +38,20 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     expect(delivery.pending("a")?.draftVersion).toBe(draftVersion);
     expect(receipt).toContain("org/test #4 reply");
     expect(() => delivery.acknowledge("a", "old")).toThrow("確認対象");
-    delivery.acknowledge("a", receipt);
+    delivery.acknowledge("a", receipt, false);
+    expect(delivery.appliedVersions("a")).toEqual([]);
     await expect(
       delivery.execute("a", "org/test #4 reply", post, draftVersion),
     ).rejects.toThrow("通信切断");
     expect(() => delivery.acknowledge("a", receipt)).toThrow("確認対象");
-    delivery.acknowledge("a", delivery.uncertain("a")!);
+    delivery.acknowledge("a", delivery.uncertain("a")!, true);
+    store.db.close();
+    store = new Store(path);
+    delivery = new GitHubDelivery(store.db);
+    expect(delivery.appliedVersions("a")).toEqual([draftVersion]);
+    await expect(
+      delivery.execute("a", "reply", post, draftVersion),
+    ).rejects.toThrow("反映済み");
     const sent = await delivery.execute(
       "a",
       "org/test #4 reply",

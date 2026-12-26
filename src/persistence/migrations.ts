@@ -44,6 +44,7 @@ export function migrateAndRecover(database: DatabaseSync) {
  ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  PRAGMA user_version=4;`);
     database.exec(`CREATE TABLE IF NOT EXISTS github_sends(sid TEXT PRIMARY KEY REFERENCES sessions,receipt TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS github_applied(sid TEXT NOT NULL REFERENCES sessions,version TEXT NOT NULL,PRIMARY KEY(sid,version));
  CREATE TABLE IF NOT EXISTS initial_drafts(sid TEXT PRIMARY KEY,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS github_links(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS session_forks(

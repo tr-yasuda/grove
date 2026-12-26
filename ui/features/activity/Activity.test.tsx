@@ -478,12 +478,13 @@ it.each([null, "編集済み", ""])(
     const invoke = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("grove", { invoke });
     HTMLElement.prototype.scrollTo = vi.fn();
+    const id = "from-issue-" + String(saved);
     if (saved !== null)
-      localStorage.setItem("draftfrom-issue", JSON.stringify(saved));
+      localStorage.setItem("draft" + id, JSON.stringify(saved));
     const panel = render(
       <Activity
         session={{
-          id: "from-issue",
+          id: id,
           name: "work",
           repo: "repo",
           cwd: "tree",
@@ -500,7 +501,7 @@ it.each([null, "編集済み", ""])(
     panel.rerender(
       <Activity
         session={{
-          id: "from-issue",
+          id: id,
           name: "work",
           repo: "repo",
           cwd: "tree",
@@ -513,7 +514,7 @@ it.each([null, "編集済み", ""])(
           asks: [],
           notes: [],
           points: [],
-          initialDraft: { id: "from-issue", body: "Issue #8 本文" },
+          initialDraft: { id: id, body: "Issue #8 本文" },
         }}
         rev="rev"
         page={vi.fn()}
@@ -523,10 +524,10 @@ it.each([null, "編集済み", ""])(
     expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
       saved ?? "Issue #8 本文",
     );
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("initialDraftStored", "from-issue"),
-    );
-    expect(localStorage.getItem("draftfrom-issue")).toBe(
+    expect(
+      invoke.mock.calls.filter(([key]) => key === "initialDraftStored"),
+    ).toHaveLength(saved === null ? 0 : 1);
+    expect(localStorage.getItem("draft" + id)).toBe(
       JSON.stringify(saved ?? "Issue #8 本文"),
     );
   },
@@ -660,9 +661,7 @@ it("容量不足の間に編集した Issue の下書きを開き直したとき
     expect(localStorage.getItem("draftretry-issue")).toBe(
       JSON.stringify("最新の編集"),
     );
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("initialDraftStored", "retry-issue"),
-    );
+    expect(invoke).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
   }
