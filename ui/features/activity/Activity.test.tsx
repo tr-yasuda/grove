@@ -443,17 +443,15 @@ it.each([
       tree: "a".repeat(40),
       until: 10,
     };
-    const invoke = vi
-      .fn()
-      .mockResolvedValue([
-        {
-          kind: "assistant",
-          sid: origin.source,
-          text: "親の応答",
-          time: 1,
-          seq: 10,
-        },
-      ]);
+    const invoke = vi.fn().mockResolvedValue([
+      {
+        kind: "assistant",
+        sid: origin.source,
+        text: "親の応答",
+        time: 1,
+        seq: 10,
+      },
+    ]);
     vi.stubGlobal("grove", { invoke });
     render(
       <Activity
