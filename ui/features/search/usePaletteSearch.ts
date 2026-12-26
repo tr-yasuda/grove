@@ -25,11 +25,13 @@ type Options = {
   meta?: Meta;
   commands: boolean;
   bindings: typeof shortcuts;
+  plugins?: Result[];
 };
 export function usePaletteSearch({
   sessions,
   meta,
   commands,
+  plugins,
   bindings,
 }: Options) {
   const [selection, setSelection] = useState({
@@ -47,7 +49,10 @@ export function usePaletteSearch({
     searchInput = useRef<HTMLInputElement>(null);
   // Snapshot these on open or metadata refresh. Streaming session updates
   // must not continually cancel an in-flight search.
-  const readPaletteContext = useEffectEvent(() => ({ bindings, sessions }));
+  const readPaletteContext = useEffectEvent(() => ({
+    bindings,
+    sessions,
+  }));
   useEffect(() => {
     const { bindings, sessions } = readPaletteContext();
     // oxlint-disable-next-line react/set-state-in-effect -- Clear errors from the previous worker request before displaying new results.
@@ -57,6 +62,7 @@ export function usePaletteSearch({
       label,
       alias: ja(label),
     }));
+    for (const plugin of plugins ?? []) commandEntries.push(plugin);
     const publishResults = (query: string, matches: Result[]) => {
       setSelection((previous) => {
         const active =
@@ -189,7 +195,7 @@ export function usePaletteSearch({
       searchWorker.onerror = releaseWorker;
       searchWorker.onmessageerror = releaseWorker;
     };
-  }, [commands, meta?.files, meta?.branches, meta?.trees]);
+  }, [commands, plugins, meta?.files, meta?.branches, meta?.trees]);
 
   return {
     results,

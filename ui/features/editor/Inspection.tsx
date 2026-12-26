@@ -1,5 +1,8 @@
+import { ActivePlugins, markdown } from "../plugins/bundled.ts";
+import { PluginPreview } from "../plugins/PluginPreview.tsx";
+import type { Installed } from "../plugins/installation.ts";
 import type { editor } from "monaco-editor/editor/editor.api.js";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, useContext } from "react";
 import { call } from "../../shared/bridge.ts";
 import { showIssues } from "./editorTools.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
@@ -7,35 +10,58 @@ import { Format, Preview, Problem, Run } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 const DocumentPreview = lazy(() => import("../preview/Preview.tsx"));
+type PreviewProvider = "sql" | Installed;
+type PreviewState = { provider: PreviewProvider; text: string };
+
 export function useInspection(
   path: string,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
 ) {
   const [issues, report] = useState<editor.IMarker[]>([]);
   const [visible, setIssuesVisible] = useState(false);
-  const [preview, setPreview] = useState<string>();
+  const plugins = useContext(ActivePlugins);
+  const lowerPath = path.toLowerCase();
+  const providers: PreviewProvider[] = plugins.filter(({ plugin }) =>
+    plugin.preview.some((extension) => lowerPath.endsWith("." + extension)),
+  );
+  if (lowerPath.endsWith(".sql")) providers.unshift("sql");
+  const [preview, setPreview] = useState<PreviewState>();
   const [waiting, setWaiting] = useState(false);
-  const sql = /\.sql$/i.test(path);
+  const visiblePreview =
+    preview && providers.includes(preview.provider) ? preview : undefined;
+  if (preview && !visiblePreview) setPreview(undefined);
+
+  function togglePreview(provider: PreviewProvider) {
+    const text = pane.current?.getValue();
+    setPreview(
+      visiblePreview?.provider === provider || text === undefined
+        ? undefined
+        : { provider, text },
+    );
+  }
+
   const toolbar = (
     <>
-      {(/\.(md|markdown)$/i.test(path) || sql) && (
-        <button
-          className={editorAction}
-          type="button"
-          onClick={() =>
-            setPreview(
-              preview === undefined ? pane.current?.getValue() : undefined,
-            )
-          }
-        >
-          <Preview />
-          {preview !== undefined
-            ? tr("閉じる", "Close")
-            : sql
-              ? tr("一時DBで実行", "Run in memory")
-              : tr("プレビュー", "Preview")}
-        </button>
-      )}
+      {providers.map((provider) => {
+        const plugin = provider === "sql" ? undefined : provider.plugin;
+        let label = tr("プレビュー", "Preview");
+        if (visiblePreview?.provider === provider)
+          label = tr("閉じる", "Close");
+        else if (!plugin) label = tr("一時DBで実行", "Run in memory");
+        else if (plugin.id !== markdown.id) label = plugin.name;
+        return (
+          <button
+            key={plugin?.id ?? "sql"}
+            type="button"
+            className={editorAction}
+            title={plugin?.name}
+            onClick={() => togglePreview(provider)}
+          >
+            <Preview />
+            {label}
+          </button>
+        );
+      })}
       {/\.java$/i.test(path) && (
         <button
           className={editorAction}
@@ -124,11 +150,18 @@ export function useInspection(
               ))}
         </div>
       )}
-      {preview !== undefined && (
-        <Suspense>
-          <DocumentPreview text={preview} sql={sql} />
-        </Suspense>
-      )}
+      {visiblePreview &&
+        (visiblePreview.provider === "sql" ? (
+          <Suspense>
+            <DocumentPreview text={visiblePreview.text} sql />
+          </Suspense>
+        ) : (
+          <PluginPreview
+            key={visiblePreview.provider.plugin.id}
+            entry={visiblePreview.provider}
+            text={visiblePreview.text}
+          />
+        ))}
     </>
   );
   return { toolbar, panel, report, closePreview: () => setPreview(undefined) };

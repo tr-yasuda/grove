@@ -449,6 +449,7 @@ export function useWorkspace() {
     target,
     setTargetRevision,
     changes,
+    comparisonReady,
     editing,
     dir,
     setDirectory,

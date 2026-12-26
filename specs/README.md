@@ -122,3 +122,7 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 | 1・5             | [Submission](Submission.qnt)           |     54 | 送信応答を待つ間に画面や下書きが変化しても、新しい編集と閲覧位置を保護する。同文の再入力・同一履歴への再訪を含めて探索し、4つの真偽値の16組をsubmissionResultと照合。画面・編集世代の更新自体はActivity.test.tsxで検査        |
 
 状態数と反例の確認は `pnpm run specs`、入力の再生は `pnpm exec vitest run test/search-gesture.test.ts`。既存のLean 4との照合はライフサイクル・登録・復旧に限定する。OSの実際のキー配送、ディスプレイの配置、ファイルシステムの耐久性、描画や検索の所要時間は、モデル内の仮定だけで合否を決めず別途実測する。
+
+## プラグインの有効範囲
+
+[Plugins.qnt](Plugins.qnt) は未導入、初版、更新版とプロジェクト A・B の有効状態を扱う。導入、更新、A の切り替え、切り戻し、削除、失敗の 6 操作を固定シードで 100 系列、各最大 30 ステップ検査する。[plugins.ts](plugins.ts) が未導入に加え、初版・更新版・切り戻した初版で A の有効・無効を区別し、計 7 状態について 42 通りを Quint の結果と照合する。切り戻した初版は更新版へ戻せるため、導入直後の初版とは別に検査する。失敗は状態を変えない操作としてモデル化し、実際の保存失敗と起動失敗は [ブラウザー試験](../test/plugins.ts) で確認する。

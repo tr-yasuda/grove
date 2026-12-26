@@ -1,3 +1,4 @@
+import { pluginCatalog } from "./platform/pluginCatalog.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
 import { acquireProfile } from "./persistence/lease.ts";
@@ -81,6 +82,7 @@ export async function start() {
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
+    pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
