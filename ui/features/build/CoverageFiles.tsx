@@ -1,10 +1,12 @@
 import { useId, useState } from "react";
 import { tr } from "../../shared/ja.ts";
+import { CoverageFileEntry } from "./CoverageFileEntry.tsx";
+import type { JaCoCoFile } from "./jacoco.ts";
 import type { LcovFile } from "./lcov.ts";
 
 const FILES_PER_PAGE = 20;
 
-export function CoverageFiles({ files }: { files: LcovFile[] }) {
+export function CoverageFiles({ files }: { files: (LcovFile | JaCoCoFile)[] }) {
   const filesGroup = useId();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -39,53 +41,32 @@ export function CoverageFiles({ files }: { files: LcovFile[] }) {
         </label>
       )}
       <output className="mb-1 block text-xs text-grove-dim">
-        {matching.length === 0
-          ? tr("一致するファイルがありません。", "No matching files.")
-          : tr(
-              `${matching.length} ファイル`,
-              `${matching.length} ${matching.length === 1 ? "file" : "files"}`,
-            )}
+        {files.length === 0
+          ? tr(
+              "ソースファイルの記録がありません。",
+              "No source files in the report.",
+            )
+          : matching.length === 0
+            ? tr("一致するファイルがありません。", "No matching files.")
+            : tr(
+                `${matching.length} ファイル`,
+                `${matching.length} ${matching.length === 1 ? "file" : "files"}`,
+              )}
       </output>
-      {visible.map(({ path, lineCount, missedCount, missedRanges }) => {
-        const label = (
-          <>
-            <code className="whitespace-pre-wrap">{path}</code>
-            <span className="ml-2 text-xs text-grove-dim">
-              {lineCount
-                ? tr(
-                    `未実行 ${missedCount} / ${lineCount} 行`,
-                    `${missedCount} of ${lineCount} lines missed`,
-                  )
-                : tr("行の計測記録なし", "No line data")}
-            </span>
-          </>
-        );
-        if (missedCount === 0) {
-          return (
-            <div
-              key={path}
-              className="border-t border-grove-line py-2 wrap-anywhere"
-            >
-              {label}
-            </div>
-          );
-        }
-        const lines = missedRanges.join(", ");
-        return (
-          <details
-            name={filesGroup}
-            key={path}
-            className="border-t border-grove-line"
-          >
-            <summary className="cursor-pointer py-2 wrap-anywhere">
-              {label}
-            </summary>
-            <p className="max-h-40 overflow-auto pb-2 wrap-anywhere">
-              {tr(`未実行の行 ${lines}`, `Uncovered lines: ${lines}`)}
-            </p>
-          </details>
-        );
-      })}
+      {visible.map((file) => (
+        <CoverageFileEntry
+          key={
+            "groupPath" in file
+              ? JSON.stringify([
+                  file.groupPath.map(({ position }) => position),
+                  file.path,
+                ])
+              : file.path
+          }
+          file={file}
+          detailsGroup={filesGroup}
+        />
+      ))}
       {pageCount > 1 && (
         <nav
           aria-label={tr("レポートのページ", "Report pages")}
