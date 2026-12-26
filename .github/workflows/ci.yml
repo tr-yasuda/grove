@@ -175,7 +175,7 @@ jobs:
         with:
           name: linux-x64
           path: release/assets
-      - name: 開発版を公開するか安定版の下書きを作成する
+      - name: 開発版を公開するか安定版のタグを作成する
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

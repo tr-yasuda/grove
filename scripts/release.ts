@@ -27,7 +27,7 @@ function nextRelease(version: string) {
     : feature
       ? [major, minor + 1, 0]
       : [major, minor, patch + 1];
-  return { version: next.join("."), subjects };
+  return next.join(".");
 }
 
 function updateManifest(version: string) {
@@ -40,17 +40,13 @@ function updateManifest(version: string) {
 
 function prepare() {
   if (git("status", "--porcelain")) throw Error("未コミットの変更があります。");
-  const { version, subjects } = nextRelease(versionAt("HEAD"));
+  const version = nextRelease(versionAt("HEAD"));
   const previous = existsSync("CHANGELOG.md")
     ? readFileSync("CHANGELOG.md", "utf8")
     : "";
-  const entries = subjects
-    .split("\n")
-    .map((subject) => "- " + subject)
-    .join("\n");
   writeFileSync(
     "CHANGELOG.md",
-    ("## v" + version + "\n\n" + entries + "\n\n" + previous).trimEnd() + "\n",
+    ("## v" + version + "\n\n" + previous).trimEnd() + "\n",
   );
   updateManifest(version);
   process.stdout.write("v" + version + "\n");
@@ -66,7 +62,7 @@ function plan() {
   if (after[changed] < before[changed])
     throw Error("以前の版に戻すことはできません。");
   const tag = "v" + version;
-  if (!git("show", "HEAD:CHANGELOG.md").startsWith("## " + tag + "\n"))
+  if (git("show", "HEAD:CHANGELOG.md").split("\n")[0] !== "## " + tag)
     throw Error("CHANGELOG.md の先頭に対象の版がありません。");
   return tag;
 }

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-test("main の通常の変更は開発版、版を更新した変更は安定版の下書きにする", () => {
+test("main の通常の変更は開発版、版を更新した変更は安定版にする", () => {
   const cwd = mkdtempSync(join(tmpdir(), "grove-release-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -36,9 +36,7 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
     expect(
       JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version,
     ).toBe("0.1.1");
-    expect(readFileSync(join(cwd, "CHANGELOG.md"), "utf8")).toContain(
-      "fix: 履歴を復元する",
-    );
+    expect(readFileSync(join(cwd, "CHANGELOG.md"), "utf8")).toBe("## v0.1.1\n");
     commit("chore: 版を更新する");
     expect(run("plan")).toBe("v0.1.1");
     git("tag", "v0.1.1");
