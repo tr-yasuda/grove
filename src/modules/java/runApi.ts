@@ -73,6 +73,10 @@ export class JavaRuns {
     await Promise.all([...this.runs.values()].map((run) => run.completion));
   }
 
+  forgetApproval(session: string) {
+    this.requests.delete(session);
+  }
+
   resetRequests() {
     this.requests.clear();
     for (const run of this.runs.values())

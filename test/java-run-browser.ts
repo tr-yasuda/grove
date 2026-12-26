@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
+import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -28,6 +29,8 @@ try {
   await mkdir(join(repo, "src/example"), { recursive: true });
   await writeFile(join(repo, javaRunPath), javaDebugSource);
   await writeFile(join(repo, "notes.txt"), "別のファイル\n");
+  const nodeSource = 'console.log("output\\n".repeat(80));';
+  await writeFile(join(repo, "before.js"), nodeSource);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
   git("init", "-q");
   git("add", ".");
@@ -39,6 +42,23 @@ try {
     const ja = locale === "ja";
     const text = (japanese: string, english: string) =>
       ja ? japanese : english;
+    if (!ja) {
+      const preview = await service.api.prepareNodeRun(
+        session.id,
+        "before.js",
+        {
+          args: [],
+          mode: "run",
+          version: fileTextVersion(nodeSource),
+          breakpoints: [],
+        },
+      );
+      assert(preview.kind === "ready");
+      assert.equal(
+        service.api.startNodeRun(session.id, preview.token).kind,
+        "started",
+      );
+    }
     const page = await browser.newPage({
       viewport: { width: ja ? 1440 : 940, height: 790 },
     });
@@ -74,6 +94,14 @@ try {
       { language: locale, id: session.id, path: javaRunPath },
     );
     await page.goto(new URL("../dist/index.html", import.meta.url).href);
+    const previousRun = page.getByRole("region", {
+      name: "Node.js run",
+      exact: true,
+    });
+    if (!ja)
+      await previousRun
+        .getByRole("button", { name: "Close run result" })
+        .waitFor();
     const title = text("Java を実行またはデバッグ", "Run or debug Java");
     const run = page
       .getByRole("button", { name: title, exact: true })
@@ -123,6 +151,18 @@ try {
     await panel
       .getByText(text("一時停止中", "Paused"), { exact: true })
       .waitFor();
+    if (!ja) {
+      await page.setViewportSize({ width: 940, height: 640 });
+      if (screenshot) await page.screenshot({ path: `${screenshot}-both.png` });
+      const height = await page
+        .locator(".gc-file-host")
+        .evaluate((el) => el.getBoundingClientRect().height);
+      assert(height >= 140, `停止中のソースを表示する高さが ${height}px です`);
+      await previousRun
+        .getByRole("button", { name: "Close run result" })
+        .click();
+      await page.setViewportSize({ width: 940, height: 790 });
+    }
     const stack = panel.getByRole("region", {
       name: text("コールスタック", "Call stack"),
     });

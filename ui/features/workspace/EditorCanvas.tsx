@@ -1,4 +1,6 @@
+import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import { lazy, Suspense, useState } from "react";
+import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
 import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
@@ -12,7 +14,7 @@ const Code = lazy(async () => {
   return { default: (await import("./Code.tsx")).Code };
 });
 
-const canvasClass =
+const editorCanvasClass =
   "canvas flex flex-col [&>:first-child]:min-h-0 [&>:first-child]:flex-1";
 
 type Canvas = ReturnType<typeof useWorkspace>["canvas"];
@@ -49,7 +51,7 @@ export function EditorCanvas({
   const [javaRunRevision, refreshJavaRun] = useState(0);
   const javaRunPanel = id && (
     <JavaRunPanel
-      key={id}
+      key={`java:${id}`}
       session={id}
       revision={javaRunRevision}
       openLocation={(location, signal) =>
@@ -57,9 +59,23 @@ export function EditorCanvas({
       }
     />
   );
+  const [nodeLaunch, refreshNodeRun] = useState<{
+    session: string;
+    started?: NodeRunState;
+  }>();
+  const nodeRun = id && (
+    <NodeRunPanel
+      key={id}
+      session={id}
+      launch={nodeLaunch?.session === id ? nodeLaunch : undefined}
+      openLocation={(location, signal) =>
+        canvas.openWorktreeLocation(location, undefined, signal)
+      }
+    />
+  );
   if (warning)
     return (
-      <div className={canvasClass}>
+      <div className={editorCanvasClass}>
         <div className="blank flex-col px-[16px]">
           <Problem aria-hidden="true" />
           <div role="alert" className="max-h-1/2 overflow-auto wrap-anywhere">
@@ -71,10 +87,11 @@ export function EditorCanvas({
           </button>
         </div>
         {javaRunPanel}
+        {nodeRun}
       </div>
     );
   return (
-    <div className={canvasClass}>
+    <div className={editorCanvasClass}>
       <Suspense
         fallback={
           <div className="hint">
@@ -128,6 +145,9 @@ export function EditorCanvas({
               }}
               onSave={compiled ? undefined : saveFile}
               onJavaRunChange={() => refreshJavaRun((revision) => revision + 1)}
+              onNodeRunChange={(started) =>
+                refreshNodeRun({ session: id, started })
+              }
               originContext={
                 editing
                   ? undefined
@@ -182,6 +202,7 @@ export function EditorCanvas({
         )}
       </Suspense>
       {javaRunPanel}
+      {nodeRun}
     </div>
   );
 }

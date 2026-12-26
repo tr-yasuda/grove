@@ -82,12 +82,16 @@ export async function start() {
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
   );
-  function resetEditorRequests() {
+  function resetRendererRequests() {
     service.cancelEslintChecks();
     service.resetJavaRunRequests();
+    service.cancelPrettierFormats();
+    service.cancelNodeRuns();
     service.resetHttpRequests();
+    service.resetReplacementPreview();
+    service.cancelComposeRequests();
   }
-  wc.on("did-navigate", resetEditorRequests);
+  wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
@@ -130,6 +134,11 @@ export async function start() {
         key === "stageConflict" ||
         key === "partialApply" ||
         key === "partialUndo" ||
+        key === "previewTextReplacement" ||
+        key === "applyTextReplacement" ||
+        key === "textReplacementStatus" ||
+        key === "readTextReplacementBackup" ||
+        key === "restoreTextReplacement" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
@@ -149,7 +158,8 @@ export async function start() {
       : "";
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
-  const hasRunningTasks = () => service.tasks.size > 0 || service.hasJavaRuns;
+  const hasRunningTasks = () =>
+    service.tasks.size > 0 || service.hasJavaRuns || service.hasActiveNodeRuns;
   win.on("close", (e) => {
     const running = hasRunningTasks();
     discardKnownOutcomes = !running && service.hasPendingOutcomes;
@@ -173,7 +183,7 @@ export async function start() {
       e.preventDefault();
   });
   wc.on("render-process-gone", (_, details) => {
-    resetEditorRequests();
+    resetRendererRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
     const running = hasRunningTasks();
     const choice = dialog.showMessageBoxSync(win, {
@@ -181,7 +191,7 @@ export async function start() {
       detail: pendingWarning(),
       message: running
         ? dialogText(
-            "表示プロセスが終了しました。実行中のタスクは継続しています。",
+            "表示プロセスが終了しました。画面を再読み込みして、タスクの実行状態を確認してください。",
           )
         : dialogText("表示プロセスが終了しました。"),
       buttons: [

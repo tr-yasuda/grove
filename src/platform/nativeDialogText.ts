@@ -11,8 +11,8 @@ const englishDialogs = {
   "実行結果を保存せずに終了しますか？": "Quit without saving results?",
   中断して終了: "Stop and quit",
   保存せずに終了: "Quit without saving",
-  "表示プロセスが終了しました。実行中のタスクは継続しています。":
-    "The window crashed. Your tasks are still running.",
+  "表示プロセスが終了しました。画面を再読み込みして、タスクの実行状態を確認してください。":
+    "The window crashed. Reload the window to check the status of your tasks.",
   "表示プロセスが終了しました。": "The window crashed.",
   画面を再読み込み: "Reload window",
   閉じる: "Close",

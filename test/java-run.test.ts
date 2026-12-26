@@ -145,6 +145,20 @@ test(
 );
 
 test(
+  "アーカイブしたセッションを戻しても以前の起動確認を再利用できない",
+  { skip },
+  async (context) => {
+    const { request, session, prepare, state } = await fixture(context);
+    const review = await prepare();
+    await request("archive", session.id, true);
+    await request("archive", session.id, false);
+    assert.equal(request("startJavaRun", session.id, review.approval), false);
+    assert.equal(state(), undefined);
+    assert.notEqual((await prepare()).approval, review.approval);
+  },
+);
+
+test(
   "他のセッションと置き換えられた確認を拒否し、保存版が変わったら実行しない",
   { skip, timeout: 35000 },
   async (context) => {
