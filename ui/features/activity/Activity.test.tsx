@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useSubmission } from "./useSubmission.ts";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import {
@@ -598,3 +599,33 @@ it.each([
     expect(document.activeElement).toBe(expected);
   },
 );
+
+it("容量不足の間に編集した Issue の下書きを開き直したときに再保存する", async () => {
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  vi.spyOn(window, "alert").mockImplementation(() => {});
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw Error("quota");
+    });
+  const openDraft = () =>
+    renderHook(() => useSubmission("retry-issue", "初期本文"));
+  try {
+    const first = openDraft();
+    act(() => first.result.current.setDraft("最新の編集"));
+    expect(invoke).not.toHaveBeenCalled();
+    first.unmount();
+    storage.mockRestore();
+    const second = openDraft();
+    expect(second.result.current.draft).toBe("最新の編集");
+    expect(localStorage.getItem("draftretry-issue")).toBe(
+      JSON.stringify("最新の編集"),
+    );
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("initialDraftStored", "retry-issue"),
+    );
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

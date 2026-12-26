@@ -51,6 +51,8 @@ class SessionSubmission {
 
   restoreInitialDraft(text: string) {
     if (!this.editVersion && readPreference(this.key) === null) this.edit(text);
+    else if (!this.stored)
+      this.stored = writePreference(this.key, this.snapshot.draft);
     return this.stored && typeof readPreference(this.key) === "string";
   }
 
