@@ -1,5 +1,10 @@
 // 同じファイルを実装とテストの両方に指定しても、片方の解除で他方は残る。
 module QuintIntegration {
+  // 0=照合前に保存され起動拒否、1=照合した版を起動、2=別の版を誤って起動。
+  pure def launch(savedBefore: bool, unlocked: bool): int =
+    if (savedBefore) 0 else if (unlocked) 2 else 1
+  pure def sameVersion(unlocked: bool): bool =
+    Set(true,false).forall(savedBefore => launch(savedBefore,unlocked) != 2)
   pure val ops = Set(0,1,2,3)
   pure def edit(links:Set[int], op:int, fault:bool):Set[int] =
     if (op<2) links.union(Set(op))

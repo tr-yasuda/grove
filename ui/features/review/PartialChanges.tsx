@@ -33,10 +33,13 @@ export function PartialChanges(props: Props) {
 function PartialDialog({
   session,
   target,
-  path,
+  path: initialPath,
   refresh,
   close,
 }: Props & { close: () => void }) {
+  const [paths, setPaths] = useState<string[]>();
+  const [selected, setSelected] = useState(initialPath);
+  const path = selected || paths?.[0];
   const [preview, setPreview] = useState<Preview>();
   const [last, setLast] = useState<Last>();
   const [failure, setFailure] = useState("");
@@ -54,6 +57,20 @@ function PartialDialog({
       .catch((error) => {
         if (current) setFailure(String(error));
       });
+    void call("partialPaths", session, target)
+      .then((value) => {
+        if (current) setPaths(value);
+      })
+      .catch((error) => {
+        if (current) setFailure(String(error));
+      });
+    return () => {
+      current = false;
+      live.current = false;
+    };
+  }, [session, target]);
+  useEffect(() => {
+    let current = true;
     if (path)
       void call("partialPreview", session, path, target)
         .then((value) => {
@@ -64,7 +81,6 @@ function PartialDialog({
         });
     return () => {
       current = false;
-      live.current = false;
     };
   }, [session, path, target]);
   const hunk = preview?.hunks[index];
@@ -124,6 +140,38 @@ function PartialDialog({
             "Comparing the index and working file in this session, including your edits.",
           )}
         </p>
+        {paths && paths.length > 0 && (
+          <label className="bar">
+            {tr("部分操作の対象ファイル", "File for hunk actions")}
+            <select
+              className="min-w-0 flex-1"
+              value={path}
+              disabled={busy || !!action}
+              onChange={(event) => {
+                setPreview(undefined);
+                setIndex(0);
+                setFailure("");
+                setSelected(event.target.value);
+              }}
+            >
+              {initialPath && !paths.includes(initialPath) && (
+                <option value={initialPath}>{initialPath}</option>
+              )}
+              {paths.map((file) => (
+                <option key={file} value={file}>
+                  {file}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!path && !failure && (
+          <output>
+            {paths
+              ? tr("未ステージの変更はありません。", "No unstaged changes.")
+              : tr("読み込み中…", "Loading…")}
+          </output>
+        )}
         {failure && (
           <p role="alert" className="wrap-anywhere">
             {failure}

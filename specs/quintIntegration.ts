@@ -1,4 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { snapshot, withSnapshot, write } from "../src/git.ts";
+import { LocalJob } from "../src/modules/build/LocalJob.ts";
+import { quintJobs } from "../src/modules/build/quint.ts";
 import { z } from "zod";
 import { updateLinks, type SpecLink } from "../ui/features/quint/links.ts";
 import { quint } from "./quintCli.ts";
@@ -48,3 +55,59 @@ for (const [first, second, impl, test] of rows) {
   );
 }
 process.stdout.write("Quint の対応管理 16 ケースと誤った解除の反例を確認\n");
+
+const cwd = mkdtempSync(join(tmpdir(), "grove-quint-spec-"));
+try {
+  const path = "Counter.qnt";
+  const filePath = join(cwd, path);
+  const source = "module Counter {}";
+  writeFileSync(filePath, source);
+  execFileSync("git", ["init", "-q"], { cwd });
+  execFileSync("git", ["add", path], { cwd });
+  const [check] = await quintJobs(cwd, path, "safe");
+  const commands = ["sameVersion(false)", "sameVersion(true)"];
+  const expected = ["true", "false"];
+  for (const earlier of [true, false])
+    for (const unlocked of [true, false]) {
+      writeFileSync(filePath, source);
+      const save = () => write(cwd, path, source, source + "\n");
+      if (earlier) await save();
+      let pending: Promise<void> | undefined;
+      let observed = 0;
+      const stop = Error("起動直前");
+      const job = new LocalJob(cwd, check.key, () => {
+        observed = readFileSync(filePath, "utf8") === source ? 1 : 2;
+        throw stop;
+      });
+      const run = async () => {
+        const start = await job.prepareQuintUnderLock();
+        pending = save();
+        if (unlocked) await pending;
+        await start();
+      };
+      try {
+        if (unlocked) {
+          await snapshot(cwd);
+          await run();
+        } else await withSnapshot(cwd, undefined, run);
+        assert.fail("起動前の検査を通過しました");
+      } catch (error) {
+        if (error !== stop) assert.match(String(error), /変わりました/);
+      }
+      await pending;
+      assert.equal(readFileSync(filePath, "utf8"), source + "\n");
+      commands.push(`launch(${earlier},${unlocked})`);
+      expected.push(String(observed));
+    }
+  const output = quint(
+    "repl",
+    "-q",
+    "--backend=typescript",
+    "-r",
+    file + "::QuintIntegration",
+    ...commands,
+  );
+  assert.deepEqual(output.trim().split(/\r?\n/), expected);
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}

@@ -54,8 +54,11 @@ function regexEnd(text: string, start: number) {
 function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
   const pattern = rust
-    ? /\/\/[^\n]*|\/\*|r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
+    ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
     : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
+  // A Rust lifetime has no closing quote after one scalar or escape.
+  const charEnd =
+    /(?:[^'\\\n\r\t]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[nrt0'"\\]))'/uy;
   // A stack rather than recursion keeps deeply nested untrusted files safe.
   type Mode = "code" | "template" | "tag" | "children";
   const modes: Mode[] = ["code"];
@@ -96,6 +99,11 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       continue;
     }
     if (value.startsWith("//")) continue;
+    if (rust && value === "'") {
+      charEnd.lastIndex = pattern.lastIndex;
+      if (charEnd.test(text)) pattern.lastIndex = charEnd.lastIndex;
+      continue;
+    }
     if (!rust) {
       if (value === "`") {
         modes.push("template");

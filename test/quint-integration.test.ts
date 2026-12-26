@@ -1,3 +1,5 @@
+import * as files from "../src/modules/git/files.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -76,5 +78,78 @@ it(
     await expect(
       app.api.quintChecks(id, "../Counter.qnt", "safe"),
     ).rejects.toThrow("相対パス");
+  },
+);
+
+it(
+  "Quint の仕様照合中に届いた保存は起動後まで待ち、子プロセスの終了前に完了する",
+  { timeout: 20000, skip: process.platform === "win32" },
+  async ({ onTestFinished }) => {
+    const root = mkdtempSync(join(tmpdir(), "grove-quint-lock-"));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+    const app = new Service(join(root, "db"), () => {});
+    onTestFinished(async () => {
+      await app.shutdown();
+      app.store.db.close();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+    git("init", "-q");
+    const path = "Counter.qnt";
+    const source = "module Counter {}";
+    writeFileSync(join(repo, path), source);
+    git("add", path);
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const { id, cwd } = await app.api.create(repo, "test");
+    const bin = join(cwd, "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "quint"),
+      `#!/usr/bin/env node
+const fs=require('node:fs');
+const timer=setInterval(()=>{if(fs.existsSync('saved')) process.exit(0)},10);
+setTimeout(()=>process.exit(1),4000);
+`,
+      { mode: 0o755 },
+    );
+    const { rev } = await app.api.inspect(id);
+    const [check] = await app.api.quintChecks(id, path, "safe");
+    const read = files.read;
+    let afterCommand = false;
+    let saved: Promise<void> | undefined;
+    vi.spyOn(files, "read").mockImplementationOnce(async (dir, name) => {
+      const content = await read(dir, name);
+      saved = withWorktreeLock(cwd, async () => {
+        afterCommand = app.store
+          .events(id)
+          .some((event) => event.kind === "command");
+        await files.saveUnderLock(cwd, path, source, source + "\n");
+        writeFileSync(join(cwd, "saved"), "");
+      });
+      await Promise.resolve();
+      return content;
+    });
+    app.api.run(id, "", [], check.key);
+    await vi.waitFor(() => expect(app.tasks.has(id)).toBe(false), {
+      timeout: 12000,
+    });
+    await saved;
+    expect(afterCommand).toBe(true);
+    const result = app.api
+      .detail(id)
+      .events.findLast((event) => event.jobResult)?.jobResult;
+    expect(result).toMatchObject({ state: "completed", revision: rev });
   },
 );

@@ -27,7 +27,9 @@ it("表示中の変更箇所だけを確定し、キャンセル時は作業先�
   const invoke = vi.fn(async (method: string) =>
     method === "partialPreview"
       ? { token: "snapshot", hunks: [{ patch: "first" }, { patch: "second" }] }
-      : undefined,
+      : method === "partialPaths"
+        ? ["main.ts"]
+        : undefined,
   );
   vi.stubGlobal("grove", { invoke });
   render(
@@ -46,7 +48,7 @@ it("表示中の変更箇所だけを確定し、キャンセル時は作業先�
   expect(screen.getByText("second")).toBeDefined();
   await user.click(button("ここを破棄"));
   await user.click(button("キャンセル"));
-  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledTimes(3);
   await user.click(button("ここをステージ"));
   await user.click(button("確定"));
   expect(invoke).toHaveBeenLastCalledWith(
@@ -71,15 +73,48 @@ it("差分一覧が空でも直前の破棄を明示的に復旧でき、失敗�
       key: "record",
       path: "gone.ts",
     })
+    .mockResolvedValueOnce([])
     .mockRejectedValueOnce(Error("stale"));
   vi.stubGlobal("grove", { invoke });
   render(<PartialChanges session="A" target="tree" refresh={refresh} />);
   await user.click(screen.getByRole("button", { name: "部分操作" }));
   await user.click(await screen.findByRole("button", { name: "元に戻す" }));
-  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledTimes(2);
   await user.click(screen.getByRole("button", { name: "確定" }));
   expect(invoke).toHaveBeenLastCalledWith("partialUndo", "A", "record");
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "確定" })).toBeNull();
   expect(refresh).not.toHaveBeenCalled();
+});
+
+it("レビュー一覧が空でもステージとの差分から対象を切り替えて選んだファイルだけを操作できる", async () => {
+  const user = userEvent.setup();
+  const invoke = vi.fn(
+    async (method: string, _session: string, path: string) => {
+      if (method === "partialPaths") return ["一.ts", "二.ts"];
+      if (method === "partialPreview")
+        return { token: path + "-token", hunks: [{ patch: path + "-patch" }] };
+    },
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<PartialChanges session="A" target="tree" refresh={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "部分操作" }));
+  await screen.findByText("一.ts-patch");
+  const selector = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "部分操作の対象ファイル",
+  });
+  await user.selectOptions(selector, "二.ts");
+  await screen.findByText("二.ts-patch");
+  await user.click(screen.getByRole("button", { name: "ここを破棄" }));
+  expect(selector.disabled).toBe(true);
+  await user.click(screen.getByRole("button", { name: "確定" }));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "partialApply",
+    "A",
+    "二.ts",
+    "tree",
+    "二.ts-token",
+    0,
+    "discard",
+  );
 });

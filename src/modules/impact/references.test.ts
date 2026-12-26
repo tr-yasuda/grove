@@ -89,3 +89,45 @@ it("Rust の子モジュールから親のクレートルートを参照する",
   );
   expect([...result.edges]).toEqual([["src/lib.rs", 1]]);
 });
+
+it.each([
+  `const QUOTE: char = '"';`,
+  `const BYTE: u8 = b'"';`,
+  String.raw`const ESCAPED: char = '\"';`,
+  String.raw`const APOSTROPHE: char = '\''; const HEX: char = '\x22';`,
+  String.raw`const HEART: char = '\u{1F49A}'; const TREE: char = '🌳';`,
+])("Rust の文字リテラル %s の後も参照と未解決数を保持する", (literal) => {
+  const result = references(
+    "src/api.rs",
+    [
+      literal,
+      "use crate::core::Value;",
+      "use crate::missing::Other;",
+      'const END: &str = "end";',
+    ].join("\n"),
+    new Set(["src/core.rs"]),
+  );
+  expect([...result.edges]).toEqual([["src/core.rs", 2]]);
+  expect(result.unresolved).toBe(1);
+});
+
+it("Rust のライフタイム間の use を保持し、バイト列や C 文字列内の例を除く", () => {
+  const text = [
+    "type Alias = &'static str;",
+    "use crate::core::Value;",
+    "type Name = &'static str;",
+    'const B: &[u8] = br#"example " use crate::hidden; "#;',
+    'const C: &std::ffi::CStr = cr#"example " use crate::hidden; "#;',
+    "use crate::tail::Last;",
+  ].join("\n");
+  const result = references(
+    "src/api.rs",
+    text,
+    new Set(["src/core.rs", "src/tail.rs"]),
+  );
+  expect([...result.edges]).toEqual([
+    ["src/core.rs", 2],
+    ["src/tail.rs", 6],
+  ]);
+  expect(result.unresolved).toBe(0);
+});

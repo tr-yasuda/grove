@@ -218,3 +218,18 @@ test.for([
     }
   },
 );
+
+test("レビュー一覧が空でもインデックスだけ異なるファイルを選択して部分ステージできる", async (context) => {
+  const { app, cwd, file, git, path, id } = await fixture(context);
+  writeFileSync(file, "index only\n");
+  git(cwd, "add", "--", path);
+  writeFileSync(file, "base\n");
+  const { rev } = await app.api.inspect(id);
+  const base = git(cwd, "rev-parse", "HEAD").trim();
+  expect(await app.api.changes(id, base, rev)).toEqual([]);
+  expect(await app.api.partialPaths(id, rev)).toEqual([path]);
+  const { token } = await app.api.partialPreview(id, path, rev);
+  await app.api.partialApply(id, path, rev, token, 0, "stage");
+  expect(git(cwd, "show", ":" + path)).toBe("base\n");
+  expect(await app.api.partialPaths(id, rev)).toEqual([]);
+});

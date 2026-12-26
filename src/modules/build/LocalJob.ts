@@ -1,6 +1,6 @@
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { resolveQuintJob } from "./quint.ts";
+import { isQuintJob, resolveQuintJob } from "./quint.ts";
 import { stripVTControlCharacters } from "node:util";
 import {
   JobDiagnostics,
@@ -42,10 +42,18 @@ export class LocalJob {
     this.key = key;
     this.log = log;
   }
-  async run(prepare?: (dispatch: () => void) => Promise<void>) {
+  get isQuint() {
+    return isQuintJob(this.key);
+  }
+  async prepareQuintUnderLock() {
     const quint = await resolveQuintJob(this.cwd, this.key);
-    const job = quint ?? (await jobs(this.cwd)).find((j) => j.key === this.key);
-    if (quint) this.quint = { path: quint.path, mode: quint.mode, output: "" };
+    return () => {
+      this.quint = { path: quint.path, mode: quint.mode, output: "" };
+      return this.start(quint);
+    };
+  }
+  async run(prepare?: (dispatch: () => void) => Promise<void>) {
+    const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
     if (!job)
       throw Error("タスクの定義が変更されています。もう一度選択してください。");
     if (!prepare) return this.start(job);
@@ -104,7 +112,9 @@ export class LocalJob {
       };
       for (const pipe of [child.stdout, child.stderr]) {
         const collect = this.diagnostics.stream();
-        pipe.once("end", () => collect("\n"));
+        // destroy() skips end. Finalize each pipe once, before its close
+        // can trigger child.close and publish the job's evidence.
+        pipe.prependOnceListener("close", () => collect("\n"));
         pipe.once("error", failed);
         pipe.setEncoding("utf8").on("data", (chunk: string) => {
           collect(chunk);

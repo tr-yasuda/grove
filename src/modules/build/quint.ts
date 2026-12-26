@@ -55,8 +55,12 @@ export async function quintJobs(cwd: string, path: string, invariant: string) {
   });
 }
 
+export function isQuintJob(key: string) {
+  return key.startsWith(prefix);
+}
+
 export async function resolveQuintJob(cwd: string, key: string) {
-  if (!key.startsWith(prefix)) return;
+  if (!isQuintJob(key)) throw Error("Quint の検査を選択してください。");
   const [path, invariant] = selection.parse(
     JSON.parse(key.slice(prefix.length)),
   );

@@ -189,6 +189,29 @@ export class TurnCoordinator {
       this.notify(id);
       task.checkout = await checkoutIdentity(cwd);
       checkCancelled();
+      if (task.agent instanceof LocalJob && task.agent.isQuint) {
+        const agent = task.agent;
+        const { completion } = await git.withSnapshot(
+          cwd,
+          session.repo,
+          async (before) => {
+            assertExpectedTree(before, expectedTree);
+            checkCancelled();
+            const start = await agent.prepareQuintUnderLock();
+            await assertTurnDirectory(cwd, task.checkout);
+            checkCancelled();
+            jobRevision = before;
+            db.point(id, before, "Before");
+            this.notify(id);
+            checkCancelled();
+            // Keep the lock through spawn, never through process completion.
+            return { completion: start() };
+          },
+        );
+        await completion;
+        complete();
+        return;
+      }
       const before = await git.snapshot(cwd, session.repo);
       assertExpectedTree(before, expectedTree);
       await assertTurnDirectory(cwd, task.checkout);
