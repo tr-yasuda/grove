@@ -55,6 +55,9 @@ export function useWorkspace() {
   const [inspectionFailure, setInspectionFailure] = useState("");
   const [gitVersion, invalidateGit] = useState(0),
     [sessionVersion, invalidateSession] = useState(0);
+  const requestedInspection = useRef<{ sessionId: string } | undefined>(
+    undefined,
+  );
   const restoredReview = useRef<
     { sessionId: string; version: number; lastTurn?: number } | undefined
   >(undefined);
@@ -104,6 +107,7 @@ export function useWorkspace() {
     if (next !== id && !canLeaveFile()) return;
     if (next !== id) {
       dirty.current = false;
+      requestedInspection.current = undefined;
       if (meta && !baseRevision && !target)
         views.remember(id, {
           comparison: comparisonReady ? comparison : undefined,
@@ -208,12 +212,13 @@ export function useWorkspace() {
     paused = active && !!meta;
   useEffect(() => {
     if (!known) return;
-    if (paused) {
+    const request = requestedInspection.current;
+    if (paused && request?.sessionId !== id) {
       restoredReview.current = undefined;
+      setRefreshing(false);
       return;
     }
     let live = true;
-    // oxlint-disable-next-line react/set-state-in-effect -- Start the busy indicator when an external Git inspection is scheduled, including its settling delay.
     setRefreshing(true);
     const refresh = () => {
       setInspectionFailure("");
@@ -239,7 +244,10 @@ export function useWorkspace() {
           }
         })
         .finally(() => {
-          if (live) setRefreshing(false);
+          if (!live) return;
+          if (requestedInspection.current === request)
+            requestedInspection.current = undefined;
+          setRefreshing(false);
         });
     };
     const restored = restoredReview.current;
@@ -425,6 +433,7 @@ export function useWorkspace() {
     reloadPreview();
     setTargetRevision("");
     setBaseRevision("");
+    requestedInspection.current = { sessionId: id };
     invalidateGit((version) => version + 1);
   }
   return {
@@ -452,7 +461,7 @@ export function useWorkspace() {
     editing,
     dir,
     setDirectory,
-    updating: (!paused && updating) || comparing,
+    updating: updating || comparing,
     navigate,
     active,
     current,

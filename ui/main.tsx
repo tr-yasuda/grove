@@ -312,6 +312,7 @@ function App() {
             sessionName={selectedSession?.name}
             base={selectedSession?.base}
             worktree={meta?.rev}
+            stagedChangesDiffer={meta?.stagedChangesDiffer}
             split={split}
             divide={setSplit}
             old={baseRevision}

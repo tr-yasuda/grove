@@ -63,6 +63,43 @@ it("前回の完了情報が後から届いてもセッションの初回検査�
   expect(result.current.meta?.rev).toBe("alpha");
 });
 
+it("承認待ち中に明示的に更新するとステージ情報を再検査する", async () => {
+  localStorage.setItem("current", JSON.stringify("session"));
+  let stagedChangesDiffer = false;
+  const inspect = vi.fn(() => ({
+    rev: "base",
+    files: [],
+    branches: [],
+    trees: [],
+    stagedChangesDiffer,
+  }));
+  window.grove = {
+    on: () => () => {},
+    invoke: async (method) => {
+      switch (method) {
+        case "list":
+          return [{ id: "session", state: "waiting", base: "base" }];
+        case "detail":
+          return { events: [], points: [], notes: [], asks: [] };
+        case "inspect":
+          return inspect();
+        case "changes":
+          return [];
+        default:
+          throw Error(method);
+      }
+    },
+  };
+  const { result } = renderHook(useWorkspace);
+  await waitFor(() =>
+    expect(result.current.meta?.stagedChangesDiffer).toBe(false),
+  );
+  stagedChangesDiffer = true;
+  await act(async () => result.current.refreshChanges());
+  expect(result.current.meta?.stagedChangesDiffer).toBe(true);
+  expect(inspect).toHaveBeenCalledTimes(2);
+});
+
 // Both sessions change the same path. A cache that matches only the path,
 // or that never refreshes a restored comparison, must fail these scenarios.
 async function openTwoReviews() {
@@ -279,6 +316,13 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
     "edited",
   );
   result.current.canvas.dirty.current = false;
+  const reads = () => invoke.mock.calls.filter(([method]) => method === "read");
+  expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
+  await act(async () => {
+    result.current.openView(true, "index.ts");
+    result.current.refreshChanges();
+  });
+  expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
   await navigate("alpha");
   act(() => result.current.openView(true, "another.ts"));
   expect(result.current.id).toBe("bravo");

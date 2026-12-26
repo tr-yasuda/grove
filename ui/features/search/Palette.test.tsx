@@ -93,6 +93,7 @@ it("遅れて届いた更新で候補の順番が変わっても選択したフ�
         branches: ["main"],
         trees: [],
         files: ["bravo", "alpha"],
+        stagedChangesDiffer: false,
       }}
     />,
   );

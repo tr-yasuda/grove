@@ -60,6 +60,54 @@ async function until(condition: () => boolean) {
 const service = () => new Service(db, () => {});
 
 test(
+  "作業ツリーを元に戻しても古い変更がステージに残っていることを検出する",
+  opts,
+  async () => {
+    const app = service();
+    try {
+      const session = await app.api.create(repo, "Commit review");
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: session.cwd, encoding: "utf8" });
+      const initial = await app.api.inspect(session.id);
+      writeFileSync(join(session.cwd, "index.ts"), "// stale change\n");
+      git("add", "index.ts");
+      assert.equal(
+        (await app.api.inspect(session.id)).stagedChangesDiffer,
+        false,
+      );
+      git("restore", "--source=HEAD", "--worktree", "index.ts");
+
+      const checkout = await app.api.inspect(session.id);
+      assert.deepEqual(
+        await app.api.changes(session.id, session.base, checkout.rev),
+        [],
+      );
+      assert.match(git("diff", "--cached"), /\+\/\/ stale change/);
+      assert.equal(checkout.rev, initial.rev);
+      assert.equal(checkout.stagedChangesDiffer, true);
+
+      git("update-index", "--assume-unchanged", "index.ts");
+      const flagged = await app.api.inspect(session.id);
+      assert.equal(flagged.rev, initial.rev);
+      assert.equal(flagged.stagedChangesDiffer, true);
+      assert.match(git("ls-files", "-v", "index.ts"), /^h index\.ts/);
+      assert.equal(git("show", ":index.ts"), "// stale change\n");
+      git("update-index", "--no-assume-unchanged", "index.ts");
+
+      git("add", "index.ts");
+      writeFileSync(join(session.cwd, "next.ts"), "// unstaged\n");
+      git("add", "-N", "next.ts");
+      assert.equal(
+        (await app.api.inspect(session.id)).stagedChangesDiffer,
+        false,
+      );
+    } finally {
+      app.store.db.close();
+    }
+  },
+);
+
+test(
   "ターンの並行実行、質問への回答、レビュー、版の比較を経てセッションを開き直せる",
   opts,
   async () => {
@@ -349,7 +397,7 @@ test(
 );
 
 test(
-  "保存直後にUndoして再読み込みしても先行する保存を追い越して復元用の下書きを破棄しない",
+  "同じ作業先の読み込みは先行する保存を待ち、別の作業先の読み込みは先に完了する",
   opts,
   async () => {
     const { withWorktreeLock } =
