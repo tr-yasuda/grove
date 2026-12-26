@@ -32,6 +32,14 @@ it("容量不足なら古いレビュー記録から解放し、既存の下書�
       original.call(this, key, value);
     });
   try {
+    expect(
+      writePreference("draftpriority", "新しい依頼", {
+        preserveReviewRecords: true,
+      }),
+    ).toBe(false);
+    expect(localStorage.getItem(old)).toBe(JSON.stringify([["a", "v"]]));
+    expect(localStorage.getItem("draftpriority")).toBeNull();
+
     expect(writePreference("draftpriority", "新しい依頼")).toBe(true);
     expect(localStorage.getItem("draftpriority")).toBe(
       JSON.stringify("新しい依頼"),
@@ -45,36 +53,41 @@ it("容量不足なら古いレビュー記録から解放し、既存の下書�
   }
 });
 
-it("保存容量が足りない依頼は最近開いたファイルの履歴を解放して再試行し、レビューと別の下書きを残す", () => {
-  const recent = "grove.recentFiles";
-  const review = "grove.lastReview.other";
-  const prompt = "draftpriority";
-  const warn = vi.fn();
-  vi.stubGlobal("alert", warn);
-  writeReview(review, "a".repeat(40));
-  localStorage.setItem(
-    recent,
-    JSON.stringify([{ sessionId: "session", paths: ["foo.ts"] }]),
-  );
-  localStorage.setItem("draftother", JSON.stringify("別の依頼"));
-  const original = Storage.prototype.setItem;
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
-    this: Storage,
-    key,
-    value,
-  ) {
-    if (key === prompt && this.getItem(recent))
-      throw new DOMException("full", "QuotaExceededError");
-    original.call(this, key, value);
-  });
+it.each([false, true])(
+  "容量不足の依頼は最近開いたファイルの履歴を先に解放する（レビュー記録を保護する設定 %j）",
+  (preserveReviewRecords) => {
+    const recent = "grove.recentFiles";
+    const review = "grove.lastReview.other";
+    const prompt = "draftpriority";
+    const warn = vi.fn();
+    vi.stubGlobal("alert", warn);
+    writeReview(review, "a".repeat(40));
+    localStorage.setItem(
+      recent,
+      JSON.stringify([{ sessionId: "session", paths: ["foo.ts"] }]),
+    );
+    localStorage.setItem("draftother", JSON.stringify("別の依頼"));
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === prompt && this.getItem(recent))
+        throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
 
-  expect(writePreference(prompt, "新しい依頼")).toBe(true);
-  expect(localStorage.getItem(recent)).toBeNull();
-  expect(readReview(review)).toBe("a".repeat(40));
-  expect(localStorage.getItem("draftother")).toBe(JSON.stringify("別の依頼"));
-  expect(localStorage.getItem(prompt)).toBe(JSON.stringify("新しい依頼"));
-  expect(warn).not.toHaveBeenCalled();
-});
+    expect(
+      writePreference(prompt, "新しい依頼", { preserveReviewRecords }),
+    ).toBe(true);
+    expect(localStorage.getItem(recent)).toBeNull();
+    expect(readReview(review)).toBe("a".repeat(40));
+    expect(localStorage.getItem("draftother")).toBe(JSON.stringify("別の依頼"));
+    expect(localStorage.getItem(prompt)).toBe(JSON.stringify("新しい依頼"));
+    expect(warn).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   { key: "selected", write: writePreference, read: readPreference },

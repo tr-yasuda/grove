@@ -858,3 +858,70 @@ it("前に開いた画像を選び直しても、今回の画像の読み込み�
   expect(result.current.canvas.previewReady).toBe(true);
   expect(latest()).toBe("alpha");
 });
+
+it("作業ツリーの比較版が読み込まれても選択済みのファイル行を開く", async () => {
+  const { result, revisions } = await openTwoReviews();
+  const inspection = deferred<unknown>();
+  const readLocation = deferred<{ content: string }>();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation((method, ...args) => {
+    if (method === "inspect") return inspection.promise;
+    if (method === "readWorktreeLocation") return readLocation.promise;
+    return invoke(method, ...args);
+  });
+  act(() => {
+    result.current.refreshChanges();
+    result.current.showModal("Find in worktree");
+  });
+  const opening = result.current.openWorktreeLocation({
+    session: "bravo",
+    path: "src/result.ts",
+    line: 3,
+    column: 2,
+  });
+  revisions.set("bravo", "bravo-new");
+  await act(async () =>
+    inspection.resolve({
+      rev: "bravo-new",
+      files: ["src/result.ts"],
+      branches: ["main"],
+      trees: ["tree"],
+    }),
+  );
+  expect(result.current.canvas.rev).toBe("bravo-new");
+  await act(async () => readLocation.resolve({ content: "a\nb\nc\n" }));
+  expect(await opening).toBe(true);
+  expect(result.current.canvas.preview?.after).toBe("a\nb\nc\n");
+  expect(result.current.recentFiles).toEqual(["src/result.ts"]);
+  expect(result.current.canvas.fileLocation).toMatchObject({
+    line: 3,
+    column: 2,
+  });
+});
+
+it("本文検索から外部で追加されたファイルを開くと一覧を更新して履歴から再訪できる", async () => {
+  const { result } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "readWorktreeLocation") return { content: "external" };
+      if (method === "inspect")
+        return { ...result.current.meta, files: ["external.ts"] };
+      return invoke(method, ...args);
+    },
+  );
+  act(() => result.current.showModal("Find in worktree"));
+  await act(async () => {
+    expect(
+      await result.current.openWorktreeLocation({
+        session: "bravo",
+        path: "external.ts",
+        line: 1,
+        column: 1,
+      }),
+    ).toBe(true);
+  });
+  expect(result.current.recentFiles).toEqual(["external.ts"]);
+  expect(result.current.meta?.files).toContain("external.ts");
+  expect(result.current.canvas.preview?.after).toBe("external");
+});

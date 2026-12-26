@@ -1,7 +1,16 @@
+import {
+  searchTextCursor,
+  searchTextQuery,
+} from "../modules/workspace/searchText.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
 import { linkSchema, repository } from "../modules/github/links.ts";
+import {
+  gitLabDraftSelection,
+  gitLabMrNumber,
+  gitLabProject,
+} from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
@@ -48,6 +57,15 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  gitlabProjects: sessionRequest,
+  gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),
+  gitlabDraft: z.tuple([
+    sessionId,
+    gitLabProject,
+    gitLabMrNumber,
+    gitLabDraftSelection,
+    z.enum(["ja", "en"]),
+  ]),
   githubLocal: sessionRequest,
   githubOverview: z.tuple([repository]),
   githubPull: z.tuple([repository, z.int().positive(), sessionId.optional()]),
@@ -131,6 +149,27 @@ const requestSchemas = {
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,
+  searchText: z.tuple([
+    sessionId,
+    searchTextQuery,
+    searchTextCursor.optional(),
+    z.uuid().optional(),
+  ]),
+  cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  readWorktreeLocation: z.tuple([
+    z
+      .object({
+        session: sessionId,
+        path: checkoutPath,
+        line: z.int().positive(),
+        column: z.int().positive().optional(),
+        version: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
+      .strict(),
+  ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
@@ -167,6 +206,7 @@ const requestSchemas = {
     z.boolean().optional(),
   ]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([
     sessionId,
     gitRevision,

@@ -183,3 +183,9 @@ it("言語設定に必要な容量が足りないときは最近開いたファ�
     localStorage.removeItem(recent);
   }
 });
+
+it("本文検索が追加されても以前の Ctrl+Shift+F の割り当てを復元する", () => {
+  const restored = restoreBindings({ "Focus prompt": "Ctrl+Shift+F" });
+  expect(restored["Focus prompt"]).toBe("Ctrl+Shift+F");
+  expect(restored["Find in worktree"]).toBe("");
+});

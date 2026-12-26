@@ -27,13 +27,18 @@ function warnFailure(key: string) {
   );
 }
 
-export function writePreference(key: string, value: unknown): boolean {
+export function writePreference(
+  key: string,
+  value: unknown,
+  { preserveReviewRecords = false } = {},
+): boolean {
   try {
     const serialized = JSON.stringify(value);
     if (localStorage.getItem(key) !== serialized) {
       const planningDraft = key.startsWith("grove.plan.draft.");
       if (key === RECENT_FILES_KEY) localStorage.setItem(key, serialized);
-      else if (key.startsWith("draft")) storeDraft(key, serialized);
+      else if (key.startsWith("draft") && !preserveReviewRecords)
+        storeDraft(key, serialized);
       else storeWithRecentFilesEviction(key, serialized);
       // Chromium batches localStorage writes. Ask Electron to flush
       // draft changes and the selection needed to reopen them.
@@ -53,7 +58,7 @@ export function writePreference(key: string, value: unknown): boolean {
     failed.delete(key);
     return true;
   } catch {
-    if (key !== RECENT_FILES_KEY) warnFailure(key);
+    if (key !== RECENT_FILES_KEY && !preserveReviewRecords) warnFailure(key);
     return false;
   }
 }
