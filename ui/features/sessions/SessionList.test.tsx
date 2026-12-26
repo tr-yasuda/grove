@@ -141,3 +141,35 @@ it("以前のアーカイブ操作が成功しても新しく選んだセッシ�
     screen.getByRole("button", { name: /second/ }).getAttribute("aria-current"),
   ).toBe("true");
 });
+
+it("要対応の絞り込みを解除すると実行中のセッションに戻れる", async () => {
+  const user = userEvent.setup();
+  const session = {
+    id: "1",
+    name: "API",
+    base: "base",
+    repo: "/repo",
+    cwd: "/cwd",
+    state: "failed" as const,
+    archived: 0,
+  };
+  render(
+    <SessionList
+      sessions={[
+        session,
+        { ...session, id: "2", name: "Web", state: "running" },
+      ]}
+      id="1"
+      archive={false}
+      showArchive={vi.fn()}
+      navigate={vi.fn()}
+      create={vi.fn()}
+      rename={vi.fn()}
+    />,
+  );
+  const toggle = screen.getByRole("button", { name: "要対応 1" });
+  await user.click(toggle);
+  expect(screen.queryByText("Web")).toBeNull();
+  await user.click(toggle);
+  expect(screen.getByText("Web")).toBeTruthy();
+});

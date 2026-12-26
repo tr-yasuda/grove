@@ -163,3 +163,74 @@ it("新しい検索で先頭候補の位置が変わらなくても画面内に�
     screen.getByRole("option", { selected: true }),
   );
 });
+
+it("要対応検索は履歴の応答に影響されず、解決した要求とアーカイブを除く", () => {
+  const { peer, select, field, view } = setup();
+  const session = {
+    id: "1",
+    name: "API",
+    base: "base",
+    repo: "/repo",
+    cwd: "/cwd",
+    state: "waiting" as const,
+    archived: 0,
+  };
+  function refresh(state: "waiting" | "running") {
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={[
+          { ...session, state },
+          { ...session, id: "2", archived: 1 },
+        ]}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  refresh("waiting");
+  fireEvent.change(field, { target: { value: "@inbox api" } });
+  act(() => peer.deliver("obsolete"));
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "1", type: "Session" }),
+  );
+  refresh("running");
+  expect(screen.queryByRole("option")).toBeNull();
+  fireEvent.change(field, { target: { value: "@running" } });
+  expect(screen.getByRole("option").textContent).toContain("API");
+  fireEvent.change(field, { target: { value: "alpha" } });
+  act(() => vi.runOnlyPendingTimers());
+  act(() => peer.deliver("alpha"));
+  expect(screen.getByRole("option").textContent).toContain("alpha");
+});
+
+it("先頭の待機が解消しても選択中のセッションを維持する", () => {
+  const { select, field, view } = setup();
+  function show(ids: string[]) {
+    const sessions = ids.map((id) => ({
+      id,
+      name: id,
+      base: "base",
+      repo: "/repo",
+      cwd: "/" + id,
+      state: "waiting" as const,
+      archived: 0,
+    }));
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={sessions}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  show(["A", "B", "C"]);
+  fireEvent.change(field, { target: { value: "@waiting" } });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  show(["B", "C"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
+});

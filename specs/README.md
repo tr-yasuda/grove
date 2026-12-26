@@ -122,3 +122,7 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 | 1・5             | [Submission](Submission.qnt)           |     54 | 送信応答を待つ間に画面や下書きが変化しても、新しい編集と閲覧位置を保護する。同文の再入力・同一履歴への再訪を含めて探索し、4つの真偽値の16組をsubmissionResultと照合。画面・編集世代の更新自体はActivity.test.tsxで検査        |
 
 状態数と反例の確認は `pnpm run specs`、入力の再生は `pnpm exec vitest run test/search-gesture.test.ts`。既存のLean 4との照合はライフサイクル・登録・復旧に限定する。OSの実際のキー配送、ディスプレイの配置、ファイルシステムの耐久性、描画や検索の所要時間は、モデル内の仮定だけで合否を決めず別途実測する。
+
+## 要対応セッション
+
+[Inbox.qnt](Inbox.qnt) の表示条件を [inbox.ts](inbox.ts) で検査する。Lifecycle の6状態 × アーカイブ有無 × 6種類の絞り込みの全72組を実装と照合する。状態の変化は既存の Lifecycle で扱い、画面の更新と遅延応答は UI テストで確認する。

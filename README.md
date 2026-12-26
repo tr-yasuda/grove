@@ -144,3 +144,7 @@ fast-check公式の `@fast-check/vitest` を使ったプロパティベーステ
 Linux x64 では依存導入と PTY ビルドの後に `pnpm run package:linux` を実行する。NixOS ではクリーンなソースで `nix build "path:$PWD"` を使う。[開発版の配布と安定版のリリース手順](docs/release.md) を参照。
 
 [実測と再現方法](docs/performance.md) · [同梱 ID の調査](docs/ultimate.md) · [機能調査](docs/coverage.md) · [品質評価と引き継ぎ](docs/quality.md)
+
+## 要対応セッション
+
+左の「要対応」で承認・質問待ち、失敗、中断を絞り込む。Shift 2回からも `@inbox`、`@waiting`、`@failed`、`@interrupted`、`@review`（実行完了）、`@running` を指定できる。続けて空白とセッション名を入力し、Enter で移動する。アーカイブは対象外。実行完了には差分がない場合も含まれる。
