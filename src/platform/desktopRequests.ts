@@ -212,12 +212,14 @@ const requestSchemas = {
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([
     sessionId,
     z.int().positive(),
     taskKeySchema,
     gitRevision,
+    taskKeySchema.optional(),
   ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
@@ -231,6 +233,13 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  conflictPaths: sessionRequest,
+  conflictFile: fileRequest,
+  stageConflict: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
@@ -267,6 +276,8 @@ const requestSchemas = {
   ]),
   commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkpointFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkCheckpointReplacement: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([
     sessionId,

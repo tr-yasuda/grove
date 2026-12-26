@@ -1,4 +1,5 @@
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
+import type { Point } from "../../../src/modules/activity/records.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import {
@@ -16,19 +17,32 @@ import {
   KeyMod,
   Uri,
 } from "monaco-editor/editor/editor.api.js";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { Save } from "../../shared/icons.ts";
+import { ChevronDown, History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
+import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
+import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { MultiCursorActions } from "./MultiCursorActions.tsx";
+import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
+import {
+  FileHistory,
+  fileHistoryTitle,
+  checkpointConversionMessage,
+  checkpointAttributesUnavailable,
+  type ApplyCheckpoint,
+} from "./FileHistory.tsx";
+import { checkpointTextFormat } from "./checkpointTextFormat.ts";
 import {
   editorAction,
   editorError,
@@ -37,9 +51,11 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
+const MAX_EDITOR_CURSORS = 10_000;
 export type EditorLocation = {
   line: number;
   column?: number;
@@ -57,6 +73,7 @@ export type FileEditorProps = {
   path: string;
   after: string;
   projectFiles?: readonly string[];
+  historyPoints?: readonly Point[];
   location?: EditorLocation;
   openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
@@ -66,6 +83,11 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const [history, setHistory] = useState<{
+    current: string;
+    points: readonly Point[];
+    apply?: ApplyCheckpoint;
+  }>();
   const [backup, recover] = useState<Draft>();
   const [endings, setEndings] = useState<LineEndings>(() =>
     originalEndings(after),
@@ -77,7 +99,13 @@ export function FileEditor(props: FileEditorProps) {
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
+  const [multiCursorOpen, setMultiCursorOpen] = useState(false);
+  const [cursorCount, setCursorCount] = useState(1);
+  const multiCursorPanel = useId();
+  const editable = !!onSave && !recoveryFailure && !backup;
+  const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
+  const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
   const draftSummary = useRef<HTMLElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -85,6 +113,15 @@ export function FileEditor(props: FileEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const save = useRef<() => void>(() => {});
+  const applyCheckpoint = useRef<
+    | ((
+        revision: string,
+        text: string,
+        version: number,
+        signal: AbortSignal,
+      ) => Promise<void>)
+    | undefined
+  >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(props.session, path, editing);
@@ -97,12 +134,8 @@ export function FileEditor(props: FileEditorProps) {
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
-  const http = useHttpRequest(
-    props.session,
-    path,
-    !!onSave && !recoveryFailure && !backup,
-    editing,
-  );
+  const http = useHttpRequest(props.session, path, editable, editing);
+  const openApi = useOpenApiOperations(path, editable, editing);
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -122,8 +155,23 @@ export function FileEditor(props: FileEditorProps) {
       ...options,
       model,
       readOnly: !latest.current.onSave,
+      multiCursorLimit: MAX_EDITOR_CURSORS,
     });
     editing.current = pane;
+    const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    function endComposition() {
+      delete container.dataset.editorComposing;
+    }
+    // Chromium EditContext's composition events do not reach workspace shortcuts.
+    const compositionStart = pane.onDidCompositionStart(() => {
+      container.dataset.editorComposing = "true";
+    });
+    const compositionEnd = pane.onDidCompositionEnd(endComposition);
+    const compositionBlur = pane.onDidBlurEditorText(endComposition);
+    const selectionListener = pane.onDidChangeCursorSelection((event) => {
+      const count = 1 + event.secondarySelections.length;
+      if (count !== event.oldSelections?.length) setCursorCount(count);
+    });
     cursor.current = trackCursor(pane, bufferKey);
     const stop = monitor(
       model,
@@ -277,6 +325,53 @@ export function FileEditor(props: FileEditorProps) {
       }
     }
     save.current = persist;
+    applyCheckpoint.current = async (
+      revision,
+      text,
+      comparedVersion,
+      signal,
+    ) => {
+      const canApply = () =>
+        !model.isDisposed() &&
+        model.getVersionId() === comparedVersion &&
+        !!latest.current.onSave &&
+        !pane.getOption(editor.EditorOption.readOnly) &&
+        pendingSaveText === undefined &&
+        uncertainSaveText === undefined;
+      const editorChanged = tr(
+        "エディターの状態が変わりました。履歴を閉じて現在の編集を確認してください。",
+        "The editor changed. Close file history and check your edits.",
+      );
+      if (!canApply()) throw Error(editorChanged);
+      const diskChanged = tr(
+        "ディスク上の内容を照合できません。編集中の内容をコピーして、ファイルを開き直してください。",
+        "Couldn't verify the file on disk. Copy your edits before reopening it.",
+      );
+      const original = expected;
+      const checked = await call(
+        "checkCheckpointReplacement",
+        latest.current.session,
+        revision,
+        path,
+      ).catch(() => {
+        throw Error(diskChanged);
+      });
+      if (signal.aborted || model.isDisposed()) return;
+      if (!canApply()) throw Error(editorChanged);
+      if (checked.transformed === undefined)
+        throw Error(checkpointAttributesUnavailable);
+      if (checked.transformed) throw Error(checkpointConversionMessage);
+      if (
+        checked.disk !== original ||
+        expected !== original ||
+        latest.current.after !== original
+      )
+        throw Error(diskChanged);
+      replaceCheckpointText(pane, model, text, original, normalized);
+      // The open modal makes the editor inert until React commits the close.
+      flushSync(() => setHistory(undefined));
+      if (!model.isDisposed()) pane.focus();
+    };
     const saveAction = latest.current.onSave
       ? pane.addAction({
           id: "grove.file.save",
@@ -292,6 +387,12 @@ export function FileEditor(props: FileEditorProps) {
       cursor.current = undefined;
       editing.current = null;
       listener.dispose();
+      selectionListener.dispose();
+      unregisterOccurrenceActions();
+      compositionStart.dispose();
+      compositionEnd.dispose();
+      compositionBlur.dispose();
+      endComposition();
       saveAction?.dispose();
       pane.dispose();
       model.dispose();
@@ -370,13 +471,34 @@ export function FileEditor(props: FileEditorProps) {
               ? written
                 ? tr("未保存・下書きあり", "Modified · backed up")
                 : tr("未保存", "Modified")
-              : onSave && !recoveryFailure && !backup
+              : editable
                 ? tr("保存済み", "Saved")
                 : tr("読み取り専用", "Read only")}
         </span>
-        {onSave &&
-          !recoveryFailure &&
-          !backup &&
+        {editable && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={multiCursorOpen}
+            aria-controls={multiCursorOpen ? multiCursorPanel : undefined}
+            onClick={() => setMultiCursorOpen((open) => !open)}
+          >
+            {tr("複数カーソル", "Multiple cursors")}
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className={multiCursorOpen ? "rotate-180" : undefined}
+            />
+          </button>
+        )}
+        <output hidden={!editable || cursorCount < 2}>
+          {tr(
+            `カーソル ${cursorCount.toLocaleString("ja")} 個`,
+            `${cursorCount.toLocaleString("en")} cursors`,
+          )}
+          {cursorCount === MAX_EDITOR_CURSORS && tr("（上限）", " (limit)")}
+        </output>
+        {editable &&
           (endings === "LF" || endings === "CRLF" ? (
             <select
               aria-label={tr("改行コード", "Line endings")}
@@ -410,6 +532,46 @@ export function FileEditor(props: FileEditorProps) {
           ))}
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {isPnpmLockfile && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={pnpmPathsOpen}
+            onClick={() => setPnpmPathsOpen((open) => !open)}
+          >
+            {pnpmPathsLabel()}
+          </button>
+        )}
+        {onSave && props.historyPoints && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-label={fileHistoryTitle}
+            title={fileHistoryTitle}
+            disabled={busy}
+            onClick={() => {
+              const pane = editing.current;
+              const model = pane?.getModel();
+              if (!model || !pane || !props.historyPoints) return;
+              const version = model.getVersionId();
+              const apply = applyCheckpoint.current;
+              setHistory({
+                current: model.getValue(undefined, true),
+                points: props.historyPoints,
+                apply:
+                  apply && !pane.getOption(editor.EditorOption.readOnly)
+                    ? (revision, text, signal) =>
+                        apply(revision, text, version, signal)
+                    : undefined,
+              });
+            }}
+          >
+            <History size={14} aria-hidden="true" />
+            <span className="hidden @min-[540px]:inline">
+              {tr("変更履歴", "History")}
+            </span>
+          </button>
+        )}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -420,7 +582,7 @@ export function FileEditor(props: FileEditorProps) {
             XPath
           </button>
         )}
-        {onSave && !recoveryFailure && !backup && (
+        {editable && (
           <>
             {symbols.toolbar}
             {tools.toolbar}
@@ -438,6 +600,7 @@ export function FileEditor(props: FileEditorProps) {
                 onRunChange={props.onNodeRunChange}
               />
             )}
+            {openApi.toolbar}
           </>
         )}
         {onSave && (
@@ -453,6 +616,13 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editable && multiCursorOpen && (
+        <MultiCursorActions
+          id={multiCursorPanel}
+          editorRef={editing}
+          cursorCount={cursorCount}
+        />
+      )}
       {recoveryFailure && (
         <div role="alert" className={editorError}>
           {tr(
@@ -526,8 +696,28 @@ export function FileEditor(props: FileEditorProps) {
         </output>
       )}
       <div className={`${editorHost} gc-file-host`} ref={host} />
+      {history && (
+        <FileHistory
+          session={props.session}
+          path={path}
+          points={history.points}
+          current={history.current}
+          language={lang}
+          apply={history.apply}
+          close={() => setHistory(undefined)}
+        />
+      )}
       {tools.panel}
       {symbols.panel}
+      {isPnpmLockfile && pnpmPathsOpen && (
+        <PnpmPathsPanel
+          editorRef={editing}
+          close={() => {
+            setPnpmPathsOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
       {xpathOpen && (
         <XPathPanel
           editorRef={editing}
@@ -538,6 +728,7 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {http.panel}
+      {openApi.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}
@@ -545,4 +736,39 @@ export function FileEditor(props: FileEditorProps) {
       )}
     </div>
   );
+}
+
+function replaceCheckpointText(
+  pane: editor.IStandaloneCodeEditor,
+  model: editor.ITextModel,
+  text: string,
+  original: string,
+  normalized: boolean,
+) {
+  const { bom, ending } = checkpointTextFormat(text);
+  if (
+    normalized ||
+    bom !== original.startsWith("\uFEFF") ||
+    ending === "CR" ||
+    ending === "mixed"
+  ) {
+    throw Error(
+      tr(
+        "改行コードや BOM を保ったまま取り込めません。必要な箇所を比較画面からコピーしてください。",
+        "The editor can't preserve these line endings or BOM. Copy the lines you need from the comparison.",
+      ),
+    );
+  }
+  // Monaco inserts edits using the open model's line endings.
+  pane.pushUndoStop();
+  if (
+    !pane.executeEdits("fileHistory", [
+      { range: model.getFullModelRange(), text: bom ? text.slice(1) : text },
+    ])
+  ) {
+    throw Error(
+      tr("本文を取り込めませんでした。", "Couldn't replace the editor text."),
+    );
+  }
+  pane.pushUndoStop();
 }
