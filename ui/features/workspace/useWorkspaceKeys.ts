@@ -73,7 +73,7 @@ export function useWorkspaceKeys({
       const paneSelectors = [
         ".sessions",
         ".tree",
-        ".activity",
+        ".activity, [data-github-panel]",
         ".work .canvas",
         ".work .xterm",
       ];

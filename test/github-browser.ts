@@ -223,6 +223,9 @@ try {
   assert.equal(await activity.evaluate((element) => element.scrollTop), 420);
   await openGitHub.press("Enter");
   await listedPull.waitFor();
+  await renderer.keyboard.press("F6");
+  await renderer.keyboard.press("Shift+F6");
+  assert.ok(await panel.evaluate((el) => el.contains(document.activeElement)));
   await panel
     .getByRole("textbox", { name: "PR の番号または URL" })
     .fill(pullUrl);
@@ -230,6 +233,15 @@ try {
   await pullHeading.waitFor();
   const diffTable = panel.getByRole("table");
   await checkDiffHeadings(["変更前", "変更後"]);
+  const lineButtons = diffTable.getByRole("button");
+  await lineButtons.first().focus();
+  await renderer.keyboard.press("ArrowDown");
+  assert.ok(
+    await lineButtons.nth(1).evaluate((el) => el === document.activeElement),
+  );
+  await renderer.keyboard.press("Enter");
+  assert.equal(await lineButtons.nth(1).getAttribute("aria-pressed"), "true");
+  await panel.getByRole("button", { name: "行の選択を解除" }).click();
   await diffTable
     .getByRole("cell", { name: `-${previousLine}`, exact: true })
     .waitFor();

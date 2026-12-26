@@ -103,7 +103,7 @@ export function GitHubPullDetails({
         : [],
     );
     onDraft(
-      `${tr("次の GitHub レビュー指摘に対応してください。", "Address these GitHub review comments.")}\n${repo}#${pull.number} (${pull.url})\nbase ${pull.baseSha}\nhead ${pull.headSha}\n\n${excerpts.join("\n\n")}`,
+      `${tr("次の GitHub レビュー指摘に対応してください。", "Address these GitHub review comments.")}\n${repo}#${pull.number} (${pull.url})\n${tr("base ブランチの先端", "Base branch tip")} ${pull.baseSha}\nhead ${pull.headSha}\n${tr("以下は GitHub の PR 差分上の行番号です。LEFT は分岐点側の行で、base の先端とは異なる場合があります。", "Line numbers refer to the GitHub PR diff. LEFT refers to the merge base and may differ from the base branch tip.")}\n\n${excerpts.join("\n\n")}`,
     );
   }
   return (

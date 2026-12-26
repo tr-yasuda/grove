@@ -1,13 +1,31 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { tr } from "../../shared/ja.ts";
 import {
   selectGitHubLines,
   type DiffFile,
   type DiffSide,
+  type DiffHunk,
   type GitHubDiffSelection,
 } from "./diff.ts";
 
 const sides = ["LEFT", "RIGHT"] as const;
+
+// Limit DOM rows even when a generated file consists of a single hunk.
+const rowsPerPage = 100;
+function diffPages(file: DiffFile | undefined) {
+  const pages: DiffHunk[][] = [];
+  let used = 0;
+  for (const { header, lines } of file?.hunks ?? []) {
+    for (let offset = 0; offset < lines.length;) {
+      if (!used) pages.push([]);
+      const chunk = lines.slice(offset, offset + rowsPerPage - used);
+      pages[pages.length - 1].push({ header, lines: chunk });
+      offset += chunk.length;
+      used = (used + chunk.length) % rowsPerPage;
+    }
+  }
+  return pages;
+}
 
 export function GitHubDiffViewer({
   files,
@@ -24,7 +42,17 @@ export function GitHubDiffViewer({
     line: number;
   }>();
   const file = files[index] ?? files[0];
+  const pages = useMemo(() => diffPages(file), [file]);
+  const [page, setPage] = useState(0);
+  const [focused, setFocused] = useState(0);
+  const hunks = pages[page] ?? pages[0] ?? [];
+  const rows = hunks.flatMap((hunk) => hunk.lines);
   if (!file) return null;
+
+  function changePage(next: number) {
+    setPage(next);
+    setFocused(0);
+  }
 
   function choose(side: DiffSide, line: number) {
     const start =
@@ -49,6 +77,7 @@ export function GitHubDiffViewer({
           value={files[index] ? index : 0}
           onChange={(event) => {
             setIndex(Number(event.target.value));
+            changePage(0);
             setRangeStart(undefined);
             onSelect(undefined);
           }}
@@ -62,8 +91,8 @@ export function GitHubDiffViewer({
       </label>
       <p className="m-0 text-grove-dim">
         {tr(
-          "1 行を選ぶか、同じ側の行を続けて選んで範囲を指定します。",
-          "Select one line, or select two lines on the same side for a range.",
+          "上下キーで移動し、Enter で行を選べます。同じ側の2行を選ぶと範囲になります。",
+          "Use Up and Down to move and Enter to select. Select two lines on the same side for a range.",
         )}
       </p>
       {selection && (
@@ -84,7 +113,31 @@ export function GitHubDiffViewer({
           </button>
         </div>
       )}
-      <div className="max-h-80 overflow-auto rounded border border-grove-line bg-grove-dark font-mono text-xs">
+      {pages.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!page}
+            onClick={() => changePage(page - 1)}
+          >
+            {tr("前の差分", "Previous diff page")}
+          </button>
+          <span aria-live="polite">
+            {page + 1} / {pages.length}
+          </span>
+          <button
+            type="button"
+            disabled={page + 1 >= pages.length}
+            onClick={() => changePage(page + 1)}
+          >
+            {tr("次の差分", "Next diff page")}
+          </button>
+        </div>
+      )}
+      <div
+        key={index + "-" + page}
+        className="max-h-80 overflow-auto rounded border border-grove-line bg-grove-dark font-mono text-xs"
+      >
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 bg-grove-panel">
             <tr>
@@ -97,7 +150,7 @@ export function GitHubDiffViewer({
               <th className="px-2">{tr("内容", "Content")}</th>
             </tr>
           </thead>
-          {file.hunks.map(({ header, lines }, hunkIndex) => (
+          {hunks.map(({ header, lines }, hunkIndex) => (
             <tbody key={hunkIndex}>
               <tr>
                 <th
@@ -142,6 +195,23 @@ export function GitHubDiffViewer({
                                   : "ml-auto rounded px-2 py-0 text-right"
                               }
                               aria-label={`${side === "LEFT" ? tr("変更前", "Before") : tr("変更後", "After")} ${number}`}
+                              tabIndex={rows[focused] === line ? 0 : -1}
+                              onFocus={() => setFocused(rows.indexOf(line))}
+                              onKeyDown={(event) => {
+                                const offset =
+                                  event.key === "ArrowDown"
+                                    ? 1
+                                    : event.key === "ArrowUp"
+                                      ? -1
+                                      : 0;
+                                if (!offset || event.nativeEvent.isComposing)
+                                  return;
+                                event.preventDefault();
+                                const buttons = event.currentTarget
+                                  .closest("table")
+                                  ?.querySelectorAll("button");
+                                buttons?.[rows.indexOf(line) + offset]?.focus();
+                              }}
                               aria-pressed={pressed}
                               onClick={() => choose(side, number)}
                             >

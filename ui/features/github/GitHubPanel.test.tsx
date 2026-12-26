@@ -167,6 +167,8 @@ it("差分と一致するスレッドの行と内容を依頼欄へ渡す", asyn
     expect.stringContaining("settings.ts:1 (RIGHT)"),
   );
   expect(onDraft.mock.calls[0]?.[0]).toContain("new option");
+  expect(onDraft.mock.calls[0]?.[0]).toContain("base ブランチの先端");
+  expect(onDraft.mock.calls[0]?.[0]).toContain("GitHub の PR 差分上の行番号");
   expect(onDraft.mock.calls[0]?.[0]).toContain("Preserve whitespace");
   expect(onDraft.mock.calls[0]?.[0]).not.toContain("Earlier draft");
   expect(invoke).toHaveBeenLastCalledWith(

@@ -67,7 +67,7 @@ function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
   }
 
   return (
-    <section aria-label="GitHub" className="panel min-w-0">
+    <section data-github-panel aria-label="GitHub" className="panel min-w-0">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-grove-line px-3 py-2">
         <h2
           className="m-0 font-semibold"
