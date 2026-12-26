@@ -1,6 +1,7 @@
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Search everywhere": "Ctrl+K",
+  "Find in worktree": "",
   Commands: "Ctrl+Shift+P",
   "New session": "Ctrl+Alt+N",
   "Refresh changes": "Ctrl+Alt+R",

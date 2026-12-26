@@ -7,6 +7,7 @@ import { ActivityRepository } from "./modules/activity/repository.ts";
 import { ReviewRepository } from "./modules/review/repository.ts";
 import type { Comment, Note } from "./modules/review/comment.ts";
 export type { Session, Comment, Note };
+export type TestCheckpointRef = { id: string; before: string };
 export type BufferedOutput = { kind: "delta" | "output"; text: string };
 export type { Entry, Point } from "./modules/activity/records.ts";
 
@@ -89,8 +90,30 @@ export class Store {
   history(after?: number) {
     return this.activity.history(after);
   }
-  point(sessionId: string, rev: string, label: string, time?: number) {
-    this.activity.point(sessionId, rev, label, time);
+  point(
+    sessionId: string,
+    rev: string,
+    label: string,
+    time?: number,
+    testRun?: TestCheckpointRef,
+  ) {
+    if (!testRun) return this.activity.point(sessionId, rev, label, time);
+    this.atomic(() => {
+      this.activity.point(sessionId, rev, label, time);
+      this.db
+        .prepare(
+          "INSERT INTO job_checkpoints(sid,run_id,before_revision,after_revision) VALUES(?,?,?,?)",
+        )
+        .run(sessionId, testRun.id, testRun.before, rev);
+    });
+  }
+  testAfterRevision(sessionId: string, runId: string, before: string) {
+    const revision = this.db
+      .prepare(
+        "SELECT after_revision FROM job_checkpoints WHERE sid=? AND run_id=? AND before_revision=?",
+      )
+      .get(sessionId, runId, before)?.after_revision;
+    return typeof revision === "string" ? revision : undefined;
   }
   latestRevision(sessionId: string) {
     return this.activity.latestRevision(sessionId);

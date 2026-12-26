@@ -10,7 +10,11 @@ import { call } from "../../shared/bridge.ts";
 
 // 比較モデルと同じく、変更前後の本文を合わせて8 MiBまで保持する。
 const PREVIOUS_DIFF_LIMIT_UTF16 = (8 * 1024 * 1024) / 2;
-type Preview = { key: string; before?: string; after: string };
+type Preview = {
+  key: string;
+  before?: string;
+  after: string;
+};
 
 type PreviewSource = {
   id: string;
@@ -40,19 +44,24 @@ export function usePreview({
   }, [id, base, rev, editing]);
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const [attempt, setAttempt] = useState(0);
-  const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
-  const compiled = editing && /\.class$/i.test(current || "");
   const [generation, setGeneration] = useState(0);
   const reloadRequest = useRef(0);
   // 編集中に Git の版だけが変わっても、未保存のエディターを作り直さない。
-  const keyAt = (fileGeneration: number) =>
+  const keyAt = (
+    fileGeneration: number,
+    path = current,
+    oldPath = previous,
+    editable = editing,
+  ) =>
     JSON.stringify([
       id,
-      current,
-      previous,
-      editing ? fileGeneration : [base, rev],
+      path,
+      oldPath,
+      editable ? fileGeneration : [base, rev],
     ]);
   const key = keyAt(generation);
+  const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
+  const compiled = editing && /\.class$/i.test(current || "");
   function cancelReload() {
     reloadRequest.current++;
   }
@@ -141,7 +150,27 @@ export function usePreview({
   useEffect(() => {
     loadPreview();
   }, [key, attempt]);
+  function openTextPreview(path: string, after: string) {
+    cancelReload();
+    if (
+      editing &&
+      current === path &&
+      preview?.key === key &&
+      preview.after === after &&
+      !warning &&
+      !isImage &&
+      !compiled
+    )
+      return key;
+    const nextGeneration = generation + 1;
+    const nextKey = keyAt(nextGeneration, path, "", true);
+    setGeneration(nextGeneration);
+    setPreview({ key: nextKey, after });
+    return nextKey;
+  }
+
   return {
+    openTextPreview,
     preview,
     setPreview,
     key,

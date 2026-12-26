@@ -24,8 +24,10 @@ import { revision } from "./validation.ts";
 // Versioned names make a missing registration distinguishable from legacy data.
 const OWNED_PREFIX = "grove-v1-";
 const OWNER_RECORD = "grove-owner";
-export async function root(path: string) {
-  return realpath(await gitText(path, ["rev-parse", "--show-toplevel"]));
+export async function root(path: string, signal?: AbortSignal) {
+  return realpath(
+    await gitText(path, ["rev-parse", "--show-toplevel"], undefined, signal),
+  );
 }
 
 export async function createTree(
@@ -151,12 +153,17 @@ export async function info(cwd: string) {
 // The linked checkout must point at a private worktree admin directory, and
 // that directory must point back to this checkout. Shared object storage alone
 // does not distinguish siblings in the same repository.
-async function linkedAdmin(cwd: string, repo: string) {
+async function linkedAdmin(cwd: string, repo: string, signal?: AbortSignal) {
   const gitDirectory = async (path: string, option: string) => {
-    if ((await root(path)) !== resolve(path))
+    if ((await root(path, signal)) !== resolve(path))
       throw new Error("作業ツリーのルートが移動しました。");
     return realpath(
-      await gitText(path, ["rev-parse", "--path-format=absolute", option]),
+      await gitText(
+        path,
+        ["rev-parse", "--path-format=absolute", option],
+        undefined,
+        signal,
+      ),
     );
   };
   const [admin, common] = await settleTogether([
@@ -175,7 +182,9 @@ async function linkedAdmin(cwd: string, repo: string) {
   const adminPath = async (record: string) =>
     resolve(
       admin,
-      (await readFile(join(admin, record), "utf8")).replace(/\r?\n$/, ""),
+      (
+        await readFile(join(admin, record), { encoding: "utf8", signal })
+      ).replace(/\r?\n$/, ""),
     );
   const [backLink, commonLink] = await settleTogether([
     adminPath("gitdir"),
@@ -198,8 +207,9 @@ export async function assertOwner(
   repo: string,
   expectedPrefix?: string,
   policy: "session" | "require-record" = "session",
+  signal?: AbortSignal,
 ) {
-  const admin = await linkedAdmin(cwd, repo);
+  const admin = await linkedAdmin(cwd, repo, signal);
   const name = basename(cwd);
   const versioned = name.startsWith(OWNED_PREFIX);
   if (expectedPrefix !== undefined) {
@@ -212,12 +222,13 @@ export async function assertOwner(
   // the checkout happens to have a matching legacy session prefix.
   if (!versioned && policy === "session") return;
   if (!versioned) throw Error("作業ツリーの所有情報を確認できません。");
-  const owner = await readFile(join(admin, OWNER_RECORD), "utf8").catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return undefined;
-    },
-  );
+  const owner = await readFile(join(admin, OWNER_RECORD), {
+    encoding: "utf8",
+    signal,
+  }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
   if (owner !== name)
     throw new Error(
       "作業ツリーの所有情報が一致しません。新しいセッションを作成してください。",

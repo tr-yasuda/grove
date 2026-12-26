@@ -73,6 +73,21 @@ class SessionSubmission {
     this.publish({ draft, failure: "" });
   };
 
+  append = (text: string, preserveReviewRecords = false) => {
+    const previous = this.snapshot.draft;
+    const draft = previous ? previous + "\n\n" + text : text;
+    if (!preserveReviewRecords) {
+      this.edit(draft);
+      return true;
+    }
+    if (!writePreference(this.key, draft, { preserveReviewRecords }))
+      return false;
+    this.editVersion++;
+    this.stored = true;
+    this.publish({ draft, failure: "" });
+    return true;
+  };
+
   send = async (
     kind: "prompt" | "review",
     request: () => Promise<unknown>,
@@ -122,5 +137,10 @@ export function useSubmission(sessionId: string, initialDraft?: string) {
     submission.subscribe,
     submission.getSnapshot,
   );
-  return { ...snapshot, setDraft: submission.edit, send: submission.send };
+  return {
+    ...snapshot,
+    setDraft: submission.edit,
+    addToDraft: submission.append,
+    send: submission.send,
+  };
 }

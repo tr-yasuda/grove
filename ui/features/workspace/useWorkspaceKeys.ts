@@ -134,6 +134,7 @@ export function useWorkspaceKeys({
       clearShiftPair();
       if (modal) return;
       const pressedChord = chord(event);
+      if (!pressedChord) return;
       const command = (Object.keys(bindings) as Action[]).find(
         (candidate) => bindings[candidate] === pressedChord,
       );
