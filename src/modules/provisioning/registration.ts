@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import { assertBaseCommit, assertOwner, createTree, root } from "../../git.ts";
 import type { Store, Session } from "../../store.ts";
+import { type PullRequestHead, withPullRequestHead } from "../github/local.ts";
 
 const WORKTREE_ID_LENGTH = 8;
 const SESSION_LABEL_LENGTH = 6;
@@ -32,7 +33,7 @@ export class SessionRegistration {
       .map((row) => pendingSchema.parse(row))
       .filter((session) => !this.active.has(session.id));
   }
-  async create(path: string, label: string) {
+  async create(path: string, label: string, source?: PullRequestHead) {
     const repo = await root(path);
     const id = randomUUID();
     const name =
@@ -40,13 +41,21 @@ export class SessionRegistration {
       `${basename(repo)} / ${id.slice(0, SESSION_LABEL_LENGTH)}`;
     this.active.add(id);
     try {
-      await createTree(repo, id.slice(0, WORKTREE_ID_LENGTH), (cwd, base) => {
-        this.store.db
-          .prepare(
-            "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
-          )
-          .run(id, repo, cwd, name, base);
-      });
+      const create = (start?: string) =>
+        createTree(
+          repo,
+          id.slice(0, WORKTREE_ID_LENGTH),
+          (cwd, base) => {
+            this.store.db
+              .prepare(
+                "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
+              )
+              .run(id, repo, cwd, name, base);
+          },
+          start,
+        );
+      if (source) await withPullRequestHead(repo, source, create);
+      else await create();
       return await this.register(id);
     } finally {
       this.active.delete(id);

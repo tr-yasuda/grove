@@ -87,3 +87,11 @@ GitHub Actions は全てコミット SHA で指定し、ジョブごとの読み
 一般 Linux では Electron を同梱し、NixOS では同じ版の nixpkgs Electron で起動する。一般 Linux 用バイナリは NixOS 標準のライブラリ配置では起動できないため、両方でアプリ本体、PTY、依存のライセンスを同じ手順で組み立て、実行環境だけを分ける。Nix の入力を更新するときは Electron の版を照合し、PTY と再起動を再検証する。
 
 GitHub Actions のビルドは読み取り権限で実行し、Linux と Nix 双方の検証に成功した push の配布ジョブだけに書き込み権限を与える。main は PR 経由で更新するため、版と変更履歴は事前に Git の履歴から作り、マージしたコミットにタグを付ける。開発版はコミットごとに一意なタグを使い、古い実行が後から成功しても development を巻き戻さない。Nix の世代とアプリ内更新が競合しないように、更新は利用者が版を選んで行う。両形式ともアプリ名と保存先を維持する。保存形式を変更した場合は旧版との互換性を検証し、[プロファイルの復旧方法](release.md#更新と復旧) をリリースに記載する。
+
+## GitHub.com との接続
+
+[GitHub の操作](github.md)はセッションから明示的に開く。Grove がトークンを保管する方式は採らず、[gh api](https://cli.github.com/manual/gh_api) に REST と GraphQL の認証を任せる。追加の npm 依存はない。GitHub CLI の導入と更新は利用者が担う。GitHub.com の API に宛先を限定し、投稿本文は標準入力で渡す。Git の送受信は remote の設定を独立に確認する。
+
+PR の表示には GitHub が返した差分を使う。ローカルのブランチ比較では [PR と比較の基点が異なる場合](https://docs.github.com/en/pull-requests/reference/pull-requests) がある。取得の前後で両端の版を検査し、[レビュー投稿](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request) の前にも対象行の抜粋を照合する。[マージ](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) では GitHub にも期待する head SHA を渡す。base ブランチや gh の認証アカウントの読み取りと投稿は別のリクエストなので、直前の検査後の変更までは排除できない。
+
+既存の DB に関連付けと操作の確認記録を格納する2表を追加する。操作前にセッションごとの確認記録を保存し、送信前の検査で止めた場合、[マージ API が 405 または 409 で拒否した場合](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)、画面が成功応答を受け取って下書きの処理を終えた場合に消す。GitHub で成功しても画面に結果が届く前に終了すると送信済みの下書きが残るため、画面からの受領通知を待つ。強制終了後も残った記録については、再送前に結果の確認が必要になる。旧版に戻す際は処理中の操作を終え、結果不明の操作を確認してから終了する。旧版は追加の表を参照しない。Git に作成したコミット、GitHub 上の操作は切り戻しても残る。

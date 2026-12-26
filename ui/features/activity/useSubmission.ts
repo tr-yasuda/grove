@@ -93,3 +93,9 @@ export function useSubmission(sessionId: string) {
   );
   return { ...snapshot, setDraft: submission.edit, send: submission.send };
 }
+
+export function seedIssueDraft(sessionId: string, text: string) {
+  const draft =
+    retained.get("draft" + sessionId) ?? new SessionSubmission(sessionId);
+  if (!draft.getSnapshot().draft) draft.edit(text);
+}

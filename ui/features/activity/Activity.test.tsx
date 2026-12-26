@@ -9,6 +9,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
+import { seedIssueDraft } from "./useSubmission.ts";
 import { Activity } from "./Activity.tsx";
 import { deferred } from "../../../test/deferred.ts";
 import { useWorkspaceKeys } from "../workspace/useWorkspaceKeys.ts";
@@ -427,4 +428,52 @@ it("ほかのセッションへ移動中の失敗は送信元にだけ表示し�
   await act(async () => fireEvent.click(screen.getByTestId("send")));
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("GitHub を開いて戻っても送信前の下書きとフォーカスを保つ", async () => {
+  const invoke = vi.fn().mockResolvedValue({ repositories: [] });
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  render(
+    <Activity
+      session={{
+        id: "git-session",
+        name: "work",
+        repo: "repo",
+        cwd: "tree",
+        base: "base",
+        state: "ready",
+        archived: 0,
+      }}
+      detail={{ events: [], asks: [], notes: [], points: [] }}
+      rev="revision"
+      page={vi.fn()}
+      open={vi.fn()}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.change(screen.getByTestId("prompt"), {
+    target: { value: "書きかけ" },
+  });
+  const log = screen.getByRole("log");
+  Object.defineProperty(log, "scrollHeight", { value: 1200 });
+  log.scrollTop = 420;
+  fireEvent.scroll(log);
+  fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+  fireEvent.click(await screen.findByRole("button", { name: /閉じる|Close/ }));
+  expect(screen.getByRole("log").scrollTop).toBe(420);
+  expect(screen.getByDisplayValue("書きかけ")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "GitHub" }),
+  );
+  expect(invoke.mock.calls.some(([key]) => key === "run")).toBe(false);
+});
+
+it("Issue から始める依頼は新しいセッションだけに下書きとして残す", () => {
+  seedIssueDraft("from-issue", "Issue #8\n本文");
+  seedIssueDraft("from-issue", "別の内容");
+  expect(localStorage.getItem("draftfrom-issue")).toBe(
+    JSON.stringify("Issue #8\n本文"),
+  );
+  expect(localStorage.getItem("drafttest")).toBeNull();
 });

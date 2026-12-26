@@ -14,7 +14,7 @@
     "check": "tsc",
     "test": "vitest run",
     "lint": "oxlint --deny-warnings --report-unused-disable-directives .",
-    "e2e": "node test/browser.ts",
+    "e2e": "node test/browser.ts && node test/github-browser.ts",
     "release": "node scripts/release.ts prepare",
     "package:linux": "pnpm run build && node scripts/stage-linux.ts && node scripts/archive-linux.ts",
     "specs:quint": "node specs/quint.ts && node specs/registration.ts && node specs/check.ts",

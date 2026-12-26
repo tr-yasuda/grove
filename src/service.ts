@@ -1,3 +1,6 @@
+import { GitHubDelivery } from "./modules/github/delivery.ts";
+import { githubApi } from "./modules/github/api.ts";
+import { links } from "./modules/github/links.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -35,9 +38,14 @@ export class Service {
   }
 
   private compose() {
+    const delivery = new GitHubDelivery(this.store.db);
     return {
       ...workspaceApi(this.store),
       ...this.turns.api,
+      run: (...args: Parameters<typeof this.turns.api.run>) => {
+        delivery.assertIdle(args[0]);
+        return this.turns.api.run(...args);
+      },
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
@@ -46,8 +54,20 @@ export class Service {
         return session;
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
-      list: () =>
-        this.store.list().map((session) => {
+      ...githubApi(
+        this.store,
+        this.registration,
+        delivery,
+        this.notify,
+        (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+      ),
+      list: () => {
+        const linked = links(this.store.db);
+        return this.store.list().map((row) => {
+          const session = { ...row, github: linked.get(row.id) };
           if (this.tasks.has(session.id))
             return session.state === "waiting"
               ? session
@@ -55,7 +75,8 @@ export class Service {
           return this.turns.hasUncommittedResult(session.id)
             ? { ...session, state: "failed" as const }
             : session;
-        }),
+        });
+      },
       create: (path: string, name: string) => this.create(path, name),
       history: (after?: number) => this.store.history(after),
       detail: (id: string, until?: number) => ({
@@ -72,6 +93,7 @@ export class Service {
         this.notify(id);
       },
       archive: (id: string, value: boolean) => {
+        delivery.assertIdle(id);
         if (this.tasks.has(id)) throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");

@@ -285,6 +285,7 @@ function App() {
         />
         {selectedSession ? (
           <Activity
+            onCreated={activateSession}
             promptShortcut={bindings["Focus prompt"]}
             key={id}
             detail={detail}

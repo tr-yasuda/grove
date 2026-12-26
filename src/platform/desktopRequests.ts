@@ -1,3 +1,5 @@
+import { actionSchema } from "../modules/github/actions.ts";
+import { linkSchema, repository } from "../modules/github/links.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -40,6 +42,34 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  githubLocal: sessionRequest,
+  githubOverview: z.tuple([repository]),
+  githubPull: z.tuple([repository, z.int().positive(), sessionId.optional()]),
+  githubIssue: z.tuple([repository, z.int().positive()]),
+  githubLogs: z.tuple([repository, z.int().positive(), z.int().positive()]),
+  githubBranch: z.tuple([repository, z.string().min(1)]),
+  githubViewer: z.tuple([]),
+  githubExecute: z
+    .tuple([sessionId, repository, actionSchema, z.int().positive().optional()])
+    .refine(
+      ([, , action, viewer]) =>
+        ["commit", "push", "pushToPull"].includes(action.kind) ===
+        (viewer === undefined),
+    ),
+  githubAcknowledge: z.tuple([sessionId, referenceId]),
+  githubCreate: z
+    .tuple([
+      sessionId,
+      repository,
+      z.enum(["pull", "issue"]),
+      z.int().positive(),
+      z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+    ])
+    .refine(([, , kind, , sha]) => (kind === "pull") === !!sha),
+  githubLink: z.tuple([sessionId, linkSchema.nullable()]),
   flushDraftStorage: z.tuple([]),
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   choose: z.tuple([]),

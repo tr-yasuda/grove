@@ -11,6 +11,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../src/service.ts";
+import { SessionRegistration } from "../src/modules/provisioning/registration.ts";
+import { Store } from "../src/store.ts";
 
 function fixture(context: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "grove journal "));
@@ -39,8 +41,116 @@ function fixture(context: TestContext) {
     "root",
   );
   const database = join(directory, "sessions.sqlite");
-  return { repo, database, git };
+  return { directory, repo, database, git };
 }
+
+test("PR の版から新規セッションを作っても元の Git 作業と参照が残る", async (context) => {
+  const { directory, repo, database, git } = fixture(context);
+  const store = new Store(database);
+  context.onTestFinished(() => store.db.close());
+  const registration = new SessionRegistration(store);
+  const upstream = join(directory, "upstream");
+  git("clone", "-q", "--bare", repo, upstream);
+  const upstreamGit = (...args: string[]) =>
+    execFileSync("git", args, { cwd: upstream, encoding: "utf8" }).trim();
+  const base = git("rev-parse", "HEAD");
+  const head = upstreamGit(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.org",
+    "-c",
+    "commit.gpgSign=false",
+    "commit-tree",
+    `${base}^{tree}`,
+    "-p",
+    base,
+    "-m",
+    "PR head",
+  );
+  upstreamGit("update-ref", "refs/pull/17/head", head);
+  upstreamGit("update-ref", "refs/tags/keep-remote", head);
+  const ssh = join(directory, "ssh.sh");
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  writeFileSync(
+    ssh,
+    `#!/bin/sh
+[ "$1" = git@github.com ] && [ "$2" = "git-upload-pack 'acme/project.git'" ] || exit 77
+exec git-upload-pack ${quote(upstream)}
+`,
+    { mode: 0o700 },
+  );
+  git("config", "ssh.variant", "simple");
+  git("config", "core.sshCommand", quote(ssh));
+  git("remote", "add", "origin", "git@github.com:acme/project.git");
+  git("update-ref", "refs/remotes/origin/main", base);
+  const gitDir = git("rev-parse", "--absolute-git-dir");
+  writeFileSync(join(gitDir, "FETCH_HEAD"), "previous fetch\n");
+  const file = join(repo, "work.txt");
+  writeFileSync(file, "staged");
+  git("add", "work.txt");
+  writeFileSync(file, "unstaged");
+  const before = git("for-each-ref", "--format=%(objectname) %(refname)");
+  const index = readFileSync(join(gitDir, "index"));
+
+  const session = await registration.create(repo, "PR 17", {
+    repo: "acme/project",
+    number: 17,
+    head,
+  });
+
+  assert.equal(store.get(session.id).base, head);
+  assert.deepEqual(registration.pending(), []);
+  const checkout = (...args: string[]) =>
+    execFileSync("git", args, { cwd: session.cwd, encoding: "utf8" }).trim();
+  assert.equal(checkout("rev-parse", "HEAD"), head);
+  const branch = checkout("symbolic-ref", "HEAD");
+  assert.equal(
+    git("for-each-ref", "--format=%(objectname) %(refname)")
+      .split("\n")
+      .filter((entry) => entry !== `${head} ${branch}`)
+      .join("\n"),
+    before,
+  );
+  assert.equal(git("rev-parse", "HEAD"), base);
+  assert.deepEqual(readFileSync(join(gitDir, "index")), index);
+  assert.equal(
+    readFileSync(join(gitDir, "FETCH_HEAD"), "utf8"),
+    "previous fetch\n",
+  );
+  assert.equal(readFileSync(file, "utf8"), "unstaged");
+
+  git("replace", head, base);
+  await assert.rejects(
+    registration.create(repo, "replaced PR", {
+      repo: "acme/project",
+      number: 17,
+      head,
+    }),
+    /refs\/replace/,
+  );
+  assert.equal(git("rev-parse", `refs/replace/${head}`), base);
+  assert.deepEqual(registration.pending(), []);
+  upstreamGit("update-ref", "refs/pull/17/head", base);
+  const registeredRefs = git(
+    "for-each-ref",
+    "--format=%(objectname) %(refname)",
+  );
+  await assert.rejects(
+    registration.create(repo, "stale PR 17", {
+      repo: "acme/project",
+      number: 17,
+      head,
+    }),
+    /PR の版が変わりました/,
+  );
+  assert.equal(
+    git("for-each-ref", "--format=%(objectname) %(refname)"),
+    registeredRefs,
+  );
+  assert.deepEqual(registration.pending(), []);
+  assert.equal(store.list().length, 1);
+});
 
 test("セッション登録中にプロセスが終了しても、再起動後に登録情報と利用者の作業ディレクトリが残る", async (context) => {
   const { repo, database, git } = fixture(context);

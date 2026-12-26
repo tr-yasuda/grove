@@ -122,3 +122,9 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 | 1・5             | [Submission](Submission.qnt)           |     54 | 送信応答を待つ間に画面や下書きが変化しても、新しい編集と閲覧位置を保護する。同文の再入力・同一履歴への再訪を含めて探索し、4つの真偽値の16組をsubmissionResultと照合。画面・編集世代の更新自体はActivity.test.tsxで検査        |
 
 状態数と反例の確認は `pnpm run specs`、入力の再生は `pnpm exec vitest run test/search-gesture.test.ts`。既存のLean 4との照合はライフサイクル・登録・復旧に限定する。OSの実際のキー配送、ディスプレイの配置、ファイルシステムの耐久性、描画や検索の所要時間は、モデル内の仮定だけで合否を決めず別途実測する。
+
+## GitHub の操作
+
+[GitHubDelivery.qnt](GitHubDelivery.qnt) は1セッションの送信前検査、外部での適用、応答消失、明示確認を分けて扱う。版の変化を真偽値にまとめ、確認後は次の操作の初期状態に戻す。GitHub の成功応答から画面の受領までに終了する経路を加えたため、探索は14状態、生成35件、深さ6から16状態、生成41件、深さ7になった。画面の受領前に記録を消す故障でも重複送信の反例を確認する。版の検査を省く故障と、反映後に応答を失って自動再送する故障で反例を確認する。追加した独立モデルのため、既存モデルの探索件数は変わらない。
+
+`pnpm run specs` は送信中、結果不明、送信可能の3通りを TypeScript の受付判定に再生する。SQLite と再起動の照合は [送信の試験](../src/modules/github/delivery.test.ts) が担う。GitHub が送信前検査と書き込みを一括で実行することや、応答が必ず届くことは仮定しない。

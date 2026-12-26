@@ -1,3 +1,4 @@
+import { canExecute } from "../src/modules/github/delivery.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { quint } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
@@ -15,6 +16,12 @@ import { Store } from "../src/store.ts";
 
 // モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
+  GitHubDelivery: {
+    distinct: 16,
+    generated: 41,
+    depth: 7,
+    faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
+  },
   Submission: {
     distinct: 54,
     generated: 108,
@@ -169,7 +176,9 @@ async function verify(model: keyof typeof models) {
         `check("${fault}").failures.contains("${invariant}")`,
     ),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
-    ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
+    ...(model === "Submission" || model === "GitHubDelivery"
+      ? ["decisions(normal.seen)"]
+      : []),
     ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
@@ -192,7 +201,14 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "Sessions") replay(JSON.parse(result.join("\n")));
+  if (model === "GitHubDelivery") {
+    const decisions = z
+      .array(z.tuple([z.boolean(), z.boolean(), z.boolean()]))
+      .length(3)
+      .parse(JSON.parse(result.join("\n")));
+    for (const [active, uncertain, allowed] of decisions)
+      assert.equal(canExecute(active, uncertain), allowed);
+  } else if (model === "Sessions") replay(JSON.parse(result.join("\n")));
   else if (model === "Submission") {
     const flag = z.boolean();
     const decisions = z

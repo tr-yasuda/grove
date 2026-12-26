@@ -106,6 +106,10 @@ export async function start() {
       (key === "write" ||
         key === "create" ||
         key === "recoverSession" ||
+        key === "githubCreate" ||
+        key === "githubExecute" ||
+        key === "githubLocal" ||
+        key === "githubPull" ||
         key === "inspect") &&
       result instanceof Promise
     ) {
