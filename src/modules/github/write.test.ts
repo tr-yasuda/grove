@@ -301,7 +301,8 @@ test("他の PR に属するスレッドは解決しない", async () => {
 });
 
 const draftAction = {
-  kind: "createDraft" as const,
+  kind: "createPull" as const,
+  draft: true,
   base: "main",
   head: "feature/日本語",
   baseSha,
@@ -320,63 +321,66 @@ function branch(name: string, oid: string) {
   });
 }
 
-test("公開ブランチの SHA を照合して Draft PR を作り URL を返す", async () => {
-  gh.mockResolvedValueOnce(branch(draftAction.base, baseSha))
-    .mockResolvedValueOnce(branch(draftAction.head, headSha))
-    .mockResolvedValueOnce(
-      JSON.stringify({
-        number: 12,
-        draft: true,
-        base: {
-          ref: draftAction.base,
-          sha: baseSha,
-          repo: { full_name: repository },
-        },
-        head: {
-          ref: draftAction.head,
-          sha: headSha,
-          repo: { full_name: repository },
-        },
-      }),
-    );
+test.each([true, false])(
+  "公開ブランチの SHA を照合して PR を作り URL を返す（Draft %s）",
+  async (draft) => {
+    gh.mockResolvedValueOnce(branch(draftAction.base, baseSha))
+      .mockResolvedValueOnce(branch(draftAction.head, headSha))
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          number: 12,
+          draft,
+          base: {
+            ref: draftAction.base,
+            sha: baseSha,
+            repo: { full_name: repository },
+          },
+          head: {
+            ref: draftAction.head,
+            sha: headSha,
+            repo: { full_name: repository },
+          },
+        }),
+      );
 
-  await expect(write(repository, draftAction)).resolves.toBe(
-    `https://github.com/${repository}/pull/12`,
-  );
-  expect(gh.mock.calls).toEqual([
-    [
-      "graphql",
-      "POST",
-      {
-        query: expect.stringContaining("ref(qualifiedName: $ref)"),
-        variables: { owner: "octo", name: "project", ref: "refs/heads/main" },
-      },
-    ],
-    [
-      "graphql",
-      "POST",
-      {
-        query: expect.stringContaining("ref(qualifiedName: $ref)"),
-        variables: {
-          owner: "octo",
-          name: "project",
-          ref: "refs/heads/feature/日本語",
+    await expect(write(repository, { ...draftAction, draft })).resolves.toBe(
+      `https://github.com/${repository}/pull/12`,
+    );
+    expect(gh.mock.calls).toEqual([
+      [
+        "graphql",
+        "POST",
+        {
+          query: expect.stringContaining("ref(qualifiedName: $ref)"),
+          variables: { owner: "octo", name: "project", ref: "refs/heads/main" },
         },
-      },
-    ],
-    [
-      `repos/${repository}/pulls`,
-      "POST",
-      {
-        base: draftAction.base,
-        head: draftAction.head,
-        title: draftAction.title,
-        body: draftAction.body,
-        draft: true,
-      },
-    ],
-  ]);
-});
+      ],
+      [
+        "graphql",
+        "POST",
+        {
+          query: expect.stringContaining("ref(qualifiedName: $ref)"),
+          variables: {
+            owner: "octo",
+            name: "project",
+            ref: "refs/heads/feature/日本語",
+          },
+        },
+      ],
+      [
+        `repos/${repository}/pulls`,
+        "POST",
+        {
+          base: draftAction.base,
+          head: draftAction.head,
+          title: draftAction.title,
+          body: draftAction.body,
+          draft,
+        },
+      ],
+    ]);
+  },
+);
 
 test("ブランチの SHA が確認時から変わったら Draft PR を作らない", async () => {
   gh.mockResolvedValueOnce(

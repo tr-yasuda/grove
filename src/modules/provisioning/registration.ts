@@ -1,3 +1,4 @@
+import { prepareFork } from "./fork.ts";
 import { providerSchema, type Provider } from "../sessions/session.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
@@ -42,7 +43,34 @@ export class SessionRegistration {
     source?: PullRequestHead,
     initialDraft?: string,
   ) {
-    const repo = await root(path);
+    return this.provision(await root(path), label, provider, {
+      source,
+      initialDraft,
+    });
+  }
+  async fork(source: string, tree: string, label: string) {
+    const fork = await prepareFork(this.store, source, tree);
+    return this.provision(
+      fork.repo,
+      label,
+      this.store.get(source).provider ?? "codex",
+      { fork },
+    );
+  }
+  private async provision(
+    repo: string,
+    label: string,
+    provider: Provider,
+    {
+      fork,
+      source,
+      initialDraft,
+    }: {
+      fork?: Awaited<ReturnType<typeof prepareFork>>;
+      source?: PullRequestHead;
+      initialDraft?: string;
+    },
+  ) {
     const id = randomUUID();
     const name =
       label.trim() ||
@@ -60,6 +88,12 @@ export class SessionRegistration {
                   "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
                 )
                 .run(id, repo, cwd, name, base, provider);
+              if (fork)
+                this.store.db
+                  .prepare(
+                    "INSERT INTO session_forks(child,source,tree,until) VALUES(?,?,?,?)",
+                  )
+                  .run(id, fork.source, fork.tree, fork.until);
               if (initialDraft)
                 this.store.db
                   .prepare("INSERT INTO initial_drafts(sid,body) VALUES(?,?)")
@@ -68,7 +102,7 @@ export class SessionRegistration {
           start,
         );
       if (source) await withPullRequestHead(repo, source, create);
-      else await create();
+      else await create(fork?.base);
       return await this.register(id);
     } finally {
       this.active.delete(id);
@@ -88,6 +122,7 @@ export class SessionRegistration {
     this.store.atomic(() => {
       this.removeRecord(id);
       this.store.clearInitialDraft(id);
+      this.store.db.prepare("DELETE FROM session_forks WHERE child=?").run(id);
     });
   }
   private removeRecord(id: string) {
@@ -108,6 +143,7 @@ export class SessionRegistration {
       pending.cwd,
       pending.repo,
       id.slice(0, WORKTREE_ID_LENGTH),
+      "require-record",
     );
     await assertBaseCommit(pending.cwd, pending.base);
     const session: Session = { ...pending, state: "ready", archived: 0 };

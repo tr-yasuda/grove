@@ -1,3 +1,4 @@
+import { ForkHistory } from "../sessions/ForkHistory.tsx";
 import { useDraftFocus } from "./useDraftFocus.ts";
 import { Reanchor } from "../review/Reanchor.tsx";
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
@@ -257,6 +258,14 @@ export function Activity({
       >
         {filter !== "Review" && (
           <>
+            {filter === "Activity" && detail.origin && (
+              <ForkHistory
+                agent={agent}
+                key={sessionId}
+                id={sessionId}
+                origin={detail.origin}
+              />
+            )}
             {events.length === ACTIVITY_PAGE_SIZE && events[0].seq > 1 && (
               <button type="button" onClick={() => page(events[0].seq - 1)}>
                 {tr("以前の履歴", "Earlier activity")}

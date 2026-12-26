@@ -394,6 +394,14 @@ function App() {
         />
         <section className="panel work">
           <ReviewToolbar
+            partial={
+              selectedSession &&
+              !selectedSession.archived &&
+              !active &&
+              !detail.pendingOutcome
+                ? { session: id, refresh: refreshChanges }
+                : undefined
+            }
             editing={editing}
             current={current}
             sessionName={selectedSession?.name}
@@ -470,6 +478,7 @@ function App() {
               <RunTasks
                 key={id}
                 id={id}
+                repo={selectedSession.repo}
                 busy={active || !!selectedSession.archived}
                 done={() => {
                   setHistoryCursor(undefined);
@@ -519,7 +528,14 @@ function App() {
               ) : ["Rename", "New session"].includes(modal) ? (
                 <>
                   <SessionForm
-                    key={modal === "Rename" ? id : modal}
+                    key={JSON.stringify([modal, id])}
+                    source={
+                      selectedSession && {
+                        name: selectedSession.name,
+                        repo: selectedSession.repo,
+                        points: detail.points,
+                      }
+                    }
                     modal={modal}
                     id={id}
                     initialRepo={selectedSession?.repo ?? ""}

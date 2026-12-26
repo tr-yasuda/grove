@@ -204,48 +204,61 @@ it("プッシュ先が設定されていないリポジトリでは公開操作�
   expect(confirm).not.toHaveBeenCalled();
 });
 
-it("Draft PR を作る前に GitHub のベースと公開済みコミットを照合する", async () => {
-  const confirm = vi.fn();
-  const baseSha = "c".repeat(40);
-  const invoke = vi
-    .fn()
-    .mockResolvedValueOnce(baseSha)
-    .mockResolvedValueOnce(head);
-  vi.stubGlobal("grove", { invoke });
-  render(
-    <GitHubPublish repo={repo} local={local} confirm={confirm} revision={0} />,
-  );
-  fireEvent.change(screen.getByRole("textbox", { name: "ベースブランチ" }), {
-    target: { value: "main" },
-  });
-  fireEvent.change(screen.getByRole("textbox", { name: "PR のタイトル" }), {
-    target: { value: "起動手順を修正する" },
-  });
-  fireEvent.change(screen.getByRole("textbox", { name: "PR の本文" }), {
-    target: { value: "初回のセットアップを更新した。" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Draft PR を確認" }));
-  expect(invoke.mock.calls).toEqual([
-    ["githubBranch", repo, "main"],
-    ["githubBranch", repo, local.branch],
-  ]);
-  await waitFor(() =>
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        details: expect.stringContaining(repo),
-        action: {
-          kind: "createDraft",
-          base: "main",
-          head: local.branch,
-          baseSha,
-          headSha: head,
-          title: "起動手順を修正する",
-          body: "初回のセットアップを更新した。",
-        },
+it.each([true, false])(
+  "PR 作成前にベースと公開済みコミットを照合する（Draft %s）",
+  async (draft) => {
+    const confirm = vi.fn();
+    const baseSha = "c".repeat(40);
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(baseSha)
+      .mockResolvedValueOnce(head);
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <GitHubPublish
+        repo={repo}
+        local={local}
+        confirm={confirm}
+        revision={0}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "ベースブランチ" }), {
+      target: { value: "main" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "PR のタイトル" }), {
+      target: { value: "起動手順を修正する" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "PR の本文" }), {
+      target: { value: "初回のセットアップを更新した。" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: draft ? "Draft PR を確認" : "レビュー可能な PR を確認",
       }),
-    ),
-  );
-});
+    );
+    expect(invoke.mock.calls).toEqual([
+      ["githubBranch", repo, "main"],
+      ["githubBranch", repo, local.branch],
+    ]);
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          details: expect.stringContaining(repo),
+          action: {
+            kind: "createPull",
+            draft,
+            base: "main",
+            head: local.branch,
+            baseSha,
+            headSha: head,
+            title: "起動手順を修正する",
+            body: "初回のセットアップを更新した。",
+          },
+        }),
+      ),
+    );
+  },
+);
 
 it("送信後に開き直した画面で、送信した PR の下書きと新しい入力を区別する", async () => {
   const confirm = vi.fn<(request: Confirmation) => void>();
@@ -347,7 +360,8 @@ it("GitHub 照会中に作業先の HEAD が変わると古い版の確認を開
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         action: expect.objectContaining({
-          kind: "createDraft",
+          kind: "createPull",
+          draft: true,
           headSha: "e".repeat(40),
         }),
       }),

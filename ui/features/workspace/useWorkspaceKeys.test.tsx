@@ -166,11 +166,14 @@ it.each([false, true])(
       <>
         <Harness action={vi.fn()} />
         <section data-github-panel>
+          <button className="selected" disabled>
+            処理中
+          </button>
           <button>再読み込み</button>
         </section>
       </>,
     );
-    const button = screen.getByRole("button");
+    const button = screen.getByRole("button", { name: "再読み込み" });
     Object.defineProperty(button.parentElement, "getClientRects", {
       value: () => [new DOMRect()],
     });

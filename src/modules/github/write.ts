@@ -1,3 +1,4 @@
+import { branch, mergeMethod } from "./policy.ts";
 import { z } from "zod";
 import { gh, repositoryPath, GitHubRequestError } from "./client.ts";
 import { GitHubWritePreflightError } from "./preflight.ts";
@@ -7,7 +8,7 @@ const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const id = z.int().positive();
 const nonblank = z.string().refine((text) => text.trim().length > 0);
 const pullVersion = { number: id, headSha: sha, baseSha: sha };
-const pullBranches = { baseRef: nonblank, headRef: nonblank };
+const pullBranches = { baseRef: branch, headRef: branch };
 const side = z.enum(["LEFT", "RIGHT"]);
 const lineComment = z
   .strictObject({
@@ -64,7 +65,7 @@ export const writeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("merge"),
     ...pullVersion,
     ...pullBranches,
-    method: z.enum(["merge", "squash", "rebase"]),
+    method: mergeMethod,
   }),
   z.strictObject({
     kind: z.literal("rerun"),
@@ -73,9 +74,10 @@ export const writeSchema = z.discriminatedUnion("kind", [
     attempt: id,
   }),
   z.strictObject({
-    kind: z.literal("createDraft"),
-    base: nonblank,
-    head: nonblank,
+    kind: z.literal("createPull"),
+    draft: z.boolean(),
+    base: branch,
+    head: branch,
     baseSha: sha,
     headSha: sha,
     title: nonblank,
@@ -308,11 +310,11 @@ export async function branchSha(repo: string, branch: string): Promise<string> {
   return repository.ref.target.oid;
 }
 
-async function createDraft(
+async function createPull(
   send: typeof gh,
   repo: string,
   repoPath: string,
-  action: Extract<WriteAction, { kind: "createDraft" }>,
+  action: Extract<WriteAction, { kind: "createPull" }>,
 ) {
   const [baseSha, headSha] = await Promise.all([
     branchSha(repo, action.base),
@@ -335,11 +337,11 @@ async function createDraft(
       head: action.head,
       title: action.title,
       body: action.body,
-      draft: true,
+      draft: action.draft,
     }),
     z.object({
       number: id,
-      draft: z.literal(true),
+      draft: z.literal(action.draft),
       base: createdRef,
       head: createdRef,
     }),
@@ -353,7 +355,7 @@ async function createDraft(
     result.head.sha !== action.headSha
   ) {
     throw new Error(
-      "GitHub が返した Draft PR の作業先または版が確認内容と異なります。",
+      "GitHub が返した PR の作業先または版が確認内容と異なります。",
     );
   }
   return `https://github.com/${repo}/pull/${result.number}`;
@@ -397,8 +399,8 @@ export async function write(
   action: WriteAction,
 ): Promise<string> {
   const repoPath = repositoryPath(repo);
-  if (action.kind === "createDraft")
-    return createDraft(send, repo, repoPath, action);
+  if (action.kind === "createPull")
+    return createPull(send, repo, repoPath, action);
   if (action.kind === "resolve") return resolveThread(send, repo, action);
   if (action.kind === "rerun")
     return rerunWorkflow(send, repo, repoPath, action);

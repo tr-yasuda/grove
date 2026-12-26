@@ -1,3 +1,4 @@
+import { deferred } from "../test/deferred.ts";
 import type { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,6 +206,44 @@ it("レンダラーからのブラウザー権限の照会と要求をどちら�
     expect(answer).toHaveBeenCalledExactlyOnceWith(false);
   } finally {
     window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("作業ツリーの競合比較が完了するまで終了とプロファイルの解放を待つ", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-compare-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  const window = await start();
+  const renderer = window.webContents;
+  Object.assign(renderer, {
+    mainFrame: { url: desktop.load.mock.lastCall?.[0] },
+  });
+  const requests = await import("./platform/desktopRequests.ts");
+  const comparison = deferred<void>();
+  const handler = vi
+    .spyOn(requests, "dispatchDesktopRequest")
+    .mockReturnValueOnce(comparison.promise);
+  try {
+    const dispatch = desktop.handle.mock.lastCall?.[1];
+    const pending = dispatch(
+      { senderFrame: renderer.mainFrame },
+      "compareWorktrees",
+      "left",
+      "right",
+    );
+    window.close();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(desktop.quit).not.toHaveBeenCalled();
+    expect(
+      acquireProfile(join(directory, "grove.lock.sqlite")),
+    ).toBeUndefined();
+    comparison.resolve();
+    await pending;
+  } finally {
+    handler.mockRestore();
+    comparison.resolve();
     await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
     rmSync(directory, { recursive: true, force: true });
   }

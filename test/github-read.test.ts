@@ -190,6 +190,20 @@ async function fakePull({
             pullRequest: {
               number: 12,
               baseRefOid: baseSha,
+              reviewDecision: "APPROVED",
+              mergeable: "MERGEABLE",
+              reviews: {
+                pageInfo: { hasPreviousPage: false },
+                nodes: [
+                  {
+                    author: { login: "reviewer" },
+                    state: "APPROVED",
+                    body: "確認しました",
+                    submittedAt: "2026-01-01T00:00:00Z",
+                    commit: { oid: headSha },
+                  },
+                ],
+              },
               headRefOid: headSha,
               reviewThreads: {
                 pageInfo: { hasNextPage: false },
@@ -271,6 +285,9 @@ test.each([
     headRef: "change",
     headRepo: "fork-owner/project",
     diff,
+    reviews: [
+      { state: "APPROVED", body: "確認しました", commit: { oid: headSha } },
+    ],
     threads: [
       {
         id: "PRRT_review",

@@ -129,6 +129,23 @@ export function GitHubPullDetails({
           <dd className="m-0 break-all font-mono">{pull.headSha}</dd>
         </dl>
       </header>
+      <details>
+        <summary>
+          {tr("レビュー履歴", "Review history")} · {pull.reviewDecision ?? "—"}{" "}
+          · {pull.mergeable}
+        </summary>
+        {pull.reviews?.map((review, index) => (
+          <article key={index} className="grid gap-1 break-words">
+            <strong>
+              {review.author?.login ?? "—"} · {review.state}
+            </strong>
+            <span className="text-grove-dim break-all">
+              {review.submittedAt} · {review.commit?.oid}
+            </span>
+            <p className="whitespace-pre-wrap">{review.body}</p>
+          </article>
+        ))}
+      </details>
       {pull.body && (
         <p className="m-0 whitespace-pre-wrap break-words">{pull.body}</p>
       )}

@@ -415,7 +415,12 @@ function GitHubMergeForm({
   disabled,
 }: Pick<Props, "pull" | "confirm" | "disabled">) {
   const [method, setMethod] = useState<z.infer<typeof mergeMethod>>();
-  const canMerge = !disabled && pull.state === "open" && !pull.draft;
+  const canMerge =
+    !disabled &&
+    pull.state === "open" &&
+    !pull.draft &&
+    pull.reviewDecision === "APPROVED" &&
+    pull.mergeable === "MERGEABLE";
   const version = {
     number: pull.number,
     baseSha: pull.baseSha,
@@ -453,6 +458,12 @@ ${branches}`,
         });
       }}
     >
+      <p className="text-grove-dim">
+        {tr(
+          "マージには同じリポジトリの PR と作業先のブランチ・HEAD の一致、承認、競合なし、1〜99 件の検査の全件成功が必要です。",
+          "Merging requires a same-repository PR matching the local branch and HEAD, approval, no conflicts and 1–99 successful checks with none skipped or failing.",
+        )}
+      </p>
       <label className="grid gap-1">
         {tr("マージ方式", "Merge method")}
         <select

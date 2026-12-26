@@ -174,7 +174,7 @@ function PublishForm({
     );
   }
 
-  function confirmDraft() {
+  function confirmPull(draft: boolean) {
     const baseBranch = base.trim();
     if (!canPush || !branch || !baseBranch || !title.trim()) return;
     void checkDestination(
@@ -195,7 +195,12 @@ function PublishForm({
           return;
         }
         confirm({
-          title: tr("Draft PR を作成", "Create draft pull request"),
+          title: draft
+            ? tr("Draft PR を作成", "Create draft pull request")
+            : tr(
+                "レビュー可能な PR を作成",
+                "Create a pull request ready for review",
+              ),
           details: [
             repo,
             tr(
@@ -209,7 +214,8 @@ function PublishForm({
             body,
           ].join("\n"),
           action: {
-            kind: "createDraft",
+            kind: "createPull",
+            draft,
             base: baseBranch,
             head: branch,
             baseSha,
@@ -285,7 +291,7 @@ function PublishForm({
         </button>
       )}
       {destinationStatus("linked")}
-      <h3>Draft PR</h3>
+      <h3>{tr("PR を作成", "Create pull request")}</h3>
       <label className="grid gap-1">
         {tr("ベースブランチ", "Base branch")}
         <input
@@ -320,16 +326,21 @@ function PublishForm({
           }
         />
       </label>
-      <button
-        className="whitespace-normal"
-        type="button"
-        disabled={
-          !!checking || !branch || !canPush || !base.trim() || !title.trim()
-        }
-        onClick={confirmDraft}
-      >
-        {tr("Draft PR を確認", "Review draft pull request")}
-      </button>
+      {[true, false].map((draft) => (
+        <button
+          key={String(draft)}
+          className="whitespace-normal"
+          type="button"
+          disabled={
+            !!checking || !branch || !canPush || !base.trim() || !title.trim()
+          }
+          onClick={() => confirmPull(draft)}
+        >
+          {draft
+            ? tr("Draft PR を確認", "Review draft pull request")
+            : tr("レビュー可能な PR を確認", "Review non-draft pull request")}
+        </button>
+      ))}
       {destinationStatus("draft")}
     </section>
   );

@@ -108,6 +108,20 @@ export function installGitHubCli(
           pullRequest: {
             number: summary.number,
             baseRefOid: versions.base,
+            reviewDecision: "APPROVED",
+            mergeable: "MERGEABLE",
+            reviews: {
+              pageInfo: { hasPreviousPage: false },
+              nodes: [
+                {
+                  author: { login: "reviewer" },
+                  state: "APPROVED",
+                  body: "確認しました",
+                  submittedAt: "2026-01-01T00:00:00Z",
+                  commit: { oid: versions.head },
+                },
+              ],
+            },
             headRefOid: versions.head,
             reviewThreads: {
               pageInfo: { hasNextPage: false },

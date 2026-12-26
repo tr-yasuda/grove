@@ -3,6 +3,7 @@ import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
 
 import { reanchorDraft } from "./modules/review/reanchor.ts";
+import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
@@ -40,10 +41,20 @@ export class Service {
     return session;
   }
 
+  private origin(id: string) {
+    const origin = forkOrigin(this.store, id);
+    return origin ? { origin } : {};
+  }
   private compose() {
     const delivery = new GitHubDelivery(this.store.db);
     return {
-      ...workspaceApi(this.store),
+      ...workspaceApi(
+        this.store,
+        (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+      ),
       ...this.turns.api,
       run: (...args: Parameters<typeof this.turns.api.run>) => {
         delivery.assertIdle(args[0]);
@@ -81,6 +92,14 @@ export class Service {
             : session;
         });
       },
+      forkSession: async (source: string, tree: string, name: string) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        const session = await this.registration.fork(source, tree, name);
+        this.notify(session.id);
+        return session;
+      },
+      forkHistory: (id: string, cursor?: number) =>
+        forkHistory(this.store, id, cursor),
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
@@ -92,6 +111,7 @@ export class Service {
         ...this.store.initialDraft(id),
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
+        ...this.origin(id),
         events: this.store.events(id, until),
         asks: this.tasks.get(id)?.asks ?? [],
         notes: this.store.notes(id),

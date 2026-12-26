@@ -199,6 +199,22 @@ const threadResponseSchema = z.object({
         number: positiveId,
         baseRefOid: sha,
         headRefOid: sha,
+        reviewDecision: z.string().nullable(),
+        mergeable: z.string(),
+        reviews: z.object({
+          pageInfo: z.object({ hasPreviousPage: z.boolean() }),
+          nodes: z
+            .array(
+              z.object({
+                author: actor,
+                state: z.string(),
+                body: z.string(),
+                submittedAt: z.string().nullable(),
+                commit: z.object({ oid: sha }).nullable(),
+              }),
+            )
+            .max(pageSize),
+        }),
         reviewThreads: z.object({
           pageInfo,
           nodes: z.array(reviewThreadSchema).max(pageSize),
@@ -213,7 +229,8 @@ const reviewThreadQuery = `
     repository(owner: $owner, name: $name) {
       nameWithOwner
       pullRequest(number: $number) {
-        number baseRefOid headRefOid
+        number baseRefOid headRefOid reviewDecision mergeable
+        reviews(last: ${pageSize}) { pageInfo { hasPreviousPage } nodes { author { login } state body submittedAt commit { oid } } }
         reviewThreads(first: ${pageSize}) {
           pageInfo { hasNextPage }
           nodes {
@@ -420,10 +437,14 @@ export async function pull(repo: string, number: number) {
   return {
     ...summarizeTarget(last),
     diff: diffIncomplete ? "" : (diff ?? ""),
+    reviews: graphPull.reviews.nodes,
+    reviewDecision: graphPull.reviewDecision,
+    mergeable: graphPull.mergeable,
     threads: reviewThreads.nodes.map(summarizeThread),
     checks: pullChecks,
     runs: runs?.workflow_runs.map(summarizeRun) ?? [],
     incomplete:
+      graphPull.reviews.pageInfo.hasPreviousPage ||
       diffIncomplete ||
       reviewThreads.pageInfo.hasNextPage ||
       reviewThreads.nodes.some(

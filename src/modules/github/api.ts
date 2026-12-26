@@ -1,3 +1,5 @@
+import { requireMergeApproval } from "./pulls.ts";
+import { withMerge } from "./policy.ts";
 import { z } from "zod";
 import { gh, GitHubRequestError } from "./client.ts";
 import { GitHubWritePreflightError } from "./preflight.ts";
@@ -31,8 +33,8 @@ function actionTarget(action: GitHubAction) {
       return `#${action.number} → ${action.headRepo} / ${action.headRef} · ${action.headSha} → ${action.head}`;
     case "rerun":
       return `run ${action.runId} · attempt ${action.attempt} · ${action.headSha}`;
-    case "createDraft":
-      return `${action.head} (${action.headSha}) → ${action.base} (${action.baseSha})`;
+    case "createPull":
+      return `${action.draft ? "Draft PR" : "PR"} · ${action.head} (${action.headSha}) → ${action.base} (${action.baseSha})`;
     case "reply":
       return `#${action.number} · discussion_r${action.commentId} · ${action.headSha}`;
     case "resolve":
@@ -111,7 +113,7 @@ export function githubApi(
         "GitHub の remote が変わりました。再読み込みしてください。",
       );
     if (
-      action.kind === "createDraft" &&
+      action.kind === "createPull" &&
       (info.head !== action.headSha ||
         info.branch !== action.head ||
         !info.pushRepositories.includes(repo.toLowerCase()))
@@ -134,7 +136,28 @@ export function githubApi(
     await checkAccount();
     return remote.write(
       async (...args) => {
+        if (action.kind === "merge") await requireMergeApproval(repo, action);
         await checkAccount();
+        if (action.kind === "merge" || action.kind === "createPull") {
+          const current = await local.localInfo(session).catch(() => {
+            throw new GitHubWritePreflightError("作業先を再確認できません。");
+          });
+          const branch = action.kind === "merge" ? action.headRef : action.head;
+          const repos =
+            action.kind === "merge"
+              ? current.repositories
+              : current.pushRepositories;
+          if (
+            current.head !== action.headSha ||
+            current.branch !== branch ||
+            !repos.includes(repo.toLowerCase()) ||
+            blocked(session.id) ||
+            store.get(session.id).archived
+          )
+            throw new GitHubWritePreflightError(
+              "作業先、ブランチまたは版が変わりました。再取得してください。",
+            );
+        }
         try {
           return await gh(...args);
         } catch (error) {
@@ -278,12 +301,19 @@ export function githubApi(
       const session = requireAvailableSession(id);
       const label = `${repo} ${actionTarget(action)} · ${action.kind}`;
       try {
-        return await delivery.execute(
-          id,
-          label,
-          () => executeAction(session, repo, action, viewer),
-          draftVersion,
-        );
+        const send = () =>
+          delivery.execute(
+            id,
+            label,
+            () => executeAction(session, repo, action, viewer),
+            draftVersion,
+          );
+        if (action.kind === "merge")
+          return await withMerge(
+            { repository: repo, number: action.number, method: action.method },
+            send,
+          );
+        return await send();
       } finally {
         notify(id);
       }

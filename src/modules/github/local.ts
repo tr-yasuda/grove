@@ -23,7 +23,7 @@ async function checkout(cwd: string) {
   return { branch, head };
 }
 
-function repositoryFromUrl(url: string) {
+export function repositoryFromUrl(url: string) {
   const match = url.match(
     /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|ssh:\/\/git@ssh\.github\.com:443\/)([a-z\d-]+\/[a-z\d_.-]+?)(?:\.git)?\/?$/i,
   );
@@ -56,7 +56,7 @@ async function githubRemotes(cwd: string, direction: "fetch" | "push") {
 export async function localInfo(session: Session): Promise<LocalInfo> {
   const { cwd, repo } = session;
   return withWorktreeLock(cwd, async () => {
-    await assertOwner(cwd, repo);
+    await assertOwner(cwd, repo, session.id.slice(0, 8));
     const current = await checkout(cwd);
     const fetchRepositories = await githubRemotes(cwd, "fetch");
     const pushRepositories = [...(await githubRemotes(cwd, "push")).keys()];
@@ -85,7 +85,9 @@ async function pushCheckedHead(
   revision(head);
   const { cwd, repo } = session;
   return withWorktreeLock(cwd, async () => {
-    await assertOwner(cwd, repo).catch(rejectLocalPreflight);
+    await assertOwner(cwd, repo, session.id.slice(0, 8)).catch(
+      rejectLocalPreflight,
+    );
     const destination = `refs/heads/${target.branch}`;
     try {
       await git(cwd, ["check-ref-format", destination]);
@@ -131,7 +133,9 @@ async function pushCheckedHead(
         );
       }
     }
-    await assertOwner(cwd, repo).catch(rejectLocalPreflight);
+    await assertOwner(cwd, repo, session.id.slice(0, 8)).catch(
+      rejectLocalPreflight,
+    );
     const current = await checkout(cwd).catch(rejectLocalPreflight);
     if (current.head !== head || current.branch !== branch) {
       throw new GitHubWritePreflightError(

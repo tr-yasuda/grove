@@ -1,3 +1,4 @@
+import { ConflictPreview } from "./ConflictPreview.tsx";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Session } from "../../../src/store.ts";
@@ -82,7 +83,10 @@ function Inventory({
     };
   }, [ids, generation]);
 
-  const rows = sessions.filter((session) => !archivedOnly || session.archived);
+  const visible = sessions.filter(
+    (session) => !archivedOnly || session.archived,
+  );
+  const rows = [...visible];
   if (largestFirst)
     rows.sort(
       (a, b) =>
@@ -150,6 +154,10 @@ function Inventory({
           "Estimated disk use excludes shared Git objects. Refresh to see ongoing changes.",
         )}
       </p>
+      <ConflictPreview
+        key={JSON.stringify([generation, archivedOnly])}
+        sessions={visible}
+      />
       {rows.length === 0 && (
         <p>{tr("該当するセッションはありません。", "No matching sessions.")}</p>
       )}
