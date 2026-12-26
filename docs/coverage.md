@@ -56,7 +56,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | JDK による構文診断。型検査なし                       |
+| com.intellij.java                             | 中核・部分対応 | [単一ファイルの構文・型検査](java.md)                |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

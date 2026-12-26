@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { readBytes } from "../../git.ts";
 
 const exec = promisify(execFile);
@@ -19,16 +20,32 @@ import java.nio.charset.StandardCharsets;
 
 class GroveParser {
   public static void main(String[] args) throws Exception {
+    var locale = args[0].equals("en") ? Locale.ENGLISH : Locale.JAPANESE;
     var compiler = ToolProvider.getSystemJavaCompiler();
     var diagnostics = new DiagnosticCollector<JavaFileObject>();
-    try (var files = compiler.getStandardFileManager(diagnostics, Locale.JAPANESE, StandardCharsets.UTF_8)) {
-      var input = files.getJavaFileObjects("Input.java");
-      var task = (JavacTask) compiler.getTask(null, files, diagnostics,
-          List.of("-proc:none", "-Xmaxerrs", "100"), null, input);
+    try (var files = compiler.getStandardFileManager(diagnostics, locale, StandardCharsets.UTF_8)) {
+      files.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
+      files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
+      var uri = new java.net.URI("memory", null, "/" + java.nio.file.Files.readString(java.nio.file.Path.of("Name.txt")), null);
+      var source = java.nio.file.Files.readString(java.nio.file.Path.of("Input.java"));
+      var input = new SimpleJavaFileObject(uri, JavaFileObject.Kind.SOURCE) {
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) { return source; }
+      };
+      // For module-info.java, javac checks source membership via contains().
+      // The standard file manager cannot convert the in-memory input to a Path.
+      var manager = new ForwardingJavaFileManager<>(files) {
+        @Override public boolean contains(Location location, FileObject file) throws java.io.IOException {
+          if (uri.equals(file.toUri())) return location == StandardLocation.SOURCE_PATH;
+          return super.contains(location, file);
+        }
+      };
+      var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
+          List.of("-proc:none", "-Xmaxerrs", "100"), null, List.of(input));
       task.parse();
+      if (args[1].equals("types")) task.analyze();
       for (var d : diagnostics.getDiagnostics()) {
         if (d.getKind() != Diagnostic.Kind.ERROR) continue;
-        String message = d.getMessage(Locale.JAPANESE).replaceAll("[\\r\\n\\t]+", " ");
+        String message = d.getMessage(locale).replaceAll("[\\r\\n\\t]+", " ");
         System.out.println(d.getPosition() + "\t" + message);
       }
     }
@@ -82,15 +99,28 @@ async function java(cwd: string, args: string[]) {
     );
   }
 }
+export const javaInspection = z.strictObject({
+  fileName: z
+    .string()
+    .max(255)
+    .regex(/^[^/\\\0]+\.java$/i, "Java ファイル名が無効です。"),
+  locale: z.enum(["ja", "en"]),
+  mode: z.enum(["syntax", "types"]),
+});
 export async function diagnose(
   text: string,
+  options?: z.infer<typeof javaInspection>,
 ): Promise<{ line: number; column: number; message: string }[]> {
   if (Buffer.byteLength(text) > MAX_JAVA_FILE_BYTES)
     throw Error("8 MiB を超える Java ファイルは解析できません。");
+  const { locale, fileName, mode } = javaInspection.parse(
+    options ?? { locale: "ja", fileName: "Input.java", mode: "syntax" },
+  );
   return isolated(async (dir) => {
     await writeFile(join(dir, "GroveParser.java"), parser);
     await writeFile(join(dir, "Input.java"), text);
-    const output = await java(dir, ["GroveParser.java"]);
+    await writeFile(join(dir, "Name.txt"), fileName);
+    const output = await java(dir, ["GroveParser.java", locale, mode]);
     // Monaco uses UTF-16 offsets. javac's visual columns would expand tabs.
     const starts = [0];
     for (const match of text.matchAll(/\r\n?|\n/g))

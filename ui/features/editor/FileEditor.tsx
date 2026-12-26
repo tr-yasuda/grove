@@ -169,7 +169,10 @@ export function FileEditor(props: FileEditorProps) {
       else pending = setTimeout(checkpoint, DRAFT_DEBOUNCE_MS);
       reportDirty(!atCleanVersion || saveUnconfirmed);
     }
-    const listener = model.onDidChangeContent(update);
+    const listener = model.onDidChangeContent(() => {
+      callbacks.current.clearInspection();
+      update();
+    });
     async function persist() {
       const write = latest.current.onSave;
       if (!write || pendingSaveText !== undefined || !changed) return;
@@ -283,7 +286,7 @@ export function FileEditor(props: FileEditorProps) {
   return (
     <div className={editorFrame}>
       <div
-        className={`${editorToolbar} @container has-[output:not([hidden])]:h-auto has-[output:not([hidden])]:flex-wrap`}
+        className={`${editorToolbar} ${/\.java$/i.test(path) ? "h-auto! flex-wrap" : ""} @container has-[output:not([hidden])]:h-auto has-[output:not([hidden])]:flex-wrap`}
       >
         <span>
           {dirty

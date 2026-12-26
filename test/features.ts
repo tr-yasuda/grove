@@ -94,6 +94,54 @@ export async function features(page: Page, service: Service, id: string) {
     if (file === "types.ts") assert.match(await issue.innerText(), /number/);
     await issue.click();
   }
+  await page.keyboard.press("ControlOrMeta+a");
+  const wideSource = `public class Example {${" ".repeat(130)}int count = "two"; }`;
+  await page.keyboard.insertText(wideSource);
+  await button("型検査").click();
+  const mismatch = page.locator(".issues button").filter({ hasText: /String/ });
+  await mismatch.waitFor();
+  assert.equal(
+    await mismatch.locator("small").innerText(),
+    `1:${wideSource.indexOf('"two"') + 1}`,
+  );
+  await mismatch.click();
+  await page.waitForFunction(() => {
+    const editor = document
+      .querySelector(".gc-host .monaco-editor")
+      ?.getBoundingClientRect();
+    const cursor = document
+      .querySelector(".gc-host .cursors-layer .cursor")
+      ?.getBoundingClientRect();
+    return (
+      editor &&
+      cursor &&
+      cursor.width > 0 &&
+      cursor.left >= editor.left &&
+      cursor.right <= editor.right
+    );
+  });
+  await page.keyboard.press("ControlOrMeta+a");
+  const longSource = `public class Example {${" ".repeat(12000)}int count = "two"; }`;
+  await page.keyboard.insertText(longSource);
+  await button("型検査").click();
+  const distant = page
+    .locator(".issues button")
+    .filter({ hasText: `1:${longSource.indexOf('"two"') + 1}` });
+  await distant.click();
+  await distant.locator("code").filter({ hasText: /two/ }).waitFor();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("public class Example { int count = 2; }");
+  await mismatch.waitFor({ state: "hidden" });
+  await button("型検査").click();
+  await page.locator(".issues output").filter({ hasText: /JDK/ }).waitFor();
+  assert.equal(await page.locator(".issues button").count(), 0);
+  assert.equal(
+    readFileSync(join(cwd, "Example.java"), "utf8"),
+    files["Example.java"],
+  );
+  await button("保存").click();
+  await page.locator(".gc-bar").filter({ hasText: "保存済み" }).waitFor();
+  assert.match(await page.locator(".issues").innerText(), /JDK/);
   await open("outline.json");
   const outline = page.locator(".quick-input-widget");
   const amountDue = outline.getByRole("option", { name: /amountDue/ });
