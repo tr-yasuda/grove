@@ -25,6 +25,7 @@ export function Palette({
   plugins,
   pluginTitle,
   openWorktreeSearch,
+  openTodos,
   bindings,
 }: {
   sessions: Session[];
@@ -35,6 +36,7 @@ export function Palette({
   plugins?: Result[];
   pluginTitle?: (id: string) => string | undefined;
   openWorktreeSearch?: () => void;
+  openTodos?: () => void;
 }) {
   const {
     results,
@@ -167,10 +169,10 @@ export function Palette({
   }, [navigation, scrollKey, selectedIndex]);
   return (
     <section className="palette" aria-label={title}>
-      <div className="bar">
+      <div className={commands ? "bar" : "bar max-[540px]:flex-wrap"}>
         <Search aria-hidden="true" />
         <input
-          className="min-w-0"
+          className={commands ? "min-w-0" : "min-w-0 max-[540px]:min-w-[80%]"}
           role="combobox"
           aria-expanded="true"
           aria-autocomplete="list"
@@ -234,6 +236,11 @@ export function Palette({
             onClick={openWorktreeSearch}
           >
             {ja("Find in worktree")}
+          </button>
+        )}
+        {!commands && openTodos && (
+          <button type="button" className="shrink-0" onClick={openTodos}>
+            {ja("TODO & FIXME")}
           </button>
         )}
       </div>

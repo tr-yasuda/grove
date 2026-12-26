@@ -521,15 +521,17 @@ function App() {
       </footer>
       {modal && (
         <Modal key={modal} title={ja(modal)} close={closeModal}>
-          {error && modal !== "Find in worktree" && (
-            <button
-              type="button"
-              className="toast"
-              onClick={() => reportError("")}
-            >
-              {error} ×
-            </button>
-          )}
+          {error &&
+            modal !== "Find in worktree" &&
+            modal !== "TODO & FIXME" && (
+              <button
+                type="button"
+                className="toast"
+                onClick={() => reportError("")}
+              >
+                {error} ×
+              </button>
+            )}
           {modal === "Plugins" ? (
             <Manager {...plugins} repo={selectedSession?.repo} />
           ) : modal === "Plugin" ? (
@@ -579,9 +581,10 @@ function App() {
               open={(path) => openView(true, path)}
               close={closeModal}
             />
-          ) : modal === "Find in worktree" ? (
+          ) : modal === "Find in worktree" || modal === "TODO & FIXME" ? (
             selectedSession ? (
               <WorktreeSearch
+                comments={modal === "TODO & FIXME"}
                 key={id}
                 session={id}
                 scope={`${selectedSession.name} · ${sessionContexts(sessions).get(id) ?? short(selectedSession.repo)}`}
@@ -627,6 +630,7 @@ function App() {
               select={pick}
               commands={modal === "Commands"}
               openWorktreeSearch={() => action("Find in worktree")}
+              openTodos={() => action("TODO & FIXME")}
               bindings={bindings}
             />
           ) : (

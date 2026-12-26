@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
+import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
   readWorktreeLocation,
   type WorktreeLocation,
@@ -8,6 +9,12 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import {
+  commitOriginPatch,
+  lineOrigin,
+  type LineOrigin,
+  type LineOriginSelection,
+} from "../review/lineOrigin.ts";
 import { git as gitCommand } from "../git/cli.ts";
 import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
@@ -23,6 +30,10 @@ import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
+  const inspectedReviewHeads = new Map<
+    string,
+    { tree: string; head: string }
+  >();
   const activeTextSearches = new Map<
     string,
     { id: string; requestId?: string; controller: AbortController }
@@ -46,6 +57,26 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       signal?.throwIfAborted();
       return read(cwd);
     });
+  }
+  async function scan<T>(
+    id: string,
+    requestId: string | undefined,
+    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    const worktree = resolve(store.get(id).cwd);
+    activeTextSearches.get(worktree)?.controller.abort();
+    const controller = new AbortController();
+    activeTextSearches.set(worktree, { id, requestId, controller });
+    try {
+      return await queuedRead(
+        id,
+        (cwd) => read(cwd, controller.signal),
+        controller.signal,
+      );
+    } finally {
+      if (activeTextSearches.get(worktree)?.controller === controller)
+        activeTextSearches.delete(worktree);
+    }
   }
   return {
     diagnose,
@@ -75,26 +106,25 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
-    searchText: async (
+    searchText: (
       id: string,
       query: string,
       cursor?: SearchTextCursor,
       requestId?: string,
+    ) =>
+      scan(id, requestId, (cwd, signal) =>
+        searchText(cwd, id, query, cursor, signal),
+      ),
+    searchTodos: (
+      id: string,
+      filters: TodoSearchFilters,
+      cursor?: SearchTextCursor,
+      requestId?: string,
     ) => {
-      const worktree = resolve(store.get(id).cwd);
-      activeTextSearches.get(worktree)?.controller.abort();
-      const controller = new AbortController();
-      activeTextSearches.set(worktree, { id, requestId, controller });
-      try {
-        return await queuedRead(
-          id,
-          (cwd) => searchText(cwd, id, query, cursor, controller.signal),
-          controller.signal,
-        );
-      } finally {
-        if (activeTextSearches.get(worktree)?.controller === controller)
-          activeTextSearches.delete(worktree);
-      }
+      const { base } = store.get(id);
+      return scan(id, requestId, (cwd, signal) =>
+        searchTodos(cwd, id, base, filters, cursor, signal),
+      );
     },
     cancelTextSearch: (id: string, requestId: string) => {
       const active = activeTextSearches.get(resolve(store.get(id).cwd));
@@ -114,6 +144,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       const checkout = await inspectCheckout(session.cwd, session.repo);
       if (store.latestRevision(id) !== checkout.rev)
         store.point(id, checkout.rev, "Snapshot");
+      if (checkout.originHead)
+        inspectedReviewHeads.set(id, {
+          tree: checkout.rev,
+          head: checkout.originHead,
+        });
+      else inspectedReviewHeads.delete(id);
       return checkout;
     },
     branch: async (id: string, name: string) =>
@@ -124,6 +160,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       target: string,
       includeVersions?: boolean,
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
+    lineOrigin: async (
+      id: string,
+      selection: LineOriginSelection,
+    ): Promise<LineOrigin> => {
+      const cwd = await ownedCwd(id);
+      const inspected = inspectedReviewHeads.get(id);
+      if (
+        selection.side === "new" &&
+        selection.head &&
+        (inspected?.tree !== selection.target ||
+          inspected.head !== selection.head)
+      )
+        return { kind: "unavailable" };
+      return lineOrigin(cwd, selection);
+    },
+    commitOriginPatch: async (id: string, commit: string) =>
+      commitOriginPatch(await ownedCwd(id), commit),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
     testSource: async (
