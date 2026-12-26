@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { historyLimit } from "../src/modules/provisioning/fork.ts";
 import { editSetup, resolveStep } from "../ui/features/build/setup.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 const file = "specs/ForkSetup.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const cases: { expression: string; actual: boolean | number | number[] }[] = [
   { expression: "safe", actual: true },
   { expression: "frozen", actual: true },
@@ -40,16 +40,10 @@ for (let until = 0; until <= 3; until++)
       actual: historyLimit(until, cursor < 0 ? undefined : cursor),
     });
   }
-const output = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const output = quintLines(
   file + "::ForkSetup",
   ...cases.map((row) => row.expression),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(cases.length, 64);
 assert.equal(output.length, cases.length);
 cases.forEach(({ expression, actual }, index) =>

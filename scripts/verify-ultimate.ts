@@ -1,5 +1,4 @@
 import { logger } from "../src/platform/logger.ts";
-// Compare the catalog with product-info.json from the supported distribution.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";

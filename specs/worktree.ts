@@ -5,33 +5,18 @@ import {
   type Usage,
 } from "../ui/features/sessions/worktreeScan.ts";
 import { logger } from "../src/platform/logger.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, checkSafety, quintLines } from "./quintCli.ts";
 
 const spec = "specs/Worktree.qnt";
-quint("typecheck", spec);
-quint(
-  "run",
-  spec,
-  "--backend=typescript",
-  "--invariant=safe",
-  "--max-steps=30",
-  "--max-samples=100",
-  "--seed=42",
-  "--verbosity=1",
-);
+typecheckQuint(spec);
+checkSafety(spec);
 const cases = [0, 1, 2].flatMap((state) =>
   [0, 1, 2, 3, 4].map((op) => ({ state, op })),
 );
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+const outputs = quintLines(
   spec + "::Worktree",
   ...cases.map(({ state, op }) => "advance(" + state + ", " + op + ")"),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(outputs.length, cases.length);
 const usage: Usage = {
   usageKiB: 1,

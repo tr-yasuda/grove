@@ -3,23 +3,17 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { canReanchor } from "../src/modules/review/reanchor.ts";
 import { reviewState, toggleViewed } from "../ui/features/review/progress.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/ReviewProgress.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 function cases(invariant: string, expression: string) {
-  const [normal, faulty, ...rows] = quint(
-    "repl",
-    "-q",
-    "--backend=typescript",
-    "-r",
+  const [normal, faulty, ...rows] = quintLines(
     file + "::ReviewProgress",
     invariant + "(false)",
     invariant + "(true)",
     expression,
-  )
-    .trim()
-    .split(/\r?\n/);
+  );
   assert.equal(normal, "true");
   assert.equal(faulty, "false");
   return JSON.parse(rows.join("\n"));

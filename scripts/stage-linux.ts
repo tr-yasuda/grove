@@ -1,5 +1,4 @@
 import { logger } from "../src/platform/logger.ts";
-// Produce a local runnable directory. Never overwrite an earlier installation.
 import {
   cpSync,
   mkdirSync,

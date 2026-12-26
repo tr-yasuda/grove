@@ -7,9 +7,9 @@ import {
   sessionRows,
   cycleTarget,
 } from "../ui/features/sessions/inbox.ts";
-import { quint } from "./quintCli.ts";
+import { typecheckQuint, evaluateQuint } from "./quintCli.ts";
 const file = "specs/Inbox.qnt";
-quint("typecheck", file);
+typecheckQuint(file);
 const cases: { expression: string; actual: boolean | number }[] =
   phases.flatMap((state, phase) =>
     [0, 1].flatMap((archived) =>
@@ -50,14 +50,7 @@ for (let mask = 0; mask < 8; mask++) {
 const checks = cases.map(
   ({ expression, actual }) => `(${expression} == ${actual})`,
 );
-const output = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
-  file + "::Inbox",
-  "[" + checks.join(",") + "]",
-);
+const output = evaluateQuint(file + "::Inbox", ["[" + checks.join(",") + "]"]);
 const results = z
   .array(z.boolean())
   .length(cases.length)

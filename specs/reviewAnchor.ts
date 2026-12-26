@@ -1,3 +1,4 @@
+import { testGitIdentity } from "../test/fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -35,19 +36,10 @@ const targetText = "same\nsame";
 const dispatchTimeoutMs = 15_000;
 
 function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.org",
-      "-c",
-      "commit.gpgSign=false",
-      ...args,
-    ],
-    { cwd, encoding: "utf8" },
-  ).trim();
+  return execFileSync("git", [...testGitIdentity, ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
 }
 
 export async function replayReviewAnchors(data: unknown) {

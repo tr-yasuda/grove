@@ -1,4 +1,5 @@
-import { quint } from "./quintCli.ts";
+import { testGitIdentity } from "../test/fixtures/gitIdentity.ts";
+import { typecheckQuint, checkSafety, quintLines } from "./quintCli.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -27,31 +28,14 @@ const transitions = states.flatMap((phase) =>
   operations.map((operation) => ({ phase, operation })),
 );
 const spec = "specs/Registration.qnt";
-quint("typecheck", spec);
-logger.info(
-  quint(
-    "run",
-    spec,
-    "--backend=typescript",
-    "--invariant=safe",
-    "--max-steps=30",
-    "--max-samples=100",
-    "--seed=42",
-    "--verbosity=1",
-  ),
-);
-const outputs = quint(
-  "repl",
-  "-q",
-  "--backend=typescript",
-  "-r",
+typecheckQuint(spec);
+logger.info(checkSafety(spec));
+const outputs = quintLines(
   `${spec}::Registration`,
   ...transitions.map(
     ({ phase, operation }) => `transition(${phase}, ${operation})`,
   ),
-)
-  .trim()
-  .split(/\r?\n/);
+);
 assert.equal(outputs.length, transitions.length);
 const scratch = mkdtempSync(join(tmpdir(), "grove-registration-"));
 try {
@@ -61,18 +45,7 @@ try {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   git("init", "-q");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.org",
-    "-c",
-    "commit.gpgSign=false",
-    "commit",
-    "--allow-empty",
-    "-qm",
-    "base",
-  );
+  git(...testGitIdentity, "commit", "--allow-empty", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   const id = randomUUID();
   const owned = await createTree(repo, id.slice(0, 8));

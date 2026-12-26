@@ -14,13 +14,41 @@ const manifest = z
 const executable = resolve(dirname(manifestPath), manifest.bin.quint);
 const modelCheckTimeoutMs = 120_000;
 
-export function runQuint(args: string[], timeout = modelCheckTimeoutMs) {
+function runQuint(args: string[], timeout = modelCheckTimeoutMs) {
   return execFileSync(process.execPath, [executable, ...args], {
     encoding: "utf8",
     timeout,
   });
 }
 
-export function quint(...args: string[]) {
-  return runQuint(args);
+export function typecheckQuint(spec: string) {
+  return runQuint(["typecheck", spec]);
+}
+
+export function checkSafety(spec: string) {
+  return runQuint([
+    "run",
+    spec,
+    "--backend=typescript",
+    "--invariant=safe",
+    "--max-steps=30",
+    "--max-samples=100",
+    "--seed=42",
+    "--verbosity=1",
+  ]);
+}
+
+export function evaluateQuint(
+  module: string,
+  expressions: string[],
+  timeoutMs?: number,
+) {
+  return runQuint(
+    ["repl", "-q", "--backend=typescript", "-r", module, ...expressions],
+    timeoutMs,
+  );
+}
+
+export function quintLines(module: string, ...expressions: string[]) {
+  return evaluateQuint(module, expressions).trim().split(/\r?\n/);
 }
