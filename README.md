@@ -1,6 +1,6 @@
 # Grove ADE
 
-Linux 向けの開発版。左にセッションとファイル、中央に Codex の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
+Linux・macOS 向けの開発版。左にセッションとファイル、中央に Codex の実行履歴とレビュー、右に Monaco とターミナルを置く。複数プロジェクトを同じ画面で扱える。初期言語は日本語。Ctrl+Alt+K から English に変更できる。メッセージとコメントには日本語を使用できる。
 
 開発に参加する場合は [AGENTS.md](AGENTS.md) の設計方針、変更範囲ごとの検証手順、レビュー項目を確認する。
 
@@ -22,9 +22,28 @@ sha256sum --check SHA256SUMS &&
 
 Codex を使う場合は [CLI の導入と認証](docs/codex.md) を済ませ、起動する環境の PATH に `codex` を入れる。
 
+## macOS で使う
+
+Xcode Command Line Tools（未導入なら `xcode-select --install`）と下記の Node.js、Corepack、Python 3 を用意する。Apple Silicon では arm64 版、Intel Mac では x64 版の Node.js を使う。依存の導入前に同じターミナルで次を実行し、続けて「起動」の手順に進む。
+
+```bash
+export npm_config_build_from_source=true
+```
+
+これにより node-pty は端末の起動に必要な spawn-helper もローカルでビルドする。`pnpm start` で動作を確認したら、次の手順で自分の Mac 用のアプリを作成できる。
+
+```bash
+pnpm run package:mac
+open release/Grove.app
+```
+
+既存の `release/Grove.app` と `release/app-only` は上書きしない。再作成時は先に退避する。ローカル用のアドホック署名のみで、Developer ID 署名・公証や自動配布は行わない。
+
+Finder 起動では Homebrew の標準パスを補う。独自の PATH やバージョンマネージャーが必要なら、認証済みのシェルで `./release/Grove.app/Contents/MacOS/Electron` を実行する。横断検索は Shift 2 回または ⌘K、コマンドは ⌘⇧P、セッション切り替えは Control+Tab を使う。
+
 ## 起動
 
-Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。Linux の node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 12.30.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
+Node.js 24.24.0、Corepack、Git、Python 3、make、C++ コンパイラ、デスクトップ環境が必要。両 OS とも node-pty はネイティブビルドを行う。Debian 系では build-essential と通常の Electron 実行ライブラリを用意する。Grove 自体は pnpm 12.30.1 を使用する。リポジトリ直下で次のコマンドを実行すると、Corepack が `package.json` の `packageManager` に記録したバージョンと SHA-512 を使う。
 
 ```bash
 node scripts/supply-chain.ts
