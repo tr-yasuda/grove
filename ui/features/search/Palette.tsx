@@ -1,5 +1,5 @@
 import { sessionContexts } from "../sessions/sessionContext.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
 import type { Meta } from "../../shared/bridge.ts";
 import { CornerDownLeft, Search } from "../../shared/icons.ts";
@@ -41,6 +41,13 @@ export function Palette({
     isCurrent,
     queryChanged,
   } = usePaletteSearch({ sessions, meta, commands, bindings });
+  const [navigation, setNavigation] = useState(0);
+  const revealSelection = useEffectEvent(() => {
+    if (selectedIndex === 0 && !hasScrolled.current) return;
+    document
+      .getElementById("result-" + selectedIndex)
+      ?.scrollIntoView({ block: "nearest" });
+  });
   const hasScrolled = useRef(false);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -130,13 +137,10 @@ export function Palette({
     ],
   );
   const title = ja(commands ? "Commands" : "Search everywhere");
-  // Background updates can recreate identical filtered rows without user navigation.
+  // Background refreshes can move a row without a navigation intent.
   useEffect(() => {
-    if (selectedIndex === 0 && !hasScrolled.current) return;
-    document
-      .getElementById(`result-${selectedIndex}`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex, scrollKey]);
+    revealSelection();
+  }, [navigation, scrollKey]);
   return (
     <section className="palette" aria-label={title}>
       <div className="bar">
@@ -190,6 +194,7 @@ export function Palette({
             if (typeof nextIndex === "number") {
               keyEvent.preventDefault();
               setSelectedIndex(nextIndex);
+              setNavigation((value) => value + 1);
             }
           }}
         />
