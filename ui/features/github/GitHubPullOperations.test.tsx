@@ -89,6 +89,7 @@ it("レビュー本文と複数の行コメントをまとめて確認する", (
         { ...second, body: "このコードは参照されています" },
       ],
     },
+    draftVersion: expect.any(String),
     onSuccess: expect.any(Function),
   });
   expect(confirm.mock.calls[0]?.[0].details).toContain("settings.ts:4–5");
@@ -279,3 +280,32 @@ it("開いている Draft PR をレビュー可能にする操作を確認する
     screen.queryByRole("button", { name: "レビュー可能にする" }),
   ).toBeNull();
 });
+
+it.each(["headSha", "baseSha"])(
+  "%s が更新されたら承認だけの下書きも再確認するまで送れない",
+  (field) => {
+    const confirm = vi.fn();
+    const props = { pull, confirm, disabled: false, selection: undefined };
+    const panel = render(<GitHubPullOperations {...props} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "レビュー種別" }), {
+      target: { value: "APPROVE" },
+    });
+    panel.unmount();
+    const updated = { ...pull, [field]: "c".repeat(40) };
+    render(<GitHubPullOperations {...props} pull={updated} />);
+    const review = screen.getByRole<HTMLButtonElement>("button", {
+      name: "レビューを確認",
+    });
+    expect(review.disabled).toBe(true);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "新しい差分を確認し、この版に下書きを適用",
+      }),
+    );
+    fireEvent.click(review);
+    expect(confirm.mock.calls[0][0].action).toMatchObject({
+      event: "APPROVE",
+      [field]: "c".repeat(40),
+    });
+  },
+);

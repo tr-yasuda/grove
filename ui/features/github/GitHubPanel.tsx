@@ -7,6 +7,7 @@ import { GitHubConfirmationDialog } from "./GitHubConfirmationDialog.tsx";
 import { focusGitHubHeading, GitHubQueryStatus } from "./GitHubFeedback.tsx";
 import { GitHubRepository } from "./GitHubRepository.tsx";
 import type { Confirmation } from "./confirmation.ts";
+import { recoverGitHubDraft } from "./useGitHubDraft.ts";
 import { useGitHubCommands } from "./useGitHubCommands.ts";
 import { useGitHubQuery } from "./useGitHubQuery.ts";
 
@@ -88,7 +89,12 @@ function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
       <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-auto px-3 py-2">
         <GitHubQueryStatus
           pending={local.pending}
-          error={local.error ?? local.value?.worktreeError}
+          error={
+            local.error ??
+            (local.value && "worktreeError" in local.value
+              ? local.value.worktreeError
+              : undefined)
+          }
         />
         {commands.busy && <output>{tr("操作中…", "Working…")}</output>}
         {commands.notice &&
@@ -129,20 +135,40 @@ function GitHubSession({ session, onClose, onDraft, onCreated }: Props) {
               )}
             </p>
             <p className="break-all text-grove-dim">{local.value.uncertain}</p>
-            <button
-              type="button"
-              className="w-fit whitespace-normal"
-              disabled={local.pending || !!local.error || commands.busy}
-              onClick={() => {
-                const receipt = local.value?.uncertain;
-                if (receipt)
-                  void commands.run(() =>
-                    call("githubAcknowledge", session.id, receipt),
-                  );
-              }}
-            >
-              {tr("結果を確認した", "I checked the outcome")}
-            </button>
+            <p>
+              {tr(
+                "反映済みなら送信後に編集していない下書きだけを消します。未反映なら下書きを残します。どちらを選んでも再送しません。",
+                "Applied clears only the unchanged submitted draft. Not applied keeps it. Neither option resends the request.",
+              )}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {[true, false].map((applied) => (
+                <button
+                  key={String(applied)}
+                  type="button"
+                  disabled={local.pending || !!local.error || commands.busy}
+                  onClick={() => {
+                    const pending = local.value;
+                    const receipt = pending?.uncertain;
+                    if (receipt)
+                      void commands.run(async () => {
+                        if (pending?.draftVersion) {
+                          await recoverGitHubDraft(
+                            session.id,
+                            pending.draftVersion,
+                            applied,
+                          );
+                        }
+                        await call("githubAcknowledge", session.id, receipt);
+                      });
+                  }}
+                >
+                  {applied
+                    ? tr("反映済み", "Applied")
+                    : tr("未反映", "Not applied")}
+                </button>
+              ))}
+            </div>
           </section>
         )}
         {worktree && !repositories.length && (

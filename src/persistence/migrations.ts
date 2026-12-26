@@ -49,6 +49,14 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
  UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
+    if (
+      !database
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('github_sends') WHERE name='draft_version'",
+        )
+        .get()
+    )
+      database.exec("ALTER TABLE github_sends ADD COLUMN draft_version TEXT");
   });
 }
 export function atomic(database: DatabaseSync, fn: () => void) {

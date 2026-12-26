@@ -154,11 +154,11 @@ export function githubApi(
       try {
         info = await local.localInfo(session);
       } catch (error) {
-        const uncertain = delivery.uncertain(id);
-        if (!uncertain) throw error;
+        const pending = delivery.pending(id);
+        if (!pending) throw error;
         return {
           id,
-          uncertain,
+          ...pending,
           worktreeError: "セッションの作業先を確認できません。",
         };
       }
@@ -166,7 +166,7 @@ export function githubApi(
         ...info,
         id,
         link: sessionLink(store.db, id),
-        uncertain: delivery.uncertain(id),
+        ...delivery.pending(id),
       };
     },
     githubOverview: (repo: string) => read.overview(repo),
@@ -244,12 +244,16 @@ export function githubApi(
       repo: string,
       action: GitHubAction,
       viewer?: number,
+      draftVersion?: string,
     ) {
       const session = requireAvailableSession(id);
       const label = `${repo} ${actionTarget(action)} · ${action.kind}`;
       try {
-        return await delivery.execute(id, label, () =>
-          executeAction(session, repo, action, viewer),
+        return await delivery.execute(
+          id,
+          label,
+          () => executeAction(session, repo, action, viewer),
+          draftVersion,
         );
       } finally {
         notify(id);

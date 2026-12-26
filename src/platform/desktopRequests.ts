@@ -51,7 +51,13 @@ const requestSchemas = {
   githubBranch: z.tuple([repository, z.string().min(1)]),
   githubViewer: z.tuple([]),
   githubExecute: z
-    .tuple([sessionId, repository, actionSchema, z.int().positive().optional()])
+    .tuple([
+      sessionId,
+      repository,
+      actionSchema,
+      z.int().positive().optional(),
+      z.uuid().optional(),
+    ])
     .refine(
       ([, , action, viewer]) =>
         ["push", "pushToPull"].includes(action.kind) === (viewer === undefined),

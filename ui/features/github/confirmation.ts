@@ -4,5 +4,6 @@ export type Confirmation = {
   title: string;
   details: string;
   action: Parameters<Api["githubExecute"]>[2];
+  draftVersion?: string;
   onSuccess?: () => void;
 };

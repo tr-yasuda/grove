@@ -19,26 +19,28 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
       state: "ready",
       archived: 0,
     });
+    const draftVersion = crypto.randomUUID();
     let delivery = new GitHubDelivery(store.db);
     const post = vi.fn(async () => {
       throw Error("通信切断");
     });
     await expect(
-      delivery.execute("a", "org/test #4 reply", post),
+      delivery.execute("a", "org/test #4 reply", post, draftVersion),
     ).rejects.toThrow("通信切断");
     store.db.close();
     store = new Store(path);
     delivery = new GitHubDelivery(store.db);
     await expect(
-      delivery.execute("a", "org/test #4 reply", post),
+      delivery.execute("a", "org/test #4 reply", post, draftVersion),
     ).rejects.toThrow("直前の操作");
     expect(post).toHaveBeenCalledTimes(1);
     const receipt = delivery.uncertain("a")!;
+    expect(delivery.pending("a")?.draftVersion).toBe(draftVersion);
     expect(receipt).toContain("org/test #4 reply");
     expect(() => delivery.acknowledge("a", "old")).toThrow("確認対象");
     delivery.acknowledge("a", receipt);
     await expect(
-      delivery.execute("a", "org/test #4 reply", post),
+      delivery.execute("a", "org/test #4 reply", post, draftVersion),
     ).rejects.toThrow("通信切断");
     expect(() => delivery.acknowledge("a", receipt)).toThrow("確認対象");
     delivery.acknowledge("a", delivery.uncertain("a")!);
@@ -51,7 +53,7 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     store = new Store(path);
     delivery = new GitHubDelivery(store.db);
     await expect(
-      delivery.execute("a", "org/test #4 reply", post),
+      delivery.execute("a", "org/test #4 reply", post, draftVersion),
     ).rejects.toThrow("直前の操作");
     expect(post).toHaveBeenCalledTimes(2);
     expect(delivery.uncertain("a")).toBe(sent.receipt);

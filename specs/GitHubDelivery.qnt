@@ -23,6 +23,9 @@ module GitHubDelivery {
       if (s.stale) Set("Revalidate") else Set())
   pure def check(fault:str):ExplorationResult[State] =
     explore(Set(startState), s => successors(s,fault), violations, explorationLimit)
+  pure val recoveryCases = Set(false,true).map(applied =>
+    Set(false,true).map(same => List(applied,same,applied and same)))
+    .flatten().fold(List(), (cases,row) => cases.append(row))
   pure def decisions(states:Set[State]):List[List[bool]] =
     states.map(s => List(s.phase == "checking" or s.phase == "sending",
       s.phase == "unknown" or s.phase == "awaitingUI", s.phase == "ready" or s.phase == "done"))

@@ -193,7 +193,7 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
       archived: 0,
     });
     service.store.db
-      .prepare("INSERT INTO github_sends VALUES (?,?)")
+      .prepare("INSERT INTO github_sends(sid,receipt) VALUES (?,?)")
       .run(id, "review #12");
     const status = await service.api.githubLocal(id);
     expect(status.uncertain).toBe("review #12");

@@ -11,6 +11,8 @@ const side = z.enum(["LEFT", "RIGHT"]);
 const mergeMethod = z.enum(["merge", "squash", "rebase"]);
 const reviewEvent = z.enum(["COMMENT", "APPROVE", "REQUEST_CHANGES"]);
 const reviewDraftSchema = z.object({
+  baseSha: z.string().optional(),
+  headSha: z.string().optional(),
   event: reviewEvent,
   body: z.string(),
   notes: z.array(
@@ -87,8 +89,9 @@ function GitHubReviewForm({
 }) {
   const {
     value: draft,
-    save: saveDraft,
+    save: persistReview,
     clearSubmitted,
+    draftVersion,
   } = useGitHubDraft(draftKey, reviewDraftSchema, emptyDraft);
   const eventLabels = {
     COMMENT: tr("コメント", "Comment"),
@@ -100,6 +103,16 @@ function GitHubReviewForm({
     baseSha: pull.baseSha,
     headSha: pull.headSha,
   };
+  const staleReview =
+    (draft.event !== "COMMENT" || draft.body !== "") &&
+    (draft.baseSha !== pull.baseSha || draft.headSha !== pull.headSha);
+  function saveDraft(next: ReviewDraft) {
+    persistReview(
+      staleReview
+        ? next
+        : { ...next, baseSha: pull.baseSha, headSha: pull.headSha },
+    );
+  }
   const selectionKey = JSON.stringify([version, selection]);
   const activeNote = draft.notes.find((note) => note.key === selectionKey);
   const staleNotes = draft.notes.some(
@@ -111,6 +124,7 @@ function GitHubReviewForm({
   const canReview =
     !disabled &&
     pull.state === "open" &&
+    !staleReview &&
     !staleNotes &&
     !unqueuedNotes &&
     (draft.event === "APPROVE" || Boolean(draft.body.trim()));
@@ -156,6 +170,7 @@ function GitHubReviewForm({
         body,
         comments,
       },
+      draftVersion,
       onSuccess: clearSubmitted,
     });
   }
@@ -169,6 +184,32 @@ function GitHubReviewForm({
         confirmReview();
       }}
     >
+      {staleReview && (
+        <div className="grid gap-1">
+          <p>
+            {tr(
+              "レビュー種別と本文は以前の版の下書きです。新しい差分を確認してください。",
+              "The review type and body are from an earlier revision. Check the new diff.",
+            )}
+          </p>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              persistReview({
+                ...draft,
+                baseSha: pull.baseSha,
+                headSha: pull.headSha,
+              })
+            }
+          >
+            {tr(
+              "新しい差分を確認し、この版に下書きを適用",
+              "I checked the new diff. Apply the draft to this revision",
+            )}
+          </button>
+        </div>
+      )}
       <label className="grid gap-1">
         {tr("レビュー種別", "Review type")}
         <select
@@ -312,6 +353,7 @@ function GitHubRereviewForm({
     value: reviewerText,
     save,
     clearSubmitted,
+    draftVersion,
   } = useGitHubDraft(draftKey, z.string(), "");
   const reviewersByLogin = new Map<string, string>();
   for (const token of reviewerText.split(/[\s,]+/)) {
@@ -341,6 +383,7 @@ function GitHubRereviewForm({
             headSha: pull.headSha,
             reviewers,
           },
+          draftVersion,
           onSuccess: clearSubmitted,
         });
       }}

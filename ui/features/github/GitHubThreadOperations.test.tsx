@@ -73,6 +73,7 @@ it("古い差分のスレッドでも最初のコメントを返信先として�
       commentId: 123,
       body: "手元で確認しました",
     },
+    draftVersion: expect.any(String),
     onSuccess: expect.any(Function),
   });
   expect(confirm.mock.calls[0]?.[0].details).toContain("settings.ts:2–4");
@@ -109,4 +110,30 @@ it("指定した未解決スレッドだけの解決を確認する", () => {
   expect(
     screen.queryByRole("button", { name: "スレッドの解決を確認" }),
   ).toBeNull();
+});
+
+it("保存できない返信もパネルを開き直すと最新の入力を表示する", () => {
+  const props = {
+    pull,
+    thread,
+    confirm: vi.fn(),
+    disabled: false,
+    sessionId: "quota",
+  };
+  const panel = render(<GitHubThreadOperations {...props} />);
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "返信本文" });
+  fireEvent.change(field(), { target: { value: "旧版" } });
+  vi.spyOn(window, "alert").mockImplementation(() => {});
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw Error("quota");
+  });
+  try {
+    fireEvent.change(field(), { target: { value: "最新版" } });
+  } finally {
+    vi.restoreAllMocks();
+  }
+  panel.unmount();
+  render(<GitHubThreadOperations {...props} />);
+  expect(field().value).toBe("最新版");
 });

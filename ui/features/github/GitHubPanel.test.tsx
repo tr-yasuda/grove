@@ -70,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   Reflect.deleteProperty(window.HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(window.HTMLDialogElement.prototype, "close");
@@ -238,7 +239,7 @@ it("再実行の結果が不明なら結果確認を受け付けるまで再実�
   fireEvent.click(screen.getByRole("button", { name: "再実行の確認" }));
   expect(await screen.findByText(viewer.login)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "実行する" }));
-  const checked = await screen.findByRole("button", { name: "結果を確認した" });
+  const checked = await screen.findByRole("button", { name: "未反映" });
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "再実行の確認" })
       .disabled,
@@ -542,9 +543,7 @@ it("送信中に開き直しても完了まで待ち、応答消失後は結果�
   ).toBe(true);
   local.uncertain = "owner/repo run 1234";
   await act(async () => result.resolve());
-  expect(
-    await screen.findByRole("button", { name: "結果を確認した" }),
-  ).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "未反映" })).toBeTruthy();
 });
 
 it("紐付けた PR を取得できなくても対象を確認して紐付けを解除できる", async () => {
@@ -605,10 +604,76 @@ it("作業先が読めない場合も前回の送信記録を確認できる", a
   });
   renderPanel(invoke);
   expect(await screen.findByText("作業先を確認できません")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "結果を確認した" }));
+  fireEvent.click(screen.getByRole("button", { name: "未反映" }));
   expect(invoke.mock.calls).toContainEqual([
     "githubAcknowledge",
     session.id,
     "review #12",
   ]);
 });
+
+it.each([
+  ["反映済み", false, ""],
+  ["未反映", false, "送信した本文"],
+  ["反映済み", true, "追記した本文"],
+] as const)(
+  "再起動後に%sを選択した場合の下書きを区別する（再編集 %s）",
+  async (choice, edited, expected) => {
+    let draftVersion: string | undefined;
+    let uncertain: string | undefined;
+    const invoke = vi.fn(async (key, ...args) => {
+      if (key === "githubLocal")
+        return {
+          id: session.id,
+          repositories: ["owner/repo"],
+          pushRepositories: ["owner/repo"],
+          branch: "feature",
+          head: run.headSha,
+          uncertain,
+          draftVersion,
+        };
+      if (key === "githubOverview")
+        return { pulls: [], issues: [], runs: [], incomplete: false };
+      if (key === "githubBranch")
+        return args[1] === "feature" ? run.headSha : session.base;
+      if (key === "githubViewer") return viewer;
+      if (key === "githubExecute") {
+        draftVersion = args[4];
+        uncertain = "createDraft";
+        throw Error("切断");
+      }
+      if (key === "githubAcknowledge") {
+        uncertain = undefined;
+        return;
+      }
+      throw Error(key);
+    });
+    const pane = renderPanel(invoke);
+    fireEvent.click(await screen.findByRole("button", { name: "公開" }));
+    const body = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "PR の本文" });
+    for (const [name, value] of [
+      ["ベースブランチ", "main"],
+      ["PR のタイトル", "修正"],
+      ["PR の本文", "送信した本文"],
+    ])
+      fireEvent.change(screen.getByRole("textbox", { name }), {
+        target: { value },
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Draft PR を確認" }));
+    await screen.findByText(viewer.login);
+    fireEvent.click(screen.getByRole("button", { name: "実行する" }));
+    await screen.findByText("createDraft");
+    expect(draftVersion).toEqual(expect.any(String));
+    if (edited) fireEvent.change(body(), { target: { value: "追記した本文" } });
+    pane.unmount();
+    renderPanel(invoke);
+    fireEvent.click(await screen.findByRole("button", { name: choice }));
+    await vi.waitFor(() => expect(uncertain).toBeUndefined());
+    fireEvent.click(await screen.findByRole("button", { name: "公開" }));
+    expect(body().value).toBe(expected);
+    expect(
+      invoke.mock.calls.filter(([key]) => key === "githubExecute"),
+    ).toHaveLength(1);
+  },
+);

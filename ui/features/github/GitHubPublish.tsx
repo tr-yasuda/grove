@@ -217,6 +217,7 @@ function PublishForm({
             title,
             body,
           },
+          draftVersion: pullDraft.draftVersion,
           onSuccess: pullDraft.clearSubmitted,
         });
       },

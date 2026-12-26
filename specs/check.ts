@@ -1,3 +1,4 @@
+import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
 import { canExecute } from "../src/modules/github/delivery.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
@@ -185,9 +186,10 @@ async function verify(model: keyof typeof models) {
     ),
     ...(model === "Provider" ? ["cases(normal.seen)"] : []),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
-    ...(model === "Submission" || model === "GitHubDelivery"
-      ? ["decisions(normal.seen)"]
+    ...(model === "GitHubDelivery"
+      ? ["List(recoveryCases,decisions(normal.seen))"]
       : []),
+    ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
     ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
@@ -211,10 +213,15 @@ async function verify(model: keyof typeof models) {
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
   if (model === "GitHubDelivery") {
-    const decisions = z
-      .array(z.tuple([z.boolean(), z.boolean(), z.boolean()]))
-      .length(3)
+    const rows = z.array(z.tuple([z.boolean(), z.boolean(), z.boolean()]));
+    const [recovery, decisions] = z
+      .tuple([rows.length(4), rows.length(3)])
       .parse(JSON.parse(result.join("\n")));
+    for (const [applied, same, clear] of recovery)
+      assert.equal(
+        shouldClearDraft(applied, "sent", same ? "sent" : "edited"),
+        clear,
+      );
     for (const [active, uncertain, allowed] of decisions)
       assert.equal(canExecute(active, uncertain), allowed);
   } else if (model === "Provider") {

@@ -77,7 +77,10 @@ export function useGitHubCommands(sessionId: string, refresh: () => void) {
         sessionId,
         target.repo,
         target.request.action,
-        ...(account === undefined ? [] : [account]),
+        ...(account === undefined ? ([] as const) : ([account] as const)),
+        ...(target.request.draftVersion
+          ? ([target.request.draftVersion] as const)
+          : ([] as const)),
       );
       if (target.request.onSuccess) {
         target.request.onSuccess();

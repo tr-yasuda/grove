@@ -34,6 +34,7 @@ function GitHubThreadForm({
     value: reply,
     save,
     clearSubmitted,
+    draftVersion,
   } = useGitHubDraft(draftKey, z.string(), "");
   const root = thread.comments[0];
   if (!root) return null;
@@ -68,6 +69,7 @@ function GitHubThreadForm({
             commentId: root.id,
             body: reply,
           },
+          draftVersion,
           onSuccess: clearSubmitted,
         });
       }}
