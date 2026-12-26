@@ -60,6 +60,7 @@ type PackageMetadata = {
 // Renderer imports are bundled by Vite. Keep their notices but only ship
 // unbundled Node dependencies used by Electron's main process.
 const runtimePackages = new Set([
+  "@babel/parser",
   "editorconfig",
   "node-pty",
   "loglevel",

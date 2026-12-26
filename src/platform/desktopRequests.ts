@@ -3,6 +3,7 @@ import {
   searchTextCursor,
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
+import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -162,6 +163,12 @@ const requestSchemas = {
   searchText: z.tuple([
     sessionId,
     searchTextQuery,
+    searchTextCursor.optional(),
+    z.uuid().optional(),
+  ]),
+  searchTodos: z.tuple([
+    sessionId,
+    todoSearchFilters,
     searchTextCursor.optional(),
     z.uuid().optional(),
   ]),
