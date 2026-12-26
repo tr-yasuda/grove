@@ -2,6 +2,9 @@
 module Candidates {
   pure def allowed(archived: bool, busy: bool, latest: int, requested: int, reviewed: int): bool =
     not(archived) and not(busy) and latest != 0 and latest == requested and reviewed != requested
+  // 候補と独立レビューの開始版を、スレッド初期化完了後に再照合する。
+  pure def dispatch(requested: int, actual: int, owned: bool, sameDir: bool, cancelled: bool): bool =
+    requested == actual and owned and sameDir and not(cancelled)
   var current: int
   var reviewed: int
   var stale: bool
@@ -11,11 +14,16 @@ module Candidates {
     nondet working = Set(true,false).oneOf()
     nondet archived = Set(true,false).oneOf()
     nondet following = 0.to(2).oneOf()
+    nondet owned = Set(true,false).oneOf()
+    nondet sameDir = Set(true,false).oneOf()
+    nondet cancelled = Set(true,false).oneOf()
     val start = allowed(archived,working,current,request,reviewed)
+    val sent = start and dispatch(request,following,owned,sameDir,cancelled)
     all {
       current'=following,
       reviewed'=if (start) request else reviewed,
-      stale'=(start and (archived or working or request!=current or reviewed==request))
+      stale'=((start and (archived or working or request!=current or reviewed==request))
+        or (sent and (current!=following or not(owned) or not(sameDir) or cancelled)))
     }
   }
   val safe = not(stale)

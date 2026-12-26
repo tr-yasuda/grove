@@ -32,7 +32,7 @@ it("通知がない場合にゼロと表示せず、過去の使用率と観測�
             {
               id: "codex",
               primary: {
-                usedPercent: 42,
+                usedPercent: 101,
                 observedAt: 1000,
                 resetsAt: 1800000000,
               },
@@ -55,9 +55,10 @@ it("通知がない場合にゼロと表示せず、過去の使用率と観測�
     undefined,
   );
   await user.click(await screen.findByRole("button", { name: /#12/ }));
+  expect(screen.getByText(/101% 使用/)).toBeTruthy();
   expect(
     screen.getByRole("progressbar", { name: "主枠" }).getAttribute("value"),
-  ).toBe("42");
+  ).toBe("100");
   await user.click(screen.getByRole("button", { name: "最新に戻る" }));
   expect(screen.queryByRole("progressbar")).toBeNull();
 });

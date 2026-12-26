@@ -5,7 +5,7 @@
 [App Server の通知](https://developers.openai.com/codex/app-server/)と[公式の生成型](https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2)を参照した。
 
 - `thread/tokenUsage/updated` はスレッドとターンの ID が一致した場合だけ採用する。累計値を通知ごとに置き換え、再加算しない。「直近」はサーバーの last。入力とキャッシュ、出力と推論を重ねて足さない。
-- `account/rateLimits/updated` は同じ Codex プロセスが受信したアカウント単位の更新。セッションの消費率として集計しない。limitId ごとに最新16枠を保持し、primary または secondary が未提供・null のときは同じ実行中に観測した値と日時を維持する。通知にないアカウント情報の取得は行わない。
+- `account/rateLimits/updated` は同じ Codex プロセスが受信したアカウント単位の更新。セッションの消費率として集計しない。[公式定義](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/protocol/src/protocol.rs#L2816-L2817)に従い、使用率が100%を超えても通知値のまま保存し、数値で表示する。バーは100%で満杯になる。負数や非有限値は採用しない。limitId ごとに最新16枠を保持し、primary または secondary が未提供・null のときは同じ実行中に観測した値と日時を維持する。通知にないアカウント情報の取得は行わない。
 - 未対応、未観測、検証できない通知から値を推定しない。新しい Codex 実行の開始時には表示を不明に戻す。ローカルのビルドやテストでは更新しない。
 
 SQLite の codex_usage にセッション ID、観測時刻、イベント名、数値と利用枠の識別子を保存する。プロンプトや認証情報はこの表に保存しない。既存 DB では初回起動時に表を追加し、過去の値を補完しない。旧版は追加表を参照しない。記録に失敗した場合は Codex の実行を継続するため、履歴に欠落が生じ得る。既存のローカルデータと同様に暗号化されず、自動削除もされない。

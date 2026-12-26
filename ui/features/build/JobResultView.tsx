@@ -13,7 +13,7 @@ function excerpt(source: string, line: number) {
   let start = 0;
   for (
     let number = 1;
-    start < source.length && number <= line + CONTEXT_LINES;
+    start <= source.length && number <= line + CONTEXT_LINES;
     number++
   ) {
     const newline = source.indexOf("\n", start);

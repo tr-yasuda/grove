@@ -18,7 +18,8 @@ const tokens = z.object({
 });
 const instant = count.max(8_640_000_000_000_000); // ECMAScript Date range in ms.
 const windowSchema = z.object({
-  usedPercent: z.number().min(0).max(100),
+  // RateLimitWindow allows overage. Keep the actual percentage in history.
+  usedPercent: z.number().nonnegative(),
   windowDurationMins: z.int().positive().nullish(),
   resetsAt: count.max(8_640_000_000_000).nullish(),
 });

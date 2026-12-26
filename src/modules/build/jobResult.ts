@@ -93,8 +93,8 @@ export class JobDiagnostics {
     // Vitest, Jest/V8, Rust, Go, pytest and TypeScript diagnostics.
     const point = message
       .replace(/^thread '.+'(?: \(\d+\))? panicked at /, "")
-      .replace(/^(?:❯|-->|at)\s+/u, "")
-      .replace(/^[^()]+ \((.+)\)$/, "$1");
+      .replace(/^at\s+[^():]+ \((.+)\)$/, "$1")
+      .replace(/^(?:❯|-->|at)\s+/u, "");
     const match =
       /^([^:]+\.[\w-]+)(?::(\d+)(?::\d+)?(?=[:\s]|$)|\((\d+),\d+\):)/.exec(
         point.replace(/^file:\/\//, ""),
