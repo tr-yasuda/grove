@@ -1,4 +1,6 @@
-import { lazy, Suspense } from "react";
+import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
+import { lazy, Suspense, useState } from "react";
+import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
 import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
@@ -10,6 +12,9 @@ const Code = lazy(async () => {
   if (!english) await import("monaco-editor/nls/lang/ja.js");
   return { default: (await import("./Code.tsx")).Code };
 });
+
+const editorCanvasClass =
+  "canvas flex flex-col [&>:first-child]:min-h-0 [&>:first-child]:flex-1";
 
 type Canvas = ReturnType<typeof useWorkspace>["canvas"];
 export function EditorCanvas({
@@ -42,9 +47,23 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const [nodeLaunch, refreshNodeRun] = useState<{
+    session: string;
+    started?: NodeRunState;
+  }>();
+  const nodeRun = id && (
+    <NodeRunPanel
+      key={id}
+      session={id}
+      launch={nodeLaunch?.session === id ? nodeLaunch : undefined}
+      openLocation={(location, signal) =>
+        canvas.openWorktreeLocation(location, undefined, signal)
+      }
+    />
+  );
   if (warning)
     return (
-      <div className="canvas">
+      <div className={editorCanvasClass}>
         <div className="blank flex-col px-[16px]">
           <Problem aria-hidden="true" />
           <div role="alert" className="max-h-1/2 overflow-auto wrap-anywhere">
@@ -55,10 +74,11 @@ export function EditorCanvas({
             {tr("再試行", "Retry")}
           </button>
         </div>
+        {nodeRun}
       </div>
     );
   return (
-    <div className="canvas">
+    <div className={editorCanvasClass}>
       <Suspense
         fallback={
           <div className="hint">
@@ -111,6 +131,9 @@ export function EditorCanvas({
                 dirtyRef.current = isDirty;
               }}
               onSave={compiled ? undefined : saveFile}
+              onNodeRunChange={(started) =>
+                refreshNodeRun({ session: id, started })
+              }
               originContext={
                 editing
                   ? undefined
@@ -164,6 +187,7 @@ export function EditorCanvas({
           </output>
         )}
       </Suspense>
+      {nodeRun}
     </div>
   );
 }
