@@ -142,7 +142,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.javascript.eslint                    | 中核・部分対応 | 作業ツリーの ESLint で未保存の JS・TS を検査         |
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.prettierJS                           | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |
 | intellij.vitejs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
 | intellij.webpack                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

@@ -34,6 +34,7 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   FileHistory,
@@ -133,6 +134,13 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
+  const formatting = usePrettierFormat(
+    props.session,
+    path,
+    editing,
+    endings === "mixed" || endings === "CR",
+  );
+  const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
@@ -267,6 +275,7 @@ export function FileEditor(props: FileEditorProps) {
     }
     const listener = model.onDidChangeContent(() => {
       callbacks.current.clearEslint();
+      clearFormatting();
       callbacks.current.clearInspection();
       if (!normalized) setEndings(modelEndings(model));
       update();
@@ -397,7 +406,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path, clearSymbols]);
+  }, [lang, path, clearSymbols, clearFormatting]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
@@ -586,7 +595,12 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
-            {!checkingDraft && <FileSnippets editorRef={editing} />}
+            {!checkingDraft && (
+              <>
+                {formatting.toolbar}
+                <FileSnippets editorRef={editing} />
+              </>
+            )}
             {http.toolbar}
             {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
               <NodeRunLaunch
@@ -696,6 +710,7 @@ export function FileEditor(props: FileEditorProps) {
         </output>
       )}
       <div className={`${editorHost} gc-file-host`} ref={host} />
+      {formatting.panel}
       {history && (
         <FileHistory
           session={props.session}
