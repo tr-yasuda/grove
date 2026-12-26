@@ -57,10 +57,12 @@ export async function reanchorDraft(
   await checkAnchors(cwd, [updated]);
   if ((await snapshot(cwd, repo)) !== target)
     throw Error("作業ツリーを再取得してください。");
+  let movedId = "";
   store.atomic(() => {
     draft();
     // A new ID invalidates stale send/discard actions for the previous selection.
     store.discard(sessionId, noteId);
-    store.note(sessionId, updated);
+    movedId = store.note(sessionId, updated);
   });
+  return movedId;
 }

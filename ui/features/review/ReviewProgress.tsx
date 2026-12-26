@@ -1,10 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
-import {
-  readPreference,
-  writePreference,
-} from "../../shared/preferenceStorage.ts";
+import { readReview, writeReview } from "../../shared/reviewStorage.ts";
 import {
   restoreViewed,
   reviewState,
@@ -27,7 +24,7 @@ type Props = ReviewScope & {
 };
 
 function readBaseline(key: string) {
-  const value = readPreference(key);
+  const value = readReview(key);
   return typeof value === "string" &&
     /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
     ? value
@@ -48,9 +45,10 @@ export function ReviewProgress({
   const storageKey = "grove.viewed." + JSON.stringify([session, base]);
   const baselineKey = "grove.lastReview." + session;
   const [viewed, setViewed] = useState(() =>
-    restoreViewed(readPreference(storageKey)),
+    restoreViewed(readReview(storageKey)),
   );
   const [baseline, setBaseline] = useState(() => readBaseline(baselineKey));
+  const [temporary, setTemporary] = useState(false);
   const [pendingOnly, setPendingOnly] = useState(false);
   const pending = useMemo(
     () => changes.filter((change) => reviewState(viewed, change) !== "viewed"),
@@ -62,10 +60,13 @@ export function ReviewProgress({
   function toggle() {
     if (!selected?.version) return;
     const next = toggleViewed(viewed, selected);
-    if (writePreference(storageKey, Array.from(next))) setViewed(next);
+    setTemporary(!writeReview(storageKey, Array.from(next)));
+    setViewed(next);
   }
   function finish() {
-    if (complete && writePreference(baselineKey, target)) setBaseline(target);
+    if (!complete) return;
+    if (writeReview(baselineKey, target)) setBaseline(target);
+    else setTemporary(true);
   }
   return (
     <>
@@ -113,6 +114,14 @@ export function ReviewProgress({
             </button>
           )}
         </div>
+      )}
+      {temporary && (
+        <output className="hint">
+          {tr(
+            "確認状況を保存できません。この画面を離れると失われます。",
+            "Review progress couldn’t be saved. It will be lost when you leave this view.",
+          )}
+        </output>
       )}
       {pendingOnly && complete && (
         <output className="hint">

@@ -8,7 +8,8 @@ const SHORT_REVISION_LENGTH = 8;
 // Keep a narrow activity column readable, including for minified files.
 const CONTEXT_LINES = 2;
 const MAX_LINE_CHARS = 320;
-function excerpt(source: string, line: number) {
+function excerpt(text: string, line: number) {
+  const source = text.replace(/\r\n?/g, "\n");
   const rows = [];
   let start = 0;
   for (
@@ -22,9 +23,8 @@ function excerpt(source: string, line: number) {
       rows.push({
         number,
         text:
-          source
-            .slice(start, Math.min(end, start + MAX_LINE_CHARS))
-            .replace(/\r$/, "") + (end - start > MAX_LINE_CHARS ? "…" : ""),
+          source.slice(start, Math.min(end, start + MAX_LINE_CHARS)) +
+          (end - start > MAX_LINE_CHARS ? "…" : ""),
       });
     start = end + 1;
   }

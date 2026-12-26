@@ -3,7 +3,15 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
-import { SessionList } from "./SessionList.tsx";
+import { type ComponentProps, useState } from "react";
+import { SessionList as ControlledList } from "./SessionList.tsx";
+
+function SessionList(
+  props: Omit<ComponentProps<typeof ControlledList>, "inbox" | "setInbox">,
+) {
+  const [inbox, setInbox] = useState(false);
+  return <ControlledList {...props} inbox={inbox} setInbox={setInbox} />;
+}
 
 afterEach(() => {
   cleanup();
