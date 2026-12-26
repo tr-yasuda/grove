@@ -2,7 +2,14 @@
 # Isolated Linux smoke test. The flags are for the disposable CI sandbox only.
 set -eu
 dir=$(mktemp -d)
-trap 'status=$?; if [ "$status" != 0 ];then tail -c 1800 "$dir/packlog";fi; rm -rf "$dir"' EXIT
+cleanup() {
+  status=$?
+  if [ "$status" != 0 ] && [ -f "$dir/packlog" ]; then
+    tail -c 1800 "$dir/packlog" || true
+  fi
+  rm -rf "$dir"
+}
+trap cleanup EXIT
 app="grove-$(node -p "require('./package.json').version")-$(node -p process.arch)"
 (cd release/assets && sha256sum --check SHA256SUMS)
 tar -xzf "release/assets/${app%-x64}-linux-x64.tar.gz" -C "$dir"

@@ -55,10 +55,18 @@ git fetch -q origin --tags
 test "$(git rev-parse "dev-$GITHUB_SHA")" = "$GITHUB_SHA"
 test "$(git rev-parse origin/development)" = "$GITHUB_SHA"
 echo "PASS 開発版の再実行はタグと配布物を重複作成しない"
+next=$(git commit-tree HEAD^{tree} -p HEAD -m '次の開発版')
+git push -q "$root/remote" "$next:refs/heads/development"
+git update-ref refs/remotes/origin/development HEAD^
+bash "$base/scripts/publish-linux.sh"
+test "$(git --git-dir="$root/remote" rev-parse development)" = "$next"
+echo "PASS 遅れて終了した配布ジョブは公開済みの新しい版を維持する"
 echo '{"assets":[],"isDraft":true}' >"dev-$GITHUB_SHA.state"
 if bash "$base/scripts/publish-linux.sh" 2>/dev/null; then exit 1; fi
 test "$(wc -l <published)" = 1
 echo "PASS 不完全な下書きを上書きしない"
+git merge -q --ff-only "$next"
+git commit -q --allow-empty -m 'fix: 配布待ちの変更'
 echo '{"type":"module","version":"0.1.1"}' >package.json
 printf '## v0.1.1\n\n- 起動を直す\n' >CHANGELOG.md
 git add CHANGELOG.md package.json
@@ -66,7 +74,21 @@ git commit -qm 'chore: 版を更新する'
 git push -q origin main
 GITHUB_SHA=$(git rev-parse HEAD)
 stage 0.1.1
+cat >.git/hooks/pre-push <<'END'
+#!/bin/sh
+while read -r localRef localOid remoteRef remoteOid; do
+  if [ "$remoteRef" = refs/heads/development ]; then
+    parent=$(git rev-parse HEAD^)
+    if [ "$remoteOid" != "$parent" ]; then
+      git --git-dir="$2" update-ref "$remoteRef" "$parent" "$remoteOid" || exit 1
+    fi
+  fi
+done
+END
+chmod +x .git/hooks/pre-push
 bash "$base/scripts/publish-linux.sh"
+test "$(git --git-dir="$root/remote" rev-parse development)" = "$GITHUB_SHA"
+echo "PASS 配布中に先行ジョブが親コミットまで更新しても対象版まで進む"
 grep -q -- '--draft' published
 git fetch -q origin --tags
 test "$(git rev-parse v0.1.1)" = "$GITHUB_SHA"
