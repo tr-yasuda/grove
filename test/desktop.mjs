@@ -270,6 +270,32 @@ void app.whenReady().then(async () => {
         }
         logger.info("PASS SHELL の指定を優先し、未設定時は zsh を起動する");
       }
+      await js("document.querySelector('[data-testid=settings]').click()");
+      await wait(
+        "!!document.querySelector('select[aria-label=\"言語 / Language\"]')",
+      );
+      await js(`(() => {
+        const language = document.querySelector('select[aria-label="言語 / Language"]');
+        language.value = "en";
+        language.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await wait(
+        "document.querySelector('.dialog')?.textContent.includes('次回起動時')",
+      );
+      assert.equal(await js("document.documentElement.lang"), "ja");
+      assert.equal(await js("localStorage.getItem('grove.locale')"), "en");
+      await rpc(
+        "input",
+        other.id,
+        `awk 'BEGIN { for (i=0; i<131072; i++) print "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; print "finished-" i }'\r`,
+      );
+      await wait(
+        `window.streams[${JSON.stringify(other.id)}].includes("finished-131072")`,
+      );
+      await wait(
+        "Array.from(document.querySelectorAll('.xterm-rows')).some(rows => rows.textContent.includes('donealpha'))",
+      );
+      logger.info("PASS 言語変更後も端末の表示と非表示の端末の出力が保たれる");
       logger.info(
         "PASS Ctrl+TabとCtrl+Shift+Tabで切り替えても各端末の作業ディレクトリと入力途中のコマンドが残る",
       );
@@ -284,6 +310,7 @@ void app.whenReady().then(async () => {
       await wait(
         `document.querySelector('.sessions .selected')?.title === ${JSON.stringify(s.cwd)}`,
       );
+      assert.equal(await js("document.documentElement.lang"), "en");
       assert.equal(s.state, "completed");
       const d = await rpc("detail", s.id);
       assert(d.notes[0].sent > 0);
