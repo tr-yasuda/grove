@@ -11,7 +11,11 @@ export type TestCheckpointRef = { id: string; before: string };
 export type TurnError =
   | string
   | {
-      kind: "taskRerunTreeChanged" | "taskRerunDefinitionChanged";
+      kind:
+        | "taskRerunTreeChanged"
+        | "taskRerunDefinitionChanged"
+        | "taskModuleChanged"
+        | "taskModuleTreeChanged";
       text: string;
     };
 export type BufferedOutput = { kind: "delta" | "output"; text: string };

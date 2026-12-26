@@ -20,7 +20,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| NodeJS                                        | 中核・部分対応 | package.json scripts の検出と実行                    |
+| NodeJS                                        | 中核・部分対応 | ディレクトリ別に package.json の scripts を実行      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | TestNG-J                                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -156,13 +156,13 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.idea.maven                      | 中核・部分対応 | ルートのビルド・テスト実行                           |
+| org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.kotlin                          | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | org.jetbrains.plugins.docker.gateway          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
-| org.jetbrains.plugins.gradle                  | 中核・部分対応 | ルートのビルド・テスト実行                           |
+| org.jetbrains.plugins.gradle                  | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.plugins.javaFX                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.less                    | 中核・部分対応 | Monaco の Less 支援                                  |
 | org.jetbrains.plugins.node-remote-interpreter | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

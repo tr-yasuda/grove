@@ -16,7 +16,7 @@ import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
 import { bytecode, diagnose } from "../java/java.ts";
 import { quintJobs } from "../build/quint.ts";
-import { availableJobs } from "../build/jobs.ts";
+import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
@@ -91,7 +91,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           ({ key, mode, command }) => ({ key, mode, command }),
         ),
       ),
-    jobs: async (id: string) => availableJobs(await ownedCwd(id)),
+    jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
