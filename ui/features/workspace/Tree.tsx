@@ -1,3 +1,4 @@
+import { UnsupportedPaths } from "../review/UnsupportedPaths.tsx";
 import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
 import { reviewState, type Viewed } from "../review/progress.ts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
@@ -11,6 +12,7 @@ type Props = {
   editing: boolean;
   changes: Change[];
   files: string[];
+  unsupportedPaths?: string[];
   current?: string;
   dir: string;
   folder: (dir: string) => void;
@@ -42,7 +44,16 @@ export function Tree(props: Props & { review?: ReviewScope }) {
     },
     [scope],
   );
-  if (!review || editing) return <TreeRows {...props} />;
+  const unavailable = (
+    <UnsupportedPaths paths={props.unsupportedPaths} review={!editing} />
+  );
+  if (!review || editing)
+    return (
+      <>
+        {unavailable}
+        <TreeRows {...props} />
+      </>
+    );
   return (
     <ReviewProgress
       key={scope}
@@ -54,16 +65,20 @@ export function Tree(props: Props & { review?: ReviewScope }) {
         ]);
         review.from(revision);
       }}
+      unavailableCount={props.unsupportedPaths?.length ?? 0}
       changes={props.changes}
       current={props.current}
     >
       {(changes, viewed) => (
-        <TreeRows
-          {...props}
-          changes={changes}
-          viewed={viewed}
-          restoreFocus={restoreFocus}
-        />
+        <>
+          {unavailable}
+          <TreeRows
+            {...props}
+            changes={changes}
+            viewed={viewed}
+            restoreFocus={restoreFocus}
+          />
+        </>
       )}
     </ReviewProgress>
   );

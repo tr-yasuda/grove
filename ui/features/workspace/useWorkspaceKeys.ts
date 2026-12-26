@@ -6,6 +6,45 @@ import {
   type shortcuts,
 } from "../settings/keyboard.ts";
 
+function focusNextPane(backwards: boolean) {
+  const paneSelectors = [
+    ".sessions",
+    ".tree",
+    ".activity",
+    ".work .canvas",
+    ".work .xterm",
+  ];
+  const focusedIndex = paneSelectors.findIndex((selector) =>
+    document.activeElement?.closest(selector),
+  );
+  const startIndex = focusedIndex < 0 && backwards ? 0 : focusedIndex;
+  for (let offset = 1; offset <= paneSelectors.length; offset++) {
+    const index =
+      (startIndex + (backwards ? -offset : offset) + paneSelectors.length) %
+      paneSelectors.length;
+    const visiblePane = Array.from(
+      document.querySelectorAll(paneSelectors[index]),
+    ).find((pane) => pane.getClientRects().length);
+    if (!visiblePane) continue;
+    // Enter the pending question before the composer. Focus a refusal,
+    // never an affirmative decision, when a permission request is visible.
+    const field =
+      visiblePane.querySelector<HTMLElement>(
+        '.ask input:not([readonly]),.ask button[data-decision="decline"]:not(:disabled)',
+      ) ??
+      visiblePane.querySelector<HTMLElement>(
+        '#prompt, .selected, .gc-host [role="textbox"]:not([aria-hidden="true"]), textarea:not([aria-hidden="true"])',
+      ) ??
+      visiblePane.querySelector<HTMLElement>(
+        'button:not(:disabled),[tabindex="0"]',
+      );
+    if (field) {
+      field.focus();
+      return;
+    }
+  }
+}
+
 const DOUBLE_SHIFT_WINDOW_MS = 400;
 type Options = {
   modal: string;
@@ -70,44 +109,7 @@ export function useWorkspaceKeys({
         return;
       event.preventDefault();
       event.stopPropagation();
-      const paneSelectors = [
-        ".sessions",
-        ".tree",
-        ".activity",
-        ".work .canvas",
-        ".work .xterm",
-      ];
-      const focusedIndex = paneSelectors.findIndex((selector) =>
-        document.activeElement?.closest(selector),
-      );
-      const startIndex = focusedIndex < 0 && event.shiftKey ? 0 : focusedIndex;
-      for (let offset = 1; offset <= paneSelectors.length; offset++) {
-        const index =
-          (startIndex +
-            (event.shiftKey ? -offset : offset) +
-            paneSelectors.length) %
-          paneSelectors.length;
-        const visiblePane = Array.from(
-          document.querySelectorAll(paneSelectors[index]),
-        ).find((pane) => pane.getClientRects().length);
-        if (!visiblePane) continue;
-        // Enter the pending question before the composer. Focus a refusal,
-        // never an affirmative decision, when a permission request is visible.
-        const field =
-          visiblePane.querySelector<HTMLElement>(
-            '.ask input:not([readonly]),.ask button[data-decision="decline"]:not(:disabled)',
-          ) ??
-          visiblePane.querySelector<HTMLElement>(
-            '#prompt, .selected, .gc-host [role="textbox"]:not([aria-hidden="true"]), textarea:not([aria-hidden="true"])',
-          ) ??
-          visiblePane.querySelector<HTMLElement>(
-            'button:not(:disabled),[tabindex="0"]',
-          );
-        if (field) {
-          field.focus();
-          return;
-        }
-      }
+      focusNextPane(event.shiftKey);
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (independentDialog()) return;

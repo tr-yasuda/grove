@@ -393,3 +393,36 @@ it("保存上限で削除された完了地点は表示中の比較元からも�
     localStorage.clear();
   }
 });
+
+it("読めないパスを操作対象から外し、残りを確認してもレビューを完了させない", () => {
+  const label = "bad-\\xff";
+  const props = {
+    ...treeProps,
+    editing: false,
+    files: [label],
+    current: label,
+    review: {
+      session: "invalid",
+      base: "main",
+      defaultBase: "main",
+      target: "b".repeat(40),
+      from: vi.fn(),
+    },
+    changes: [{ status: "A", path: label, oldPath: label, version: "v1" }],
+    unsupportedPaths: [label],
+  };
+  const pane = render(<Tree {...props} />);
+  expect(screen.getByText(/UTF-8/)).toBeTruthy();
+  expect(screen.getAllByText(label)).toHaveLength(2);
+  expect(screen.getAllByTestId("change")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み 0\/2/ }));
+  expect(
+    screen.queryByRole("button", { name: "レビュー完了を記録" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "未確認のみ" }));
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(screen.queryByText("すべて確認済み")).toBeNull();
+  pane.rerender(<Tree {...props} editing />);
+  expect(screen.getByText(/UTF-8/)).toBeTruthy();
+  expect(screen.getAllByTestId("file")).toHaveLength(1);
+});

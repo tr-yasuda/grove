@@ -24,7 +24,12 @@ function estimatePathBytes(paths: string[]) {
 const MAX_CHANGES_PER_VIEW = 10_000;
 const PREVIEW_LIMIT_UTF16 = 1_500_000;
 
-export type Comparison = { key: string; changes: Change[]; error?: string };
+export type Comparison = {
+  key: string;
+  changes: Change[];
+  unsupportedPaths?: string[];
+  error?: string;
+};
 type SavedView = {
   comparison?: Comparison;
   meta: Meta;
@@ -47,9 +52,14 @@ export class Views {
     this.cached.delete(id);
     const paths = state.meta.files;
     const changes = state.comparison?.changes ?? [];
-    if (changes.length > MAX_CHANGES_PER_VIEW) return;
+    const unsupportedChanges = state.comparison?.unsupportedPaths ?? [];
+    if (changes.length + unsupportedChanges.length > MAX_CHANGES_PER_VIEW)
+      return;
     let pathBytes = this.estimates.get(paths) ?? estimatePathBytes(paths);
     this.estimates.set(paths, pathBytes);
+    pathBytes +=
+      estimatePathBytes(state.meta.unsupportedPaths ?? []) +
+      estimatePathBytes(unsupportedChanges);
     if (pathBytes > MAX_VIEW_PATH_BYTES) return;
     // A listing can be reused with a different comparison. Budget both
     // retained fields separately, even when their text matches the listing.
@@ -58,13 +68,11 @@ export class Views {
         pathCost(path) + pathCost(oldPath) + (version ? pathCost(version) : 0);
       if (pathBytes > MAX_VIEW_PATH_BYTES) return;
     }
-    const data = state.preview;
-    const preview =
+    const { preview } = state;
+    const keepPreview =
       !state.editing &&
-      data?.before !== undefined &&
-      data.before.length + data.after.length < PREVIEW_LIMIT_UTF16
-        ? data
-        : undefined;
+      preview?.before !== undefined &&
+      preview.before.length + preview.after.length < PREVIEW_LIMIT_UTF16;
     let totalBytes = pathBytes;
     for (const cachedView of this.cached.values())
       totalBytes += cachedView.pathBytes;
@@ -77,7 +85,10 @@ export class Views {
       this.cached.delete(sessionId);
       totalBytes -= cachedView.pathBytes;
     }
-    this.cached.set(id, { view: { ...state, preview }, pathBytes });
+    this.cached.set(id, {
+      view: { ...state, preview: keepPreview ? preview : undefined },
+      pathBytes,
+    });
   }
   take(id: string) {
     const view = this.cached.get(id)?.view;

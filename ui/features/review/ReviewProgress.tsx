@@ -23,6 +23,7 @@ export type ReviewScope = {
 
 type Props = ReviewScope & {
   changes: Change[];
+  unavailableCount: number;
   current?: string;
   children: (changes: Change[], viewed: Viewed) => ReactNode;
 };
@@ -43,6 +44,7 @@ export function ReviewProgress({
   target,
   from,
   changes,
+  unavailableCount,
   current,
   children,
 }: Props) {
@@ -63,7 +65,9 @@ export function ReviewProgress({
   );
   const selected = changes.find((change) => change.path === current);
   const checked = !!selected && reviewState(viewed, selected) === "viewed";
-  const complete = changes.length > 0 && pending.length === 0;
+  const total = changes.length + unavailableCount;
+  const viewedCount = changes.length - pending.length;
+  const complete = total > 0 && viewedCount === total;
   function toggle() {
     if (!selected?.version) return;
     const next = toggleViewed(viewed, selected);
@@ -78,9 +82,9 @@ export function ReviewProgress({
   }
   return (
     <>
-      {(changes.length > 0 || baseline) && (
+      {(total > 0 || baseline) && (
         <div className="flex flex-wrap items-center gap-1 px-2 py-1 text-xs">
-          {changes.length > 0 && (
+          {total > 0 && (
             <>
               <label className="flex items-center gap-1">
                 <input
@@ -89,8 +93,7 @@ export function ReviewProgress({
                   checked={checked}
                   onChange={toggle}
                 />
-                {tr("確認済み", "Viewed")} {changes.length - pending.length}/
-                {changes.length}
+                {tr("確認済み", "Viewed")} {viewedCount}/{total}
               </label>
               <button
                 type="button"

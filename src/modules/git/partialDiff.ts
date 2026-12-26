@@ -1,10 +1,11 @@
-import { git, gitText, nulFields } from "./cli.ts";
+import { git, gitText } from "./cli.ts";
+import { pathFields } from "./pathFields.ts";
 import { revision } from "./validation.ts";
 
 // Compare the displayed worktree snapshot directly to the index. Renames,
 // additions and deletions do not have a matching file on both sides.
 export async function partialPaths(cwd: string, target: string) {
-  return nulFields(
+  return pathFields(
     await git(cwd, [
       "diff",
       "--cached",

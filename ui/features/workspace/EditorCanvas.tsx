@@ -118,6 +118,11 @@ export function EditorCanvas({
               tr("読み込み中…", "Loading…")
             ) : editing ? (
               tr("ファイルを選択してください", "Choose a file")
+            ) : canvas.hasUnsupportedChanges ? (
+              tr(
+                "変更されたパスを UTF-8 で読めません。",
+                "Changed paths aren't valid UTF-8.",
+              )
             ) : (
               <>
                 <Check aria-hidden="true" />

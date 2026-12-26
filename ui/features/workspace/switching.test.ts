@@ -110,3 +110,24 @@ it("差分の版を識別する文字列もキャッシュの容量に合算す�
   });
   expect(views.take("review")).toBeUndefined();
 });
+
+it("操作できないパスを含む比較も容量内ならセッションの移動後に復元する", () => {
+  const views = new Views();
+  const snapshot = review(["active.ts"]);
+  const unsupportedPaths = ["bad-\\xff"];
+  const state = {
+    ...snapshot,
+    meta: { ...snapshot.meta, unsupportedPaths },
+    comparison: { key: "pair", changes: [], unsupportedPaths },
+  };
+  views.remember("mixed", state);
+  expect(views.take("mixed")?.comparison).toEqual(state.comparison);
+  views.remember("large", {
+    ...state,
+    comparison: {
+      ...state.comparison,
+      unsupportedPaths: Array<string>(9000).fill("x".repeat(1024)),
+    },
+  });
+  expect(views.take("large")).toBeUndefined();
+});

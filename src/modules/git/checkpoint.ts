@@ -1,7 +1,8 @@
 import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { git, gitText, nulFields } from "./cli.ts";
+import { git, gitText } from "./cli.ts";
+import { pathFields } from "./pathFields.ts";
 import { revision } from "./validation.ts";
 import { assertOwner, checkoutRefs, root } from "./worktrees.ts";
 import { withWorktreeLock } from "./serialize.ts";
@@ -30,10 +31,22 @@ export async function inspectCheckout(cwd: string, repository: string) {
     // The file list and review must describe one tree. Avoid racing a second
     // filesystem scan against git add or including paths absent from this revision.
     const { tree: rev, stagedChangesDiffer } = checkpointResult.value;
-    const files = nulFields(
+    const fields = pathFields(
       await git(cwd, ["ls-tree", "-r", "--name-only", "-z", rev]),
     );
-    return { ...metadata.value, rev, files, stagedChangesDiffer };
+    const files: string[] = [];
+    const unsupportedPaths: string[] = [];
+    for (const entry of fields) {
+      if (typeof entry === "string") files.push(entry);
+      else unsupportedPaths.push(entry.escaped);
+    }
+    return {
+      ...metadata.value,
+      rev,
+      files,
+      stagedChangesDiffer,
+      ...(unsupportedPaths.length && { unsupportedPaths }),
+    };
   });
 }
 

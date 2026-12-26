@@ -1,4 +1,5 @@
-import { nulFields, git, gitText } from "./cli.ts";
+import { pathFields } from "./pathFields.ts";
+import { git, gitText } from "./cli.ts";
 import {
   revision,
   validatePath,
@@ -12,7 +13,7 @@ export async function changes(
   target: string,
   includeVersions = false,
 ) {
-  const parts = nulFields(
+  const parts = pathFields(
     await git(cwd, [
       "diff",
       "--raw",
@@ -31,18 +32,34 @@ export async function changes(
     oldPath: string;
     status: string;
     version?: string;
+    unsupportedLabel?: string;
     modeChange?: { before: string; after: string };
   }[] = [];
   for (let i = 0; i < parts.length;) {
-    // With -z the metadata and each literal path occupy separate fields.
+    const metadata = parts[i++];
     const header =
+      typeof metadata === "string" &&
       /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])[0-9]*$/.exec(
-        parts[i++],
+        metadata,
       );
     if (!header) throw new Error("Git の差分ヘッダーが無効です。");
     const [, before, after, status] = header;
     const oldPath = parts[i++];
-    const path = status === "R" || status === "C" ? parts[i++] : oldPath;
+    const hasTwoPaths = status === "R" || status === "C";
+    const path = hasTwoPaths ? parts[i++] : oldPath;
+    if (!oldPath || !path) throw Error("Git の差分にパスがありません。");
+    if (typeof path !== "string" || typeof oldPath !== "string") {
+      const from =
+        typeof oldPath === "string" ? JSON.stringify(oldPath) : oldPath.escaped;
+      const to = typeof path === "string" ? JSON.stringify(path) : path.escaped;
+      result.push({
+        status,
+        path: "",
+        oldPath: "",
+        unsupportedLabel: hasTwoPaths ? `${from} → ${to}` : to,
+      });
+      continue;
+    }
     // --raw has both modes, full object IDs and status. Preserve the original
     // path too, so an inferred rename cannot inherit a different review.
     const change = {
