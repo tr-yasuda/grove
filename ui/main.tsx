@@ -1,4 +1,11 @@
+import { ActivePlugins } from "./features/plugins/bundled.ts";
+import { Manager } from "./features/plugins/Manager.tsx";
+import { usePlugins } from "./features/plugins/registry.ts";
 import { PullPanel } from "./features/github/PullPanel.tsx";
+import {
+  PluginResult,
+  type Invocation,
+} from "./features/plugins/PluginResult.tsx";
 import {
   SessionRecovery,
   usePendingSessions,
@@ -30,6 +37,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   PanelsTopLeft,
+  PluginsIcon,
   RefreshCw,
   Run,
   Search,
@@ -80,6 +88,7 @@ function App() {
     target,
     setTargetRevision,
     changes,
+    comparisonReady,
     editing,
     dir,
     setDirectory,
@@ -95,6 +104,24 @@ function App() {
     refreshChanges,
     canvas,
   } = useWorkspace();
+  const plugins = usePlugins(selectedSession?.repo);
+  const { actions: pluginCommands } = plugins;
+  const pluginResults = useMemo(
+    () =>
+      pluginCommands.map(({ label, id }) => ({
+        type: "Plugin",
+        id,
+        label,
+      })),
+    [pluginCommands],
+  );
+  const [pluginRequest, setPluginRequest] = useState<Invocation>();
+  const comparisonKey = JSON.stringify([id, canvas.base, canvas.rev]);
+  if (
+    pluginRequest &&
+    (modal !== "Plugin" || pluginRequest.comparisonKey !== comparisonKey)
+  )
+    setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
@@ -142,19 +169,57 @@ function App() {
     }
   }
 
+  function closeModal() {
+    if (modal !== "Plugins" || !plugins.saving) showModal("");
+  }
+
   useWorkspaceKeys({
     modal,
     bindings,
     action,
     cycleSession,
     dismiss: () => {
-      showModal("");
+      closeModal();
       reportError("");
     },
   });
+  function runPluginCommand(commandId: string | undefined) {
+    const selected = pluginCommands.find((command) => command.id === commandId);
+    if (!selected) return;
+    const access = selected.entry.plugin.permissions;
+    if (
+      (access.includes("changes") && !comparisonReady) ||
+      (access.includes("session") && !selectedSession)
+    ) {
+      reportError(
+        tr(
+          "セッションを選択し、比較が完了してから実行してください。",
+          "Select a session and wait for the comparison.",
+        ),
+      );
+      return;
+    }
+    setPluginRequest({
+      entry: selected.entry,
+      command: selected.command.id,
+      comparisonKey,
+      context: {
+        session: selectedSession && {
+          name: selectedSession.name,
+          state: selectedSession.state,
+        },
+        changes: access.includes("changes")
+          ? changes.map(({ path, status }) => ({ path, status }))
+          : undefined,
+      },
+    });
+    showModal("Plugin");
+  }
+
   function pick(result: Result) {
     showModal("");
-    if (result.type === "Command") action(result.label as Action);
+    if (result.type === "Plugin") runPluginCommand(result.id);
+    else if (result.type === "Command") action(result.label as Action);
     else if (result.id) navigate(result.id, result.seq);
     else if (result.type === "File") openView(true, result.label);
     else {
@@ -226,6 +291,14 @@ function App() {
           onClick={() => toggleTerminal(!terminal)}
         >
           <TerminalSquare />
+        </button>
+        <button
+          type="button"
+          aria-label={ja("Plugins")}
+          title={ja("Plugins")}
+          onClick={() => showModal("Plugins")}
+        >
+          <PluginsIcon />
         </button>
         <button
           type="button"
@@ -351,7 +424,9 @@ function App() {
             points={detail.points}
             open={(path) => openView(true, path)}
           />
-          <EditorCanvas split={split} canvas={canvas} />
+          <ActivePlugins value={plugins.extensions}>
+            <EditorCanvas split={split} canvas={canvas} />
+          </ActivePlugins>
           {selectedSession && terminal && (
             <Grip
               vertical
@@ -385,7 +460,7 @@ function App() {
         <span className="push ellipsis">{selectedSession?.cwd}</span>
       </footer>
       {modal && (
-        <Modal key={modal} title={ja(modal)} close={() => showModal("")}>
+        <Modal key={modal} title={ja(modal)} close={closeModal}>
           {error && (
             <button
               type="button"
@@ -395,7 +470,17 @@ function App() {
               {error} ×
             </button>
           )}
-          {modal === "GitHub" ? (
+          {modal === "Plugins" ? (
+            <Manager {...plugins} repo={selectedSession?.repo} />
+          ) : modal === "Plugin" ? (
+            pluginRequest ? (
+              <PluginResult request={pluginRequest} />
+            ) : (
+              <section className="dialog">
+                {tr("対象が変わりました", "Context changed")}
+              </section>
+            )
+          ) : modal === "GitHub" ? (
             <PullPanel
               key={id}
               id={id}
@@ -420,6 +505,23 @@ function App() {
             )
           ) : ["Commands", "Search everywhere"].includes(modal) ? (
             <Palette
+              plugins={pluginResults}
+              pluginTitle={(id) => {
+                const action = pluginCommands.find(
+                  (command) => command.id === id,
+                );
+                if (!action) return;
+                return (
+                  action.entry.plugin.name +
+                  " · " +
+                  action.command.title +
+                  " (" +
+                  action.entry.plugin.id +
+                  "." +
+                  action.command.id +
+                  ")"
+                );
+              }}
               sessions={sessions}
               meta={meta}
               select={pick}

@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta
+  http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'sha256-LYb35o5Gnwa1dtIU+3uR18R3X6rO4kforaQQ4OtlBEU='; worker-src blob:"
+/>
+<script>
+  // The frame has an opaque origin. Only the transferred port returns data
+  // to Grove. Package code runs exclusively in the disposable worker.
+  addEventListener("message", ({ source, data, ports }) => {
+    if (source !== parent || !ports.length) return;
+    const port = ports[0];
+    // Only the bundled Markdown pass-through gets the editor's full input length.
+    const maxResult = data.resultLimit ?? 1500000;
+    const start = `
+      self.onmessage = async ({ data, ports: [reply] }) => {
+        try {
+          const result = data.validate
+            ? (typeof activate === "function" ? "ok" : null)
+            : await activate(data.input);
+          if (typeof result !== "string") reply.postMessage(null);
+          else reply.postMessage(result.length <= data.maxResult ? result : false);
+        } catch { reply.postMessage(null) }
+      }
+    `;
+    const program = new Blob([data.source, "\n;", start], {
+      type: "text/javascript",
+    });
+    const url = URL.createObjectURL(program);
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    // Top-level postMessage calls are not responses to the activation request.
+    const channel = new MessageChannel();
+    function finish(value) {
+      channel.port1.close();
+      worker.terminate();
+      if (typeof value === "string" && value.length <= maxResult) port.postMessage(value);
+      else port.postMessage(value === false ? false : null);
+    }
+    worker.onerror = () => finish(null);
+    channel.port1.onmessage = ({ data }) => finish(data);
+    worker.postMessage({ validate: data.validate, input: data.input, maxResult }, [channel.port2]);
+  }, { once: true });
+</script>
