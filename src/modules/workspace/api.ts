@@ -20,6 +20,7 @@ import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
+import { sqliteSnapshot } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableJobs } from "../build/jobs.ts";
@@ -104,6 +105,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     jobs: async (id: string) => availableJobs(await ownedCwd(id)),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
+    sqliteSnapshot: (id: string, path: string) =>
+      queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
     searchText: (

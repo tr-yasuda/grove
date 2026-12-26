@@ -166,6 +166,7 @@ const requestSchemas = {
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
+  sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,

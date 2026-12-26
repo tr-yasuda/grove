@@ -1,0 +1,167 @@
+import type { Database, SqlValue } from "sql.js";
+
+const MAX_TABLES = 128;
+const MAX_TABLE_ROWS = 100;
+const MAX_TABLE_COLUMNS = 24;
+const MAX_TEXT_BYTES = 512;
+const MAX_DEFINITION_CHARS = 8_000;
+const MAX_NAME_LENGTH = 160;
+const NAME_PREFIX_LENGTH = 96;
+const NAME_SUFFIX_LENGTH = 55;
+
+export type SnapshotCatalog = { names: string[]; moreTables: boolean };
+export type SnapshotCell = string | null | { bytes: number };
+export type SnapshotTable = {
+  definition: string;
+  columns: string[];
+  rows: SnapshotCell[][];
+  moreRows: boolean;
+  omittedColumns: boolean;
+};
+
+export function displayNames(names: string[]) {
+  const labels = names.map((name) =>
+    name.length <= MAX_NAME_LENGTH
+      ? name
+      : name.slice(0, NAME_PREFIX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "") +
+        "…" +
+        name.slice(-NAME_SUFFIX_LENGTH).replace(/^[\uDC00-\uDFFF]/u, ""),
+  );
+  // Native options and table cells collapse whitespace before rendering.
+  const visibleLabel = (label: string) => label.replace(/\s+/gu, " ").trim();
+  const reserved = new Set(labels.map(visibleLabel));
+  const used = new Set<string>();
+  return labels.map((label, index) => {
+    let display = label;
+    let key = visibleLabel(display);
+    let position = index + 1;
+    if (used.has(key)) {
+      do {
+        display = `#${position++} ${label}`;
+        key = visibleLabel(display);
+      } while (reserved.has(key) || used.has(key));
+    }
+    used.add(key);
+    return display;
+  });
+}
+
+export function readTables(database: Database): SnapshotCatalog {
+  const statement = database.prepare("PRAGMA main.table_list");
+  const names: string[] = [];
+  try {
+    while (statement.step()) {
+      const [, name, type] = statement.get();
+      if (
+        type !== "table" ||
+        typeof name !== "string" ||
+        name.toLowerCase().startsWith("sqlite_")
+      ) {
+        continue;
+      }
+      if (names.length === MAX_TABLES)
+        return { names: names.sort(), moreTables: true };
+      names.push(name);
+    }
+    return { names: names.sort(), moreTables: false };
+  } finally {
+    statement.free();
+  }
+}
+
+function identifier(name: string) {
+  if (name.includes("\0")) throw Error("Invalid SQLite identifier");
+  return '"' + name.replaceAll('"', '""') + '"';
+}
+
+function selectCell(column: string) {
+  const quoted = `snapshot_row.${identifier(column)}`;
+  // Bound the value before sql.js copies it from WASM. Casting INTEGER in SQL
+  // keeps all 64 bits even when the renderer cannot represent it as a number.
+  return `typeof(${quoted}), CASE typeof(${quoted})
+    WHEN 'blob' THEN length(${quoted})
+    WHEN 'text' THEN substr(CAST(${quoted} AS BLOB), 1, ${MAX_TEXT_BYTES + 1})
+    WHEN 'integer' THEN CAST(${quoted} AS TEXT)
+    ELSE ${quoted}
+  END`;
+}
+
+function readCell(
+  type: SqlValue,
+  value: SqlValue,
+  decoder: TextDecoder,
+): SnapshotCell {
+  if (type === "blob" && typeof value === "number") return { bytes: value };
+  if (type === "text" && value === null) return "";
+  if (type === "text" && value instanceof Uint8Array) {
+    if (value.byteLength <= MAX_TEXT_BYTES) return decoder.decode(value);
+    // A prefix can end in the middle of a code point.
+    const prefix = decoder.decode(value.subarray(0, MAX_TEXT_BYTES), {
+      stream: true,
+    });
+    decoder.decode();
+    return prefix + "…";
+  }
+  if (type === "null" && value === null) return null;
+  if (type === "integer" && typeof value === "string") return value;
+  if (type === "real" && typeof value === "number") return String(value);
+  throw Error("Invalid SQLite cell");
+}
+
+export function readTable(database: Database, table: string): SnapshotTable {
+  const definition = database.exec(
+    "SELECT substr(sql, 1, ?) FROM main.sqlite_schema WHERE type = 'table' AND name = ?",
+    [MAX_DEFINITION_CHARS + 1, table],
+  )[0]?.values[0]?.[0];
+  if (typeof definition !== "string")
+    throw Error("Missing SQLite table definition");
+
+  const tableColumns =
+    database.exec(`PRAGMA main.table_xinfo(${identifier(table)})`)[0]?.values ??
+    [];
+  // Virtual generated columns can execute schema expressions when selected.
+  const dataColumns = tableColumns.filter(
+    (column) => column[6] === 0 || column[6] === 3,
+  );
+  const columns = dataColumns.slice(0, MAX_TABLE_COLUMNS).map(([, column]) => {
+    if (typeof column !== "string") throw Error("Invalid SQLite column");
+    return column;
+  });
+  if (columns.length === 0) throw Error("Missing SQLite table columns");
+
+  const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
+  if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
+  const decoder = new TextDecoder(encoding, { ignoreBOM: true });
+  const statement = database.prepare(
+    `SELECT ${columns.map(selectCell).join(", ")} FROM main.${identifier(table)} AS snapshot_row LIMIT ?`,
+    [MAX_TABLE_ROWS + 1],
+  );
+  const rows: SnapshotCell[][] = [];
+  let moreRows = false;
+  try {
+    while (statement.step()) {
+      if (rows.length === MAX_TABLE_ROWS) {
+        moreRows = true;
+        break;
+      }
+      const values = statement.get();
+      rows.push(
+        columns.map((_, index) =>
+          readCell(values[index * 2], values[index * 2 + 1], decoder),
+        ),
+      );
+    }
+  } finally {
+    statement.free();
+  }
+  return {
+    definition:
+      definition.length <= MAX_DEFINITION_CHARS
+        ? definition
+        : definition.slice(0, MAX_DEFINITION_CHARS) + "…",
+    columns: displayNames(columns),
+    rows,
+    moreRows,
+    omittedColumns: tableColumns.length !== columns.length,
+  };
+}
