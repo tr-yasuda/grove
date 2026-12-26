@@ -8,6 +8,12 @@ import { ReviewRepository } from "./modules/review/repository.ts";
 import type { Comment, Note } from "./modules/review/comment.ts";
 export type { Session, Comment, Note };
 export type TestCheckpointRef = { id: string; before: string };
+export type TurnError =
+  | string
+  | {
+      kind: "taskRerunTreeChanged" | "taskRerunDefinitionChanged";
+      text: string;
+    };
 export type BufferedOutput = { kind: "delta" | "output"; text: string };
 export type { Entry, Point } from "./modules/activity/records.ts";
 
@@ -87,6 +93,9 @@ export class Store {
   events(sessionId: string, until?: number) {
     return this.activity.events(sessionId, until);
   }
+  jobResult(sessionId: string, sequence: number) {
+    return this.activity.jobResult(sessionId, sequence);
+  }
   history(after?: number) {
     return this.activity.history(after);
   }
@@ -159,7 +168,7 @@ export class Store {
     id: string,
     state: "completed" | "failed" | "interrupted",
     reviewIds: string[],
-    error?: string,
+    error?: TurnError,
     bufferedOutput?: BufferedOutput,
     jobEvidence?: JobEvidence,
   ) {
@@ -170,7 +179,8 @@ export class Store {
       this.reviews.settleDelivery(id, reviewIds, state === "completed");
       if (bufferedOutput)
         this.log(id, bufferedOutput.kind, bufferedOutput.text);
-      if (error) this.log(id, "error", error);
+      if (typeof error === "string" && error) this.log(id, "error", error);
+      if (typeof error === "object") this.log(id, error.kind, error.text);
       if (jobEvidence)
         this.log(id, "jobResult", JSON.stringify({ ...jobEvidence, state }));
       const terminalEvent = {

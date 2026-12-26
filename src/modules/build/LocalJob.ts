@@ -14,6 +14,12 @@ const OUTPUT_TAIL_UTF16 = 32768;
 const OUTPUT_FLUSH_MS = 300;
 const TERMINATION_GRACE_MS = 2000;
 const PIPE_DRAIN_GRACE_MS = 2000;
+export class TaskDefinitionChanged extends Error {
+  constructor() {
+    super("タスクの定義が変更されています。もう一度選択してください。");
+  }
+}
+
 export class LocalJob {
   private readonly diagnostics: JobDiagnostics;
   private readonly vitestFailures: VitestFailures;
@@ -24,6 +30,7 @@ export class LocalJob {
     const testFailures = this.vitestFailures.evidence();
     return {
       ...this.diagnostics.evidence(this.command, revision),
+      ...(!this.quint && { taskKey: this.key }),
       ...(testFailures && { testFailures }),
       ...(this.quint && { quint: { ...this.quint } }),
     };
@@ -60,18 +67,31 @@ export class LocalJob {
   async run(
     verifyOwner: () => Promise<void>,
     verifyDirectory: () => undefined,
-    prepare?: (dispatch: () => void) => Promise<void>,
+    prepare?: (
+      dispatch: () => void,
+      discover: () => Promise<void>,
+    ) => Promise<void>,
   ) {
     await verifyOwner();
-    const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
-    if (!job)
-      throw Error("タスクの定義が変更されています。もう一度選択してください。");
-    if (!prepare) return this.start(job, verifyDirectory);
-    // Only the synchronous spawn belongs inside the checkout lock.
+    const findTask = async () => {
+      const job = (await jobs(this.cwd)).find(
+        (definition) => definition.key === this.key,
+      );
+      if (!job) throw new TaskDefinitionChanged();
+      return job;
+    };
+    if (!prepare) return this.start(await findTask(), verifyDirectory);
+    let matchedTask: Awaited<ReturnType<typeof findTask>> | undefined;
     let completion: Promise<void> | undefined;
-    await prepare(() => {
-      completion ??= this.start(job, verifyDirectory);
-    });
+    await prepare(
+      () => {
+        if (matchedTask)
+          completion ??= this.start(matchedTask, verifyDirectory);
+      },
+      async () => {
+        matchedTask = await findTask();
+      },
+    );
     if (!completion) throw Error("タスクの起動を確認できませんでした。");
     return completion;
   }
