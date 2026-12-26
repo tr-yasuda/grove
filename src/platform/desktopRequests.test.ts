@@ -71,6 +71,21 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    composeStatus: [sessionId, "not-a-request-id"],
+    composeCancel: [sessionId],
+    composeLogs: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        context: { name: "default", host: "ssh://remote.invalid" },
+        container: {
+          id: "a".repeat(64),
+          project: "orders",
+          service: "api",
+          name: "orders-api-1",
+        },
+      },
+    ],
     httpPreview: ["session", "api.http", "invalid", "", 1],
     httpSend: ["session", "api.http", "invalid"],
     httpCancel: ["session", "api.http", "invalid"],

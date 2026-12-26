@@ -1,5 +1,6 @@
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
+  "Docker Compose services": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
   "TODO & FIXME": "",

@@ -13,6 +13,7 @@ export const tr = (ja: string, en: string) => (english ? en : ja);
 const labels = new Map(
   Object.entries({
     "Run tasks": "ビルド・テスト",
+    "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",
     "Find in worktree": "作業ツリー内を検索",
     "TODO & FIXME": "TODO・FIXME",
