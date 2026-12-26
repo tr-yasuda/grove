@@ -80,7 +80,7 @@ export function FileEditor(props: FileEditorProps) {
   const save = useRef<() => void>(() => {});
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const tools = useInspection(path, editing);
+  const tools = useInspection(props.session, path, editing);
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -211,6 +211,7 @@ export function FileEditor(props: FileEditorProps) {
       reportDirty(!atCleanVersion || saveUnconfirmed);
     }
     const listener = model.onDidChangeContent(() => {
+      callbacks.current.clearEslint();
       callbacks.current.clearInspection();
       if (!normalized) setEndings(modelEndings(model));
       update();
@@ -327,7 +328,9 @@ export function FileEditor(props: FileEditorProps) {
   }, [location, clearSymbols]);
   return (
     <div className={editorFrame}>
-      <div className={`${editorToolbar} @container h-auto! flex-wrap`}>
+      <div
+        className={`${editorToolbar} @container h-auto! flex-wrap content-center py-[4px]`}
+      >
         <span>
           {dirty
             ? written

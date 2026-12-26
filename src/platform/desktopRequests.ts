@@ -1,3 +1,4 @@
+import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
   searchTextCursor,
@@ -156,6 +157,14 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  prepareEslint: fileRequest,
+  runEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(ESLINT_INPUT_MAX_BYTES),
+  ]),
+  cancelEslint: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   bytecode: fileRequest,
   indentation: fileRequest,
