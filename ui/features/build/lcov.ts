@@ -44,10 +44,14 @@ export function parseLcov(text: string): LcovResult {
   let recordCount = 0;
   let pendingTestName = false;
   // Bound the map and sort work independently of the IPC file size limit.
-  for (const [record] of text.replace(/^\uFEFF/, "").matchAll(/[^\n]+/g)) {
+  // Skip blank lines before allocating a match for each record.
+  const records = text
+    .replace(/^\uFEFF/, "")
+    .matchAll(/(?:^|\n)([^\S\n]*\S[^\n]*)/g);
+  for (const [, record] of records) {
+    const line = record!.replace(/\r$/, "");
     if (++recordCount > MAX_LCOV_RECORDS) return { error: "tooLarge" };
-    const line = record.replace(/\r$/, "");
-    if (!line.trim() || line.startsWith("#")) continue;
+    if (line.startsWith("#")) continue;
 
     if (line.startsWith("TN:")) {
       if (current || pendingTestName) return INVALID_REPORT;

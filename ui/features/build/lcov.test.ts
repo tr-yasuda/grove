@@ -66,3 +66,12 @@ it.each(["LF:2\nLH:0", "LF:1\nLH:1", "LF:1\nLF:1", "LF:-1"])(
     });
   },
 );
+
+it.each(["\n", "\r\n", " \t\r\n"])("空行 %j を上限から除く", (blank) => {
+  const record = "SF:x.ts\nDA:5,0\nend_of_record\n";
+  expect(parseLcov(blank.repeat(249_998) + record)).toEqual({
+    files: [
+      { path: "x.ts", lineCount: 1, missedCount: 1, missedRanges: ["5"] },
+    ],
+  });
+});
