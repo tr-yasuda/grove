@@ -21,6 +21,8 @@ test -z "$(find "$modules" -type l -print -quit)"
 test ! -e "$modules/.pnpm"
 test ! -e "$modules/vitest"
 test ! -e "$modules/monaco-editor"
+test -f "$modules/yaml/package.json"
+test ! -e "$modules/prettier"
 test -f "$modules/node-pty/build/Release/pty.node"
 test -f "$modules/editorconfig/node_modules/@one-ini/wasm/package.json"
 test -f "$dir/app/notices/monaco-editor/"*/version.txt

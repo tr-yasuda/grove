@@ -17,12 +17,12 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [JS・TS の定義と参照を探して移動](editor.md)         |
-| JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| JavaScriptDebugger                            | 中核・部分対応 | [Node.js の停止点・ステップ・変数](node-run.md)      |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| TestNG-J                                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | XPathView                                     | 中核・部分対応 | [編集中の XML を XPath で検索](editor.md)            |
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -142,7 +142,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.javascript.eslint                    | 中核・部分対応 | 作業ツリーの ESLint で未保存の JS・TS を検査         |
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.prettierJS                           | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |
 | intellij.vitejs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
 | intellij.webpack                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -158,7 +158,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.kotlin | 中核・部分対応 | 未保存の .kt を kotlinc で単体検査し、診断位置に移動 |
+| org.jetbrains.kotlin                          | 中核・部分対応 | 未保存の .kt を kotlinc で単体検査し、診断位置に移動 |
 | org.jetbrains.plugins.docker.gateway          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
