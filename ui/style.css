@@ -147,6 +147,14 @@
   .grip:hover {
     background: #316f54;
   }
+  .caption.session-heading {
+    padding-inline: 4px;
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .session-heading button {
+    padding-inline: 4px;
+  }
   .caption {
     height: 40px;
     padding: 0 9px 0 15px;

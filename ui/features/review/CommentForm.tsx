@@ -1,3 +1,4 @@
+import { storeDraft } from "../../shared/reviewStorage.ts";
 import { useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
@@ -103,7 +104,7 @@ export function CommentForm({
         defaultValue={initialText}
         onChange={(e) => {
           try {
-            localStorage.setItem(
+            storeDraft(
               noteKey,
               JSON.stringify({ anchor: draft, text: e.target.value }),
             );

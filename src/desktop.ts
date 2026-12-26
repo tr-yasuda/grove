@@ -109,6 +109,8 @@ export async function start() {
       (key === "write" ||
         key === "create" ||
         key === "recoverSession" ||
+        key === "reanchor" ||
+        key === "worktreeUsage" ||
         key === "inspect") &&
       result instanceof Promise
     ) {

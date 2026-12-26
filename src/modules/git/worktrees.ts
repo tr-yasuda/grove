@@ -1,3 +1,4 @@
+import { settleTogether } from "./settle.ts";
 import {
   mkdir,
   mkdtemp,
@@ -156,7 +157,7 @@ async function linkedAdmin(cwd: string, repo: string) {
       await gitText(path, ["rev-parse", "--path-format=absolute", option]),
     );
   };
-  const [admin, common] = await Promise.all([
+  const [admin, common] = await settleTogether([
     gitDirectory(cwd, "--absolute-git-dir"),
     gitDirectory(repo, "--git-common-dir"),
   ]);
@@ -174,7 +175,7 @@ async function linkedAdmin(cwd: string, repo: string) {
       admin,
       (await readFile(join(admin, record), "utf8")).replace(/\r?\n$/, ""),
     );
-  const [backLink, commonLink] = await Promise.all([
+  const [backLink, commonLink] = await settleTogether([
     adminPath("gitdir"),
     adminPath("commondir"),
   ]);

@@ -7,8 +7,10 @@ import {
   screen,
 } from "@testing-library/react";
 import { useState } from "react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Tree } from "./Tree.tsx";
+import { writeReview, REVIEW_RECORDS } from "../../shared/reviewStorage.ts";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -166,3 +168,228 @@ it.each([true, false])(
     expect(last.dataset.index).toBe(String(filePaths.length));
   },
 );
+
+it("確認済みの版を再起動後も保持し、更新されたファイルだけを再表示して前回の版と比較できる", () => {
+  localStorage.clear();
+  const from = vi.fn();
+  const target = "a".repeat(40);
+  const review = {
+    session: "A",
+    base: "main",
+    defaultBase: "main",
+    target,
+    from,
+  };
+  const changes = ["a", "b"].map((path) => ({
+    path,
+    oldPath: path,
+    status: "M",
+    version: "one",
+  }));
+  const props = { ...treeProps, editing: false, changes, review };
+  const pane = render(<Tree {...props} current="a" />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  pane.rerender(<Tree {...props} current="b" />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  pane.unmount();
+  const updated = {
+    ...props,
+    changes: [changes[0], { ...changes[1], version: "two" }],
+    review: { ...review, target: "b".repeat(40) },
+  };
+  const resumed = render(<Tree {...updated} current="b" />);
+  fireEvent.click(screen.getByRole("button", { name: "未確認のみ" }));
+  expect(screen.queryByTitle("a")).toBeNull();
+  expect(screen.getByRole("button", { name: /b · 確認後に変更/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "前回レビューから" }));
+  expect(from).toHaveBeenCalledExactlyOnceWith(target);
+  resumed.rerender(
+    <Tree
+      {...updated}
+      changes={[updated.changes[1]]}
+      review={{ ...updated.review, base: target }}
+      current="b"
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  fireEvent.click(screen.getByRole("button", { name: "基準に戻す" }));
+  expect(from).toHaveBeenLastCalledWith("");
+  resumed.rerender(
+    <Tree
+      {...updated}
+      review={{ ...updated.review, session: "B" }}
+      current="a"
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "前回レビューから" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "確認済み 0/2" })).toBeTruthy();
+  localStorage.clear();
+});
+
+it("キーボードで比較元を切り替えると、読み込み中も変更一覧にフォーカスが残る", async () => {
+  const user = userEvent.setup();
+  const baseline = "c".repeat(40);
+  const key = "grove.lastReview.focus";
+  localStorage.setItem(key, JSON.stringify(baseline));
+  const change = {
+    path: "api.ts",
+    oldPath: "api.ts",
+    status: "M",
+    version: "one",
+  };
+  const from = vi.fn();
+  const tree = (base: string, loading = false) => (
+    <Tree
+      {...treeProps}
+      editing={false}
+      current={loading ? undefined : change.path}
+      changes={loading ? [] : [change]}
+      review={{
+        session: "focus",
+        base,
+        defaultBase: "main",
+        target: "d".repeat(40),
+        from,
+      }}
+    />
+  );
+  try {
+    const pane = render(tree("main"));
+    screen.getByRole("button", { name: "前回レビューから" }).focus();
+    await user.keyboard("{Enter}");
+    expect(from).toHaveBeenLastCalledWith(baseline);
+    pane.rerender(tree(baseline, true));
+    const region = screen.getByRole("region", { name: "変更ファイル" });
+    expect(document.activeElement).toBe(region);
+    pane.rerender(tree(baseline));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByTitle(change.path));
+    screen.getByRole("button", { name: "基準に戻す" }).focus();
+    await user.keyboard(" ");
+    expect(from).toHaveBeenLastCalledWith("");
+    pane.rerender(tree("main"));
+    expect(document.activeElement).toBe(screen.getByTitle(change.path));
+    const otherPane = render(<button type="button">Agent</button>);
+    const agent = otherPane.getByText("Agent");
+    await user.click(screen.getByRole("button", { name: "前回レビューから" }));
+    agent.focus();
+    pane.rerender(tree(baseline));
+    expect(document.activeElement).toBe(agent);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("保存上限を超える確認状況は画面内に残し、一時的な状態であることを知らせる", () => {
+  const review = {
+    session: "large",
+    base: "main",
+    defaultBase: "main",
+    target: "a".repeat(40),
+    from: vi.fn(),
+  };
+  const change = {
+    path: "a",
+    oldPath: "a",
+    status: "M",
+    version: "x".repeat(512 * 1024),
+  };
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      review={review}
+      current="a"
+      changes={[change]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  expect(screen.getByRole("checkbox", { name: "確認済み 1/1" })).toBeTruthy();
+  expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  expect(screen.queryByText(/確認状況を保存できません/)).toBeNull();
+});
+
+it("完了地点の保存失敗は再試行に成功すると解消し、未保存の確認状況とは区別する", () => {
+  const review = {
+    session: "retry",
+    base: "main",
+    defaultBase: "main",
+    target: "f".repeat(40),
+    from: vi.fn(),
+  };
+  const change = {
+    path: "retry.ts",
+    oldPath: "retry.ts",
+    status: "M",
+    version: "1",
+  };
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      review={review}
+      current={change.path}
+      changes={[change]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  const save = screen.getByRole("button", { name: "レビュー完了を記録" });
+  const spy = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementationOnce(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+  try {
+    fireEvent.click(save);
+    expect(screen.getByText(/レビュー完了を記録できません/)).toBeTruthy();
+    fireEvent.click(save);
+    expect(screen.queryByText(/記録できません|失われます/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "レビュー完了を記録" }),
+    ).toBeNull();
+    expect(localStorage.getItem("grove.lastReview.retry")).toContain(
+      review.target,
+    );
+  } finally {
+    spy.mockRestore();
+    localStorage.clear();
+  }
+});
+
+it("保存上限で削除された完了地点は表示中の比較元からも消える", () => {
+  localStorage.clear();
+  try {
+    writeReview("grove.lastReview.active", "a".repeat(40));
+    render(
+      <Tree
+        {...treeProps}
+        editing={false}
+        changes={[]}
+        review={{
+          session: "active",
+          base: "main",
+          defaultBase: "main",
+          target: "b".repeat(40),
+          from: vi.fn(),
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "前回レビューから" }),
+    ).toBeTruthy();
+    act(() => {
+      for (let i = 0; i < REVIEW_RECORDS; i++)
+        writeReview("grove.lastReview." + i, "c".repeat(40));
+    });
+    expect(
+      screen.queryByRole("button", { name: "前回レビューから" }),
+    ).toBeNull();
+  } finally {
+    localStorage.clear();
+  }
+});

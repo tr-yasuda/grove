@@ -46,7 +46,9 @@ import {
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
 import { Tree } from "./features/workspace/Tree.tsx";
+import { pruneReviews } from "./shared/reviewStorage.ts";
 
+pruneReviews();
 document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
 
@@ -271,6 +273,13 @@ function App() {
             </button>
           </div>
           <Tree
+            review={{
+              session: id,
+              base: canvas.base,
+              defaultBase: selectedSession?.base ?? "",
+              target: canvas.rev,
+              from: setBaseRevision,
+            }}
             key={JSON.stringify([id, editing])}
             editing={editing}
             changes={changes}

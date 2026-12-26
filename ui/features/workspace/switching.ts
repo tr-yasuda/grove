@@ -53,8 +53,9 @@ export class Views {
     if (pathBytes > MAX_VIEW_PATH_BYTES) return;
     // A listing can be reused with a different comparison. Budget both
     // retained fields separately, even when their text matches the listing.
-    for (const { path, oldPath } of changes) {
-      pathBytes += pathCost(path) + pathCost(oldPath);
+    for (const { path, oldPath, version } of changes) {
+      pathBytes +=
+        pathCost(path) + pathCost(oldPath) + (version ? pathCost(version) : 0);
       if (pathBytes > MAX_VIEW_PATH_BYTES) return;
     }
     const data = state.preview;

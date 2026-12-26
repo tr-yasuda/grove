@@ -6,7 +6,12 @@ import {
   assertEditorSize,
 } from "./validation.ts";
 
-export async function changes(cwd: string, base: string, target: string) {
+export async function changes(
+  cwd: string,
+  base: string,
+  target: string,
+  includeVersions = false,
+) {
   const parts = nulFields(
     await git(cwd, [
       "diff",
@@ -25,6 +30,7 @@ export async function changes(cwd: string, base: string, target: string) {
     path: string;
     oldPath: string;
     status: string;
+    version?: string;
     modeChange?: { before: string; after: string };
   }[] = [];
   for (let i = 0; i < parts.length;) {
@@ -37,14 +43,36 @@ export async function changes(cwd: string, base: string, target: string) {
     const [, before, after, status] = header;
     const oldPath = parts[i++];
     const path = status === "R" || status === "C" ? parts[i++] : oldPath;
+    // --raw has both modes, full object IDs and status. Preserve the original
+    // path too, so an inferred rename cannot inherit a different review.
+    const change = {
+      status,
+      path,
+      oldPath,
+      ...(includeVersions && { version: JSON.stringify([oldPath, header[0]]) }),
+    };
     if (before !== after && status !== "A" && status !== "D")
-      result.push({ status, path, oldPath, modeChange: { before, after } });
-    else result.push({ status, path, oldPath });
+      result.push({ ...change, modeChange: { before, after } });
+    else result.push(change);
   }
   return result;
 }
 
 export async function content(cwd: string, rev: string, path: string) {
+  // A missing side of an addition/deletion is an empty diff buffer.
+  return (await readEntry(cwd, rev, path, "diff")).text;
+}
+
+export async function snapshotFile(cwd: string, rev: string, path: string) {
+  return readEntry(cwd, rev, path, "diagnostic");
+}
+
+async function readEntry(
+  cwd: string,
+  rev: string,
+  path: string,
+  purpose: "diagnostic" | "diff",
+) {
   validatePath(path);
   const entry = await gitText(cwd, [
     "ls-tree",
@@ -54,13 +82,16 @@ export async function content(cwd: string, rev: string, path: string) {
     "--",
     path,
   ]);
-  if (!entry) return "";
-  const [, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
-  if (type === "tree") return "";
-  if (type === "commit") return `Subproject commit ${hash}\n`;
+  if (!entry) return { exists: false, text: "" };
+  const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
+  if (mode === "120000" && purpose === "diagnostic")
+    return { exists: true, symlink: true, text: "" };
+  if (type === "tree") return { exists: false, text: "" };
+  if (type === "commit")
+    return { exists: false, text: `Subproject commit ${hash}\n` };
   const id = revision(hash);
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");
   assertEditorSize(Number(size));
-  return text(await git(cwd, ["cat-file", "blob", id]));
+  return { exists: true, text: text(await git(cwd, ["cat-file", "blob", id])) };
 }
