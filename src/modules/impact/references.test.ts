@@ -339,3 +339,21 @@ it.each(lineBreaks)(
     expect(result.unresolved).toBe(0);
   },
 );
+
+it("同名のメソッドや非公開メンバーと実際のモジュール参照を区別する", () => {
+  const text = [
+    "loader.import('./method');",
+    "obj?.require('./optional');",
+    "this.#import('./private');",
+    "loader /* comment */ . import('./ignored');",
+    "import('./actual');",
+    "require('./real');",
+  ].join("\n");
+  const files = new Set(["method.ts", "actual.ts", "real.ts"]);
+  const result = references("view.ts", text, files);
+  expect(result.unresolved).toBe(0);
+  expect([...result.edges]).toEqual([
+    ["actual.ts", 5],
+    ["real.ts", 6],
+  ]);
+});

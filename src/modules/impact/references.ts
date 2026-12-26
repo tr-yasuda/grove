@@ -365,6 +365,9 @@ export function references(path: string, content: string, files: Set<string>) {
       continue;
     }
     if (!["import", "export", "require"].includes(token.value)) continue;
+    const prefix = tokens[index - 1];
+    if (!prefix?.string && (prefix?.value === "." || prefix?.value === "#"))
+      continue;
     let literal: Token | undefined;
     if (
       next.value === "(" &&
