@@ -32,6 +32,7 @@ export function Palette({
 }) {
   const {
     results,
+    scrollKey,
     selectedIndex,
     setSelectedIndex,
     pending,
@@ -129,13 +130,13 @@ export function Palette({
     ],
   );
   const title = ja(commands ? "Commands" : "Search everywhere");
-  // a fresh result list can replace the active row without changing its index.
+  // Background updates can recreate identical filtered rows without user navigation.
   useEffect(() => {
     if (selectedIndex === 0 && !hasScrolled.current) return;
     document
       .getElementById(`result-${selectedIndex}`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex, results]);
+  }, [selectedIndex, scrollKey]);
   return (
     <section className="palette" aria-label={title}>
       <div className="bar">

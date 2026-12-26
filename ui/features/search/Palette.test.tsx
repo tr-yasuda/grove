@@ -260,6 +260,7 @@ it("手動スクロールでは先頭に戻らず、先頭への追加後も初�
   fireEvent.change(field, { target: { value: "@waiting" } });
   vi.mocked(Element.prototype.scrollIntoView).mockClear();
   fireEvent.scroll(screen.getByRole("listbox"));
+  show(["B", "C"]);
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   show(["A", "B", "C"]);
   fireEvent.keyDown(field, { key: "Enter" });
