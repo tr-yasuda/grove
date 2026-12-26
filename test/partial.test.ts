@@ -116,11 +116,31 @@ test(
     await expect(apply("discard", 1)).rejects.toThrow("変わりました");
     expect(readFileSync(file, "utf8")).toBe("human");
     writeFileSync(file, working);
+    const discarded = "編集\r\n" + middle + "\r\nlast";
+    const replacement = execFileSync("git", ["hash-object", "--stdin"], {
+      cwd,
+      encoding: "utf8",
+      input: discarded,
+    }).trim();
+    const retained = "refs/ade/partial/" + replacement;
+    // Force a ref namespace collision; the new blob cannot be pinned.
+    git(cwd, "update-ref", retained + "/reserved", "HEAD");
+    await expect(apply("discard", 1)).rejects.toThrow("update-ref");
+    expect(readFileSync(file, "utf8")).toBe(working);
+    expect(app.api.partialLast(id)).toBeUndefined();
+    expect(existsSync(indexLock)).toBe(false);
+    git(cwd, "update-ref", "-d", retained + "/reserved");
     await apply("discard", 1);
-    expect(readFileSync(file, "utf8")).toBe("編集\r\n" + middle + "\r\nlast");
+    expect(git(cwd, "rev-parse", "--verify", retained).trim()).toBe(
+      replacement,
+    );
+    expect(readFileSync(file, "utf8")).toBe(discarded);
     expect(git(cwd, "show", ":" + path)).toBe(original);
     await app.shutdown();
     app.store.db.close();
+    // A discarded hunk lives only on disk. Undo still needs its exact blob
+    // to verify the file when no post-discard snapshot has been taken.
+    git(cwd, "gc", "--prune=now");
     app = new Service(db, () => {});
     const recovery = app.api.partialLast(id);
     expect(recovery?.action).toBe("discard");

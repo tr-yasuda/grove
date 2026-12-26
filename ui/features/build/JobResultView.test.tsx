@@ -62,7 +62,7 @@ it("指定行のない版から別の行へ移らず、失敗時も再試行で�
   const invoke = vi
     .fn()
     .mockRejectedValueOnce(Error())
-    .mockResolvedValue({ after: "first\n" });
+    .mockResolvedValue({ after: "first" });
   vi.stubGlobal("grove", { invoke });
   render(
     <ActivityLog events={[event]} filter="Activity" observed={revision} />,
@@ -76,3 +76,19 @@ it("指定行のない版から別の行へ移らず、失敗時も再試行で�
     "この行はありません",
   );
 });
+
+it.each(["\n", "\r\n"])(
+  "末尾改行 %j の直後を示す EOF 診断で最後の空行を強調する",
+  async (newline) => {
+    const invoke = vi.fn().mockResolvedValue({ after: "first" + newline });
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <ActivityLog events={[event]} filter="Activity" observed={revision} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "b.ts:2" }));
+    expect(
+      (await screen.findByText("2", { selector: "mark" })).textContent,
+    ).toBe("2 \n");
+    expect(screen.getByText("1 first")).toBeTruthy();
+  },
+);

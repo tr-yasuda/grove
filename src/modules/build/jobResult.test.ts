@@ -94,3 +94,15 @@ it("go test のパッケージ内のファイル名をルートの同名ファ�
     { path: "pkg/calc_test.go", line: 20 },
   ]);
 });
+
+it("括弧で終わる診断文でも先頭のファイル位置を保持する", () => {
+  const diagnostics = new JobDiagnostics("/work");
+  diagnostics.stream()(
+    "pkg/file.go:4:2: invalid operation: x + y (mismatched types int and string)\n" +
+      "src/main.ts:8:5: failed (src/other.ts:7:2)\n",
+  );
+  expect(diagnostics.evidence("make test", revision).locations).toEqual([
+    { path: "pkg/file.go", line: 4 },
+    { path: "src/main.ts", line: 8 },
+  ]);
+});

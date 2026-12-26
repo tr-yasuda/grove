@@ -171,12 +171,13 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
           const replacement = await lock.writeBlob(updated);
           const previous = action === "stage" ? state.index : state.work;
           if (replacement === previous) throw stale();
-          // Keep the original reachable even if a crash follows the atomic rename.
-          await git(cwd, [
-            "update-ref",
-            "refs/ade/partial/" + previous,
-            previous,
-          ]);
+          // Undo reads both the original and, on discard, the new worktree
+          // blob. A file on disk alone is not a GC root. Pin both before
+          // replacing the prior undo record or modifying the checkout.
+          const retained =
+            action === "discard" ? [previous, replacement] : [previous];
+          for (const oid of retained)
+            await git(cwd, ["update-ref", "refs/ade/partial/" + oid, oid]);
           const record: Recovery = {
             ...state,
             key: randomUUID(),
