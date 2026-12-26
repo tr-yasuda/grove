@@ -1,5 +1,5 @@
 import { pathFields } from "./pathFields.ts";
-import { git, gitText } from "./cli.ts";
+import { git, gitReadLocal, gitReadLocalText, gitText } from "./cli.ts";
 import {
   revision,
   validatePath,
@@ -12,9 +12,11 @@ export async function changes(
   base: string,
   target: string,
   includeVersions = false,
+  source?: "local-history",
 ) {
+  const read = source === "local-history" ? gitReadLocal : git;
   const parts = pathFields(
-    await git(cwd, [
+    await read(cwd, [
       "diff",
       "--raw",
       "--no-abbrev",
@@ -81,18 +83,30 @@ export async function content(cwd: string, rev: string, path: string) {
 }
 
 export async function snapshotFile(cwd: string, rev: string, path: string) {
-  return readEntry(cwd, rev, path, "diagnostic");
+  const { exists, symlink, text } = await readEntry(
+    cwd,
+    rev,
+    path,
+    "diagnostic",
+  );
+  return { exists, text, ...(symlink && { symlink }) };
+}
+
+export function historyFile(cwd: string, rev: string, path: string) {
+  return readEntry(cwd, rev, path, "history");
 }
 
 async function readEntry(
   cwd: string,
   rev: string,
   path: string,
-  purpose: "diagnostic" | "diff",
+  purpose: "diagnostic" | "diff" | "history",
 ) {
   validatePath(path);
   const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
-  const entry = await gitText(cwd, [
+  const readText = purpose === "history" ? gitReadLocalText : gitText;
+  const read = purpose === "history" ? gitReadLocal : git;
+  const entry = await readText(cwd, [
     ...options,
     "ls-tree",
     "--long",
@@ -103,7 +117,7 @@ async function readEntry(
   ]);
   if (!entry) return { exists: false, text: "" };
   const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
-  if (mode === "120000" && purpose === "diagnostic")
+  if (mode === "120000" && purpose !== "diff")
     return { exists: true, symlink: true, text: "" };
   if (type === "tree") return { exists: false, text: "" };
   if (type === "commit")
@@ -114,6 +128,7 @@ async function readEntry(
   assertEditorSize(Number(size));
   return {
     exists: true,
-    text: text(await git(cwd, [...options, "cat-file", "blob", id])),
+    blob: id,
+    text: text(await read(cwd, [...options, "cat-file", "blob", id])),
   };
 }

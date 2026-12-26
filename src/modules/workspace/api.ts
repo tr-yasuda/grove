@@ -9,6 +9,12 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import {
+  commitOriginPatch,
+  lineOrigin,
+  type LineOrigin,
+  type LineOriginSelection,
+} from "../review/lineOrigin.ts";
 import { git as gitCommand } from "../git/cli.ts";
 import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
@@ -25,6 +31,10 @@ import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
+  const inspectedReviewHeads = new Map<
+    string,
+    { tree: string; head: string }
+  >();
   const activeTextSearches = new Map<
     string,
     { id: string; requestId?: string; controller: AbortController }
@@ -137,6 +147,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       const checkout = await inspectCheckout(session.cwd, session.repo);
       if (store.latestRevision(id) !== checkout.rev)
         store.point(id, checkout.rev, "Snapshot");
+      if (checkout.originHead)
+        inspectedReviewHeads.set(id, {
+          tree: checkout.rev,
+          head: checkout.originHead,
+        });
+      else inspectedReviewHeads.delete(id);
       return checkout;
     },
     branch: async (id: string, name: string) =>
@@ -147,6 +163,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       target: string,
       includeVersions?: boolean,
     ) => git.changes(await ownedCwd(id), base, target, includeVersions),
+    lineOrigin: async (
+      id: string,
+      selection: LineOriginSelection,
+    ): Promise<LineOrigin> => {
+      const cwd = await ownedCwd(id);
+      const inspected = inspectedReviewHeads.get(id);
+      if (
+        selection.side === "new" &&
+        selection.head &&
+        (inspected?.tree !== selection.target ||
+          inspected.head !== selection.head)
+      )
+        return { kind: "unavailable" };
+      return lineOrigin(cwd, selection);
+    },
+    commitOriginPatch: async (id: string, commit: string) =>
+      commitOriginPatch(await ownedCwd(id), commit),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
     testSource: async (

@@ -110,6 +110,16 @@ export function EditorCanvas({
                 dirtyRef.current = isDirty;
               }}
               onSave={compiled ? undefined : saveFile}
+              originContext={
+                editing
+                  ? undefined
+                  : {
+                      base,
+                      target: rev,
+                      oldPath: previous ?? current,
+                      head: canvas.worktreeHead,
+                    }
+              }
               onComment={
                 editing
                   ? undefined
