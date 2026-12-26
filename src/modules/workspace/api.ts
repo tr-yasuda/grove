@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
+import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
   readWorktreeLocation,
   type WorktreeLocation,
@@ -55,6 +56,26 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return read(cwd);
     });
   }
+  async function scan<T>(
+    id: string,
+    requestId: string | undefined,
+    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    const worktree = resolve(store.get(id).cwd);
+    activeTextSearches.get(worktree)?.controller.abort();
+    const controller = new AbortController();
+    activeTextSearches.set(worktree, { id, requestId, controller });
+    try {
+      return await queuedRead(
+        id,
+        (cwd) => read(cwd, controller.signal),
+        controller.signal,
+      );
+    } finally {
+      if (activeTextSearches.get(worktree)?.controller === controller)
+        activeTextSearches.delete(worktree);
+    }
+  }
   return {
     diagnose,
     impact: impactApi(store),
@@ -83,26 +104,25 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
-    searchText: async (
+    searchText: (
       id: string,
       query: string,
       cursor?: SearchTextCursor,
       requestId?: string,
+    ) =>
+      scan(id, requestId, (cwd, signal) =>
+        searchText(cwd, id, query, cursor, signal),
+      ),
+    searchTodos: (
+      id: string,
+      filters: TodoSearchFilters,
+      cursor?: SearchTextCursor,
+      requestId?: string,
     ) => {
-      const worktree = resolve(store.get(id).cwd);
-      activeTextSearches.get(worktree)?.controller.abort();
-      const controller = new AbortController();
-      activeTextSearches.set(worktree, { id, requestId, controller });
-      try {
-        return await queuedRead(
-          id,
-          (cwd) => searchText(cwd, id, query, cursor, controller.signal),
-          controller.signal,
-        );
-      } finally {
-        if (activeTextSearches.get(worktree)?.controller === controller)
-          activeTextSearches.delete(worktree);
-      }
+      const { base } = store.get(id);
+      return scan(id, requestId, (cwd, signal) =>
+        searchTodos(cwd, id, base, filters, cursor, signal),
+      );
     },
     cancelTextSearch: (id: string, requestId: string) => {
       const active = activeTextSearches.get(resolve(store.get(id).cwd));
