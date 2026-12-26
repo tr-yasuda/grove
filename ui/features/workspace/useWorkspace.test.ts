@@ -776,3 +776,42 @@ it("変更前後の本文がUTF-16で合計8MiBを超える比較は別のファ
   await open("a.ts");
   expect(readDiff).toHaveBeenCalledTimes(3);
 });
+
+it("作業ツリーの比較版が読み込まれても選択済みのファイル行を開く", async () => {
+  const { result, revisions } = await openTwoReviews();
+  const inspection = deferred<unknown>();
+  const readLocation = deferred<{ content: string }>();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation((method, ...args) => {
+    if (method === "inspect") return inspection.promise;
+    if (method === "readWorktreeLocation") return readLocation.promise;
+    return invoke(method, ...args);
+  });
+  act(() => {
+    result.current.refreshChanges();
+    result.current.showModal("Find in worktree");
+  });
+  const opening = result.current.openWorktreeLocation({
+    session: "bravo",
+    path: "src/result.ts",
+    line: 3,
+    column: 2,
+  });
+  revisions.set("bravo", "bravo-new");
+  await act(async () =>
+    inspection.resolve({
+      rev: "bravo-new",
+      files: ["src/result.ts"],
+      branches: ["main"],
+      trees: ["tree"],
+    }),
+  );
+  expect(result.current.canvas.rev).toBe("bravo-new");
+  await act(async () => readLocation.resolve({ content: "a\nb\nc\n" }));
+  expect(await opening).toBe(true);
+  expect(result.current.canvas.preview?.after).toBe("a\nb\nc\n");
+  expect(result.current.canvas.fileLocation).toMatchObject({
+    line: 3,
+    column: 2,
+  });
+});

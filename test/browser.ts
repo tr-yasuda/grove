@@ -118,6 +118,25 @@ try {
   };
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   assert.equal(await page.locator("html").getAttribute("lang"), "ja");
+  await el("repo").waitFor();
+  await page.keyboard.press("Escape");
+  const worktreeSearch = page.getByRole("dialog", {
+    name: "作業ツリー内を検索",
+  });
+  const noSearchSession = worktreeSearch.getByText(
+    "作業ツリーを検索するにはセッションを開いてください。",
+  );
+  await page.getByRole("button", { name: /すべてを検索/ }).click();
+  await page.getByRole("button", { name: "作業ツリー内を検索" }).click();
+  await noSearchSession.waitFor();
+  await page.keyboard.press("Escape");
+  await worktreeSearch.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+Shift+p");
+  const commands = page.getByRole("combobox", { name: "コマンドパレット" });
+  await commands.fill("作業ツリー内を検索");
+  await page.getByRole("option", { name: /作業ツリー内を検索/ }).click();
+  await noSearchSession.waitFor();
+  await worktreeSearch.getByRole("button", { name: "新規セッション" }).click();
   // Fail between checkout and registration, then recover using the same UI
   // and real SQLite and Git state after reloading the renderer.
   service.store.db.exec(

@@ -1,5 +1,5 @@
 import type { JobEvidence } from "../build/jobResult.ts";
-import type { Store, BufferedOutput } from "../../store.ts";
+import type { Store, BufferedOutput, TestCheckpointRef } from "../../store.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 
 type Outcome = {
@@ -61,10 +61,17 @@ export class TurnPersistence {
       ),
     );
   }
-  checkpoint(sessionId: string, revision: string, time = Date.now()) {
-    this.attempt(sessionId, "checkpoint", () =>
-      this.store.point(sessionId, revision, "After", time),
-    );
+  checkpoint(
+    sessionId: string,
+    revision: string,
+    time = Date.now(),
+    testRun?: TestCheckpointRef,
+  ) {
+    this.attempt(sessionId, "checkpoint", () => {
+      if (testRun)
+        this.store.point(sessionId, revision, "After", time, testRun);
+      else this.store.point(sessionId, revision, "After", time);
+    });
   }
   retry(sessionId: string) {
     const writes = this.pending.get(sessionId);

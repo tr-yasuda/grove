@@ -10,7 +10,12 @@ import * as git from "../../git.ts";
 import { Claude } from "../claude/client.ts";
 import { Codex } from "../../codex.ts";
 import { LocalJob } from "../build/LocalJob.ts";
-import type { Store, Session, BufferedOutput } from "../../store.ts";
+import type {
+  Store,
+  Session,
+  BufferedOutput,
+  TestCheckpointRef,
+} from "../../store.ts";
 import { checkAnchors } from "../review/anchors.ts";
 import { logSessionFailure } from "../../platform/logger.ts";
 // Coalesce streaming tokens into at most ~8 UI notifications per second.
@@ -181,10 +186,15 @@ export class TurnCoordinator {
     this.tasks.set(id, task);
 
     let jobRevision: string | undefined;
-    const jobEvidence = () =>
-      jobRevision && task.agent instanceof LocalJob
-        ? task.agent.evidence(jobRevision)
-        : undefined;
+    let testRun: TestCheckpointRef | undefined;
+    const jobEvidence = () => {
+      if (!jobRevision || !(task.agent instanceof LocalJob)) return;
+      const evidence = task.agent.evidence(jobRevision);
+      if (!evidence?.testFailures?.entries.some(({ location }) => location))
+        return evidence;
+      testRun = { id: runId, before: jobRevision };
+      return { ...evidence, testRunId: runId };
+    };
     let finalized = false;
     const checkCancelled = () => {
       if (task.cancelled || this.tasks.get(id) !== task)
@@ -340,7 +350,7 @@ export class TurnCoordinator {
       try {
         await assertTurnDirectory(cwd, task.checkout);
         const rev = await git.snapshot(cwd, session.repo);
-        this.persistence.checkpoint(id, rev);
+        this.persistence.checkpoint(id, rev, undefined, testRun);
       } catch (e) {
         db.log(id, "error", `チェックポイントの保存失敗　${String(e)}`);
       }

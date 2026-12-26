@@ -131,3 +131,131 @@ it("シンボリックリンクのリンク先パスをソース行として表�
   );
   expect(document.querySelector("mark")).toBeNull();
 });
+
+it("失敗テストを名前で絞り込み、選んだテストの実行前の宣言行を開く", async () => {
+  const invoke = vi.fn().mockResolvedValue({
+    exists: true,
+    text: "describe('Invoice', () => {\n  test('returns pending', run);\n});",
+  });
+  vi.stubGlobal("grove", { invoke });
+  const testResult = {
+    ...event.jobResult!,
+    testRunId: "11111111-1111-4111-8111-111111111111",
+    testFailures: {
+      total: 3,
+      entries: [
+        {
+          name: "Invoice sends invoice",
+          location: { path: "billing/sent.test.ts", line: 3 },
+        },
+        {
+          name: "Invoice returns pending",
+          location: { path: "billing/pending.test.ts", line: 2 },
+        },
+        { name: "Invoice records retry" },
+      ],
+    },
+  };
+  render(
+    <ActivityLog
+      events={[{ ...event, jobResult: testResult }]}
+      filter="Activity"
+    />,
+  );
+  const filter = screen.getByRole("searchbox", { name: "テスト名で絞り込む" });
+  fireEvent.change(filter, { target: { value: "RETURNS" } });
+  expect(screen.queryByText("Invoice sends invoice")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Invoice returns pending/ }),
+  );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "testSource",
+    "work",
+    testResult.testRunId,
+    revision,
+    "billing/pending.test.ts",
+  );
+  expect((await screen.findByText(/2 test\('returns pending'/)).tagName).toBe(
+    "MARK",
+  );
+  expect(screen.getByText("実行前のコード")).toBeTruthy();
+  fireEvent.change(filter, { target: { value: "retry" } });
+  expect(screen.getByText("Invoice records retry")).toBeTruthy();
+  expect(screen.getByText("宣言位置を取得できませんでした")).toBeTruthy();
+  fireEvent.change(filter, { target: { value: "does-not-exist" } });
+  expect(screen.getByText("一致する失敗テストがありません")).toBeTruthy();
+});
+
+it("宣言位置を押したときに前後のファイルが変わっていれば、理由を表示する", async () => {
+  const invoke = vi.fn().mockResolvedValue({ unavailable: "changed" });
+  vi.stubGlobal("grove", { invoke });
+  const testResult = {
+    ...event.jobResult!,
+    testRunId: "11111111-1111-4111-8111-111111111111",
+    testFailures: {
+      total: 1,
+      entries: [
+        {
+          name: "Invoice changed",
+          location: { path: "invoice.test.ts", line: 2 },
+        },
+      ],
+    },
+  };
+  render(
+    <ActivityLog
+      events={[{ ...event, jobResult: testResult }]}
+      filter="Activity"
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Invoice changed.*レポートの宣言位置/ }),
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "実行前後の Git スナップショットでファイルが異なる",
+  );
+  expect(document.querySelector("mark")).toBeNull();
+});
+
+it("省略された名前の先頭と末尾で同じ失敗を絞り込み、宣言を開ける", async () => {
+  const invoke = vi
+    .fn()
+    .mockResolvedValue({ exists: true, text: "one\ntest('long name', run);" });
+  vi.stubGlobal("grove", { invoke });
+  const jobResult = {
+    ...event.jobResult!,
+    testRunId: "11111111-1111-4111-8111-111111111111",
+    testFailures: {
+      total: 1,
+      entries: [
+        {
+          name: "Invoice start",
+          nameEnding: "tail preserved",
+          location: { path: "invoice.test.ts", line: 2 },
+        },
+      ],
+    },
+  };
+  render(<ActivityLog events={[{ ...event, jobResult }]} filter="Activity" />);
+  const filter = screen.getByRole("searchbox", { name: "テスト名で絞り込む" });
+  const getFailure = () =>
+    screen.getByRole("button", { name: /Invoice start…tail preserved/ });
+  expect(screen.getByText(/省略.*表示されている先頭と末尾/)).toBeTruthy();
+  for (const value of ["START", "TAIL"]) {
+    fireEvent.change(filter, { target: { value } });
+    expect(getFailure()).toBeTruthy();
+  }
+  fireEvent.click(getFailure());
+  expect((await screen.findByText("2 test('long name', run);")).tagName).toBe(
+    "MARK",
+  );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "testSource",
+    "work",
+    jobResult.testRunId,
+    revision,
+    "invoice.test.ts",
+  );
+  fireEvent.change(filter, { target: { value: "starttail" } });
+  expect(screen.getByText("一致する失敗テストがありません")).toBeTruthy();
+});
