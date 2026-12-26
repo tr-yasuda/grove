@@ -178,6 +178,7 @@ it("失敗テストを名前で絞り込み、選んだテストの実行前の�
   expect((await screen.findByText(/2 test\('returns pending'/)).tagName).toBe(
     "MARK",
   );
+  expect(screen.getByText("実行前のコード")).toBeTruthy();
   fireEvent.change(filter, { target: { value: "retry" } });
   expect(screen.getByText("Invoice records retry")).toBeTruthy();
   expect(screen.getByText("宣言位置を取得できませんでした")).toBeTruthy();
@@ -207,7 +208,9 @@ it("宣言位置を押したときに前後のファイルが変わっていれ�
       filter="Activity"
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: /Invoice changed/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Invoice changed.*レポートの宣言位置/ }),
+  );
   expect((await screen.findByRole("alert")).textContent).toContain(
     "実行前後の Git スナップショットでファイルが異なる",
   );

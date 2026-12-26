@@ -115,10 +115,7 @@ export function TestFailureList({
                               {nameEnding && `…${nameEnding}`}
                             </span>
                             <small>
-                              {tr(
-                                "実行前の同じ行番号",
-                                "Same line in the pre-run snapshot",
-                              )}{" "}
+                              {tr("レポートの宣言位置", "Reported declaration")}{" "}
                               ·{" "}
                               <code>
                                 {location.path}:{location.line}
@@ -134,12 +131,6 @@ export function TestFailureList({
                               location={location}
                               testRunId={testRunId}
                             />
-                            <small>
-                              {tr(
-                                "実行中に元に戻された変更や Git の変換で生じた行のずれは検出できません。",
-                                "Line shifts from reverted edits or Git filters cannot be detected.",
-                              )}
-                            </small>
                           </div>
                         )}
                       </>

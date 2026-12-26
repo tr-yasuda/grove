@@ -2,7 +2,7 @@ import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
-import { git as gitCommand, nulFields } from "../git/cli.ts";
+import { git as gitCommand } from "../git/cli.ts";
 import { revision, validatePath } from "../git/validation.ts";
 import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
@@ -95,6 +95,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           before !== after &&
           (
             await gitCommand(cwd, [
+              "--no-replace-objects",
               "diff",
               "--name-only",
               "--no-renames",
@@ -107,32 +108,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           ).length > 0
         )
           return { unavailable: "changed" as const };
-      } catch {
-        return { unavailable: "unchecked" as const };
-      }
-      const filters = await Promise.all(
-        [...new Set([before, after])].map(async (tree) => {
-          // Older Git versions cannot check attributes from an arbitrary tree.
+        for (const tree of new Set([before, after])) {
+          // A driver can be named "unspecified" or "unset". Only --all
+          // distinguishes an absent filter from a driver with that name.
           const attributes = await gitCommand(cwd, [
+            "--no-replace-objects",
             "check-attr",
             `--source=${revision(tree)}`,
             "-z",
-            "filter",
+            "--all",
             "--",
             path,
-          ]).catch(() => undefined);
-          if (!attributes) return;
-          return nulFields(attributes)[2];
-        }),
-      );
-      if (filters.includes(undefined))
+          ]);
+          // Only attribute names are ASCII. Values can contain arbitrary bytes.
+          const fields = attributes.toString("latin1").split("\0");
+          if (
+            fields.some((field, index) => index % 3 === 1 && field === "filter")
+          )
+            return { unavailable: "filtered" as const };
+        }
+      } catch {
         return { unavailable: "unchecked" as const };
-      if (
-        filters.some(
-          (filter) => filter && filter !== "unset" && filter !== "unspecified",
-        )
-      )
-        return { unavailable: "filtered" as const };
+      }
       return snapshotFile(cwd, before, path);
     },
     diff: async (

@@ -29,6 +29,17 @@ test.for([
     description:
       "事後チェックポイントの待機中に失敗を確定し、実行中に変わったファイルの行を開かない",
     mode: "checkpointPending",
+    driver: "testclean",
+  },
+  {
+    description: "未指定と同じ名前の Git フィルターでも変換済みの行を開かない",
+    mode: "checkpointPending",
+    driver: "unspecified",
+  },
+  {
+    description: "解除と同じ名前の Git フィルターでも変換済みの行を開かない",
+    mode: "checkpointPending",
+    driver: "unset",
   },
   {
     description:
@@ -45,7 +56,7 @@ test.for([
     timeout: 30_000,
     skip: process.platform === "win32",
   },
-  async ({ mode }, { onTestFinished }) => {
+  async ({ mode, driver }, { onTestFinished }) => {
     const root = mkdtempSync(join(tmpdir(), "grove-test-results-"));
     const repo = join(root, "repo");
     const profile = join(root, "state.sqlite");
@@ -108,10 +119,13 @@ test.for([
           'test("Filtered test", () => { expect(true).toBe(false); });\n';
         writeFileSync(
           join(repo, ".gitattributes"),
-          "filtered.test.ts filter=testclean\n",
+          Buffer.from(
+            `filtered.test.ts filter=${driver}\nstable.test.ts custom=\xff\n`,
+            "latin1",
+          ),
         );
         writeFileSync(join(repo, "filtered.test.ts"), filtered);
-        git("config", "filter.testclean.clean", "sed '/^.. SHIFTER/d'");
+        git("config", `filter.${driver}.clean`, "sed '/^.. SHIFTER/d'");
         names.push(["filtered.test.ts", "// SHIFTER\n".repeat(2) + filtered]);
       }
       writeFileSync(
@@ -152,7 +166,7 @@ test.for([
     if (mode === "compareUnavailable") {
       const realGit = gitCli.git;
       vi.spyOn(gitCli, "git").mockImplementation(async (...args) => {
-        if (args[1][0] === "diff" && args[1][1] === "--name-only")
+        if (args[1].includes("diff") && args[1].includes("--name-only"))
           throw Error("Git could not compare the test file");
         return realGit(...args);
       });
@@ -295,6 +309,17 @@ test.for([
       );
     }
     if (mode === "retrySave") {
+      const original = git("rev-parse", `${before}:${testFile}`)
+        .toString()
+        .trim();
+      const replacement = git("hash-object", "-w", join(cwd, testFile))
+        .toString()
+        .trim();
+      git("replace", original, replacement);
+      assert.deepEqual(
+        await service.api.testSource(id, result.testRunId, before, testFile),
+        { exists: true, text: source },
+      );
       vi.spyOn(gitCli, "git").mockRejectedValueOnce(Error("check-attr failed"));
       assert.deepEqual(
         await service.api.testSource(id, result.testRunId, before, testFile),

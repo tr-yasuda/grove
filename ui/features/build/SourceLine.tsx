@@ -115,20 +115,31 @@ export function SourceLine({
   if (error) return <div role="alert">{error}</div>;
   if (!rows) return <output>{tr("読み込み中…", "Loading…")}</output>;
   return (
-    <pre>
-      {rows.map(({ number, text }) =>
-        number === line ? (
-          <mark className="bg-[#234d39] text-white" key={number}>
-            {number} {text}
-            {"\n"}
-          </mark>
-        ) : (
-          <span key={number}>
-            {number} {text}
-            {"\n"}
-          </span>
-        ),
+    <>
+      {testRunId && <small>{tr("実行前のコード", "Pre-run code")}</small>}
+      <pre>
+        {rows.map(({ number, text }) =>
+          number === line ? (
+            <mark className="bg-[#234d39] text-white" key={number}>
+              {number} {text}
+              {"\n"}
+            </mark>
+          ) : (
+            <span key={number}>
+              {number} {text}
+              {"\n"}
+            </span>
+          ),
+        )}
+      </pre>
+      {testRunId && (
+        <small>
+          {tr(
+            "実行中に元に戻された変更や Git の変換で生じた行のずれは検出できません。",
+            "Line shifts from reverted edits or Git filters cannot be detected.",
+          )}
+        </small>
       )}
-    </pre>
+    </>
   );
 }

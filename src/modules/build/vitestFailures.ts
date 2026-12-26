@@ -47,15 +47,9 @@ function parseReport(
   } catch {
     return;
   }
-  if (
-    decoded &&
-    typeof decoded === "object" &&
-    !("testResults" in decoded) &&
-    !("numTotalTests" in decoded)
-  )
-    return "log";
   const report = vitestReport.safeParse(decoded).data;
-  if (!report || (report.success && report.numFailedTests > 0)) return;
+  if (!report) return "log";
+  if (report.success && report.numFailedTests > 0) return;
   const entries: TestFailures["entries"] = [];
   let tests = 0;
   let failures = 0;

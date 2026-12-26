@@ -166,9 +166,14 @@ test("改行なしの通常出力に続くレポートを読み、通常出力�
   ]);
 });
 
-test("同じキーで始まる通常ログを保持し、次の Vitest レポートを読める", () => {
+test.each([
+  '{"numTotalTestSuites":1}',
+  '{"numTotalTestSuites":1,"numTotalTests":1}',
+  '{"numTotalTestSuites":1,"testResults":[]}',
+  '{"numTotalTestSuites":1,"numTotalTests":1,"testResults":[]}',
+])("通常ログ %s を保持し、次の Vitest レポートを読める", (diagnostic) => {
   const collector = new VitestFailures("/work");
-  const log = 'debug: {"numTotalTestSuites":1}\n';
+  const log = `debug: ${diagnostic}\n`;
   const json = report(1, "/work/test.ts", [assertion("failed", 1)]);
   expect(collector.write(log + json + "\n")).toBe(log);
   expect(collector.evidence()?.total).toBe(1);
