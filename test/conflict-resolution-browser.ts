@@ -14,6 +14,7 @@ import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { logger } from "../src/platform/logger.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const scratch = await mkdtemp(join(tmpdir(), "grove-resolve-browser-"));
@@ -66,6 +67,15 @@ try {
       status: 1,
     });
     const conflictEntries = sessionGit("ls-files", "--unmerged");
+    const otherConflictEntries = ja
+      ? sessionGit(
+          "ls-files",
+          "--unmerged",
+          "-z",
+          "--",
+          ...ambiguousPaths.slice(0, 2),
+        )
+      : "";
     const withMarkers = await readFile(workFile, "utf8");
 
     const page = await browser.newPage({
@@ -85,10 +95,22 @@ try {
       terminalDrained: () => {},
     };
     let writes = 0;
+    let delayNextConflictList = false;
+    const deliverConflictList = deferred<void>();
     await page.exposeFunction(
       "invoke",
       async (operation: string, ...args: unknown[]) => {
         if (operation === "stageConflict") writes++;
+        if (operation === "conflictPaths" && delayNextConflictList) {
+          delayNextConflictList = false;
+          const result = await dispatchDesktopRequest(
+            handlers,
+            operation,
+            args,
+          );
+          await deliverConflictList.promise;
+          return result;
+        }
         return dispatchDesktopRequest(handlers, operation, args);
       },
     );
@@ -269,21 +291,26 @@ try {
       await workingVersion.getByText(resolution.trim()).waitFor();
       await stage.click();
     }
+    delayNextConflictList = ja;
     await confirm.click();
     if (ja) {
-      await dialog
-        .getByText("theme\\tnotes.txt をステージしました。", { exact: true })
-        .waitFor();
+      const remainingFiles = dialog.getByLabel("競合ファイル");
+      try {
+        await dialog
+          .getByText("theme\\tnotes.txt をステージしました。", { exact: true })
+          .waitFor();
+        await dialog.getByText("読み込み中…", { exact: true }).waitFor();
+        assert.equal(await remainingFiles.count(), 0);
+      } finally {
+        deliverConflictList.resolve();
+      }
+      await remainingFiles.waitFor();
       assert.deepEqual(
-        new Set(
-          await dialog
-            .getByLabel("競合ファイル")
-            .locator("option")
-            .allTextContents(),
-        ),
-        new Set(["theme\\u0020notes.txt", "theme\\u0020\\u0020notes.txt"]),
+        (await remainingFiles.locator("option").allTextContents()).sort(),
+        ["theme\\u0020\\u0020notes.txt", "theme\\u0020notes.txt"],
       );
-      assert.ok(
+      assert.ok(otherConflictEntries);
+      assert.equal(
         sessionGit(
           "ls-files",
           "--unmerged",
@@ -291,6 +318,7 @@ try {
           "--",
           ...ambiguousPaths.slice(0, 2),
         ),
+        otherConflictEntries,
       );
     } else {
       await dialog.getByText("No unresolved conflicts.").waitFor();
