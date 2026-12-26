@@ -15,6 +15,7 @@ import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
+import { useHttpRequest } from "./HttpRequest.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import {
   editorAction,
@@ -67,6 +68,12 @@ export function FileEditor(props: FileEditorProps) {
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);
+  const http = useHttpRequest(
+    props.session,
+    path,
+    !!onSave && !recoveryFailure && !backup,
+    editing,
+  );
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -300,6 +307,7 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
+            {http.toolbar}
           </>
         )}
         {onSave && (
@@ -387,6 +395,7 @@ export function FileEditor(props: FileEditorProps) {
       <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {symbols.panel}
+      {http.panel}
       {error && (
         <div role="alert" className={editorError}>
           {error}

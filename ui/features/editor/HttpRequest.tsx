@@ -1,0 +1,395 @@
+import type { editor } from "monaco-editor/editor/editor.api.js";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import type {
+  Header,
+  HttpRequest,
+  RequestProblem,
+} from "../../../src/modules/http/request.ts";
+import type { HttpResult } from "../../../src/modules/http/transport.ts";
+import { call } from "../../shared/bridge.ts";
+import { Preview, Run, Square } from "../../shared/icons.ts";
+import { tr } from "../../shared/ja.ts";
+import { editorAction, editorPanel } from "./editorStyles.ts";
+
+type Status = HttpResult | { kind: "sending" };
+
+type View =
+  | { kind: "loading" }
+  | { kind: "invalid"; message: string }
+  | {
+      kind: "request";
+      request: HttpRequest;
+      result?: Status;
+    };
+
+function problemMessage(problem: RequestProblem) {
+  switch (problem) {
+    case "fileSize":
+      return tr(
+        ".http ファイルは512 KiBまでです。",
+        ".http files are limited to 512 KiB.",
+      );
+    case "requestLine":
+      return tr(
+        "カーソル位置のブロックにメソッドと URL を記述してください。",
+        "Enter a method and URL in the block at the cursor.",
+      );
+    case "destination":
+      return tr(
+        "http://localhost、http://127.0.0.1、http://[::1] のいずれかを指定してください。",
+        "Use http://localhost, http://127.0.0.1, or http://[::1].",
+      );
+    case "header":
+      return tr(
+        "ヘッダーの名前と値、重複、接続用のヘッダーを確認してください。",
+        "Check header names and values, duplicates, and connection headers.",
+      );
+    case "headerSize":
+      return tr(
+        "リクエストのヘッダーは16 KiBまでです。",
+        "Request headers are limited to 16 KiB.",
+      );
+    case "bodySize":
+      return tr(
+        "リクエストの本文は256 KiBまでです。",
+        "Request bodies are limited to 256 KiB.",
+      );
+    case "unsupported":
+      return tr(
+        "変数、ファイル参照、スクリプト、HEAD の本文には対応していません。",
+        "Variables, file references, scripts, and HEAD bodies are unavailable.",
+      );
+  }
+}
+
+function sendMessage(kind: Exclude<HttpResult["kind"], "response">) {
+  switch (kind) {
+    case "cancelled":
+      return tr(
+        "接続を中断しました。サーバーで処理されたか確認してください。",
+        "Connection cancelled. Check whether the server processed the request.",
+      );
+    case "timedOut":
+      return tr(
+        "10秒で応答を受信できませんでした。サーバーで処理されたか確認してください。",
+        "The response did not finish within 10 seconds. Check whether the server processed the request.",
+      );
+    case "expired":
+      return tr(
+        "もう一度プレビューを開いてください。",
+        "Open a new preview to confirm the request.",
+      );
+    case "busy":
+      return tr(
+        "別のリクエストを送信中です。送信が終わったらもう一度プレビューを開いてください。",
+        "Another request is running. Open a new preview when it finishes.",
+      );
+    case "failed":
+      return tr(
+        "応答を受信できませんでした。再送する前に、サーバーで処理されたか確認してください。",
+        "Could not receive the response. Check whether the server processed the request before sending again.",
+      );
+  }
+}
+
+const textPreview = "m-0 wrap-anywhere whitespace-pre-wrap";
+
+function HeaderText({ headers }: { headers: Header[] }) {
+  return (
+    <pre className={`${textPreview} text-[#b3c5ba]`}>
+      {headers.map(([name, value]) => `${name}: ${value}`).join("\n")}
+    </pre>
+  );
+}
+
+function ResponseView({
+  response,
+}: {
+  response: Extract<HttpResult, { kind: "response" }>;
+}) {
+  return (
+    <div className="mt-2 border-t border-grove-line pt-2">
+      <output className="block font-semibold text-[#dceae2]">
+        HTTP {response.status}
+      </output>
+      {response.body && (
+        <pre className={`${textPreview} mt-1`}>{response.body}</pre>
+      )}
+      {response.body === null && (
+        <p className="m-0 mt-1">
+          {tr(
+            "本文は表示できない形式です。",
+            "The response body is unavailable as text.",
+          )}
+        </p>
+      )}
+      {response.truncated && (
+        <p className="m-0 mt-1">
+          {tr(
+            "本文は先頭256 KiBまでです。",
+            "Showing the first 256 KiB of the response.",
+          )}
+        </p>
+      )}
+      {response.headers.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer">
+            {tr("応答ヘッダー", "Response headers")}
+          </summary>
+          <HeaderText headers={response.headers} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+function RequestDetails({
+  request,
+  result,
+  onSend,
+  onCancel,
+}: {
+  request: HttpRequest;
+  result?: Status;
+  onSend: () => void;
+  onCancel: () => void;
+}) {
+  const fields = (
+    <>
+      {request.headers.length > 0 && <HeaderText headers={request.headers} />}
+      {request.body && (
+        <pre className={`${textPreview} mt-1`}>{request.body}</pre>
+      )}
+    </>
+  );
+  return (
+    <>
+      <p className="m-0 font-mono font-semibold text-[#dceae2]">
+        {request.method} {request.url}
+      </p>
+      {result
+        ? (request.headers.length > 0 || request.body !== "") && (
+            <details className="mt-1">
+              <summary className="cursor-pointer">
+                {tr("リクエストのヘッダーと本文", "Request headers and body")}
+              </summary>
+              {fields}
+            </details>
+          )
+        : fields}
+      {!result && (
+        <button
+          type="button"
+          className={`${editorAction} mt-2 bg-[#284438]`}
+          onClick={onSend}
+        >
+          <Run size={14} aria-hidden="true" />
+          {tr("1件を送信", "Send one request")}
+        </button>
+      )}
+      {result?.kind === "sending" && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-2">
+          <output>{tr("送信中…", "Sending…")}</output>
+          <button type="button" className={editorAction} onClick={onCancel}>
+            <Square size={14} aria-hidden="true" />
+            {tr("送信を中断", "Cancel request")}
+          </button>
+        </div>
+      )}
+      {result?.kind === "response" && <ResponseView response={result} />}
+      {result && result.kind !== "sending" && result.kind !== "response" && (
+        <p role="alert" className="m-0 mt-2 text-[#ffaaa2]">
+          {sendMessage(result.kind)}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function useHttpRequest(
+  session: string,
+  path: string,
+  enabled: boolean,
+  editing: RefObject<editor.IStandaloneCodeEditor | null>,
+) {
+  const context = useMemo(
+    () => ({ session, path, enabled }),
+    [session, path, enabled],
+  );
+  const [state, setState] = useState<{ context: typeof context; view: View }>();
+  const view = state?.context === context ? state.view : undefined;
+  function showView(view: View) {
+    setState({ context, view });
+  }
+  const attempt = useRef<{ id: string; sent: boolean; dispose: () => void }>(
+    undefined,
+  );
+  const opener = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+
+  const releaseAttempt = useCallback(() => {
+    const current = attempt.current;
+    attempt.current = undefined;
+    current?.dispose();
+  }, []);
+
+  const offered = enabled && /\.http$/i.test(path);
+  useLayoutEffect(() => releaseAttempt, [context, releaseAttempt]);
+
+  const dismiss = useCallback(
+    (focus: boolean) => {
+      releaseAttempt();
+      setState(undefined);
+      if (focus) opener.current?.focus();
+    },
+    [releaseAttempt],
+  );
+
+  const open = view !== undefined;
+  useLayoutEffect(() => {
+    const section = panel.current;
+    if (!open || !section) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.stopPropagation();
+      dismiss(true);
+    }
+    section.addEventListener("keydown", onKeyDown);
+    section.focus();
+    return () => section.removeEventListener("keydown", onKeyDown);
+  }, [open, dismiss]);
+
+  async function preview() {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    const line = pane?.getPosition()?.lineNumber;
+    if (!model || !line || pane.getRawOptions().readOnly || attempt.current)
+      return;
+    const id = crypto.randomUUID();
+    const listener = model.onDidChangeContent(() => dismiss(false));
+    attempt.current = {
+      id,
+      sent: false,
+      dispose: () => {
+        listener.dispose();
+        void call("httpCancel", session, path, id).catch(() => {});
+      },
+    };
+    showView({ kind: "loading" });
+    try {
+      const result = await call(
+        "httpPreview",
+        session,
+        path,
+        id,
+        model.getValue(undefined, true),
+        line,
+      );
+      if (attempt.current?.id !== id) return;
+      showView(
+        result.kind === "preview"
+          ? { kind: "request", request: result.request }
+          : { kind: "invalid", message: problemMessage(result.problem) },
+      );
+    } catch {
+      if (attempt.current?.id === id)
+        showView({
+          kind: "invalid",
+          message: tr(
+            "リクエストを確認できませんでした。",
+            "Could not preview the request.",
+          ),
+        });
+    }
+  }
+
+  async function send(request: HttpRequest) {
+    const current = attempt.current;
+    if (!current || current.sent) return;
+    current.sent = true;
+    const { id } = current;
+    panel.current?.focus();
+    showView({ kind: "request", request, result: { kind: "sending" } });
+    let result: HttpResult;
+    try {
+      result = await call("httpSend", session, path, id);
+    } catch {
+      result = { kind: "failed" };
+    }
+    if (attempt.current?.id === id)
+      showView({ kind: "request", request, result });
+  }
+
+  function cancelSend() {
+    const id = attempt.current?.id;
+    if (id) void call("httpCancel", session, path, id).catch(() => {});
+    panel.current?.focus();
+  }
+
+  if (!offered) return {};
+
+  const label = tr("HTTP リクエスト", "HTTP request");
+  return {
+    toolbar: (
+      <button
+        ref={opener}
+        type="button"
+        className={editorAction}
+        aria-expanded={!!view}
+        onClick={() => (view ? dismiss(true) : void preview())}
+      >
+        <Preview size={14} aria-hidden="true" />
+        {label}
+      </button>
+    ),
+    panel: view && (
+      <section
+        ref={panel}
+        tabIndex={-1}
+        aria-label={label}
+        className={`${editorPanel} focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#84ba96]`}
+      >
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+          <h2 className="m-0 text-[13px] font-semibold text-[#dceae2]">
+            {label}
+            {view.kind === "request" && (
+              <span className="ml-2 font-normal text-[#a8b6ae]">
+                {tr(`${view.request.line} 行目`, `Line ${view.request.line}`)}
+              </span>
+            )}
+          </h2>
+          <button
+            type="button"
+            className={editorAction}
+            onClick={() => dismiss(true)}
+          >
+            {tr("閉じる", "Close")}
+          </button>
+        </div>
+        {view.kind === "loading" && (
+          <output>{tr("確認中…", "Preparing preview…")}</output>
+        )}
+        {view.kind === "invalid" && (
+          <p role="alert" className="text-[#ffaaa2]">
+            {view.message}
+          </p>
+        )}
+        {view.kind === "request" && (
+          <RequestDetails
+            request={view.request}
+            result={view.result}
+            onSend={() => void send(view.request)}
+            onCancel={cancelSend}
+          />
+        )}
+      </section>
+    ),
+  };
+}
