@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -11,25 +11,6 @@ function versionAt(ref: string): string {
   return version;
 }
 
-function nextRelease(version: string) {
-  const tag = "v" + version;
-  const range = tag + "..HEAD";
-  const subjects = git("log", "--first-parent", "--format=%s", range);
-  if (!subjects) throw Error("前回のタグ以降に変更がありません。");
-  const messages = git("log", "--first-parent", "--format=%B", range);
-  const [major, minor, patch] = version.split(".").map(Number);
-  const breaking = /^\w+(?:\([^)]+\))?!: |^BREAKING[ -]CHANGE: /m.test(
-    messages,
-  );
-  const feature = /^feat(?:\([^)]+\))?: /m.test(subjects);
-  const next = breaking
-    ? [major + 1, 0, 0]
-    : feature
-      ? [major, minor + 1, 0]
-      : [major, minor, patch + 1];
-  return next.join(".");
-}
-
 function updateManifest(version: string) {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   writeFileSync(
@@ -38,23 +19,16 @@ function updateManifest(version: string) {
   );
 }
 
-function prepare() {
-  if (git("status", "--porcelain")) throw Error("未コミットの変更があります。");
-  const version = nextRelease(versionAt("HEAD"));
-  const previous = existsSync("CHANGELOG.md")
-    ? readFileSync("CHANGELOG.md", "utf8")
-    : "";
-  writeFileSync(
-    "CHANGELOG.md",
-    ("## v" + version + "\n\n" + previous).trimEnd() + "\n",
-  );
-  updateManifest(version);
-  process.stdout.write("v" + version + "\n");
-}
-
 function plan() {
   const version = versionAt("HEAD");
   const previous = versionAt("HEAD^");
+  const manifest = JSON.parse(
+    git("show", "HEAD:.release-please-manifest.json"),
+  );
+  if (manifest["."] !== version)
+    throw Error(
+      ".release-please-manifest.json と package.json の版が一致しません。",
+    );
   if (version === previous) return "dev-" + git("rev-parse", "HEAD");
   const before = previous.split(".").map(BigInt);
   const after = version.split(".").map(BigInt);
@@ -62,15 +36,17 @@ function plan() {
   if (after[changed] < before[changed])
     throw Error("以前の版に戻すことはできません。");
   const tag = "v" + version;
-  if (git("show", "HEAD:CHANGELOG.md").split("\n")[0] !== "## " + tag)
+  if (
+    git("show", "HEAD:CHANGELOG.md")
+      .split("\n")
+      .find((line) => line.startsWith("## "))
+      ?.split(" ")[1] !== version
+  )
     throw Error("CHANGELOG.md の先頭に対象の版がありません。");
   return tag;
 }
 
 switch (process.argv[2]) {
-  case "prepare":
-    prepare();
-    break;
   case "plan":
     process.stdout.write(plan() + "\n");
     break;
@@ -81,5 +57,5 @@ switch (process.argv[2]) {
     break;
   }
   default:
-    throw Error("prepare、plan または stamp を指定してください。");
+    throw Error("plan または stamp を指定してください。");
 }

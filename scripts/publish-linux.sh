@@ -20,23 +20,26 @@ archive="grove-$version-linux-x64.tar.gz"
   sha256sum "$archive" | cmp - SHA256SUMS
 )
 
-# GITHUB_TOKEN で追加したタグは別の push ワークフローを起動しない。
-if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
-  test "$GITHUB_REF" = "refs/tags/$tag"
-  test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
-  if [[ "$(cut -d' ' -f1 release/assets/SHA256SUMS)" != "$VERIFIED_SHA256" ]]; then
-    echo "確認したアーカイブと SHA-256 が一致しないため公開しません。" >&2
-    exit 1
-  fi
-elif git show-ref --verify --quiet "refs/tags/$tag"; then
-  test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
-else
-  git push origin "$GITHUB_SHA:refs/tags/$tag"
+releasePR=""
+if [[ "$tag" != dev-* ]]; then
+  releasePR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+    jq -ce --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+      map(select(.merge_commit_sha == $sha and .merged_at != null and
+        .base.ref == "main" and .head.repo.full_name == $repo and
+        .user.login == "github-actions[bot]" and
+        .head.ref == "release-please--branches--main--components--grove-ade"))
+      | if length == 1 then .[0] else error("版更新 PR を特定できません。") end')
 fi
 
-if [[ "$tag" != dev-* && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]]; then
-  echo "確認用の配布物を準備しました。$tag の公開には安定版の公開ワークフローを使ってください。"
-elif existing=$(gh release view "$tag" --json assets,isDraft,isPrerelease); then
+# GITHUB_TOKEN で追加したタグは別の push ワークフローを起動しない。
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+else
+  git tag "$tag" "$GITHUB_SHA"
+  git push origin "refs/tags/$tag"
+fi
+
+if existing=$(gh release view "$tag" --json assets,isDraft,isPrerelease); then
   jq -e --arg file "$archive" --arg tag "$tag" '
     ([.assets[].name] | contains([$file, "SHA256SUMS"])) and
     (.isDraft == false) and (.isPrerelease == ($tag | startswith("dev-")))
@@ -65,19 +68,24 @@ else
       exit 1
     fi
     previousTag=$(tail -n +2 <<<"$stableTags" | firstPublishedTag)
-    # 初回の v0.1.0 は main から分岐し、下書きのままでも比較の起点になる。
+    # 初回の v0.1.0 は main から分岐しているため、祖先のタグだけでは比較元を選べない。
     if [[ -z "$previousTag" && "$stableTags" != "$tag" ]]; then
       previousTag=$(tail -n1 <<<"$stableTags")
     fi
     options=(--latest --generate-notes)
-    if [[ -f CHANGELOG.md && "$(head -n1 CHANGELOG.md)" == "## $tag" ]]; then
-      awk 'NR == 1 { next } /^## / { exit } { print }' CHANGELOG.md >release/notes.md
-      if grep -q '[^[:space:]]' release/notes.md; then options+=(--notes-file release/notes.md); fi
-    fi
+    awk '/^## / { if (started) exit; started = 1; next }
+         /^<!-- Release notes generated/ { exit }
+         started { print }' CHANGELOG.md >release/notes.md
+    if grep -q '[^[:space:]]' release/notes.md; then options+=(--notes-file release/notes.md); fi
   fi
   if [[ -n "$previousTag" ]]; then options+=(--notes-start-tag "$previousTag"); fi
   gh release create "$tag" "release/assets/$archive" release/assets/SHA256SUMS \
     --verify-tag "${options[@]}"
+fi
+
+# マージ済み PR に pending が残ると release-please は次の PR を作成しない。
+if [[ -n "$releasePR" ]] && jq -e 'any(.labels[]; .name == "autorelease: pending")' <<<"$releasePR" >/dev/null; then
+  gh pr edit "$(jq -r .number <<<"$releasePR")" --remove-label 'autorelease: pending'
 fi
 
 if [[ "$GITHUB_REF" == refs/heads/main ]]; then

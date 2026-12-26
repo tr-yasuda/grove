@@ -15,6 +15,7 @@ git config user.email test@example.org
 mkdir -p scripts release/assets
 cp "$base"/scripts/release.ts scripts/
 echo '{"type":"module","version":"0.1.0"}' >package.json
+echo '{".":"0.1.0"}' >.release-please-manifest.json
 git add .
 git commit -qm base
 git tag v0.1.0
@@ -31,7 +32,19 @@ export PATH="$root:$PATH"
 cat >"$root/gh" <<'END'
 #!/bin/sh
 set -eu
-if [ "$1" = api ]; then echo "$PREVIOUS_DEV"; echo v0.1.0; exit 0; fi
+if [ "$1" = api ]; then
+  case "$2" in
+    */pulls) cat merge.json ;;
+    --paginate) echo "$PREVIOUS_DEV"; echo v0.1.0 ;;
+    *) exit 1 ;;
+  esac
+  exit
+fi
+if [ "$1" = pr ]; then
+  test -f v0.1.2.state
+  echo "$*" >> labels
+  exit
+fi
 case "$2" in
 view) test -f "$3.state" && cat "$3.state";;
 create)
@@ -79,12 +92,34 @@ git merge -q --ff-only "$next"
 git tag v0.1.1
 git commit -q --allow-empty -m 'fix: 配布待ちの変更'
 echo '{"type":"module","version":"0.1.2"}' >package.json
-printf '## v0.1.2\n\n- 起動を直す\n' >CHANGELOG.md
-git add CHANGELOG.md package.json
+echo '{".":"0.1.2"}' >.release-please-manifest.json
+printf '# Changelog\n\n## 0.1.2 (2026-12-26)\n\n- 起動を直す\n\n## What changes\n' >CHANGELOG.md
+git add CHANGELOG.md package.json .release-please-manifest.json
 git commit -qm 'chore: 版を更新する'
 git push -q origin main
 GITHUB_SHA=$(git rev-parse HEAD)
 stage 0.1.2
+echo '[]' >merge.json
+if bash "$base/scripts/publish-linux.sh" 2>/dev/null; then exit 1; fi
+test "$(wc -l <published)" = 1
+echo "PASS 通常 PR の版変更だけでは安定版を公開しない"
+jq -n --arg sha "$GITHUB_SHA" '[{
+  number: 42, merge_commit_sha: $sha, merged_at: "2026-12-26",
+  base: {ref: "main"}, user: {login: "github-actions[bot]"},
+  head: {ref: "release-please--branches--main--components--grove-ade", repo: {full_name: "test/grove"}},
+  labels: [{name: "autorelease: pending"}]
+}]' >release-pr.json
+jq '.[0].user.login = "other"' release-pr.json >merge.json
+if bash "$base/scripts/publish-linux.sh" 2>/dev/null; then exit 1; fi
+test "$(wc -l <published)" = 1
+echo "PASS 同名ブランチから手動で作った PR を版更新 PR として扱わない"
+cp release-pr.json merge.json
+echo invalid >release/assets/SHA256SUMS
+if bash "$base/scripts/publish-linux.sh" 2>/dev/null; then exit 1; fi
+test ! -e labels
+test "$(wc -l <published)" = 1
+stage 0.1.2
+echo "PASS ハッシュが一致しなければ公開せず版更新 PR のラベルを残す"
 cat >.git/hooks/pre-push <<'END'
 #!/bin/sh
 while read -r localRef localOid remoteRef remoteOid; do
@@ -100,25 +135,21 @@ chmod +x .git/hooks/pre-push
 bash "$base/scripts/publish-linux.sh"
 test "$(git --git-dir="$root/remote" rev-parse development)" = "$GITHUB_SHA"
 echo "PASS 配布中に先行ジョブが親コミットまで更新しても対象版まで進む"
-test "$(wc -l <published)" = 1
 git fetch -q origin --tags
 test "$(git rev-parse v0.1.2)" = "$GITHUB_SHA"
-echo "PASS 安定版のタグを作成し、確認前に Release を作らない"
-GITHUB_REF=refs/tags/v0.1.2
-export GITHUB_EVENT_NAME=workflow_dispatch
-export VERIFIED_SHA256=invalid
-if bash "$base/scripts/publish-linux.sh"; then exit 1; fi
-test "$(wc -l <published)" = 1
-VERIFIED_SHA256=$(cut -d' ' -f1 release/assets/SHA256SUMS)
+test "$(wc -l <published)" = 2
+grep -q -- 'pr edit 42 --remove-label autorelease: pending' labels
+jq '.[0].labels = []' merge.json >updated.json
+mv updated.json merge.json
 bash "$base/scripts/publish-linux.sh"
-bash "$base/scripts/publish-linux.sh"
+test "$(wc -l <labels)" = 1
 test "$(wc -l <published)" = 2
 grep 'create v0.1.2 ' published | grep -q -- '--latest --generate-notes'
 grep 'create v0.1.2 ' published | grep -q -- '--notes-start-tag v0.1.0'
 grep 'create v0.1.2 ' published | grep -q -- '--notes-file release/notes.md'
 if grep -q -- '--draft' published; then exit 1; fi
 grep -q '起動を直す' release/notes.md
-echo "PASS 確認した安定版だけに前の安定版からの変更と注意事項を付ける"
+echo "PASS 版更新 PR のマージで安定版を公開し、前の安定版からの変更と注意事項を付ける"
 echo '{"assets":[{"name":"SHA256SUMS"},{"name":"grove-0.1.2-linux-x64.tar.gz"}],"isDraft":true,"isPrerelease":false}' >v0.1.2.state
 if bash "$base/scripts/publish-linux.sh"; then exit 1; fi
 echo "PASS 添付後に停止した下書きを公開済みと扱わない"

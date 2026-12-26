@@ -22,9 +22,10 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
   try {
     git("init", "-q", "-b", "main", "--object-format=sha256");
     writeFileSync(join(cwd, "package.json"), '{"version":"0.1.0"}');
+    writeFileSync(join(cwd, ".release-please-manifest.json"), '{".":"0.1.0"}');
     commit("feat: 初版");
     git("tag", "v0.1.0");
-    expect(() => run("prepare")).toThrow(/変更がありません/);
+
     commit("fix: 履歴を復元する");
     expect(run("plan")).toBe("dev-" + git("rev-parse", "HEAD"));
     run("stamp");
@@ -32,31 +33,21 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
       JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version,
     ).toBe("0.1.0-dev.g" + git("rev-parse", "HEAD"));
     git("restore", "package.json");
-    run("prepare");
-    expect(
-      JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version,
-    ).toBe("0.1.1");
-    expect(readFileSync(join(cwd, "CHANGELOG.md"), "utf8")).toBe("## v0.1.1\n");
-    commit("chore: 版を更新する");
+    writeFileSync(join(cwd, "package.json"), '{"version":"0.1.1"}');
+    writeFileSync(
+      join(cwd, "CHANGELOG.md"),
+      "# Changelog\n\n## 0.1.1 (2026-12-26)\n\n## What's Changed\n",
+    );
+    commit("chore(main): 安定版を準備する 0.1.1");
+    expect(() => run("plan")).toThrow(/manifest/);
+    writeFileSync(join(cwd, ".release-please-manifest.json"), '{".":"0.1.1"}');
+    git("add", ".");
+    git(...testGitIdentity, "commit", "--amend", "--no-edit");
     expect(run("plan")).toBe("v0.1.1");
-    git("tag", "v0.1.1");
-    expect(run("plan")).toBe("v0.1.1");
-    commit("feat: 端末を追加する");
-    run("prepare");
-    expect(
-      JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version,
-    ).toBe("0.2.0");
-    commit("chore: 次版");
-    git("tag", "v0.2.0");
-    commit("feat(ipc)!: 旧 API を廃止する");
-    run("prepare");
-    expect(
-      JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version,
-    ).toBe("1.0.0");
-    expect(() => run("prepare")).toThrow(/未コミット/);
-    commit("chore: 破壊的な変更をリリースする");
-    expect(run("plan")).toBe("v1.0.0");
+    run("stamp");
+    expect(git("status", "--porcelain")).toBe("");
     writeFileSync(join(cwd, "package.json"), '{"version":"0.1.0"}');
+    writeFileSync(join(cwd, ".release-please-manifest.json"), '{".":"0.1.0"}');
     writeFileSync(join(cwd, "CHANGELOG.md"), "## v0.1.0\n\n- 再利用\n");
     commit("chore: 以前の版に戻す");
     expect(() => run("plan")).toThrow(/以前の版/);
