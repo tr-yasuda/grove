@@ -16,6 +16,7 @@ import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { XPathPanel } from "./XPathPanel.tsx";
 import {
   editorAction,
   editorError,
@@ -52,6 +53,7 @@ export function FileEditor(props: FileEditorProps) {
   const [error, setError] = useState("");
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
+  const [xpathOpen, setXPathOpen] = useState(false);
   const retryRecovery = useRef<() => void>(() => {});
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
@@ -296,6 +298,16 @@ export function FileEditor(props: FileEditorProps) {
         </span>
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {lang === "xml" && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={xpathOpen}
+            onClick={() => setXPathOpen((open) => !open)}
+          >
+            XPath
+          </button>
+        )}
         {onSave && !recoveryFailure && !backup && (
           <>
             {symbols.toolbar}
@@ -387,6 +399,15 @@ export function FileEditor(props: FileEditorProps) {
       <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {symbols.panel}
+      {xpathOpen && (
+        <XPathPanel
+          editorRef={editing}
+          close={() => {
+            setXPathOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
       {error && (
         <div role="alert" className={editorError}>
           {error}
