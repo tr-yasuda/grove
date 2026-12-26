@@ -33,6 +33,17 @@ editor.defineTheme("grove", {
     "diffEditor.insertedTextBackground": "#379E664A",
     "diffEditor.removedTextBackground": "#D2656D47",
     focusBorder: "#307556",
+    "quickInput.background": "#1a201d",
+    "quickInput.foreground": "#d7dfdb",
+    "quickInputList.focusBackground": "#235a48",
+    "quickInputList.focusForeground": "#f1fbf6",
+    "quickInputList.focusHighlightForeground": "#aaf4cd",
+    "list.highlightForeground": "#7ed9a8",
+    "pickerGroup.foreground": "#a8c8b8",
+    "input.background": "#101412",
+    "input.border": "#39453e",
+    "widget.border": "#39453e",
+    "widget.shadow": "#0009",
   },
 });
 export function language(path: string) {

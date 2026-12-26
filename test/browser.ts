@@ -403,6 +403,31 @@ try {
   await page.keyboard.press("Control+s");
   await waitText(page.locator(".gc-bar"), /保存済み/);
   assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  await editorLine.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("function findSummary() { return 42; }");
+  await page.keyboard.press("Control+Home");
+  await page.getByRole("button", { name: "ファイル構造", exact: true }).click();
+  const outline = page.locator(".quick-input-widget");
+  await outline.getByRole("textbox").waitFor();
+  await page.keyboard.insertText("findSummary");
+  await outline
+    .getByRole("option", { name: /greeting/ })
+    .waitFor({ state: "hidden" });
+  await outline.getByRole("option", { name: /findSummary/ }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await outline.waitFor({ state: "hidden" });
+  await waitText(page.locator(".gc-host .active-line-number"), /^2$/);
+  await page
+    .locator('.gc-host [role="textbox"]:focus')
+    .waitFor({ state: "attached" });
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
+  await page.keyboard.press("Control+Shift+End");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+s");
+  await waitText(page.locator(".gc-bar"), /保存済み/);
+  assert.equal(await service.api.read(id, "hello.ts"), savedEdit);
   assert.equal(git("status", "--porcelain").toString(), "");
   const grip = page.locator(".grip").first();
   await grip.focus();

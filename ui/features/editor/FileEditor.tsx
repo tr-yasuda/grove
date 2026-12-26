@@ -13,6 +13,7 @@ import { useInspection } from "./Inspection.tsx";
 import { Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
+import { FileOutline } from "./FileOutline.tsx";
 import {
   editorAction,
   editorError,
@@ -21,6 +22,7 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
 export type FileEditorProps = {
@@ -32,6 +34,7 @@ export type FileEditorProps = {
 };
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave } = props;
+  const lang = language(path);
   const [backup, recover] = useState<Draft>();
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -55,7 +58,6 @@ export function FileEditor(props: FileEditorProps) {
   useLayoutEffect(() => {
     if (!host.current) return;
     const container = host.current;
-    const lang = language(path);
     const bufferKey = JSON.stringify([latest.current.session, path]);
     const model = editor.createModel(
       latest.current.after,
@@ -221,7 +223,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [path]);
+  }, [lang, path]);
   return (
     <div className={editorFrame}>
       <div className={editorToolbar}>
@@ -235,6 +237,7 @@ export function FileEditor(props: FileEditorProps) {
               : tr("読み取り専用", "Read only")}
         </span>
         <span className="gc-spacer flex-1" />
+        <FileOutline language={lang} editorRef={editing} />
         {onSave && !recoveryFailure && !backup && tools.toolbar}
         {onSave && (
           <button
@@ -294,7 +297,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
-      <div className={editorHost} ref={host} />
+      <div className={`${editorHost} gc-file-host`} ref={host} />
       {tools.panel}
       {error && (
         <div role="alert" className={editorError}>
