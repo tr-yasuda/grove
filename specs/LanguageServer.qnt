@@ -1,0 +1,83 @@
+module LanguageServer {
+  import Exploration.* from "./Exploration"
+
+  // Two connections and two document versions suffice to distinguish a
+  // delayed reply from the next explicit connection and a newer draft.
+  type State = {
+    approved: bool, connected: bool, stopping: bool, generation: int, owned: bool,
+    selected: str, document: int, oldReply: int, oldDocument: int,
+    delivery: str
+  }
+
+  pure val initial = Set({
+    approved: false, connected: false, stopping: false, generation: 0, owned: true,
+    selected: "A", document: 0, oldReply: 0, oldDocument: 0,
+    delivery: "none"
+  })
+
+  pure def current(s: State): bool =
+    s.connected and s.owned and s.selected == "A" and
+    s.oldReply == s.generation and s.oldDocument == s.document
+
+  pure def successors(s: State, fault: str): Set[State] =
+    if (s.delivery != "none") Set(s) else
+    Set(s,
+      if (s.connected) { ...s, connected: false, stopping: true, approved: false } else s,
+      if (s.stopping) { ...s, stopping: false } else s,
+      if (s.owned) { ...s, owned: false } else s,
+      { ...s, selected: if (s.selected == "A") "B" else "A" },
+      if (s.connected and s.document == 1) { ...s, document: 2 } else s,
+      if (s.connected and s.oldReply == 0)
+        { ...s, oldReply: s.generation, oldDocument: s.document } else s,
+      if (not(s.connected) and (not(s.stopping) or fault == "premature") and s.owned and s.selected == "A" and s.generation < 2)
+        { ...s, approved: true } else s,
+      if (not(s.connected) and (s.approved or fault == "auto") and
+          (s.owned or fault == "ownership") and (not(s.stopping) or fault == "premature") and
+          s.selected == "A" and s.generation < 2)
+        { ...s, connected: true, generation: s.generation + 1, document: 1,
+          delivery: if (not(s.approved) or not(s.owned)) "unauthorized" else "none" } else s,
+      if (s.oldReply > 0)
+        { ...s, delivery: if (current(s) or fault == "stale") "displayed" else "ignored" }
+      else s
+    )
+
+  pure def violations(s: State): Set[str] =
+    if (s.connected and s.stopping) Set("ExitedBeforeReconnect")
+    else if (s.delivery == "unauthorized") Set("ExplicitOwnedStart")
+    else if (s.delivery == "displayed" and not(current(s))) Set("CurrentDraftOnly")
+    else Set()
+
+  pure def reachable(states: Set[State]): bool = and {
+    states.exists(s => s.delivery == "displayed"),
+    states.exists(s => s.delivery == "ignored" and s.stopping),
+    states.exists(s => s.delivery == "ignored" and s.selected == "B"),
+    states.exists(s => s.delivery == "ignored" and not(s.owned)),
+    states.exists(s => s.delivery == "ignored" and s.document > s.oldDocument),
+    states.exists(s => s.delivery == "ignored" and s.generation > s.oldReply),
+  }
+
+  pure def receipts(states: Set[State]): List[List[str]] = {
+    val playback = states.filter(s => s.delivery == "displayed" or s.delivery == "ignored")
+    List(
+      List("same", if (playback.exists(s => current(s) and s.delivery == "displayed")) "displayed" else "missing"),
+      List("edited", if (playback.exists(s => s.connected and s.document > s.oldDocument and s.delivery == "ignored")) "ignored" else "missing"),
+      List("switched", if (playback.exists(s => s.connected and s.selected == "B" and s.delivery == "ignored")) "ignored" else "missing"),
+      List("reconnected", if (playback.exists(s => s.connected and s.generation > s.oldReply and s.delivery == "ignored")) "ignored" else "missing"),
+      List("replaced", if (playback.exists(s => s.connected and not(s.owned) and s.delivery == "ignored")) "ignored" else "missing")
+    )
+  }
+
+  pure def check(fault: str): ExplorationResult[State] =
+    explore(initial, s => successors(s, fault), violations, explorationLimit)
+
+  var connection: State
+  action init = {
+    nondet state = initial.oneOf()
+    connection' = state
+  }
+  action step = {
+    nondet following = successors(connection, "none").oneOf()
+    connection' = following
+  }
+  val safe = violations(connection) == Set()
+}
