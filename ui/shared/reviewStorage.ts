@@ -1,3 +1,5 @@
+export const RECENT_FILES_KEY = "grove.recentFiles";
+
 // Viewed files and review points share a budget. Count keys and serialized
 // values in UTF-16 bytes, including all session and comparison identifiers.
 export const REVIEW_BYTES = 512 * 1024;
@@ -118,8 +120,7 @@ export function writeReview(key: string, value: unknown): boolean {
       if (key.startsWith("grove.viewed.")) removeReview(key);
       return false;
     }
-    // setItem atomically replaces a checkpoint. Do not evict anything first.
-    localStorage.setItem(key, raw);
+    storeWithRecentFilesEviction(key, raw);
   } catch {
     // An old mark can falsely indicate that a file was reviewed. A previous
     // completed checkpoint, by contrast, is still a valid comparison base.
@@ -137,20 +138,33 @@ export function writeReview(key: string, value: unknown): boolean {
   return true;
 }
 
-// Only retry a draft when a real quota error can be relieved by dropping
-// disposable progress. All other keys, including other drafts, are untouched.
+function quotaExceeded(error: unknown) {
+  return error instanceof DOMException && error.name === "QuotaExceededError";
+}
+
+export function storeWithRecentFilesEviction(key: string, raw: string) {
+  try {
+    localStorage.setItem(key, raw);
+  } catch (error) {
+    if (
+      !quotaExceeded(error) ||
+      localStorage.getItem(RECENT_FILES_KEY) === null
+    )
+      throw error;
+    localStorage.removeItem(RECENT_FILES_KEY);
+    localStorage.setItem(key, raw);
+  }
+}
+
+// Review progress is disposable when files opened recently cannot free enough space.
 export function storeDraft(key: string, raw: string) {
   let candidates: RecordSize[] | undefined;
   for (;;) {
     try {
-      localStorage.setItem(key, raw);
+      storeWithRecentFilesEviction(key, raw);
       return;
     } catch (error) {
-      if (
-        !(error instanceof DOMException) ||
-        error.name !== "QuotaExceededError"
-      )
-        throw error;
+      if (!quotaExceeded(error)) throw error;
       candidates ??= records();
       const oldest = candidates.shift();
       if (!oldest) throw error;

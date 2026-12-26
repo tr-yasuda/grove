@@ -1,4 +1,5 @@
 import type { editor } from "monaco-editor/editor/editor.api.js";
+import { storeWithRecentFilesEviction } from "../../shared/reviewStorage.ts";
 
 const POSITION_KEY = "grove.editor.positions";
 const MAX_RECENT_FILES = 100;
@@ -51,7 +52,7 @@ export function trackCursor(pane: editor.IStandaloneCodeEditor, key: string) {
         lineNumber: position.lineNumber,
         column: position.column,
       });
-      localStorage.setItem(
+      storeWithRecentFilesEviction(
         POSITION_KEY,
         JSON.stringify(recent.slice(0, MAX_RECENT_FILES)),
       );

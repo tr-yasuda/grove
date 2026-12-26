@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { english, ja, savedLocale, tr } from "../../shared/ja.ts";
+import { storeWithRecentFilesEviction } from "../../shared/reviewStorage.ts";
 import {
   type Action,
   chord,
@@ -38,7 +39,7 @@ export function Settings({
             }
             const next = event.target.value === "en" ? "en" : "ja";
             try {
-              localStorage.setItem("grove.locale", next);
+              storeWithRecentFilesEviction("grove.locale", next);
             } catch {
               fail(
                 tr(
