@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { type Ref, useState } from "react";
 import type { Draft } from "./drafts.ts";
 import { tr } from "../../shared/ja.ts";
 export function DraftRecovery({
   backup,
   after,
+  summaryRef,
   onRestore,
   onDiscard,
 }: {
+  summaryRef?: Ref<HTMLElement>;
   backup: Draft;
   after: string;
   onRestore: () => void;
@@ -24,7 +26,7 @@ export function DraftRecovery({
             "The file changed on disk. Copy the draft before reconciling.",
           )}
       <details>
-        <summary>{tr("下書きの内容", "Draft text")}</summary>
+        <summary ref={summaryRef}>{tr("下書きの内容", "Draft text")}</summary>
         <textarea
           className="h-[100px] w-full"
           aria-label={tr("下書きの内容", "Draft text")}
