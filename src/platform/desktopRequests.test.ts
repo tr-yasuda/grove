@@ -60,6 +60,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    httpPreview: ["session", "api.http", "invalid", "", 1],
+    httpSend: ["session", "api.http", "invalid"],
+    httpCancel: ["session", "api.http", "invalid"],
     gitlabProjects: [],
     gitlabReview: [sessionId, "https://gitlab.com/group/project", 7],
     gitlabDraft: [sessionId, "group/project", 7, ["bad-fingerprint"], "ja"],
@@ -220,4 +223,25 @@ it("旧画面のコミット要求を実行前に拒否する", () => {
     ]),
   ).toThrow("引数が不正");
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("Java 検査ではパスや任意の JVM オプションを渡せない", () => {
+  const inspect = vi.spyOn(handlers, "diagnose").mockResolvedValue([]);
+  const options = { locale: "ja", mode: "types", fileName: "Test.java" };
+  for (const invalid of [
+    { fileName: "../Test.java" },
+    { fileName: "dir\\Test.java" },
+    { args: [] },
+    { mode: "run" },
+  ]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "diagnose", [
+        "",
+        { ...options, ...invalid },
+      ]),
+    ).toThrow(/引数/);
+  }
+  expect(inspect).not.toHaveBeenCalled();
+  dispatchDesktopRequest(handlers, "diagnose", ["", options]);
+  expect(inspect).toHaveBeenCalledWith("", options);
 });
