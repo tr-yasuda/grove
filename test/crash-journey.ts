@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WebContents } from "electron";
 import type { call } from "../ui/shared/bridge.ts";
@@ -36,6 +36,50 @@ export async function checkRecovery({
   const original = "// base\n";
   const marker = join(profileRoot, "pending.json");
   const focusPrompt = 'document.querySelector("[data-testid=prompt]")';
+  const state = 'document.querySelector("[data-testid=state]")';
+  const sendButton = 'document.querySelector("[data-testid=send]")';
+
+  function press(
+    keyCode: string,
+    modifiers: ("alt" | "shift" | "control")[] = [],
+  ) {
+    wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+    wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+  }
+  async function focusEditorLine(selector: string) {
+    const coordinates = (await js(
+      `(()=>{const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(box.left+2),y:Math.round(box.top+box.height/2)}})()`,
+    )) as { x: number; y: number };
+    for (const type of ["mouseDown", "mouseUp"] as const)
+      wc.sendInputEvent({
+        type,
+        ...coordinates,
+        button: "left",
+        clickCount: 1,
+      });
+  }
+  async function createSession(name: string) {
+    await wait("!!document.querySelector('[data-testid=repo]')");
+    await js("document.querySelector('[data-testid=repo]').select()");
+    await wc.insertText(join(profileRoot, "repo"));
+    await js("document.querySelector('#sessionName').select()");
+    await wc.insertText(name);
+    await js("document.querySelector('[data-testid=create]').click()");
+    await wait(
+      `document.querySelector('.sessions [aria-current=true]')?.innerText.includes(${JSON.stringify(name)})`,
+    );
+    const session = (await rpc("list")).find(
+      (session) => session.name === name,
+    );
+    assert.ok(session);
+    return session;
+  }
+  async function sendPrompt(text: string) {
+    await js(focusPrompt + ".focus()");
+    await wc.insertText(text);
+    await wait(`${sendButton}?.disabled === false`);
+    await js(sendButton + ".click()");
+  }
 
   async function openMain() {
     await js(
@@ -60,32 +104,24 @@ finally {window.confirm=confirm;}})()`);
     );
   }
   async function prepare(
+    session: Awaited<ReturnType<typeof createSession>>,
     { name, prompt, comment, edit }: typeof first,
-    initial: boolean,
+    dirty: boolean,
   ) {
-    const session = await rpc("create", join(profileRoot, "repo"), name);
-    if (initial) {
-      await js("document.querySelector('.backdrop')?.click()");
-      await wait(
-        `document.querySelector('.sessions .selected')?.title === ${JSON.stringify(session.cwd)}`,
-      );
-    } else await switchTo(session.cwd, true);
-    await rpc("run", session.id, "Create a greeting");
+    assert.equal(session.name, name);
+    await switchTo(session.cwd, dirty);
+    await sendPrompt("Create a greeting");
     await wait(
-      "document.querySelector('.modified .view-lines')?.textContent.includes('Hi')",
+      `document.querySelector('.modified .view-lines')?.textContent.includes('Hi') && ${state}?.textContent === '完了'`,
     );
-    const { rev } = await rpc("inspect", session.id);
-    await rpc("note", session.id, {
-      path: "hello.ts",
-      oldPath: "hello.ts",
-      base: session.base,
-      target: rev,
-      side: "new",
-      start: 1,
-      end: 1,
-      code: 'export const greeting = "Hi"',
-      text: comment,
-    });
+    await focusEditorLine(".modified .view-lines .view-line");
+    await wait("!!document.activeElement.closest('.modified')");
+    press("Home");
+    press("Down", ["shift"]);
+    press("C", ["alt"]);
+    await wait("document.activeElement.id === 'gc-comment'");
+    await wc.insertText(comment);
+    press("Enter", ["control"]);
     await wait(
       "!!document.querySelector('[data-testid=submit-review]:enabled')",
     );
@@ -94,18 +130,13 @@ finally {window.confirm=confirm;}})()`);
     await wait(
       "document.querySelector('.gc-host .view-line')?.textContent.includes('base') && document.querySelector('.gc-bar')?.textContent.includes('保存済み')",
     );
-    await rpc("run", session.id, "approval");
+    await sendPrompt("approval");
     await wait(
       "document.querySelector('.ask')?.textContent.includes('npm test')",
     );
-    const firstLine = (await js(
-      "(()=>{const box=document.querySelector('.gc-host .view-line').getBoundingClientRect();return {x:Math.round(box.left+2),y:Math.round(box.top+box.height/2)}})()",
-    )) as { x: number; y: number };
-    for (const type of ["mouseDown", "mouseUp"] as const)
-      wc.sendInputEvent({ type, ...firstLine, button: "left", clickCount: 1 });
+    await focusEditorLine(".gc-host .view-line");
     await wait("!!document.activeElement.closest('.gc-host')");
-    wc.sendInputEvent({ type: "keyDown", keyCode: "Home" });
-    wc.sendInputEvent({ type: "keyUp", keyCode: "Home" });
+    press("Home");
     for (const letter of edit)
       wc.sendInputEvent({ type: "char", keyCode: letter });
     await wait(
@@ -125,14 +156,18 @@ finally {window.confirm=confirm;}})()`);
     assert.equal(notes.length, 1);
     assert.equal(notes[0].delivery, "draft");
     assert.equal(notes[0].text, comment);
+    assert.equal(notes[0].path, "hello.ts");
+    assert.equal(notes[0].start, 1);
     assert.equal(readFileSync(join(session.cwd, "main.ts"), "utf8"), original);
 
     return { id: session.id, request: asks[0].id, notes };
   }
   if (crash) {
-    await wait("!!document.querySelector('[data-testid=repo]')");
-    const previous = await prepare(first, true);
-    const active = await prepare(second, false);
+    const firstSession = await createSession(first.name);
+    await js("document.querySelector('[title=新規セッション]').click()");
+    const secondSession = await createSession(second.name);
+    const previous = await prepare(firstSession, first, false);
+    const active = await prepare(secondSession, second, true);
     assert.notEqual(previous.id, active.id);
     assert.notEqual(previous.request, active.request);
     writeFileSync(marker, JSON.stringify({ previous, active }));
@@ -181,6 +216,9 @@ finally {window.confirm=confirm;}})()`);
       await openMain();
     }
     await wait(
+      `${state}?.textContent === '中断' && !document.querySelector('.ask')`,
+    );
+    await wait(
       "document.querySelector('[data-testid=note]')?.textContent.includes(" +
         JSON.stringify(comment) +
         ")",
@@ -192,6 +230,11 @@ finally {window.confirm=confirm;}})()`);
         ")",
     );
     assert.equal(readFileSync(join(restored.cwd, "main.ts"), "utf8"), original);
+    if (initial && process.env.GROVE_CRASH_RECOVERY_SCREENSHOT)
+      writeFileSync(
+        process.env.GROVE_CRASH_RECOVERY_SCREENSHOT,
+        (await wc.capturePage()).toPNG(),
+      );
     await js("document.querySelector('.recovery button').click()");
     await wait(
       `document.querySelector('.gc-host .view-line')?.textContent.includes(${JSON.stringify(edit.replace("// ", ""))})`,
@@ -203,6 +246,20 @@ finally {window.confirm=confirm;}})()`);
     assert.equal(
       readFileSync(join(restored.cwd, "main.ts"), "utf8"),
       edit + original,
+    );
+    assert.equal(await js(focusPrompt + ".value"), prompt);
+    await wait(`${sendButton}?.disabled === false`);
+    await js(sendButton + ".click()");
+    await wait(`${state}?.textContent === '完了'`);
+    assert.equal(
+      readFileSync(join(restored.cwd, "hello.ts"), "utf8"),
+      'export const greeting = "Hello, world!"\n',
+    );
+    assert.deepEqual(
+      (await rpc("detail", restored.id)).events
+        .filter((event) => event.kind === "user")
+        .map((event) => event.text),
+      ["Create a greeting", "approval", prompt],
     );
 
     return restored.cwd;
@@ -218,4 +275,5 @@ finally {window.confirm=confirm;}})()`);
     readFileSync(join(profileRoot, "repo", "main.ts"), "utf8"),
     original,
   );
+  assert(!existsSync(join(profileRoot, "repo", "hello.ts")));
 }
