@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Dialog } from "playwright";
 import { launchChromium } from "./chromium.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -36,13 +37,12 @@ try {
     join(repository, "日本語", "main.ts"),
     'import { describe } from "./文言";\nexport const greeting = describe();\nimport { hint } from "@/文言";\nexport const alias = hint();\n',
   );
-  writeFileSync(
-    join(repository, "日本語", "文言.ts"),
-    '// User-facing text\nexport const describe = () => "Hello";\n// Used in the activity view\n',
-  );
+  const definitionText =
+    '// User-facing text\nexport const describe = () => "Hello";\n// Used in the activity view\n';
+  writeFileSync(join(repository, "日本語", "文言.ts"), definitionText);
   writeFileSync(
     join(repository, "日本語", "consumer.js"),
-    'import { describe as label } from "./文言.js";\nexport const result = label();\n',
+    '\ufeffimport { describe as label } from "./文言.js";\r\nexport const result = ("🪴", label());\r\n',
   );
   writeFileSync(
     join(repository, "日本語", "unrelated.ts"),
@@ -249,13 +249,42 @@ try {
     await page.screenshot({ path: `${screenshot}-ja.png` });
     await page.setViewportSize({ width: 1360, height: 800 });
   }
-  await page.getByRole("button", { name: "参照を調べる", exact: true }).click();
+  const openDefinition = definition.getByRole("button", {
+    name: "日本語/文言.ts:2:14 の行へ移動",
+    exact: true,
+  });
+  await openDefinition.focus();
+  await page.keyboard.press("Enter");
+  await definition.waitFor({ state: "hidden" });
+  await code
+    .filter({ hasText: 'export const describe = () => "Hello";' })
+    .waitFor();
+  await page.locator('.grove-code .gc-host[aria-busy="false"]').waitFor();
+  await page
+    .locator(".gc-file-host :focus")
+    .first()
+    .waitFor({ state: "attached" });
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-ja-opened.png` });
+  await page.keyboard.insertText("jumped_");
+  await code.getByText("jumped_describe", { exact: true }).waitFor();
+  await page.keyboard.press("Control+z");
+  await code
+    .getByText("jumped_describe", { exact: true })
+    .waitFor({ state: "hidden" });
+  await openSource("日本語/main.ts");
+  await code.getByText("describe", { exact: true }).last().click();
+  const findReferences = page.getByRole("button", {
+    name: "参照を調べる",
+    exact: true,
+  });
+  await findReferences.click();
   const references = page.getByRole("region", { name: "シンボルの検索結果" });
   const reference = references.getByRole("listitem").filter({
-    has: page.getByText("日本語/consumer.js:2:23", { exact: true }),
+    has: page.getByText("日本語/consumer.js:2:30", { exact: true }),
   });
   await reference
-    .getByText("export const result = label();", { exact: true })
+    .getByText('export const result = ("🪴", label());', { exact: true })
     .waitFor();
   assert.equal(await references.getByText(/unrelated\.ts/).count(), 0);
   assert.equal(await references.getByRole("listitem").count(), 100);
@@ -282,6 +311,28 @@ try {
     .getByText("current_describe", { exact: true })
     .waitFor({ state: "hidden" });
 
+  await findReferences.click();
+  await references
+    .getByRole("button", {
+      name: "日本語/consumer.js:2:30 の行へ移動",
+      exact: true,
+    })
+    .click();
+  await references.waitFor({ state: "hidden" });
+  await code.getByText("label", { exact: true }).last().waitFor();
+  await page.locator('.grove-code .gc-host[aria-busy="false"]').waitFor();
+  await page
+    .locator(".gc-file-host :focus")
+    .first()
+    .waitFor({ state: "attached" });
+  await page.keyboard.insertText("jumped_");
+  await code.getByText("jumped_label", { exact: true }).waitFor();
+  await page.keyboard.press("Control+z");
+  await code
+    .getByText("jumped_label", { exact: true })
+    .waitFor({ state: "hidden" });
+  await openSource("日本語/main.ts");
+
   await code.getByText("hint", { exact: true }).last().click();
   await findDefinition.click();
   await definition
@@ -291,15 +342,100 @@ try {
   await definition.waitFor({ state: "hidden" });
 
   await code.getByText("describe", { exact: true }).last().click();
+  await findDefinition.click();
+  await openDefinition.waitFor();
+  const definitionPath = join(session.cwd, "日本語", "文言.ts");
+  writeFileSync(definitionPath, `// New line\n${definitionText}`);
+  await openDefinition.click();
+  await page
+    .getByRole("button", {
+      name: /ファイルが変更されたか、行が存在しません。再検索してください。/,
+    })
+    .waitFor();
+  await code.getByText("greeting", { exact: true }).waitFor();
+  await definition.getByText("日本語/文言.ts:2:14", { exact: true }).waitFor();
+  await findDefinition.click();
+  const movedDefinition = definition.getByRole("button", {
+    name: "日本語/文言.ts:3:14 の行へ移動",
+    exact: true,
+  });
+  await movedDefinition.waitFor();
+  await page.keyboard.press("Escape");
+  await definition.waitFor({ state: "hidden" });
+
+  const restoreDraftWrites = await page.evaluateHandle(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.transaction.db.name === "grove-recovery")
+        throw new DOMException(
+          "テストで下書きの容量を超えました",
+          "QuotaExceededError",
+        );
+      return put.apply(this, args);
+    };
+    return () => {
+      IDBObjectStore.prototype.put = put;
+    };
+  });
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("export const kept = describe();\n");
+  await page.getByText(/テストで下書きの容量を超えました/).waitFor();
+  await code.getByText("describe", { exact: true }).last().click();
+  await findDefinition.click();
+  let confirmationShown = false;
+  const changeDestinationDuringConfirmation = async (dialog: Dialog) => {
+    confirmationShown = true;
+    writeFileSync(
+      definitionPath,
+      `// Changed while confirming\n// Another line\n${definitionText}`,
+    );
+    await dialog.accept();
+  };
+  page.on("dialog", changeDestinationDuringConfirmation);
+  try {
+    await movedDefinition.click();
+    await page
+      .getByRole("button", {
+        name: /編集中のファイルを保存してから、もう一度検索してください。/,
+      })
+      .waitFor();
+  } finally {
+    page.off("dialog", changeDestinationDuringConfirmation);
+    await restoreDraftWrites.evaluate((restore) => restore());
+    await restoreDraftWrites.dispose();
+  }
+  assert.equal(confirmationShown, false);
+  await code.getByText("kept", { exact: true }).waitFor();
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-ja-unsaved.png` });
+  await findReferences.click();
+  await jump.click();
+  await references.waitFor({ state: "hidden" });
+  await code.getByText("kept", { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await service.api.read(session.id, "日本語/main.ts"),
+    /const kept/,
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByText("保存済み", { exact: true }).waitFor();
+  assert.match(
+    await service.api.read(session.id, "日本語/main.ts"),
+    /const kept/,
+  );
+  await code.getByText("describe", { exact: true }).last().click();
+  await findDefinition.click();
+  await movedDefinition.click();
+  await definition.waitFor({ state: "hidden" });
+  await code.getByText("// New line", { exact: true }).waitFor();
+
+  await openSource("日本語/main.ts");
+  await code.getByText("describe", { exact: true }).last().click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("export const draft = describe();");
   await code.getByText("describe", { exact: true }).last().click();
-  await findDefinition.click();
-  await definition.getByText("日本語/文言.ts:2:14", { exact: true }).waitFor();
-  assert.doesNotMatch(
-    await service.api.read(session.id, "日本語/main.ts"),
-    /const draft/,
-  );
   const held = { started: deferred<void>(), resume: deferred<void>() };
   delayedRead = held;
   await findDefinition.click();
@@ -360,8 +496,15 @@ try {
     "Save ボタン全体がツールバー内に見える",
   );
   if (screenshot) await page.screenshot({ path: `${screenshot}-en.png` });
-  await page.keyboard.press("Escape");
+  await englishResults
+    .getByRole("button", { name: "Go to 日本語/文言.ts:3:14", exact: true })
+    .click();
   await englishResults.waitFor({ state: "hidden" });
+  await code
+    .filter({ hasText: 'export const describe = () => "Good morning";' })
+    .waitFor();
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-en-opened.png` });
 
   if (distinctCasePaths) {
     await openSource("cases/main.ts");
