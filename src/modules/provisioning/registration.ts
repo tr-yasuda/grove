@@ -1,3 +1,4 @@
+import { providerSchema, type Provider } from "../sessions/session.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import type { Store, Session } from "../../store.ts";
 const WORKTREE_ID_LENGTH = 8;
 const SESSION_LABEL_LENGTH = 6;
 const pendingSchema = z.object({
+  provider: providerSchema,
   id: z.uuid(),
   repo: z.string(),
   cwd: z.string(),
@@ -26,13 +28,13 @@ export class SessionRegistration {
   pending() {
     return this.store.db
       .prepare(
-        "SELECT id,repo,cwd,name,base FROM pending_sessions ORDER BY rowid DESC",
+        "SELECT id,repo,cwd,name,base,provider FROM pending_sessions ORDER BY rowid DESC",
       )
       .all()
       .map((row) => pendingSchema.parse(row))
       .filter((session) => !this.active.has(session.id));
   }
-  async create(path: string, label: string) {
+  async create(path: string, label: string, provider: Provider = "codex") {
     const repo = await root(path);
     const id = randomUUID();
     const name =
@@ -43,9 +45,9 @@ export class SessionRegistration {
       await createTree(repo, id.slice(0, WORKTREE_ID_LENGTH), (cwd, base) => {
         this.store.db
           .prepare(
-            "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
+            "INSERT INTO pending_sessions(id,repo,cwd,name,base,provider) VALUES(?,?,?,?,?,?)",
           )
-          .run(id, repo, cwd, name, base);
+          .run(id, repo, cwd, name, base, provider);
       });
       return await this.register(id);
     } finally {
@@ -73,7 +75,9 @@ export class SessionRegistration {
   }
   private async register(id: string): Promise<Session> {
     const row = this.store.db
-      .prepare("SELECT id,repo,cwd,name,base FROM pending_sessions WHERE id=?")
+      .prepare(
+        "SELECT id,repo,cwd,name,base,provider FROM pending_sessions WHERE id=?",
+      )
       .get(id);
     if (!row) throw Error("復旧対象が見つかりません。");
     const pending: PendingSession = pendingSchema.parse(row);
