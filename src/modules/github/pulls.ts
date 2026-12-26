@@ -4,7 +4,7 @@ import { z } from "zod";
 import { gitText } from "../git/cli.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import type { Store } from "../../store.ts";
-import { canMerge } from "./policy.ts";
+import { canMerge, completeChecks, mergeMethod, withMerge } from "./policy.ts";
 
 const name = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 const id = z.string().regex(/^[a-f0-9]{40}$/);
@@ -42,6 +42,7 @@ export const pullRequest = z.discriminatedUnion("kind", [
   }),
   binding.extend({
     kind: z.literal("merge"),
+    method: mergeMethod,
     number: z.int().positive(),
     base: id,
     baseName: branch,
@@ -108,11 +109,23 @@ export function ready(pr: z.infer<typeof result>, head: string) {
     pr.headRefOid === head,
     !pr.isDraft && pr.mergeable === "MERGEABLE",
     pr.reviewDecision === "APPROVED",
-    checks.length > 0 &&
+    completeChecks(checks.length) &&
       checks.every((c) => (c.conclusion || c.state) === "SUCCESS"),
   );
 }
 export async function githubPull(
+  store: Store,
+  sessionId: string,
+  request: z.infer<typeof pullRequest>,
+) {
+  if (request.kind === "merge")
+    return withMerge(request, (method) =>
+      performPull(store, sessionId, { ...request, method }),
+    );
+  return performPull(store, sessionId, request);
+}
+
+async function performPull(
   store: Store,
   sessionId: string,
   request: z.infer<typeof pullRequest>,
@@ -314,15 +327,24 @@ export async function githubPull(
     // REST has no review decision or CI rollup. Recheck both after the extra request.
     await confirmPull();
     await confirmWorkspace();
-    await gh([
-      "pr",
-      "merge",
-      String(pr.number),
-      ...scope,
-      "--merge",
-      "--match-head-commit",
-      head,
+    // Never fall back to gh pr merge: it may enqueue or enable auto-merge.
+    const response = await gh([
+      "api",
+      "--method",
+      "PUT",
+      "repos/" + repository + "/pulls/" + pr.number + "/merge",
+      "-f",
+      "sha=" + head,
+      "-f",
+      "merge_method=" + request.method,
     ]);
+    try {
+      z.object({ merged: z.literal(true) }).parse(JSON.parse(response));
+    } catch {
+      throw Error(
+        "直接マージの完了を確認できません。GitHub で結果とマージ条件を確認してください。",
+      );
+    }
   }
   return null;
 }

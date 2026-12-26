@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../test/deferred.ts";
 import { Store } from "../../store.ts";
 import { gitText } from "../git/cli.ts";
 import { assertOwner } from "../git/worktrees.ts";
-import { githubPull } from "./pulls.ts";
+import { githubPull, pullRequest } from "./pulls.ts";
 
 type Cli = (
   bin: string,
@@ -35,6 +36,7 @@ const create = {
 const merge = {
   ...binding,
   kind: "merge",
+  method: "merge",
   base,
   baseName: "main",
   number: 17,
@@ -67,7 +69,9 @@ const readReply = (operation: "create" | "merge") =>
   replies(operation === "create" ? { object: { sha: head } } : [pr]);
 const writes = () =>
   exec.mock.calls.filter(
-    ([, args]) => args[0] === "pr" && ["create", "merge"].includes(args[1]),
+    ([, args]) =>
+      (args[0] === "pr" && ["create", "merge"].includes(args[1])) ||
+      (args[0] === "api" && args.includes("PUT")),
   );
 let store: Store;
 let checkout: Record<string, string>;
@@ -136,45 +140,53 @@ it("作成は対象ブランチの push を照合し、指定リポジトリへ�
   expect(options.env.GH_HOST).toBe("github.com");
 });
 
-it("確認済みの PR 番号と HEAD に限定して1回だけマージする", async () => {
-  exec
-    .mockResolvedValueOnce(readReply("merge"))
-    .mockResolvedValueOnce(replies(detail))
-    .mockResolvedValueOnce(readReply("merge"))
-    .mockResolvedValueOnce({ stdout: "" });
-  await expect(githubPull(store, id, merge)).resolves.toBeNull();
-  expect(exec).toHaveBeenCalledTimes(4);
-  expect(exec.mock.calls[1][1]).toEqual(["api", "repos/org/project/pulls/17"]);
-  expect(exec.mock.calls[2][1]).toEqual(exec.mock.calls[0][1]);
-  expect(exec.mock.calls[0][1]).toEqual([
-    "pr",
-    "list",
-    "--repo",
-    "github.com/org/project",
-    "--head",
-    "ade/topic",
-    "--state",
-    "open",
-    "--limit",
-    "2",
-    "--json",
-    expect.stringContaining("reviewDecision"),
-  ]);
-  expect(writes().map(([bin, args]) => [bin, ...args])).toEqual([
-    [
-      "gh",
+it.each(["merge", "squash", "rebase"] as const)(
+  "確認済みの PR 番号と HEAD に限定して %s で1回だけマージする",
+  async (method) => {
+    exec
+      .mockResolvedValueOnce(readReply("merge"))
+      .mockResolvedValueOnce(replies(detail))
+      .mockResolvedValueOnce(readReply("merge"))
+      .mockResolvedValueOnce(replies({ merged: true }));
+    await expect(
+      githubPull(store, id, { ...merge, method }),
+    ).resolves.toBeNull();
+    expect(exec).toHaveBeenCalledTimes(4);
+    expect(exec.mock.calls[1][1]).toEqual([
+      "api",
+      "repos/org/project/pulls/17",
+    ]);
+    expect(exec.mock.calls[2][1]).toEqual(exec.mock.calls[0][1]);
+    expect(exec.mock.calls[0][1]).toEqual([
       "pr",
-      "merge",
-      "17",
+      "list",
       "--repo",
       "github.com/org/project",
-      "--merge",
-      "--match-head-commit",
-      head,
-    ],
-  ]);
-  expect(assertOwner).toHaveBeenCalledTimes(2);
-});
+      "--head",
+      "ade/topic",
+      "--state",
+      "open",
+      "--limit",
+      "2",
+      "--json",
+      expect.stringContaining("reviewDecision"),
+    ]);
+    expect(writes().map(([bin, args]) => [bin, ...args])).toEqual([
+      [
+        "gh",
+        "api",
+        "--method",
+        "PUT",
+        "repos/org/project/pulls/17/merge",
+        "-f",
+        "sha=" + head,
+        "-f",
+        "merge_method=" + method,
+      ],
+    ]);
+    expect(assertOwner).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("ローカルのコミットが未 push なら作成しない", async () => {
   exec.mockResolvedValueOnce(replies({ object: { sha: other } }));
@@ -196,6 +208,10 @@ it.each([
   ],
   ["CI の再実行", { statusCheckRollup: [{ status: "IN_PROGRESS" }] }],
   ["CI 未実施", { statusCheckRollup: [] }],
+  [
+    "CI 一覧の上限",
+    { statusCheckRollup: Array(100).fill({ state: "SUCCESS" }) },
+  ],
   ["ドラフト", { isDraft: true }],
   ["競合", { mergeable: "CONFLICTING" }],
 ] as const)("再取得時に%sを検出したらマージを送信しない", async (_, change) => {
@@ -374,3 +390,59 @@ it("PR がないブランチは REST で照合せず作成画面を表示でき�
   });
   expect(exec).toHaveBeenCalledTimes(1);
 });
+
+it.each([undefined, "", "admin", "--auto"])(
+  "未選択または不正なマージ方式 %s を拒否する",
+  (method) => {
+    expect(pullRequest.safeParse({ ...merge, method }).success).toBe(false);
+  },
+);
+
+function prepareMerge() {
+  return exec
+    .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies(detail))
+    .mockResolvedValueOnce(readReply("merge"));
+}
+
+it.each(['{"merged":false}', '{"merged":"true"}', "{}", "invalid"])(
+  "マージ完了を確認できない応答 %s では GitHub に誘導し再送しない",
+  async (stdout) => {
+    prepareMerge().mockResolvedValueOnce({ stdout });
+    await expect(githubPull(store, id, merge)).rejects.toThrow(/GitHub/);
+    expect(exec).toHaveBeenCalledTimes(4);
+    expect(writes()).toHaveLength(1);
+  },
+);
+
+it.each([true, false])(
+  "同じ PR への別方式の並行送信を拒否し、完了後は解放する（成功=%s）",
+  async (merged) => {
+    const sent = deferred<void>();
+    const reply = deferred<{ stdout: string }>();
+    prepareMerge().mockImplementationOnce(() => {
+      sent.resolve();
+      return reply.promise;
+    });
+    const first = githubPull(store, id, merge);
+    await sent.promise;
+    const repository = "ORG/Project";
+    checkout["remote get-url origin"] = "https://github.com/" + repository;
+    const second = { ...merge, repository, method: "squash" as const };
+    try {
+      await expect(githubPull(store, id, second)).rejects.toThrow(/処理中/);
+      expect(exec).toHaveBeenCalledTimes(4);
+      expect(writes()).toHaveLength(1);
+    } finally {
+      reply.resolve(replies({ merged }));
+      const success = await first.then(
+        () => true,
+        () => false,
+      );
+      expect(success).toBe(merged);
+    }
+    exec.mockResolvedValueOnce(replies([]));
+    await expect(githubPull(store, id, second)).rejects.toThrow(/再取得/);
+    expect(exec).toHaveBeenCalledTimes(5);
+  },
+);

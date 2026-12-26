@@ -6,6 +6,9 @@ import type { Api } from "../../../src/service.ts";
 type Snapshot = NonNullable<Awaited<ReturnType<Api["githubPull"]>>>;
 type Request = Parameters<Api["githubPull"]>[1];
 
+type Method = Extract<Request, { kind: "merge" }>["method"];
+const methods: Method[] = ["merge", "squash", "rebase"];
+
 export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
   const [data, setData] = useState<Snapshot>();
   const [pending, setPending] = useState(false);
@@ -13,22 +16,25 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
   const [base, setBase] = useState("main");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [method, setMethod] = useState<Method>();
+  const [confirmed, setConfirmed] = useState<Method>();
   async function execute(request: Request) {
     if (pending) return;
     setPending(true);
-    setConfirmed(false);
+    setConfirmed(undefined);
+    setMethod(undefined);
     setMessage("");
     try {
       const value = await call("githubPull", id, request);
-      setConfirmed(false);
       setData(value ?? undefined);
       if (!value)
         setMessage(
-          tr(
-            "リクエストを送りました。GitHub で結果を確認してください。",
-            "Request sent. Check the result on GitHub.",
-          ),
+          request.kind === "merge"
+            ? tr("マージが完了しました。", "Pull request merged.")
+            : tr(
+                "リクエストを送りました。GitHub で結果を確認してください。",
+                "Request sent. Check the result on GitHub.",
+              ),
         );
     } catch (error) {
       setMessage(String(error));
@@ -108,30 +114,59 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
               {data.mergeable ? (
                 <>
                   <label>
+                    {tr("マージ方式", "Merge method")}{" "}
+                    <select
+                      value={method ?? ""}
+                      disabled={pending || disabled}
+                      onChange={(event) => {
+                        setConfirmed(undefined);
+                        setMethod(
+                          methods.find((item) => item === event.target.value),
+                        );
+                      }}
+                    >
+                      <option value="" disabled>
+                        {tr("選択してください", "Choose a method")}
+                      </option>
+                      {methods.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
                     <input
                       type="checkbox"
-                      disabled={pending || disabled}
-                      checked={confirmed}
-                      onChange={(e) => setConfirmed(e.target.checked)}
+                      disabled={!method || pending || disabled}
+                      checked={!!method && confirmed === method}
+                      onChange={(e) =>
+                        setConfirmed(e.target.checked ? method : undefined)
+                      }
                     />
                     {tr(
-                      "指摘とマージ先を確認した",
-                      "I checked the feedback and target",
+                      "指摘・マージ先・方式を確認した",
+                      "I checked the feedback, target and merge method",
                     )}{" "}
                     · {pr.baseRefName} {pr.baseRefOid.slice(0, 8)}
+                    {method && " · " + method}
                   </label>
                   <button
                     type="button"
-                    disabled={!confirmed || disabled || pending}
-                    onClick={() =>
-                      execute({
+                    disabled={
+                      !confirmed || confirmed !== method || disabled || pending
+                    }
+                    onClick={() => {
+                      if (!method || method !== confirmed) return;
+                      void execute({
                         ...context,
                         kind: "merge",
+                        method,
                         number: pr.number,
                         base: pr.baseRefOid,
                         baseName: pr.baseRefName,
-                      })
-                    }
+                      });
+                    }}
                   >
                     {tr("この版をマージ", "Merge this revision")}
                   </button>
@@ -139,8 +174,8 @@ export function PullPanel({ id, disabled }: { id: string; disabled: boolean }) {
               ) : (
                 <p>
                   {tr(
-                    "マージには同じ版、承認、CI 成功、競合なしが必要です。",
-                    "Merge needs matching commits, approval, green checks and no conflicts.",
+                    "マージには同じ版、承認、CI 成功、競合なしが必要です。検査が100件以上の場合は GitHub で確認してください。",
+                    "Merge needs matching commits, approval, green checks and no conflicts. For 100 or more checks, use GitHub.",
                   )}
                 </p>
               )}
