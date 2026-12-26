@@ -1,4 +1,10 @@
-import type { AgentEvent, TurnItem, ServerParams } from "./protocol.ts";
+import type {
+  AgentEvent,
+  PendingPatch,
+  TurnItem,
+  ServerParams,
+} from "./protocol.ts";
+import { AUTHENTICATION_REJECTED } from "./errors.ts";
 
 const MAX_OUTPUT_CHARS = 32_768;
 function outputTail(output: string) {
@@ -24,7 +30,8 @@ function statusText(status?: string) {
 export class TurnActivity {
   private emit: (event: AgentEvent) => void;
   private streamedItemIds = new Set<string>();
-  readonly pendingPatches = new Map<string, string>();
+  private reportedAuthRetry = false;
+  readonly pendingPatches = new Map<string, PendingPatch>();
   constructor(emit: (event: AgentEvent) => void) {
     this.emit = emit;
   }
@@ -39,20 +46,35 @@ export class TurnActivity {
       if (params.item)
         this.emitTurnItem(params.item, method === "item/completed");
     }
-    if (method === "error" || method === "warning")
-      this.emit({
-        kind: "warning",
-        text: params.error?.message ?? params.message ?? method,
-      });
+    if (method !== "error" && method !== "warning") return;
+    if (params.error?.authenticationRejected) {
+      if (params.willRetry) {
+        if (this.reportedAuthRetry) return;
+        this.reportedAuthRetry = true;
+        this.emit({
+          kind: "warning",
+          text: "認証を拒否されたため、Codex が再試行します。",
+        });
+      } else {
+        this.emit({ kind: "warning", text: AUTHENTICATION_REJECTED });
+      }
+      return;
+    }
+    this.emit({
+      kind: "warning",
+      text: params.error?.message ?? params.message ?? method,
+    });
   }
 
   private updatePatch(itemId: string, changes: TurnItem["changes"]) {
-    if (!changes?.length) this.pendingPatches.delete(itemId);
-    else
-      this.pendingPatches.set(
-        itemId,
-        JSON.stringify(changes, null, PATCH_JSON_INDENT),
-      );
+    if (!changes?.length) {
+      this.pendingPatches.delete(itemId);
+      return;
+    }
+    const json = JSON.stringify(changes, null, PATCH_JSON_INDENT);
+    // 同一の通知で承認を失効させないよう、提示内容が変わったときだけ参照を更新する。
+    if (this.pendingPatches.get(itemId)?.json !== json)
+      this.pendingPatches.set(itemId, { json, changes });
   }
 
   private emitTurnItem(turnItem: TurnItem, completed: boolean) {

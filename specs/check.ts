@@ -1,9 +1,12 @@
+import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
+import { canExecute } from "../src/modules/github/delivery.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { quint } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
 import { replayReviewAnchors } from "./reviewAnchor.ts";
+import { replayReloads } from "./reload.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,8 +17,13 @@ import { phases, sessionEvents } from "../src/modules/sessions/lifecycle.ts";
 import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
-// モデルごとの探索範囲を固定する。初期状態も生成数に含める。
 const models = {
+  GitHubDelivery: {
+    distinct: 16,
+    generated: 41,
+    depth: 7,
+    faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
+  },
   Provider: {
     distinct: 16,
     generated: 22,
@@ -48,10 +56,7 @@ const models = {
     },
   },
   Reload: {
-    distinct: 8,
-    generated: 12,
-    depth: 4,
-    faults: { overtake: "PreserveUndo", discard: "PreserveUndo" },
+    faults: { overtake: "ReadAfterSave", discard: "PreserveUndo" },
   },
   SearchGesture: {
     distinct: 62,
@@ -159,9 +164,9 @@ const models = {
 
 async function verify(model: keyof typeof models) {
   const spec = `specs/${model}.qnt`;
-  const { distinct, generated, depth, faults } = models[model];
+  const profile = models[model];
   quint("typecheck", spec);
-  const checks = Object.entries(faults);
+  const checks = Object.entries(profile.faults);
   // REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
   // 故障時は同じ最短距離で複数の不変条件が同時に破れることがある。
   const result = quint(
@@ -178,21 +183,34 @@ async function verify(model: keyof typeof models) {
     ),
     ...(model === "Provider" ? ["cases(normal.seen)"] : []),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
+    ...(model === "GitHubDelivery"
+      ? ["List(recoveryCases,decisions(normal.seen))"]
+      : []),
     ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
     ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
     ...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
+    ...(model === "Reload" ? ["reloadScenarios"] : []),
   )
     .trim()
     .split(/\r?\n/);
-  assert.deepEqual(
-    JSON.parse(result.shift() ?? ""),
-    [distinct, generated, depth, 0, 0],
-    `${model} の探索結果が不一致`,
+  const count = z.number().int().nonnegative();
+  const [distinct, generated, depth, frontier, failureCount] = z
+    .tuple([count, count, count, count, count])
+    .parse(JSON.parse(result.shift() ?? ""));
+  assert.equal(failureCount, 0, `${model} に不変条件違反があります`);
+  assert.equal(frontier, 0, `${model} の未展開状態が残っています`);
+  if ("distinct" in profile)
+    assert.deepEqual(
+      [distinct, generated, depth],
+      [profile.distinct, profile.generated, profile.depth],
+      `${model} の探索結果が不一致`,
+    );
+  logger.info(
+    `${model} の全${distinct}状態を検査（生成${generated}、深さ${depth}）`,
   );
-  logger.info(`${model} の全${distinct}状態を検査（深さ${depth}）`);
   for (const [fault, invariant] of checks) {
     assert.equal(
       result.shift(),
@@ -201,7 +219,19 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "Provider") {
+  if (model === "GitHubDelivery") {
+    const rows = z.array(z.tuple([z.boolean(), z.boolean(), z.boolean()]));
+    const [recovery, decisions] = z
+      .tuple([rows.length(4), rows.length(3)])
+      .parse(JSON.parse(result.join("\n")));
+    for (const [applied, same, clear] of recovery)
+      assert.equal(
+        shouldClearDraft(applied, "sent", same ? "sent" : "edited"),
+        clear,
+      );
+    for (const [active, uncertain, allowed] of decisions)
+      assert.equal(canExecute(active, uncertain), allowed);
+  } else if (model === "Provider") {
     const cases = z
       .array(z.tuple([z.enum(["codex", "claude"]), z.string(), z.string()]))
       .length(6)
@@ -291,7 +321,9 @@ async function verify(model: keyof typeof models) {
         ),
         receipt,
       );
-  } else assert.equal(result.length, 0);
+  } else if (model === "Reload")
+    await replayReloads(JSON.parse(result.join("\n")));
+  else assert.equal(result.length, 0);
 }
 
 const phase = z.enum(["absent", ...phases]);

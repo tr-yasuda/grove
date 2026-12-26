@@ -1,6 +1,7 @@
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
-import { pullRequest } from "../modules/github/pulls.ts";
+import { actionSchema } from "../modules/github/actions.ts";
+import { linkSchema, repository } from "../modules/github/links.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
@@ -11,6 +12,7 @@ import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
   flushDraftStorage: () => void;
+  reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
@@ -46,7 +48,42 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  githubLocal: sessionRequest,
+  githubOverview: z.tuple([repository]),
+  githubPull: z.tuple([repository, z.int().positive(), sessionId.optional()]),
+  githubPullTarget: z.tuple([repository, z.int().positive()]),
+  githubIssue: z.tuple([repository, z.int().positive()]),
+  githubLogs: z.tuple([repository, z.int().positive(), z.int().positive()]),
+  githubBranch: z.tuple([repository, z.string().min(1)]),
+  githubViewer: z.tuple([]),
+  githubExecute: z
+    .tuple([
+      sessionId,
+      repository,
+      actionSchema,
+      z.int().positive().optional(),
+      z.uuid().optional(),
+    ])
+    .refine(
+      ([, , action, viewer]) =>
+        ["push", "pushToPull"].includes(action.kind) === (viewer === undefined),
+    ),
+  githubAcknowledge: z.tuple([sessionId, referenceId, z.boolean().optional()]),
+  githubCreate: z
+    .tuple([
+      sessionId,
+      repository,
+      z.enum(["pull", "issue"]),
+      z.int().positive(),
+      z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+    ])
+    .refine(([, , kind, , sha]) => (kind === "pull") === !!sha),
+  githubLink: z.tuple([sessionId, linkSchema.nullable()]),
   flushDraftStorage: z.tuple([]),
+  reloadRenderer: z.tuple([]),
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
@@ -64,6 +101,7 @@ const requestSchemas = {
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
   create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
+  initialDraftStored: sessionRequest,
   detail: z.tuple([sessionId, cursor]),
   usageHistory: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
@@ -120,7 +158,6 @@ const requestSchemas = {
   partialLast: sessionRequest,
   partialUndo: z.tuple([sessionId, z.uuid()]),
   plan: z.tuple([planOperation]),
-  githubPull: z.tuple([sessionId, pullRequest]),
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   changes: z.tuple([

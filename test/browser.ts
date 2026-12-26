@@ -9,7 +9,9 @@ import {
   constants,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -223,13 +225,83 @@ try {
   assert.match(anchor.code, /Hi/);
   if (process.env.GROVE_SCREENSHOT)
     await page.screenshot({ path: process.env.GROVE_SCREENSHOT });
-  await el("submit-review").click();
-  await waitText(line, /world!/);
+  const markReviewed = page.getByRole("button", {
+    name: "この版をレビュー済みにする",
+  });
+  const allChanges = page.getByRole("button", {
+    name: "すべての変更",
+    exact: true,
+  });
+  const refreshChanges = page.getByTitle("変更を再読み込み", { exact: true });
+  const comparisonBase = page.getByLabel("比較元", { exact: true });
+  const originalLines = page.locator(".original .view-lines").first();
+  const sinceReview = page.getByRole("button", { name: "前回レビュー以降" });
+  assert.equal(await sinceReview.count(), 0);
+  await markReviewed.click();
+  await sinceReview.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByText("選択した2つの版に差分はありません", { exact: true })
+    .waitFor();
+  await allChanges.click();
+  await waitText(line, /Hi/);
+  const receivedReviewLog = join(scratch, "review-receipts.jsonl");
+  const reviewReceipts = () =>
+    readFileSync(receivedReviewLog, "utf8").trim().split("\n");
+  process.env.GROVE_FIXTURE_REVIEW_LOG = receivedReviewLog;
+  process.env.GROVE_FIXTURE_DISCONNECT_REVIEW = "1";
+  await page.getByRole("button", { name: "修正を依頼 · 1" }).click();
+  await waitText(el("state"), /^失敗$/);
+  await waitText(el("note"), /送信結果不明/);
+  const [firstReceipt] = reviewReceipts();
+  assert.ok(firstReceipt.includes(note));
+  assert.equal(reviewReceipts().length, 1);
+  delete process.env.GROVE_FIXTURE_DISCONNECT_REVIEW;
+
+  service.store.db.close();
+  service = new Service(db, notify);
+  await page.reload();
+  await waitText(el("state"), /^失敗$/);
+  await waitText(el("note"), /送信結果不明/);
+  await waitText(el("note"), note);
   await waitText(page.locator(".stream article.user strong"), /修正依頼/);
-  await page.getByLabel("比較元", { exact: true }).selectOption(anchor.target);
-  await waitText(page.locator(".original .view-lines").first(), /Hi/);
+  await waitText(line, /Hi/);
+  assert.equal(await service.api.read(id, "hello.ts"), anchor.code + "\n");
+  assert.equal(service.tasks.size, 0);
+  assert.deepEqual(reviewReceipts(), [firstReceipt]);
+  const confirmResend = page.getByRole("button", { name: "再送を確認 · 1" });
+  await confirmResend.focus();
+  if (process.env.GROVE_REVIEW_RECOVERY_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.GROVE_REVIEW_RECOVERY_SCREENSHOT,
+    });
+  const cancellation = page.waitForEvent("dialog");
+  const openConfirmation = page.keyboard.press("Enter");
+  const cancelled = await cancellation;
+  assert.match(cancelled.message(), /履歴と差分/);
+  await cancelled.dismiss();
+  await openConfirmation;
+  await waitText(el("note"), /送信結果不明/);
+  assert(
+    await confirmResend.evaluate((button) => document.activeElement === button),
+  );
+  assert.equal(service.tasks.size, 0);
+  assert.deepEqual(reviewReceipts(), [firstReceipt]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.keyboard.press("Enter");
+  await waitText(line, /world!/);
+  const comparisonTarget = page.getByLabel("比較先", { exact: true });
+  await comparisonTarget.selectOption(anchor.target);
+  await sinceReview.click();
+  assert.equal(await comparisonTarget.inputValue(), "");
+  await refreshChanges.click();
+  assert.equal(await comparisonBase.inputValue(), anchor.target);
+  await waitText(originalLines, /Hi/);
   if (process.env.GROVE_COMPARE)
     await page.screenshot({ path: process.env.GROVE_COMPARE });
+  await comparisonBase.selectOption("");
+  await comparisonBase.selectOption(anchor.target);
+  await waitText(originalLines, /Hi/);
   await page.getByTitle("統合表示", { exact: true }).click();
   await page
     .locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
@@ -238,9 +310,34 @@ try {
   await waitText(line, /world!/);
   await waitText(el("state"), /^完了$/);
   assert(service.api.detail(id).notes[0].sent > 0);
+  assert.equal(await page.locator(".stream article.user strong").count(), 2);
+  assert.deepEqual(reviewReceipts(), [firstReceipt, firstReceipt]);
+  delete process.env.GROVE_FIXTURE_REVIEW_LOG;
   service.store.db.close();
   service = new Service(db, notify);
   await page.reload();
+  await page.setViewportSize({ width: 1020, height: 660 });
+  await sinceReview.click();
+  await waitText(originalLines, /Hi/);
+  const mainFile = join(reserved.cwd, "main.ts");
+  writeFileSync(mainFile, "// External edit\n");
+  await markReviewed.click();
+  await refreshChanges.click();
+  await waitText(line, /External/);
+  assert.deepEqual(
+    await page
+      .getByTestId("change")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("title"))),
+    ["main.ts"],
+  );
+  writeFileSync(mainFile, "// Initial file\n");
+  await refreshChanges.click();
+  await page
+    .getByText("選択した2つの版に差分はありません", { exact: true })
+    .waitFor();
+  await page.setViewportSize({ width: 1536, height: 960 });
+  await allChanges.click();
+  assert.equal(await comparisonBase.inputValue(), "");
   await page.getByRole("button", { name: /^レビュー 1/ }).click();
   await waitText(el("state"), /^完了$/);
   await waitText(el("note"), note);
@@ -349,6 +446,15 @@ try {
   );
   await page.keyboard.press("Escape");
   await switchLanguage("en", /^Completed$/);
+  await page.setViewportSize({ width: 1020, height: 660 });
+  await page.getByRole("button", { name: /^Changes [0-9]+$/ }).click();
+  await page.getByRole("button", { name: "Since last review" }).click();
+  await waitText(line, /local\s+edit/);
+  await page
+    .getByRole("button", { name: "Mark this version as reviewed" })
+    .waitFor();
+  await page.getByRole("button", { name: "All changes", exact: true }).click();
+  await page.setViewportSize({ width: 1536, height: 960 });
   assert.equal(await grip.getAttribute("aria-valuenow"), String(width + 12));
   await grip.focus();
   await page.keyboard.press("Control+Shift+p");
@@ -381,6 +487,54 @@ try {
   await chooseProject(page, service, repo);
   const { reviewLargeChange } = await import("./large-review-journey.ts");
   await reviewLargeChange(page, service, repo);
+  const gitOnly = join(scratch, "git-only");
+  mkdirSync(gitOnly);
+  symlinkSync(
+    execFileSync("/bin/sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim(),
+    join(gitOnly, "git"),
+  );
+  const fixturePath = process.env.PATH;
+  for (const [name, guidance] of [
+    ["CLI 未導入", "codex --version"],
+    ["認証拒否", "codex login status"],
+  ] as const) {
+    const session = await service.api.create(repo, name);
+    await page.reload();
+    await page.locator(".sessions button").filter({ hasText: name }).click();
+    const prompt = "挨拶を書いてください";
+    try {
+      if (name === "CLI 未導入") process.env.PATH = gitOnly;
+      else process.env.GROVE_FIXTURE_REJECT_AUTH = "1";
+      await el("prompt").fill(prompt);
+      await el("send").click();
+      await waitText(el("state"), /^失敗$/);
+      await waitText(page.locator(".stream"), guidance);
+    } finally {
+      process.env.PATH = fixturePath;
+      delete process.env.GROVE_FIXTURE_REJECT_AUTH;
+    }
+    service.store.db.close();
+    service = new Service(db, notify);
+    await page.reload();
+    const previous = await page.locator(".stream article.user pre").innerText();
+    assert.equal(previous, prompt);
+    await el("prompt").fill(previous);
+    await el("send").click();
+    await waitText(el("state"), /^完了$/);
+    assert.deepEqual(
+      service.api
+        .detail(session.id)
+        .events.filter((event) => event.kind === "user")
+        .map((event) => event.text),
+      [prompt, prompt],
+    );
+    assert.match(
+      readFileSync(join(session.cwd, "hello.ts"), "utf8"),
+      /export const greeting/,
+    );
+  }
   await page.keyboard.press("Control+Alt+n");
   const provider = page.getByRole("combobox", { name: "エージェント" });
   assert.equal(await provider.inputValue(), "codex");

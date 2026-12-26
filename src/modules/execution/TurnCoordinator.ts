@@ -17,12 +17,9 @@ const TOKEN_FLUSH_MS = 120;
 // Candidates pin an existing tree. Planned turns pin the snapshot taken
 // when work starts, since the plan revision only identifies session history.
 type StartTree = string | { pinBefore: true };
-type Ask = {
+type Ask = AgentEvent & {
   approvalSeq?: number;
   id: string;
-  kind: string;
-  text: string;
-  options?: string[];
 };
 // A moved checkout can be copied back with the same .git link and ownership
 // record. Bind permissions to the directory that was present for this turn.

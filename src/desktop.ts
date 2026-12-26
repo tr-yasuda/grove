@@ -87,6 +87,7 @@ export async function start() {
     ...service.api,
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
+    reloadRenderer: () => win.loadURL(url),
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
     },
@@ -113,12 +114,14 @@ export async function start() {
         key === "compareJobs" ||
         key === "forkSession" ||
         key === "recoverSession" ||
+        key === "githubCreate" ||
+        key === "githubExecute" ||
+        key === "githubLocal" ||
         key === "reanchor" ||
         key === "createCandidates" ||
         key === "reviewCandidate" ||
         key === "partialApply" ||
         key === "partialUndo" ||
-        key === "githubPull" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&

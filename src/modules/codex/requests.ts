@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, ServerParams, RequestId } from "./protocol.ts";
+import type {
+  AgentEvent,
+  PendingPatch,
+  ServerParams,
+  RequestId,
+} from "./protocol.ts";
 
 // A truncated patch cannot be safely approved.
 const MAX_APPROVAL_PATCH_CHARS = 65_536;
@@ -15,11 +20,11 @@ export class ServerRequests {
   private prompts = new Map<string, PendingPrompt>();
   private emit: (event: AgentEvent) => void;
   private send: (message: object) => void;
-  private pendingPatches: ReadonlyMap<string, string>;
+  private pendingPatches: ReadonlyMap<string, PendingPatch>;
   constructor(
     emit: (event: AgentEvent) => void,
     send: (message: object) => void,
-    pendingPatches: ReadonlyMap<string, string>,
+    pendingPatches: ReadonlyMap<string, PendingPatch>,
   ) {
     this.emit = emit;
     this.send = send;
@@ -121,13 +126,18 @@ export class ServerRequests {
     );
     if (!approvalOptions.length) return false;
     let text = `${method + (isPermissionRequest ? "（このターンのみ）" : "")}\n${JSON.stringify(params, null, APPROVAL_JSON_INDENT)}`;
+    let fileApproval: AgentEvent["fileApproval"];
     if (method === FILE_APPROVAL) {
       const patch = params.itemId
         ? this.pendingPatches.get(params.itemId)
         : undefined;
-      if (patch && patch.length <= MAX_APPROVAL_PATCH_CHARS)
-        text += `\n${patch}`;
-      else {
+      if (patch?.json && patch.json.length <= MAX_APPROVAL_PATCH_CHARS) {
+        text += `\n${patch.json}`;
+        fileApproval = {
+          changes: patch.changes,
+          reason: typeof params.reason === "string" ? params.reason : undefined,
+        };
+      } else {
         text +=
           "\n差分を取得できないか、大きすぎて確認できないため、この変更は許可できません。";
         if (approvalOptions.includes("accept"))
@@ -136,7 +146,7 @@ export class ServerRequests {
     }
     if (!approvalOptions.length) return false;
     ask(
-      { kind: "approval", text, options: approvalOptions },
+      { kind: "approval", text, options: approvalOptions, fileApproval },
       (value, beforeReply) => {
         if (!approvalOptions.includes(value))
           throw new Error("承認の選択肢が無効です。");

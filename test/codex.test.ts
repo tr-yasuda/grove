@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -20,6 +21,58 @@ process.env.PATH =
 process.env.GROVE_FAKE = "1";
 const opts = { timeout: 6000, skip: process.platform === "win32" };
 function noop() {}
+
+test(
+  "CLI が見つからない場合は起動環境の確認を案内し、PATH を直して依頼できる",
+  opts,
+  async () => {
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = cwd;
+      await assert.rejects(
+        new Codex(cwd, noop, noop).run("unused"),
+        /codex --version.*PATH.*起動し直して/,
+      );
+    } finally {
+      process.env.PATH = originalPath;
+    }
+    const events: AgentEvent[] = [];
+    await new Codex(cwd, (event) => events.push(event), noop).run(
+      "already completed",
+    );
+    assert(
+      events.some((event) => event.kind === "delta" && event.text === "届いた"),
+    );
+  },
+);
+
+test(
+  "初期化直後に CLI の入力が閉じても未送信と分かる",
+  opts,
+  async (context) => {
+    const bin = mkdtempSync(join(tmpdir(), "grove-closed-input-"));
+    const originalPath = process.env.PATH;
+    context.onTestFinished(() => {
+      process.env.PATH = originalPath;
+      rmSync(bin, { recursive: true, force: true });
+    });
+    writeFileSync(
+      join(bin, "codex"),
+      `#!/bin/sh
+read -r initialize
+exec 0<&-
+echo '{"id":1,"result":{}}'
+exit 1
+`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = bin;
+    await assert.rejects(
+      new Codex(cwd, noop, noop).run("unused"),
+      /今回の依頼は送信されていません/,
+    );
+  },
+);
 
 test(
   "開始時のストリーム出力を重複なく受け取り、保存したスレッドIDで再開する",
@@ -123,10 +176,14 @@ test(
 );
 
 test(
-  "初期化時の応答で手順を飛ばしたり同じ手順を繰り返したりできない",
+  "起動失敗や初期化の手順違反では依頼を送らず、原因を区別する",
   opts,
   async () => {
     for (const [mode, expected] of [
+      [
+        "startup exit",
+        /終了しました（1）。.*依頼は送信されていません。.*書き込み権限/,
+      ],
       ["early thread", /初期化前/],
       ["duplicate initialize", /初期化応答が重複/],
     ] as const) {
@@ -182,10 +239,51 @@ test("ターンの失敗、通信障害、RPCエラーを区別する", opts, as
   );
   await assert.rejects(
     new Codex(cwd, noop, noop).run("disconnect"),
-    /予期せず終了しました（7）/,
+    /予期せず終了しました（7）。$/,
   );
   await assert.rejects(new Codex(cwd, noop, noop).run("error"), /Bad turn/);
 });
+
+test("認証エラーの再試行で成功した場合はログインを促さない", opts, async () => {
+  const events: AgentEvent[] = [];
+  await new Codex(cwd, (event) => events.push(event), noop).run(
+    "retry succeeded",
+  );
+  assert(
+    events.some(
+      (event) => event.kind === "warning" && event.text.includes("再試行"),
+    ),
+  );
+  assert(
+    events.every(
+      (event) =>
+        !/codex login|Upstream authentication details/.test(event.text),
+    ),
+  );
+});
+
+test.for(["authentication rejected", "HTTP 401"])(
+  "接続先が認証を拒否した場合は設定を確認する方法を案内する（%s）",
+  opts,
+  async (prompt) => {
+    const events: AgentEvent[] = [];
+    const agent = new Codex(cwd, (event) => events.push(event), noop);
+    await assert.rejects(
+      agent.run(prompt),
+      /認証.*codex login status.*認証方法/s,
+    );
+    assert(
+      events.some(
+        (event) => event.kind === "warning" && /認証/.test(event.text),
+      ),
+    );
+    assert(
+      events.every(
+        (event) => !event.text.includes("Upstream authentication details"),
+      ),
+    );
+  },
+);
 
 test(
   "パッチの内容、一時的な権限、承認要求の取り下げを反映する",
@@ -233,11 +331,13 @@ test(
         seen.push(event.id);
         if (seen.length === 1) {
           assert.match(event.text, /before prompt/);
+          assert.equal(event.fileApproval?.changes[0]?.diff, "+before prompt");
           assert.doesNotMatch(event.text, /initial/);
         } else {
           assert(revoked);
           assert.notEqual(event.id, seen[0]);
           assert.match(event.text, /after prompt/);
+          assert.equal(event.fileApproval?.changes[0]?.diff, "+after prompt");
           assert.throws(() => agent.answer(seen[0], "accept"));
           agent.answer(event.id, "accept");
         }

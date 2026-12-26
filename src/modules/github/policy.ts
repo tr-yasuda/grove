@@ -9,8 +9,7 @@ export function canMerge(
   return current && mergeable && approved && checksPassed;
 }
 
-// gh pr list may return only the first 100 checks. At the boundary we
-// cannot distinguish a complete list from one with hidden failures.
+// Keep the strict limit from the GitHub merge policy even when a total is available.
 const CHECK_LIST_LIMIT = 100;
 export function completeChecks(count: number) {
   return count > 0 && count < CHECK_LIST_LIMIT;
@@ -36,3 +35,27 @@ export async function withMerge<T>(
     pending.delete(key);
   }
 }
+
+export const branch = z
+  .string()
+  .min(1)
+  .max(255)
+  // Literal branch names only. Never expand Git's previous-checkout syntax.
+  .refine(
+    (value) =>
+      value !== "HEAD" &&
+      !value.startsWith("-") &&
+      !value.endsWith(".") &&
+      !value.includes("..") &&
+      !value.includes("@{") &&
+      !/[~^:?*[\\\p{Cs}]/u.test(value) &&
+      [...value].every(
+        (char) => char.charCodeAt(0) > 32 && char.charCodeAt(0) !== 127,
+      ) &&
+      value
+        .split("/")
+        .every(
+          (part) =>
+            part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"),
+        ),
+  );

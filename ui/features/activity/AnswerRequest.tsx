@@ -63,7 +63,33 @@ export function AnswerRequest({
         {ja(request.kind)}
         {request.approvalSeq && ` #${request.approvalSeq}`}
       </strong>
-      <pre>{request.text}</pre>
+      {request.fileApproval ? (
+        <>
+          <span> · {tr("ファイルの変更", "File changes")}</span>
+          {request.fileApproval.reason && <p>{request.fileApproval.reason}</p>}
+          {request.fileApproval.changes.map(
+            ({ path, diff, ...metadata }, index) => (
+              <section
+                key={`${index}:${path}`}
+                aria-label={path}
+                className="my-2 wrap-anywhere"
+              >
+                <strong className="whitespace-pre-wrap">{path}</strong>
+                {Object.keys(metadata).length > 0 && (
+                  <pre>{JSON.stringify(metadata)}</pre>
+                )}
+                <pre className="border-l-2 border-grove-line pl-2">{diff}</pre>
+              </section>
+            ),
+          )}
+          <details>
+            <summary>{tr("承認要求の全文", "Full approval request")}</summary>
+            <pre>{request.text}</pre>
+          </details>
+        </>
+      ) : (
+        <pre>{request.text}</pre>
+      )}
       {storageFailed && (
         <div role="alert">
           {tr(

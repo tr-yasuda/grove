@@ -11,6 +11,11 @@ import { createRequire } from "node:module";
 const electron: unknown = createRequire(import.meta.url)("electron");
 if (typeof electron !== "string") throw Error("Run this launcher via Node.js");
 const PHASE_TIMEOUT_MS = 60_000;
+execFileSync(
+  process.execPath,
+  [join(import.meta.dirname, "daily-journey.ts"), ...process.argv.slice(2)],
+  { stdio: "inherit", timeout: 2 * PHASE_TIMEOUT_MS },
+);
 const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");
 try {
@@ -34,6 +39,7 @@ try {
       ["test/desktop.mjs", ...process.argv.slice(2)],
       {
         timeout: PHASE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
         stdio: "inherit",
         env: {
           ...process.env,
@@ -49,7 +55,10 @@ try {
         },
       },
     );
-    if (electronRun.error) throw electronRun.error;
+    if (electronRun.error)
+      throw Error("起動段階 " + phase + " の試験に失敗しました。", {
+        cause: electronRun.error,
+      });
     if (phase === "crash") assert.equal(electronRun.signal, "SIGKILL");
     else
       assert.equal(

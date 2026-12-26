@@ -13,7 +13,7 @@ export async function git(
   cwd: string,
   args: string[],
   index?: string,
-  input?: string,
+  input?: string | Buffer,
 ) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)),

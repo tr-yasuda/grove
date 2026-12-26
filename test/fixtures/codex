@@ -20,6 +20,7 @@ for await (const line of createInterface({input:process.stdin})) {
   if(phase==='initialize'){
     assert.equal(method,'initialize')
     assert.ok(params.clientInfo.name)
+    if(process.env.GROVE_FIXTURE_HANDSHAKE==='startup exit') process.exit(1)
     if(process.env.GROVE_FIXTURE_HANDSHAKE==='early thread'){
       send({id:2,result:{thread:{id:threadId},cwd:process.cwd()}})
       continue
@@ -89,6 +90,19 @@ for await (const line of createInterface({input:process.stdin})) {
     }
     send({id,result:{turn:{id:turnId,status:'inProgress'}}})
     notify('turn/started',{turn:{id:turnId,status:'inProgress'}})
+    if(text==='retry succeeded'){
+      notify('error',{error:{message:'Upstream authentication details',codexErrorInfo:'unauthorized'},willRetry:true})
+      finish()
+      continue
+    }
+    if(text==='authentication rejected' || text==='HTTP 401' || process.env.GROVE_FIXTURE_REJECT_AUTH==='1'){
+      const codexErrorInfo=text==='HTTP 401' ? {httpConnectionFailed:{httpStatusCode:401}} : 'unauthorized'
+      const error={message:'Upstream authentication details',codexErrorInfo}
+      notify('error',{error:text==='HTTP 401' ? {...error,codexErrorInfo:{responseStreamDisconnected:{httpStatusCode:401}}} : error,willRetry:text==='HTTP 401'})
+      notify('turn/completed',{turn:{id:turnId,status:'failed',error}})
+      continue
+    }
+    if(process.env.GROVE_FIXTURE_DISCONNECT_REVIEW==='1' && text.startsWith('\n次のレビュー指摘に対応してください。')) process.exit(37)
     if(text==='append then crash'){
       writeFileSync('initial.ts','// appended\n',{flag:'a'})
       process.exit(37) // No item/completed or turn/completed.

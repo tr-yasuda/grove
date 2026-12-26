@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useSubmission } from "./useSubmission.ts";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import {
@@ -11,6 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
+
 import { Activity } from "./Activity.tsx";
 import { deferred } from "../../../test/deferred.ts";
 import { useWorkspaceKeys } from "../workspace/useWorkspaceKeys.ts";
@@ -431,6 +433,106 @@ it("ほかのセッションへ移動中の失敗は送信元にだけ表示し�
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("GitHub を開いて戻っても送信前の下書きとフォーカスを保つ", async () => {
+  const invoke = vi.fn().mockResolvedValue({ repositories: [] });
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  render(
+    <Activity
+      session={{
+        id: "git-session",
+        name: "work",
+        repo: "repo",
+        cwd: "tree",
+        base: "base",
+        state: "ready",
+        archived: 0,
+      }}
+      detail={{ events: [], asks: [], notes: [], points: [] }}
+      rev="revision"
+      page={vi.fn()}
+      open={vi.fn()}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.change(screen.getByTestId("prompt"), {
+    target: { value: "書きかけ" },
+  });
+  const log = screen.getByRole("log");
+  Object.defineProperty(log, "scrollHeight", { value: 1200 });
+  log.scrollTop = 420;
+  fireEvent.scroll(log);
+  fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+  fireEvent.click(await screen.findByRole("button", { name: /閉じる|Close/ }));
+  expect(screen.getByRole("log").scrollTop).toBe(420);
+  expect(screen.getByDisplayValue("書きかけ")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "GitHub" }),
+  );
+  expect(invoke.mock.calls.some(([key]) => key === "run")).toBe(false);
+});
+
+it.each([null, "編集済み", ""])(
+  "Issue の初期下書きは手元の入力がない場合だけ復元する（%s）",
+  async (saved) => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("grove", { invoke });
+    HTMLElement.prototype.scrollTo = vi.fn();
+    const id = "from-issue-" + String(saved);
+    if (saved !== null)
+      localStorage.setItem("draft" + id, JSON.stringify(saved));
+    const panel = render(
+      <Activity
+        session={{
+          id: id,
+          name: "work",
+          repo: "repo",
+          cwd: "tree",
+          base: "base",
+          state: "ready",
+          archived: 0,
+        }}
+        detail={{ events: [], asks: [], notes: [], points: [] }}
+        rev="rev"
+        page={vi.fn()}
+        open={vi.fn()}
+      />,
+    );
+    panel.rerender(
+      <Activity
+        session={{
+          id: id,
+          name: "work",
+          repo: "repo",
+          cwd: "tree",
+          base: "base",
+          state: "ready",
+          archived: 0,
+        }}
+        detail={{
+          events: [],
+          asks: [],
+          notes: [],
+          points: [],
+          initialDraft: { id: id, body: "Issue #8 本文" },
+        }}
+        rev="rev"
+        page={vi.fn()}
+        open={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
+      saved ?? "Issue #8 本文",
+    );
+    expect(
+      invoke.mock.calls.filter(([key]) => key === "initialDraftStored"),
+    ).toHaveLength(saved === null ? 0 : 1);
+    expect(localStorage.getItem("draft" + id)).toBe(
+      JSON.stringify(saved ?? "Issue #8 本文"),
+    );
+  },
+);
+
 it.each([
   ["claude", "Claude Code"],
   ["codex", "Codex"],
@@ -536,3 +638,31 @@ it.each([
     expect(document.activeElement).toBe(expected);
   },
 );
+
+it("容量不足の間に編集した Issue の下書きを開き直したときに再保存する", async () => {
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  vi.spyOn(window, "alert").mockImplementation(() => {});
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw Error("quota");
+    });
+  const openDraft = () =>
+    renderHook(() => useSubmission("retry-issue", "初期本文"));
+  try {
+    const first = openDraft();
+    act(() => first.result.current.setDraft("最新の編集"));
+    expect(invoke).not.toHaveBeenCalled();
+    first.unmount();
+    storage.mockRestore();
+    const second = openDraft();
+    expect(second.result.current.draft).toBe("最新の編集");
+    expect(localStorage.getItem("draftretry-issue")).toBe(
+      JSON.stringify("最新の編集"),
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

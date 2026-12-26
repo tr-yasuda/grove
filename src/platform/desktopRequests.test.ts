@@ -21,6 +21,7 @@ const service = new Service(":memory:", () => {});
 const handlers = {
   ...service.api,
   flushDraftStorage: vi.fn(),
+  reloadRenderer: vi.fn(async () => {}),
   setDialogLanguage: vi.fn(),
   pluginCatalog: vi.fn(async () => "[]"),
   choose: vi.fn(async () => undefined),
@@ -54,10 +55,26 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
     flushDraftStorage: [false],
+    reloadRenderer: ["https://example.invalid/"],
     setDialogLanguage: ["unknown"],
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    githubLocal: [],
+    githubOverview: ["owner/.."],
+    githubPullTarget: ["owner/repo", 0],
+    githubIssue: ["owner/project", -1],
+    githubPull: ["owner/project", 1.1],
+    githubLogs: ["owner/project", 1],
+    githubBranch: ["owner/project", ""],
+    githubViewer: ["unexpected"],
+    githubExecute: [sessionId, "owner/project", { kind: "merge", number: 1 }],
+    githubAcknowledge: [sessionId, ""],
+    githubCreate: [sessionId, "owner/project", "pull", 1],
+    githubLink: [
+      sessionId,
+      { repo: "../bad", number: 1, ci: "", unresolved: 0 },
+    ],
     pendingSessions: [1],
     recoverSession: [false],
     forgetPendingSession: [],
@@ -69,6 +86,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     forkHistory: [sessionId, -1],
     rename: [sessionId, null],
     archive: [sessionId, "false"],
+    initialDraftStored: [],
     detail: [sessionId, Number.NaN],
     usageHistory: [sessionId, -1],
     history: [-1],
@@ -99,7 +117,6 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     partialLast: [],
     partialUndo: [sessionId, "bad"],
     plan: [{ kind: "start", limit: 0 }],
-    githubPull: [sessionId, { kind: "merge" }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
@@ -173,4 +190,24 @@ it("Gitの両オブジェクト形式を受け付け、不正なレビュー項�
   expect(note).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
   expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);
+});
+
+it("旧画面のコミット要求を実行前に拒否する", () => {
+  const execute = vi
+    .spyOn(handlers, "githubExecute")
+    .mockRejectedValue(Error("unexpected"));
+  expect(() =>
+    dispatchDesktopRequest(handlers, "githubExecute", [
+      sessionId,
+      "owner/repo",
+      {
+        kind: "commit",
+        branch: "main",
+        head: "a".repeat(40),
+        tree: "b".repeat(40),
+        message: "test",
+      },
+    ]),
+  ).toThrow("引数が不正");
+  expect(execute).not.toHaveBeenCalled();
 });

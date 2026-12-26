@@ -1,6 +1,7 @@
 import { tr } from "../../shared/ja.ts";
 import { submissionResult } from "./submissionResult.ts";
-import { useState, useSyncExternalStore } from "react";
+import { call } from "../../shared/bridge.ts";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import {
   readPreference,
   writePreference,
@@ -8,6 +9,9 @@ import {
 
 // Retain only pending requests, unsaved drafts and failures that occurred
 // off screen. The next subscriber takes ownership of any unseen failure.
+// Electron flushStorageData schedules a write. Only a later launch can
+// confirm the initial text survived without relying on the renderer cache.
+const seededHere = new Set<string>();
 const retained = new Map<string, SessionSubmission>();
 type Snapshot = { draft: string; sending: boolean; failure: string };
 class SessionSubmission {
@@ -48,6 +52,21 @@ class SessionSubmission {
     for (const listener of this.listeners) listener();
   }
 
+  restoreInitialDraft(text: string) {
+    const saved = readPreference(this.key);
+    if (!this.editVersion && typeof saved !== "string") {
+      seededHere.add(this.key);
+      this.edit(text);
+    } else if (!this.stored) {
+      this.stored = writePreference(this.key, this.snapshot.draft);
+    }
+    return (
+      !seededHere.has(this.key) &&
+      !this.editVersion &&
+      typeof saved === "string"
+    );
+  }
+
   edit = (draft: string) => {
     this.editVersion++;
     this.stored = writePreference(this.key, draft);
@@ -83,10 +102,22 @@ class SessionSubmission {
 }
 
 // Activity is keyed by session. Resolve a retained request again on remount.
-export function useSubmission(sessionId: string) {
+export function useSubmission(sessionId: string, initialDraft?: string) {
   const [submission] = useState(
     () => retained.get("draft" + sessionId) ?? new SessionSubmission(sessionId),
   );
+  useLayoutEffect(() => {
+    if (!initialDraft) return;
+    if (!submission.restoreInitialDraft(initialDraft)) return;
+    void call("initialDraftStored", sessionId).catch(() => {
+      window.alert(
+        tr(
+          "初期下書きの保存を確認できませんでした。再度開くと保存を再試行します。",
+          "Could not confirm draft storage. Reopen this session to retry.",
+        ),
+      );
+    });
+  }, [sessionId, initialDraft, submission]);
   const snapshot = useSyncExternalStore(
     submission.subscribe,
     submission.getSnapshot,

@@ -2,7 +2,6 @@ import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
 import { usePlugins } from "./features/plugins/registry.ts";
 import { Plan } from "./features/planning/Plan.tsx";
-import { PullPanel } from "./features/github/PullPanel.tsx";
 import {
   PluginResult,
   type Invocation,
@@ -264,13 +263,6 @@ function App() {
         </button>
         <button
           type="button"
-          disabled={!selectedSession}
-          onClick={() => showModal("GitHub")}
-        >
-          GitHub
-        </button>
-        <button
-          type="button"
           disabled={!selectedSession || !!selectedSession.archived}
           onClick={() => showModal("Dependencies")}
         >
@@ -366,8 +358,9 @@ function App() {
               session: id,
               base: canvas.base,
               defaultBase: selectedSession?.base ?? "",
-              target: canvas.rev,
-              from: setBaseRevision,
+              target: comparisonReady ? canvas.rev : "",
+              pinnedTarget: !!target,
+              from: compare,
             }}
             key={JSON.stringify([id, editing])}
             editing={editing}
@@ -387,6 +380,7 @@ function App() {
         />
         {selectedSession ? (
           <Activity
+            onCreated={activateSession}
             promptShortcut={bindings["Focus prompt"]}
             key={id}
             detail={detail}
@@ -423,6 +417,7 @@ function App() {
             sessionName={selectedSession?.name}
             base={selectedSession?.base}
             worktree={meta?.rev}
+            stagedChangesDiffer={meta?.stagedChangesDiffer}
             split={split}
             divide={setSplit}
             old={baseRevision}
@@ -491,12 +486,6 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
-          ) : modal === "GitHub" ? (
-            <PullPanel
-              key={id}
-              id={id}
-              disabled={active || !!selectedSession?.archived}
-            />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
@@ -554,6 +543,7 @@ function App() {
               <h3>{ja(modal)}</h3>
               {modal === "Key bindings" ? (
                 <Settings
+                  hasOpenedTerminal={openedTerminals.length > 0}
                   dirty={canvas.dirty.current}
                   bindings={bindings}
                   bind={setBindings}

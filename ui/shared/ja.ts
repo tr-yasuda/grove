@@ -1,10 +1,11 @@
-export const english = (() => {
+export function savedLocale() {
   try {
-    return localStorage.getItem("grove.locale") === "en";
+    return localStorage.getItem("grove.locale") === "en" ? "en" : "ja";
   } catch {
-    return false;
+    return "ja";
   }
-})();
+}
+export const english = savedLocale() === "en";
 export const tr = (ja: string, en: string) => (english ? en : ja);
 
 // Stable identifiers also appear in saved shortcuts and provider messages.

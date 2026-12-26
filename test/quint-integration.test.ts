@@ -81,9 +81,9 @@ it(
     writeFileSync(join(cwd, path), source);
     await run("typecheck");
     expect(app.api.detail(id).events.at(-1)?.text).toContain("変わりました");
-    // A private Git index inherits assume-unchanged from the checkout.
-    execFileSync("git", ["update-index", "--assume-unchanged", path], { cwd });
-    writeFileSync(join(cwd, path), source.replace("x<2", "x<5"));
+    // Git normalizes CRLF in its snapshot while Quint reads the working copy.
+    writeFileSync(join(cwd, ".gitattributes"), "*.qnt text eol=lf\n");
+    writeFileSync(join(cwd, path), source.replaceAll("\n", "\r\n"));
     const [updated] = await app.api.quintChecks(id, path, "safe");
     const before = app.store.events(id).length;
     app.api.run(id, "", [], updated.key);

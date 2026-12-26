@@ -13,7 +13,7 @@ import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
 
 test(
-  "セッション間のマージで競合した全ステージを再起動後も保持し、解消結果を各スナップショットと比較できる",
+  "競合の全ステージを再起動後も保持し、元の作業を残して解消結果を統合し、各版と比較できる",
   { timeout: 30000 },
   async (context) => {
     const root = mkdtempSync(join(tmpdir(), "grove-merge-"));
@@ -47,6 +47,23 @@ test(
       ours = "dark\n",
       resolved = "light + dark\n";
     commit(repo, base);
+    const initialHead = git(repo, "rev-parse", "HEAD");
+    const integration = join(root, "integration");
+    git(repo, "switch", "-qc", "personal");
+    git(repo, "worktree", "add", "-q", integration, "main");
+    writeFileSync(join(repo, path), "staged\n");
+    git(repo, "add", path);
+    writeFileSync(join(repo, path), "editing\n");
+    writeFileSync(join(repo, "draft"), "untracked\n");
+    const index = join(repo, ".git", "index");
+    const initialIndex = readFileSync(index);
+    function checkOriginal() {
+      assert.equal(git(repo, "branch", "--show-current").trim(), "personal");
+      assert.equal(git(repo, "rev-parse", "HEAD"), initialHead);
+      assert.deepEqual(readFileSync(index), initialIndex);
+      assert.equal(readFileSync(join(repo, path), "utf8"), "editing\n");
+      assert.equal(readFileSync(join(repo, "draft"), "utf8"), "untracked\n");
+    }
     const a = await app.api.create(repo, "A");
     const b = await app.api.create(repo, "B");
     commit(a.cwd, theirs);
@@ -54,7 +71,7 @@ test(
     const incoming = await app.api.inspect(a.id);
     const before = await app.api.inspect(b.id);
     const historyA = app.api.detail(a.id);
-    git(repo, "merge", "--ff-only", incoming.head);
+    git(integration, "merge", "--ff-only", incoming.head);
     const inB = (...args: string[]) => git(b.cwd, ...args);
     assert.throws(() => inB("merge", "main"), { status: 1 });
     const unmerged = () => inB("ls-files", "--unmerged", "-z");
@@ -71,6 +88,7 @@ test(
     assert.match(markers, /^<<<<<<< /m);
     assert.ok(markers.includes(ours) && markers.includes(theirs));
     const checkConflict = () => {
+      checkOriginal();
       assert.equal(unmerged(), stages);
       assert.equal(file(), markers);
       assert.equal(inB("rev-parse", "MERGE_HEAD").trim(), incoming.head);
@@ -111,10 +129,34 @@ test(
     }
     assert.equal(file(), resolved);
     assert.deepEqual(app.api.detail(a.id), historyA);
-    for (const cwd of [repo, a.cwd]) {
+    for (const cwd of [integration, a.cwd]) {
       assert.equal(git(cwd, "rev-parse", "HEAD").trim(), incoming.head);
       assert.equal(git(cwd, "status", "--porcelain"), "");
       assert.equal(readFileSync(join(cwd, path), "utf8"), theirs);
     }
+    git(integration, "merge", "--ff-only", after.head);
+    app.api.archive(a.id, true);
+    app.api.archive(b.id, true);
+    app.store.db.close();
+    app = open();
+    const sessions = app.api.list();
+    for (const { id, cwd } of [a, b]) {
+      assert.equal(sessions.find((session) => session.id === id)?.archived, 1);
+      assert.equal(git(cwd, "status", "--porcelain"), "");
+    }
+    assert.equal(readFileSync(join(a.cwd, path), "utf8"), theirs);
+    assert.equal(git(integration, "rev-parse", "HEAD").trim(), after.head);
+    assert.equal(git(integration, "status", "--porcelain"), "");
+    assert.equal(readFileSync(join(integration, path), "utf8"), resolved);
+    assert.equal(file(), resolved);
+    assert.deepEqual(app.api.detail(a.id), historyA);
+    assert.deepEqual(
+      await app.api.diff(b.id, conflict.rev, after.rev, path, path),
+      {
+        before: markers,
+        after: resolved,
+      },
+    );
+    checkOriginal();
   },
 );
