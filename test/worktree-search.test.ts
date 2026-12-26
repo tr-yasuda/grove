@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -265,4 +266,237 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       timeout: ownerProbeFallbackMs + 1000,
     });
   }
+});
+
+it("作業ツリーの変更ファイルにあるコメントを種類・本文・パスで絞り込める", async (context) => {
+  const { api, session } = await checkout(context);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: session.cwd });
+  const write = (path: string, text: string) =>
+    writeFileSync(join(session.cwd, path), text);
+  const worktree = (marker: "all" | "TODO" | "FIXME", filter = "") =>
+    api.searchTodos(session.id, { scope: "worktree", marker, filter });
+  write("unchanged.ts", "// TODO: 初期の集計\n");
+  git("add", "unchanged.ts");
+  git(...testGitIdentity, "commit", "-qm", "source");
+  const task = await api.create(session.cwd, "変更を調べる");
+  const changed = (marker: "all" | "TODO" | "FIXME", filter = "") =>
+    api.searchTodos(task.id, { scope: "changed", marker, filter });
+  for (const cwd of [session.cwd, task.cwd]) {
+    writeFileSync(join(cwd, "receipts.ts"), "/* fixme: 集計する */\n");
+    writeFileSync(join(cwd, "summary.ts"), "// TODO: 要約する\n");
+    writeFileSync(
+      join(cwd, "component.tsx"),
+      "const label = `// TODO: テンプレート`;\n" +
+        "const pattern = /[//TODO]/;\n" +
+        'const label2 = "// FIXME: 文字列";\n' +
+        "const view = <div> // FIXME: JSX テキスト </div>;\n" +
+        "const checked = <div>{/* TODO: JSX コメント */}</div>;\n" +
+        "const TODO_LIMIT = 1; // TODOLIMIT\n",
+    );
+  }
+  execFileSync("git", ["add", "receipts.ts"], { cwd: task.cwd });
+  execFileSync("git", [...testGitIdentity, "commit", "-qm", "receipts"], {
+    cwd: task.cwd,
+  });
+  expect(
+    (await worktree("all", "集計")).matches.map(({ path }) => path).sort(),
+  ).toEqual(["receipts.ts", "unchanged.ts"]);
+  expect((await changed("FIXME", "RECEIPTS")).matches).toMatchObject([
+    { path: "receipts.ts", line: 1, column: 4, match: "fixme" },
+  ]);
+  expect(
+    (await changed("all")).matches.map(({ path, line }) => [path, line]),
+  ).toEqual([
+    ["receipts.ts", 1],
+    ["component.tsx", 5],
+    ["summary.ts", 1],
+  ]);
+});
+
+it("TODO の続きは元の検索条件と同じファイル版のときにだけ表示し、上限外のファイル数を知らせる", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+    root,
+  } = await checkout(context);
+  const filters = { scope: "worktree", marker: "all", filter: "" } as const;
+  writeFileSync(join(cwd, ".gitignore"), "*.ignored.ts\n");
+  writeFileSync(join(cwd, "00.ignored.ts"), "// TODO: 無視設定の対象\n");
+  writeFileSync(join(cwd, "01-large.ts"), "// TODO: " + "x".repeat(512 * 1024));
+  writeFileSync(join(cwd, "02-binary.ts"), "// TODO: バイナリ\0");
+  writeFileSync(
+    join(cwd, "03-broken.ts"),
+    "// TODO: 構文を解析できない\nconst x = '",
+  );
+  writeFileSync(join(root, "outside.ts"), "// TODO: 作業ツリーの外\n");
+  symlinkSync(join(root, "outside.ts"), join(cwd, "04-link.ts"));
+  const path = join(cwd, "05-comments.ts");
+  const content = "// TODO: 点検する\n".repeat(101);
+  writeFileSync(path, content);
+
+  const first = await api.searchTodos(id, filters);
+  expect(first.omitted).toBe(3);
+  expect(first.matches).toHaveLength(100);
+  expect(first.matches.every((match) => match.path === "05-comments.ts")).toBe(
+    true,
+  );
+  expect(first.limit).toBe("matches");
+  const cursor = first.next;
+  expect(cursor?.file).toMatchObject({ line: 101 });
+  expect((await api.searchTodos(id, filters, cursor)).matches).toMatchObject([
+    { path: "05-comments.ts", line: 101, column: 4 },
+  ]);
+  expect(
+    (await api.searchTodos(id, { ...filters, marker: "FIXME" }, cursor))
+      .changed,
+  ).toBe(true);
+  expect((await api.searchText(id, "todo-comments", cursor)).changed).toBe(
+    true,
+  );
+
+  writeFileSync(path, "\n" + content);
+  expect((await api.searchTodos(id, filters, cursor)).changed).toBe(true);
+});
+
+it("TODO の検索を閉じると、同じ作業ツリーで待機している保存が進む", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context);
+  const path = "a.ts";
+  writeFileSync(join(cwd, path), "// TODO: 旧版\n");
+  const enteredScan = deferred<void>();
+  const finishRead = deferred<void>();
+  const readCheckedBytes = checkedFiles.readCheckedBytes;
+  const reads = vi
+    .spyOn(checkedFiles, "readCheckedBytes")
+    .mockImplementation(async (file) => {
+      if (file.file === join(cwd, path)) {
+        enteredScan.resolve();
+        await finishRead.promise;
+      }
+      return readCheckedBytes(file);
+    });
+  context.onTestFinished(() => {
+    finishRead.resolve();
+    reads.mockRestore();
+  });
+
+  const request = "2e2f9218-093d-4bf3-b1cd-4f790d319d7e";
+  const filters = { scope: "worktree", marker: "all", filter: "" } as const;
+  const closed = api
+    .searchTodos(id, filters, undefined, request)
+    .catch((error: unknown) => error);
+  await enteredScan.promise;
+  const save = api.write(id, path, "// TODO: 旧版\n", "// TODO: 保存した版\n");
+  api.cancelTextSearch(id, request);
+  const next = api.searchTodos(
+    id,
+    filters,
+    undefined,
+    "75294315-a68a-46c2-9c85-c1371a25f773",
+  );
+  finishRead.resolve();
+  await save;
+  expect(await closed).toMatchObject({ name: "AbortError" });
+  expect((await next).matches).toMatchObject([
+    { path, line: 1, after: ": 保存した版" },
+  ]);
+});
+
+it("assume-unchanged のファイルを変更範囲から落とさず、実 index の内容と設定を保持する", async (context) => {
+  const { api, root } = await checkout(context);
+  const repo = join(root, "repo");
+  const path = "source.ts";
+  writeFileSync(join(repo, path), "// 初期の内容\n");
+  execFileSync("git", ["add", path], { cwd: repo });
+  execFileSync("git", [...testGitIdentity, "commit", "-qm", "source"], {
+    cwd: repo,
+  });
+  const { id, cwd } = await api.create(repo, "編集を調べる");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd });
+  git("update-index", "--assume-unchanged", "--", path);
+  const indexPath = git(
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  )
+    .toString("utf8")
+    .trim();
+  const before = readFileSync(indexPath);
+  writeFileSync(join(cwd, path), "// FIXME: 確認が必要\n");
+
+  const result = await api.searchTodos(id, {
+    scope: "changed",
+    marker: "all",
+    filter: "",
+  });
+  expect(result.matches).toMatchObject([{ path, line: 1, match: "FIXME" }]);
+  expect(readFileSync(indexPath)).toEqual(before);
+  expect(git("ls-files", "-v", "--", path).toString("utf8")).toBe(
+    "h source.ts\n",
+  );
+});
+
+it("ブロックコメントの説明を、その直前の TODO や FIXME で検索する", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context);
+  writeFileSync(
+    join(cwd, "tasks.ts"),
+    "/** TODO: 請求\n * 領収書を確かめる\n * FIXME: 返金\n * 記録の担当者を調べる\n */",
+  );
+  const find = async (filter: string) => {
+    const result = await api.searchTodos(id, {
+      scope: "worktree",
+      marker: "all",
+      filter,
+    });
+    return result.matches.map(({ line, match }) => [line, match]);
+  };
+  expect(await find("領収書")).toEqual([[1, "TODO"]]);
+  expect(await find("担当者")).toEqual([[3, "FIXME"]]);
+});
+
+it("skip-worktree の付いた実在ファイルを探し、欠けたファイルと実 index を変えない", async (context) => {
+  const { api, root } = await checkout(context);
+  const repo = join(root, "repo");
+  writeFileSync(join(repo, "visible.ts"), "// 初期の内容\n");
+  writeFileSync(join(repo, "missing.ts"), "// TODO: ディスクに無い内容\n");
+  execFileSync("git", ["add", "."], { cwd: repo });
+  execFileSync("git", [...testGitIdentity, "commit", "-qm", "source"], {
+    cwd: repo,
+  });
+  const { id, cwd } = await api.create(repo, "作業ツリーの内容を調べる");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd });
+  git("update-index", "--skip-worktree", "--", "visible.ts", "missing.ts");
+  const indexPath = git(
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  )
+    .toString("utf8")
+    .trim();
+  const before = readFileSync(indexPath);
+  writeFileSync(join(cwd, "visible.ts"), "// TODO: 実在する変更\n");
+  unlinkSync(join(cwd, "missing.ts"));
+
+  const result = await api.searchTodos(id, {
+    scope: "changed",
+    marker: "all",
+    filter: "",
+  });
+  expect(result.matches).toMatchObject([
+    { path: "visible.ts", line: 1, match: "TODO" },
+  ]);
+  expect(result.omitted).toBe(0);
+  expect(existsSync(join(cwd, "missing.ts"))).toBe(false);
+  expect(readFileSync(indexPath)).toEqual(before);
+  expect(
+    git("ls-files", "-v", "--", "missing.ts", "visible.ts").toString("utf8"),
+  ).toBe("S missing.ts\nS visible.ts\n");
 });
