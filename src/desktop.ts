@@ -117,6 +117,7 @@ export async function start() {
       (key === "write" ||
         key === "create" ||
         key === "compareJobs" ||
+        key === "previewTaskRerun" ||
         key === "forkSession" ||
         key === "recoverSession" ||
         key === "githubCreate" ||

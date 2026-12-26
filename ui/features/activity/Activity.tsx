@@ -6,7 +6,14 @@ import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { useSubmission } from "./useSubmission.ts";
@@ -58,6 +65,7 @@ export function Activity({
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
+  const [rerunFocusRequest, setRerunFocusRequest] = useState<symbol>();
   const previousBottom = useRef(0);
   const [providerPanel, setProviderPanel] = useState<"github" | "gitlab">();
   const returnFocus = useRef<"prompt" | "github" | "gitlab" | undefined>(
@@ -79,6 +87,9 @@ export function Activity({
     controls[returnFocus.current].current?.focus();
     returnFocus.current = undefined;
   }, [providerPanel]);
+  useLayoutEffect(() => {
+    if (rerunFocusRequest) activityViewport.current?.focus();
+  }, [rerunFocusRequest]);
   const [filter, setFilter] = useState("Activity");
   const { draftLinks, followMove } = useDraftFocus(
     sessionId,
@@ -138,6 +149,21 @@ export function Activity({
       sending ||
       !!session.archived ||
       pendingNotes.some((reviewNote) => reviewNote.delivery === "sending");
+  const rerunBlocked =
+    isRunning || sending || !!session.archived || !!detail.pendingOutcome;
+  const taskRerun = useMemo(
+    () => ({
+      session: sessionId,
+      blocked: rerunBlocked,
+      onStarted: () => {
+        setRerunFocusRequest(Symbol());
+        followLatest.current = true;
+        previousBottom.current = 0;
+        page();
+      },
+    }),
+    [sessionId, rerunBlocked, page],
+  );
   async function sendReview() {
     if (reviewBlocked || hasStaleNotes || !pendingNotes.length) return;
     const noteIds = pendingNotes.map((reviewNote) => reviewNote.id);
@@ -299,6 +325,7 @@ export function Activity({
       <div
         className="stream flex-1 px-[16px] pb-[10px]"
         role="log"
+        tabIndex={-1}
         aria-live="off"
         aria-label={ja(filter)}
         ref={activityViewport}
@@ -329,6 +356,7 @@ export function Activity({
                 events={events}
                 filter={filter}
                 observed={rev}
+                taskRerun={taskRerun}
               />
             )}
             {viewingHistory && (

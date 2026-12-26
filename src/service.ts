@@ -1,6 +1,7 @@
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
+import { taskRerunApi } from "./modules/build/rerun.ts";
 import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
@@ -122,6 +123,14 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         notify: this.notify,
       }),
+      ...taskRerunApi(
+        this.store,
+        (id) => {
+          delivery.assertIdle(id);
+          return this.turns.requireIdleSession(id);
+        },
+        (id, key, rerunTree) => run(id, "", [], key, [], { rerunTree }),
+      ),
       run,
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
