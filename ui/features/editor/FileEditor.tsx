@@ -29,6 +29,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import {
@@ -92,7 +93,9 @@ export function FileEditor(props: FileEditorProps) {
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
+  const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
+  const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
   const draftSummary = useRef<HTMLElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -478,6 +481,16 @@ export function FileEditor(props: FileEditorProps) {
           ))}
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {isPnpmLockfile && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={pnpmPathsOpen}
+            onClick={() => setPnpmPathsOpen((open) => !open)}
+          >
+            {pnpmPathsLabel()}
+          </button>
+        )}
         {onSave && props.historyPoints && (
           <button
             className={editorAction}
@@ -626,6 +639,15 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {tools.panel}
       {symbols.panel}
+      {isPnpmLockfile && pnpmPathsOpen && (
+        <PnpmPathsPanel
+          editorRef={editing}
+          close={() => {
+            setPnpmPathsOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
       {xpathOpen && (
         <XPathPanel
           editorRef={editing}
