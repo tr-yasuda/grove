@@ -1,3 +1,4 @@
+import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
@@ -22,6 +23,7 @@ export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
+  private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
@@ -31,6 +33,7 @@ export class Service {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.composeServices = dockerComposeServices(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     const turnBusy = (id: string) =>
@@ -64,11 +67,15 @@ export class Service {
   }
   async shutdown() {
     this.resetHttpRequests();
+    this.cancelComposeRequests();
     await Promise.all([
       this.turns.shutdown(),
       this.eslint.shutdown(),
       this.prettier.shutdown(),
     ]);
+  }
+  cancelComposeRequests() {
+    this.composeServices.cancelAll();
   }
   resetHttpRequests() {
     this.http.cancelAll();
@@ -93,6 +100,7 @@ export class Service {
       return this.turns.api.run(...args);
     };
     return {
+      ...this.composeServices.api,
       plan: (op: Parameters<typeof plan>[2]) =>
         plan(
           this.store,
@@ -132,7 +140,8 @@ export class Service {
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
-        run: (id, key, tree) => run(id, "", [], key, [], tree),
+        run: (id, key, tree, moduleVersion) =>
+          run(id, "", [], key, [], tree, moduleVersion),
         blocked: (id) =>
           this.turns.isClosing ||
           this.tasks.has(id) ||
@@ -145,9 +154,12 @@ export class Service {
           delivery.assertIdle(id);
           return this.turns.requireIdleSession(id);
         },
-        (id, key, rerunTree) => run(id, "", [], key, [], { rerunTree }),
+        (id, key, rerunTree, moduleVersion) =>
+          run(id, "", [], key, [], { rerunTree }, moduleVersion),
       ),
       run,
+      runModuleTask: (id: string, key: string, moduleVersion: string) =>
+        run(id, "", [], key, [], { pinBefore: true }, moduleVersion),
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");

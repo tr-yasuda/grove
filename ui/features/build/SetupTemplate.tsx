@@ -12,6 +12,10 @@ import {
   type SetupStep,
 } from "./setup.ts";
 
+function stepLabel({ command, modulePath }: SetupStep) {
+  return modulePath ? `${modulePath} · ${command}` : command;
+}
+
 type Props = {
   repo: string;
   jobs: Job[];
@@ -50,19 +54,19 @@ export function SetupTemplate({ repo, jobs, selected, select }: Props) {
                 if (job) select(job);
               }}
             >
-              {index + 1}. {step.command}
+              {index + 1}. {stepLabel(step)}
             </button>
             <button
               type="button"
               disabled={!index}
-              aria-label={tr("上へ ", "Move up ") + step.command}
+              aria-label={tr("上へ ", "Move up ") + stepLabel(step)}
               onClick={() => update(step, "up")}
             >
               {tr("上へ", "Up")}
             </button>
             <button
               type="button"
-              aria-label={tr("手順から外す ", "Remove step ") + step.command}
+              aria-label={tr("手順から外す ", "Remove step ") + stepLabel(step)}
               onClick={() => update(step, "remove")}
             >
               {tr("外す", "Remove")}
@@ -85,7 +89,7 @@ export function SetupTemplate({ repo, jobs, selected, select }: Props) {
           onClick={() => update(selected, "add")}
         >
           {tr("手順に追加 ", "Add step ")}
-          {selected.command}
+          {stepLabel(selected)}
         </button>
       )}
     </section>
