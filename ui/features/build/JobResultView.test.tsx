@@ -14,6 +14,8 @@ import type { Entry } from "../../../src/store.ts";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
 });
 const revision = "a".repeat(40);
 const event: Entry = {
@@ -258,4 +260,52 @@ it("省略された名前の先頭と末尾で同じ失敗を絞り込み、宣�
   );
   fireEvent.change(filter, { target: { value: "starttail" } });
   expect(screen.getByText("一致する失敗テストがありません")).toBeTruthy();
+});
+
+it("自分の履歴から現在のタスクと作業先を確認してから再実行する", async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+  const taskKey = "c".repeat(64);
+  const tree = "b".repeat(40);
+  const result = { ...event.jobResult!, taskKey };
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({
+      cwd: "/work/session",
+      tree,
+      job: { key: taskKey, command: "make test", group: "Make" },
+    })
+    .mockResolvedValueOnce(undefined);
+  vi.stubGlobal("grove", { invoke });
+  const onTaskRerun = vi.fn();
+  render(
+    <ActivityLog
+      events={[{ ...event, jobResult: result }]}
+      filter="Tools"
+      taskRerun={{ session: "work", blocked: false, onStarted: onTaskRerun }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "再実行を確認" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "現在の作業ツリーで再実行",
+  });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("previewTaskRerun", "work", 9);
+  expect(await screen.findByText("/work/session")).toBeTruthy();
+  expect(dialog.textContent).toContain("make test");
+  fireEvent.click(screen.getByRole("button", { name: "再実行する" }));
+  await act(async () => {});
+  expect(invoke).toHaveBeenLastCalledWith(
+    "rerunTask",
+    "work",
+    9,
+    taskKey,
+    tree,
+  );
+  expect(onTaskRerun).toHaveBeenCalledOnce();
 });
