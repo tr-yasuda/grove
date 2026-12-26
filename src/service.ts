@@ -1,3 +1,4 @@
+import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
@@ -21,6 +22,7 @@ export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
+  private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
@@ -29,6 +31,7 @@ export class Service {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.composeServices = dockerComposeServices(this.store);
     this.registration = new SessionRegistration(this.store);
     this.turns = new TurnCoordinator(this.store, notify);
     this.eslint = new EslintChecks(
@@ -54,7 +57,11 @@ export class Service {
   }
   async shutdown() {
     this.resetHttpRequests();
+    this.cancelComposeRequests();
     await Promise.all([this.turns.shutdown(), this.eslint.shutdown()]);
+  }
+  cancelComposeRequests() {
+    this.composeServices.cancelAll();
   }
   resetHttpRequests() {
     this.http.cancelAll();
@@ -78,6 +85,7 @@ export class Service {
       return this.turns.api.run(...args);
     };
     return {
+      ...this.composeServices.api,
       plan: (op: Parameters<typeof plan>[2]) =>
         plan(
           this.store,

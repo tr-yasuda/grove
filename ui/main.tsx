@@ -26,6 +26,7 @@ import {
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
+import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
 import { lazy, Suspense, useMemo, useState } from "react";
@@ -547,6 +548,22 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "Docker Compose services" ? (
+            selectedSession && !selectedSession.archived ? (
+              <ComposeServices
+                key={id}
+                session={id}
+                worktree={selectedSession.cwd}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </section>
+            )
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks

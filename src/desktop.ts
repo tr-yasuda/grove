@@ -82,11 +82,12 @@ export async function start() {
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
   );
-  function resetEditorRequests() {
+  function resetRendererRequests() {
     service.cancelEslintChecks();
     service.resetHttpRequests();
+    service.cancelComposeRequests();
   }
-  wc.on("did-navigate", resetEditorRequests);
+  wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
@@ -171,7 +172,7 @@ export async function start() {
       e.preventDefault();
   });
   wc.on("render-process-gone", (_, details) => {
-    resetEditorRequests();
+    resetRendererRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
     const hasRunningTasks = service.tasks.size > 0;
     const choice = dialog.showMessageBoxSync(win, {
