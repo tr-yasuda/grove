@@ -5,12 +5,14 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi } from "vitest";
 import { Service } from "../src/service.ts";
+import { content } from "../src/modules/git/diff.ts";
 
 test(
   "SQLiteへの書き込みに失敗しても、保存を再試行するとビルドを再実行せずに出力を一度だけ記録する",
@@ -35,10 +37,11 @@ test(
     const marker = "grove-build-output-7281";
     writeFileSync(
       join(repo, "Makefile"),
-      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
+      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "$(CURDIR)/src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
     );
     writeFileSync(join(repo, "empty.ts"), "");
-    git("add", "Makefile", "empty.ts");
+    symlinkSync("empty.ts", join(repo, "linked.ts"));
+    git("add", "Makefile", "empty.ts", "linked.ts");
     git(
       "-c",
       "user.name=Test",
@@ -104,6 +107,12 @@ test(
     });
     const after = (await service.api.inspect(id)).rev;
     assert.notEqual(after, before);
+    assert.equal(await content(cwd, before, "linked.ts"), "empty.ts");
+    assert.deepEqual(await service.api.snapshotFile(id, before, "linked.ts"), {
+      exists: true,
+      symlink: true,
+      text: "",
+    });
     assert.deepEqual(await service.api.snapshotFile(id, before, "runs.txt"), {
       exists: false,
       text: "",

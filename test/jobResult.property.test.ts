@@ -12,7 +12,7 @@ test.prop(
   const diagnostics = new JobDiagnostics("/work");
   const collect = diagnostics.stream();
   const log =
-    "\x1b[33m❯ src/日本語.test.ts:102:8\x1b[0m\r\nTests  1 failed | 4 passed\n";
+    "\x1b[33m❯ /work/src/日本語.test.ts:102:8\x1b[0m\r\nTests  1 failed | 4 passed\n";
   let offset = 0;
   for (const size of sizes) {
     collect(log.slice(offset, offset + size));

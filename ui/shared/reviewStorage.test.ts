@@ -105,3 +105,18 @@ it("コメント下書きは必要な分だけ解放し、権限エラーでは�
   expect(localStorage.getItem("grove.lastReview.old")).toBeNull();
   expect(readReview("grove.lastReview.new")).toBe("b");
 });
+
+it("完了地点の上書き失敗で、前回の地点や古いセッションを消さない", () => {
+  const key = "grove.lastReview.session";
+  writeReview(key, "a".repeat(40));
+  for (let i = 1; i < REVIEW_RECORDS; i++)
+    writeReview("grove.lastReview." + i, "b".repeat(40));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(writeReview(key, "c".repeat(40))).toBe(false);
+  expect(readReview(key)).toBe("a".repeat(40));
+  expect(writeReview("grove.lastReview.new", "d".repeat(40))).toBe(false);
+  expect(localStorage.length).toBe(REVIEW_RECORDS);
+  expect(readReview(key)).toBe("a".repeat(40));
+});

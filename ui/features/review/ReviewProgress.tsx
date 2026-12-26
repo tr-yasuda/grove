@@ -1,7 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
-import { readReview, writeReview } from "../../shared/reviewStorage.ts";
+import {
+  readReview,
+  writeReview,
+  subscribeReviewPoints,
+} from "../../shared/reviewStorage.ts";
 import {
   restoreViewed,
   reviewState,
@@ -47,8 +51,11 @@ export function ReviewProgress({
   const [viewed, setViewed] = useState(() =>
     restoreViewed(readReview(storageKey)),
   );
-  const [baseline, setBaseline] = useState(() => readBaseline(baselineKey));
+  const baseline = useSyncExternalStore(subscribeReviewPoints, () =>
+    readBaseline(baselineKey),
+  );
   const [temporary, setTemporary] = useState(false);
+  const [failedPoint, setFailedPoint] = useState<string>();
   const [pendingOnly, setPendingOnly] = useState(false);
   const pending = useMemo(
     () => changes.filter((change) => reviewState(viewed, change) !== "viewed"),
@@ -65,8 +72,9 @@ export function ReviewProgress({
   }
   function finish() {
     if (!complete) return;
-    if (writeReview(baselineKey, target)) setBaseline(target);
-    else setTemporary(true);
+    if (writeReview(baselineKey, target)) {
+      setFailedPoint(undefined);
+    } else setFailedPoint(target);
   }
   return (
     <>
@@ -114,6 +122,14 @@ export function ReviewProgress({
             </button>
           )}
         </div>
+      )}
+      {complete && failedPoint === target && (
+        <output className="hint">
+          {tr(
+            "レビュー完了を記録できません。再試行してください。",
+            "Couldn’t save the review point. Try again.",
+          )}
+        </output>
       )}
       {temporary && (
         <output className="hint">

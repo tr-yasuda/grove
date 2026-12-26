@@ -71,9 +71,25 @@ export function expiredReviews(
   return expired;
 }
 
+const listeners = new Set<() => void>();
+export function subscribeReviewPoints(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function notifyPoint(key: string) {
+  if (key.startsWith("grove.lastReview."))
+    for (const listener of listeners) listener();
+}
+function removeReview(key: string) {
+  localStorage.removeItem(key);
+  notifyPoint(key);
+}
+
 export function pruneReviews() {
   try {
-    for (const key of expiredReviews(records())) localStorage.removeItem(key);
+    for (const key of expiredReviews(records())) removeReview(key);
   } catch {
     // A denied storage permission must not block startup.
   }
@@ -83,28 +99,34 @@ export function writeReview(key: string, value: unknown): boolean {
   if (!reviewKey(key)) return false;
   try {
     if (Array.isArray(value) && !value.length) {
-      localStorage.removeItem(key);
+      removeReview(key);
       return true;
     }
     const rows = records().filter((row) => row.key !== key);
     const updated = Math.max(Date.now(), (rows.at(-1)?.updated ?? 0) + 1);
     const raw = JSON.stringify({ updated, value });
     const bytes = 2 * (key.length + raw.length);
-    rows.push({ key, bytes, updated });
-    for (const expired of expiredReviews(rows))
-      localStorage.removeItem(expired);
-    if (bytes > REVIEW_BYTES) return false;
+    if (bytes > REVIEW_BYTES) {
+      if (key.startsWith("grove.viewed.")) removeReview(key);
+      return false;
+    }
+    // setItem atomically replaces a checkpoint. Do not evict anything first.
     localStorage.setItem(key, raw);
-    return true;
   } catch {
-    // Do not restore obsolete marks after a failed update.
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      /* Storage is unavailable. */
+    // An old mark can falsely indicate that a file was reviewed. A previous
+    // completed checkpoint, by contrast, is still a valid comparison base.
+    if (key.startsWith("grove.viewed.")) {
+      try {
+        removeReview(key);
+      } catch {
+        /* Storage is unavailable. */
+      }
     }
     return false;
   }
+  notifyPoint(key);
+  pruneReviews();
+  return true;
 }
 
 // Only retry a draft when a real quota error can be relieved by dropping
@@ -124,7 +146,7 @@ export function storeDraft(key: string, raw: string) {
       candidates ??= records();
       const oldest = candidates.shift();
       if (!oldest) throw error;
-      localStorage.removeItem(oldest.key);
+      removeReview(oldest.key);
     }
   }
 }

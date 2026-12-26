@@ -48,7 +48,7 @@ require("node:child_process").spawn(process.execPath, ["helper.cjs"], {
  detached:true, stdio:["ignore","inherit","inherit"]
 }).unref();
 process.stdout.write("wrapper ready\\nTests  1 failed");
-process.stderr.write("src/main.ts:8:1");
+process.stderr.write(process.cwd()+"/src/main.ts:8:1");
 ${action === "interrupt" ? "setTimeout(()=>process.exit(),10000);" : ""}
 `,
       { mode: 0o755 },
@@ -138,7 +138,7 @@ test(
       join(checkout, "gradlew"),
       `#!/usr/bin/env node
 process.stdout.write("Tests  1 failed");
-process.stderr.write("src/main.ts:8:1");
+process.stderr.write(process.cwd()+"/src/main.ts:8:1");
 `,
       { mode: 0o755 },
     );
