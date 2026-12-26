@@ -3,7 +3,15 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
-import { SessionList } from "./SessionList.tsx";
+import { type ComponentProps, useState } from "react";
+import { SessionList as ControlledList } from "./SessionList.tsx";
+
+function SessionList(
+  props: Omit<ComponentProps<typeof ControlledList>, "inbox" | "setInbox">,
+) {
+  const [inbox, setInbox] = useState(false);
+  return <ControlledList {...props} inbox={inbox} setInbox={setInbox} />;
+}
 
 afterEach(() => {
   cleanup();
@@ -140,4 +148,66 @@ it("以前のアーカイブ操作が成功しても新しく選んだセッシ�
   expect(
     screen.getByRole("button", { name: /second/ }).getAttribute("aria-current"),
   ).toBe("true");
+});
+
+it("要対応で選択中の実行中セッションを隠すと管理ボタンも消え、解除すると戻る", async () => {
+  const user = userEvent.setup();
+  const session = {
+    id: "1",
+    name: "API",
+    base: "base",
+    repo: "/repo",
+    cwd: "/cwd",
+    state: "failed" as const,
+    archived: 0,
+  };
+  render(
+    <SessionList
+      sessions={[
+        session,
+        { ...session, id: "2", name: "Web", state: "running" },
+      ]}
+      id="2"
+      archive={false}
+      showArchive={vi.fn()}
+      navigate={vi.fn()}
+      create={vi.fn()}
+      rename={vi.fn()}
+    />,
+  );
+  const toggle = screen.getByRole("button", { name: "要対応 1" });
+  expect(screen.getByRole("button", { name: "名前を変更" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "アーカイブ" })).toBeTruthy();
+  await user.click(toggle);
+  expect(screen.queryByText("Web")).toBeNull();
+  expect(screen.getByText("API")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "名前を変更" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "アーカイブ" })).toBeNull();
+  await user.click(toggle);
+  expect(screen.getByText("Web")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "名前を変更" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "アーカイブ" })).toBeTruthy();
+});
+
+it("選択を変えずにアーカイブ一覧へ切り替えると非表示のセッションの管理ボタンが消える", async () => {
+  const { user, showArchive, list, rerender, archiveButton } = archiveFixture();
+  expect(screen.getByRole("button", { name: "名前を変更" })).toBeTruthy();
+  expect(archiveButton().disabled).toBe(false);
+  await user.click(screen.getByTitle("アーカイブを表示"));
+  expect(showArchive).toHaveBeenCalledExactlyOnceWith(true);
+  rerender(list("first", true));
+  expect(screen.queryByText("first")).toBeNull();
+  expect(screen.queryByRole("button", { name: "名前を変更" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "アーカイブ" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "復元" })).toBeNull();
+});
+
+it("要対応に切り替えた後のアーカイブ応答では一覧を切り替えない", async () => {
+  const { invoke, showArchive, archiveButton, user } = archiveFixture();
+  const first = deferred<void>();
+  invoke.mockReturnValueOnce(first.promise);
+  await user.click(archiveButton());
+  await user.click(screen.getByRole("button", { name: /要対応/ }));
+  await act(async () => first.resolve());
+  expect(showArchive).not.toHaveBeenCalled();
 });
