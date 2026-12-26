@@ -7,6 +7,7 @@ import {
   readFile,
   rename,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -69,6 +70,8 @@ export async function withIndexLock<T>(
         async stage(mode, blob, path, verify) {
           const copy = join(temp, "index");
           await copyFile(index, copy);
+          // Keep Git’s racy-clean check for same-size edits in unrelated files.
+          await utimes(copy, current.mtime, current.mtime);
           await git(
             cwd,
             ["update-index", "--cacheinfo", mode, blob, path],

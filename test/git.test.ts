@@ -285,9 +285,20 @@ test("旧形式のworktreeはブランチを切り替えても利用できる", 
   const legacy = join(dir, "abcd1234-legacy");
   git("worktree", "add", "--detach", "--", legacy, "HEAD");
   await assertOwner(legacy, cwd);
-  const owned = await createTree(cwd, "fresh");
+  await assertOwner(legacy, cwd, "abcd1234");
+  await assert.rejects(assertOwner(legacy, cwd, "abcd1235"), /ID が一致/);
+  await assert.rejects(assertOwner(legacy, cwd, "abcd"), /ID が一致/);
+  const unrecognized = join(dir, "nothexid-legacy");
+  git("worktree", "add", "--detach", "--", unrecognized, "HEAD");
+  await assert.rejects(assertOwner(unrecognized, cwd, "nothexid"), /ID が一致/);
+  const owned = await createTree(cwd, "abcd1234");
   git("-C", owned, "switch", "-qc", "changed");
   await assertOwner(owned, cwd);
+  await assertOwner(owned, cwd, "abcd1234");
+  await assert.rejects(assertOwner(owned, cwd, "abcd1235"), /ID が一致/);
+  const admin = git("-C", owned, "rev-parse", "--absolute-git-dir").trim();
+  await writeFile(join(admin, "grove-owner"), "abcd1234-legacy");
+  await assert.rejects(assertOwner(owned, cwd, "abcd1234"), /所有情報/);
   assert.equal(git("-C", owned, "branch", "--show-current").trim(), "changed");
 });
 

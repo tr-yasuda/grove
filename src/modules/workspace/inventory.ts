@@ -26,7 +26,7 @@ async function inspectWorktree(store: Store, id: string) {
         .get(id, id),
     );
   // An old checkout without an owner record cannot be attributed reliably.
-  const owner = () => assertOwner(cwd, repo, id.slice(0, 8));
+  const owner = () => assertOwner(cwd, repo, id.slice(0, 8), "require-record");
   await owner();
   const [usageKiB, status, branch, source, head] = await settleTogether([
     diskUsageKiB(cwd).catch(() => null),

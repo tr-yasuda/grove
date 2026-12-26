@@ -108,6 +108,7 @@ export class SessionRegistration {
       pending.cwd,
       pending.repo,
       id.slice(0, WORKTREE_ID_LENGTH),
+      "require-record",
     );
     await assertBaseCommit(pending.cwd, pending.base);
     const session: Session = { ...pending, state: "ready", archived: 0 };
