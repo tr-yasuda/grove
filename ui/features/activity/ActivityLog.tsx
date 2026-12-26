@@ -1,3 +1,4 @@
+import { JobResultView } from "../build/JobResultView.tsx";
 import { memo } from "react";
 import type { Entry } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
@@ -80,7 +81,9 @@ function LogText({ event }: { event: Entry }) {
 
 // IPC sends a fresh page on every stream flush. Compare scalar fields so
 // unchanged entries keep their DOM and skip formatting and review parsing.
-const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
+const ActivityRow = memo(function ActivityRow(
+  activityEntry: Entry & { observed?: string },
+) {
   return (
     <article className={activityEntry.kind}>
       <div className="by">
@@ -91,11 +94,21 @@ const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
         ) : (
           <i />
         )}
-        {ja(activityEntry.kind)}
+        {activityEntry.kind === "jobResult"
+          ? tr("タスク結果", "Task result")
+          : ja(activityEntry.kind)}
         {activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
         <time>{clock(activityEntry.time)}</time>
       </div>
-      <LogText event={activityEntry} />
+      {activityEntry.jobResult ? (
+        <JobResultView
+          result={activityEntry.jobResult}
+          session={activityEntry.sid}
+          observed={activityEntry.observed}
+        />
+      ) : (
+        <LogText event={activityEntry} />
+      )}
     </article>
   );
 });
@@ -104,9 +117,11 @@ const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
 export const ActivityLog = memo(function ActivityLog({
   events,
   filter,
+  observed,
 }: {
   events: Entry[];
   filter: string;
+  observed?: string;
 }) {
   const visibleEntries: Entry[] = [];
   for (const activityEntry of events) {
@@ -121,7 +136,11 @@ export const ActivityLog = memo(function ActivityLog({
   return (
     <>
       {visibleEntries.map((activityEntry) => (
-        <ActivityRow key={activityEntry.seq} {...activityEntry} />
+        <ActivityRow
+          key={activityEntry.seq}
+          {...activityEntry}
+          observed={activityEntry.jobResult ? observed : undefined}
+        />
       ))}
       {!visibleEntries.length && (
         <div className="hint">

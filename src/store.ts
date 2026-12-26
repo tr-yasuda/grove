@@ -1,3 +1,4 @@
+import type { JobEvidence } from "./modules/build/jobResult.ts";
 import { DatabaseSync } from "node:sqlite";
 import { atomic, migrateAndRecover } from "./persistence/migrations.ts";
 import { advance, type SessionEvent } from "./modules/sessions/lifecycle.ts";
@@ -124,6 +125,7 @@ export class Store {
     reviewIds: string[],
     error?: string,
     bufferedOutput?: BufferedOutput,
+    jobEvidence?: JobEvidence,
   ) {
     this.atomic(() => {
       const phase = this.get(id).state;
@@ -133,6 +135,8 @@ export class Store {
       if (bufferedOutput)
         this.log(id, bufferedOutput.kind, bufferedOutput.text);
       if (error) this.log(id, "error", error);
+      if (jobEvidence)
+        this.log(id, "jobResult", JSON.stringify({ ...jobEvidence, state }));
       const terminalEvent = {
         completed: "complete",
         failed: "fail",

@@ -1,0 +1,78 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../test/deferred.ts";
+import { ActivityLog } from "../activity/ActivityLog.tsx";
+import type { Entry } from "../../../src/store.ts";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+const revision = "a".repeat(40);
+const event: Entry = {
+  seq: 9,
+  sid: "work",
+  text: "",
+  time: 1,
+  kind: "jobResult",
+  jobResult: {
+    command: "make test",
+    state: "failed",
+    revision,
+    summary: "Tests  1 failed",
+    locations: [
+      { path: "a.ts", line: 1 },
+      { path: "b.ts", line: 2 },
+    ],
+  },
+};
+it("作業ツリーが変わっても実行前の指定行を開き、前の行の遅い応答を無視する", async () => {
+  const late = deferred<{ after: string }>();
+  const invoke = vi
+    .fn()
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValue({ after: "first\nsecond\nthird" });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog events={[event]} filter="Tools" observed={"b".repeat(40)} />,
+  );
+  expect(screen.getByText(/最終確認時とは異なる版/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "a.ts:1" }));
+  fireEvent.click(screen.getByRole("button", { name: "b.ts:2" }));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "diff",
+    "work",
+    revision,
+    revision,
+    "b.ts",
+    "b.ts",
+  );
+  expect((await screen.findByText("2 second")).tagName).toBe("MARK");
+  await act(async () => late.resolve({ after: "stale" }));
+  expect(screen.queryByText(/stale/)).toBeNull();
+});
+it("指定行のない版から別の行へ移らず、失敗時も再試行できる", async () => {
+  const invoke = vi
+    .fn()
+    .mockRejectedValueOnce(Error())
+    .mockResolvedValue({ after: "first\n" });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog events={[event]} filter="Activity" observed={revision} />,
+  );
+  const button = screen.getByRole("button", { name: "b.ts:2" });
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toContain("再試行");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "この行はありません",
+  );
+});

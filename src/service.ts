@@ -1,3 +1,4 @@
+import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -80,6 +81,24 @@ export class Service {
       },
       note: (id: string, note: Comment) => {
         this.store.note(id, note);
+        this.notify(id);
+      },
+      reanchor: async (
+        id: string,
+        noteId: string,
+        previous: string,
+        target: string,
+        start: number,
+      ) => {
+        await reanchorDraft(
+          this.store,
+          id,
+          noteId,
+          previous,
+          target,
+          start,
+          () => this.tasks.has(id) || this.turns.hasPendingOutcome(id),
+        );
         this.notify(id);
       },
       discard: (id: string, key: string) => {

@@ -35,7 +35,7 @@ test(
     const marker = "grove-build-output-7281";
     writeFileSync(
       join(repo, "Makefile"),
-      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n`,
+      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
     );
     git("add", "Makefile");
     git(
@@ -65,6 +65,7 @@ test(
     db.exec(`CREATE TEMP TRIGGER block_output BEFORE INSERT ON events
       WHEN NEW.kind = 'output'
       BEGIN SELECT RAISE(ABORT, 'build output blocked'); END;`);
+    const before = (await service.api.inspect(id)).rev;
     service.api.run(id, "", [], job.key);
     await vi.waitFor(() => assert(!service.tasks.has(id)), { timeout: 15000 });
     assert.equal(runs(), "ran\n");
@@ -89,5 +90,17 @@ test(
     assert.equal(output().split(marker).length - 1, 1);
     assert.equal(runs(), "ran\n");
     assert.equal(service.tasks.size, 0);
+    const events = service.api
+      .detail(id)
+      .events.filter((event) => event.kind === "jobResult");
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].jobResult, {
+      state: "failed",
+      command: "make all",
+      revision: before,
+      summary: "Tests  1 failed",
+      locations: [{ path: "src/a.ts", line: 2 }],
+    });
+    assert.notEqual((await service.api.inspect(id)).rev, before);
   },
 );

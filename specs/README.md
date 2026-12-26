@@ -126,3 +126,9 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 ## 要対応セッション
 
 [Inbox.qnt](Inbox.qnt) の表示条件を [inbox.ts](inbox.ts) で検査する。Lifecycle の6状態 × アーカイブ有無 × 6種類の絞り込みの全72組を実装と照合する。状態の変化は既存の Lifecycle で扱い、画面の更新と遅延応答は UI テストで確認する。
+
+## レビュー、検証履歴、作業ツリー
+
+- [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。
+- [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。
+- [Worktree](Worktree.qnt) は再計測と別セッションの応答を含む15遷移を照合。実際のファイルシステムの変化はモデルに含めず一時リポジトリで検査する。

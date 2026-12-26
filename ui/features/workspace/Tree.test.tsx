@@ -166,3 +166,62 @@ it.each([true, false])(
     expect(last.dataset.index).toBe(String(filePaths.length));
   },
 );
+
+it("確認済みの版を再起動後も保持し、更新されたファイルだけを再表示して前回の版と比較できる", () => {
+  localStorage.clear();
+  const from = vi.fn();
+  const target = "a".repeat(40);
+  const review = {
+    session: "A",
+    base: "main",
+    defaultBase: "main",
+    target,
+    from,
+  };
+  const changes = ["a", "b"].map((path) => ({
+    path,
+    oldPath: path,
+    status: "M",
+    version: "one",
+  }));
+  const props = { ...treeProps, editing: false, changes, review };
+  const pane = render(<Tree {...props} current="a" />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  pane.rerender(<Tree {...props} current="b" />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  pane.unmount();
+  const updated = {
+    ...props,
+    changes: [changes[0], { ...changes[1], version: "two" }],
+    review: { ...review, target: "b".repeat(40) },
+  };
+  const resumed = render(<Tree {...updated} current="b" />);
+  fireEvent.click(screen.getByRole("button", { name: "未確認のみ" }));
+  expect(screen.queryByTitle("a")).toBeNull();
+  expect(screen.getByRole("button", { name: /b · 確認後に変更/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "前回レビューから" }));
+  expect(from).toHaveBeenCalledExactlyOnceWith(target);
+  resumed.rerender(
+    <Tree
+      {...updated}
+      changes={[updated.changes[1]]}
+      review={{ ...updated.review, base: target }}
+      current="b"
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  fireEvent.click(screen.getByRole("button", { name: "基準に戻す" }));
+  expect(from).toHaveBeenLastCalledWith("");
+  resumed.rerender(
+    <Tree
+      {...updated}
+      review={{ ...updated.review, session: "B" }}
+      current="a"
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "前回レビューから" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "確認済み 0/2" })).toBeTruthy();
+  localStorage.clear();
+});

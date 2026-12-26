@@ -6,7 +6,12 @@ import {
   assertEditorSize,
 } from "./validation.ts";
 
-export async function changes(cwd: string, base: string, target: string) {
+export async function changes(
+  cwd: string,
+  base: string,
+  target: string,
+  includeVersions = false,
+) {
   const parts = nulFields(
     await git(cwd, [
       "diff",
@@ -25,6 +30,7 @@ export async function changes(cwd: string, base: string, target: string) {
     path: string;
     oldPath: string;
     status: string;
+    version?: string;
     modeChange?: { before: string; after: string };
   }[] = [];
   for (let i = 0; i < parts.length;) {
@@ -37,9 +43,17 @@ export async function changes(cwd: string, base: string, target: string) {
     const [, before, after, status] = header;
     const oldPath = parts[i++];
     const path = status === "R" || status === "C" ? parts[i++] : oldPath;
+    // --raw has both modes, full object IDs and status. Preserve the original
+    // path too, so an inferred rename cannot inherit a different review.
+    const change = {
+      status,
+      path,
+      oldPath,
+      ...(includeVersions && { version: JSON.stringify([oldPath, header[0]]) }),
+    };
     if (before !== after && status !== "A" && status !== "D")
-      result.push({ status, path, oldPath, modeChange: { before, after } });
-    else result.push({ status, path, oldPath });
+      result.push({ ...change, modeChange: { before, after } });
+    else result.push(change);
   }
   return result;
 }

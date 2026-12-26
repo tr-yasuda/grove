@@ -1,3 +1,4 @@
+import { Reanchor } from "../review/Reanchor.tsx";
 import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
@@ -187,7 +188,7 @@ export function Activity({
                 {tr("これより前の履歴はありません。", "No earlier activity.")}
               </div>
             ) : (
-              <ActivityLog events={events} filter={filter} />
+              <ActivityLog events={events} filter={filter} observed={rev} />
             )}
             {viewingHistory && (
               <button type="button" onClick={() => page()}>
@@ -241,6 +242,17 @@ export function Activity({
                   : ""}
                 {reviewNote.target.slice(0, SHORT_REVISION_LENGTH)}
               </small>
+              {rev &&
+                reviewNote.target !== rev &&
+                reviewNote.delivery === "draft" &&
+                !reviewNote.sent && (
+                  <Reanchor
+                    key={rev}
+                    note={reviewNote}
+                    target={rev}
+                    disabled={reviewBlocked}
+                  />
+                )}
               {!reviewNote.sent && (
                 <button
                   type="button"

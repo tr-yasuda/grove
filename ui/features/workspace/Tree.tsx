@@ -1,8 +1,10 @@
+import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
+import { reviewState, type Viewed } from "../review/progress.ts";
 import { useMemo } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
-import { FileCode2, Folder } from "../../shared/icons.ts";
+import { Check, FileCode2, Folder } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 
 type Props = {
@@ -22,7 +24,24 @@ const changeType: Record<string, string> = {
   R: tr("名前変更", "Renamed"),
   T: tr("種類変更", "Type changed"),
 };
-export function Tree({
+export function Tree(props: Props & { review?: ReviewScope }) {
+  const { review, editing } = props;
+  if (!review || editing) return <TreeRows {...props} />;
+  return (
+    <ReviewProgress
+      key={JSON.stringify([review.session, review.base])}
+      {...review}
+      changes={props.changes}
+      current={props.current}
+    >
+      {(changes, viewed) => (
+        <TreeRows {...props} changes={changes} viewed={viewed} />
+      )}
+    </ReviewProgress>
+  );
+}
+function TreeRows({
+  viewed,
   editing,
   changes,
   files,
@@ -30,7 +49,7 @@ export function Tree({
   dir,
   folder,
   view,
-}: Props) {
+}: Props & { viewed?: Viewed }) {
   const count = editing ? files.length : changes.length;
   const entries = editing ? files : changes;
   const selectedIndex = useMemo(() => {
@@ -67,6 +86,13 @@ export function Tree({
       name = editing ? files[index] : change.path;
     const full = editing ? dir + name : name;
     const directory = editing && name.endsWith("/");
+    const state = !editing && viewed ? reviewState(viewed, change) : "unseen";
+    const status =
+      state === "viewed"
+        ? tr("確認済み", "Viewed")
+        : state === "changed"
+          ? tr("確認後に変更", "Changed since review")
+          : "";
     const displayName =
       !editing && change.status === "R" ? `${change.oldPath} → ${name}` : name;
     return (
@@ -91,7 +117,7 @@ export function Tree({
               ? `${tr("フォルダー", "Folder")} ${full}`
               : editing
                 ? full
-                : `${changeType[change.status] ?? change.status} ${displayName}`
+                : `${changeType[change.status] ?? change.status} ${displayName}${status ? " · " + status : ""}`
           }
           tabIndex={index === focusRow ? 0 : -1}
           onFocus={() => setCursor(index)}
@@ -156,6 +182,10 @@ export function Tree({
             <b className={change.status}>{change.status}</b>
           )}
           <span className="ellipsis">{displayName}</span>
+          {state === "viewed" && <Check aria-hidden="true" />}
+          {state === "changed" && (
+            <small className="shrink-0 text-amber-300">{status}</small>
+          )}
         </button>
       </li>
     );

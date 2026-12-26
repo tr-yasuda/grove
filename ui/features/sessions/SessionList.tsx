@@ -1,3 +1,4 @@
+import { WorktreeManager } from "./WorktreeManager.tsx";
 import { matches } from "./inbox.ts";
 import { sessionContexts } from "./sessionContext.ts";
 import { useMemo, useLayoutEffect, useRef, useState } from "react";
@@ -69,9 +70,18 @@ export function SessionList({
     selectedSession?.state === "waiting";
   return (
     <>
-      <div className="bar caption">
-        {archive ? tr("アーカイブ", "Archive") : tr("セッション", "Sessions")}
+      <div className="bar caption session-heading">
+        <span className="ellipsis">
+          {archive ? tr("アーカイブ", "Archive") : tr("セッション", "Sessions")}
+        </span>
         <div className="push" />
+        <WorktreeManager
+          sessions={sessions}
+          navigate={(next) => {
+            setInbox(false);
+            navigate(next);
+          }}
+        />
         {!archive && (
           <button
             type="button"

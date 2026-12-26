@@ -1,5 +1,6 @@
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { JobDiagnostics } from "./jobResult.ts";
 import { jobs } from "./jobs.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
@@ -7,6 +8,11 @@ const OUTPUT_FLUSH_MS = 300;
 const TERMINATION_GRACE_MS = 2000;
 const PIPE_DRAIN_GRACE_MS = 2000;
 export class LocalJob {
+  private readonly diagnostics: JobDiagnostics;
+  private command?: string;
+  evidence(revision: string) {
+    if (this.command) return this.diagnostics.evidence(this.command, revision);
+  }
   private child?: ChildProcess;
   private stopped = false;
   private grace?: NodeJS.Timeout;
@@ -21,6 +27,7 @@ export class LocalJob {
     log: (kind: string, text: string) => void,
   ) {
     this.cwd = cwd;
+    this.diagnostics = new JobDiagnostics(cwd);
     this.key = key;
     this.log = log;
   }
@@ -52,6 +59,7 @@ export class LocalJob {
         env: { ...environment, NO_COLOR: "1" },
       });
       this.child = child;
+      this.command = job.command;
       let buffer = "",
         timer: NodeJS.Timeout | undefined;
       // A stream or log failure must not free the session before child.close.
@@ -72,8 +80,11 @@ export class LocalJob {
         buffer = "";
       };
       for (const pipe of [child.stdout, child.stderr]) {
+        const collect = this.diagnostics.stream();
+        pipe.once("end", () => collect("\n"));
         pipe.once("error", failed);
         pipe.setEncoding("utf8").on("data", (chunk: string) => {
+          collect(chunk);
           const tail = (buffer + chunk).slice(-OUTPUT_TAIL_UTF16);
           buffer = /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
           timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);

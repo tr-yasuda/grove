@@ -267,6 +267,13 @@ function App() {
             </button>
           </div>
           <Tree
+            review={{
+              session: id,
+              base: canvas.base,
+              defaultBase: selectedSession?.base ?? "",
+              target: canvas.rev,
+              from: setBaseRevision,
+            }}
             key={JSON.stringify([id, editing])}
             editing={editing}
             changes={changes}

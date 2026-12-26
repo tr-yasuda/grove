@@ -17,7 +17,7 @@
     "e2e": "node test/browser.ts",
     "release": "node scripts/release.ts prepare",
     "package:linux": "pnpm run build && node scripts/stage-linux.ts && node scripts/archive-linux.ts",
-    "specs:quint": "node specs/quint.ts && node specs/registration.ts && node specs/check.ts && node specs/inbox.ts",
+    "specs:quint": "node specs/quint.ts && node specs/registration.ts && node specs/check.ts && node specs/inbox.ts && node specs/reviewProgress.ts && node specs/jobResults.ts && node specs/worktree.ts",
     "check:deps": "pnpm audit signatures && pnpm audit --audit-level high",
     "test:integration": "vitest run test/",
     "test:unit": "vitest run src/ ui/",
