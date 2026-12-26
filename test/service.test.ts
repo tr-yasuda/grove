@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   mkdtempSync,
   accessSync,
+  existsSync,
   constants,
   readFileSync,
   writeFileSync,
@@ -377,10 +378,10 @@ test(
   },
 );
 
-test(
-  "Claude Code を選んだ作業先で承認し、再起動後も同じ会話にレビューを送る",
+test.each(["通常終了", "終了待ちで中断", "終了タイムアウト"])(
+  "Claude Code で承認し、再起動後に同じ会話へ送ったレビューを送信済みに保つ（%s）",
   opts,
-  async () => {
+  async (exit) => {
     let app = service();
     const { id, base, cwd } = await app.api.create(repo, "Claude", "claude");
     assert.equal(app.store.get(id).provider, "claude");
@@ -402,7 +403,8 @@ test(
       start: 1,
       end: 1,
       code: "Hi",
-      text: "change greeting",
+      text:
+        exit === "通常終了" ? "change greeting" : "change greeting, slow exit",
     });
     const [note] = app.api.detail(id).notes;
     const thread = app.store.get(id).thread;
@@ -411,8 +413,19 @@ test(
     app = service();
     assert.equal(app.store.get(id).thread, thread);
     app.api.run(id, "", [note.id]);
+    if (exit !== "通常終了") {
+      await until(
+        () => existsSync(join(cwd, "stdin-closed")) || !app.tasks.has(id),
+      );
+      assert.ok(app.tasks.has(id));
+      assert.equal(app.store.get(id).state, "completed");
+      assert.equal(app.api.detail(id).notes[0].delivery, "sent");
+      assert.throws(() => app.api.run(id, "duplicate"));
+      if (exit === "終了待ちで中断") app.api.interrupt(id);
+    }
     await until(() => !app.tasks.has(id));
     assert.equal(app.store.get(id).state, "completed");
+    assert.equal(app.api.detail(id).notes[0].delivery, "sent");
     assert.ok(app.api.detail(id).notes[0].sent);
     assert.equal(readFileSync(join(cwd, "hello.ts"), "utf8"), "Hello");
     app.store.db.close();

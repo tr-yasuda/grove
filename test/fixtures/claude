@@ -30,6 +30,7 @@ async function runTurn() {
   const resume = args.includes("--resume");
   const session_id = option(resume ? "--resume" : "--session-id");
   const input = { file_path: "hello.ts", content: "Hi" };
+  let delayExit = false;
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line);
     if (frame.type === "user") {
@@ -48,6 +49,7 @@ async function runTurn() {
         continue;
       }
       assert.match(frame.message.content, /change greeting/);
+      delayExit = frame.message.content.includes("slow exit");
       writeFileSync("hello.ts", "Hello");
     } else {
       assert.equal(frame.response.request_id, "1");
@@ -65,5 +67,10 @@ async function runTurn() {
       stop_reason: "end_turn",
       result: "done",
     });
+  }
+  if (delayExit) {
+    // Grove は result を処理してから標準入力を閉じる。
+    writeFileSync("stdin-closed", "");
+    setInterval(() => {}, 1000);
   }
 }

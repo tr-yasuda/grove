@@ -133,14 +133,15 @@ const models = {
     },
   },
   Reviews: {
-    distinct: 66,
-    generated: 151,
+    distinct: 74,
+    generated: 167,
     depth: 10,
     faults: {
       lateStart: "Cancellation",
       stale: "ExactTarget",
       unconfirmed: "FreshConsent",
       splitCommit: "AtomicDelivery",
+      waitForExit: "AtomicDelivery",
       forget: "AtomicDelivery",
     },
   },

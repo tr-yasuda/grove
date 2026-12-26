@@ -58,18 +58,19 @@ export class Claude implements TurnAgent {
       : { option: "--session-id", id: randomUUID() };
     await checkSubscription(this.cwd, env, signal);
     signal.throwIfAborted();
-    if (!hooks) await this.verifyCheckout();
-    const beginReview = await hooks?.prepare();
+    const review = hooks
+      ? { begin: await hooks.prepare(), success: hooks.success }
+      : undefined;
+    if (!review) await this.verifyCheckout();
     signal.throwIfAborted();
-    await this.runProcess(prompt, session, env, beginReview);
-    hooks?.success();
+    await this.runProcess(prompt, session, env, review);
   }
 
   private runProcess(
     prompt: string,
     session: { option: string; id: string },
     env: NodeJS.ProcessEnv,
-    beginReview?: () => void,
+    review?: { begin: () => void; success: () => void },
   ) {
     const { signal } = this.abort;
     const args = [
@@ -98,6 +99,7 @@ export class Claude implements TurnAgent {
         detached,
         windowsHide: true,
       });
+      let confirmed = false;
       let failure: Error | undefined;
       let deadline: NodeJS.Timeout | undefined;
       const fail = (error: Error = unconfirmedTurnError()) => {
@@ -127,6 +129,9 @@ export class Claude implements TurnAgent {
         messages.receive(line);
         if (!wasInitialized && messages.initialized) clearTimeout(deadline);
         if (messages.completed) {
+          // CLI の終了待ちで中断されても、確認済みのレビューを再送対象に戻さない。
+          review?.success();
+          confirmed = true;
           child.stdin.end();
           deadline = setTimeout(() => fail(), EXIT_GRACE_MS);
         }
@@ -134,7 +139,7 @@ export class Claude implements TurnAgent {
       child.once("spawn", () => {
         if (failure) return;
         try {
-          beginReview?.();
+          review?.begin();
           send({ type: "user", message: { role: "user", content: prompt } });
         } catch (error) {
           fail(error instanceof Error ? error : unconfirmedTurnError());
@@ -168,7 +173,7 @@ export class Claude implements TurnAgent {
         }, EXIT_GRACE_MS);
       });
       // 終了コードだけでは完了を判定できない。末尾の改行なしの result も検査する。
-      child.once("close", (code) => {
+      child.once("close", () => {
         try {
           frames.end();
         } catch {
@@ -177,9 +182,8 @@ export class Claude implements TurnAgent {
         clearTimeout(deadline);
         signal.removeEventListener("abort", stop);
         this.requests = undefined;
-        if (failure || code !== 0 || !messages.completed)
-          reject(failure ?? unconfirmedTurnError());
-        else resolve();
+        if (confirmed) resolve();
+        else reject(failure ?? unconfirmedTurnError());
       });
       deadline = setTimeout(() => fail(), START_TIMEOUT_MS);
     });
