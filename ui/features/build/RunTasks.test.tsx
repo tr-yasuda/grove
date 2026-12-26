@@ -5,12 +5,20 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunTasks } from "./RunTasks.tsx";
 
 const report =
   "TN:\nSF:totals.mjs\nDA:1,1\nDA:5,0\nLH:1\nLF:2\nend_of_record\n";
+const jacoco = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
+<report name="Example"><package name="demo"><sourcefile name="Totals.java">
+  <line nr="4" mi="0" ci="2" mb="0" cb="0"/>
+  <line nr="5" mi="0" ci="3" mb="1" cb="1"/>
+  <line nr="8" mi="2" ci="0" mb="0" cb="0"/>
+</sourcefile></package></report>`;
 const props = { id: "first", repo: "repo", busy: false, done: () => {} };
 
 afterEach(() => {
@@ -35,11 +43,99 @@ it("ビルド・テストから指定したレポートだけを読み、未実�
   fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
   expect(await screen.findByText("totals.mjs")).toBeTruthy();
   fireEvent.click(screen.getByText("totals.mjs"));
-  expect(screen.getByText("未実行の行 5")).toBeTruthy();
+  expect(await screen.findByText("未実行の行 5")).toBeTruthy();
   expect(invoke.mock.calls).toEqual([
     ["jobs", "first"],
     ["read", "first", "coverage/report.info"],
   ]);
+});
+
+it("ビルド・テストから JaCoCo XML の未実行行、部分実行行と分岐を確認できる", async () => {
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+    key === "read" ? jacoco : [],
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "レポートのパス" }), {
+    target: { value: "./target/site/jacoco/jacoco.xml" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  fireEvent.click(await screen.findByText("demo/Totals.java"));
+  expect(await screen.findByText("未実行の行 8")).toBeTruthy();
+  expect(screen.getByText("部分実行の行 5")).toBeTruthy();
+  expect(screen.getByRole("row", { name: "5 1 / 2" })).toBeTruthy();
+  expect(screen.getByText(/^計測時のソース版は未確認/)).toBeTruthy();
+  expect(invoke.mock.calls).toEqual([
+    ["jobs", "first"],
+    ["read", "first", "target/site/jacoco/jacoco.xml"],
+  ]);
+});
+
+it("開いたファイルだけの分岐を表示し、次のページから末尾の行を読める", async () => {
+  const lines = Array.from(
+    { length: 21 },
+    (_, index) => `<line nr="${index + 1}" ci="3" mb="1" cb="1"/>`,
+  ).join("");
+  const jacoco = `<report name="Example"><package name="demo">
+    <sourcefile name="Totals.java">${lines}</sourcefile>
+    <sourcefile name="Fees.java"><line nr="35" ci="3" cb="2"/></sourcefile>
+  </package></report>`;
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async (key: string) => (key === "read" ? jacoco : [])),
+  });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  const totals = await screen.findByText("demo/Totals.java");
+  expect(screen.queryByRole("table", { hidden: true })).toBeNull();
+  fireEvent.click(totals);
+  expect(await screen.findByRole("row", { name: "1 1 / 2" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: "21 1 / 2" })).toBeNull();
+  expect(
+    screen.queryByRole("row", { hidden: true, name: "35 2 / 2" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "次の分岐ページ" }));
+  expect(screen.getByRole("row", { name: "21 1 / 2" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: "1 1 / 2" })).toBeNull();
+});
+
+it("集約レポートのグループを階層の位置で識別できる", async () => {
+  const source =
+    '<package name="demo"><sourcefile name="Report.java"><line nr="3" mi="1"/></sourcefile></package>';
+  const jacoco = `<report name="Example">
+    <group name="core">${source}</group>
+    <group name="core">${source}</group>
+    <group name="core [1]">${source}</group>
+    <group name="A › B">${source}</group>
+    <group name="A"><group name="B">${source}</group></group>
+    <group name="">${source}</group>
+  </report>`;
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async (key: string) => (key === "read" ? jacoco : [])),
+  });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+  const entries = await screen.findAllByText("demo/Report.java");
+  expect(entries).toHaveLength(6);
+  const expected = [
+    ["1", ["core"]],
+    ["2", ["core"]],
+    ["3", ["core [1]"]],
+    ["4", ["A › B"]],
+    ["5.1", ["A", "B"]],
+    ["6", ["名前のないグループ"]],
+  ] as const;
+  for (const [index, [number, names]] of expected.entries()) {
+    const summary = within(entries[index]!.closest("summary")!);
+    expect(
+      summary.getByText(`グループ ${number}`, { exact: true }),
+    ).toBeTruthy();
+    for (const name of names) {
+      expect(summary.getByText(name, { exact: true })).toBeTruthy();
+    }
+  }
 });
 
 it("破損したレポートを再試行でき、入力を変えると前の結果を消す", async () => {
@@ -53,7 +149,7 @@ it("破損したレポートを再試行でき、入力を変えると前の結�
   const load = screen.getByRole("button", { name: "レポートを読み込む" });
   fireEvent.click(load);
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "有効な LCOV レポートを読み込んでください。",
+    "有効な LCOV または JaCoCo XML レポートを読み込んでください。",
   );
 
   nextRead = report;
@@ -65,26 +161,35 @@ it("破損したレポートを再試行でき、入力を変えると前の結�
   expect(screen.queryByText("totals.mjs")).toBeNull();
 });
 
-it("読込中に別のセッションへ移ると前の結果を表示しない", async () => {
-  let resolveRead!: (text: string) => void;
-  const pending = new Promise<string>((resolve) => {
-    resolveRead = resolve;
-  });
-  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
-    key === "read" ? pending : [],
-  );
-  vi.stubGlobal("grove", { invoke });
-  const view = render(<RunTasks {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
-  fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
-  view.rerender(<RunTasks {...props} id="second" />);
-  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
-  await act(async () => resolveRead(report));
-  expect(screen.queryByText("totals.mjs")).toBeNull();
-  expect(invoke.mock.calls.filter(([key]) => key === "read")).toEqual([
-    ["read", "first", "coverage/lcov.info"],
-  ]);
-});
+it.each([
+  ["coverage/lcov.info", report, "totals.mjs"],
+  ["target/site/jacoco/jacoco.xml", jacoco, "demo/Totals.java"],
+])(
+  "%s を読込中に別のセッションへ移ると前の結果を表示しない",
+  async (path, text, file) => {
+    let resolveRead!: (text: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      resolveRead = resolve;
+    });
+    const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+      key === "read" ? pending : [],
+    );
+    vi.stubGlobal("grove", { invoke });
+    const view = render(<RunTasks {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "レポートのパス" }), {
+      target: { value: path },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "レポートを読み込む" }));
+    view.rerender(<RunTasks {...props} id="second" />);
+    fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+    await act(async () => resolveRead(text));
+    expect(screen.queryByText(file)).toBeNull();
+    expect(invoke.mock.calls.filter(([key]) => key === "read")).toEqual([
+      ["read", "first", path],
+    ]);
+  },
+);
 
 it("2ページ目とファイル名の絞り込みで末尾の記録にも到達できる", async () => {
   const manyFiles = Array.from(

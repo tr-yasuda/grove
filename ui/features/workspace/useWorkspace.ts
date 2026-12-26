@@ -617,10 +617,13 @@ export function useWorkspace() {
     refreshChanges,
     editedPath,
     worktreeFilesChanged,
+    canStageConflict: (path: string) =>
+      !editing || current !== path || (!dirty.current && !saving.current),
     canvas: {
       id,
       current,
       projectFiles: editing ? meta?.files : undefined,
+      historyPoints: editing && known ? detail.points : undefined,
       preview,
       previewReady,
       key,
