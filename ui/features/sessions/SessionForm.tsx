@@ -26,6 +26,7 @@ export function SessionForm({
   refreshPending,
 }: Props) {
   const [tree, selectTree] = useState("");
+  const [provider, setProvider] = useState<"codex" | "claude">("codex");
   const [repo, setRepository] = useState(initialRepo);
   const [name, setName] = useState(initialName);
   const active = useDialogLifetime();
@@ -59,7 +60,7 @@ export function SessionForm({
           } else {
             const newSession = tree
               ? await call("forkSession", id, tree, name)
-              : await call("create", repo, name);
+              : await call("create", repo, name, provider);
             if (active.current) created(newSession.id);
           }
         } catch (error) {
@@ -80,6 +81,30 @@ export function SessionForm({
       )}
       {modal === "New session" && !tree && (
         <>
+          <div className="bar mb-3">
+            <label htmlFor="provider">{tr("エージェント", "Agent")}</label>
+            <select
+              id="provider"
+              value={provider}
+              disabled={busy || choosing}
+              onChange={(event) =>
+                setProvider(
+                  event.target.value === "claude" ? "claude" : "codex",
+                )
+              }
+            >
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+            </select>
+          </div>
+          {provider === "claude" && (
+            <p>
+              {tr(
+                "Claude Code のログインを使います。API キーなど別の認証を検出した場合は送信しません。",
+                "Uses your Claude Code sign-in. Grove won’t send if it detects an API key or another authentication method.",
+              )}
+            </p>
+          )}
           <label htmlFor="repository">
             {tr("Git リポジトリ", "Git repository")}
           </label>

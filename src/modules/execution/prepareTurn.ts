@@ -1,15 +1,19 @@
 // Recheck the pinned checkout after thread setup or job discovery and
-// return a final synchronous guard for turn/start or process launch.
+// dispatch synchronously under the same lock as the final snapshot.
 export async function prepareTurn(
   expectedTree: string,
-  snapshot: () => Promise<string>,
+  withSnapshot: (use: (tree: string) => Promise<void>) => Promise<void>,
   assertDirectory: () => Promise<void>,
   checkCancelled: () => void,
+  dispatch: () => void,
 ) {
   checkCancelled();
-  assertExpectedTree(await snapshot(), expectedTree);
-  await assertDirectory();
-  return checkCancelled;
+  await withSnapshot(async (tree) => {
+    assertExpectedTree(tree, expectedTree);
+    await assertDirectory();
+    checkCancelled();
+    dispatch();
+  });
 }
 
 export function assertExpectedTree(current: string, expected?: string) {

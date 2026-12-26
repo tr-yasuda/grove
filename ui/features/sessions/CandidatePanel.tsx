@@ -47,8 +47,8 @@ function Comparison({
       )}
       <p>
         {tr(
-          "候補とコマンド結果は取得時点の記録です。独立レビューは選択した版を別の作業ツリーにコピーし、共通依頼と差分を新しい Codex に渡します。",
-          "These are saved results. A separate review copies the recorded version to a new worktree and sends the shared task and diff instructions to a new Codex session.",
+          "候補とコマンド結果は取得時点の記録です。独立レビューは選択した版を別の作業ツリーにコピーし、共通依頼と差分を同じプロバイダーの新しいセッションに渡します。",
+          "These are saved results. A separate review copies the recorded version to a new worktree and sends the shared task and diff instructions to a new session with the same provider.",
         )}
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -291,8 +291,8 @@ function SourcePanel({
         />
         <p>
           {tr(
-            "記録済みの未追跡ファイルもローカルにコミットされます。秘密情報を確認してください。候補ごとに独立した作業ツリーと Codex の利用枠を使います。",
-            "Captured untracked files are committed locally. Check for secrets. Each candidate uses its own worktree and Codex quota.",
+            "記録済みの未追跡ファイルもローカルにコミットされます。秘密情報を確認してください。候補ごとに独立した作業ツリーと分岐元のプロバイダーの利用枠を使います。",
+            "Captured untracked files are committed locally. Check for secrets. Each candidate uses its own worktree and counts toward your current provider’s quota.",
           )}
         </p>
         <button

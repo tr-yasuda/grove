@@ -22,6 +22,7 @@ module Reviews {
   pure def cancel(s: State): Set[State] =
     if (s.stage == "checking") Set({ ...s, stage: "cancelled" })
     else if (s.stage == "sending") Set({ ...s, stage: "stopping" })
+    else if (s.stage == "closing") Set({ ...s, stage: "done" })
     else Set()
 
   pure def dispatch(s: State, fault: str): Set[State] = {
@@ -49,15 +50,17 @@ module Reviews {
   // 停止要求の後でもプロバイダーから成功通知が届く可能性がある。
   pure def complete(s: State, fault: str): Set[State] =
     if (Set("sending", "stopping").contains(s.stage))
-      Set({ ...s, stage: "done",
-        delivery: if (fault == "splitCommit") ["sent", "sending"] else rows("sent")
+      Set({ ...s, stage: "closing",
+        delivery: if (fault == "waitForExit") rows("sending")
+          else if (fault == "splitCommit") ["sent", "sending"] else rows("sent")
       })
+    else if (s.stage == "closing") Set({ ...s, stage: "done" })
     else Set()
 
   pure def recover(s: State, fault: str): State = {
     val interrupted = if (fault == "forget") "draft" else "uncertain"
     { ...s, online: true,
-      stage: if (s.stage == "done") "done" else "idle",
+      stage: if (Set("closing", "done").contains(s.stage)) "done" else "idle",
       delivery: if (s.delivery == rows("sending")) rows(interrupted) else s.delivery
     }
   }
@@ -72,7 +75,7 @@ module Reviews {
 
   pure def violations(s: State): Set[str] = {
     val atomicDelivery = and {
-      (s.stage == "done").iff(s.delivery == rows("sent")),
+      Set("closing", "done").contains(s.stage).iff(s.delivery == rows("sent")),
       Set("sending", "stopping").contains(s.stage).iff(s.delivery == rows("sending")),
       s.delivery.nth(0) == s.delivery.nth(1),
       (s.epoch == 0).iff(s.delivery == rows("draft")),

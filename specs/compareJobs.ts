@@ -47,12 +47,12 @@ try {
           let cancelled = false;
           let actual = false;
           try {
-            await task.run(() =>
+            await task.run((dispatch) =>
               prepareTurn(
                 "A",
-                async () => {
+                async (use) => {
                   if (!owned) throw refused;
-                  return sameTree ? "A" : "B";
+                  await use(sameTree ? "A" : "B");
                 },
                 async () => {
                   if (!sameDir) throw refused;
@@ -61,6 +61,7 @@ try {
                 () => {
                   if (cancelled) throw refused;
                 },
+                dispatch,
               ),
             );
             assert.fail("起動判定を確認できませんでした");

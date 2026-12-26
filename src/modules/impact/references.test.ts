@@ -1,0 +1,91 @@
+import { expect, it } from "vitest";
+import { references } from "./references.ts";
+
+it("JSX 本文と属性の引用符を無視し、属性・子要素の式や後続の参照を拾う", () => {
+  const text = [
+    "const page = <>",
+    '  <div title="require(\'./missing\')" fn={() => import("./attr")}>',
+    "    Don't stop. import('./missing')",
+    '    {ready && <Panel load={require("./panel")} />}',
+    '    {import("./body")}',
+    "  </div>",
+    "</>;",
+    "import './core';",
+  ].join("\n");
+  const files = new Set(["core.ts", "attr.ts", "body.ts", "panel.ts"]);
+  const result = references("view.tsx", text, files);
+  expect(result.unresolved).toBe(0);
+  expect([...result.edges]).toEqual([
+    ["attr.ts", 2],
+    ["panel.ts", 4],
+    ["body.ts", 5],
+    ["core.ts", 8],
+  ]);
+});
+
+it("テンプレートの補間式だけを解析し、入れ子と複数行でも参照位置を保つ", () => {
+  const text = [
+    'const label = `import("./ignored") \\${require("./ignored")}',
+    '  ${({ fn: () => import("./core") }).fn()}',
+    '  ${ready ? `nested ${require("./nested")}` : ""}`;',
+    "const name = import(`./${part}.ts`);",
+    "import(`./fixed`);",
+    'import("./after");',
+  ].join("\n");
+  const result = references(
+    "load.js",
+    text,
+    new Set(["core.ts", "nested.ts", "fixed.ts", "after.ts"]),
+  );
+  expect(result.unresolved).toBe(0);
+  expect([...result.edges]).toEqual([
+    ["core.ts", 2],
+    ["nested.ts", 3],
+    ["fixed.ts", 5],
+    ["after.ts", 6],
+  ]);
+});
+
+it.each(["app/src/api.rs", "app/src/api/mod.rs"])(
+  "Rust の super で親 %s と crate 直下の型を解決し、子ファイルを優先する",
+  (parent) => {
+    const files = new Set([
+      parent,
+      "app/src/lib.rs",
+      "app/src/api/item.rs",
+      "src/lib.rs",
+    ]);
+    const result = references(
+      "app/src/api/child.rs",
+      "use super::Type;\nuse crate::Root;\nuse super::item::Item;",
+      files,
+    );
+    expect(result.unresolved).toBe(0);
+    expect([...result.edges]).toEqual([
+      [parent, 1],
+      ["app/src/lib.rs", 2],
+      ["app/src/api/item.rs", 3],
+    ]);
+  },
+);
+
+it("TSX のジェネリック関数を JSX と混同しない", () => {
+  const result = references(
+    "view.tsx",
+    'const load = <T,>(value: T) => import("./core");\nconst next = <T extends object>(value: T) => require("./next");',
+    new Set(["core.ts", "next.ts"]),
+  );
+  expect([...result.edges]).toEqual([
+    ["core.ts", 1],
+    ["next.ts", 2],
+  ]);
+});
+
+it("Rust の子モジュールから親のクレートルートを参照する", () => {
+  const result = references(
+    "src/api.rs",
+    "use super::Type;",
+    new Set(["src/lib.rs"]),
+  );
+  expect([...result.edges]).toEqual([["src/lib.rs", 1]]);
+});

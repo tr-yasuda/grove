@@ -25,6 +25,7 @@ import {
   read,
   root,
   snapshot,
+  withSnapshot,
   write,
 } from "../src/git.ts";
 
@@ -420,4 +421,35 @@ test("初回コミット前のHEADを全桁ゼロのセッション基準リビ�
   const { cwd, git } = await fixture(context);
   git("switch", "-q", "--orphan", "unborn");
   await assert.rejects(info(cwd));
+});
+
+test("開始版の確認中に届いた同じ作業先の保存は起動後まで待ち、他の作業先は妨げない", async (context) => {
+  const { cwd, dir } = await fixture(context);
+  const { prepareTurn } =
+    await import("../src/modules/execution/prepareTurn.ts");
+  const { withWorktreeLock } = await import("../src/modules/git/serialize.ts");
+  const { saveUnderLock } = await import("../src/modules/git/files.ts");
+  const before = await snapshot(cwd);
+  const order: string[] = [];
+  let pending: Promise<void> | undefined;
+  await prepareTurn(
+    before,
+    (use) => withSnapshot(cwd, undefined, use),
+    async () => {
+      pending = withWorktreeLock(cwd, async () => {
+        order.push("save");
+        await saveUnderLock(cwd, "a", "before\n", "after\n");
+      });
+      await withWorktreeLock(dir, async () => {
+        order.push("other");
+      });
+    },
+    () => {},
+    () => {
+      order.push("start");
+    },
+  );
+  await pending;
+  assert.deepEqual(order, ["other", "start", "save"]);
+  assert.equal(await read(cwd, "a"), "after\n");
 });

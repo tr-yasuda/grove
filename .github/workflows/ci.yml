@@ -104,6 +104,41 @@ jobs:
           path: release/assets/
           if-no-files-found: error
           compression-level: 0
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Verify workflow and package manager pins before bootstrap
+        run: node scripts/supply-chain.ts
+      - name: Enable the digest-pinned pnpm
+        run: |
+          corepack enable pnpm
+          corepack install
+          pnpm --version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run check:deps
+      - name: Rebuild the approved PTY binding with local headers
+        env:
+          pnpm_config_offline: "true"
+          npm_config_build_from_source: "true"
+        run: |
+          npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          export npm_config_nodedir
+          test -f "$npm_config_nodedir/include/node/node.h"
+          pnpm rebuild node-pty
+      - run: pnpm run package:mac
+      - run: node test/native.ts
+      - run: sh test/staged-mac.sh
+        timeout-minutes: 4
   nix:
     runs-on: ubuntu-24.04
     permissions:

@@ -1,6 +1,7 @@
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { pullRequest } from "../modules/github/pulls.ts";
+import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
@@ -50,7 +51,6 @@ const requestSchemas = {
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
-  create: z.tuple([z.string().min(1), z.string()]),
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
   compareJobs: z.tuple([
     sessionId,
@@ -61,6 +61,7 @@ const requestSchemas = {
   jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
+  create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
   detail: z.tuple([sessionId, cursor]),
   usageHistory: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),

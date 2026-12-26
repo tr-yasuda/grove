@@ -10,6 +10,13 @@ export function migrateAndRecover(database: DatabaseSync) {
   const schemaVersion = database
     .prepare("pragma user_version")
     .get()?.user_version;
+  if (
+    typeof schemaVersion !== "number" ||
+    !Number.isInteger(schemaVersion) ||
+    schemaVersion < 0 ||
+    schemaVersion > 4
+  )
+    throw Error("このデータベースのバージョンには対応していません。");
   if (schemaVersion === 0)
     database.exec(`BEGIN IMMEDIATE;
  CREATE TABLE sessions(id TEXT PRIMARY KEY,name TEXT,repo TEXT,cwd TEXT UNIQUE,base TEXT,state TEXT,thread TEXT,archived INTEGER DEFAULT 0);
@@ -18,14 +25,12 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE TABLE notes(id TEXT PRIMARY KEY,sid TEXT REFERENCES sessions,body TEXT,sent INTEGER DEFAULT 0);
  CREATE TABLE points(sid TEXT REFERENCES sessions,rev TEXT,label TEXT,time INTEGER);
  PRAGMA user_version=1; COMMIT;`);
-  else if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3)
-    throw Error("このデータベースのバージョンには対応していません。");
   atomic(database, () => {
     database.exec(
       "CREATE TABLE IF NOT EXISTS task_dependencies(task TEXT REFERENCES sessions(id),prerequisite TEXT REFERENCES sessions(id),PRIMARY KEY(task,prerequisite),CHECK(task<>prerequisite))",
     );
     ensureCandidateTables(database);
-    if (schemaVersion === 0 || schemaVersion === 1) {
+    if (schemaVersion < 2) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts
       // from a session interrupted during migration rather than assuming delivery.
       database.exec(`ALTER TABLE notes ADD COLUMN delivery TEXT NOT NULL DEFAULT 'draft'
@@ -36,7 +41,7 @@ export function migrateAndRecover(database: DatabaseSync) {
  WHERE sent=0 AND sid IN (SELECT id FROM sessions WHERE state IN ('running','waiting'));
  PRAGMA user_version=2;`);
     }
-    if (schemaVersion !== 3)
+    if (schemaVersion < 3)
       database.exec(`CREATE TABLE pending_sessions(
  id TEXT PRIMARY KEY, repo TEXT NOT NULL, cwd TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL, base TEXT NOT NULL);
@@ -47,6 +52,10 @@ export function migrateAndRecover(database: DatabaseSync) {
       database.exec(`CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,sid TEXT REFERENCES sessions,kind TEXT,text TEXT,time INTEGER);
         CREATE INDEX IF NOT EXISTS log ON events(sid,seq);`);
     ensureJobComparisons(database);
+    if (schemaVersion < 4)
+      database.exec(`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
+ ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
+ PRAGMA user_version=4;`);
     database.exec(`CREATE TABLE IF NOT EXISTS session_forks(
  child TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sessions(id),
  tree TEXT NOT NULL, until INTEGER NOT NULL);

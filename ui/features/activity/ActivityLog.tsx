@@ -81,7 +81,9 @@ function LogText({ event }: { event: Entry }) {
 
 // IPC sends a fresh page on every stream flush. Compare scalar fields so
 // unchanged entries keep their DOM and skip formatting and review parsing.
-function ActivityRowContent(activityEntry: Entry & { observed?: string }) {
+function ActivityRowContent(
+  activityEntry: Entry & { observed?: string; agent: string },
+) {
   return (
     <article className={activityEntry.kind}>
       <div className="by">
@@ -94,7 +96,9 @@ function ActivityRowContent(activityEntry: Entry & { observed?: string }) {
         )}
         {activityEntry.kind === "jobResult"
           ? tr("タスク結果", "Task result")
-          : ja(activityEntry.kind)}
+          : ["delta", "assistant"].includes(activityEntry.kind)
+            ? activityEntry.agent
+            : ja(activityEntry.kind)}
         {activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
         <time>{clock(activityEntry.time)}</time>
       </div>
@@ -121,6 +125,7 @@ const ActivityRow = memo(
     previous.kind === next.kind &&
     previous.time === next.time &&
     previous.text === next.text &&
+    previous.agent === next.agent &&
     previous.observed === next.observed &&
     !!previous.jobResult === !!next.jobResult,
 );
@@ -128,10 +133,12 @@ const ActivityRow = memo(
 // Prompt edits and search dialogs must not rebuild a page of tool output.
 export const ActivityLog = memo(function ActivityLog({
   events,
+  agent = "Codex",
   filter,
   observed,
 }: {
   events: Entry[];
+  agent?: string;
   filter: string;
   observed?: string;
 }) {
@@ -149,6 +156,7 @@ export const ActivityLog = memo(function ActivityLog({
     <>
       {visibleEntries.map((activityEntry) => (
         <ActivityRow
+          agent={agent}
           key={activityEntry.seq}
           {...activityEntry}
           observed={activityEntry.jobResult ? observed : undefined}
@@ -159,8 +167,8 @@ export const ActivityLog = memo(function ActivityLog({
           {filter === "Tools"
             ? tr("ツールの実行履歴はありません", "No tool activity yet.")
             : tr(
-                "依頼を送信すると Codex が作業を始めます。",
-                "Send a request to start Codex.",
+                `依頼を送信すると ${agent} が作業を始めます。`,
+                `Send a request to start ${agent}.`,
               )}
         </div>
       )}

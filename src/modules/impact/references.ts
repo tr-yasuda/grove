@@ -21,7 +21,7 @@ function blockCommentEnd(text: string, start: number, rust: boolean) {
 
 // At an expression start a slash can open a literal. After an operand it
 // normally means division. Never let an unfinished pattern swallow later lines.
-function canStartRegex(previous?: Token) {
+function canStartExpression(previous?: Token) {
   return (
     !previous ||
     (!previous.string &&
@@ -51,20 +51,74 @@ function regexEnd(text: string, start: number) {
 
 // Keep strings as single tokens so comments and quoted example code do not
 // generate imports. Only literal module names are resolved. No project code runs.
-function tokenize(text: string, rust: boolean) {
+function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
-    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
+    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
+  // A stack rather than recursion keeps deeply nested untrusted files safe.
+  type Mode = "code" | "template" | "tag" | "children";
+  const modes: Mode[] = ["code"];
+  const boundaries = {
+    template: /\\[\s\S]|\$\{|`|\n/g,
+    tag: /"[^"]*"|'[^']*'|\{|\/?>|\n/g,
+    children: /<\/[^>]*>|<|\{|\n/g,
+  };
+  // Common TSX generic arrow functions also begin with "<" in expression position.
+  const generic = /[\w$]+\s*(?:,|extends\b)/y;
   let line = 1;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+  while (pattern.lastIndex < text.length) {
+    const mode = modes[modes.length - 1];
+    if (mode !== "code") {
+      const boundary = boundaries[mode];
+      boundary.lastIndex = pattern.lastIndex;
+      const match = boundary.exec(text);
+      if (!match) break;
+      pattern.lastIndex = boundary.lastIndex;
+      const part = match[0];
+      line += part.split("\n").length - 1;
+      if (part === "{" || part === "${") {
+        modes.push("code");
+        tokens.push({ value: "{", line });
+      } else if (part === "<") modes.push("tag");
+      else if (part === ">") modes[modes.length - 1] = "children";
+      else if (part === "`" || part === "/>" || part.startsWith("</")) {
+        modes.pop();
+        tokens.push({ value: "/literal/", line });
+      }
+      continue;
+    }
+    const match = pattern.exec(text);
+    if (!match) break;
     const value = match[0];
     if (value === "\n") {
       line++;
       continue;
     }
     if (value.startsWith("//")) continue;
-    if (!rust && value === "/" && canStartRegex(tokens.at(-1))) {
+    if (!rust) {
+      if (value === "`") {
+        modes.push("template");
+        continue;
+      }
+      if (
+        jsx &&
+        value === "<" &&
+        canStartExpression(tokens.at(-1)) &&
+        /[a-zA-Z_$>]/.test(text.charAt(pattern.lastIndex))
+      ) {
+        generic.lastIndex = pattern.lastIndex;
+        if (!generic.test(text)) {
+          modes.push("tag");
+          continue;
+        }
+      }
+      if (modes.length > 1) {
+        if (value === "{") modes.push("code");
+        else if (value === "}") modes.pop();
+      }
+    }
+    if (!rust && value === "/" && canStartExpression(tokens.at(-1))) {
       pattern.lastIndex = regexEnd(text, pattern.lastIndex);
       tokens.push({ value: "/regex/", line });
       continue;
@@ -131,7 +185,9 @@ function rustModule(
   let dir = /(?:^|\/)(?:lib|mod|main)\.rs$/.test(path)
     ? posix.dirname(path)
     : path.slice(0, -3);
+  let resolved: string | undefined;
   if (!declaration) {
+    const parentReference = parts[0] === "crate" || parts[0] === "super";
     if (parts[0] === "crate") {
       if (!root) return;
       dir = root;
@@ -144,8 +200,16 @@ function rustModule(
         parts.shift();
       }
     } else return;
+    // A use path can name a type declared directly in its starting module.
+    // Prefer any more specific module found while walking the remaining path.
+    if (parentReference && dir !== ".") {
+      const candidates =
+        dir === root
+          ? [root + "/lib.rs", root + "/main.rs"]
+          : [dir + ".rs", dir + "/mod.rs"];
+      resolved = candidates.find((file) => files.has(file));
+    }
   }
-  let resolved: string | undefined;
   for (const part of parts) {
     dir = posix.join(dir, part);
     const module = [dir + ".rs", dir + "/mod.rs"].find((file) =>
@@ -160,7 +224,7 @@ function rustModule(
 const MAX_REFERENCE_TOKENS = 128;
 export function references(path: string, content: string, files: Set<string>) {
   const rust = path.endsWith(".rs");
-  const tokens = tokenize(content, rust);
+  const tokens = tokenize(content, rust, /\.[cm]?(?:jsx?|tsx)$/.test(path));
   const edges = new Map<string, number>();
   let unresolved = 0;
   function add(target: string | undefined, line: number) {

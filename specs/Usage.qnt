@@ -23,4 +23,15 @@ module Usage {
     val state = advance(advance(initial,first,0),second,0)
     [first,second,state.tokens,state.primary,state.secondary]
   })).flatten().fold(List(),(rows,row)=>rows.append(row))
+  // 実行 1 の通知を保存後、実行 2 を開始する。未観測は 0。
+  // 再起動後は現在の実行に結びつく値だけを表示する。
+  pure def visible(observed:int,late:int,fault:bool):int =
+    if (fault and (observed==0 or late==1)) 1
+    else if (observed==1) 2 else 0
+  pure def boundToRun(fault:bool):bool =
+    Set(0,1).forall(observed=>Set(0,1).forall(late=>
+      visible(observed,late,fault)==2*observed))
+  pure val runCases = Set(0,1).map(observed=>Set(0,1).map(late=>
+    [observed,late,visible(observed,late,false)]
+  )).flatten().fold(List(),(rows,row)=>rows.append(row))
 }

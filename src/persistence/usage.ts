@@ -12,20 +12,33 @@ export function ensureUsage(db: DatabaseSync) {
     seq INTEGER PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id),
     method TEXT NOT NULL, observed INTEGER NOT NULL, body TEXT);
     CREATE INDEX IF NOT EXISTS usage_by_session ON codex_usage(sid,seq);`);
+  // Leave older, unbound observations in history. Timestamps cannot safely
+  // establish which turn produced them, even when only one marker is missing.
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('sessions') WHERE name='codex_run'",
+      )
+      .get()
+  )
+    db.exec("ALTER TABLE sessions ADD COLUMN codex_run TEXT");
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('codex_usage') WHERE name='run_id'",
+      )
+      .get()
+  )
+    db.exec("ALTER TABLE codex_usage ADD COLUMN run_id TEXT");
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS usage_by_run ON codex_usage(sid,run_id,seq)",
+  );
 }
 
-const unavailable = new WeakMap<DatabaseSync, Set<string>>();
-// A start marker makes an unsupported turn unknown without erasing history.
-export function startUsage(db: DatabaseSync, id: string) {
-  const sessions = unavailable.get(db) ?? new Set<string>();
-  sessions.add(id);
-  unavailable.set(db, sessions);
-  db.prepare("INSERT INTO codex_usage(sid,method,observed) VALUES(?,?,?)").run(
-    id,
-    "start",
-    Date.now(),
-  );
-  unavailable.get(db)?.delete(id);
+// Called in the turn acceptance transaction, including reviews that log
+// their user event only after anchor validation. Builds leave this untouched.
+export function startUsage(db: DatabaseSync, id: string, runId: string) {
+  db.prepare("UPDATE sessions SET codex_run=? WHERE id=?").run(runId, id);
 }
 
 export function recordUsage(
@@ -33,11 +46,11 @@ export function recordUsage(
   id: string,
   method: string,
   usage: Usage,
+  runId: string,
 ) {
   db.prepare(
-    "INSERT INTO codex_usage(sid,method,observed,body) VALUES(?,?,?,?)",
-  ).run(id, method, Date.now(), JSON.stringify(usage));
-  unavailable.get(db)?.delete(id);
+    "INSERT INTO codex_usage(sid,method,observed,body,run_id) VALUES(?,?,?,?,?)",
+  ).run(id, method, Date.now(), JSON.stringify(usage), runId);
 }
 
 function parse(value: unknown) {
@@ -49,13 +62,12 @@ function parse(value: unknown) {
   }
 }
 export function currentUsage(db: DatabaseSync, id: string): { usage?: Usage } {
-  if (unavailable.get(db)?.has(id)) return {};
   const usage = parse(
     db
       .prepare(
-        "SELECT body FROM codex_usage WHERE sid=? ORDER BY seq DESC LIMIT 1",
+        "SELECT body FROM codex_usage WHERE sid=? AND run_id=(SELECT codex_run FROM sessions WHERE id=?) ORDER BY seq DESC LIMIT 1",
       )
-      .get(id)?.body,
+      .get(id, id)?.body,
   );
   return usage ? { usage } : {};
 }
