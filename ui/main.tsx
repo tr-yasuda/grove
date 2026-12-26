@@ -48,7 +48,9 @@ import {
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
 import { Tree } from "./features/workspace/Tree.tsx";
+import { pruneReviews } from "./shared/reviewStorage.ts";
 
+pruneReviews();
 document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
 
@@ -64,6 +66,8 @@ function App() {
     error,
     reportError,
     archive,
+    inbox,
+    setInbox,
     showArchive,
     activateSession,
     detail,
@@ -251,6 +255,8 @@ function App() {
             sessions={sessions}
             id={id}
             archive={archive}
+            inbox={inbox}
+            setInbox={setInbox}
             showArchive={showArchive}
             navigate={navigate}
             create={() => action("New session")}

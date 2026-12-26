@@ -12,27 +12,39 @@ const MAX_FILE_BYTES = 256 * 1024;
 const MAX_SOURCE_BYTES = 6 * 1024 * 1024;
 const MAX_FILES = 1024;
 type Blob = { path: string; id: string; size: number };
-async function scan(cwd: string, tree: string, changed: Set<string>) {
+export function selectSources(listing: Buffer) {
   const files = new Set<string>();
   const selected: Blob[] = [];
+  let sourceCount = 0;
   let bytes = 0;
-  const listing = await git(cwd, ["ls-tree", "-rlz", revision(tree)]);
   for (const record of nulFields(listing)) {
-    const match = /^100(?:644|755) blob ([a-f0-9]+) +(\d+)\t/.exec(record);
+    const match = /^(\d{6}) blob ([a-f0-9]+) +(\d+)\t/.exec(record);
     if (!match) continue;
     const path = record.slice(match[0].length);
-    if (!supported.test(path)) continue;
+    // An import may target a JSON file or other asset we never parse.
     files.add(path);
-    const size = Number(match[2]);
+    if (
+      (match[1] !== "100644" && match[1] !== "100755") ||
+      !supported.test(path)
+    )
+      continue;
+    sourceCount++;
+    const size = Number(match[3]);
     if (
       size > MAX_FILE_BYTES ||
       bytes + size > MAX_SOURCE_BYTES ||
       selected.length >= MAX_FILES
     )
       continue;
-    selected.push({ path, size, id: revision(match[1]) });
+    selected.push({ path, size, id: revision(match[2]) });
     bytes += size;
   }
+  return { files, selected, sourceCount };
+}
+
+async function scan(cwd: string, tree: string, changed: Set<string>) {
+  const listing = await git(cwd, ["ls-tree", "-rlz", revision(tree)]);
+  const { files, selected, sourceCount } = selectSources(listing);
   const sources = new Map<string, string>();
   if (selected.length) {
     const batch = await git(
@@ -60,7 +72,7 @@ async function scan(cwd: string, tree: string, changed: Set<string>) {
     }
     if (offset !== batch.length) throw Error("Git の応答が不正です。");
   }
-  return analyze(files, sources, changed);
+  return analyze(files, sources, changed, sourceCount - sources.size);
 }
 export function impactApi(store: Store) {
   const active = new Set<string>();

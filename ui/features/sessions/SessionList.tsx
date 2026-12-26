@@ -1,5 +1,5 @@
 import { WorktreeManager } from "./WorktreeManager.tsx";
-import { matches } from "./inbox.ts";
+import { sessionRows } from "./inbox.ts";
 import { sessionContexts } from "./sessionContext.ts";
 import { useMemo, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
@@ -12,6 +12,8 @@ type Props = {
   sessions: Session[];
   id: string;
   archive: boolean;
+  inbox: boolean;
+  setInbox: (value: boolean) => void;
   showArchive: (archived: boolean) => void;
   navigate: (id: string) => void;
   create: () => void;
@@ -21,13 +23,14 @@ export function SessionList({
   sessions,
   id,
   archive,
+  inbox,
+  setInbox,
   showArchive,
   navigate,
   create,
   rename,
 }: Props) {
-  const [inbox, setInbox] = useState(false);
-  const attention = sessions.filter((session) => matches(session, "@inbox"));
+  const { attention, visibleSessions } = sessionRows(sessions, archive, inbox);
   const [pendingArchives, setPendingArchives] = useState<string[]>([]);
   const [archiveError, setArchiveError] = useState<{
     id: string;
@@ -49,7 +52,10 @@ export function SessionList({
     setPendingArchives((pending) => [...pending, id]);
     try {
       await call("archive", id, target);
-      if (selection.current === origin) showArchive(target);
+      if (selection.current === origin) {
+        setInbox(false);
+        showArchive(target);
+      }
     } catch (error) {
       if (selection.current === origin)
         setArchiveError({ id, message: String(error) });
@@ -60,10 +66,6 @@ export function SessionList({
     }
   }
   const contexts = useMemo(() => sessionContexts(sessions), [sessions]);
-  const visibleSessions =
-    !archive && inbox
-      ? attention
-      : sessions.filter((session) => !!session.archived === archive);
   const selectedSession = visibleSessions.find((session) => session.id === id);
   const active =
     selectedSession?.state === "running" ||
@@ -91,7 +93,7 @@ export function SessionList({
               "承認・質問待ち、失敗、中断を表示（検索で @inbox）",
               "Waiting, failed and interrupted sessions (@inbox)",
             )}
-            onClick={() => setInbox((value) => !value)}
+            onClick={() => setInbox(!inbox)}
           >
             {tr("要対応", "Inbox")} {attention.length}
           </button>

@@ -131,3 +131,43 @@ it("Rust のライフタイム間の use を保持し、バイト列や C 文字
   ]);
   expect(result.unresolved).toBe(0);
 });
+
+it.each([
+  "if (enabled)",
+  "if /* 条件 */ (ready((value)) && other())",
+  "while (test(value))",
+  "for (let i=0; i<2; i++)",
+  "for await (const item of items())",
+  "with (scope)",
+])(
+  "制御文 %s の後の正規表現を読み飛ばし、次の相対参照と未解決数を保つ",
+  (header) => {
+    const result = references(
+      "entry.js",
+      [
+        header + ' /"/.test(value);',
+        'import "./core";',
+        'import "./missing";',
+      ].join("\n"),
+      new Set(["core.ts"]),
+    );
+    expect([...result.edges]).toEqual([["core.ts", 2]]);
+    expect(result.unresolved).toBe(1);
+  },
+);
+
+it.each([
+  "(value)",
+  "compute(value)",
+  "obj.if(value)",
+  "obj?.while(value)",
+  "obj.#for(value)",
+])("式 %s の後の割り算では右辺の参照を読み飛ばさない", (expression) => {
+  const result = references(
+    "entry.ts",
+    expression + ' / require("./core");',
+    new Set(["core.ts"]),
+  );
+  expect([...result.edges]).toEqual([["core.ts", 1]]);
+  expect(result.unresolved).toBe(0);
+});

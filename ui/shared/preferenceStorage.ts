@@ -1,3 +1,4 @@
+import { storeDraft } from "./reviewStorage.ts";
 import { tr } from "./ja.ts";
 
 const failed = new Set<string>();
@@ -26,7 +27,8 @@ export function writePreference(key: string, value: unknown): boolean {
   try {
     const serialized = JSON.stringify(value);
     if (localStorage.getItem(key) !== serialized) {
-      localStorage.setItem(key, serialized);
+      if (key.startsWith("draft")) storeDraft(key, serialized);
+      else localStorage.setItem(key, serialized);
       // Chromium batches localStorage writes. Ask Electron to flush
       // draft changes and the selection needed to reopen them.
       if (

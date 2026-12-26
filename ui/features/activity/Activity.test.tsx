@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import {
   act,
@@ -464,5 +465,74 @@ it.each([
     const reply = await screen.findByRole("article");
     expect(within(reply).getByText("親の応答")).toBeTruthy();
     expect(within(reply).getByText(label)).toBeTruthy();
+  },
+);
+
+it.each([
+  "応答が先",
+  "一覧の更新が先",
+  "別の場所へ移動",
+  "移動後にフォーカスを解除",
+])(
+  "引き継いだ下書きだけにフォーカスを戻し、待機中の移動を尊重する（%s）",
+  async (order) => {
+    const user = userEvent.setup();
+    const moved = deferred<string>();
+    const props = historyFixture();
+    const before = { ...props.detail.notes[0], target: "old", code: "same" };
+    const after = { ...before, id: "new", target: props.rev, start: 2, end: 2 };
+    const other = { ...after, id: "other", path: "other.ts" };
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { path: before.path, oldPath: before.oldPath, status: "M" },
+      ])
+      .mockResolvedValueOnce({ before: "", after: "prefix\nsame" })
+      .mockReturnValueOnce(moved.promise);
+    vi.stubGlobal("grove", { invoke });
+    const pane = render(
+      <Activity
+        {...props}
+        detail={{ ...props.detail, notes: [before, other] }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "引き継ぎを確認" }));
+    const confirm = await screen.findByRole("button", {
+      name: "この位置に引き継ぐ",
+    });
+    confirm.focus();
+    await user.keyboard("{Enter}");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "reanchor",
+      "history",
+      "draft",
+      "old",
+      "revision",
+      2,
+    );
+    const update = () =>
+      pane.rerender(
+        <Activity
+          {...props}
+          detail={{ ...props.detail, notes: [other, after] }}
+        />,
+      );
+    const prompt = screen.getByTestId("prompt");
+    if (order === "別の場所へ移動") prompt.focus();
+    if (order === "移動後にフォーカスを解除") {
+      prompt.focus();
+      prompt.blur();
+    }
+    if (order === "一覧の更新が先") update();
+    await act(async () => moved.resolve(after.id));
+    if (order !== "一覧の更新が先") update();
+    const link = screen.getByRole("button", { name: /main\.ts .*2 行目/ });
+    const expected =
+      order === "移動後にフォーカスを解除"
+        ? document.body
+        : order === "別の場所へ移動"
+          ? prompt
+          : link;
+    expect(document.activeElement).toBe(expected);
   },
 );

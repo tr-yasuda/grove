@@ -32,6 +32,12 @@ it(
     writeFileSync(join(repo, "second.test.ts"), 'import "./新しい.js";');
     writeFileSync(join(repo, "binary.ts"), "\0");
     writeFileSync(join(repo, "large.ts"), "x".repeat(300000));
+    writeFileSync(join(repo, "config.json"), "{}");
+    writeFileSync(
+      join(repo, "consumer.ts"),
+      'import config from "./config.json";',
+    );
+    writeFileSync(join(repo, "asset.bin"), "\0");
     git("add", ".");
     git(
       "-c",
@@ -45,6 +51,25 @@ it(
       "base",
     );
     const session = await service.api.create(repo, "test");
+    writeFileSync(join(session.cwd, "config.json"), '{"debug":true}');
+    const config = await service.api.inspect(session.id);
+    const report = await service.api.impact(
+      session.id,
+      session.base,
+      config.rev,
+    );
+    for (const side of [report.previous, report.current]) {
+      expect(side.results).toMatchObject([
+        { path: "consumer.ts", via: "config.json", distance: 1 },
+      ]);
+      expect(side).toMatchObject({
+        direct: 1,
+        parsed: 4,
+        omitted: 2,
+        unresolved: 1,
+      });
+    }
+    writeFileSync(join(session.cwd, "config.json"), "{}");
     renameSync(join(session.cwd, "古い.ts"), join(session.cwd, "新しい.ts"));
     const { rev } = await service.api.inspect(session.id);
     writeFileSync(join(session.cwd, "second.test.ts"), "// later");

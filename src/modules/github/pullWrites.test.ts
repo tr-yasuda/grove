@@ -45,7 +45,6 @@ const pr = {
   url: "https://github.com/org/project/pull/17",
   headRefOid: head,
   headRefName: binding.branch,
-  baseRefOid: base,
   baseRefName: "main",
   isCrossRepository: false,
   isDraft: false,
@@ -53,6 +52,15 @@ const pr = {
   reviewDecision: "APPROVED",
   statusCheckRollup: [{ conclusion: "SUCCESS" }, { state: "SUCCESS" }],
   reviews: [],
+};
+const repoInfo = { full_name: binding.repository };
+const detail = {
+  number: pr.number,
+  state: "open",
+  draft: false,
+  mergeable: true,
+  head: { ref: pr.headRefName, sha: head, repo: repoInfo },
+  base: { ref: pr.baseRefName, sha: base, repo: repoInfo },
 };
 const replies = (value: unknown) => ({ stdout: JSON.stringify(value) });
 const readReply = (operation: "create" | "merge") =>
@@ -131,9 +139,13 @@ it("作成は対象ブランチの push を照合し、指定リポジトリへ�
 it("確認済みの PR 番号と HEAD に限定して1回だけマージする", async () => {
   exec
     .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies(detail))
+    .mockResolvedValueOnce(readReply("merge"))
     .mockResolvedValueOnce({ stdout: "" });
   await expect(githubPull(store, id, merge)).resolves.toBeNull();
-  expect(exec).toHaveBeenCalledTimes(2);
+  expect(exec).toHaveBeenCalledTimes(4);
+  expect(exec.mock.calls[1][1]).toEqual(["api", "repos/org/project/pulls/17"]);
+  expect(exec.mock.calls[2][1]).toEqual(exec.mock.calls[0][1]);
   expect(exec.mock.calls[0][1]).toEqual([
     "pr",
     "list",
@@ -174,7 +186,6 @@ it("ローカルのコミットが未 push なら作成しない", async () => {
 it.each([
   ["PR 番号", { number: 18 }],
   ["HEAD", { headRefOid: other }],
-  ["対象の版", { baseRefOid: other }],
   ["対象ブランチ", { baseRefName: "release" }],
   ["作業ブランチ", { headRefName: "other" }],
   ["フォーク", { isCrossRepository: true }],
@@ -237,6 +248,10 @@ for (const request of [create, merge]) {
   ] as const)(
     action + "の事前照合中に%sがあれば送信しない",
     async (_, change) => {
+      if (request.kind === "merge")
+        exec
+          .mockResolvedValueOnce(readReply("merge"))
+          .mockResolvedValueOnce(replies(detail));
       exec.mockImplementationOnce(async () => {
         change();
         return readReply(request.kind);
@@ -244,7 +259,7 @@ for (const request of [create, merge]) {
       await expect(githubPull(store, id, request)).rejects.toThrow(
         /作業先|所有情報/,
       );
-      expect(exec).toHaveBeenCalledTimes(1);
+      expect(exec).toHaveBeenCalledTimes(request.kind === "merge" ? 3 : 1);
       expect(writes()).toEqual([]);
     },
   );
@@ -261,12 +276,101 @@ for (const request of [create, merge]) {
     action + "の%sで通信に失敗しても自動再送や内部のエラー表示をしない",
     async (phase) => {
       if (phase === "送信") exec.mockResolvedValueOnce(readReply(request.kind));
+      if (phase === "送信" && request.kind === "merge")
+        exec
+          .mockResolvedValueOnce(replies(detail))
+          .mockResolvedValueOnce(readReply("merge"));
       exec.mockRejectedValueOnce(Error("internal transport failure"));
       await expect(githubPull(store, id, request)).rejects.toThrow(
         /^GitHub CLI の処理を確認できません。認証・通信と GitHub 上の結果を確認してください。$/,
       );
-      expect(exec).toHaveBeenCalledTimes(phase === "送信" ? 2 : 1);
+      expect(exec).toHaveBeenCalledTimes(
+        phase === "照合" ? 1 : request.kind === "merge" ? 4 : 2,
+      );
       expect(writes()).toHaveLength(phase === "送信" ? 1 : 0);
     },
   );
 }
+
+it("gh 2.46 の一覧フィールドだけを使い、対応する PR の REST 応答から比較元を取得する", async () => {
+  exec
+    .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies(detail))
+    .mockResolvedValueOnce(replies([]));
+  const result = await githubPull(store, id, { kind: "read" });
+  expect(result?.pr).toEqual({ ...pr, baseRefOid: base });
+  expect(result?.mergeable).toBe(true);
+  expect(exec.mock.calls[0][1].at(-1)?.split(",").sort()).toEqual(
+    Object.keys(pr).sort(),
+  );
+  expect(exec.mock.calls.slice(1).map(([, args]) => args)).toEqual([
+    ["api", "repos/org/project/pulls/17"],
+    ["api", "repos/org/project/pulls/17/comments?per_page=100"],
+  ]);
+});
+
+it.each([
+  ["番号", { number: 18 }],
+  ["クローズ", { state: "closed" }],
+  ["ドラフト", { draft: true }],
+  ["競合", { mergeable: false }],
+  ["計算中", { mergeable: null }],
+  ["作業版", { head: { ...detail.head, sha: other } }],
+  ["作業元", { head: { ...detail.head, ref: "other" } }],
+  [
+    "フォーク",
+    { head: { ...detail.head, repo: { full_name: "other/project" } } },
+  ],
+  ["対象版", { base: { ...detail.base, sha: other } }],
+  ["対象ブランチ", { base: { ...detail.base, ref: "release" } }],
+  [
+    "対象リポジトリ",
+    { base: { ...detail.base, repo: { full_name: "other/project" } } },
+  ],
+] as const)("REST で%sの変化を検出したらマージしない", async (_, change) => {
+  exec
+    .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies({ ...detail, ...change }));
+  await expect(githubPull(store, id, merge)).rejects.toThrow(/PR/);
+  expect(exec).toHaveBeenCalledTimes(2);
+  expect(writes()).toEqual([]);
+});
+
+it.each([
+  ["承認の撤回", { reviewDecision: "CHANGES_REQUESTED" }],
+  ["CI の再実行", { statusCheckRollup: [{ status: "IN_PROGRESS" }] }],
+  ["PR の差し替え", { number: 18 }],
+  ["ブランチの変更", { baseRefName: "release" }],
+  ["新しいコミット", { headRefOid: other }],
+] as const)("REST 照合後に%sを検知したらマージしない", async (_, change) => {
+  exec
+    .mockResolvedValueOnce(readReply("merge"))
+    .mockResolvedValueOnce(replies(detail))
+    .mockResolvedValueOnce(replies([{ ...pr, ...change }]));
+  await expect(githubPull(store, id, merge)).rejects.toThrow(/PR/);
+  expect(exec).toHaveBeenCalledTimes(3);
+  expect(writes()).toEqual([]);
+});
+
+it.each(["REST", "承認と CI の再確認"])(
+  "%s の通信失敗時は再試行もマージもしない",
+  async (stage) => {
+    exec.mockResolvedValueOnce(readReply("merge"));
+    if (stage !== "REST") exec.mockResolvedValueOnce(replies(detail));
+    exec.mockRejectedValueOnce(Error("offline"));
+    await expect(githubPull(store, id, merge)).rejects.toThrow(/GitHub CLI/);
+    expect(exec).toHaveBeenCalledTimes(stage === "REST" ? 2 : 3);
+    expect(writes()).toEqual([]);
+  },
+);
+
+it("PR がないブランチは REST で照合せず作成画面を表示できる", async () => {
+  exec.mockResolvedValueOnce(replies([]));
+  await expect(githubPull(store, id, { kind: "read" })).resolves.toEqual({
+    ...binding,
+    pr: null,
+    mergeable: false,
+    comments: [],
+  });
+  expect(exec).toHaveBeenCalledTimes(1);
+});

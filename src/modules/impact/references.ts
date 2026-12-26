@@ -1,6 +1,11 @@
 import { posix } from "node:path";
 
-type Token = { value: string; line: number; string?: boolean };
+type Token = {
+  value: string;
+  line: number;
+  string?: boolean;
+  closesControl?: boolean;
+};
 export const supported = /\.(?:[cm]?[jt]sx?|rs)$/;
 export function isTest(path: string) {
   return /(?:^|\/)(?:__tests__|tests?|spec)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests|.+_test)\.rs$/.test(
@@ -24,10 +29,27 @@ function blockCommentEnd(text: string, start: number, rust: boolean) {
 function canStartExpression(previous?: Token) {
   return (
     !previous ||
+    previous.closesControl ||
     (!previous.string &&
       /^(?:[({[=,:;!?&|+*%~^>/-]|return|throw|case|typeof|void|yield|await|in|of|delete|instanceof)$/.test(
         previous.value,
       ))
+  );
+}
+function opensControlHeader(tokens: Token[]) {
+  const keyword = tokens.at(-1);
+  const prefix = tokens.at(-2);
+  // A method named if/for/etc. still ends an expression, e.g. obj.if(x) / y.
+  if (
+    !keyword ||
+    keyword.string ||
+    prefix?.value === "." ||
+    prefix?.value === "#"
+  )
+    return false;
+  return (
+    /^(?:if|while|for|with)$/.test(keyword.value) ||
+    (keyword.value === "await" && prefix?.value === "for" && !prefix.string)
   );
 }
 function regexEnd(text: string, start: number) {
@@ -53,6 +75,7 @@ function regexEnd(text: string, start: number) {
 // generate imports. Only literal module names are resolved. No project code runs.
 function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
+  const controlHeaders: boolean[] = [];
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
     : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\$]|\$(?!\{)|\\[\s\S])*`|\+\+|--|[\w$]+|\n|[^\s]/g;
@@ -105,6 +128,13 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
       continue;
     }
     if (!rust) {
+      // Only the matching outer ')' starts a statement. Calls and grouped
+      // expressions nested inside the condition can still precede division.
+      if (value === "(") controlHeaders.push(opensControlHeader(tokens));
+      else if (value === ")" && controlHeaders.pop()) {
+        tokens.push({ value, line, closesControl: true });
+        continue;
+      }
       if (value === "`") {
         modes.push("template");
         continue;

@@ -153,7 +153,7 @@ export class Service {
         target: string,
         start: number,
       ) => {
-        await reanchorDraft(
+        const movedId = await reanchorDraft(
           this.store,
           id,
           noteId,
@@ -163,6 +163,7 @@ export class Service {
           () => this.tasks.has(id) || this.turns.hasPendingOutcome(id),
         );
         this.notify(id);
+        return movedId;
       },
       discard: (id: string, key: string) => {
         if (this.tasks.has(id)) throw Error("実行中です");

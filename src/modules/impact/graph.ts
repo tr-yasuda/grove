@@ -54,6 +54,7 @@ export async function analyze(
   files: Set<string>,
   source: Map<string, string>,
   changed: Set<string>,
+  omitted = 0,
 ) {
   const edges = new Map<string, Map<string, number>>();
   let unresolved = 0;
@@ -69,7 +70,7 @@ export async function analyze(
   const tests = results.filter((item) => item.test);
   return {
     parsed: source.size,
-    omitted: files.size - source.size,
+    omitted,
     unresolved,
     total: results.length,
     direct,
