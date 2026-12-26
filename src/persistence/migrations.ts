@@ -43,8 +43,12 @@ export function migrateAndRecover(database: DatabaseSync) {
       database.exec(`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  PRAGMA user_version=4;`);
-    database.exec(`CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
+    database.exec(`CREATE TABLE IF NOT EXISTS session_forks(
+ child TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sessions(id),
+ tree TEXT NOT NULL, until INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
+ CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
   });

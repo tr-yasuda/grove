@@ -1,3 +1,4 @@
+import { PartialChanges } from "./PartialChanges.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
 import {
@@ -14,6 +15,7 @@ import { ja, tr } from "../../shared/ja.ts";
 const SHORT_REVISION_LENGTH = 7;
 type Props = {
   editing: boolean;
+  partial?: { session: string; refresh: () => void };
   current?: string;
   sessionName?: string;
   base?: string;
@@ -31,6 +33,7 @@ type Props = {
 };
 export function ReviewToolbar({
   editing,
+  partial,
   current,
   sessionName,
   base,
@@ -71,6 +74,14 @@ export function ReviewToolbar({
         <div className="push" />
         {!editing && (
           <>
+            {partial && worktree && !target && (
+              <PartialChanges
+                key={JSON.stringify([partial.session, current, worktree])}
+                {...partial}
+                target={worktree}
+                path={current}
+              />
+            )}
             <button
               type="button"
               title={tr("左右に並べる", "Side by side")}
