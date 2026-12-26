@@ -16,7 +16,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
-| JavaScript                                    | 中核・部分対応 | Monaco の JS・TS 言語サービス。プロジェクト索引なし  |
+| JavaScript                                    | 中核・部分対応 | [JS・TS の定義と参照を探して移動](editor.md)         |
 | JavaScriptDebugger                            | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -56,7 +56,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | JDK による構文診断。型検査なし                       |
+| com.intellij.java                             | 中核・部分対応 | [単一ファイルの構文・型検査](java.md)                |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -122,7 +122,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.swagger                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.tailwindcss                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.thymeleaf                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.todo                             | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.intellij.todo                             | 中核・部分対応 | [JS・TS の TODO と FIXME の検索](editor.md)          |
 | com.intellij.xml                              | 中核・部分対応 | 整形式チェック。スキーマ検証なし                     |
 | com.intellij.zh                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.gateway                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -130,7 +130,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.jetbrains.plugins.webDeployment           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.remoteDevServer                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.remoteDevelopment               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.jetbrains.restClient                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.jetbrains.restClient                      | 中核・部分対応 | ループバック宛ての HTTP リクエストを確認・送信       |
 | com.jetbrains.restWebServices                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.sh                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.station                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
