@@ -2,6 +2,7 @@ import { QuintTools, type QuintWorkspace } from "../quint/QuintTools.tsx";
 import type { Point } from "../../../src/store.ts";
 import { CompareJobs } from "./CompareJobs.tsx";
 import { CoverageReport } from "./CoverageReport.tsx";
+import { JUnitReport } from "./JUnitReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useEffect, useState } from "react";
@@ -38,6 +39,7 @@ export function RunTasks({
     <section className="dialog run-tasks max-w-[calc(100vw-1.5rem)]">
       <h3>{tr("ビルド・テスト", "Build and test")}</h3>
       <CoverageReport key={id} id={id} />
+      <JUnitReport key={`junit-${id}`} id={id} />
       {quint && (
         <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
       )}
