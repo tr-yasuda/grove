@@ -152,6 +152,8 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 - [CompareJobs](CompareJobs.qnt) の起動経路は、確認した版の開始時と起動直前の一致、所有権、作業ディレクトリ、中断、新たに検出したタスクキーを [compareJobs.ts](compareJobs.ts) で検査する。開始時の版とタスクキーの組み合わせを加えたため、起動の照合は16組から64組、比較の受付・結果保存を含む照合は43組から91組になった。
 - [Worktree](Worktree.qnt) は再計測と別セッションの応答を含む15遷移を照合。実際のファイルシステムの変化はモデルに含めず一時リポジトリで検査する。
 
+- [ConflictResolution](ConflictResolution.qnt) は、表示した版から作業ツリー・HEAD・競合ステージ・ファイル・本文が変わった場合、操作できない場合、下書き・競合マーカーが残る場合、他の操作が解消した場合を含む10通りを扱う。[conflictResolution.ts](conflictResolution.ts) が実際の Git 競合とステージ操作、下書きの確認を使い、対象と他のステージ、作業ファイル、再試行時の結果を照合する。
+
 ## 依存関係の検査
 
 [Planning](Planning.qnt) では3頂点間の自己辺を除く有向グラフ64種に対して、追加する辺9種類の循環判定を照合する。実行枠・依存待ち・実行中の組み合わせ48種も照合する。利用者が直接開始する操作や外部の書き換えは管理対象外。
