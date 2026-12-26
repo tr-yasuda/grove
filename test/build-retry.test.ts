@@ -37,7 +37,7 @@ test(
     const marker = "grove-build-output-7281";
     writeFileSync(
       join(repo, "Makefile"),
-      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
+      `all:\n\t@echo ran >> runs.txt\n\t@echo ${marker}\n\t@echo "$(CURDIR)/src/a.ts:2:7"\n\t@echo "Tests  1 failed"\n`,
     );
     writeFileSync(join(repo, "empty.ts"), "");
     symlinkSync("empty.ts", join(repo, "linked.ts"));
