@@ -1,9 +1,4 @@
-export type AgentEvent = {
-  kind: string;
-  text: string;
-  id?: string;
-  options?: string[];
-};
+export type { AgentEvent } from "../execution/agent.ts";
 export type RequestId = string | number;
 export type Question = {
   id: string;

@@ -31,14 +31,20 @@ export class LocalJob {
     this.key = key;
     this.log = log;
   }
-  async run(prepare?: () => Promise<() => void>) {
+  async run(prepare?: (dispatch: () => void) => Promise<void>) {
     const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
     if (!job)
       throw Error("タスクの定義が変更されています。もう一度選択してください。");
-    if (prepare) {
-      const commit = await prepare();
-      commit();
-    }
+    if (!prepare) return this.start(job);
+    // Only the synchronous spawn belongs inside the checkout lock.
+    let completion: Promise<void> | undefined;
+    await prepare(() => {
+      completion ??= this.start(job);
+    });
+    if (!completion) throw Error("タスクの起動を確認できませんでした。");
+    return completion;
+  }
+  private start(job: Awaited<ReturnType<typeof jobs>>[number]) {
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
     this.log("command", job.command);

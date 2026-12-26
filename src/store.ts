@@ -50,7 +50,7 @@ export class Store {
   add(session: Session) {
     this.db
       .prepare(
-        "INSERT INTO sessions(id,name,repo,cwd,base,state,archived,thread) VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO sessions(id,name,repo,cwd,base,state,archived,thread,provider) VALUES(?,?,?,?,?,?,?,?,?)",
       )
       .run(
         session.id,
@@ -61,6 +61,7 @@ export class Store {
         session.state,
         session.archived,
         session.thread ?? null,
+        session.provider ?? "codex",
       );
   }
   list() {

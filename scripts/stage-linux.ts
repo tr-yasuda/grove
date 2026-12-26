@@ -16,8 +16,9 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const appOnly = process.argv[2] === "--app-only";
+const macApp = appOnly && process.platform === "darwin";
 if (
-  process.platform !== "linux" ||
+  (process.platform !== "linux" && !macApp) ||
   (!appOnly && process.env.ELECTRON_OVERRIDE_DIST_PATH)
 )
   throw Error(

@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionForm } from "./SessionForm.tsx";
@@ -39,7 +40,11 @@ it("新規作成の初期値は HEAD で、選択した版の分岐だけを依�
       close={vi.fn()}
     />,
   );
-  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(
+    within(screen.getByRole("combobox", { name: "開始地点" })).getAllByRole(
+      "option",
+    ),
+  ).toHaveLength(2);
   expect(screen.getByRole("button", { name: "セッションを作成" })).toBeTruthy();
   fireEvent.change(screen.getByRole("combobox", { name: "開始地点" }), {
     target: { value: tree },

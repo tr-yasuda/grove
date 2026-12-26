@@ -55,7 +55,7 @@ test("セッション登録中にプロセスが終了しても、再起動後�
  const service = new Service(process.argv[1],()=>{});
  const add=service.store.add.bind(service.store);
  service.store.add=(session)=>{add(session);process.exit(${exitDuringRegistration});};
- await service.api.create(process.argv[2],"recover me");
+ await service.api.create(process.argv[2],"recover me","claude");
  `,
       database,
       repo,
@@ -76,6 +76,7 @@ test("セッション登録中にプロセスが終了しても、再起動後�
   assert.throws(() => service.api.forgetPendingSession(pending.id), /作成中/);
   const recovered = await recovery;
   assert.equal(recovered.cwd, pending.cwd);
+  assert.equal(recovered.provider, "claude");
   assert.equal(recovered.base, git("rev-parse", "HEAD"));
   assert.equal(service.api.pendingSessions().length, 0);
   assert.equal(service.api.list().length, 1);
@@ -110,11 +111,14 @@ test("スキーマをv2に移行するときに既存セッションを保持し
   const { repo, database } = fixture(context);
   const initial = new Service(database, () => {});
   const created = await initial.create(repo, "existing");
-  initial.store.db.exec("DROP TABLE pending_sessions; PRAGMA user_version=2");
+  initial.store.db.exec(
+    "ALTER TABLE sessions DROP COLUMN provider; DROP TABLE pending_sessions; PRAGMA user_version=2",
+  );
   initial.store.db.close();
   const restarted = new Service(database, () => {});
   context.onTestFinished(() => restarted.store.db.close());
   assert.equal(restarted.api.list()[0].id, created.id);
+  assert.equal(restarted.api.list()[0].provider, "codex");
   assert.deepEqual(restarted.api.pendingSessions(), []);
 });
 

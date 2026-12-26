@@ -1,4 +1,5 @@
 import { updateUsage, tokenMethod, limitsMethod, type Usage } from "./usage.ts";
+import type { ReviewHooks, TurnAgent } from "../execution/agent.ts";
 import { logger } from "../../platform/logger.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -37,7 +38,7 @@ const aborted = () =>
 
 // A process owns exactly one turn. Resuming by thread ID keeps unrelated
 // sessions independent and avoids stale requests surviving process restarts.
-export class Codex {
+export class Codex implements TurnAgent {
   private usage: Usage = { quotas: [] };
   private readonly onUsage?: (method: string, usage: Usage) => void;
   private cwd: string;
@@ -72,11 +73,7 @@ export class Codex {
     this.saveThread = saveThread;
   }
 
-  run(
-    prompt: string,
-    thread?: string,
-    hooks?: { prepare: () => Promise<() => void>; success: () => void },
-  ): Promise<void> {
+  run(prompt: string, thread?: string, hooks?: ReviewHooks): Promise<void> {
     this.onSuccess = hooks?.success;
     if (this.stopping) return Promise.reject(aborted());
     if (this.child)
@@ -206,7 +203,7 @@ export class Codex {
           // Re-check the checkout after slow thread/start or resume. A process
           // closed while awaiting Git cannot claim notes or send the turn.
           const dispatch = (commit?: () => void) => {
-            if (!this.finish || this.stopping) return;
+            if (!this.finish || this.stopping || this.dispatched) return;
             commit?.();
             this.dispatched = true;
             this.send({
@@ -220,8 +217,7 @@ export class Codex {
           };
           if (hooks)
             void hooks
-              .prepare()
-              .then(dispatch)
+              .prepare(dispatch)
               .catch((e) =>
                 this.finish?.(e instanceof Error ? e : new Error(String(e))),
               );

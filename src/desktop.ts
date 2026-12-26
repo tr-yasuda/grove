@@ -1,3 +1,4 @@
+import { macPath } from "./platform/macPath.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
 import { acquireProfile } from "./persistence/lease.ts";
@@ -10,6 +11,8 @@ import { pathToFileURL } from "node:url";
 import { Service } from "./service.ts";
 
 export async function start() {
+  if (process.platform === "darwin")
+    process.env.PATH = macPath(process.env.PATH, process.arch);
   const unlock = acquireProfile(
     join(app.getPath("userData"), "grove.lock.sqlite"),
   );
@@ -114,6 +117,7 @@ export async function start() {
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "githubPull" ||
+        key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
       result instanceof Promise

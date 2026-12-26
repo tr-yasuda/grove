@@ -5,6 +5,9 @@ module Candidates {
   // 候補と独立レビューの開始版を、スレッド初期化完了後に再照合する。
   pure def dispatch(requested: int, actual: int, owned: bool, sameDir: bool, cancelled: bool): bool =
     requested == actual and owned and sameDir and not(cancelled)
+  // 照合後に保存を受け付けても、ロックを早期解放しない限り起動時点の版は変わらない。
+  pure def changedBeforeDispatch(save: bool, releaseEarly: bool): bool =
+    save and releaseEarly
   var current: int
   var reviewed: int
   var stale: bool

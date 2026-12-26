@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { it, expect, vi } from "vitest";
 import { Service } from "../src/service.ts";
-import { recordUsage } from "../src/persistence/usage.ts";
+import { recordUsage, startUsage } from "../src/persistence/usage.ts";
 import { limitsMethod, tokenMethod } from "../src/modules/codex/usage.ts";
 
 it(
@@ -58,7 +58,18 @@ it(
     app.store.db.close();
     app = new Service(db, () => {});
     expect(app.api.detail(id).usage).toEqual(latest);
+    // Simulate a usage-only storage outage. Starting a turn must not rely on
+    // a best-effort marker; the user request and run identity are durable.
+    app.store.db
+      .exec(`CREATE TEMP TRIGGER block_usage BEFORE INSERT ON codex_usage
+      BEGIN SELECT RAISE(ABORT, 'usage storage unavailable'); END`);
+    await run("usage");
+    expect(app.api.detail(id).usage).toBeUndefined();
     await run("already completed");
+    expect(app.api.detail(id).usage).toBeUndefined();
+    await app.shutdown();
+    app.store.db.close();
+    app = new Service(db, () => {});
     expect(app.api.detail(id).usage).toBeUndefined();
     const history = app.api.usageHistory(id);
     expect(history.entries.map((row) => row.method)).toEqual([
@@ -67,10 +78,52 @@ it(
     ]);
     expect(history.entries[0].usage).toEqual(latest);
     expect(app.api.usageHistory("elsewhere").entries).toHaveLength(0);
+    startUsage(app.store.db, id, "next");
     for (let i = 0; i < 30; i++)
-      recordUsage(app.store.db, id, tokenMethod, { quotas: [] });
+      recordUsage(app.store.db, id, tokenMethod, { quotas: [] }, "next");
     const page = app.api.usageHistory(id);
     expect(page.entries).toHaveLength(30);
     expect(app.api.usageHistory(id, page.next)).toEqual(history);
+    recordUsage(
+      app.store.db,
+      id,
+      limitsMethod,
+      { quotas: [{ id: "late" }] },
+      "previous",
+    );
+    expect(app.api.detail(id).usage).toEqual({ quotas: [] });
   },
 );
+
+it("実行IDのない旧形式の利用量は移行後も履歴だけに残す", ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "grove-usage-migration-"));
+  const path = join(root, "store.sqlite");
+  let service = new Service(path, () => {});
+  onTestFinished(() => {
+    service.store.db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const id = "legacy";
+  service.store.add({
+    id,
+    name: id,
+    cwd: id,
+    repo: id,
+    base: "base",
+    state: "ready",
+    archived: 0,
+  });
+  const db = service.store.db;
+  db.exec(`DROP INDEX usage_by_run;
+    ALTER TABLE sessions DROP COLUMN codex_run;
+    ALTER TABLE codex_usage DROP COLUMN run_id;`);
+  db.prepare(
+    "INSERT INTO codex_usage(sid,method,observed,body) VALUES(?,?,?,?)",
+  ).run(id, tokenMethod, 1, JSON.stringify({ quotas: [] }));
+  db.close();
+  service = new Service(path, () => {});
+  expect(service.api.detail(id).usage).toBeUndefined();
+  expect(service.api.usageHistory(id).entries[0].usage).toEqual({ quotas: [] });
+});

@@ -3,6 +3,7 @@ import { comparisonApi } from "./modules/build/comparisons.ts";
 import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
+import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -32,9 +33,9 @@ export class Service {
   shutdown() {
     return this.turns.shutdown();
   }
-  async create(path: string, name: string) {
+  async create(path: string, name: string, provider?: Provider) {
     if (this.turns.isClosing) throw Error("終了中です");
-    const session = await this.registration.create(path, name);
+    const session = await this.registration.create(path, name, provider);
     this.notify(session.id);
     return session;
   }
@@ -92,7 +93,6 @@ export class Service {
             ? { ...session, state: "failed" as const }
             : session;
         }),
-      create: (path: string, name: string) => this.create(path, name),
       forkSession: async (source: string, tree: string, name: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
         const session = await this.registration.fork(source, tree, name);
@@ -101,6 +101,8 @@ export class Service {
       },
       forkHistory: (id: string, cursor?: number) =>
         forkHistory(this.store, id, cursor),
+      create: (path: string, name: string, provider?: Provider) =>
+        this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
       usageHistory: (id: string, before?: number) =>
         usageHistory(this.store.db, id, before),

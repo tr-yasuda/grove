@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { applyHunk } from "../src/modules/git/partialDiff.ts";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { applyHunk, diffHunks } from "../src/modules/git/partialDiff.ts";
 import { matchesRecovery } from "../src/modules/workspace/partial.ts";
 import { quint } from "./quintCli.ts";
 
@@ -14,14 +18,14 @@ const [ok, faulty, ...rows] = quint(
   file + "::Partial",
   "safe(false)",
   "safe(true)",
-  "[edits,undo]",
+  "[edits,undo,emptySides]",
 )
   .trim()
   .split(/\r?\n/);
 assert.equal(ok, "true");
 assert.equal(faulty, "false");
-const [edits, undo] = z
-  .tuple([z.unknown(), z.unknown()])
+const [edits, undo, emptySides] = z
+  .tuple([z.unknown(), z.unknown(), z.unknown()])
   .parse(JSON.parse(rows.join("\n")));
 const flag = z.int().min(0).max(1);
 const actions = ["stage", "discard"] as const;
@@ -67,4 +71,39 @@ for (const [kind, fault, allowed] of recoveries) {
     }),
     !!allowed,
   );
+}
+
+// Replay Git's actual -0,0 and +0,0 headers, not hand-built ranges.
+const count = z.literal([0, 2]);
+const boundaries = z
+  .array(z.tuple([flag, count, count, count, count]))
+  .length(4)
+  .parse(emptySides);
+assert.equal(
+  new Set(boundaries.map((row) => row.slice(0, 2).join(","))).size,
+  4,
+);
+const cwd = mkdtempSync(join(tmpdir(), "grove-partial-spec-"));
+try {
+  execFileSync("git", ["init", "-q"], { cwd });
+  const contents = (n: number) => (n === 0 ? "" : "先頭\r\n末尾");
+  const hash = (value: string) =>
+    execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd,
+      input: value,
+      encoding: "utf8",
+    }).trim();
+  for (const [operation, before, after, staged, work] of boundaries) {
+    const original = contents(before);
+    const edited = contents(after);
+    const hunks = await diffHunks(cwd, hash(original), hash(edited));
+    assert.equal(hunks.length, 1);
+    assert.deepEqual(hunks[0].before, { start: 0, count: before });
+    assert.deepEqual(hunks[0].after, { start: 0, count: after });
+    const result = applyHunk(actions[operation], hunks[0], original, edited);
+    assert.equal(operation === 0 ? result : original, contents(staged));
+    assert.equal(operation === 1 ? result : edited, contents(work));
+  }
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
 }
