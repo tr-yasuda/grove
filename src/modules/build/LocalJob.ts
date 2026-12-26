@@ -1,6 +1,12 @@
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { JobDiagnostics } from "./jobResult.ts";
+import { resolveQuintJob } from "./quint.ts";
+import { stripVTControlCharacters } from "node:util";
+import {
+  JobDiagnostics,
+  QUINT_OUTPUT_CHARS,
+  type JobResult,
+} from "./jobResult.ts";
 import { jobs } from "./jobs.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
@@ -10,8 +16,13 @@ const PIPE_DRAIN_GRACE_MS = 2000;
 export class LocalJob {
   private readonly diagnostics: JobDiagnostics;
   private command?: string;
+  private quint?: JobResult["quint"];
   evidence(revision: string) {
-    if (this.command) return this.diagnostics.evidence(this.command, revision);
+    if (this.command)
+      return {
+        ...this.diagnostics.evidence(this.command, revision),
+        ...(this.quint && { quint: { ...this.quint } }),
+      };
   }
   private child?: ChildProcess;
   private stopped = false;
@@ -32,7 +43,9 @@ export class LocalJob {
     this.log = log;
   }
   async run() {
-    const job = (await jobs(this.cwd)).find((j) => j.key === this.key);
+    const quint = await resolveQuintJob(this.cwd, this.key);
+    const job = quint ?? (await jobs(this.cwd)).find((j) => j.key === this.key);
+    if (quint) this.quint = { path: quint.path, mode: quint.mode, output: "" };
     if (!job)
       throw Error("タスクの定義が変更されています。もう一度選択してください。");
     if (this.stopped)
@@ -85,6 +98,14 @@ export class LocalJob {
         pipe.once("error", failed);
         pipe.setEncoding("utf8").on("data", (chunk: string) => {
           collect(chunk);
+          if (this.quint) {
+            const tail = (
+              this.quint.output + stripVTControlCharacters(chunk)
+            ).slice(-QUINT_OUTPUT_CHARS);
+            this.quint.output = /^[\uDC00-\uDFFF]/.test(tail)
+              ? tail.slice(1)
+              : tail;
+          }
           const tail = (buffer + chunk).slice(-OUTPUT_TAIL_UTF16);
           buffer = /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail;
           timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);

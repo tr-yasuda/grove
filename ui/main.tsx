@@ -1,3 +1,4 @@
+import { Plan } from "./features/planning/Plan.tsx";
 import { PullPanel } from "./features/github/PullPanel.tsx";
 import {
   SessionRecovery,
@@ -201,6 +202,13 @@ function App() {
         </button>
         <button
           type="button"
+          disabled={!selectedSession || !!selectedSession.archived}
+          onClick={() => showModal("Dependencies")}
+        >
+          {tr("依存関係", "Dependencies")}
+        </button>
+        <button
+          type="button"
           title={ja("Run tasks")}
           data-testid="run-tasks"
           disabled={!selectedSession}
@@ -322,6 +330,7 @@ function App() {
         />
         <section className="panel work">
           <ReviewToolbar
+            session={id}
             partial={
               selectedSession &&
               !selectedSession.archived &&
@@ -389,7 +398,9 @@ function App() {
               {error} ×
             </button>
           )}
-          {modal === "GitHub" ? (
+          {modal === "Dependencies" ? (
+            <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "GitHub" ? (
             <PullPanel
               key={id}
               id={id}
@@ -398,6 +409,15 @@ function App() {
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
+                quint={
+                  meta && {
+                    files: meta.files,
+                    current,
+                    open: (path) => openView(true, path),
+                    events: detail.events,
+                    observed: meta.rev,
+                  }
+                }
                 key={id}
                 id={id}
                 repo={selectedSession.repo}

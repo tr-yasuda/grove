@@ -1,3 +1,4 @@
+import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { githubPull } from "../github/pulls.ts";
 import { compareWorktrees } from "./conflicts.ts";
@@ -5,6 +6,7 @@ import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { quintJobs } from "../build/quint.ts";
 import { availableJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import type { Store } from "../../store.ts";
@@ -20,6 +22,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   return {
     diagnose,
+    impact: impactApi(store),
     ...partialApi(store, busy),
     githubPull: (id: string, request: Parameters<typeof githubPull>[2]) =>
       githubPull(store, id, request),
@@ -36,6 +39,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
+    quintChecks: async (id: string, path: string, invariant: string) =>
+      (await quintJobs(await ownedCwd(id), path, invariant)).map(
+        ({ key, mode, command }) => ({ key, mode, command }),
+      ),
     jobs: async (id: string) => availableJobs(await ownedCwd(id)),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),

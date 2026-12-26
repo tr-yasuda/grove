@@ -1,0 +1,175 @@
+import { posix } from "node:path";
+
+type Token = { value: string; line: number; string?: boolean };
+export const supported = /\.(?:[cm]?[jt]sx?|rs)$/;
+export function isTest(path: string) {
+  return /(?:^|\/)(?:__tests__|tests?|spec)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests|.+_test)\.rs$/.test(
+    path,
+  );
+}
+
+// Keep strings as single tokens so comments and quoted example code do not
+// generate imports. Only literal module names are resolved. No project code runs.
+function tokenize(text: string, rust: boolean) {
+  const tokens: Token[] = [];
+  const pattern = rust
+    ? /\/\/[^\n]*|\/\*|r(#{0,255})"|"(?:[^"\\]|\\[\s\S])*"|[\w]+|::|\n|[^\s]/g
+    : /\/\/[^\n]*|\/\*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|[\w$]+|\n|[^\s]/g;
+  let line = 1;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const value = match[0];
+    if (value === "\n") {
+      line++;
+      continue;
+    }
+    if (value.startsWith("//")) continue;
+    if (value === "/*" || match[1] !== undefined) {
+      const close = value === "/*" ? "*/" : '"' + match[1];
+      const end = text.indexOf(close, pattern.lastIndex);
+      if (end < 0) break;
+      pattern.lastIndex = end + close.length;
+      line += text.slice(match.index, pattern.lastIndex).split("\n").length - 1;
+      continue;
+    }
+    if (value.startsWith('"') || (!rust && /^[`']/.test(value))) {
+      tokens.push({ value: value.slice(1, -1), line, string: true });
+      line += value.split("\n").length - 1;
+    } else tokens.push({ value, line });
+  }
+  return tokens;
+}
+
+function scriptModule(path: string, reference: string, files: Set<string>) {
+  const base = posix.join(posix.dirname(path), reference);
+  const replacements: Record<string, string[]> = {
+    ".js": [".ts", ".tsx"],
+    ".jsx": [".tsx"],
+    ".mjs": [".mts"],
+    ".cjs": [".cts"],
+  };
+  const extension = posix.extname(base);
+  const alternatives =
+    replacements[extension]?.map(
+      (suffix) => base.slice(0, -extension.length) + suffix,
+    ) ?? [];
+  const extensions = [
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+  ];
+  return [
+    ...alternatives,
+    base,
+    ...extensions.map((end) => base + end),
+    ...extensions.map((end) => posix.join(base, "index" + end)),
+  ].find((file) => files.has(file));
+}
+function rustModule(
+  path: string,
+  parts: string[],
+  files: Set<string>,
+  declaration: boolean,
+) {
+  const src = path.lastIndexOf("/src/");
+  const root =
+    src >= 0 ? path.slice(0, src + 4) : path.startsWith("src/") ? "src" : "";
+  let dir = /(?:^|\/)(?:lib|mod|main)\.rs$/.test(path)
+    ? posix.dirname(path)
+    : path.slice(0, -3);
+  if (!declaration) {
+    if (parts[0] === "crate") {
+      if (!root) return;
+      dir = root;
+      parts.shift();
+    } else if (parts[0] === "self") parts.shift();
+    else if (parts[0] === "super") {
+      while (parts[0] === "super") {
+        if (dir === root) return;
+        dir = posix.dirname(dir);
+        parts.shift();
+      }
+    } else return;
+  }
+  let resolved: string | undefined;
+  for (const part of parts) {
+    dir = posix.join(dir, part);
+    const module = [dir + ".rs", dir + "/mod.rs"].find((file) =>
+      files.has(file),
+    );
+    if (module) resolved = module;
+  }
+  return resolved;
+}
+
+// Limit scanning to one ordinary declaration, including multiline import lists.
+const MAX_REFERENCE_TOKENS = 128;
+export function references(path: string, content: string, files: Set<string>) {
+  const rust = path.endsWith(".rs");
+  const tokens = tokenize(content, rust);
+  const edges = new Map<string, number>();
+  let unresolved = 0;
+  function add(target: string | undefined, line: number) {
+    if (!target) unresolved++;
+    else if (target !== path && !edges.has(target)) edges.set(target, line);
+  }
+  for (const [index, token] of tokens.entries()) {
+    if (token.string) continue;
+    const next = tokens[index + 1];
+    if (!next) break;
+    if (rust) {
+      if (
+        token.value === "mod" &&
+        /^\w+$/.test(next.value) &&
+        tokens[index + 2]?.value === ";"
+      )
+        add(rustModule(path, [next.value], files, true), token.line);
+      if (
+        token.value !== "use" ||
+        !["crate", "super", "self"].includes(next.value)
+      )
+        continue;
+      const parts: string[] = [];
+      for (
+        let i = index + 1;
+        i < tokens.length && i - index <= MAX_REFERENCE_TOKENS;
+        i += 2
+      ) {
+        if (!/^\w+$/.test(tokens[i].value)) break;
+        parts.push(tokens[i].value);
+        if (tokens[i + 1]?.value !== "::") break;
+      }
+      add(rustModule(path, parts, files, false), token.line);
+      continue;
+    }
+    if (!["import", "export", "require"].includes(token.value)) continue;
+    let literal: Token | undefined;
+    if (
+      next.value === "(" &&
+      token.value !== "export" &&
+      tokens[index + 3]?.value === ")"
+    )
+      literal = tokens[index + 2];
+    else if (next.string && token.value === "import") literal = next;
+    else if (token.value !== "require") {
+      for (
+        let i = index + 1;
+        i < tokens.length && i - index <= MAX_REFERENCE_TOKENS;
+        i++
+      ) {
+        if ([";", "import", "export", "="].includes(tokens[i].value)) break;
+        if (tokens[i].value === "from" && tokens[i + 1]?.string) {
+          literal = tokens[i + 1];
+          break;
+        }
+      }
+    }
+    if (literal?.string && /^\.\.?(?:\/|$)/.test(literal.value))
+      add(scriptModule(path, literal.value, files), token.line);
+  }
+  return { edges, unresolved };
+}

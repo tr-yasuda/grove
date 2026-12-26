@@ -21,6 +21,9 @@ export function migrateAndRecover(database: DatabaseSync) {
   else if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3)
     throw Error("このデータベースのバージョンには対応していません。");
   atomic(database, () => {
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS task_dependencies(task TEXT REFERENCES sessions(id),prerequisite TEXT REFERENCES sessions(id),PRIMARY KEY(task,prerequisite),CHECK(task<>prerequisite))",
+    );
     ensureCandidateTables(database);
     if (schemaVersion === 0 || schemaVersion === 1) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts

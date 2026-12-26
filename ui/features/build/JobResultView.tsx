@@ -131,6 +131,19 @@ export function JobResultView({
           <pre>{summary}</pre>
         </>
       )}
+      {result.quint?.output && (
+        <details open={state === "failed"}>
+          <summary>
+            {tr(
+              "Quint の実行結果と反例（出力末尾）",
+              "Quint results and counterexamples (output tail)",
+            )}
+          </summary>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap">
+            {result.quint.output}
+          </pre>
+        </details>
+      )}
       {target && (
         <>
           <small>

@@ -1,3 +1,4 @@
+import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
 import { currentUsage, usageHistory } from "./persistence/usage.ts";
@@ -45,6 +46,19 @@ export class Service {
   }
   private compose() {
     return {
+      plan: (op: Parameters<typeof plan>[2]) =>
+        plan(
+          this.store,
+          {
+            active: () => this.tasks.size,
+            busy: (id) =>
+              this.tasks.has(id) ||
+              this.turns.isClosing ||
+              this.turns.hasPendingOutcome(id),
+            run: (id, prompt) => this.turns.api.run(id, prompt),
+          },
+          op,
+        ),
       ...candidateApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),

@@ -1,0 +1,61 @@
+import { it, expect } from "vitest";
+import { analyze } from "./graph.ts";
+function report(contents: Record<string, string>, seed: string) {
+  const sources = new Map(Object.entries(contents));
+  return analyze(new Set(sources.keys()), sources, new Set([seed]));
+}
+it("TSの相対参照・再エクスポート・循環をたどり、文字列やコメントを除く", async () => {
+  const result = await report(
+    {
+      "src/core.ts": 'import "./index.js"',
+      "src/index.ts": 'export {\n  core,\n} from "./core.js";',
+      "src/test/core.test.ts": '// a\nimport { core } from ".."\n',
+      "src/ui.tsx": 'const mod = import("./index")',
+      "src/cli.cts": 'const ref = require("./core.ts")',
+      "src/unused.ts":
+        '/* import "./core" */\nconst example = "import(\'./core\')"',
+      "src/missing.ts": 'import "./none"',
+    },
+    "src/core.ts",
+  );
+  expect(result.direct).toBe(2);
+  expect(result.total).toBe(4);
+  expect(result.tests).toBe(1);
+  expect(result.unresolved).toBe(1);
+  expect(result.results[0]).toEqual({
+    path: "src/test/core.test.ts",
+    line: 2,
+    test: true,
+    distance: 2,
+    via: "src/index.ts",
+  });
+});
+it("Rustのmod、crate、superを解決し、別クレートの同名モジュールを混同しない", async () => {
+  const result = await report(
+    {
+      "one/src/lib.rs": "mod db; pub mod api;",
+      "one/src/db/mod.rs": "pub mod query;",
+      "one/src/db/query.rs": "pub fn get() {}",
+      "one/src/db/tests.rs": "use super::query::get;",
+      "one/src/api.rs": "use crate::db::query::get;",
+      "one/src/doc.rs": 'let text=r#"use crate::db::query::get;"#;',
+      "two/src/api.rs": "use crate::db::query::get;",
+      "two/src/db/query.rs": "pub fn get() {}",
+    },
+    "one/src/db/query.rs",
+  );
+  expect(result.direct).toBe(3);
+  expect(result.total).toBe(4);
+  expect(result.tests).toBe(1);
+  expect(result.results[0].path).toBe("one/src/db/tests.rs");
+});
+it("インポート名の from に続いて実際のモジュール名を解決する", async () => {
+  const result = await report(
+    {
+      "src/core.ts": "export const from=1",
+      "src/consumer.ts": 'import { from } from "./core.js";',
+    },
+    "src/core.ts",
+  );
+  expect(result.results.map((item) => item.path)).toEqual(["src/consumer.ts"]);
+});
