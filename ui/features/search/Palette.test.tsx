@@ -230,7 +230,24 @@ it("先頭の待機が解消しても選択中のセッションを維持する"
   show(["A", "B", "C"]);
   fireEvent.change(field, { target: { value: "@waiting" } });
   fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.scroll(screen.getByRole("listbox"));
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+  scroll.mockClear();
   show(["B", "C"]);
+  expect(scroll.mock.instances).toContain(
+    screen.getByRole("option", { selected: true }),
+  );
+  scroll.mockClear();
+  show(["B", "C"]);
+  expect(scroll).not.toHaveBeenCalled();
+  show([...Array.from({ length: 40 }, (_, i) => String(i)), "B", "C"]);
+  expect(scroll.mock.instances).toContain(
+    screen.getByRole("option", { selected: true }),
+  );
+  fireEvent.wheel(screen.getByRole("listbox"));
+  scroll.mockClear();
+  show(["B", "C"]);
+  expect(scroll).not.toHaveBeenCalled();
   fireEvent.keyDown(field, { key: "Enter" });
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
 });
