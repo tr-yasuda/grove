@@ -1,3 +1,4 @@
+import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useEffect, useState } from "react";
 import type { Job } from "../../../src/modules/build/jobs.ts";
@@ -7,10 +8,12 @@ import { tr } from "../../shared/ja.ts";
 
 export function RunTasks({
   id,
+  repo,
   busy,
   done,
 }: {
   id: string;
+  repo: string;
   busy: boolean;
   done: () => void;
 }) {
@@ -33,6 +36,15 @@ export function RunTasks({
           "この作業ツリーのルートには対応する設定がありません。",
           "No supported build files at the worktree root.",
         )}
+      {jobs && (
+        <SetupTemplate
+          key={repo}
+          repo={repo}
+          jobs={jobs}
+          selected={selectedJob}
+          select={setSelectedJob}
+        />
+      )}
       {jobs?.map((job) => (
         <button
           type="button"

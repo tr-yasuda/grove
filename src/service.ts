@@ -1,4 +1,5 @@
 import { reanchorDraft } from "./modules/review/reanchor.ts";
+import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -35,9 +36,19 @@ export class Service {
     return session;
   }
 
+  private origin(id: string) {
+    const origin = forkOrigin(this.store, id);
+    return origin ? { origin } : {};
+  }
   private compose() {
     return {
-      ...workspaceApi(this.store),
+      ...workspaceApi(
+        this.store,
+        (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+      ),
       ...this.turns.api,
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
@@ -58,10 +69,19 @@ export class Service {
             : session;
         }),
       create: (path: string, name: string) => this.create(path, name),
+      forkSession: async (source: string, tree: string, name: string) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        const session = await this.registration.fork(source, tree, name);
+        this.notify(session.id);
+        return session;
+      },
+      forkHistory: (id: string, cursor?: number) =>
+        forkHistory(this.store, id, cursor),
       history: (after?: number) => this.store.history(after),
       detail: (id: string, until?: number) => ({
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
+        ...this.origin(id),
         events: this.store.events(id, until),
         asks: this.tasks.get(id)?.asks ?? [],
         notes: this.store.notes(id),

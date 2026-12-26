@@ -32,12 +32,14 @@ export async function createTree(
   repo: string,
   id: string,
   reserve?: (cwd: string, base: string) => void,
+  startingCommit?: string,
 ) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id))
     throw new Error("作業ツリーの ID が無効です。");
   const repoRoot = await root(repo);
   const head = revision(
-    await gitText(repoRoot, ["rev-parse", "--verify", "HEAD"]),
+    startingCommit ??
+      (await gitText(repoRoot, ["rev-parse", "--verify", "HEAD"])),
   );
   const dir = resolve(
     process.env.ADE_WORKTREES ||

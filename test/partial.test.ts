@@ -1,0 +1,107 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, expect, vi } from "vitest";
+import { Service } from "../src/service.ts";
+
+test(
+  "既存のステージと他人の編集を保護し、差分単位のステージ・破棄を再起動後にも復旧できる",
+  { timeout: 60000 },
+  async ({ onTestFinished }) => {
+    const root = mkdtempSync(join(tmpdir(), "grove-partial-"));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+    const db = join(root, "app.sqlite");
+    let app = new Service(db, () => {});
+    onTestFinished(async () => {
+      await app.shutdown();
+      app.store.db.close();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf8" });
+    git(repo, "init", "-q");
+    const path = "a b.txt";
+    writeFileSync(join(repo, path), "base\n");
+    git(repo, "add", path);
+    git(
+      repo,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const { id, cwd } = await app.api.create(repo, "Review");
+    const file = join(cwd, path);
+    const middle = Array.from({ length: 12 }, (_, i) => "line" + i).join(
+      "\r\n",
+    );
+    const original = "最初\r\n" + middle + "\r\nlast";
+    const working = "編集\r\n" + middle + "\r\n末尾\r\n";
+    writeFileSync(file, original);
+    writeFileSync(join(cwd, "other"), "staged");
+    git(cwd, "add", path, "other");
+    writeFileSync(file, working);
+    const { rev } = await app.api.inspect(id);
+    const preview = await app.api.partialPreview(id, path, rev);
+    expect(preview.hunks).toHaveLength(2);
+    const apply = (action: "stage" | "discard", position: number) =>
+      app.api.partialApply(id, path, rev, preview.token, position, action);
+    const indexFile = git(cwd, "rev-parse", "--git-path", "index").trim();
+    const indexLock = indexFile + ".lock";
+    writeFileSync(indexLock, "foreign");
+    await expect(apply("stage", 0)).rejects.toThrow("EEXIST");
+    expect(readFileSync(indexLock, "utf8")).toBe("foreign");
+    rmSync(indexLock);
+    await apply("stage", 0);
+    expect(git(cwd, "show", ":" + path)).toBe("編集\r\n" + middle + "\r\nlast");
+    expect(git(cwd, "show", ":other")).toBe("staged");
+    expect(readFileSync(file, "utf8")).toBe(working);
+    await expect(apply("discard", 1)).rejects.toThrow("変わりました");
+    const staged = app.api.partialLast(id);
+    expect(staged?.action).toBe("stage");
+    await app.api.partialUndo(id, staged!.key);
+    expect(git(cwd, "show", ":" + path)).toBe(original);
+    expect(app.api.partialLast(id)).toBeUndefined();
+    writeFileSync(file, "human");
+    await expect(apply("discard", 1)).rejects.toThrow("変わりました");
+    expect(readFileSync(file, "utf8")).toBe("human");
+    writeFileSync(file, working);
+    await apply("discard", 1);
+    expect(readFileSync(file, "utf8")).toBe("編集\r\n" + middle + "\r\nlast");
+    expect(git(cwd, "show", ":" + path)).toBe(original);
+    await app.shutdown();
+    app.store.db.close();
+    app = new Service(db, () => {});
+    const recovery = app.api.partialLast(id);
+    expect(recovery?.action).toBe("discard");
+    const restore = () => app.api.partialUndo(id, recovery!.key);
+    chmodSync(file, 0o755);
+    await expect(restore()).rejects.toThrow("実行権");
+    chmodSync(file, 0o644);
+    await restore();
+    expect(readFileSync(file, "utf8")).toBe(working);
+    expect(git(repo, "show", ":" + path)).toBe("base\n");
+    expect(readFileSync(join(repo, path), "utf8")).toBe("base\n");
+    expect(existsSync(indexLock)).toBe(false);
+    writeFileSync(file, "new\r@@ -2 +1 @@\u2028@@ -5 +3 @@\nkeep\n");
+    const injected = await app.api.inspect(id);
+    expect(
+      (await app.api.partialPreview(id, path, injected.rev)).hunks,
+    ).toHaveLength(1);
+  },
+);

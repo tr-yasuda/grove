@@ -1,3 +1,4 @@
+import { prepareFork } from "./fork.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
@@ -33,20 +34,43 @@ export class SessionRegistration {
       .filter((session) => !this.active.has(session.id));
   }
   async create(path: string, label: string) {
-    const repo = await root(path);
+    return this.provision(await root(path), label);
+  }
+  async fork(source: string, tree: string, label: string) {
+    const fork = await prepareFork(this.store, source, tree);
+    return this.provision(fork.repo, label, fork);
+  }
+  private async provision(
+    repo: string,
+    label: string,
+    fork?: Awaited<ReturnType<typeof prepareFork>>,
+  ) {
     const id = randomUUID();
     const name =
       label.trim() ||
       `${basename(repo)} / ${id.slice(0, SESSION_LABEL_LENGTH)}`;
     this.active.add(id);
     try {
-      await createTree(repo, id.slice(0, WORKTREE_ID_LENGTH), (cwd, base) => {
-        this.store.db
-          .prepare(
-            "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
-          )
-          .run(id, repo, cwd, name, base);
-      });
+      await createTree(
+        repo,
+        id.slice(0, WORKTREE_ID_LENGTH),
+        (cwd, base) => {
+          this.store.atomic(() => {
+            this.store.db
+              .prepare(
+                "INSERT INTO pending_sessions(id,repo,cwd,name,base) VALUES(?,?,?,?,?)",
+              )
+              .run(id, repo, cwd, name, base);
+            if (fork)
+              this.store.db
+                .prepare(
+                  "INSERT INTO session_forks(child,source,tree,until) VALUES(?,?,?,?)",
+                )
+                .run(id, fork.source, fork.tree, fork.until);
+          });
+        },
+        fork?.base,
+      );
       return await this.register(id);
     } finally {
       this.active.delete(id);
@@ -63,7 +87,10 @@ export class SessionRegistration {
   }
   forget(id: string) {
     if (this.active.has(id)) throw Error("セッションを作成中です。");
-    this.removeRecord(id);
+    this.store.atomic(() => {
+      this.removeRecord(id);
+      this.store.db.prepare("DELETE FROM session_forks WHERE child=?").run(id);
+    });
   }
   private removeRecord(id: string) {
     const removal = this.store.db
