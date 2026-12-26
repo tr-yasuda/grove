@@ -80,7 +80,9 @@ function LogText({ event }: { event: Entry }) {
 
 // IPC sends a fresh page on every stream flush. Compare scalar fields so
 // unchanged entries keep their DOM and skip formatting and review parsing.
-const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
+const ActivityRow = memo(function ActivityRow(
+  activityEntry: Entry & { agent: string },
+) {
   return (
     <article className={activityEntry.kind}>
       <div className="by">
@@ -91,7 +93,9 @@ const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
         ) : (
           <i />
         )}
-        {ja(activityEntry.kind)}
+        {["delta", "assistant"].includes(activityEntry.kind)
+          ? activityEntry.agent
+          : ja(activityEntry.kind)}
         {activityEntry.kind === "approval" && ` #${activityEntry.seq}`}
         <time>{clock(activityEntry.time)}</time>
       </div>
@@ -103,9 +107,11 @@ const ActivityRow = memo(function ActivityRow(activityEntry: Entry) {
 // Prompt edits and search dialogs must not rebuild a page of tool output.
 export const ActivityLog = memo(function ActivityLog({
   events,
+  agent = "Codex",
   filter,
 }: {
   events: Entry[];
+  agent?: string;
   filter: string;
 }) {
   const visibleEntries: Entry[] = [];
@@ -121,15 +127,15 @@ export const ActivityLog = memo(function ActivityLog({
   return (
     <>
       {visibleEntries.map((activityEntry) => (
-        <ActivityRow key={activityEntry.seq} {...activityEntry} />
+        <ActivityRow agent={agent} key={activityEntry.seq} {...activityEntry} />
       ))}
       {!visibleEntries.length && (
         <div className="hint">
           {filter === "Tools"
             ? tr("ツールの実行履歴はありません", "No tool activity yet.")
             : tr(
-                "依頼を送信すると Codex が作業を始めます。",
-                "Send a request to start Codex.",
+                `依頼を送信すると ${agent} が作業を始めます。`,
+                `Send a request to start ${agent}.`,
               )}
         </div>
       )}
