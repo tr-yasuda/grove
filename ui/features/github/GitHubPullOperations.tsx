@@ -45,6 +45,7 @@ type Props = {
   confirm: (request: Confirmation) => void;
   disabled: boolean;
   sessionId?: string;
+  mergeBlock?: string;
 };
 
 export function GitHubPullOperations({ sessionId, ...props }: Props) {
@@ -411,11 +412,13 @@ function GitHubRereviewForm({
 
 function GitHubMergeForm({
   pull,
+  mergeBlock,
   confirm,
   disabled,
-}: Pick<Props, "pull" | "confirm" | "disabled">) {
+}: Pick<Props, "pull" | "confirm" | "disabled" | "mergeBlock">) {
   const [method, setMethod] = useState<z.infer<typeof mergeMethod>>();
   const canMerge =
+    !mergeBlock &&
     !disabled &&
     pull.state === "open" &&
     !pull.draft &&
@@ -464,6 +467,9 @@ ${branches}`,
           "Merging requires a same-repository PR matching the local branch and HEAD, approval, no conflicts and 1–99 successful checks with none skipped or failing.",
         )}
       </p>
+      {mergeBlock && !pull.draft && (
+        <p className="m-0 break-words">{mergeBlock}</p>
+      )}
       <label className="grid gap-1">
         {tr("マージ方式", "Merge method")}
         <select

@@ -21,6 +21,7 @@ const pull = {
   number: 7,
   state: "open",
   draft: false,
+  mergeable: true,
   head: { sha: headSha, ref: branches.headRef },
   base: {
     sha: baseSha,
@@ -50,6 +51,22 @@ test("確認した版の PR を HEAD SHA 付きで squash マージし結果を�
     [`${pullPath}/merge`, "PUT", { sha: headSha, merge_method: "squash" }],
   ]);
 });
+
+test.each([false, null, undefined])(
+  "REST で競合なしと確定しなければマージしない（%s）",
+  async (mergeable) => {
+    gh.mockResolvedValueOnce(JSON.stringify({ ...pull, mergeable }));
+    await expect(
+      write(repository, {
+        kind: "merge",
+        ...version,
+        ...branches,
+        method: "squash",
+      }),
+    ).rejects.toThrow(GitHubWritePreflightError);
+    expect(gh.mock.calls).toEqual([[pullPath, "GET"]]);
+  },
+);
 
 test("PR の BASE が変わっていればマージを送らず種類を区別して返す", async () => {
   gh.mockResolvedValueOnce(

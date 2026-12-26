@@ -309,6 +309,25 @@ function PullDetails({
   const pull = useGitHubQuery(load, revision);
   const linked = local.link?.repo === repo && local.link.number === number;
   const value = pull.value;
+  let mergeBlock: string | undefined;
+  if (!local.repositories.includes(repo.toLowerCase()))
+    mergeBlock = tr(
+      "作業先の remote にこのリポジトリがありません。GitHub でマージしてください。",
+      "This repository is no longer a local remote. Merge on GitHub.",
+    );
+  else if (value && value.headRepo?.toLowerCase() !== repo.toLowerCase())
+    mergeBlock = tr(
+      "送信元リポジトリが異なるか確認できません。GitHub でマージしてください。",
+      "The head repository is different or unavailable. Merge on GitHub.",
+    );
+  else if (
+    value &&
+    (local.branch !== value.headRef || local.head !== value.headSha)
+  )
+    mergeBlock = tr(
+      `作業先のブランチまたは HEAD が PR と異なります。${value.headRef} の同じ版を開いて再読み込みするか、GitHub でマージしてください。`,
+      `The local branch or HEAD differs from this PR. Check out the same revision of ${value.headRef} and refresh, or merge on GitHub.`,
+    );
   const updateLink = (link: GitHubLink | null) =>
     void run(async () => {
       await call("githubLink", sessionId, link);
@@ -334,6 +353,7 @@ function PullDetails({
         <GitHubPullDetails
           repo={repo}
           pull={value}
+          mergeBlock={mergeBlock}
           sessionId={sessionId}
           revision={revision}
           disabled={disabled || pull.pending || !!pull.error}

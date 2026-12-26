@@ -120,6 +120,7 @@ function confirmResponse<Schema extends z.ZodType>(
 }
 
 const pullSchema = z.object({
+  mergeable: z.boolean().nullable().optional(),
   number: id,
   node_id: nonblank.optional(),
   base: z.object({
@@ -143,6 +144,7 @@ async function requirePullVersion(
   const pull = await readResponse(pullPath, pullSchema);
   if (
     pull.number !== action.number ||
+    (action.kind === "merge" && pull.mergeable !== true) ||
     pull.base.repo.full_name.toLowerCase() !== repo.toLowerCase() ||
     pull.base.sha !== action.baseSha ||
     pull.head.sha !== action.headSha ||

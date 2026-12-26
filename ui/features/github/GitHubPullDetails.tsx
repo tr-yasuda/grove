@@ -25,6 +25,7 @@ type Props = {
   disabled: boolean;
   stale: boolean;
   uncertain?: string;
+  mergeBlock?: string;
   confirm: (request: Confirmation) => void;
   onDraft: (text: string) => void;
   linked: boolean;
@@ -41,6 +42,7 @@ export function GitHubPullDetails({
   disabled,
   stale,
   uncertain,
+  mergeBlock,
   confirm,
   onDraft,
   linked,
@@ -248,6 +250,7 @@ export function GitHubPullDetails({
         )}
       </section>
       <GitHubPullOperations
+        mergeBlock={mergeBlock}
         pull={pull}
         selection={lineSelection}
         confirm={confirm}

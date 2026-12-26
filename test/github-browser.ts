@@ -132,14 +132,25 @@ try {
     input: () => {},
   };
   const forbiddenCalls: string[] = [];
+  let allowWrites = false;
+  let dropResponse = true;
   await renderer.exposeFunction(
     "githubBrowserInvoke",
-    (key: string, ...args: unknown[]) => {
-      if (key === "run" || key === "githubExecute" || key === "githubCreate") {
+    async (key: string, ...args: unknown[]) => {
+      if (
+        key === "run" ||
+        (key === "githubExecute" && !allowWrites) ||
+        key === "githubCreate"
+      ) {
         forbiddenCalls.push(key);
         throw Error("閲覧と下書きの操作中に送信が発生しました");
       }
-      return dispatchDesktopRequest(handlers, key, args);
+      const result = await dispatchDesktopRequest(handlers, key, args);
+      if (key === "githubExecute" && dropResponse) {
+        dropResponse = false;
+        throw Error("応答を受信できませんでした");
+      }
+      return result;
     },
   );
   await renderer.addInitScript(() => {
@@ -361,6 +372,53 @@ try {
   );
   assert.equal(await prompt.inputValue(), resultingDraft);
 
+  allowWrites = true;
+  await openGitHub.click();
+  await pullHeading.waitFor();
+  const method = panel.getByRole("combobox", { name: "Merge method" });
+  assert.equal(
+    await method.isDisabled(),
+    true,
+    "別ブランチのマージを確認前に止める",
+  );
+  const reviewBody = panel.getByRole("textbox", { name: "Review body" });
+  await reviewBody.fill("Browser review");
+  await panel.getByRole("button", { name: "Review before submitting" }).click();
+  const execute = renderer.getByRole("button", {
+    name: "Execute",
+    exact: true,
+  });
+  await execute.click();
+  const applied = panel.getByRole("button", { name: "Applied", exact: true });
+  await applied.waitFor();
+  const posts = () =>
+    readFileSync(join(scratch, "github-posts"), "utf8").trim().split("\n");
+  assert.deepEqual(posts(), [`repos/${repository}/pulls/12/reviews`]);
+  await renderer.reload();
+  await openGitHub.click();
+  await applied.waitFor();
+  assert.equal(await reviewBody.inputValue(), "Browser review");
+  await applied.click();
+  await applied.waitFor({ state: "hidden" });
+  assert.equal(await reviewBody.inputValue(), "");
+  assert.equal(posts().length, 1);
+  git("-C", current.cwd, "switch", "-q", "update-settings");
+  await panel.getByRole("button", { name: "Refresh", exact: true }).click();
+  await method.selectOption("squash");
+  const confirmMerge = panel.getByRole("button", { name: "Confirm merge" });
+  await confirmMerge.click();
+  await execute.click();
+  await panel.getByText(/対象の版、承認、CI 成功/).waitFor();
+  assert.equal(posts().length, 1);
+  writeFileSync(join(scratch, "checks-pass"), "ok");
+  await method.selectOption("squash");
+  await confirmMerge.click();
+  await execute.click();
+  await panel.getByText(/#12 をマージしました/).waitFor();
+  assert.deepEqual(posts(), [
+    `repos/${repository}/pulls/12/reviews`,
+    `repos/${repository}/pulls/12/merge`,
+  ]);
   assert.deepEqual(forbiddenCalls, []);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(externalRequests, []);
@@ -382,7 +440,7 @@ try {
   assert.equal(linked.state, "ready");
   assert.equal(separate.state, "ready");
   logger.info(
-    "OK: GitHub の PR を URL と一覧から開き、差分と指摘および CI を表示した。Codex の下書きに追記し、送信せずにセッションに紐付け、別セッションと元の作業を保持した",
+    "OK: GitHub の PR を URL と一覧から開き、差分と指摘および CI を表示した。Codex の下書きに追記し、セッションに紐付けた。試験用 gh へのレビュー送信後に応答を失っても再送せず、検査成功後だけマージを要求し、別セッションと元の作業を保持した",
   );
 } catch (error) {
   if (page && !page.isClosed()) {

@@ -62,6 +62,13 @@ export function installGitHubCli(
   }));
   const runs = { total_count: 1, workflow_runs: [run] };
   const routes = {
+    user: { id: 12, login: "test-account" },
+    [`${root}/pulls/12/reviews`]: {
+      id: 321,
+      state: "COMMENTED",
+      commit_id: versions.head,
+    },
+    [`${root}/pulls/12/merge`]: { merged: true, sha: versions.head },
     [`${root}/pulls?state=open&per_page=30`]: [summary],
     [`${root}/issues/11`]: {
       ...summary,
@@ -76,12 +83,17 @@ export function installGitHubCli(
       ...summary,
       changed_files: 1,
       merged: false,
+      mergeable: true,
       base: {
         sha: versions.base,
         ref: "main",
         repo: { full_name: repository },
       },
-      head: { sha: versions.head, ref: "update-settings" },
+      head: {
+        sha: versions.head,
+        ref: "update-settings",
+        repo: { full_name: repository },
+      },
     },
     [`${root}/actions/runs?head_sha=${versions.head}&per_page=30`]: runs,
     [`${root}/commits/${versions.head}/check-runs?per_page=30`]: {
@@ -107,6 +119,26 @@ export function installGitHubCli(
           nameWithOwner: repository,
           pullRequest: {
             number: summary.number,
+            state: "OPEN",
+            isDraft: false,
+            isCrossRepository: false,
+            baseRefName: "main",
+            headRefName: "update-settings",
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: versions.head,
+                    statusCheckRollup: {
+                      contexts: {
+                        totalCount: 1,
+                        nodes: [{ state: "FAILURE" }],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
             baseRefOid: versions.base,
             reviewDecision: "APPROVED",
             mergeable: "MERGEABLE",
@@ -150,13 +182,29 @@ assert.equal(url.origin, "https://api.github.com");
 assert.ok(!url.username && !url.password);
 assert.ok(args.includes("--include"));
 assert.ok(Object.hasOwn(routes, endpoint), "Unknown GitHub fixture endpoint");
-assert.equal(option("--method"), endpoint === "graphql" ? "POST" : "GET");
+const review = endpoint.endsWith("/reviews");
+const merge = endpoint.endsWith("/merge");
+const method = merge ? "PUT" : review || endpoint === "graphql" ? "POST" : "GET";
+assert.equal(option("--method"), method);
+if (review || merge) {
+  const body = JSON.parse(fs.readFileSync(0, "utf8"));
+  const expected = review
+    ? { event: "COMMENT", commit_id: ${JSON.stringify(versions.head)}, body: "Browser review" }
+    : { sha: ${JSON.stringify(versions.head)}, merge_method: "squash" };
+  assert.deepEqual(body, expected);
+  fs.appendFileSync(${JSON.stringify(join(scratch, "github-posts"))}, endpoint + "\\n");
+}
 let response = JSON.stringify(routes[endpoint]);
 if (endpoint === "graphql") {
   assert.equal(option("--input"), "-");
   const request = JSON.parse(fs.readFileSync(0, "utf8"));
   assert.match(request.query, /^\\s*query\\b/);
-  assert.match(request.query, /\\breviewThreads\\b/);
+  assert.match(request.query, /\\b(reviewThreads|GroveMerge)\\b/);
+  if (request.query.includes("GroveMerge") && fs.existsSync(${JSON.stringify(join(scratch, "checks-pass"))})) {
+    const { commit } = routes.graphql.data.repository.pullRequest.commits.nodes[0];
+    commit.statusCheckRollup.contexts.nodes[0].state = "SUCCESS";
+    response = JSON.stringify(routes.graphql);
+  }
   assert.deepEqual(request.variables, { owner: "grove-test", name: "project", number: 12 });
 } else if (accept === "Accept: application/vnd.github.diff") {
   assert.equal(endpoint, ${JSON.stringify(`${root}/pulls/12`)});
