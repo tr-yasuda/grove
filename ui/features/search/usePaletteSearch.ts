@@ -227,6 +227,7 @@ export function usePaletteSearch({
 
   return {
     results,
+    scrollKey: filter ? filterQuery : results,
     selectedIndex,
     setSelectedIndex,
     pending: filter ? false : pending,
