@@ -7,7 +7,7 @@ export type AgentEvent = {
   fileApproval?: { changes: FileChange[]; reason?: string };
 };
 export type ReviewHooks = {
-  prepare: () => Promise<() => void>;
+  prepare: (dispatch: (commit?: () => void) => void) => Promise<void>;
   success: () => void;
 };
 export interface TurnAgent {

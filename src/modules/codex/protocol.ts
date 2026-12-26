@@ -26,6 +26,8 @@ export type TurnItem = {
   changes?: FileChange[];
 };
 export type ServerParams = {
+  tokenUsage?: unknown;
+  rateLimits?: unknown;
   reason?: unknown;
   willRetry?: boolean;
   threadId?: string;

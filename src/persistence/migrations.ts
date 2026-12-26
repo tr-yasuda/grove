@@ -1,3 +1,6 @@
+import { ensureUsage } from "./usage.ts";
+import { ensureCandidateTables } from "./candidateTables.ts";
+import { ensureJobComparisons } from "./jobComparisons.ts";
 import type { DatabaseSync } from "node:sqlite";
 const WRITE_LOCK_TIMEOUT_MS = 3000;
 export function migrateAndRecover(database: DatabaseSync) {
@@ -23,6 +26,10 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE TABLE points(sid TEXT REFERENCES sessions,rev TEXT,label TEXT,time INTEGER);
  PRAGMA user_version=1; COMMIT;`);
   atomic(database, () => {
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS task_dependencies(task TEXT REFERENCES sessions(id),prerequisite TEXT REFERENCES sessions(id),PRIMARY KEY(task,prerequisite),CHECK(task<>prerequisite))",
+    );
+    ensureCandidateTables(database);
     if (schemaVersion < 2) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts
       // from a session interrupted during migration rather than assuming delivery.
@@ -39,6 +46,12 @@ export function migrateAndRecover(database: DatabaseSync) {
  id TEXT PRIMARY KEY, repo TEXT NOT NULL, cwd TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL, base TEXT NOT NULL);
  PRAGMA user_version=3;`);
+    ensureUsage(database);
+    // Early v1 profiles can lack the activity table referenced by the comparison trigger.
+    if (schemaVersion === 1)
+      database.exec(`CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,sid TEXT REFERENCES sessions,kind TEXT,text TEXT,time INTEGER);
+        CREATE INDEX IF NOT EXISTS log ON events(sid,seq);`);
+    ensureJobComparisons(database);
     if (schemaVersion < 4)
       database.exec(`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));

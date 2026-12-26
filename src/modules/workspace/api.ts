@@ -1,3 +1,4 @@
+import { impactApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
@@ -5,6 +6,7 @@ import { worktreeInventory } from "./inventory.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { image } from "../preview/images.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { quintJobs } from "../build/quint.ts";
 import { availableJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import type { Store } from "../../store.ts";
@@ -18,8 +20,18 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await git.assertOwner(cwd, repo);
     return cwd;
   }
+  // Queue before the first await. A read must observe earlier editor saves,
+  // and ownership can change while waiting for the checkout.
+  async function queuedRead<T>(id: string, read: (cwd: string) => Promise<T>) {
+    const { cwd, repo } = store.get(id);
+    return withWorktreeLock(cwd, async () => {
+      await git.assertOwner(cwd, repo);
+      return read(cwd);
+    });
+  }
   return {
     diagnose,
+    impact: impactApi(store),
     ...partialApi(store, busy),
     worktreeUsage: worktreeInventory(store),
     compareWorktrees: async (left: string, right: string) => {
@@ -34,17 +46,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
+    quintChecks: (id: string, path: string, invariant: string) =>
+      queuedRead(id, async (cwd) =>
+        (await quintJobs(cwd, path, invariant)).map(
+          ({ key, mode, command }) => ({ key, mode, command }),
+        ),
+      ),
     jobs: async (id: string) => availableJobs(await ownedCwd(id)),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
-    read: async (id: string, path: string) => {
-      const { cwd, repo } = store.get(id);
-      // 再読み込みが保存を追い越すと、Undo した下書きが保存済みと誤認される。
-      return withWorktreeLock(cwd, async () => {
-        await git.assertOwner(cwd, repo);
-        return git.read(cwd, path);
-      });
-    },
+    read: (id: string, path: string) =>
+      queuedRead(id, (cwd) => git.read(cwd, path)),
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);

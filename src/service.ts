@@ -1,3 +1,7 @@
+import { plan } from "./modules/planning/plan.ts";
+import { candidateApi } from "./modules/candidates/api.ts";
+import { comparisonApi } from "./modules/build/comparisons.ts";
+import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
@@ -47,7 +51,37 @@ export class Service {
   }
   private compose() {
     const delivery = new GitHubDelivery(this.store.db);
+    const run = (...args: Parameters<typeof this.turns.api.run>) => {
+      delivery.assertIdle(args[0]);
+      return this.turns.api.run(...args);
+    };
     return {
+      plan: (op: Parameters<typeof plan>[2]) =>
+        plan(
+          this.store,
+          {
+            active: () => this.tasks.size,
+            busy: (id) =>
+              this.tasks.has(id) ||
+              this.turns.isClosing ||
+              this.turns.hasPendingOutcome(id),
+            run: (id, prompt) =>
+              run(id, prompt, [], undefined, [], {
+                pinBefore: true,
+              }),
+          },
+          op,
+        ),
+      ...candidateApi(this.store, {
+        fork: (source, tree, name) =>
+          this.registration.fork(source, tree, name),
+        run: (id, prompt, tree) => run(id, prompt, [], undefined, [], tree),
+        blocked: (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+        notify: this.notify,
+      }),
       ...workspaceApi(
         this.store,
         (id) =>
@@ -56,10 +90,17 @@ export class Service {
           this.turns.hasPendingOutcome(id),
       ),
       ...this.turns.api,
-      run: (...args: Parameters<typeof this.turns.api.run>) => {
-        delivery.assertIdle(args[0]);
-        return this.turns.api.run(...args);
-      },
+      ...comparisonApi(this.store, {
+        fork: (source, tree, name) =>
+          this.registration.fork(source, tree, name),
+        run: (id, key, tree) => run(id, "", [], key, [], tree),
+        blocked: (id) =>
+          this.turns.isClosing ||
+          this.tasks.has(id) ||
+          this.turns.hasPendingOutcome(id),
+        notify: this.notify,
+      }),
+      run,
       pendingSessions: () => this.registration.pending(),
       recoverSession: async (id: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
@@ -103,12 +144,15 @@ export class Service {
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
+      usageHistory: (id: string, before?: number) =>
+        usageHistory(this.store.db, id, before),
       initialDraftStored: (id: string) => {
         this.store.get(id);
         this.store.clearInitialDraft(id);
       },
       detail: (id: string, until?: number) => ({
         ...this.store.initialDraft(id),
+        ...currentUsage(this.store.db, id),
         ...(!this.tasks.has(id) &&
           this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
         ...this.origin(id),

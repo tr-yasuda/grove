@@ -1,6 +1,9 @@
+import { planOperation } from "../modules/planning/plan.ts";
+import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
 import { linkSchema, repository } from "../modules/github/links.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
+import { invariantName } from "../modules/build/quint.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -87,11 +90,20 @@ const requestSchemas = {
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
+  impact: z.tuple([sessionId, gitRevision, gitRevision]),
+  compareJobs: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    z.string().regex(/^[0-9a-f]{64}$/),
+  ]),
+  jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
   create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
   initialDraftStored: sessionRequest,
   detail: z.tuple([sessionId, cursor]),
+  usageHistory: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
   rename: z.tuple([sessionId, z.string()]),
   archive: z.tuple([sessionId, z.boolean()]),
@@ -121,8 +133,18 @@ const requestSchemas = {
   read: fileRequest,
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
   worktreeUsage: sessionRequest,
+  candidateIndex: sessionRequest,
+  createCandidates: z.tuple([
+    sessionId,
+    gitRevision,
+    z.string().trim().min(1),
+    candidateCount,
+  ]),
+  candidateBoard: z.tuple([z.uuid()]),
+  reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
@@ -135,6 +157,7 @@ const requestSchemas = {
   ]),
   partialLast: sessionRequest,
   partialUndo: z.tuple([sessionId, z.uuid()]),
+  plan: z.tuple([planOperation]),
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   changes: z.tuple([

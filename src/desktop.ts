@@ -111,12 +111,15 @@ export async function start() {
     if (
       (key === "write" ||
         key === "create" ||
+        key === "compareJobs" ||
         key === "forkSession" ||
         key === "recoverSession" ||
         key === "githubCreate" ||
         key === "githubExecute" ||
         key === "githubLocal" ||
         key === "reanchor" ||
+        key === "createCandidates" ||
+        key === "reviewCandidate" ||
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "compareWorktrees" ||

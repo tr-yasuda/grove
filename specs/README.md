@@ -150,3 +150,7 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 - [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。
 - [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。
 - [Worktree](Worktree.qnt) は再計測と別セッションの応答を含む15遷移を照合。実際のファイルシステムの変化はモデルに含めず一時リポジトリで検査する。
+
+## 依存関係の検査
+
+[Planning](Planning.qnt) では3頂点間の自己辺を除く有向グラフ64種に対して、追加する辺9種類の循環判定を照合する。実行枠・依存待ち・実行中の組み合わせ48種も照合する。利用者が直接開始する操作や外部の書き換えは管理対象外。

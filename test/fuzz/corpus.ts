@@ -13,7 +13,25 @@ const questions = [
     options: [{ label: "青", description: "blue" }],
   },
 ];
+const counts = {
+  totalTokens: 12,
+  inputTokens: 10,
+  cachedInputTokens: 5,
+  outputTokens: 2,
+  reasoningOutputTokens: 1,
+};
 const samples: unknown[] = [
+  {
+    method: "thread/tokenUsage/updated",
+    params: {
+      ...context,
+      tokenUsage: { total: counts, last: counts, modelContextWindow: 4096 },
+    },
+  },
+  {
+    method: "account/rateLimits/updated",
+    params: { rateLimits: { limitId: "codex", primary: { usedPercent: 42 } } },
+  },
   { id: 1, result: {} },
   { id: 2, result: { thread: { id: "t" }, cwd: "/tmp" } },
   { id: 3, result: { turn } },
