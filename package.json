@@ -1,6 +1,6 @@
 {
   "name": "grove-ade",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Grove デスクトップ開発環境",
   "main": "out/main.js",
   "directories": {
