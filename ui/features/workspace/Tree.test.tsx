@@ -307,6 +307,55 @@ it("保存上限を超える確認状況は画面内に残し、一時的な状�
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
   expect(screen.getByRole("checkbox", { name: "確認済み 1/1" })).toBeTruthy();
   expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "レビュー完了を記録" }));
+  expect(screen.getByText(/確認状況を保存できません/)).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
   expect(screen.queryByText(/確認状況を保存できません/)).toBeNull();
+});
+
+it("完了地点の保存失敗は再試行に成功すると解消し、未保存の確認状況とは区別する", () => {
+  const review = {
+    session: "retry",
+    base: "main",
+    defaultBase: "main",
+    target: "f".repeat(40),
+    from: vi.fn(),
+  };
+  const change = {
+    path: "retry.ts",
+    oldPath: "retry.ts",
+    status: "M",
+    version: "1",
+  };
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      review={review}
+      current={change.path}
+      changes={[change]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /確認済み/ }));
+  const save = screen.getByRole("button", { name: "レビュー完了を記録" });
+  const spy = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementationOnce(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+  try {
+    fireEvent.click(save);
+    expect(screen.getByText(/レビュー完了を記録できません/)).toBeTruthy();
+    fireEvent.click(save);
+    expect(screen.queryByText(/記録できません|失われます/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "レビュー完了を記録" }),
+    ).toBeNull();
+    expect(localStorage.getItem("grove.lastReview.retry")).toContain(
+      review.target,
+    );
+  } finally {
+    spy.mockRestore();
+    localStorage.clear();
+  }
 });

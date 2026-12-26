@@ -49,6 +49,7 @@ export function ReviewProgress({
   );
   const [baseline, setBaseline] = useState(() => readBaseline(baselineKey));
   const [temporary, setTemporary] = useState(false);
+  const [failedPoint, setFailedPoint] = useState<string>();
   const [pendingOnly, setPendingOnly] = useState(false);
   const pending = useMemo(
     () => changes.filter((change) => reviewState(viewed, change) !== "viewed"),
@@ -65,8 +66,10 @@ export function ReviewProgress({
   }
   function finish() {
     if (!complete) return;
-    if (writeReview(baselineKey, target)) setBaseline(target);
-    else setTemporary(true);
+    if (writeReview(baselineKey, target)) {
+      setBaseline(target);
+      setFailedPoint(undefined);
+    } else setFailedPoint(target);
   }
   return (
     <>
@@ -114,6 +117,14 @@ export function ReviewProgress({
             </button>
           )}
         </div>
+      )}
+      {complete && failedPoint === target && (
+        <output className="hint">
+          {tr(
+            "レビュー完了を記録できません。再試行してください。",
+            "Couldn’t save the review point. Try again.",
+          )}
+        </output>
       )}
       {temporary && (
         <output className="hint">
