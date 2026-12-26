@@ -1,3 +1,4 @@
+import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import { trackCursor } from "./cursor.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
@@ -33,12 +34,19 @@ export type EditorLocation = {
   excerpt?: Pick<TextMatch, "before" | "match" | "after">;
 };
 
+export type OpenEditorLocation = (
+  location: WorktreeLocation,
+  excerpt: EditorLocation["excerpt"],
+  signal: AbortSignal,
+) => Promise<boolean>;
+
 export type FileEditorProps = {
   session: string;
   path: string;
   after: string;
   projectFiles?: readonly string[];
   location?: EditorLocation;
+  openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
 };
@@ -64,6 +72,7 @@ export function FileEditor(props: FileEditorProps) {
     path,
     props.projectFiles,
     editing,
+    props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
   const callbacks = useRef(tools);

@@ -376,29 +376,30 @@ export function useWorkspace() {
   async function openWorktreeLocation(
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
+    signal?: AbortSignal,
   ) {
-    if (!selectedSession || location.session !== id) return false;
-    const sameFile = editing && current === location.path;
+    if (!selectedSession || location.session !== id || signal?.aborted)
+      return false;
     const canJump = () => {
       if (saving.current) return canLeaveFile();
-      if (sameFile && dirty.current) {
-        reportError(
-          tr(
-            "編集中の内容を保存してから、この行を開いてください。",
-            "Save your edits before opening this line.",
-          ),
-        );
-        return false;
-      }
-      return true;
+      if (!dirty.current) return true;
+      reportError(
+        tr(
+          "編集中のファイルを保存してから、もう一度検索してください。",
+          "Save the current file, then search again.",
+        ),
+      );
+      return false;
     };
     if (!canJump()) return false;
     const request = ++pendingLocation.current;
+    const isCurrent = () =>
+      request === pendingLocation.current && !signal?.aborted;
     let opened;
     try {
       opened = await call("readWorktreeLocation", location);
     } catch {
-      if (request === pendingLocation.current)
+      if (isCurrent())
         reportError(
           tr(
             "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
@@ -407,7 +408,7 @@ export function useWorkspace() {
         );
       return false;
     }
-    if (request !== pendingLocation.current) return false;
+    if (!isCurrent()) return false;
     if (!opened) {
       reportError(
         tr(
@@ -417,7 +418,7 @@ export function useWorkspace() {
       );
       return false;
     }
-    if (!canJump() || !canLeaveFile()) return false;
+    if (!canJump()) return false;
 
     dirty.current = false;
     requestedFileOpen.current = undefined;
@@ -608,6 +609,7 @@ export function useWorkspace() {
         recordOpenedFile(current);
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
+      openWorktreeLocation,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,
