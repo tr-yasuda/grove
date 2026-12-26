@@ -1,3 +1,4 @@
+import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import {
@@ -165,6 +166,14 @@ const requestSchemas = {
     z.string().max(ESLINT_INPUT_MAX_BYTES),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
+  preparePrettier: fileRequest,
+  runPrettier: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(PRETTIER_INPUT_MAX_BYTES),
+  ]),
+  cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   sqliteSnapshot: fileRequest,
   bytecode: fileRequest,

@@ -84,6 +84,7 @@ export async function start() {
   );
   function resetEditorRequests() {
     service.cancelEslintChecks();
+    service.cancelPrettierFormats();
     service.resetHttpRequests();
   }
   wc.on("did-navigate", resetEditorRequests);
