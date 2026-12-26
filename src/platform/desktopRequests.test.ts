@@ -109,6 +109,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelEslint: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
     searchText: [sessionId, "one\ntwo"],
+    searchTodos: [
+      sessionId,
+      { scope: "changed", marker: "all", filter: "one\ntwo" },
+    ],
     cancelTextSearch: [sessionId, "missing request ID"],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
