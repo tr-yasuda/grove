@@ -491,3 +491,48 @@ test("Node.js で環境プロキシが有効でも Inspector をループバッ�
     proxy.close();
   }
 });
+
+test(
+  "ESM ローダーが BOM を取り除いたときにエディターの列を二重に補正しない",
+  {
+    timeout: 10_000,
+  },
+  async (context) => {
+    const { api, id, version } = await setup(
+      context,
+      "\uFEFF\uFEFFconsole.log(1);\n",
+    );
+    const preview = await api.prepareNodeRun(id, filename, {
+      version,
+      mode: "debug",
+      args: [],
+      breakpoints: [1],
+    });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+    const first = await vi.waitFor(
+      () => {
+        const pause = api.nodeRunState(id)?.pause;
+        expect(pause).toBeDefined();
+        return pause!;
+      },
+      { timeout: 5000 },
+    );
+    expect(await api.moveNodeRun(id, run.id, first.id, "resume")).toBe(true);
+    await vi.waitFor(
+      () => {
+        const pause = api.nodeRunState(id)?.pause;
+        expect(pause).toBeDefined();
+        expect(pause?.id).not.toBe(first.id);
+        expect(pause?.frames[0]?.location).toMatchObject({
+          line: 1,
+          column: 2,
+          version,
+        });
+      },
+      { timeout: 5000 },
+    );
+    api.stopNodeRun(id, run.id);
+  },
+);

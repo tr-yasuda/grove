@@ -90,12 +90,12 @@ function localPath(cwd: string, url: string): string {
     : "";
 }
 
-function sameLoadedSource(loaded: string, version: string) {
-  // Node's ES module loader can remove the UTF-8 BOM before V8 sees the code.
-  return (
-    fileTextVersion(loaded) === version ||
-    fileTextVersion("\uFEFF" + loaded) === version
-  );
+function loadedBomColumns(loaded: string, version: string) {
+  // Monaco removes the first BOM. Node's ES module loader can already have
+  // removed it before V8 sees the source.
+  if (fileTextVersion(loaded) === version)
+    return loaded.startsWith("\uFEFF") ? 1 : 0;
+  if (fileTextVersion("\uFEFF" + loaded) === version) return 0;
 }
 
 export class NodeDebugger {
@@ -225,7 +225,7 @@ export class NodeDebugger {
     }
     if (
       currentVersion !== version ||
-      !sameLoadedSource(await this.source(entry.scriptId), version)
+      loadedBomColumns(await this.source(entry.scriptId), version) === undefined
     ) {
       this.fail("sourceChanged");
       return false;
@@ -285,7 +285,7 @@ export class NodeDebugger {
     }
     const sources = new Map<
       string,
-      Promise<{ version: string; bom: boolean } | undefined>
+      Promise<{ version: string; bomColumns: number } | undefined>
     >();
     const visibleFrames = await Promise.all(
       frames.map(async ({ functionName, location }) => {
@@ -306,7 +306,7 @@ export class NodeDebugger {
               line: lineNumber + 1,
               column: Math.max(
                 1,
-                columnNumber + 1 - Number(lineNumber === 0 && matched.bom),
+                columnNumber + 1 - (lineNumber === 0 ? matched.bomColumns : 0),
               ),
               version: matched.version,
             };
@@ -334,11 +334,9 @@ export class NodeDebugger {
     );
     if (!recorded || (path === entry && recorded !== version)) return;
     const loaded = await this.source(scriptId);
-    if (
-      !inspectorLineSeparators.test(loaded) &&
-      sameLoadedSource(loaded, recorded)
-    )
-      return { version: recorded, bom: loaded.startsWith("\uFEFF") };
+    if (inspectorLineSeparators.test(loaded)) return;
+    const bomColumns = loadedBomColumns(loaded, recorded);
+    if (bomColumns !== undefined) return { version: recorded, bomColumns };
   }
 
   async move(pauseId: string, action: NodeDebugMove) {
