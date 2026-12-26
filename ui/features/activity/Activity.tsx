@@ -6,14 +6,7 @@ import { OutcomeRecovery } from "./OutcomeRecovery.tsx";
 import { AnswerRequest } from "./AnswerRequest.tsx";
 import { ActivityLog } from "./ActivityLog.tsx";
 import { chord, isCompositionKey, shortcuts } from "../settings/keyboard.ts";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Note, Session } from "../../../src/store.ts";
 import { call } from "../../shared/bridge.ts";
 import { useSubmission } from "./useSubmission.ts";
@@ -22,6 +15,9 @@ import { english, ja, tr } from "../../shared/ja.ts";
 
 const GitHubPanel = lazy(async () => ({
   default: (await import("../github/GitHubPanel.tsx")).GitHubPanel,
+}));
+const GitLabPanel = lazy(async () => ({
+  default: (await import("../gitlab/GitLabPanel.tsx")).GitLabPanel,
 }));
 const FOLLOW_OUTPUT_THRESHOLD_PX = 50;
 // Keep aligned with the event store's page size for older-history navigation.
@@ -53,7 +49,7 @@ export function Activity({
     sessionId = session.id;
   const viewingHistory = until !== undefined;
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
-  const { draft, setDraft, sending, send, failure } = useSubmission(
+  const { draft, setDraft, addToDraft, sending, send, failure } = useSubmission(
     sessionId,
     detail.initialDraft?.id === sessionId
       ? detail.initialDraft.body
@@ -62,24 +58,27 @@ export function Activity({
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
-  const [github, setGithub] = useState(false);
-  const returnFocus = useRef<"prompt" | "github" | undefined>(undefined);
+  const previousBottom = useRef(0);
+  const [providerPanel, setProviderPanel] = useState<"github" | "gitlab">();
+  const returnFocus = useRef<"prompt" | "github" | "gitlab" | undefined>(
+    undefined,
+  );
   const githubButton = useRef<HTMLButtonElement>(null);
+  const gitlabButton = useRef<HTMLButtonElement>(null);
   const prompt = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    if (github || !returnFocus.current) return;
+    if (providerPanel || !returnFocus.current) return;
+    if (followLatest.current) previousBottom.current = 0;
     if (
-      returnFocus.current === "github" &&
+      returnFocus.current !== "prompt" &&
       activityViewport.current &&
       !followLatest.current
     )
       activityViewport.current.scrollTop = savedScroll.current;
-    (returnFocus.current === "github"
-      ? githubButton.current
-      : prompt.current
-    )?.focus();
+    const controls = { github: githubButton, gitlab: gitlabButton, prompt };
+    controls[returnFocus.current].current?.focus();
     returnFocus.current = undefined;
-  }, [github]);
+  }, [providerPanel]);
   const [filter, setFilter] = useState("Activity");
   const { draftLinks, followMove } = useDraftFocus(
     sessionId,
@@ -96,6 +95,7 @@ export function Activity({
   }
   useLayoutEffect(() => {
     followLatest.current = true;
+    previousBottom.current = 0;
   }, [until]);
   // A reply belongs to the view that submitted it. Moving away and back
   // must also invalidate it, even if the cursor has the same value again.
@@ -104,7 +104,7 @@ export function Activity({
     () => () => {
       pendingNavigation.current = undefined;
     },
-    [sessionId, until, filter, github],
+    [sessionId, until, filter, providerPanel],
   );
 
   async function sendFromHere(
@@ -119,6 +119,7 @@ export function Activity({
     pendingNavigation.current = undefined;
     if (!shouldFollow) return;
     followLatest.current = true;
+    previousBottom.current = 0;
     setFilter("Activity");
     page();
   }
@@ -163,14 +164,22 @@ export function Activity({
         : call("run", sessionId, "", noteIds),
     );
   }
-  // Scroll when the rendered log or tab changes.
-  useEffect(() => {
-    if (followLatest.current)
-      activityViewport.current?.scrollTo(
-        0,
-        activityViewport.current.scrollHeight,
-      );
-  }, [events, until, filter, github]);
+  useLayoutEffect(() => {
+    const viewport = activityViewport.current;
+    if (!viewport || !followLatest.current) return;
+    // A detail update can arrive before the browser dispatches scroll.
+    const bottom = viewport.scrollHeight - viewport.clientHeight;
+    if (
+      previousBottom.current - viewport.scrollTop >=
+      FOLLOW_OUTPUT_THRESHOLD_PX
+    )
+      trackPosition(viewport, Math.min(previousBottom.current, bottom));
+    if (followLatest.current) {
+      viewport.scrollTo(0, viewport.scrollHeight);
+      previousBottom.current = bottom;
+      viewport.style.overflowAnchor = "none";
+    }
+  }, [events, until, filter, providerPanel]);
   async function submit() {
     if (
       !draft.trim() ||
@@ -182,26 +191,63 @@ export function Activity({
       return;
     await sendFromHere("prompt", () => call("run", sessionId, draft));
   }
-  if (github && onCreated)
+  function trackPosition(
+    viewport: HTMLDivElement,
+    bottom = viewport.scrollHeight - viewport.clientHeight,
+  ) {
+    savedScroll.current = viewport.scrollTop;
+    previousBottom.current = bottom;
+    followLatest.current =
+      bottom - viewport.scrollTop < FOLLOW_OUTPUT_THRESHOLD_PX;
+    // Dropping the first of 150 events otherwise looks like scrolling up.
+    viewport.style.overflowAnchor = followLatest.current ? "none" : "";
+    if (!followLatest.current) pendingNavigation.current = undefined;
+  }
+  function openProviderPanel(provider: "github" | "gitlab") {
+    const viewport = activityViewport.current;
+    if (viewport) {
+      // The last scroll event may still be queued when the log unmounts.
+      trackPosition(viewport);
+    }
+    setProviderPanel(provider);
+  }
+  function appendDraft(text: string, preserveReviewRecords = false) {
+    if (!addToDraft(text, preserveReviewRecords)) return false;
+    returnFocus.current = "prompt";
+    setProviderPanel(undefined);
+    setFilter("Activity");
+    page();
+    return true;
+  }
+
+  if (providerPanel === "gitlab")
+    return (
+      <Suspense fallback={<div>GitLab…</div>}>
+        <GitLabPanel
+          session={sessionId}
+          archived={!!session.archived}
+          onClose={() => {
+            returnFocus.current = "gitlab";
+            setProviderPanel(undefined);
+          }}
+          onDraft={(text) => appendDraft(text, true)}
+        />
+      </Suspense>
+    );
+  if (providerPanel === "github" && onCreated)
     return (
       <Suspense fallback={<div>GitHub…</div>}>
         <GitHubPanel
           session={session}
           onCreated={(created) => {
-            setGithub(false);
+            setProviderPanel(undefined);
             onCreated(created);
           }}
           onClose={() => {
             returnFocus.current = "github";
-            setGithub(false);
+            setProviderPanel(undefined);
           }}
-          onDraft={(text) => {
-            setDraft(draft ? draft + "\n\n" + text : text);
-            returnFocus.current = "prompt";
-            setGithub(false);
-            setFilter("Activity");
-            page();
-          }}
+          onDraft={appendDraft}
         />
       </Suspense>
     );
@@ -216,6 +262,7 @@ export function Activity({
             className={filter === tabName ? "active" : ""}
             onClick={() => {
               followLatest.current = true;
+              previousBottom.current = 0;
               setFilter(tabName);
             }}
           >
@@ -227,12 +274,18 @@ export function Activity({
           <button
             type="button"
             ref={githubButton}
-            onClick={() => {
-              savedScroll.current = activityViewport.current?.scrollTop ?? 0;
-              setGithub(true);
-            }}
+            onClick={() => openProviderPanel("github")}
           >
             GitHub
+          </button>
+        )}
+        {onCreated && (
+          <button
+            type="button"
+            ref={gitlabButton}
+            onClick={() => openProviderPanel("gitlab")}
+          >
+            GitLab
           </button>
         )}
         <span
@@ -249,13 +302,7 @@ export function Activity({
         aria-live="off"
         aria-label={ja(filter)}
         ref={activityViewport}
-        onScroll={(scrollEvent) => {
-          const viewport = scrollEvent.currentTarget;
-          followLatest.current =
-            viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <
-            FOLLOW_OUTPUT_THRESHOLD_PX;
-          if (!followLatest.current) pendingNavigation.current = undefined;
-        }}
+        onScroll={(event) => trackPosition(event.currentTarget)}
       >
         {filter !== "Review" && (
           <>

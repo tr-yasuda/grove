@@ -5,6 +5,7 @@ import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
+import { gitLabApi } from "./modules/gitlab/api.ts";
 
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
@@ -109,6 +110,7 @@ export class Service {
         return session;
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
+      ...gitLabApi(this.store),
       ...githubApi(
         this.store,
         this.registration,

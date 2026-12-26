@@ -24,6 +24,7 @@ export function Palette({
   commands,
   plugins,
   pluginTitle,
+  openWorktreeSearch,
   bindings,
 }: {
   sessions: Session[];
@@ -33,6 +34,7 @@ export function Palette({
   bindings: typeof shortcuts;
   plugins?: Result[];
   pluginTitle?: (id: string) => string | undefined;
+  openWorktreeSearch?: () => void;
 }) {
   const {
     results,
@@ -130,7 +132,7 @@ export function Palette({
               {historyLabels.get(result.id)}
             </small>
           )}
-          {result.type === "Command" && (
+          {result.type === "Command" && bindings[result.label as Action] && (
             <kbd>{bindings[result.label as Action]}</kbd>
           )}
           {resultIndex === selectedIndex && (
@@ -168,6 +170,7 @@ export function Palette({
       <div className="bar">
         <Search aria-hidden="true" />
         <input
+          className="min-w-0"
           role="combobox"
           aria-expanded="true"
           aria-autocomplete="list"
@@ -224,6 +227,15 @@ export function Palette({
             }
           }}
         />
+        {!commands && openWorktreeSearch && (
+          <button
+            type="button"
+            className="shrink-0"
+            onClick={openWorktreeSearch}
+          >
+            {ja("Find in worktree")}
+          </button>
+        )}
       </div>
       <div
         className="results"

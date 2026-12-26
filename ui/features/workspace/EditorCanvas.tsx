@@ -88,6 +88,7 @@ export function EditorCanvas({
               path={current}
               before={preview.before}
               after={preview.after}
+              location={canvas.fileLocation}
               split={split}
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;

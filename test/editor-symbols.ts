@@ -107,6 +107,10 @@ try {
       'import { first } from "./dir/first";\nimport { second } from "./Dir/second";\nexport const useBoth = [first, second];\n',
     );
   }
+  writeFileSync(
+    join(repository, "日本語", "long.ts"),
+    `const distantMatch = 1;\nexport const number = ${" ".repeat(12000)}distantMatch;\n`,
+  );
   git("add", ".");
   git(...testGitIdentity, "commit", "-qm", "Initial");
   const session = await service.api.create(repository, "文言を調べる");
@@ -181,6 +185,38 @@ try {
   await definition
     .getByText("__grove-symbols-1/file.ts:1:14", { exact: true })
     .waitFor();
+  async function openLongMatch() {
+    await page.keyboard.press("Shift");
+    await page.keyboard.press("Shift");
+    await page.getByRole("button", { name: "作業ツリー内を検索" }).click();
+    const search = page.getByRole("combobox", { name: "本文を検索" });
+    await search.fill("distantMatch");
+    await search.press("Enter");
+    await page.getByRole("option").filter({ hasText: "2 行" }).click();
+    await page
+      .getByText("エディターの表示範囲外の一致", { exact: false })
+      .waitFor();
+    await page
+      .locator(".gc-host :focus")
+      .first()
+      .waitFor({ state: "attached" });
+  }
+  await openLongMatch();
+  await findDefinition.click();
+  const jumpToStart = definition.getByRole("button", {
+    name: "日本語/long.ts:1:7 の行へ移動",
+  });
+  await jumpToStart.click();
+  assert.equal(
+    await page
+      .getByText("エディターの表示範囲外の一致", { exact: false })
+      .count(),
+    0,
+  );
+  await findDefinition.click();
+  await jumpToStart.waitFor();
+  await openLongMatch();
+  assert.equal(await definition.count(), 0);
   await openSource("日本語/main.ts");
   await page
     .locator(".grove-code .view-line")
