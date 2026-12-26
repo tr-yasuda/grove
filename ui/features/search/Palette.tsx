@@ -41,6 +41,7 @@ export function Palette({
     isCurrent,
     queryChanged,
   } = usePaletteSearch({ sessions, meta, commands, bindings });
+  const hasScrolled = useRef(false);
   const [navigation, setNavigation] = useState(0);
   const revealSelection = useEffectEvent(() => {
     if (selectedIndex === 0 && !hasScrolled.current) return;
@@ -48,7 +49,6 @@ export function Palette({
       .getElementById("result-" + selectedIndex)
       ?.scrollIntoView({ block: "nearest" });
   });
-  const hasScrolled = useRef(false);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const expand = () => setExpanded(true);
