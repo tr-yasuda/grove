@@ -46,10 +46,24 @@ try {
     join(repository, "orders.http"),
     `GET http://127.0.0.1:${address.port}/slow`,
   );
+  writeFileSync(
+    join(repository, "catalog.yaml"),
+    `openapi: 3.1.0
+info:
+  title: Catalog
+  version: 1.0.0
+paths:
+  /products:
+    get:
+      responses:
+        "200":
+          description: OK
+`,
+  );
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repository });
   git("init", "-q");
-  git("add", "orders.http");
+  git("add", "orders.http", "catalog.yaml");
   git(...testGitIdentity, "commit", "-qm", "Initial");
   const service = new Service(join(profile, "grove.sqlite"), () => {});
   try {
@@ -144,6 +158,56 @@ try {
     assert.deepEqual(received, ["/slow", "/slow"]);
     logger.info(
       "Electron の Reload と Force Reload で未完了の HTTP 接続が閉じる",
+    );
+
+    await page.getByRole("button", { name: "ファイル", exact: true }).click();
+    await page.getByTitle("catalog.yaml", { exact: true }).click();
+    await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
+    await page.getByRole("button", { name: "OpenAPI の操作" }).press("Enter");
+    const openApi = page.getByRole("region", { name: "OpenAPI の操作" });
+    await openApi
+      .getByRole("combobox", { name: "操作" })
+      .selectOption({ label: "GET /products" });
+    const origin = `http://127.0.0.1:${address.port}`;
+    const draft = `GET ${origin}/v1/products`;
+    await openApi
+      .getByRole("textbox", { name: "ローカルサーバー URL" })
+      .fill(`${origin}/v1`);
+    await openApi
+      .getByRole("button", { name: "下書きをコピー" })
+      .press("Enter");
+    const modifier = process.platform === "darwin" ? "Meta" : "Control";
+    const copyStatus = openApi.getByRole("status");
+    await copyStatus.waitFor();
+    if ((await copyStatus.innerText()).includes("選択")) {
+      await page.keyboard.press(`${modifier}+c`);
+      logger.info(
+        "Electron のクリップボード拒否時に下書きを選択してコピーする",
+      );
+    }
+    await page.keyboard.press("Escape");
+    await page.getByTitle("orders.http", { exact: true }).click();
+    await page
+      .locator(".gc-file-host .view-line")
+      .getByText(`GET ${origin}/slow`, { exact: true })
+      .click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("###");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press(`${modifier}+v`);
+    await page
+      .locator(".gc-file-host .view-line")
+      .getByText(draft, { exact: true })
+      .waitFor();
+    await page.getByRole("button", { name: "HTTP リクエスト" }).press("Enter");
+    await page
+      .getByRole("region", { name: "HTTP リクエスト" })
+      .getByText(draft, { exact: true })
+      .waitFor();
+    assert.deepEqual(received, ["/slow", "/slow"]);
+    logger.info(
+      "Electron で OpenAPI の下書きを貼り付け、送信せずにプレビューする",
     );
   } finally {
     await app.close();
