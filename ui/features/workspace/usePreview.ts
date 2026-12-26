@@ -10,7 +10,12 @@ import { call } from "../../shared/bridge.ts";
 
 // 比較モデルと同じく、変更前後の本文を合わせて8 MiBまで保持する。
 const PREVIOUS_DIFF_LIMIT_UTF16 = (8 * 1024 * 1024) / 2;
-type Preview = { key: string; before?: string; after: string };
+type Preview = {
+  key: string;
+  before?: string;
+  after: string;
+  imageDecoded?: boolean;
+};
 
 type PreviewSource = {
   id: string;

@@ -42,11 +42,14 @@ export function useRecentFiles(sessionId: string) {
     if (history.length) writePreference(RECENT_FILES_KEY, history);
   }, [history]);
 
-  function rememberFile(path: string) {
+  function rememberFile(path: string, explicit = true) {
     setHistory((current) => {
-      const paths =
-        current.find((entry) => entry.sessionId === sessionId)?.paths ?? [];
-      if (paths[0] === path) return current;
+      const sessionIndex = current.findIndex(
+        (entry) => entry.sessionId === sessionId,
+      );
+      const paths = current[sessionIndex]?.paths ?? [];
+      if (!explicit && paths.includes(path)) return current;
+      if (sessionIndex === 0 && paths[0] === path) return current;
       const sessionPaths = [
         path,
         ...paths.filter((previous) => previous !== path),

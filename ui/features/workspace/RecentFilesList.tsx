@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { FileCode2 } from "../../shared/icons.ts";
 import { ja, tr } from "../../shared/ja.ts";
 
@@ -6,6 +7,7 @@ export function RecentFilesList({
   files,
   checking,
   current,
+  loadingCurrent,
   open,
   close,
 }: {
@@ -13,16 +15,32 @@ export function RecentFilesList({
   files?: string[];
   checking: boolean;
   current?: string;
+  loadingCurrent?: boolean;
   open: (path: string) => void;
   close: () => void;
 }) {
   const visible = files ? paths.filter((path) => files.includes(path)) : [];
+  const waitingForFiles = paths.length > 0 && !files && checking;
+  const firstOpenablePath = visible.find((path) => path !== current);
+  const firstFile = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const focusAfterLoading = useRef(waitingForFiles);
+  function keepUserFocus() {
+    focusAfterLoading.current = false;
+  }
+  useLayoutEffect(() => {
+    if (waitingForFiles || !focusAfterLoading.current) return;
+    focusAfterLoading.current = false;
+    if (document.activeElement === closeButton.current)
+      firstFile.current?.focus();
+  }, [waitingForFiles]);
+
   let message = tr(
     "このセッションで最近開いたファイルはありません。",
     "No recent files in this session.",
   );
   if (paths.length && !files)
-    message = checking
+    message = waitingForFiles
       ? tr("ファイル一覧を確認中…", "Checking the file list…")
       : tr(
           "ファイル一覧を取得できませんでした。閉じて変更を再読み込みしてください。",
@@ -47,6 +65,7 @@ export function RecentFilesList({
               <li key={path}>
                 <button
                   type="button"
+                  ref={path === firstOpenablePath ? firstFile : undefined}
                   aria-label={path}
                   aria-current={isCurrent ? "true" : undefined}
                   disabled={isCurrent}
@@ -71,7 +90,9 @@ export function RecentFilesList({
                   )}
                   {isCurrent && (
                     <span className="ml-auto shrink-0 text-grove-dim">
-                      {tr("表示中", "Current")}
+                      {loadingCurrent
+                        ? tr("読み込み中", "Loading")
+                        : tr("表示中", "Current")}
                     </span>
                   )}
                 </button>
@@ -85,7 +106,17 @@ export function RecentFilesList({
         </output>
       )}
       <div className="flex justify-end border-t border-grove-line px-3 py-2">
-        <button type="button" onClick={close}>
+        <button
+          type="button"
+          ref={closeButton}
+          onBlur={keepUserFocus}
+          onPointerDown={keepUserFocus}
+          onKeyDown={(event) => {
+            // Space activates the button on keyup.
+            if (event.key === " ") keepUserFocus();
+          }}
+          onClick={close}
+        >
           {tr("閉じる", "Close")}
         </button>
       </div>

@@ -548,11 +548,8 @@ function App() {
               paths={recentFiles}
               files={meta?.files}
               checking={updating || canvas.comparing}
-              current={
-                editing && !canvas.warning && canvas.preview?.key === canvas.key
-                  ? current
-                  : undefined
-              }
+              current={editing && !canvas.warning ? current : undefined}
+              loadingCurrent={!canvas.previewReady}
               open={(path) => openView(true, path)}
               close={closeModal}
             />

@@ -799,6 +799,11 @@ it("読み込みに成功したファイルをセッション別に記録し、�
   await navigate("alpha");
   expect(result.current.canvas.preview?.after).toBe("alpha/index.ts");
   expect(result.current.recentFiles).toEqual(["index.ts", "nested/index.ts"]);
+  const lastUsedSession = () =>
+    JSON.parse(localStorage.getItem("grove.recentFiles") ?? "[]")[0]?.sessionId;
+  expect(lastUsedSession()).toBe("bravo");
+  await act(async () => result.current.openView(true, "index.ts"));
+  expect(lastUsedSession()).toBe("alpha");
   unmount();
   vi.useRealTimers();
 
@@ -812,4 +817,44 @@ it("読み込みに成功したファイルをセッション別に記録し、�
       "alpha/index.ts",
     ),
   );
+});
+
+it("前に開いた画像を選び直しても、今回の画像の読み込み成功まで履歴を更新しない", async () => {
+  const { result, navigate } = await openTwoReviews();
+  const previousInvoke = window.grove.invoke;
+  let image = "data:image/png;base64,valid";
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "image") return image;
+      if (method === "read") return "text";
+      return previousInvoke(method, ...args);
+    },
+  );
+  const latest = () =>
+    JSON.parse(localStorage.getItem("grove.recentFiles") ?? "[]")[0]?.sessionId;
+
+  await navigate("alpha");
+  await act(async () => result.current.openView(true, "image.png"));
+  act(() => result.current.canvas.imageOpened());
+  expect(result.current.canvas.previewReady).toBe(true);
+  expect(latest()).toBe("alpha");
+  await navigate("bravo");
+  await act(async () => result.current.openView(true, "index.ts"));
+  expect(latest()).toBe("bravo");
+
+  image = "data:image/png;base64,corrupt";
+  await navigate("alpha");
+  expect(result.current.canvas.preview?.after).toBe(image);
+  expect(result.current.canvas.previewReady).toBe(false);
+  await act(async () => result.current.openView(true, "image.png"));
+  expect(latest()).toBe("bravo");
+  act(() => result.current.canvas.setWarning("破損した画像"));
+  expect(latest()).toBe("bravo");
+
+  image = "data:image/png;base64,repaired";
+  await act(async () => result.current.openView(true, "image.png"));
+  expect(latest()).toBe("bravo");
+  act(() => result.current.canvas.imageOpened());
+  expect(result.current.canvas.previewReady).toBe(true);
+  expect(latest()).toBe("alpha");
 });
