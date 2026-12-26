@@ -36,6 +36,7 @@ export function Activity({
   const { events, asks, notes } = detail,
     sessionId = session.id;
   const viewingHistory = until !== undefined;
+  const agent = session.provider === "claude" ? "Claude Code" : "Codex";
   const { draft, setDraft, sending, send, failure } = useSubmission(sessionId);
   const [filter, setFilter] = useState("Activity");
   // Keep session drafts mounted when paging. Only the tab and scroll
@@ -98,7 +99,7 @@ export function Activity({
       !window.confirm(
         tr(
           "前回の修正依頼がすでに届いている場合、同じ作業が再び実行されます。履歴と差分を確認しましたか？ 再送するには「OK」を押してください。",
-          "The last review may have reached Codex. Sending again could repeat the same work. Check the history and diff first. Send again?",
+          `The last review may have reached ${agent}. Sending again could repeat the same work. Check the history and diff first. Send again?`,
         ),
       )
     )
@@ -187,7 +188,7 @@ export function Activity({
                 {tr("これより前の履歴はありません。", "No earlier activity.")}
               </div>
             ) : (
-              <ActivityLog events={events} filter={filter} />
+              <ActivityLog agent={agent} events={events} filter={filter} />
             )}
             {viewingHistory && (
               <button type="button" onClick={() => page()}>
@@ -303,10 +304,10 @@ export function Activity({
           data-testid="prompt"
           id="prompt"
           rows={PROMPT_ROWS}
-          aria-label={tr("Codex への依頼", "Request for Codex")}
+          aria-label={tr(`${agent} への依頼`, `Request for ${agent}`)}
           placeholder={tr(
-            "Codex に依頼する内容を入力…",
-            "Ask Codex to make a change…",
+            `${agent} に依頼する内容を入力…`,
+            `Ask ${agent} to make a change…`,
           )}
           value={draft}
           onChange={(inputEvent) => setDraft(inputEvent.target.value)}
@@ -323,7 +324,7 @@ export function Activity({
         />
         <div className="bar">
           <span className="dot" />
-          Codex{" "}
+          {agent}{" "}
           <small>
             {session.thread
               ? tr("会話を再開", "Resume thread")

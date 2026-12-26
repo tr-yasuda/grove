@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   mkdtempSync,
   accessSync,
+  existsSync,
   constants,
   readFileSync,
   writeFileSync,
@@ -422,5 +423,129 @@ test(
       await app.shutdown();
       app.store.db.close();
     }
+  },
+);
+
+test.each([
+  ["no newline", "completed"],
+  ["no result", "failed"],
+])(
+  "Claude Code が標準出力を閉じて入力の終了を待っても実行枠を解放する（%s）",
+  opts,
+  async (prompt, expected) => {
+    const app = service();
+    const { id } = await app.api.create(repo, "Claude", "claude");
+    app.api.run(id, prompt);
+    try {
+      await until(() => !app.tasks.has(id));
+      assert.equal(app.store.get(id).state, expected);
+    } finally {
+      if (app.tasks.has(id)) app.api.interrupt(id);
+      await until(() => !app.tasks.has(id));
+      app.store.db.close();
+    }
+  },
+);
+
+test.each(["通常終了", "終了待ちで中断", "終了タイムアウト"])(
+  "Claude Code で承認し、再起動後に同じ会話へ送ったレビューを送信済みに保つ（%s）",
+  opts,
+  async (exit) => {
+    let app = service();
+    const { id, base, cwd } = await app.api.create(repo, "Claude", "claude");
+    assert.equal(app.store.get(id).provider, "claude");
+    app.api.run(id, "create");
+    await until(() => !app.tasks.has(id) || app.api.detail(id).asks.length > 0);
+    const [ask] = app.api.detail(id).asks;
+    assert.ok(ask, "Claude Code がファイルの書き込み許可を求める");
+    assert.match(ask.text, /hello.ts/);
+    await app.api.answer(id, ask.id, "accept");
+    await until(() => !app.tasks.has(id));
+    assert.equal(app.store.get(id).state, "completed");
+    const { rev } = await app.api.inspect(id);
+    app.api.note(id, {
+      path: "hello.ts",
+      oldPath: "hello.ts",
+      base,
+      target: rev,
+      side: "new",
+      start: 1,
+      end: 1,
+      code: "Hi",
+      text:
+        exit === "通常終了" ? "change greeting" : "change greeting, slow exit",
+    });
+    const [note] = app.api.detail(id).notes;
+    const thread = app.store.get(id).thread;
+    assert.ok(thread);
+    app.store.db.close();
+    app = service();
+    assert.equal(app.store.get(id).thread, thread);
+    app.api.run(id, "", [note.id]);
+    if (exit !== "通常終了") {
+      await until(
+        () => existsSync(join(cwd, "stdin-closed")) || !app.tasks.has(id),
+      );
+      assert.ok(app.tasks.has(id));
+      assert.equal(app.store.get(id).state, "completed");
+      assert.equal(app.api.detail(id).notes[0].delivery, "sent");
+      assert.throws(() => app.api.run(id, "duplicate"));
+      if (exit === "終了待ちで中断") app.api.interrupt(id);
+    }
+    await until(() => !app.tasks.has(id));
+    assert.equal(app.store.get(id).state, "completed");
+    assert.equal(app.api.detail(id).notes[0].delivery, "sent");
+    assert.ok(app.api.detail(id).notes[0].sent);
+    assert.equal(readFileSync(join(cwd, "hello.ts"), "utf8"), "Hello");
+    app.store.db.close();
+  },
+);
+
+test(
+  "Claude の API 認証では送信せず、中断後の承認を別セッションや次の依頼に再利用しない",
+  opts,
+  async () => {
+    const app = service();
+    const claudeSession = await app.api.create(repo, "Claude", "claude");
+    const codexSession = await app.api.create(repo, "Codex");
+    vi.stubEnv("GROVE_FAKE_AUTH", "api_key");
+    try {
+      app.api.run(claudeSession.id, "blocked");
+      await until(() => !app.tasks.has(claudeSession.id));
+      assert.equal(app.store.get(claudeSession.id).state, "failed");
+      assert.equal(app.store.get(claudeSession.id).thread, null);
+      assert.ok(
+        app.api
+          .detail(claudeSession.id)
+          .events.some((e) => e.kind === "error" && e.text.includes("API")),
+      );
+    } finally {
+      vi.stubEnv("GROVE_FAKE_AUTH", undefined);
+    }
+    app.api.run(claudeSession.id, "test");
+    app.api.run(codexSession.id, "create file");
+    await until(
+      () =>
+        app.api.detail(claudeSession.id).asks.length === 1 &&
+        !app.tasks.has(codexSession.id),
+    );
+    const [ask] = app.api.detail(claudeSession.id).asks;
+    assert.equal(app.store.get(codexSession.id).state, "completed");
+    await assert.rejects(
+      app.api.answer(codexSession.id, ask.id, "accept"),
+      /期限/,
+    );
+    app.api.interrupt(claudeSession.id);
+    await until(() => !app.tasks.has(claudeSession.id));
+    assert.equal(app.store.get(claudeSession.id).state, "interrupted");
+    await assert.rejects(
+      app.api.answer(claudeSession.id, ask.id, "accept"),
+      /期限/,
+    );
+    assert.equal(
+      (await app.api.inspect(claudeSession.id)).files.includes("hello.ts"),
+      false,
+    );
+    app.store.db.close();
   },
 );

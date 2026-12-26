@@ -1,3 +1,4 @@
+import { sessionRows } from "./inbox.ts";
 import { sessionContexts } from "./sessionContext.ts";
 import { useMemo, useLayoutEffect, useRef, useState } from "react";
 import type { Session } from "../../../src/store.ts";
@@ -10,6 +11,8 @@ type Props = {
   sessions: Session[];
   id: string;
   archive: boolean;
+  inbox: boolean;
+  setInbox: (value: boolean) => void;
   showArchive: (archived: boolean) => void;
   navigate: (id: string) => void;
   create: () => void;
@@ -19,11 +22,14 @@ export function SessionList({
   sessions,
   id,
   archive,
+  inbox,
+  setInbox,
   showArchive,
   navigate,
   create,
   rename,
 }: Props) {
+  const { attention, visibleSessions } = sessionRows(sessions, archive, inbox);
   const [pendingArchives, setPendingArchives] = useState<string[]>([]);
   const [archiveError, setArchiveError] = useState<{
     id: string;
@@ -37,7 +43,7 @@ export function SessionList({
     return () => {
       selection.current = null;
     };
-  }, [id, archive]);
+  }, [id, archive, inbox]);
   async function changeArchive(target: boolean) {
     const origin = selection.current;
     if (!origin || pendingArchives.includes(id)) return;
@@ -45,7 +51,10 @@ export function SessionList({
     setPendingArchives((pending) => [...pending, id]);
     try {
       await call("archive", id, target);
-      if (selection.current === origin) showArchive(target);
+      if (selection.current === origin) {
+        setInbox(false);
+        showArchive(target);
+      }
     } catch (error) {
       if (selection.current === origin)
         setArchiveError({ id, message: String(error) });
@@ -56,7 +65,7 @@ export function SessionList({
     }
   }
   const contexts = useMemo(() => sessionContexts(sessions), [sessions]);
-  const selectedSession = sessions.find((session) => session.id === id);
+  const selectedSession = visibleSessions.find((session) => session.id === id);
   const active =
     selectedSession?.state === "running" ||
     selectedSession?.state === "waiting";
@@ -65,6 +74,20 @@ export function SessionList({
       <div className="bar caption">
         {archive ? tr("アーカイブ", "Archive") : tr("セッション", "Sessions")}
         <div className="push" />
+        {!archive && (
+          <button
+            type="button"
+            aria-pressed={inbox}
+            className={inbox ? "selected" : ""}
+            title={tr(
+              "承認・質問待ち、失敗、中断を表示（検索で @inbox）",
+              "Waiting, failed and interrupted sessions (@inbox)",
+            )}
+            onClick={() => setInbox(!inbox)}
+          >
+            {tr("要対応", "Inbox")} {attention.length}
+          </button>
+        )}
         <button
           type="button"
           title={
@@ -72,7 +95,10 @@ export function SessionList({
               ? tr("セッションに戻る", "Show sessions")
               : tr("アーカイブを表示", "Show archive")
           }
-          onClick={() => showArchive(!archive)}
+          onClick={() => {
+            setInbox(false);
+            showArchive(!archive);
+          }}
         >
           <Archive />
         </button>
@@ -84,27 +110,31 @@ export function SessionList({
         className="sessions h-[37%] px-[6px]"
         aria-label={tr("セッション一覧", "Session list")}
       >
-        {sessions
-          .filter((session) => !!session.archived === archive)
-          .map((session) => (
-            <button
-              type="button"
-              key={session.id}
-              className={session.id === id ? "selected" : ""}
-              onClick={() => navigate(session.id)}
-              title={session.cwd}
-              aria-current={session.id === id ? "true" : undefined}
-            >
-              <i className={session.state} />
-              <span className="ellipsis">
-                {session.name}
-                <small>
-                  {contexts.get(session.id) ?? short(session.repo)} ·{" "}
-                  {ja(session.state)}
-                </small>
-              </span>
-            </button>
-          ))}
+        {!archive && inbox && !attention.length && (
+          <output className="p-2 text-xs">
+            {tr("要対応のセッションはありません", "Nothing needs attention")}
+          </output>
+        )}
+        {visibleSessions.map((session) => (
+          <button
+            type="button"
+            key={session.id}
+            className={session.id === id ? "selected" : ""}
+            onClick={() => navigate(session.id)}
+            title={session.cwd}
+            aria-current={session.id === id ? "true" : undefined}
+          >
+            <i className={session.state} />
+            <span className="ellipsis">
+              {session.name}
+              <small>
+                {session.provider === "claude" ? "Claude Code · " : "Codex · "}
+                {contexts.get(session.id) ?? short(session.repo)} ·{" "}
+                {ja(session.state)}
+              </small>
+            </span>
+          </button>
+        ))}
       </section>
       {selectedSession && (
         <div className="bar manage">

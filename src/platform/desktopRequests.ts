@@ -1,3 +1,4 @@
+import { providerSchema } from "../modules/sessions/session.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -48,7 +49,7 @@ const requestSchemas = {
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
-  create: z.tuple([z.string().min(1), z.string()]),
+  create: z.tuple([z.string().min(1), z.string(), providerSchema.optional()]),
   detail: z.tuple([sessionId, cursor]),
   history: z.tuple([cursor]),
   rename: z.tuple([sessionId, z.string()]),

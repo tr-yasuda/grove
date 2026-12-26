@@ -1,11 +1,5 @@
-export type AgentEvent = {
-  kind: string;
-  text: string;
-  id?: string;
-  options?: string[];
-  fileApproval?: { changes: FileChange[]; reason?: string };
-};
-export type FileChange = { path: string; diff?: string };
+import type { FileChange } from "../execution/agent.ts";
+export type { AgentEvent } from "../execution/agent.ts";
 export type PendingPatch = { json: string; changes: FileChange[] };
 export type RequestId = string | number;
 export type Question = {

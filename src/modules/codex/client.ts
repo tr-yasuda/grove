@@ -1,3 +1,4 @@
+import type { ReviewHooks, TurnAgent } from "../execution/agent.ts";
 import { logger } from "../../platform/logger.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -37,7 +38,7 @@ const aborted = () =>
 
 // A process owns exactly one turn. Resuming by thread ID keeps unrelated
 // sessions independent and avoids stale requests surviving process restarts.
-export class Codex {
+export class Codex implements TurnAgent {
   private cwd: string;
   private emit: (event: AgentEvent) => void;
   private saveThread: (id: string) => void;
@@ -68,11 +69,7 @@ export class Codex {
     this.saveThread = saveThread;
   }
 
-  run(
-    prompt: string,
-    thread?: string,
-    hooks?: { prepare: () => Promise<() => void>; success: () => void },
-  ): Promise<void> {
+  run(prompt: string, thread?: string, hooks?: ReviewHooks): Promise<void> {
     this.onSuccess = hooks?.success;
     if (this.stopping) return Promise.reject(aborted());
     if (this.child)

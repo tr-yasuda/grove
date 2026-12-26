@@ -164,3 +164,124 @@ it("新しい検索で先頭候補の位置が変わらなくても画面内に�
     screen.getByRole("option", { selected: true }),
   );
 });
+
+it("要対応検索は履歴の応答に影響されず、解決した要求とアーカイブを除く", () => {
+  const { peer, select, field, view } = setup();
+  const session = {
+    id: "1",
+    name: "API",
+    base: "base",
+    repo: "/repo",
+    cwd: "/cwd",
+    state: "waiting" as const,
+    archived: 0,
+  };
+  function refresh(state: "waiting" | "running") {
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={[
+          { ...session, state },
+          { ...session, id: "2", archived: 1 },
+        ]}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  refresh("waiting");
+  fireEvent.change(field, { target: { value: "@inbox api" } });
+  act(() => peer.deliver("obsolete"));
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "1", type: "Session" }),
+  );
+  refresh("running");
+  expect(screen.queryByRole("option")).toBeNull();
+  fireEvent.change(field, { target: { value: "@running" } });
+  expect(screen.getByRole("option").textContent).toContain("API");
+  fireEvent.change(field, { target: { value: "alpha" } });
+  act(() => vi.runOnlyPendingTimers());
+  act(() => peer.deliver("alpha"));
+  expect(screen.getByRole("option").textContent).toContain("alpha");
+});
+
+it("先頭の待機が解消しても選択中のセッションを維持する", () => {
+  const { select, field, view } = setup();
+  function show(ids: string[]) {
+    const sessions = ids.map((id) => ({
+      id,
+      name: id,
+      base: "base",
+      repo: "/repo",
+      cwd: "/" + id,
+      state: "waiting" as const,
+      archived: 0,
+    }));
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={sessions}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  show(["A", "B", "C"]);
+  fireEvent.change(field, { target: { value: "@waiting" } });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.scroll(screen.getByRole("listbox"));
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+  scroll.mockClear();
+  show(["B", "C"]);
+  expect(scroll.mock.instances).toContain(
+    screen.getByRole("option", { selected: true }),
+  );
+  scroll.mockClear();
+  show(["B", "C"]);
+  expect(scroll).not.toHaveBeenCalled();
+  show([...Array.from({ length: 40 }, (_, i) => String(i)), "B", "C"]);
+  expect(scroll.mock.instances).toContain(
+    screen.getByRole("option", { selected: true }),
+  );
+  fireEvent.wheel(screen.getByRole("listbox"));
+  scroll.mockClear();
+  show(["B", "C"]);
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
+});
+
+it("手動スクロールでは先頭に戻らず、先頭への追加後も初期選択が変わらない", () => {
+  const { select, field, view } = setup();
+  function show(ids: string[]) {
+    const sessions = ids.map((id) => ({
+      id,
+      name: id,
+      base: "base",
+      repo: "/repo",
+      cwd: "/" + id,
+      state: "waiting" as const,
+      archived: 0,
+    }));
+    view.rerender(
+      <Palette
+        bindings={shortcuts}
+        sessions={sessions}
+        commands={false}
+        select={select}
+      />,
+    );
+  }
+  show(["B", "C"]);
+  fireEvent.change(field, { target: { value: "@waiting" } });
+  vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  fireEvent.scroll(screen.getByRole("listbox"));
+  show(["B", "C"]);
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  show(["A", "B", "C"]);
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "B" }));
+});

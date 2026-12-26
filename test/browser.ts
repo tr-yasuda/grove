@@ -438,6 +438,22 @@ try {
       /export const greeting/,
     );
   }
+  await page.keyboard.press("Control+Alt+n");
+  const provider = page.getByRole("combobox", { name: "エージェント" });
+  assert.equal(await provider.inputValue(), "codex");
+  await provider.selectOption("claude");
+  await el("repo").fill(repo);
+  if (process.env.GROVE_PROVIDER_SCREENSHOT)
+    await page.screenshot({ path: process.env.GROVE_PROVIDER_SCREENSHOT });
+  await el("create").click();
+  const prompt = page.getByRole("textbox", { name: "Claude Code への依頼" });
+  await prompt.fill("ファイルを作って");
+  await el("send").click();
+  await page.getByRole("button", { name: "許可", exact: true }).click();
+  await waitText(el("state"), /^完了$/);
+  await page.reload();
+  await prompt.waitFor();
+  assert.equal(service.api.list()[0].provider, "claude");
   assert.deepEqual(errors, []);
   logger.info(
     "OK: セッションの作成・実行、Monacoの範囲選択、レビュー、版の比較、永続化、Shiftの2回押しとファジー検索、編集・保存、キー操作によるペインのサイズ変更、日英の設定切り替え、パレットでの移動",
