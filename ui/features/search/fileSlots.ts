@@ -1,6 +1,6 @@
 // Arrays are immutable workspace snapshots. Keep indexes for both sides of
 // a two-session review without retaining snapshots discarded by the UI.
-const FILE_INDEX_SLOTS = 2;
+export const FILE_INDEX_SLOTS = 2;
 export class FileSlots {
   private readonly snapshots: WeakRef<string[]>[] = [];
   private nextSlot = 0;

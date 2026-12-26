@@ -28,3 +28,17 @@ it("履歴の上位が同点でも追加直後に古い検索キャッシュを�
   );
   expect(searchHistory(5, "境界")).toEqual([]);
 });
+
+it.each([-1, 0.5, 2, NaN])(
+  "無効なスロット %s の要求は検索対象を更新する前に拒否する",
+  (slot) => {
+    const search = createSearchIndex();
+    const query = "Grove";
+    const original = { type: "Session", label: query };
+    search({ id: 1, query, slot: 0, files: [], workspaceEntries: [original] });
+    expect(() =>
+      search({ id: 2, query, slot, files: [query], workspaceEntries: [] }),
+    ).toThrow("Invalid file search slot");
+    expect(search({ id: 3, query, slot: 0 }).results).toEqual([original]);
+  },
+);
