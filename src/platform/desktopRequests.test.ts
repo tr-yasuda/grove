@@ -90,6 +90,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
+    snapshotFile: [sessionId, comment.base, "../file"],
     diff: [sessionId, comment.base, comment.target, "file", false],
     terminal: [sessionId, 80, 24, "false"],
     terminalDrained: [sessionId, "wrong"],
@@ -97,6 +98,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    snapshotFile: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
     partialPreview: invalidRevision,

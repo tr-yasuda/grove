@@ -59,6 +59,11 @@ export async function changes(
 }
 
 export async function content(cwd: string, rev: string, path: string) {
+  // A missing side of an addition/deletion is an empty diff buffer.
+  return (await snapshotFile(cwd, rev, path)).text;
+}
+
+export async function snapshotFile(cwd: string, rev: string, path: string) {
   validatePath(path);
   const entry = await gitText(cwd, [
     "ls-tree",
@@ -68,13 +73,14 @@ export async function content(cwd: string, rev: string, path: string) {
     "--",
     path,
   ]);
-  if (!entry) return "";
+  if (!entry) return { exists: false, text: "" };
   const [, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
-  if (type === "tree") return "";
-  if (type === "commit") return `Subproject commit ${hash}\n`;
+  if (type === "tree") return { exists: false, text: "" };
+  if (type === "commit")
+    return { exists: false, text: `Subproject commit ${hash}\n` };
   const id = revision(hash);
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");
   assertEditorSize(Number(size));
-  return text(await git(cwd, ["cat-file", "blob", id]));
+  return { exists: true, text: text(await git(cwd, ["cat-file", "blob", id])) };
 }
