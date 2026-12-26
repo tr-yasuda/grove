@@ -101,6 +101,7 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
     sessionId,

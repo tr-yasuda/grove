@@ -14,6 +14,7 @@ import {
 import {
   applyHunk,
   diffHunks,
+  partialPaths,
   type PartialAction,
 } from "../git/partialDiff.ts";
 import { withIndexLock } from "../git/partialIndex.ts";
@@ -133,6 +134,8 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
     });
   }
   return {
+    partialPaths: (id: string, target: string) =>
+      locked(id, (cwd) => partialPaths(cwd, target)),
     partialPreview: (id: string, path: string, target: string) =>
       locked(id, async (cwd) => {
         const { hunks, token } = await comparison(cwd, path, target);

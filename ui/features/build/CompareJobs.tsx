@@ -73,8 +73,14 @@ function Comparison({ source, points, selected, disabled }: Props) {
   const options = points.filter(
     (point) => !seen.has(point.rev) && seen.add(point.rev),
   );
-  const [before, setBefore] = useState(options[1]?.rev ?? "");
-  const [after, setAfter] = useState(options[0]?.rev ?? "");
+  // Checkpoints can arrive after the panel opens. Only explicit choices
+  // belong in state; the selects and the request share the current defaults.
+  const [chosenBefore, setBefore] = useState("");
+  const [chosenAfter, setAfter] = useState("");
+  const before = seen.has(chosenBefore)
+    ? chosenBefore
+    : (options[1]?.rev ?? "");
+  const after = seen.has(chosenAfter) ? chosenAfter : (options[0]?.rev ?? "");
   const [rows, setRows] = useState<Rows>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState("");

@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { Activity } from "./Activity.tsx";
@@ -428,3 +429,40 @@ it("ほかのセッションへ移動中の失敗は送信元にだけ表示し�
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it.each([
+  ["claude", "Claude Code"],
+  ["codex", "Codex"],
+] as const)(
+  "分岐元の応答にも引き継いだ %s の名前を表示する",
+  async (provider, label) => {
+    const props = historyFixture();
+    const origin = {
+      source: "parent",
+      name: "親",
+      tree: "a".repeat(40),
+      until: 10,
+    };
+    const invoke = vi.fn().mockResolvedValue([
+      {
+        kind: "assistant",
+        sid: origin.source,
+        text: "親の応答",
+        time: 1,
+        seq: 10,
+      },
+    ]);
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <Activity
+        {...props}
+        session={{ ...props.session, provider }}
+        detail={{ ...props.detail, notes: [], origin }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /分岐元の履歴/ }));
+    const reply = await screen.findByRole("article");
+    expect(within(reply).getByText("親の応答")).toBeTruthy();
+    expect(within(reply).getByText(label)).toBeTruthy();
+  },
+);

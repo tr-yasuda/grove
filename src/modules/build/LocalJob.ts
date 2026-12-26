@@ -91,7 +91,9 @@ export class LocalJob {
       };
       for (const pipe of [child.stdout, child.stderr]) {
         const collect = this.diagnostics.stream();
-        pipe.once("end", () => collect("\n"));
+        // destroy() skips end. Finalize each pipe once, before its close
+        // can trigger child.close and publish the job's evidence.
+        pipe.prependOnceListener("close", () => collect("\n"));
         pipe.once("error", failed);
         pipe.setEncoding("utf8").on("data", (chunk: string) => {
           collect(chunk);

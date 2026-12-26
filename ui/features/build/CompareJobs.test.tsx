@@ -65,3 +65,89 @@ it("比較は明示操作で1組だけ実行し、結果を左右の版に対応
     "key",
   );
 });
+
+const point = (rev: string, time: number) => ({ rev, time, label: "Snapshot" });
+const older = point("older", 1);
+const newer = point("newer", 2);
+const newest = point("newest", 3);
+const comparisonProps = {
+  source: "source",
+  selected: { key: "key", command: "make test", group: "make" },
+  disabled: false,
+};
+it.each([0, 1])(
+  "チェックポイントが%d件で開いても、取得後の既定の版を表示通りに実行できる",
+  async (count) => {
+    const invoke = vi.fn().mockResolvedValue([]);
+    vi.stubGlobal("grove", { invoke });
+    const view = render(
+      <CompareJobs {...comparisonProps} points={[older].slice(0, count)} />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "2つの版で挙動を比較" }),
+    );
+    expect(screen.getByText(/異なる版が2つ必要/)).toBeTruthy();
+    view.rerender(
+      <CompareJobs {...comparisonProps} points={[newer, newer, older]} />,
+    );
+    const run = screen.getByRole("button", { name: "2つの版で実行" });
+    await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+    expect(screen.getByRole("combobox", { name: "A" })).toHaveProperty(
+      "value",
+      "older",
+    );
+    expect(screen.getByRole("combobox", { name: "B" })).toHaveProperty(
+      "value",
+      "newer",
+    );
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "compareJobs",
+        "source",
+        "older",
+        "newer",
+        "key",
+      ),
+    );
+  },
+);
+
+it("チェックポイント追加時に明示した版を保ち、未選択の欄だけ最新の候補に更新する", async () => {
+  const invoke = vi.fn().mockResolvedValue([]);
+  vi.stubGlobal("grove", { invoke });
+  const view = render(
+    <CompareJobs {...comparisonProps} points={[newest, newer, older]} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "2つの版で挙動を比較" }));
+  const before = screen.getByRole("combobox", { name: "A" });
+  const after = screen.getByRole("combobox", { name: "B" });
+  fireEvent.change(before, { target: { value: "older" } });
+  const added = point("added", 4);
+  view.rerender(
+    <CompareJobs {...comparisonProps} points={[added, newest, newer, older]} />,
+  );
+  expect(before).toHaveProperty("value", "older");
+  expect(after).toHaveProperty("value", "added");
+  fireEvent.change(after, { target: { value: "newer" } });
+  view.rerender(
+    <CompareJobs
+      {...comparisonProps}
+      points={[point("later", 5), added, newest, newer, older]}
+    />,
+  );
+  const run = screen.getByRole("button", { name: "2つの版で実行" });
+  await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+  expect(before).toHaveProperty("value", "older");
+  expect(after).toHaveProperty("value", "newer");
+  fireEvent.click(run);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "compareJobs",
+      "source",
+      "older",
+      "newer",
+      "key",
+    ),
+  );
+});

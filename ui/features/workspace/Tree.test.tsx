@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { useState } from "react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Tree } from "./Tree.tsx";
 
@@ -224,4 +225,58 @@ it("確認済みの版を再起動後も保持し、更新されたファイル�
   expect(screen.queryByRole("button", { name: "前回レビューから" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "確認済み 0/2" })).toBeTruthy();
   localStorage.clear();
+});
+
+it("キーボードで比較元を切り替えると、読み込み中も変更一覧にフォーカスが残る", async () => {
+  const user = userEvent.setup();
+  const baseline = "c".repeat(40);
+  const key = "grove.lastReview.focus";
+  localStorage.setItem(key, JSON.stringify(baseline));
+  const change = {
+    path: "api.ts",
+    oldPath: "api.ts",
+    status: "M",
+    version: "one",
+  };
+  const from = vi.fn();
+  const tree = (base: string, loading = false) => (
+    <Tree
+      {...treeProps}
+      editing={false}
+      current={loading ? undefined : change.path}
+      changes={loading ? [] : [change]}
+      review={{
+        session: "focus",
+        base,
+        defaultBase: "main",
+        target: "d".repeat(40),
+        from,
+      }}
+    />
+  );
+  try {
+    const pane = render(tree("main"));
+    screen.getByRole("button", { name: "前回レビューから" }).focus();
+    await user.keyboard("{Enter}");
+    expect(from).toHaveBeenLastCalledWith(baseline);
+    pane.rerender(tree(baseline, true));
+    const region = screen.getByRole("region", { name: "変更ファイル" });
+    expect(document.activeElement).toBe(region);
+    pane.rerender(tree(baseline));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByTitle(change.path));
+    screen.getByRole("button", { name: "基準に戻す" }).focus();
+    await user.keyboard(" ");
+    expect(from).toHaveBeenLastCalledWith("");
+    pane.rerender(tree("main"));
+    expect(document.activeElement).toBe(screen.getByTitle(change.path));
+    const otherPane = render(<button type="button">Agent</button>);
+    const agent = otherPane.getByText("Agent");
+    await user.click(screen.getByRole("button", { name: "前回レビューから" }));
+    agent.focus();
+    pane.rerender(tree(baseline));
+    expect(document.activeElement).toBe(agent);
+  } finally {
+    localStorage.removeItem(key);
+  }
 });

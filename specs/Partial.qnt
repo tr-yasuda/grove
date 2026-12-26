@@ -2,6 +2,10 @@
 module Partial {
   type State = { staged: List[int], work: List[int] }
   pure val initial: State = { staged:[0,0], work:[1,1] }
+  // 比較元を0とし、レビュー一覧が空でもステージと作業版が違えば選択可能。
+  pure val paths = Set(0,1).map(staged => Set(0,1).map(work =>
+    [staged,work,if(staged!=work) 1 else 0]
+  )).flatten().fold(List(),(rows,row)=>rows.append(row))
   pure def applyChange(stage: bool, position:int): State =
     if(stage) initial.with("staged", initial.staged.replaceAt(position, 1))
     else initial.with("work", initial.work.replaceAt(position, 0))
