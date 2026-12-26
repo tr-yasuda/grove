@@ -109,26 +109,30 @@ export function useWorkspaceKeys({
       )
         clearShiftPair();
       else if (!event.repeat) shiftOnly = true;
-      if (
+      const fileEditor =
         !event.defaultPrevented &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "o" &&
         event.metaKey === mac &&
         event.ctrlKey !== mac &&
         event.target instanceof HTMLElement &&
-        event.target.closest(".gc-file-host")
-      ) {
-        const outline = event.target
-          .closest(".grove-code")
-          ?.querySelector<HTMLButtonElement>("button[data-file-outline]");
-        if (outline) {
+        event.target.closest(".gc-file-host");
+      if (fileEditor) {
+        const outlineShortcut =
+          event.shiftKey && !event.altKey && event.key.toLowerCase() === "o";
+        const outline = outlineShortcut
+          ? fileEditor
+              .closest(".grove-code")
+              ?.querySelector<HTMLButtonElement>("button[data-file-outline]")
+          : undefined;
+        const snippetShortcut =
+          event.altKey && !event.shiftKey && event.key === " ";
+        const command =
+          outline || snippetShortcut ? assignedCommand(event) : undefined;
+        if (command || outline) {
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
-          const command = assignedCommand(event);
           if (command) runCommand(command);
-          else outline.click();
+          else outline?.click();
           return;
         }
       }

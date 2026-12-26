@@ -1,7 +1,7 @@
 import { settleTogether } from "./settle.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { utf8 } from "./validation.ts";
 
@@ -10,23 +10,33 @@ const exec = promisify(execFile);
 const MAX_GIT_OUTPUT_BYTES = 128 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 120_000;
 const GIT_ABORT_GRACE_MS = 100;
-export async function git(
-  cwd: string,
-  args: string[],
-  index?: string,
-  input?: string | Buffer,
-  signal?: AbortSignal,
-) {
-  signal?.throwIfAborted();
+function gitEnvironment(index?: string, localOnly = false) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)),
   );
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_OPTIONAL_LOCKS = "0";
   if (index) env.GIT_INDEX_FILE = index;
+  if (localOnly) {
+    env.GIT_NO_LAZY_FETCH = "1";
+    // Older Git versions may ignore GIT_NO_LAZY_FETCH.
+    env.GIT_ALLOW_PROTOCOL = "";
+  }
+  return env;
+}
+
+export async function git(
+  cwd: string,
+  args: string[],
+  index?: string,
+  input?: string | Buffer,
+  signal?: AbortSignal,
+  localOnly = false,
+) {
+  signal?.throwIfAborted();
   const request = exec("git", ["--literal-pathspecs", ...args], {
     cwd,
-    env,
+    env: gitEnvironment(index, localOnly),
     encoding: "buffer",
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_TIMEOUT_MS,
@@ -69,9 +79,66 @@ export async function gitText(
   index?: string,
   signal?: AbortSignal,
 ) {
-  return utf8(await git(cwd, args, index, undefined, signal)).replace(
-    /\n$/,
-    "",
+  return outputText(await git(cwd, args, index, undefined, signal));
+}
+
+function outputText(stdout: Buffer) {
+  return utf8(stdout).replace(/\n$/, "");
+}
+
+export function gitReadLocal(cwd: string, args: string[]) {
+  return git(
+    cwd,
+    ["--no-replace-objects", ...args],
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+}
+
+export async function gitReadLocalText(cwd: string, args: string[]) {
+  return outputText(await gitReadLocal(cwd, args));
+}
+
+export function gitReadLocalPreview(
+  cwd: string,
+  args: string[],
+  maxBytes: number,
+) {
+  return new Promise<{ stdout: Buffer; truncated: boolean }>(
+    (resolve, reject) => {
+      const child = spawn(
+        "git",
+        ["--literal-pathspecs", "--no-replace-objects", ...args],
+        {
+          cwd,
+          env: gitEnvironment(undefined, true),
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: GIT_TIMEOUT_MS,
+        },
+      );
+      const chunks: Buffer[] = [];
+      let remaining = maxBytes;
+      let truncated = false;
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (truncated) return;
+        if (chunk.length <= remaining) {
+          chunks.push(chunk);
+          remaining -= chunk.length;
+          return;
+        }
+        chunks.push(chunk.subarray(0, remaining));
+        truncated = true;
+        child.kill();
+      });
+      child.once("error", reject);
+      child.once("close", (code) => {
+        if (code !== 0 && !truncated)
+          reject(Error("Git の差分を読み込めません。"));
+        else resolve({ stdout: Buffer.concat(chunks), truncated });
+      });
+    },
   );
 }
 export function nulFields(data: Buffer) {

@@ -138,6 +138,19 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
     changes: [sessionId, "HEAD", comment.target],
+    lineOrigin: [
+      sessionId,
+      {
+        path: comment.path,
+        oldPath: comment.oldPath,
+        base: comment.base,
+        target: comment.target,
+        side: "new",
+        line: 0,
+        code: comment.code,
+      },
+    ],
+    commitOriginPatch: [sessionId, "HEAD"],
     snapshotFile: [sessionId, comment.base, "../file"],
     checkpointFile: [sessionId, comment.base, "../file"],
     checkCheckpointReplacement: [sessionId, comment.base, "../file"],
@@ -155,6 +168,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     testSource: invalidPath,
     indentation: invalidPath,
     changes: invalidRevision,
+    commitOriginPatch: invalidRevision,
     partialPaths: invalidRevision,
     partialPreview: invalidRevision,
   };
