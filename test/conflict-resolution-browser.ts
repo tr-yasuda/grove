@@ -62,7 +62,9 @@ try {
     const workFile = join(session.cwd, sourcePath);
     const sessionGit = (...args: string[]) => git(session.cwd, ...args);
     await commitTheme(session.cwd, stage2, ja ? ambiguousPaths : [sourcePath]);
-    assert.throws(() => sessionGit("merge", "incoming"), { status: 1 });
+    assert.throws(() => sessionGit(...testGitIdentity, "merge", "incoming"), {
+      status: 1,
+    });
     const conflictEntries = sessionGit("ls-files", "--unmerged");
     const withMarkers = await readFile(workFile, "utf8");
 

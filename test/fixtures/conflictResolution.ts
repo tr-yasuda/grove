@@ -66,7 +66,9 @@ export async function createConflictFixture({
     git(repo, "switch", "-q", "main");
     for (const cwd of [session.cwd, another.cwd]) {
       await commitFiles(cwd, "現在の側\n");
-      assert.throws(() => git(cwd, "merge", "incoming"), { status: 1 });
+      assert.throws(() => git(cwd, ...testGitIdentity, "merge", "incoming"), {
+        status: 1,
+      });
     }
     await writeFile(join(repo, path), "元の作業ツリーの未保存の変更\n");
     const rootIndex = join(repo, ".git", "index");
