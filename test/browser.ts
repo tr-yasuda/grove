@@ -1,5 +1,6 @@
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { launchChromium } from "./chromium.ts";
+import { generateCoverage, inspectCoverage } from "./coverage-journey.ts";
 // The renderer, git, SQLite and Service are real. The bridge replaces Electron
 // IPC, native picker and PTY. The child process is the offline protocol fixture.
 import assert from "node:assert/strict";
@@ -52,7 +53,8 @@ try {
       "x".repeat(1_500_000) +
       "-->\n\n## End of preview",
   );
-  git("add", "main.ts", "example.md");
+  writeFileSync(join(repo, ".gitignore"), "/coverage/\n");
+  git("add", "main.ts", "example.md", ".gitignore");
   git(...testGitIdentity, "commit", "-qm", "Initial");
   browser = await launchChromium();
   const page = await browser.newPage({
@@ -158,6 +160,8 @@ try {
   await el("prompt").waitFor();
   assert.equal(service.api.list()[0]?.cwd, reserved.cwd);
   assert.equal(service.api.pendingSessions().length, 0);
+  generateCoverage(join(scratch, "coverage-fixture"), reserved.cwd);
+  await inspectCoverage(page, "ja");
   await page.keyboard.press("Shift");
   await page.keyboard.press("Shift");
   await el("search").fill("example.md");
@@ -460,6 +464,7 @@ try {
   );
   await page.keyboard.press("Escape");
   await switchLanguage("en", /^Completed$/);
+  await inspectCoverage(page, "en");
   await page.setViewportSize({ width: 1020, height: 660 });
   await page.getByRole("button", { name: /^Changes [0-9]+$/ }).click();
   await page.getByRole("button", { name: "Since last review" }).click();
