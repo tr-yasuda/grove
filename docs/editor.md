@@ -264,7 +264,7 @@ Grove は v9 形式の最後の YAML 文書から、選んだプロジェクト�
 
 定義・参照だけを確認する場合は、ビルド後に `node test/editor-symbols.ts` を使う。`GROVE_SYMBOL_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の結果画面と移動先のエディターを保存する。
 
-構造ツリーだけを確認する場合は、ビルド後に `node test/editor-structure-tree.ts` を使います。`GROVE_STRUCTURE_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の画面と英語の狭い画面を保存します。
+構造ツリーだけを確認する場合は、ビルド後に `node test/editor-structure-tree.e2e.ts` を使います。`GROVE_STRUCTURE_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の画面と英語の狭い画面を保存します。
 
 ファイルの変更履歴だけを確認する場合は、ビルド後に `node test/file-history.ts` を使います。`GROVE_FILE_HISTORY_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の結果画面と英語の狭い画面を保存できます。
 
