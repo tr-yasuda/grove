@@ -1,0 +1,212 @@
+import { useRef, useState } from "react";
+import { tr } from "../../shared/ja.ts";
+import { editorAction } from "./editorStyles.ts";
+import { httpDraft, type RequestDraftTarget } from "./httpDraft.ts";
+
+const field =
+  "w-full min-w-0 rounded border border-solid border-grove-line bg-grove-dark px-2 py-1 text-[#e2ebe6]";
+
+export type RequestDraftChoice = { label: string } & (
+  | {
+      target: Required<RequestDraftTarget>;
+      problem?: never;
+      goToDeclaration?: () => void;
+    }
+  | { problem: string; target?: never; goToDeclaration?: never }
+);
+
+export function RequestDraftForm({
+  choices,
+  label,
+  placeholder,
+}: {
+  choices: readonly RequestDraftChoice[];
+  label: string;
+  placeholder: string;
+}) {
+  const [operationIndex, selectOperation] = useState("");
+  const [base, setBase] = useState("");
+  const [values, setValues] = useState<(string | undefined)[]>([]);
+  const [copied, setCopied] = useState<{ draft: string; manual: boolean }>();
+  const output = useRef<HTMLTextAreaElement>(null);
+  const choice = choices[Number.parseInt(operationIndex)];
+  const target = choice?.target;
+  const parameters = target?.parameters ?? [];
+  const draft = target && httpDraft(target, base.trim(), values);
+
+  function changeValue(index: number, value: string | undefined) {
+    setValues((current) =>
+      parameters.map((_, position) =>
+        position === index ? value : current[position],
+      ),
+    );
+    setCopied(undefined);
+  }
+
+  async function copyDraft() {
+    if (!draft) return;
+    try {
+      await navigator.clipboard.writeText(draft);
+      setCopied({ draft, manual: false });
+    } catch {
+      const textarea = output.current;
+      if (textarea?.value !== draft) return;
+      textarea.focus();
+      textarea.select();
+      setCopied({ draft, manual: true });
+    }
+  }
+
+  return (
+    <div className="grid min-w-0 gap-2">
+      <label className="grid min-w-0 gap-1">
+        {label}
+        <select
+          className={`${field} max-w-full`}
+          value={operationIndex}
+          onChange={(event) => {
+            selectOperation(event.currentTarget.value);
+            setValues([]);
+            setCopied(undefined);
+          }}
+        >
+          <option value="" disabled>
+            {placeholder}
+          </option>
+          {choices.map(({ label }, index) => (
+            <option key={label + index} value={index}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {choice?.problem && (
+        <p className="m-0 text-[#ffaaa2]">{choice.problem}</p>
+      )}
+      {choice?.goToDeclaration && (
+        <button
+          type="button"
+          className={`${editorAction} justify-self-start`}
+          onClick={choice.goToDeclaration}
+        >
+          {tr("宣言へ移動", "Go to declaration")}
+        </button>
+      )}
+      {target && (
+        <label className="grid min-w-0 gap-1">
+          {tr("ローカルサーバー URL", "Local server URL")}
+          <input
+            className={`${field} font-mono`}
+            placeholder="http://127.0.0.1:3000"
+            value={base}
+            spellCheck={false}
+            onChange={(event) => {
+              setBase(event.currentTarget.value);
+              setCopied(undefined);
+            }}
+          />
+        </label>
+      )}
+      {parameters.length > 0 && (
+        <div className="grid min-w-0 gap-2 @[340px]:grid-cols-2">
+          {parameters.map(({ name, location, type }, index) => {
+            const sendEmpty = values[index] === "";
+            const allowEmpty = location === "query" && type === "string";
+            return (
+              <div
+                key={`${location}:${name}`}
+                className="grid min-w-0 content-start gap-1"
+              >
+                <label className="grid min-w-0 gap-1">
+                  <span>
+                    {location === "path"
+                      ? tr("パス", "Path")
+                      : tr("クエリ", "Query")}{" "}
+                    <code>{name}</code>
+                  </span>
+                  <input
+                    className={`${field} font-mono`}
+                    value={values[index] ?? ""}
+                    spellCheck={false}
+                    aria-required={!sendEmpty}
+                    disabled={sendEmpty}
+                    onChange={(event) =>
+                      changeValue(index, event.currentTarget.value || undefined)
+                    }
+                  />
+                </label>
+                {allowEmpty && (
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={sendEmpty}
+                      name={name}
+                      onChange={(event) =>
+                        changeValue(
+                          index,
+                          event.currentTarget.checked ? "" : undefined,
+                        )
+                      }
+                    />
+                    {tr(
+                      `${name} に空文字を使う`,
+                      `Use an empty value for ${name}`,
+                    )}
+                  </label>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {target &&
+        parameters.every((_, index) => values[index] !== undefined) &&
+        base.trim() &&
+        !draft && (
+          <p className="m-0 text-[#ffaaa2]">
+            {tr(
+              "http://localhost、http://127.0.0.1、http://[::1] のいずれかの URL と、パスやパラメーターの形式を確認してください。",
+              "Use http://localhost, http://127.0.0.1, or http://[::1], and check the path and parameter formats.",
+            )}
+          </p>
+        )}
+      {draft && (
+        <>
+          <label className="grid min-w-0 gap-1">
+            {tr(".http 下書き", ".http draft")}
+            <textarea
+              className={`${field} resize-none font-mono`}
+              ref={output}
+              readOnly
+              rows={3}
+              spellCheck={false}
+              value={draft}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void copyDraft()}
+            >
+              {tr("下書きをコピー", "Copy draft")}
+            </button>
+            {copied?.draft === draft && (
+              <output>
+                {copied.manual
+                  ? tr(
+                      "下書きを選択しました。Ctrl/Cmd+C でコピーしてください。",
+                      "Draft selected. Press Ctrl/Cmd+C to copy.",
+                    )
+                  : tr(
+                      ".http ファイルに貼り付けてください。",
+                      "Paste into a .http file.",
+                    )}
+              </output>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

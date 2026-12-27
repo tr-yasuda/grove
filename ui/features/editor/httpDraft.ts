@@ -1,8 +1,16 @@
-import {
-  PATH_PARAMETER,
-  type OpenApiOperation,
-  type OpenApiParameter,
-} from "./openApiDocument.ts";
+export const PATH_PARAMETER = /\{([^{}/]+)\}/g;
+export const SCALAR_TYPES = ["string", "boolean", "integer", "number"] as const;
+export type RequestDraftParameter = {
+  name: string;
+  location: "path" | "query";
+  type: (typeof SCALAR_TYPES)[number];
+};
+
+export type RequestDraftTarget = {
+  method: string;
+  path: string;
+  parameters?: readonly RequestDraftParameter[];
+};
 
 const LOOPBACK_BASE =
   /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:\/[^\s?#\\{}]*)?$/i;
@@ -19,7 +27,7 @@ function encodeParameter(value: string) {
   );
 }
 
-function validInput(type: OpenApiParameter["type"], value: string) {
+function validInput(type: RequestDraftParameter["type"], value: string) {
   if (/[\uD800-\uDFFF]/u.test(value)) return false;
   switch (type) {
     case "string":
@@ -36,13 +44,13 @@ function validInput(type: OpenApiParameter["type"], value: string) {
   }
 }
 
-export function openApiDraft(
-  operation: OpenApiOperation,
+export function httpDraft(
+  operation: RequestDraftTarget,
   base: string,
   values: readonly (string | undefined)[] = [],
 ) {
   if (
-    operation.problem ||
+    !operation.parameters ||
     !LOOPBACK_BASE.test(base) ||
     UNSAFE_PATH_TEXT.test(base) ||
     DOT_SEGMENT.test(base)
