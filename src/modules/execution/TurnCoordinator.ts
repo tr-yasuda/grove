@@ -11,6 +11,15 @@ import {
 } from "./prepareTurn.ts";
 import * as git from "../../git.ts";
 
+import { withWorktreeLock } from "../git/serialize.ts";
+import {
+  captureComparisonScreenshot,
+  screenshotDestinationProblem,
+} from "../build/captureComparisonScreenshot.ts";
+import type {
+  ScreenshotRequest,
+  ScreenshotOutcome,
+} from "../build/comparisonScreenshot.ts";
 import { Claude } from "../claude/client.ts";
 import { Codex } from "../../codex.ts";
 import { LocalJob, TaskDefinitionChanged } from "../build/LocalJob.ts";
@@ -28,7 +37,11 @@ import { logSessionFailure } from "../../platform/logger.ts";
 const TOKEN_FLUSH_MS = 120;
 // Candidates pin an existing tree. Planned turns pin the snapshot taken
 // when work starts, since the plan revision only identifies session history.
-type StartTree = string | { pinBefore: true } | { rerunTree: string };
+type StartTree =
+  | string
+  | { pinBefore: true }
+  | { rerunTree: string }
+  | { comparisonTree: string; screenshot: ScreenshotRequest };
 type Ask = AgentEvent & {
   approvalSeq?: number;
   id: string;
@@ -103,10 +116,18 @@ export class TurnCoordinator {
       typeof startTree === "object" && "rerunTree" in startTree
         ? startTree.rerunTree
         : undefined;
-    const expectedTree = typeof startTree === "string" ? startTree : rerunTree;
+    const comparison =
+      typeof startTree === "object" && "comparisonTree" in startTree
+        ? startTree
+        : undefined;
+    const expectedTree =
+      typeof startTree === "string"
+        ? startTree
+        : (rerunTree ?? comparison?.comparisonTree);
     const { id, cwd } = session,
       db = this.store;
     let streamFailure: Error | undefined;
+    let screenshot: ScreenshotOutcome | undefined;
     let pendingBuildOutput: BufferedOutput | undefined;
     const bufferedOutput = (): BufferedOutput | undefined =>
       pendingBuildOutput ??
@@ -156,10 +177,30 @@ export class TurnCoordinator {
     };
     const saveThread = (thread: string) => db.setThread(id, thread);
     const verifyOwner = () => git.assertOwner(cwd, session.repo);
+    const assertCheckoutIdentity = (directory: BigIntStats) => {
+      if (task.checkout !== directoryIdentity(directory))
+        throw Error("作業ディレクトリが置き換えられました。");
+    };
     const verifyBeforeSpawn = () => {
       // ピン留めした版の確認から spawn まで、作業ツリーのロックを解放しない。
-      if (task.checkout !== directoryIdentity(lstatSync(cwd, { bigint: true })))
-        throw Error("作業ディレクトリが置き換えられました。");
+      assertCheckoutIdentity(lstatSync(cwd, { bigint: true }));
+      if (comparison) {
+        const problem = screenshotDestinationProblem(
+          cwd,
+          comparison.screenshot.path,
+        );
+        if (problem) {
+          screenshot = {
+            ...comparison.screenshot,
+            capture: { status: problem },
+          };
+          throw Error(
+            problem === "exists"
+              ? "指定した PNG が開始前から存在します。"
+              : "PNG の出力先にリンクやアクセスできないパスがあります。",
+          );
+        }
+      }
       return undefined;
     };
     const verifyCheckout = async () => {
@@ -227,6 +268,7 @@ export class TurnCoordinator {
         reviewIds,
         bufferedOutput: bufferedOutput(),
         jobEvidence: jobEvidence(),
+        screenshot,
       });
       finalized = true;
       task.asks = [];
@@ -353,6 +395,25 @@ export class TurnCoordinator {
                 );
         if (task.agent instanceof LocalJob) {
           await task.agent.run(verifyOwner, verifyBeforeSpawn, prepare);
+          if (comparison) {
+            const capture = await withWorktreeLock(cwd, async () => {
+              checkCancelled();
+              try {
+                await verifyCheckout();
+                const image = await captureComparisonScreenshot(
+                  cwd,
+                  comparison.screenshot.path,
+                  assertCheckoutIdentity,
+                );
+                await verifyCheckout();
+                return image;
+              } catch {
+                return { status: "changed" } as const;
+              }
+            });
+            checkCancelled();
+            screenshot = { ...comparison.screenshot, capture };
+          }
           complete();
         } else if (prepare) {
           await task.agent.run(prompt, session.thread || undefined, {
@@ -400,6 +461,7 @@ export class TurnCoordinator {
           error: taskFailure ? { kind: taskFailure, text } : text,
           bufferedOutput: bufferedOutput(),
           jobEvidence: jobEvidence(),
+          screenshot,
         });
         finalized = true;
       }

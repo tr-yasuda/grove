@@ -231,8 +231,16 @@ export class Service {
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
-        run: (id, key, tree, moduleVersion) =>
-          run(id, "", [], key, [], tree, moduleVersion),
+        run: (id, key, tree, moduleVersion, screenshot) =>
+          run(
+            id,
+            "",
+            [],
+            key,
+            [],
+            screenshot ? { comparisonTree: tree, screenshot } : tree,
+            moduleVersion,
+          ),
         blocked: (id) =>
           this.turns.isClosing ||
           this.tasks.has(id) ||

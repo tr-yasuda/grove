@@ -213,7 +213,7 @@ Linux x64 では依存導入と PTY ビルドの後に `pnpm run package:linux` 
 ## 候補を比較する
 
 - [Best-of-N と独立レビュー](docs/candidates.md) で複数の実装を同じ版から試せる。候補の生成や別の作業ツリーでのレビューは実際に利用枠を消費する。
-- [変更前後のタスク比較](docs/compare-jobs.md) では2つの版で同じタスクを実行する。
+- [変更前後のタスク比較](docs/compare-jobs.md) では2つの版で同じタスクを実行し、タスクが出力した PNG を横に並べて確認できる。
 - [Codex の利用量](docs/usage.md) は受信した値だけを表示する。
 
 ## 依存関係と仕様
