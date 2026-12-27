@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, vi, type TestContext } from "vitest";
 import type {
+  JavaMove,
   JavaRunOptions,
   JavaRunPreview,
   JavaRunState,
@@ -103,7 +104,11 @@ async function fixture(
       return undefined;
     });
   }
-  return { service, session, request, prepare, phase, state, scratch };
+  function move(run: JavaRunState, action: JavaMove) {
+    assert(run.pause);
+    return request("moveJavaRun", session.id, run.id, run.pause.id, action);
+  }
+  return { service, session, request, prepare, phase, move, state, scratch };
 }
 
 async function waitFor<T>(read: () => T | undefined) {
@@ -367,6 +372,304 @@ test(
   },
 );
 
+test(
+  "未捕捉の例外を投げた時点の値を調べ、再開後に JVM の終了コードを受け取る",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = `package example;
+public class Example {
+  public static void main(String[] args) {
+    int total = 17;
+    throw new IllegalStateException("total: " + total);
+  }
+}
+`;
+    const { request, session, prepare, phase, move } = await fixture(
+      context,
+      code,
+    );
+    assert.throws(
+      () =>
+        request("prepareJavaRun", session.id, path, {
+          mode: "run",
+          args: [],
+          breakpoints: [],
+          version: fileTextVersion(code),
+          exceptionStop: "uncaught",
+        }),
+      /引数が不正/,
+    );
+    const approval = await prepare({
+      mode: "debug",
+      exceptionStop: "uncaught",
+    });
+    assert.equal(approval.exceptionStop, "uncaught");
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause?.exception);
+    assert.equal(
+      paused.pause.exception.type,
+      "java.lang.IllegalStateException",
+    );
+    assert.equal(paused.pause.exception.caught, false);
+    assert.equal(paused.pause.exception.thread.name, "main");
+    assert.match(paused.pause.exception.thread.id, /^\d+$/);
+    assert.deepEqual(paused.pause.frames[0].location, {
+      session: session.id,
+      path,
+      line: 5,
+      version: approval.version,
+    });
+    assert.deepEqual(
+      paused.pause.frames[0].variables.find(({ name }) => name === "total"),
+      {
+        name: "total",
+        value: "17",
+      },
+    );
+    assert.equal(move(paused, "continue"), true);
+    const finished = await phase("finished");
+    assert.equal(finished.exitCode, 1);
+    assert.equal(finished.pause, undefined);
+    assert.match(finished.stderr, /IllegalStateException: total: 17/);
+  },
+);
+
+const caughtExceptionSource = `package example;
+public class Example {
+  public static void main(String[] args) throws InterruptedException {
+    Thread worker = new Thread(Example::calculate, args[0]);
+    worker.start(); worker.join();
+    fail();
+  }
+  static void calculate() {
+    String amount = "bad input";
+    try {
+      Integer.parseInt(amount);
+    } catch (NumberFormatException handled) {
+      System.out.println("handled");
+    }
+  }
+  static void fail() {
+    try {
+      throw new IllegalStateException("failed");
+    } finally {
+      System.out.println("cleaned");
+    }
+  }
+}
+`;
+
+for (const exceptionStop of ["caught", "all"] as const) {
+  test(
+    `行停止点からのステップ中に別スレッドの捕捉あり例外で止まり、finally の再投出を選んだ条件で扱う（${exceptionStop}）`,
+    { skip, timeout: 35000 },
+    async (context) => {
+      const { request, session, prepare, phase, move } = await fixture(
+        context,
+        caughtExceptionSource,
+      );
+      const threadName = exceptionStop === "caught" ? "main" : "report-worker";
+      const approval = await prepare({
+        mode: "debug",
+        args: [threadName],
+        breakpoints: [5],
+        exceptionStop,
+      });
+      assert.equal(
+        request("startJavaRun", session.id, approval.approval),
+        true,
+      );
+      const atBreakpoint = await phase("paused");
+      assert(atBreakpoint.pause);
+      assert.equal(atBreakpoint.pause.exception, undefined);
+      assert.equal(atBreakpoint.pause.frames[0].location?.line, 5);
+      assert.equal(move(atBreakpoint, "over"), true);
+
+      const duringStep = await phase("paused");
+      assert(duringStep.pause?.exception);
+      const caughtInWorker = duringStep.pause.exception;
+      assert.equal(caughtInWorker.type, "java.lang.NumberFormatException");
+      assert.equal(caughtInWorker.caught, true);
+      assert.equal(caughtInWorker.thread.name, threadName);
+      assert.equal(duringStep.pause.frames[0].location, undefined);
+      const userFrame = duringStep.pause.frames.find(
+        ({ location }) => !!location,
+      );
+      assert.equal(userFrame?.location?.line, 11);
+      assert.equal(
+        userFrame?.variables.find(({ name }) => name === "amount")?.value,
+        '"bad input"',
+      );
+      assert.equal(
+        request(
+          "moveJavaRun",
+          session.id,
+          duringStep.id,
+          atBreakpoint.pause.id,
+          "continue",
+        ),
+        false,
+      );
+      const nextAction = exceptionStop === "all" ? "over" : "continue";
+      assert.equal(move(duringStep, nextAction), true);
+      if (nextAction === "over") {
+        const catchEntry = await phase("paused");
+        assert(catchEntry.pause);
+        assert.equal(catchEntry.pause.exception, undefined);
+        assert.equal(
+          catchEntry.pause.frames[0].method,
+          "example.Example.calculate",
+        );
+        assert.equal(catchEntry.pause.frames[0].location?.line, 12);
+        assert.equal(move(catchEntry, "continue"), true);
+      }
+
+      const beforeFinally = await phase("paused");
+      assert(beforeFinally.pause?.exception);
+      const caughtBeforeFinally = beforeFinally.pause.exception;
+      assert.equal(caughtBeforeFinally.type, "java.lang.IllegalStateException");
+      assert.equal(caughtBeforeFinally.caught, true);
+      assert.equal(caughtBeforeFinally.thread.name, "main");
+      assert.notEqual(caughtBeforeFinally.thread.id, caughtInWorker.thread.id);
+      assert.equal(beforeFinally.pause.frames[0].location?.line, 18);
+      assert.equal(move(beforeFinally, "continue"), true);
+      if (exceptionStop === "all") {
+        const rethrow = await phase("paused");
+        assert(rethrow.pause && rethrow.pause.id !== beforeFinally.pause.id);
+        assert.deepEqual(rethrow.pause.exception, {
+          type: "java.lang.IllegalStateException",
+          caught: false,
+          thread: caughtBeforeFinally.thread,
+        });
+        assert.equal(move(rethrow, "continue"), true);
+      }
+      const finished = await phase("finished");
+      assert.equal(finished.exitCode, 1);
+      assert.equal(finished.stdout, "handled\ncleaned\n");
+      assert.match(finished.stderr, /IllegalStateException: failed/);
+    },
+  );
+}
+
+test(
+  "別のクラスローダーの処理だけを含むスレッドの例外は停止対象にしない",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = `package example;
+import java.io.*;
+public class Example implements Runnable {
+  public static void main(String[] args) throws Exception {
+    ClassLoader loader = new ClassLoader(null) {
+      protected Class<?> findClass(String name) throws ClassNotFoundException {
+        try (InputStream bytes = Example.class.getResourceAsStream("/" + name.replace('.', '/') + ".class")) {
+          byte[] data = bytes.readAllBytes();
+          return defineClass(name, data, 0, data.length);
+        } catch (IOException failure) { throw new ClassNotFoundException(name, failure); }
+      }
+    };
+    Runnable foreign = (Runnable) loader.loadClass("example.Example").getConstructor().newInstance();
+    Thread worker = new Thread(foreign, "foreign-worker");
+    worker.setUncaughtExceptionHandler((thread, error) -> System.out.println(thread.getName()));
+    worker.start(); worker.join();
+    throw new UnsupportedOperationException("own exception");
+  }
+  public void run() { throw new IllegalArgumentException("foreign exception"); }
+}
+`;
+    const { request, session, prepare, phase, move } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare({
+      mode: "debug",
+      exceptionStop: "uncaught",
+    });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause);
+    assert.equal(paused.pause.exception?.thread.name, "main");
+    assert.equal(
+      paused.pause.exception?.type,
+      "java.lang.UnsupportedOperationException",
+    );
+    assert.equal(paused.pause.frames[0].location?.line, 17);
+    assert.equal(move(paused, "continue"), true);
+    assert.equal((await phase("finished")).stdout, "foreign-worker\n");
+  },
+);
+
+test(
+  "表示範囲より深い呼び出し元も照合し、無名のスレッドの例外を ID で識別できる",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const javaVersion = Number.parseInt(javaRuntime()?.version ?? "", 10);
+    const worker =
+      javaVersion >= 21
+        ? "Thread.ofVirtual().unstarted(Example::write)"
+        : 'new Thread(Example::write, "")';
+    const code = `package example;
+import java.io.*;
+public class Example {
+  public static void main(String[] args) throws InterruptedException {
+    Thread worker = ${worker};
+    worker.start(); worker.join();
+  }
+  static void write() {
+    Object value = new Object();
+    for (int level = 0; level < 160; level++) value = new Object[] { value };
+    try {
+      new ObjectOutputStream(new ByteArrayOutputStream()).writeObject(value);
+    } catch (IOException expected) {
+      System.out.println("could not serialize");
+    }
+  }
+}
+`;
+    const { request, session, prepare, phase, move } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare({ mode: "debug", exceptionStop: "caught" });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    for (let inspected = 0; inspected < 100; inspected++) {
+      const paused = await phase("paused");
+      assert(paused.pause?.exception);
+      if (paused.pause.exception.type === "java.io.NotSerializableException") {
+        assert.equal(paused.pause.exception.thread.name, "");
+        assert.match(paused.pause.exception.thread.id, /^\d+$/);
+        assert.equal(paused.pause.frames.length, 12);
+        assert(
+          paused.pause.frames.slice(0, -1).every(({ location }) => !location),
+        );
+        const sourceFrame = paused.pause.frames.at(-1);
+        assert(sourceFrame && sourceFrame.index > 12);
+        assert.deepEqual(
+          paused.pause.frames.slice(0, -1).map(({ index }) => index),
+          [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        );
+        assert.deepEqual(sourceFrame?.location, {
+          session: session.id,
+          path,
+          line: 12,
+          version: approval.version,
+        });
+        assert.equal(
+          sourceFrame?.variables.find(({ name }) => name === "value")?.value,
+          "java.lang.Object[] (1)",
+        );
+        assert.equal(request("stopJavaRun", session.id, paused.id), true);
+        assert.equal((await phase("finished")).stopped, true);
+        return;
+      }
+      assert.equal(move(paused, "continue"), true);
+    }
+    assert.fail(
+      "深いコールスタックで起きた NotSerializableException が届きませんでした",
+    );
+  },
+);
+
 const childSource = `package example;
 import java.nio.file.*;
 public class Example {
@@ -378,6 +681,45 @@ public class Example {
   }
 }
 `;
+
+test(
+  "例外で停止した JVM が直後に終了しても子孫を回収し、古い停止を操作できない",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = childSource.replace(
+      "Thread.sleep(300_000);",
+      'throw new IllegalStateException("failed");',
+    );
+    const { request, session, prepare, phase, move } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare({
+      mode: "debug",
+      exceptionStop: "uncaught",
+    });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause);
+    assert.equal(
+      paused.pause.exception?.type,
+      "java.lang.IllegalStateException",
+    );
+    const jvm = Number(await readFile(join(session.cwd, "jvm.pid"), "utf8"));
+    const child = Number(
+      await readFile(join(session.cwd, "child.pid"), "utf8"),
+    );
+    assert(Number.isSafeInteger(jvm) && jvm > 1 && (await liveProcess(jvm)));
+    assert(
+      Number.isSafeInteger(child) && child > 1 && (await liveProcess(child)),
+    );
+    process.kill(jvm, "SIGKILL");
+    const finished = await phase("finished");
+    assert.equal(finished.pause, undefined);
+    assert.equal(await liveProcess(child), false);
+    assert.equal(move(paused, "continue"), false);
+  },
+);
 
 async function liveProcess(pid: number) {
   if (process.platform === "linux") {

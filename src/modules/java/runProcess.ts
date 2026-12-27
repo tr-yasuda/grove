@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
-import type {
-  JavaFrame,
-  JavaMove,
-  JavaRunFailure,
-  JavaRunPreview,
+import {
+  javaExceptionMatches,
+  type JavaFrame,
+  type JavaMove,
+  type JavaPause,
+  type JavaRunFailure,
+  type JavaRunPreview,
 } from "./runContract.ts";
 import { javaRunHelper } from "./runHelper.ts";
 import { confirmJavaGroupExited } from "./runProcessGroup.ts";
@@ -67,7 +69,7 @@ type JavaProcessEvents = {
   compiled: () => void;
   output: (stream: Stream, text: string) => void;
   bound: (line: number) => void;
-  paused: (frames: JavaFrame[]) => void;
+  paused: (pause: Omit<JavaPause, "id">) => void;
   stopping: () => void;
 };
 
@@ -93,6 +95,8 @@ export function spawnJavaRun(
       preview.executable,
       preview.mode,
       preview.breakpoints.join(","),
+      String(javaExceptionMatches(preview.exceptionStop, true)),
+      String(javaExceptionMatches(preview.exceptionStop, false)),
       "é漢🌱",
       ...preview.args,
     ],
@@ -166,7 +170,16 @@ export function spawnJavaRun(
         break;
       case "frame": {
         const line = Number(fields[2]);
+        const index = Number(fields[4]);
+        if (
+          !Number.isSafeInteger(index) ||
+          index <= (frames.at(-1)?.index ?? -1)
+        ) {
+          fail("debugger");
+          break;
+        }
         frames.push({
+          index,
           method: decode(fields[0]),
           source: decode(fields[1]),
           line,
@@ -184,10 +197,33 @@ export function spawnJavaRun(
           value: decode(fields[1]),
         });
         break;
-      case "paused":
-        events.paused(frames);
+      case "paused": {
+        if (!fields.length) events.paused({ frames });
+        else {
+          const [type, caught, threadId, threadName] = fields;
+          const wasCaught = caught === "1";
+          if (
+            fields.length !== 4 ||
+            !type ||
+            (caught !== "1" && caught !== "0") ||
+            !/^-?\d{1,19}$/.test(threadId) ||
+            !javaExceptionMatches(preview.exceptionStop, wasCaught)
+          ) {
+            fail("debugger");
+            break;
+          }
+          events.paused({
+            frames,
+            exception: {
+              type: decode(type),
+              caught: wasCaught,
+              thread: { id: threadId, name: decode(threadName) },
+            },
+          });
+        }
         frames = [];
         break;
+      }
       case "failure":
         fail(
           fields[0] === "compile" || fields[0] === "encoding"
