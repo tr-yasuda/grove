@@ -29,15 +29,21 @@ try {
     execFileSync("git", args, { cwd: repository });
   git("init", "-q");
   writeFileSync(join(repository, "notes.db"), "UTF-8 のメモ\n");
-  const fixture = new DatabaseSync(join(repository, "snapshot.sqlite"));
+  const fixture = new DatabaseSync(join(repository, "snapshot.sqlite"), {
+    enableForeignKeyConstraints: false,
+  });
   fixture.exec(`
+    CREATE TABLE "取引先" (name TEXT, city TEXT, region TEXT, code TEXT, PRIMARY KEY(code, region));
+    INSERT INTO "取引先" VALUES ('Grove商事', '東京', 'JP', 'grove-jp');
     CREATE TABLE "明細""2026" (
-      id INTEGER PRIMARY KEY, item TEXT, status TEXT, attachment BLOB
+      id INTEGER PRIMARY KEY, item TEXT, status TEXT, attachment BLOB,
+      "part  code" TEXT, "part code" TEXT,
+      previous_id INTEGER REFERENCES "明細""2026",
+      old_reference INTEGER REFERENCES "旧テーブル"(id),
+      FOREIGN KEY("part  code", "part code") REFERENCES "取引先"
     );
     INSERT INTO "明細""2026" VALUES
-      (9223372036854775807, '青いノート / Blue notebook', '出荷済み', zeroblob(1048576));
-    CREATE TABLE "取引先" (name TEXT, city TEXT);
-    INSERT INTO "取引先" VALUES ('Grove商事', '東京');
+      (9223372036854775807, '青いノート / Blue notebook', '出荷済み', zeroblob(1048576), 'grove-jp', 'JP', NULL, 17);
   `);
   fixture.close();
   const wal = new DatabaseSync(join(repository, "live.sqlite"));
@@ -136,6 +142,48 @@ try {
     if (screenshots)
       await japanese.screenshot({ path: `${screenshots}-ja.png` });
 
+    await definition.press("Enter");
+    await preview.getByText("外部キー", { exact: true }).press("Enter");
+    const references = preview.getByRole("region", { name: "参照先" });
+    await preview
+      .getByRole("columnheader", { name: "#6 part code", exact: true })
+      .waitFor();
+    await references.getByText("part code → code", { exact: true }).waitFor();
+    await references
+      .getByText("#6 part code → region", { exact: true })
+      .waitFor();
+    await references.getByText("（自己参照）", { exact: true }).waitFor();
+    await references
+      .getByText("（コピー内にテーブルがありません）", { exact: true })
+      .waitFor();
+    assert.equal(await references.getByRole("button").count(), 1);
+    if (screenshots)
+      await japanese.screenshot({ path: `${screenshots}-ja-related.png` });
+    const readsBeforeNavigation = snapshotReads;
+    await references
+      .getByRole("button", { name: "取引先を開く" })
+      .press("Enter");
+    await preview.getByRole("cell", { name: "東京", exact: true }).waitFor();
+    assert.equal(
+      await table.evaluate((element) => element === document.activeElement),
+      true,
+    );
+    const referencedBy = preview.getByRole("region", { name: "参照元" });
+    await referencedBy
+      .getByText("#6 part code → region", { exact: true })
+      .waitFor();
+    const childRelation = referencedBy.getByRole("button", {
+      name: '明細"2026を開く',
+    });
+    if (screenshots)
+      await japanese.screenshot({
+        path: `${screenshots}-ja-referenced-by.png`,
+      });
+    await childRelation.press("Enter");
+    await preview
+      .getByRole("cell", { name: "9223372036854775807", exact: true })
+      .waitFor();
+    assert.equal(snapshotReads, readsBeforeNavigation);
     await table.press("ArrowUp");
     await preview.getByRole("cell", { name: "東京", exact: true }).waitFor();
     assert.equal(
@@ -160,6 +208,7 @@ try {
       });
       await pending.waitFor();
       assert.equal(await table.getAttribute("aria-disabled"), "true");
+      assert.equal(await childRelation.isDisabled(), true);
       await pending.press("Enter");
       await pending.press("Enter");
       assert.equal(snapshotReads, readsBeforeReload + 1);
@@ -195,7 +244,7 @@ try {
     await japanese.locator(".view-line").getByText("UTF-8 のメモ").waitFor();
 
     const english = await browser.newPage({
-      viewport: { width: 1024, height: 720 },
+      viewport: { width: 900, height: 720 },
     });
     await open(english, "en");
     const englishPreview = english.getByRole("region", {
@@ -206,6 +255,19 @@ try {
       .selectOption({ label: '明細"2026' });
     await englishPreview
       .getByRole("cell", { name: "青いノート / Blue notebook", exact: true })
+      .waitFor();
+    await englishPreview
+      .getByText("Foreign keys", { exact: true })
+      .press("Enter");
+    const englishReferences = englishPreview.getByRole("region", {
+      name: "References",
+      exact: true,
+    });
+    await englishReferences
+      .getByText("#6 part code → region", { exact: true })
+      .waitFor();
+    await englishReferences
+      .getByText("(table missing from snapshot)", { exact: true })
       .waitFor();
     if (screenshots)
       await english.screenshot({ path: `${screenshots}-en.png` });
