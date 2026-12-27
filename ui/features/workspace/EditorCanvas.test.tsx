@@ -29,6 +29,12 @@ function Harness() {
       <button type="button" onClick={() => openView(true, "icon.png")}>
         Open image
       </button>
+      <button type="button" onClick={() => openView(true, "first.jfr")}>
+        Open first JFR
+      </button>
+      <button type="button" onClick={() => openView(true, "second.jfr")}>
+        Open second JFR
+      </button>
       <EditorCanvas canvas={canvas} split />
     </>
   );
@@ -39,11 +45,12 @@ const checkout = { rev: "tip", files: ["icon.png"], branches: [], trees: [] };
 function renderWorkspace(
   inspection: Promise<typeof checkout> | typeof checkout,
   readImage?: () => Promise<string>,
+  extension?: Window["grove"]["invoke"],
 ) {
   localStorage.setItem("current", JSON.stringify("alpha"));
   window.grove = {
     on: () => () => {},
-    invoke: async (method) => {
+    invoke: async (method, ...args) => {
       switch (method) {
         case "list":
           return [{ id: "alpha", base: "head", state: "completed" }];
@@ -53,10 +60,14 @@ function renderWorkspace(
           return inspection;
         case "changes":
           return [];
+        case "javaRunState":
+        case "nodeRunState":
+          return undefined;
         case "image":
           if (!readImage) throw new Error(method);
           return readImage();
         default:
+          if (extension) return extension(method, ...args);
           throw new Error(method);
       }
     },
@@ -95,6 +106,32 @@ it("起動時に作業ツリーの検査が終わる前から比較エディタ�
   await screen.findByText("比較エディターを準備中");
   await act(async () => inspection.resolve(checkout));
   expect(screen.getByText("選択した2つの版に差分はありません")).toBeTruthy();
+});
+
+it("JFR の分析は明示操作で始まり、別の記録を開くと古い要求を中断する", async () => {
+  const pending = deferred<{ kind: "invalid" }>();
+  const invoke = vi.fn<Window["grove"]["invoke"]>((method) => {
+    if (method === "analyzeJfr") return pending.promise;
+    return Promise.resolve(undefined);
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  await screen.findByText("選択した2つの版に差分はありません");
+  fireEvent.click(screen.getByRole("button", { name: "Open first JFR" }));
+  const analyze = await screen.findByRole("button", { name: "分析する" });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(analyze);
+  const [request] = invoke.mock.calls;
+  expect(request).toEqual([
+    "analyzeJfr",
+    "alpha",
+    "first.jfr",
+    expect.any(String),
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Open second JFR" }));
+  expect(invoke).toHaveBeenCalledWith("cancelJfrAnalysis", "alpha", request[3]);
+  await act(async () => pending.resolve({ kind: "invalid" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "分析する" })).toBeTruthy();
 });
 
 it("ファイルを開いているセッションから翻訳差分を読み込む", async () => {
