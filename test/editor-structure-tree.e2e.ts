@@ -336,6 +336,41 @@ try {
     previousUri,
   );
 
+  const savedSource = await readFile(join(other.cwd, path), "utf8");
+  await code.locator(".view-line").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(
+    `${" ".repeat(10_001)}export function distant() {}\n`,
+  );
+  const distant = tree.getByRole("treeitem", { name: "distant", exact: true });
+  await distant.click();
+  const excerpt = page.locator("output").filter({
+    hasText: "エディターの表示範囲外の定義",
+  });
+  await excerpt.getByText("2 行・10018 列", { exact: true }).waitFor();
+  const name = excerpt.locator("mark");
+  assert.equal(await name.textContent(), "distant");
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-ja-clipped.png` });
+  assert(
+    await name.evaluate((name) => {
+      const viewport = name.closest("output")?.getBoundingClientRect();
+      const bounds = name.getBoundingClientRect();
+      return (
+        !!viewport &&
+        bounds.top >= viewport.top &&
+        bounds.bottom <= viewport.bottom &&
+        bounds.left >= viewport.left &&
+        bounds.right <= viewport.right
+      );
+    }),
+    "宣言名が抜粋の表示範囲内に収まる",
+  );
+  assert(await code.evaluate((host) => host.contains(document.activeElement)));
+  assert.equal(await readFile(join(other.cwd, path), "utf8"), savedSource);
+  await page.keyboard.press("ArrowLeft");
+  await excerpt.waitFor({ state: "hidden" });
+
   await filter.focus();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });

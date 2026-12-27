@@ -1,4 +1,4 @@
-import type { editor } from "monaco-editor/editor/editor.api.js";
+import type { editor, IPosition } from "monaco-editor/editor/editor.api.js";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -91,11 +91,13 @@ export function FileStructureTree({
   id,
   editorRef,
   triggerRef,
+  openDefinition,
   close,
 }: {
   id: string;
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
   triggerRef: RefObject<HTMLButtonElement | null>;
+  openDefinition: (position: IPosition, nameLength: number) => void;
   close: () => void;
 }) {
   const labelId = useId();
@@ -172,9 +174,7 @@ export function FileStructureTree({
     )
       return;
     const position = state.model.getPositionAt(symbol.offset);
-    pane.setPosition(position);
-    pane.revealPositionInCenterIfOutsideViewport(position);
-    pane.focus();
+    openDefinition(position, symbol.nameSpan?.length ?? 0);
   }
 
   function closeOnEscape(event: KeyboardEvent<HTMLElement>) {

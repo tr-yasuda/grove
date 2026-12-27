@@ -18,8 +18,10 @@ import {
   KeyCode,
   KeyMod,
   Uri,
+  type IPosition,
 } from "monaco-editor/editor/editor.api.js";
 import {
+  useCallback,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -78,6 +80,13 @@ export type EditorLocation = {
   excerpt?: Pick<TextMatch, "before" | "match" | "after">;
 };
 
+type VisibleLocationExcerpt = {
+  requestedLocation?: EditorLocation;
+  position: IPosition;
+  text: NonNullable<EditorLocation["excerpt"]>;
+  caption: string;
+};
+
 export type OpenEditorLocation = (
   location: WorktreeLocation,
   excerpt: EditorLocation["excerpt"],
@@ -124,7 +133,13 @@ export function FileEditor(props: FileEditorProps) {
   const [error, setError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
-  const [visibleExcerpt, showExcerpt] = useState<EditorLocation["excerpt"]>();
+  const [locationExcerpt, showExcerpt] = useState<VisibleLocationExcerpt>();
+  const visibleExcerpt =
+    locationExcerpt?.requestedLocation &&
+    locationExcerpt.requestedLocation !== location
+      ? undefined
+      : locationExcerpt;
+  const cancelLocationReveal = useRef<(() => void) | undefined>(undefined);
   const [multiCursorOpen, setMultiCursorOpen] = useState(false);
   const [cursorCount, setCursorCount] = useState(1);
   const multiCursorPanel = useId();
@@ -329,6 +344,7 @@ export function FileEditor(props: FileEditorProps) {
     function update() {
       callbacks.current.closePreview();
       clearSymbols();
+      cancelLocationReveal.current?.();
       showExcerpt(undefined);
       mark(false);
       sequence++;
@@ -522,49 +538,93 @@ export function FileEditor(props: FileEditorProps) {
       props.projectFiles,
     );
   }, [lang, path, props.session, props.projectFiles, props.projectRevision]);
-  useLayoutEffect(() => {
-    const pane = editing.current;
-    if (!pane || !location) return;
-    clearSymbols();
-    const position = {
-      lineNumber: location.line,
-      column: location.column ?? 1,
-    };
-    const renderLimit = pane.getOption(
-      editor.EditorOption.stopRenderingLineAfter,
-    );
-    const hidden =
-      renderLimit >= 0 &&
-      position.column - 1 + (location.excerpt?.match.length ?? 1) > renderLimit;
-    let excerpt = location.excerpt;
-    if (hidden && !excerpt) {
-      const text = pane.getModel()?.getLineContent(position.lineNumber) ?? "";
+  const jumpToLocation = useCallback(
+    (destination: EditorLocation, definitionNameLength?: number) => {
+      const pane = editing.current;
+      const model = pane?.getModel();
+      if (!pane || !model) return;
+      cancelLocationReveal.current?.();
+      const position = model.validatePosition({
+        lineNumber: destination.line,
+        column: destination.column ?? 1,
+      });
       const offset = position.column - 1;
-      const character = text.codePointAt(offset) ?? 0;
-      excerpt = matchExcerpt(text, offset, character > 0xffff ? 2 : 1);
+      const renderLimit = pane.getOption(
+        editor.EditorOption.stopRenderingLineAfter,
+      );
+      const matchLength =
+        destination.excerpt?.match.length ?? definitionNameLength ?? 1;
+      const hidden =
+        renderLimit >= 0 && offset + Math.max(1, matchLength) > renderLimit;
+      if (hidden) {
+        let text = destination.excerpt;
+        if (!text) {
+          const line = model.getLineContent(position.lineNumber);
+          const characterLength =
+            (line.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+          text = matchExcerpt(
+            line,
+            offset,
+            definitionNameLength || characterLength,
+          );
+        }
+        const isDefinition = definitionNameLength !== undefined;
+        const caption = isDefinition
+          ? tr(
+              "エディターの表示範囲外の定義",
+              "Definition beyond the editor’s rendered text",
+            )
+          : destination.excerpt
+            ? tr(
+                "エディターの表示範囲外の一致",
+                "Match beyond the editor’s rendered text",
+              )
+            : tr(
+                "エディターの表示範囲外の位置",
+                "Location beyond the editor’s rendered text",
+              );
+        showExcerpt({
+          requestedLocation: isDefinition ? undefined : destination,
+          position,
+          text,
+          caption,
+        });
+      } else {
+        showExcerpt(undefined);
+      }
+      pane.setPosition(position);
+      if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
+      else pane.focus();
+      const frame = requestAnimationFrame(() => {
+        if (editing.current !== pane || !pane.getPosition()?.equals(position))
+          return;
+        if (hidden)
+          pane.revealLineInCenterIfOutsideViewport(position.lineNumber);
+        else pane.revealPositionInCenterIfOutsideViewport(position);
+      });
+      const moved = hidden
+        ? pane.onDidChangeCursorPosition(({ position: next }) => {
+            if (!next.equals(position)) {
+              showExcerpt(undefined);
+              cancelLocationReveal.current?.();
+            }
+          })
+        : undefined;
+      cancelLocationReveal.current = () => {
+        moved?.dispose();
+        cancelAnimationFrame(frame);
+        cancelLocationReveal.current = undefined;
+      };
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (location) {
+      clearSymbols();
+      jumpToLocation(location);
     }
-    showExcerpt(hidden ? excerpt : undefined);
-    pane.setPosition(position);
-    if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
-    else pane.focus();
-    const frame = requestAnimationFrame(() => {
-      if (hidden) pane.revealLineInCenterIfOutsideViewport(location.line);
-      else pane.revealPositionInCenterIfOutsideViewport(position);
-    });
-    const moved = hidden
-      ? pane.onDidChangeCursorPosition(({ position: next }) => {
-          if (
-            next.lineNumber !== position.lineNumber ||
-            next.column !== position.column
-          )
-            showExcerpt(undefined);
-        })
-      : undefined;
-    return () => {
-      moved?.dispose();
-      cancelAnimationFrame(frame);
-    };
-  }, [location, clearSymbols]);
+    return () => cancelLocationReveal.current?.();
+  }, [location, clearSymbols, jumpToLocation]);
   useLayoutEffect(() => {
     const status = draftStatus.current;
     if (!status || checkingDraft) return;
@@ -841,32 +901,24 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
-      {visibleExcerpt && location && (
+      {visibleExcerpt && (
         <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
           <span className="mb-1 block">
             <strong>
               {tr(
-                `${location.line} 行・${location.column ?? 1} 列`,
-                `Line ${location.line}, column ${location.column ?? 1}`,
+                `${visibleExcerpt.position.lineNumber} 行・${visibleExcerpt.position.column} 列`,
+                `Line ${visibleExcerpt.position.lineNumber}, column ${visibleExcerpt.position.column}`,
               )}
             </strong>
             {" · "}
-            {location.excerpt
-              ? tr(
-                  "エディターの表示範囲外の一致",
-                  "Match beyond the editor’s rendered text",
-                )
-              : tr(
-                  "エディターの表示範囲外の位置",
-                  "Location beyond the editor’s rendered text",
-                )}
+            {visibleExcerpt.caption}
           </span>
           <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
-            {visibleExcerpt.before}
+            {visibleExcerpt.text.before}
             <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
-              {visibleExcerpt.match}
+              {visibleExcerpt.text.match}
             </mark>
-            {visibleExcerpt.after}
+            {visibleExcerpt.text.after}
           </code>
         </output>
       )}
@@ -877,6 +929,12 @@ export function FileEditor(props: FileEditorProps) {
               id={structureTreeId}
               editorRef={editing}
               triggerRef={structureTreeTrigger}
+              openDefinition={(position, nameLength) =>
+                jumpToLocation(
+                  { line: position.lineNumber, column: position.column },
+                  nameLength,
+                )
+              }
               close={closeStructure}
             />
           )}

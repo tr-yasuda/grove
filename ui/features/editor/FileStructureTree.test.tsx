@@ -68,6 +68,7 @@ it("変換中は絞り込みとEscapeを保留し、確定後は一致する親�
       id="test-structure-tree"
       editorRef={{ current: null }}
       triggerRef={{ current: null }}
+      openDefinition={() => {}}
       close={close}
     />,
   );
@@ -95,6 +96,7 @@ it("左右キーで折りたたみ、検索すると一致する子を開く", (
       id="test-structure-tree"
       editorRef={{ current: null }}
       triggerRef={{ current: null }}
+      openDefinition={() => {}}
       close={() => {}}
     />,
   );
