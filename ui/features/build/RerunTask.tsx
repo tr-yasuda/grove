@@ -62,9 +62,19 @@ function RerunConfirmation({
 
   useEffect(() => {
     let current = true;
+    let gradleConfirmation: string | undefined;
     void call("previewTaskRerun", session, sequence)
       .then((result) => {
-        if (!current) return;
+        gradleConfirmation = result?.confirmation;
+        if (!current) {
+          if (gradleConfirmation)
+            void call(
+              "cancelGradleConfirmation",
+              session,
+              gradleConfirmation,
+            ).catch(() => {});
+          return;
+        }
         if (result) setPreview(result);
         else setError(taskDefinitionChangedMessage());
       })
@@ -79,6 +89,12 @@ function RerunConfirmation({
       });
     return () => {
       current = false;
+      if (gradleConfirmation)
+        void call(
+          "cancelGradleConfirmation",
+          session,
+          gradleConfirmation,
+        ).catch(() => {});
     };
   }, [session, sequence]);
 
@@ -92,7 +108,14 @@ function RerunConfirmation({
         preview.job.key,
         preview.tree,
       ] as const;
-      if (preview.job.moduleVersion)
+      if (preview.confirmation)
+        await call(
+          "rerunTask",
+          ...confirmation,
+          preview.job.moduleVersion,
+          preview.confirmation,
+        );
+      else if (preview.job.moduleVersion)
         await call("rerunTask", ...confirmation, preview.job.moduleVersion);
       else await call("rerunTask", ...confirmation);
       if (!active.current) return;
