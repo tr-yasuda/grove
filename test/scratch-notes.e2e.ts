@@ -98,6 +98,31 @@ try {
       .click();
   }
 
+  const unavailable = await browser.newPage();
+  const client = await browser.newCDPSession(unavailable);
+  await client.send("Network.enable");
+  await client.send("Network.setBlockedURLs", {
+    urls: ["*assets/ScratchNotes-*.js"],
+  });
+  await connectPage(unavailable);
+  await openNotes(unavailable);
+  await scratchDialog(unavailable)
+    .getByRole("alert")
+    .filter({ hasText: "スクラッチを読み込めませんでした" })
+    .waitFor();
+  if (screenshots)
+    await unavailable.screenshot({
+      path: join(screenshots, "scratch-load-error-ja.png"),
+    });
+  await unavailable.keyboard.press("Escape");
+  await scratchDialog(unavailable).waitFor({ state: "hidden" });
+  assert(
+    await unavailable
+      .getByRole("button", { name: "スクラッチ", exact: true })
+      .evaluate((element) => document.activeElement === element),
+  );
+  await unavailable.close();
+
   await connectPage(page);
   let notes = scratchDialog(page);
   await openNotes();

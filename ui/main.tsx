@@ -73,9 +73,43 @@ pruneReviews();
 document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
 const ScratchNotes = lazy(async () => {
-  if (!english) await import("monaco-editor/nls/lang/ja.js");
-  return import("./features/scratch/ScratchNotes.tsx");
+  try {
+    if (!english) await import("monaco-editor/nls/lang/ja.js");
+    return await import("./features/scratch/ScratchNotes.tsx");
+  } catch {
+    return { default: ScratchLoadStatus };
+  }
 });
+
+function ScratchLoadStatus({
+  close,
+  loading,
+}: {
+  close: () => void;
+  loading?: boolean;
+}) {
+  return (
+    <Modal title={ja(scratchNotes)} close={close}>
+      <section className="dialog grid w-[min(470px,calc(100vw-1rem))]! gap-3">
+        {loading ? (
+          <output>
+            {tr("スクラッチを読み込み中…", "Loading scratch notes…")}
+          </output>
+        ) : (
+          <p role="alert">
+            {tr(
+              "スクラッチを読み込めませんでした。作業を保存してから Grove を再起動してください。",
+              "Could not load scratch notes. Save your work and restart Grove.",
+            )}
+          </p>
+        )}
+        <button type="button" onClick={close}>
+          {tr("閉じる", "Close")}
+        </button>
+      </section>
+    </Modal>
+  );
+}
 
 const STATUS_HASH_LENGTH = 8;
 
@@ -618,16 +652,7 @@ function App() {
       {scratchOpen && (
         <Suspense
           fallback={
-            <Modal title={ja(scratchNotes)} close={() => setScratchOpen(false)}>
-              <section className="dialog grid w-[min(470px,calc(100vw-1rem))]! gap-3">
-                <output>
-                  {tr("スクラッチを読み込み中…", "Loading scratch notes…")}
-                </output>
-                <button type="button" onClick={() => setScratchOpen(false)}>
-                  {tr("閉じる", "Close")}
-                </button>
-              </section>
-            </Modal>
+            <ScratchLoadStatus loading close={() => setScratchOpen(false)} />
           }
         >
           <ScratchNotes close={() => setScratchOpen(false)} />
