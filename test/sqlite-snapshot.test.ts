@@ -175,3 +175,69 @@ it("補助ファイル名だけが長すぎるときもSQLiteと通常のテキ�
     text: "通常のテキスト",
   });
 });
+
+it("比較で指定した作業ツリー内の両方の静止コピーを読み取る", async (context) => {
+  const { api, session } = await checkout(context);
+  const before = join(session.cwd, "before.sqlite");
+  const after = join(session.cwd, "after.sqlite");
+  createDatabase(before);
+  createDatabase(after);
+  const database = new DatabaseSync(after);
+  database.exec("CREATE VIEW selected_data AS SELECT value FROM data");
+  database.close();
+
+  const result = await api.sqliteSnapshotPair(
+    session.id,
+    "before.sqlite",
+    "after.sqlite",
+  );
+  expect(result).toEqual({
+    kind: "sqlite",
+    before: Uint8Array.from(readFileSync(before)).buffer,
+    after: Uint8Array.from(readFileSync(after)).buffer,
+  });
+});
+
+it("比較先の読み取り中に比較元が差し替わると比較元の変更を返す", async (context) => {
+  const { api, session } = await checkout(context);
+  const before = join(session.cwd, "before.sqlite");
+  const after = join(session.cwd, "after.sqlite");
+  const replacement = join(session.cwd, "replacement.sqlite");
+  createDatabase(before);
+  createDatabase(after);
+  createDatabase(replacement);
+
+  const readCheckedBytes = checkedFiles.readCheckedBytes;
+  const read = vi
+    .spyOn(checkedFiles, "readCheckedBytes")
+    .mockImplementation(async (checkedFile) => {
+      const bytes = await readCheckedBytes(checkedFile);
+      if (checkedFile.file === after) renameSync(replacement, before);
+      return bytes;
+    });
+  try {
+    expect(
+      await api.sqliteSnapshotPair(session.id, "before.sqlite", "after.sqlite"),
+    ).toEqual({ kind: "changed", side: "before" });
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("比較先のファイル容量超過と通常ファイル以外を区別する", async (context) => {
+  const { api, session, root } = await checkout(context);
+  createDatabase(join(session.cwd, "before.sqlite"));
+  const outside = join(root, "external.sqlite");
+  createDatabase(outside);
+  symlinkSync(outside, join(session.cwd, "link.sqlite"));
+  writeFileSync(
+    join(session.cwd, "large.sqlite"),
+    Buffer.alloc(8 * 1024 * 1024 + 1),
+  );
+  expect(
+    await api.sqliteSnapshotPair(session.id, "before.sqlite", "large.sqlite"),
+  ).toEqual({ kind: "fileLimit", side: "after" });
+  expect(
+    await api.sqliteSnapshotPair(session.id, "before.sqlite", "link.sqlite"),
+  ).toEqual({ kind: "unreadable", side: "after" });
+});

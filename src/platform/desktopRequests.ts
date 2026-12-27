@@ -5,7 +5,8 @@ import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
-import { javaInspection } from "../modules/java/java.ts";
+import { javaInspection, javaSourceName } from "../modules/java/java.ts";
+import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
   searchTextCursor,
@@ -187,6 +188,7 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  readSpringConfiguration: fileRequest,
   checkKotlin: z.tuple([
     sessionId,
     checkoutPath,
@@ -255,7 +257,14 @@ const requestSchemas = {
   cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   sqliteSnapshot: fileRequest,
+  sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  springMvcEndpoints: z.tuple([
+    z.uuid(),
+    z.string().max(MAX_SPRING_MVC_SOURCE_BYTES),
+    javaSourceName,
+  ]),
+  cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
@@ -296,6 +305,24 @@ const requestSchemas = {
   cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
   readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
   restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  resourceBundle: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      root: checkoutPath.optional(),
+      locale: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]+$/)
+        .optional(),
+      review: z
+        .strictObject({
+          base: gitRevision,
+          target: gitRevision,
+          oldPath: checkoutPath.optional(),
+        })
+        .optional(),
+    }),
+  ]),
   readWorktreeLocation: z.tuple([
     z
       .object({

@@ -165,6 +165,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    springMvcEndpoints: [
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+      "",
+      "../Controller.java",
+    ],
+    cancelSpringMvcEndpoints: ["invalid"],
     checkKotlin: [
       sessionId,
       "src/sample.kt",
@@ -192,6 +198,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       [{ path: "../tsconfig.json", version: null }],
     ],
     sqliteSnapshot: [sessionId, "../other.sqlite"],
+    sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     previewTextReplacement: [
       sessionId,
@@ -218,6 +225,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { scope: "changed", marker: "all", filter: "one\ntwo" },
     ],
     cancelTextSearch: [sessionId, "missing request ID"],
+    resourceBundle: [
+      sessionId,
+      { path: "messages.properties", root: "../messages.properties" },
+    ],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
     indentation: [sessionId, ".git/index"],
@@ -272,6 +283,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     plan: [{ kind: "start", limit: 0 }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
+    readSpringConfiguration: [sessionId, "../application.properties"],
     gitRevisionRefs: [],
     gitRevisionComparison: [sessionId, false, comment.target],
     gitRevisionFile: [sessionId, comment.base, comment.target, "../file", null],
@@ -305,12 +317,15 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    readSpringConfiguration: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,
     verifySymbolProject: invalidPath,
     verifySymbolConfigs: invalidPath,
     sqliteSnapshot: invalidPath,
+    sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
+    resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,
     checkpointFile: invalidPath,

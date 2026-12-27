@@ -121,6 +121,7 @@ export class NodeRuns {
                   session: run.session,
                   path: preview.path,
                   version: options.version,
+                  pauseOnExceptions: preview.pauseOnExceptions,
                   breakpoints: [...new Set(preview.breakpoints)].sort(
                     (a, b) => a - b,
                   ),
@@ -222,13 +223,14 @@ export class NodeRuns {
             return { kind: "busy" };
           const runtime = nodeRuntime();
           if (!runtime) return { kind: "unavailable" };
-          const { mode, args, breakpoints } = parsed.data;
+          const { mode, args, breakpoints, pauseOnExceptions } = parsed.data;
           const preview: NodeRunPreview = {
             kind: "ready",
             token: randomUUID(),
             mode,
             args,
             breakpoints,
+            pauseOnExceptions,
             cwd,
             path,
             executable: runtime.executable,

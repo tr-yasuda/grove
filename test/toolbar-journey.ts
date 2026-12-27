@@ -11,7 +11,7 @@ export async function inspectToolbar(page: Page, language: "ja" | "en") {
   });
   const initial = page.viewportSize();
   assert.ok(initial);
-  for (const width of [430, 800, 1020, 1536]) {
+  for (const width of [430, 760, 800, 1020, 1536]) {
     await page.setViewportSize({ width, height: 720 });
     const repo = header.getByRole("button", { name: /test-project-with/ });
     const label = repo.getByText(/^test-project-with/);
@@ -37,6 +37,83 @@ export async function inspectToolbar(page: Page, language: "ja" | "en") {
       }),
     );
     const prefix = process.env.GROVE_TOOLBAR_SCREENSHOTS;
+    const sidebarTabs = page.locator("aside > .tabs");
+    if (width === 430) {
+      const recent = language === "ja" ? "最近開いたファイル" : "Recent files";
+      const names =
+        language === "ja"
+          ? [
+              /^変更 [0-9]+$/,
+              "ファイル",
+              recent,
+              "Git のコミットを比較",
+              "変更を再読み込み",
+            ]
+          : [
+              /^Changes [0-9]+$/,
+              "Files",
+              recent,
+              "Compare Git commits",
+              "Refresh changes",
+            ];
+      for (const name of names)
+        await sidebarTabs.getByRole("button", { name, exact: true }).waitFor();
+      const changes = sidebarTabs.getByRole("button", { name: names[0] });
+      assert.ok(
+        await changes.evaluate((button) => {
+          const large = button.cloneNode();
+          if (!(large instanceof HTMLButtonElement) || !button.parentElement)
+            return false;
+          large.textContent =
+            button.textContent?.replace(/[0-9]+$/, "10000") ?? "";
+          button.after(large);
+          const fits =
+            large.scrollWidth <= large.clientWidth + 1 &&
+            large.getBoundingClientRect().right <=
+              button.parentElement.getBoundingClientRect().right;
+          large.remove();
+          return fits;
+        }),
+        "変更件数が5桁でもボタン内に収まる",
+      );
+      const trigger = sidebarTabs.getByRole("button", {
+        name: recent,
+        exact: true,
+      });
+      await trigger.click();
+      const recentFiles = page.getByRole("dialog", {
+        name: recent,
+        exact: true,
+      });
+      await recentFiles.waitFor();
+      await page.keyboard.press("Escape");
+      await recentFiles.waitFor({ state: "hidden" });
+      assert.ok(
+        await trigger.evaluate((button) => button === document.activeElement),
+      );
+    }
+    if (prefix)
+      await sidebarTabs.screenshot({
+        path: `${prefix}-sidebar-${language}-${width}.png`,
+      });
+    const clipped = await sidebarTabs.evaluate((tabs) => {
+      const bounds = tabs.getBoundingClientRect();
+      return Array.from(tabs.querySelectorAll("button")).flatMap((button) => {
+        const box = button.getBoundingClientRect();
+        return box.left < bounds.left ||
+          box.right > bounds.right ||
+          box.top < bounds.top ||
+          box.bottom > bounds.bottom ||
+          button.scrollWidth > button.clientWidth + 1
+          ? [button.title || button.textContent]
+          : [];
+      });
+    });
+    assert.deepEqual(
+      clipped,
+      [],
+      `${language}・幅${width}px でファイル操作が隠れない`,
+    );
     if (width === 430) {
       await dependencies.focus();
       await page.keyboard.press("Shift+Tab");

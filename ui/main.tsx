@@ -28,6 +28,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
@@ -148,6 +149,7 @@ function App() {
     active,
     current,
     openView,
+    lineBookmarks,
     openWorktreeLocation,
     files,
     recentFiles,
@@ -470,31 +472,33 @@ function App() {
             >
               {tr("ファイル", "Files")}
             </button>
-            <button
-              type="button"
-              title={ja("Recent files")}
-              aria-label={ja("Recent files")}
-              disabled={!selectedSession}
-              onClick={() => showModal("Recent files")}
-            >
-              <History aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={ja(compareGitCommits)}
-              title={ja(compareGitCommits)}
-              disabled={!selectedSession}
-              onClick={() => action(compareGitCommits)}
-            >
-              <SquareStack aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              title={ja("Refresh changes")}
-              onClick={() => action("Refresh changes")}
-            >
-              <RefreshCw />
-            </button>
+            <div className="ml-auto flex flex-wrap gap-[3px]">
+              <button
+                type="button"
+                title={ja("Recent files")}
+                aria-label={ja("Recent files")}
+                disabled={!selectedSession}
+                onClick={() => showModal("Recent files")}
+              >
+                <History aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={ja(compareGitCommits)}
+                title={ja(compareGitCommits)}
+                disabled={!selectedSession}
+                onClick={() => action(compareGitCommits)}
+              >
+                <SquareStack aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title={ja("Refresh changes")}
+                onClick={() => action("Refresh changes")}
+              >
+                <RefreshCw />
+              </button>
+            </div>
           </div>
           <Tree
             review={{
@@ -515,6 +519,7 @@ function App() {
             bookmarks={
               selectedSession && {
                 session: id,
+                lineBookmarks,
                 availableFiles: meta?.files,
                 checkingFiles: updating || canvas.comparing,
                 reportBackgroundFailure: (path, adding) => {
@@ -713,6 +718,8 @@ function App() {
                 )}
               </section>
             )
+          ) : modal === "Spring cron preview" ? (
+            <SpringCronPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks

@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { options } from "./monaco.ts";
+import { formattingEdits } from "./formattingEdits.ts";
 
 type DiffStatus = "pending" | "ready" | "incomplete";
 
@@ -38,9 +39,10 @@ export function PrettierPreview({
   formatted: string;
   config?: string;
   close: () => void;
-  apply: () => void;
+  apply: (edits: editor.IIdentifiedSingleEditOperation[]) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const comparison = useRef<editor.IStandaloneDiffEditor | null>(null);
   const [status, setStatus] = useState<DiffStatus>("pending");
   const beforeLabel = tr("整形前", "Before formatting");
   const afterLabel = tr("整形後", "After formatting");
@@ -62,9 +64,11 @@ export function PrettierPreview({
       useInlineViewWhenSpaceIsLimited: false,
       diffWordWrap: "on",
     });
+    comparison.current = diff;
     const changes = diff.onDidUpdateDiff(() => setStatus(diffStatus(diff)));
     diff.setModel({ original, modified });
     return () => {
+      comparison.current = null;
       changes.dispose();
       diff.dispose();
       original.dispose();
@@ -112,7 +116,20 @@ export function PrettierPreview({
             type="button"
             className="primary"
             disabled={status !== "ready"}
-            onClick={apply}
+            onClick={() => {
+              const diff = comparison.current;
+              const models = diff?.getModel();
+              const changes = diff?.getLineChanges();
+              if (!diff || !models || !changes || diffStatus(diff) !== "ready")
+                return;
+              const edits = formattingEdits(
+                models.original,
+                models.modified,
+                changes,
+              );
+              if (edits) apply(edits);
+              else setStatus("incomplete");
+            }}
           >
             {tr("適用", "Apply")}
           </button>

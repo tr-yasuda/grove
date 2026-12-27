@@ -228,17 +228,16 @@ export function usePrettierFormat(
     active.current = undefined;
   }
 
-  function apply() {
+  function apply(edits: editor.IIdentifiedSingleEditOperation[]) {
     const format = active.current;
     const pane = paneRef.current;
     if (view?.kind !== "preview" || !format || !pane || !current(format))
       return;
     const { model } = format;
-    const text = view.formatted.replace(/^\uFEFF/, "");
     pane.pushUndoStop();
     const applied = pane.executeEdits(
       "grove.prettier",
-      [{ range: model.getFullModelRange(), text }],
+      edits,
       pane.getSelections() ?? undefined,
     );
     pane.pushUndoStop();
