@@ -11,6 +11,7 @@ import type { SnapshotFilter } from "./snapshotFilter.ts";
 import { SqliteFilter } from "./SqliteFilter.tsx";
 import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
+import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
 
 type TableRequest = Exclude<SnapshotRequest, { kind: "open" }>;
 
@@ -136,16 +137,23 @@ function TableRows({
 }
 
 export default function SqliteSnapshot({
+  session,
+  path,
+  projectFiles,
   bytes,
   readingSource,
   onOpened,
   onReload,
 }: {
+  session: string;
+  path: string;
+  projectFiles: readonly string[] | undefined;
   bytes: ArrayBuffer;
   readingSource: boolean;
   onOpened: () => void;
   onReload: () => void;
 }) {
+  const [comparingSchema, setComparingSchema] = useState(false);
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
   const [workerVersion, setWorkerVersion] = useState(0);
@@ -354,7 +362,14 @@ export default function SqliteSnapshot({
       className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3 text-sm"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">{snapshotName()}</h2>
+        <h2 className="mr-auto font-medium">{snapshotName()}</h2>
+        <button
+          type="button"
+          disabled={!projectFiles}
+          onClick={() => setComparingSchema(true)}
+        >
+          {tr("スキーマを比較", "Compare schemas")}
+        </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
             <Square aria-hidden="true" />
@@ -505,6 +520,14 @@ export default function SqliteSnapshot({
               )}
           </>
         ))}
+      {comparingSchema && (
+        <SqliteSchemaCompare
+          session={session}
+          path={path}
+          files={projectFiles ?? []}
+          close={() => setComparingSchema(false)}
+        />
+      )}
     </section>
   );
 }

@@ -95,6 +95,7 @@ export async function start() {
   function resetRendererRequests() {
     service.cancelEslintChecks();
     service.resetJavaRunRequests();
+    service.cancelSpringMvcChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
