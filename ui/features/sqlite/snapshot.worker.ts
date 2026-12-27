@@ -6,6 +6,10 @@ import {
   readTables,
   type SnapshotTable,
 } from "./snapshotData.ts";
+import {
+  readForeignKeys,
+  type SnapshotRelations,
+} from "./snapshotRelations.ts";
 
 export type SnapshotRequest =
   | { kind: "open"; bytes: ArrayBuffer; preferredTable?: string }
@@ -16,22 +20,39 @@ export type TableCatalog = {
   moreTables: boolean;
 };
 
+export type SnapshotTablePreview = SnapshotTable & {
+  foreignKeys: SnapshotRelations | null;
+};
+
 export type SnapshotReply =
   | {
       kind: "opened";
       catalog: TableCatalog;
       selected: number;
-      table: SnapshotTable | null;
+      table: SnapshotTablePreview | null;
     }
-  | { kind: "table"; table: SnapshotTable | null }
+  | { kind: "table"; table: SnapshotTablePreview | null }
   | { kind: "failed" };
 
 let database: Database | undefined;
 let tableNames: string[] = [];
 
-function tryReadTable(source: Database, name: string): SnapshotTable | null {
+function tryReadTable(
+  source: Database,
+  index: number,
+): SnapshotTablePreview | null {
+  const name = tableNames[index];
+  if (typeof name !== "string") return null;
   try {
-    return readTable(source, name);
+    const table = readTable(source, name);
+    try {
+      return {
+        ...table,
+        foreignKeys: readForeignKeys(source, tableNames, index),
+      };
+    } catch {
+      return { ...table, foreignKeys: null };
+    }
   } catch {
     return null;
   }
@@ -74,7 +95,7 @@ self.onmessage = async ({ data }: MessageEvent<SnapshotRequest>) => {
         kind: "opened",
         catalog: { names: choices, moreTables },
         selected,
-        table: names.length ? tryReadTable(database, names[selected]) : null,
+        table: tryReadTable(database, selected),
       });
     } catch {
       database?.close();
@@ -83,13 +104,9 @@ self.onmessage = async ({ data }: MessageEvent<SnapshotRequest>) => {
       reply({ kind: "failed" });
     }
   } else if (data.kind === "table") {
-    const name = tableNames[data.index];
     reply({
       kind: "table",
-      table:
-        database && typeof name === "string"
-          ? tryReadTable(database, name)
-          : null,
+      table: database ? tryReadTable(database, data.index) : null,
     });
   }
 };

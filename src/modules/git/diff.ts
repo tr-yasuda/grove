@@ -12,9 +12,13 @@ export async function changes(
   base: string,
   target: string,
   includeVersions = false,
-  source?: "local-history",
+  source?:
+    | "local-history"
+    | "commit-comparison"
+    | "commit-comparison-without-renames",
 ) {
-  const read = source === "local-history" ? gitReadLocal : git;
+  const read = source ? gitReadLocal : git;
+  const commitComparison = source !== undefined && source !== "local-history";
   const parts = pathFields(
     await read(cwd, [
       "diff",
@@ -22,7 +26,8 @@ export async function changes(
       "--no-abbrev",
       "--no-ext-diff",
       "--no-textconv",
-      "-M",
+      ...(commitComparison ? ["--ignore-submodules=none"] : []),
+      source === "commit-comparison-without-renames" ? "--no-renames" : "-M",
       "-z",
       revision(base),
       revision(target),
@@ -82,6 +87,21 @@ export async function content(cwd: string, rev: string, path: string) {
   return (await readEntry(cwd, rev, path, "diff")).text;
 }
 
+export async function commitFileContent(
+  cwd: string,
+  commit: string,
+  path: string,
+) {
+  const { exists, text } = await readEntry(
+    cwd,
+    commit,
+    path,
+    "commit-comparison",
+  );
+  if (!exists) throw Error("指定したコミットにファイルがありません。");
+  return text;
+}
+
 export async function snapshotFile(cwd: string, rev: string, path: string) {
   const { exists, symlink, text } = await readEntry(
     cwd,
@@ -100,12 +120,13 @@ async function readEntry(
   cwd: string,
   rev: string,
   path: string,
-  purpose: "diagnostic" | "diff" | "history",
+  purpose: "diagnostic" | "diff" | "history" | "commit-comparison",
 ) {
   validatePath(path);
   const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
-  const readText = purpose === "history" ? gitReadLocalText : gitText;
-  const read = purpose === "history" ? gitReadLocal : git;
+  const local = purpose === "history" || purpose === "commit-comparison";
+  const readText = local ? gitReadLocalText : gitText;
+  const read = local ? gitReadLocal : git;
   const entry = await readText(cwd, [
     ...options,
     "ls-tree",
@@ -117,11 +138,14 @@ async function readEntry(
   ]);
   if (!entry) return { exists: false, text: "" };
   const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
-  if (mode === "120000" && purpose !== "diff")
+  if (mode === "120000" && (purpose === "history" || purpose === "diagnostic"))
     return { exists: true, symlink: true, text: "" };
   if (type === "tree") return { exists: false, text: "" };
   if (type === "commit")
-    return { exists: false, text: `Subproject commit ${hash}\n` };
+    return {
+      exists: purpose === "commit-comparison",
+      text: `Subproject commit ${hash}\n`,
+    };
   const id = revision(hash);
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");

@@ -16,6 +16,7 @@ for (const journey of [
   "daily-journey.ts",
   "http-request-native.ts",
   "sqlite-snapshot-native.ts",
+  "java-run-native.ts",
 ]) {
   execFileSync(
     process.execPath,

@@ -4,6 +4,7 @@ import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
 import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
+import { JavaRunPanel } from "../javaRun/JavaRunPanel.tsx";
 import type { useWorkspace } from "./useWorkspace.ts";
 
 const SqliteSnapshot = lazy(() => import("../sqlite/SqliteSnapshot.tsx"));
@@ -48,6 +49,17 @@ export function EditorCanvas({
     previous,
   } = canvas;
   const [structureTreeOpen, setStructureTreeOpen] = useState(false);
+  const [javaRunRevision, refreshJavaRun] = useState(0);
+  const javaRunPanel = id && (
+    <JavaRunPanel
+      key={`java:${id}`}
+      session={id}
+      revision={javaRunRevision}
+      openLocation={(location, signal) =>
+        canvas.openWorktreeLocation(location, undefined, signal)
+      }
+    />
+  );
   const [nodeLaunch, refreshNodeRun] = useState<{
     session: string;
     started?: NodeRunState;
@@ -62,6 +74,12 @@ export function EditorCanvas({
       }
     />
   );
+  const runPanels = (
+    <div className="grid max-h-[46%] shrink-0 auto-rows-fr empty:hidden">
+      {javaRunPanel}
+      {nodeRun}
+    </div>
+  );
   if (warning)
     return (
       <div className={editorCanvasClass}>
@@ -75,7 +93,7 @@ export function EditorCanvas({
             {tr("再試行", "Retry")}
           </button>
         </div>
-        {nodeRun}
+        {runPanels}
       </div>
     );
   return (
@@ -121,11 +139,13 @@ export function EditorCanvas({
               anchor={anchor}
               session={id}
               projectFiles={canvas.projectFiles}
+              projectRevision={canvas.projectRevision}
               historyPoints={canvas.historyPoints}
               path={current}
               before={preview.before}
               after={preview.after}
               location={canvas.fileLocation}
+              viewPosition={canvas.readEditorPosition}
               openLocation={canvas.openWorktreeLocation}
               split={split}
               structureTreeOpen={structureTreeOpen}
@@ -134,6 +154,7 @@ export function EditorCanvas({
                 dirtyRef.current = isDirty;
               }}
               onSave={compiled ? undefined : saveFile}
+              onJavaRunChange={() => refreshJavaRun((revision) => revision + 1)}
               onNodeRunChange={(started) =>
                 refreshNodeRun({ session: id, started })
               }
@@ -190,7 +211,7 @@ export function EditorCanvas({
           </output>
         )}
       </Suspense>
-      {nodeRun}
+      {runPanels}
     </div>
   );
 }

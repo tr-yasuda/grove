@@ -16,6 +16,7 @@ import { SessionList } from "./features/sessions/SessionList.tsx";
 import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
+import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
@@ -33,6 +34,7 @@ import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
 import { BranchComparison } from "./features/review/BranchComparison.tsx";
+import { GitRevisionComparison } from "./features/review/GitRevisionComparison.tsx";
 import { Grip } from "./features/workspace/Grip.tsx";
 import { short, usePref } from "./shared/common.tsx";
 import {
@@ -47,6 +49,7 @@ import {
   Run,
   Search,
   Settings2,
+  SquareStack,
   TerminalSquare,
 } from "./shared/icons.ts";
 import { english, ja, tr } from "./shared/ja.ts";
@@ -55,6 +58,7 @@ import { Palette } from "./features/search/Palette.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
+  compareGitCommits,
   restoreBindings,
   shortcuts,
 } from "./features/settings/keyboard.ts";
@@ -107,6 +111,8 @@ function App() {
     openWorktreeLocation,
     files,
     recentFiles,
+    recentLocations,
+    openRecentLocation,
     cycleSession,
     compare,
     openNote,
@@ -196,7 +202,7 @@ function App() {
     cycleSession,
     dismiss: () => {
       closeModal();
-      reportError("");
+      if (modal !== "Recent locations") reportError("");
     },
   });
   function runPluginCommand(commandId: string | undefined) {
@@ -421,6 +427,15 @@ function App() {
             </button>
             <button
               type="button"
+              aria-label={ja(compareGitCommits)}
+              title={ja(compareGitCommits)}
+              disabled={!selectedSession}
+              onClick={() => action(compareGitCommits)}
+            >
+              <SquareStack aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               title={ja("Refresh changes")}
               onClick={() => action("Refresh changes")}
             >
@@ -603,6 +618,20 @@ function App() {
                 {tr("対象が変わりました", "Context changed")}
               </section>
             )
+          ) : modal === compareGitCommits ? (
+            selectedSession ? (
+              <GitRevisionComparison
+                key={id}
+                session={id}
+                base={selectedSession.base}
+                repository={selectedSession.repo}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr("セッションを選んでください", "Choose a session")}
+              </section>
+            )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
           ) : modal === "Docker Compose services" ? (
@@ -656,6 +685,15 @@ function App() {
               current={editing && !canvas.warning ? current : undefined}
               loadingCurrent={!canvas.previewReady}
               open={(path) => openView(true, path)}
+              showLocations={() => action("Recent locations")}
+              close={closeModal}
+            />
+          ) : modal === "Recent locations" ? (
+            <RecentLocationsList
+              key={id}
+              locations={recentLocations}
+              open={openRecentLocation}
+              showFiles={() => showModal("Recent files")}
               close={closeModal}
             />
           ) : modal === "Find in worktree" || modal === "TODO & FIXME" ? (
