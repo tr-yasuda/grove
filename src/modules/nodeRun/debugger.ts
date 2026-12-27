@@ -8,11 +8,14 @@ import {
   type NodeBreakpoint,
   type NodeDebugMove,
   type NodeDebugPause,
+  type NodeFrameValuesUnavailable,
   type NodeRunFailure,
   type NodeVariable,
 } from "./contract.ts";
 import { InspectorConnection } from "./inspectorConnection.ts";
+import { createNodeReaderExpression } from "./readerInNode.ts";
 import { inspectorLineSeparators } from "./target.ts";
+import { PausedNodeValues, readerObjectId } from "./values.ts";
 
 const MAX_FRAMES = 24;
 const MAX_SCOPES = 6;
@@ -42,24 +45,11 @@ const scriptSchema = z.object({
   hasSourceURL: z.boolean().optional(),
   embedderName: z.string().optional(),
   endLine: z.int().nonnegative(),
+  executionContextId: z.int().positive().optional(),
 });
-const propertySchema = z.object({
-  name: z.string(),
-  get: z.unknown().optional(),
-  set: z.unknown().optional(),
-  value: z
-    .object({
-      type: z.string(),
-      value: z.unknown().optional(),
-      description: z.string().optional(),
-      unserializableValue: z.string().optional(),
-    })
-    .optional(),
-});
-
 type Frame = z.infer<typeof frameSchema>;
-type Paused = { id: string; frames: Frame[] };
-type Script = { path: string; label: string };
+type Paused = { id: string; frames: Frame[]; values?: PausedNodeValues };
+type Script = { path: string; label: string; executionContextId?: number };
 type DebugSettings = {
   session: string;
   cwd: string;
@@ -104,6 +94,7 @@ export class NodeDebugger {
   private readonly scripts = new Map<string, Script>();
   private current?: Paused;
   private defaultContext?: number;
+  private valueReaderFactory?: string;
   private entryScript?: { scriptId: string; endLine: number };
   private initial = true;
   private bindings: NodeBreakpoint[] = [];
@@ -123,6 +114,13 @@ export class NodeDebugger {
     const { connection } = this;
     await connection.opened;
     await connection.request("Runtime.enable");
+    this.valueReaderFactory = await connection
+      .request("Runtime.evaluate", {
+        expression: createNodeReaderExpression,
+        silent: true,
+      })
+      .then(readerObjectId)
+      .catch(() => undefined);
     await connection.request("Debugger.enable");
     await connection.request("Debugger.setBlackboxPatterns", {
       patterns: ["^node:"],
@@ -173,7 +171,7 @@ export class NodeDebugger {
         ).catch(() => this.fail("inspector"));
       else this.fail("inspector");
     } else if (method === "Debugger.resumed") {
-      this.current = undefined;
+      this.clearPause();
       this.settings.resumed();
     }
   }
@@ -184,6 +182,7 @@ export class NodeDebugger {
     hasSourceURL,
     embedderName,
     endLine,
+    executionContextId,
   }: z.infer<typeof scriptSchema>) {
     let path = "";
     const original = hasSourceURL ? embedderName : url;
@@ -202,6 +201,7 @@ export class NodeDebugger {
     this.scripts.set(scriptId, {
       path,
       label: (path || url).slice(0, MAX_VALUE_UNITS),
+      executionContextId,
     });
   }
 
@@ -277,7 +277,15 @@ export class NodeDebugger {
   }
 
   private async handlePause(frames: Frame[]) {
-    const pause = { id: randomUUID(), frames };
+    this.clearPause();
+    const id = randomUUID();
+    const pause: Paused = {
+      id,
+      frames,
+      values: this.valueReaderFactory
+        ? new PausedNodeValues(this.connection, this.valueReaderFactory, id)
+        : undefined,
+    };
     this.current = pause;
     if (this.initial) {
       this.initial = false;
@@ -316,6 +324,7 @@ export class NodeDebugger {
           label: script?.label ?? "",
           line: lineNumber + 1,
           location: mark,
+          valuesUnavailable: this.valuesUnavailable(script),
         };
       }),
     );
@@ -339,6 +348,19 @@ export class NodeDebugger {
     if (bomColumns !== undefined) return { version: recorded, bomColumns };
   }
 
+  private valuesUnavailable(
+    script?: Script,
+  ): NodeFrameValuesUnavailable | undefined {
+    if (!this.valueReaderFactory) return "readerUnavailable";
+    // CDP rejects transferring object handles between JavaScript worlds.
+    if (
+      script?.executionContextId !== undefined &&
+      this.defaultContext !== undefined &&
+      script.executionContextId !== this.defaultContext
+    )
+      return "otherContext";
+  }
+
   async move(pauseId: string, action: NodeDebugMove) {
     if (this.current?.id !== pauseId) return false;
     await this.connection.request(commands[action]);
@@ -352,55 +374,50 @@ export class NodeDebugger {
     const pause = this.current;
     if (pause?.id !== pauseId) return;
     const frame = pause.frames[index];
-    if (!frame) return;
-    const scopes = frame.scopeChain
-      .filter(
-        ({ type, object }) =>
-          !["global", "with"].includes(type) && object.objectId,
-      )
-      .slice(0, MAX_SCOPES);
+    const values = pause.values;
+    if (!frame || !values) return;
+    const selection = values.selectFrame(index);
+    if (this.valuesUnavailable(this.scripts.get(frame.location.scriptId)))
+      return;
     const variables: NodeVariable[] = [];
-    for (const { type, object } of scopes) {
-      const result = await this.connection.request("Runtime.getProperties", {
-        objectId: object.objectId,
-        ownProperties: true,
-        generatePreview: false,
-      });
-      if (this.current !== pause) return;
-      const { result: properties } = z
-        .object({ result: z.array(z.unknown()) })
-        .parse(result);
-      for (const property of properties.slice(
-        0,
+    let scopeCount = 0;
+    for (const {
+      type,
+      object: { objectId },
+    } of frame.scopeChain) {
+      if (type === "global" || type === "with" || !objectId) continue;
+      const result = await values.scope(
+        selection,
+        objectId,
         MAX_VARIABLES - variables.length,
-      )) {
-        const { name, value, get, set } = propertySchema.parse(property);
-        const display = !value
-          ? get || set
-            ? "[Getter/Setter]"
-            : "—"
-          : (value.unserializableValue ??
-            (value.type === "string" ||
-            value.type === "boolean" ||
-            value.type === "number"
-              ? (JSON.stringify(value.value) ?? value.type)
-              : (value.description ??
-                (value.value === null ? "null" : value.type))));
-        variables.push({
-          scope: type,
-          name: name.slice(0, MAX_VALUE_UNITS),
-          value: display.slice(0, MAX_VALUE_UNITS),
-        });
-      }
-      if (variables.length >= MAX_VARIABLES) break;
+      );
+      if (!result || this.current !== pause) return;
+      if (result.unavailable === "readFailed")
+        throw Error("スコープ内の変数を取得できませんでした。");
+      variables.push(
+        ...result.properties.map((property) => ({ ...property, scope: type })),
+      );
+      scopeCount++;
+      if (variables.length >= MAX_VARIABLES || scopeCount >= MAX_SCOPES) break;
     }
     return variables;
+  }
+
+  expand(pauseId: string, index: number, handle: string) {
+    const pause = this.current;
+    if (pause?.id === pauseId && pause.frames[index])
+      return pause.values?.expand(index, handle);
+  }
+
+  private clearPause() {
+    this.current?.values?.dispose();
+    this.current = undefined;
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.current = undefined;
+    this.clearPause();
     this.connection.close();
   }
 }
