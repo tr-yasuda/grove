@@ -141,7 +141,7 @@ function XmlTestReportBody({ id }: { id: string }) {
                   )}
             </output>
           )}
-          <XmlTestResults report={result} />
+          <XmlTestResults session={id} report={result} />
         </>
       )}
     </>

@@ -4,6 +4,7 @@ import type { ImpactReport } from "../../../src/modules/impact/api.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
+import { SourceCycles } from "./SourceCycles.tsx";
 
 type Props = { session: string; base: string; target: string };
 const title = tr("変更の影響範囲", "Change impact");
@@ -39,13 +40,14 @@ function Results({
         {tr("対象内で省略", "Skipped")} {report.omitted} ·{" "}
         {tr("未解決の参照", "Unresolved")} {report.unresolved}
       </p>
-      <label className="flex gap-1">
+      <label className="mt-2 flex w-fit items-center gap-2">
         <input
           type="checkbox"
+          className="m-0 size-4 shrink-0 p-0"
           checked={tests}
           onChange={() => setTests(!tests)}
         />
-        {tr("テスト候補のみ", "Only test candidates")}
+        <span>{tr("テスト候補のみ", "Only test candidates")}</span>
       </label>
       {report.total > report.results.length && (
         <small>
@@ -121,6 +123,11 @@ function Report({ session, base, target }: Props) {
     );
   return (
     <>
+      <SourceCycles
+        report={result.cycles}
+        base={result.base}
+        target={result.target}
+      />
       <p>
         {tr("変更ファイル", "Changed files")} {result.changed} ·{" "}
         {tr(

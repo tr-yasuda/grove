@@ -1,5 +1,6 @@
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import { lazy, Suspense, useState } from "react";
+import { JfrView } from "../jfr/JfrView.tsx";
 import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
 import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
@@ -32,6 +33,8 @@ export function EditorCanvas({
     preview,
     key,
     isImage,
+    isJfr,
+    jfrOpened,
     sqliteOpened,
     readingSnapshot,
     reloadPreview,
@@ -49,6 +52,7 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const [structureTreeOpen, setStructureTreeOpen] = useState(false);
   const [javaRunRevision, refreshJavaRun] = useState(0);
   const javaRunPanel = id && (
     <JavaRunPanel
@@ -136,7 +140,9 @@ export function EditorCanvas({
           </div>
         }
       >
-        {current && preview?.key === key ? (
+        {id && current && isJfr ? (
+          <JfrView key={key} session={id} path={current} onOpened={jfrOpened} />
+        ) : current && preview?.key === key ? (
           preview.sqlite ? (
             <SqliteSnapshot
               key={key}
@@ -183,6 +189,8 @@ export function EditorCanvas({
               viewPosition={canvas.readEditorPosition}
               openLocation={canvas.openWorktreeLocation}
               split={split}
+              structureTreeOpen={structureTreeOpen}
+              setStructureTreeOpen={setStructureTreeOpen}
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;
               }}

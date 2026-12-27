@@ -3,31 +3,8 @@ import type { JobLocation } from "../../../src/modules/build/jobLocation.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 
-// Keep a narrow activity column readable, including for minified files.
-const CONTEXT_LINES = 2;
-const MAX_LINE_CHARS = 320;
-function excerpt(text: string, line: number) {
-  const source = text.replace(/\r\n?/g, "\n");
-  const rows = [];
-  let start = 0;
-  for (
-    let number = 1;
-    start <= source.length && number <= line + CONTEXT_LINES;
-    number++
-  ) {
-    const newline = source.indexOf("\n", start);
-    const end = newline < 0 ? source.length : newline;
-    if (number >= line - CONTEXT_LINES)
-      rows.push({
-        number,
-        text:
-          source.slice(start, Math.min(end, start + MAX_LINE_CHARS)) +
-          (end - start > MAX_LINE_CHARS ? "…" : ""),
-      });
-    start = end + 1;
-  }
-  return rows.some((row) => row.number === line) ? rows : undefined;
-}
+import { SourceExcerpt, sourceExcerpt } from "./SourceExcerpt.tsx";
+
 export function SourceLine({
   session,
   revision,
@@ -40,7 +17,7 @@ export function SourceLine({
   testRunId?: string;
 }) {
   const { path, line } = location;
-  const [rows, setRows] = useState<ReturnType<typeof excerpt>>();
+  const [rows, setRows] = useState<ReturnType<typeof sourceExcerpt>>();
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -89,7 +66,7 @@ export function SourceLine({
           );
           return;
         }
-        const context = excerpt(text, line);
+        const context = sourceExcerpt(text, line);
         if (context) setRows(context);
         else
           setError(
@@ -117,21 +94,7 @@ export function SourceLine({
   return (
     <>
       {testRunId && <small>{tr("実行前のコード", "Pre-run code")}</small>}
-      <pre>
-        {rows.map(({ number, text }) =>
-          number === line ? (
-            <mark className="bg-[#234d39] text-white" key={number}>
-              {number} {text}
-              {"\n"}
-            </mark>
-          ) : (
-            <span key={number}>
-              {number} {text}
-              {"\n"}
-            </span>
-          ),
-        )}
-      </pre>
+      <SourceExcerpt rows={rows} line={line} />
       {testRunId && (
         <small>
           {tr(

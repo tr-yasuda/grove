@@ -103,23 +103,31 @@ export async function commitFileContent(
   cwd: string,
   commit: string,
   path: string,
+  localRead?: { signal?: AbortSignal },
 ) {
   const { exists, text } = await readEntry(
     cwd,
     commit,
     path,
     "commit-comparison",
+    localRead,
   );
   if (!exists) throw Error("指定したコミットにファイルがありません。");
   return text;
 }
 
-export async function snapshotFile(cwd: string, rev: string, path: string) {
+export async function snapshotFile(
+  cwd: string,
+  rev: string,
+  path: string,
+  options?: { localOnly: true },
+) {
   const { exists, symlink, text } = await readEntry(
     cwd,
     rev,
     path,
     "diagnostic",
+    options ? {} : undefined,
   );
   return { exists, text, ...(symlink && { symlink }) };
 }
@@ -136,11 +144,12 @@ async function readEntry(
   localRead?: { signal?: AbortSignal },
 ) {
   validatePath(path);
-  const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
   const local =
     purpose === "history" ||
     purpose === "commit-comparison" ||
     localRead !== undefined;
+  const options =
+    !local && purpose === "diagnostic" ? ["--no-replace-objects"] : [];
   const read = (args: string[]) =>
     local ? gitReadLocal(cwd, args, localRead) : git(cwd, args);
   const entry = utf8(

@@ -3,11 +3,15 @@ import {
   displayNames,
   foldSqliteIdentifier,
   identifier,
+  primaryKeyColumnNames,
+  readPrimaryKeyIndex,
   readSnapshotColumns,
+  readSnapshotTableInfo,
 } from "./snapshotData.ts";
 
 const MAX_FOREIGN_KEYS_PER_DIRECTION = 32;
 const MAX_COLUMN_PAIRS_PER_KEY = 24;
+const PARENT_LABEL_PREFIX_CHARS = 32;
 
 type ColumnPair = { from: string; to: string | null };
 type DeclaredForeignKey = {
@@ -24,6 +28,7 @@ export type SnapshotForeignKey = {
   columns: ColumnPair[];
   moreColumns: boolean;
   referencesPrimaryKey: boolean;
+  parentNameExcerpt?: string;
 };
 export type SnapshotRelationList = {
   keys: SnapshotForeignKey[];
@@ -34,10 +39,10 @@ export type SnapshotRelations = {
   incoming: SnapshotRelationList;
 };
 
-function readForeignKeyDeclarations(
+export function readForeignKeyDeclarations(
   database: Database,
   table: string,
-  keyLimit: number,
+  keyLimit = MAX_FOREIGN_KEYS_PER_DIRECTION,
   foldedParent?: string,
 ) {
   const keys = new Map<number, DeclaredForeignKey>();
@@ -101,6 +106,17 @@ function columnLabels(names: (string | null)[], metadata?: ColumnMetadata) {
   );
 }
 
+export function referencedColumnNames(
+  key: DeclaredForeignKey,
+  primaryKey?: string[],
+) {
+  return key.columns.map(({ to }, index) =>
+    to === null && primaryKey?.length === key.columnCount
+      ? primaryKey[index]
+      : to,
+  );
+}
+
 function describeForeignKey(
   key: DeclaredForeignKey,
   table: RelatedTable,
@@ -108,12 +124,7 @@ function describeForeignKey(
   target?: ColumnMetadata,
 ): SnapshotForeignKey {
   const referencesPrimaryKey = key.columns.some(({ to }) => to === null);
-  const primaryKey = target?.primaryKey;
-  const targets = key.columns.map(({ to }, index) =>
-    to === null && primaryKey?.length === key.columnCount
-      ? primaryKey[index]
-      : to,
-  );
+  const targets = referencedColumnNames(key, target?.primaryKey);
   const fromLabels = columnLabels(
     key.columns.map(({ from }) => from),
     source,
@@ -131,20 +142,66 @@ function describeForeignKey(
 }
 
 function classifyUnlistedTable(
-  database: Database,
-  parentName: string,
+  name: string,
+  type: string | undefined,
 ): RelatedTable {
-  const row = database.exec(
-    `PRAGMA main.table_list(${identifier(parentName)})`,
-  )[0]?.values[0];
-  const [, name, type] = row ?? [];
-  if (typeof name !== "string") {
-    return { kind: "missing", label: displayNames([parentName])[0] };
-  }
   const label = displayNames([name])[0];
+  if (type === undefined) return { kind: "missing", label };
   return type === "table" && !foldSqliteIdentifier(name).startsWith("sqlite_")
     ? { kind: "omitted", label }
     : { kind: "unsupported", label };
+}
+
+function parentNameExcerpts(names: string[]) {
+  const groups = new Map<string, string[]>();
+  for (const name of [...new Set(names)].sort()) {
+    const prefix = displayNames([name])[0]
+      .replace(/\s+/gu, " ")
+      .trim()
+      .slice(0, PARENT_LABEL_PREFIX_CHARS);
+    const group = groups.get(prefix);
+    if (group) group.push(name);
+    else groups.set(prefix, [name]);
+  }
+
+  const excerpts = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // Long options can clip even without explicit label shortening. The
+    // differences between adjacent sorted names are enough to distinguish
+    // every name in a group without sending the full identifiers to the UI.
+    const offsets = new Set<number>();
+    for (let i = 1; i < group.length; i++) {
+      const previous = group[i - 1];
+      const name = group[i];
+      let offset = 0;
+      while (
+        offset < previous.length &&
+        previous.codePointAt(offset) === name.codePointAt(offset)
+      ) {
+        offset += (previous.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+      }
+      offsets.add(offset);
+    }
+    const context = Math.max(2, Math.floor(24 / offsets.size));
+    const positions = [...offsets].sort((left, right) => left - right);
+    for (const name of group) {
+      const parts = positions.map((offset) => {
+        const start = Math.max(0, Math.min(offset, name.length) - context);
+        const end = Math.min(name.length, offset + context);
+        const fragment = name
+          .slice(start, end)
+          .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, "")
+          .replace(
+            /[\\\s\p{Cc}\p{Cf}]/gu,
+            (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+          );
+        return `${start > 0 ? "…" : ""}${fragment}${end < name.length ? "…" : ""}`;
+      });
+      excerpts.set(name, parts.join(" "));
+    }
+  }
+  return excerpts;
 }
 
 export function readForeignKeys(
@@ -161,35 +218,54 @@ export function readForeignKeys(
     const existing = cachedColumns.get(foldedName);
     if (existing) return existing;
     const labels = new Map<string, string>();
-    const primaryKey: string[] = [];
-    for (const column of readSnapshotColumns(database, name)) {
+    const columns = readSnapshotColumns(database, name);
+    for (const column of columns)
       labels.set(foldSqliteIdentifier(column.name), column.label);
-      if (column.primaryKeyOrder > 0)
-        primaryKey[column.primaryKeyOrder - 1] = column.name;
-    }
+    const primaryKey =
+      readPrimaryKeyIndex(database, name)?.map(({ column }) => column) ??
+      primaryKeyColumnNames(columns);
     const metadata = { labels, primaryKey };
     cachedColumns.set(foldedName, metadata);
     return metadata;
   }
   const table = names[tableIndex];
-  const declarations = readForeignKeyDeclarations(
-    database,
-    table,
-    MAX_FOREIGN_KEYS_PER_DIRECTION,
-  );
-  const outgoing = declarations.keys.map((key) => {
+  const declarations = readForeignKeyDeclarations(database, table);
+  const references = declarations.keys.map((key) => {
     const index = indexByName.get(foldSqliteIdentifier(key.parentName));
+    const unlisted =
+      index === undefined
+        ? readSnapshotTableInfo(database, key.parentName)
+        : undefined;
+    const parentName =
+      index === undefined ? (unlisted?.name ?? key.parentName) : names[index];
     const relatedTable: RelatedTable =
       index === undefined
-        ? classifyUnlistedTable(database, key.parentName)
+        ? classifyUnlistedTable(parentName, unlisted?.type)
         : index === tableIndex
           ? { kind: "self" }
           : { kind: "listed", index };
     const target =
       relatedTable.kind === "missing" || relatedTable.kind === "unsupported"
         ? undefined
-        : columnsFor(key.parentName);
-    return describeForeignKey(key, relatedTable, columnsFor(table), target);
+        : columnsFor(parentName);
+    return {
+      parentName,
+      relation: describeForeignKey(
+        key,
+        relatedTable,
+        columnsFor(table),
+        target,
+      ),
+    };
+  });
+  const nameExcerpts = parentNameExcerpts(
+    references.map(({ parentName }) => parentName),
+  );
+  const outgoing = references.map(({ parentName, relation }) => {
+    const parentNameExcerpt = nameExcerpts.get(parentName);
+    return parentNameExcerpt === undefined
+      ? relation
+      : { ...relation, parentNameExcerpt };
   });
 
   const incoming: SnapshotForeignKey[] = [];
