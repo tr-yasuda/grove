@@ -33,6 +33,7 @@ import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
+import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
@@ -613,6 +614,16 @@ export function FileEditor(props: FileEditorProps) {
               <>
                 {formatting.toolbar}
                 <FileSnippets editorRef={editing} />
+                {/^application[^/]*\.properties$/.test(
+                  path.split("/").at(-1) ?? "",
+                ) && (
+                  <SpringProperties
+                    key={JSON.stringify([props.session, path])}
+                    session={props.session}
+                    path={path}
+                    editorRef={editing}
+                  />
+                )}
               </>
             )}
             {http.toolbar}

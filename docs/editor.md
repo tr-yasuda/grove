@@ -277,3 +277,18 @@ Grove の接続はセッションごとに1件で、同時に4件までです。
 Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、停止と再接続を操作します。
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。
+
+## Spring Boot の設定を補完する
+
+1. 作業ツリーで `application.properties` または `application-dev.properties` などを開きます。
+2. カーソルをキーか値に置いて **Spring Boot 設定候補** を開きます。Linux では `Ctrl+Space` でも開けます。IME がショートカットを使う環境ではツールバーのボタンを押してください。
+3. キーを選ぶ前に、メタデータに記載された型・説明・非推奨情報を確認できます。代替キーが表示されていれば、代替キーを挿入するボタンを使えます。値の候補はカーソルを区切り文字の後ろに置くと開けます。
+4. 候補を選ぶと編集中の本文に反映されます。キーの補完では既存の区切り文字と値を保ちます。変更を取り消すにはエディターで元に戻し、ディスクに反映するには **保存** を押します。
+
+対象ファイルが `src/main/resources` または `src/test/resources` にある場合、Grove はその `src` を含むディレクトリーをモジュールと判断します。この配置を使わない場合は最寄りの `pom.xml`、`build.gradle`、`build.gradle.kts` を探し、いずれもなければ対象ファイルと同じディレクトリーを使います。モジュール直下、リソースのルート、Maven の `target/classes`、Gradle の `build/resources/main`、`build/classes/java/main`、`build/classes/kotlin/main`、`build/tmp/kapt3/classes/main` にある `META-INF/spring-configuration-metadata.json` を読みます。`src/test/resources` のファイルでは同じモジュールのテスト用出力とテスト用リソースも読みます。
+
+モジュール直下の `META-INF` とリソースの `META-INF/additional-spring-configuration-metadata.json` で、ビルド前にも宣言を追加できます。値は静的な文字列、数値、真偽値と、カンマ区切りで表せる配列を補完します。値の候補に使うキーは完全一致を優先し、`demo.first-name` と `demo.firstName` のような表記の違いは、対応する宣言が一つの場合に扱います。整数や小数はメタデータの表記を保って挿入します。Grove はメタデータの読み取りだけを行います。依存 JAR、動的な値プロバイダー、実行時の環境変数、設定された値、メタデータ内の既定値は候補に使いません。
+
+候補がない場合は、このモジュールのメタデータが作成済みかを確認してください。ファイルが読めないと表示された場合は、JSON の構文、ファイルの配置、読み取るメタデータの合計が 8 MiB 以内かを確認してください。候補を開いてからメタデータやエディターの状態が変わった場合は、候補を閉じて開き直してください。設定ファイルの編集は残ります。
+
+[Spring Boot のメタデータ形式](https://docs.spring.io/spring-boot/specification/configuration-metadata/format.html) · [追加メタデータ](https://docs.spring.io/spring-boot/specification/configuration-metadata/annotation-processor.html#appendix.configuration-metadata.annotation-processor.adding-additional-metadata)

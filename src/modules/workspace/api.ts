@@ -39,6 +39,7 @@ import { bytecode, diagnose } from "../java/java.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
+import { readSpringConfiguration } from "../editor/springMetadata.ts";
 import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
@@ -149,6 +150,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     sqliteSnapshot: (id: string, path: string) =>
       queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
+    readSpringConfiguration: (id: string, path: string) =>
+      queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
     searchText: (

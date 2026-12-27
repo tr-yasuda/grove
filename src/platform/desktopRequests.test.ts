@@ -226,6 +226,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     plan: [{ kind: "start", limit: 0 }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
+    readSpringConfiguration: [sessionId, "../application.properties"],
     gitRevisionRefs: [],
     gitRevisionComparison: [sessionId, false, comment.target],
     gitRevisionFile: [sessionId, comment.base, comment.target, "../file", null],
@@ -254,6 +255,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    readSpringConfiguration: invalidPath,
     sqliteSnapshot: invalidPath,
     previewTextReplacement: invalidPath,
     snapshotFile: invalidPath,
