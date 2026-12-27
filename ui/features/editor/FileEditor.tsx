@@ -196,7 +196,7 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const tools = useInspection(props.session, path, editing);
+  const tools = useInspection(props.session, path, editing, props.projectFiles);
   const symbols = useFileSymbols(
     props.session,
     path,
