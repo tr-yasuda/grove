@@ -149,6 +149,7 @@ function App() {
     active,
     current,
     openView,
+    lineBookmarks,
     openWorktreeLocation,
     files,
     recentFiles,
@@ -361,7 +362,7 @@ function App() {
             </button>
           )}
         </div>
-        <div className="bar min-[800px]:flex-1 flex-wrap justify-end max-[800px]:w-full max-[800px]:gap-1 [&>button:not(.search)]:shrink-0">
+        <div className="bar min-[800px]:flex-1 flex-wrap justify-end max-[800px]:w-full max-[900px]:gap-1 max-[900px]:[&>button]:px-1 [&>button:not(.search)]:shrink-0">
           <button
             type="button"
             className="search"
@@ -423,7 +424,7 @@ function App() {
             onClick={() => action(scratchNotes)}
           >
             <ScratchIcon />
-            <span className="max-[800px]:hidden">{ja(scratchNotes)}</span>
+            <span className="max-[1100px]:hidden">{ja(scratchNotes)}</span>
           </button>
           <button
             type="button"
@@ -525,6 +526,7 @@ function App() {
             bookmarks={
               selectedSession && {
                 session: id,
+                lineBookmarks,
                 availableFiles: meta?.files,
                 checkingFiles: updating || canvas.comparing,
                 reportBackgroundFailure: (path, adding) => {

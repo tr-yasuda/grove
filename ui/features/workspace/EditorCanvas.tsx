@@ -149,6 +149,7 @@ export function EditorCanvas({
               before={preview.before}
               after={preview.after}
               location={canvas.fileLocation}
+              lineBookmarks={canvas.lineBookmarks}
               viewPosition={canvas.readEditorPosition}
               openLocation={canvas.openWorktreeLocation}
               split={split}
