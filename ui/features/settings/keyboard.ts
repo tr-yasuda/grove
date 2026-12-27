@@ -5,6 +5,7 @@ export const shortcuts = {
   "Docker Compose services": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
+  "Recent locations": "",
   "TODO & FIXME": "",
   Commands: "Ctrl+Shift+P",
   "New session": "Ctrl+Alt+N",

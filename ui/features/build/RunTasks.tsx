@@ -2,6 +2,7 @@ import { QuintTools, type QuintWorkspace } from "../quint/QuintTools.tsx";
 import type { Point } from "../../../src/store.ts";
 import { CompareJobs } from "./CompareJobs.tsx";
 import { CoverageReport } from "./CoverageReport.tsx";
+import { PnpmAuditReport } from "./PnpmAuditReport.tsx";
 import { XmlTestReport } from "./XmlTestReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
@@ -63,6 +64,7 @@ export function RunTasks({
       <h3>{tr("ビルド・テスト", "Build and test")}</h3>
       <CoverageReport key={id} id={id} />
       <XmlTestReport key={`xml-report-${id}`} id={id} />
+      <PnpmAuditReport key={`pnpm-audit-${id}`} id={id} />
       {quint && (
         <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
       )}

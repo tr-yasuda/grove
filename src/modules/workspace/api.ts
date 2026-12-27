@@ -40,8 +40,19 @@ import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
 import { readSpringConfiguration } from "../editor/springMetadata.ts";
+import {
+  matchSymbolConfigVersions,
+  readSymbolConfigFile,
+  type SymbolConfigVersion,
+} from "../editor/symbolConfigFiles.ts";
 import type { Store } from "../../store.ts";
 import * as git from "../../git.ts";
+import {
+  findNewSymbolSources,
+  verifySymbolSourceVersions,
+  readSymbolSource,
+  type SymbolSourceVersion,
+} from "../editor/symbolSourceFiles.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
@@ -154,6 +165,37 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
+    readSymbolConfig: (id: string, path: string) =>
+      queuedRead(id, (cwd) => readSymbolConfigFile(cwd, path)),
+    readSymbolSource: (id: string, path: string) =>
+      queuedRead(id, (cwd) => readSymbolSource(cwd, path)),
+    verifySymbolProject: (
+      id: string,
+      configs: readonly SymbolConfigVersion[],
+      sources: readonly SymbolSourceVersion[],
+      missing: readonly string[],
+    ) =>
+      queuedRead(id, async (cwd) => {
+        const configsCurrent = await matchSymbolConfigVersions(cwd, configs);
+        const sourceState = await verifySymbolSourceVersions(cwd, sources);
+        const added = await findNewSymbolSources(cwd, missing);
+        return {
+          current: configsCurrent && sourceState.current && added.length === 0,
+          added,
+          removed: sourceState.removed,
+        };
+      }),
+    verifySymbolConfigs: (
+      id: string,
+      configs: readonly SymbolConfigVersion[],
+      missing: readonly string[] = [],
+    ) =>
+      queuedRead(
+        id,
+        async (cwd) =>
+          (await matchSymbolConfigVersions(cwd, configs)) &&
+          (await findNewSymbolSources(cwd, missing)).length === 0,
+      ),
     searchText: (
       id: string,
       query: string,
@@ -180,9 +222,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         active.controller.abort();
     },
     readWorktreeLocation: (location: WorktreeLocation) =>
-      queuedRead(location.session, (cwd) =>
-        readWorktreeLocation(cwd, location),
-      ),
+      queuedRead(location.session, async (cwd) => {
+        const result = await readWorktreeLocation(cwd, location);
+        if (result && location.symbolConfigs) {
+          if (!(await matchSymbolConfigVersions(cwd, location.symbolConfigs)))
+            return { symbolConfigChanged: true as const };
+          if (
+            (
+              await findNewSymbolSources(
+                cwd,
+                location.symbolMissingSources ?? [],
+              )
+            ).length > 0
+          )
+            return { symbolScopeChanged: true as const };
+        }
+        return result;
+      }),
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);

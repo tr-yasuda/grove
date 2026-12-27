@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { read } from "../git/files.ts";
+import type { SymbolConfigVersion } from "./symbolConfigFiles.ts";
 
 export type WorktreeLocation = {
   session: string;
@@ -8,6 +9,8 @@ export type WorktreeLocation = {
   line: number;
   column?: number;
   version?: string;
+  symbolConfigs?: readonly SymbolConfigVersion[];
+  symbolMissingSources?: readonly string[];
 };
 
 export function isTextEditorPath(path: string) {
