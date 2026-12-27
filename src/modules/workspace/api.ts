@@ -13,6 +13,7 @@ import {
 } from "./checkpointHistory.ts";
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
+import { stashApi } from "./stash.ts";
 import {
   compareGitRevisions,
   gitRevisionFile,
@@ -65,9 +66,9 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     string,
     { id: string; requestId?: string; controller: AbortController }
   >();
-  async function ownedCwd(id: string) {
+  async function ownedCwd(id: string, signal?: AbortSignal) {
     const { cwd, repo } = store.get(id);
-    await git.assertOwner(cwd, repo);
+    await git.assertOwner(cwd, repo, undefined, undefined, signal);
     return cwd;
   }
   function assertCheckpoint(id: string, rev: string) {
@@ -113,6 +114,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     diagnose,
     impact: impactApi(store),
     ...partialApi(store, busy),
+    ...stashApi(ownedCwd),
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),

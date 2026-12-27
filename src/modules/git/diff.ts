@@ -1,10 +1,11 @@
 import { pathFields } from "./pathFields.ts";
-import { git, gitReadLocal, gitReadLocalText, gitText } from "./cli.ts";
+import { git, gitReadLocal } from "./cli.ts";
 import {
   revision,
   validatePath,
   text,
   assertEditorSize,
+  utf8,
 } from "./validation.ts";
 
 export async function changes(
@@ -14,19 +15,25 @@ export async function changes(
   includeVersions = false,
   source?:
     | "local-history"
+    | "stash"
     | "commit-comparison"
     | "commit-comparison-without-renames",
+  signal?: AbortSignal,
 ) {
-  const read = source ? gitReadLocal : git;
-  const commitComparison = source !== undefined && source !== "local-history";
+  const read = (args: string[]) =>
+    source ? gitReadLocal(cwd, args, { signal }) : git(cwd, args);
   const parts = pathFields(
-    await read(cwd, [
+    await read([
       "diff",
       "--raw",
       "--no-abbrev",
       "--no-ext-diff",
       "--no-textconv",
-      ...(commitComparison ? ["--ignore-submodules=none"] : []),
+      // The repository's diff.orderFile may exist only in another worktree.
+      ...(source === "stash" ? ["-O/dev/null"] : []),
+      ...(source && source !== "local-history"
+        ? ["--ignore-submodules=none"]
+        : []),
       source === "commit-comparison-without-renames" ? "--no-renames" : "-M",
       "-z",
       revision(base),
@@ -82,9 +89,14 @@ export async function changes(
   return result;
 }
 
-export async function content(cwd: string, rev: string, path: string) {
+export async function content(
+  cwd: string,
+  rev: string,
+  path: string,
+  localRead?: { signal?: AbortSignal },
+) {
   // A missing side of an addition/deletion is an empty diff buffer.
-  return (await readEntry(cwd, rev, path, "diff")).text;
+  return (await readEntry(cwd, rev, path, "diff", localRead)).text;
 }
 
 export async function commitFileContent(
@@ -121,21 +133,27 @@ async function readEntry(
   rev: string,
   path: string,
   purpose: "diagnostic" | "diff" | "history" | "commit-comparison",
+  localRead?: { signal?: AbortSignal },
 ) {
   validatePath(path);
   const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
-  const local = purpose === "history" || purpose === "commit-comparison";
-  const readText = local ? gitReadLocalText : gitText;
-  const read = local ? gitReadLocal : git;
-  const entry = await readText(cwd, [
-    ...options,
-    "ls-tree",
-    "--long",
-    "-z",
-    revision(rev),
-    "--",
-    path,
-  ]);
+  const local =
+    purpose === "history" ||
+    purpose === "commit-comparison" ||
+    localRead !== undefined;
+  const read = (args: string[]) =>
+    local ? gitReadLocal(cwd, args, localRead) : git(cwd, args);
+  const entry = utf8(
+    await read([
+      ...options,
+      "ls-tree",
+      "--long",
+      "-z",
+      revision(rev),
+      "--",
+      path,
+    ]),
+  );
   if (!entry) return { exists: false, text: "" };
   const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
   if (mode === "120000" && (purpose === "history" || purpose === "diagnostic"))
@@ -153,6 +171,6 @@ async function readEntry(
   return {
     exists: true,
     blob: id,
-    text: text(await read(cwd, [...options, "cat-file", "blob", id])),
+    text: text(await read([...options, "cat-file", "blob", id])),
   };
 }
