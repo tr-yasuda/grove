@@ -6,17 +6,20 @@ function createReaderFactory(
   indexedLimit: number,
   referenceLimit: number,
 ) {
+  const types = process.getBuiltinModule("node:util")!.types;
   const {
     isProxy,
     isStringObject,
     isTypedArray,
     isNativeError,
     isSharedArrayBuffer,
+    isArrayBuffer,
+    isDataView,
     isMap,
     isSet,
     isDate,
     isRegExp,
-  } = process.getBuiltinModule("node:util")!.types;
+  } = types;
   const bufferPrototype =
     process.getBuiltinModule("node:buffer")!.Buffer.prototype;
   const ownKeys = Reflect.ownKeys;
@@ -25,6 +28,7 @@ function createReaderFactory(
   const isArray = Array.isArray;
   const prototypeOf = Object.getPrototypeOf;
   const setPrototype = Object.setPrototypeOf;
+  const maxPrototypeDepth = 32;
 
   function captureGetter<T>(owner: object, key: PropertyKey) {
     return Function.prototype.call.bind(descriptor(owner, key)!.get!) as (
@@ -45,6 +49,15 @@ function createReaderFactory(
   const canGrow = descriptor(SharedArrayBuffer.prototype, "growable")?.get
     ? captureGetter<boolean>(SharedArrayBuffer.prototype, "growable")
     : () => false;
+  const arrayBufferBytes = captureGetter<number>(
+    ArrayBuffer.prototype,
+    "byteLength",
+  );
+  const sharedBufferBytes = captureGetter<number>(
+    SharedArrayBuffer.prototype,
+    "byteLength",
+  );
+  const dataViewBytes = captureGetter<number>(DataView.prototype, "byteLength");
   const mapSize = captureGetter<number>(Map.prototype, "size");
   const setSize = captureGetter<number>(Set.prototype, "size");
   const dateDescription = Function.prototype.call.bind(
@@ -70,6 +83,19 @@ function createReaderFactory(
         ]
       : [],
   );
+  const builtinNames = [
+    { matches: types.isPromise, name: "Promise" },
+    { matches: types.isWeakMap, name: "WeakMap" },
+    { matches: types.isWeakSet, name: "WeakSet" },
+    { matches: types.isNumberObject, name: "Number" },
+    { matches: types.isBooleanObject, name: "Boolean" },
+    { matches: types.isBigIntObject, name: "BigInt" },
+    { matches: types.isSymbolObject, name: "Symbol" },
+    { matches: types.isMapIterator, name: "MapIterator" },
+    { matches: types.isSetIterator, name: "SetIterator" },
+    { matches: types.isGeneratorObject, name: "Generator" },
+    { matches: types.isArgumentsObject, name: "Arguments" },
+  ];
   const stringValue = Function.prototype.call.bind(
     String.prototype.valueOf,
   ) as (value: object) => string;
@@ -103,7 +129,7 @@ function createReaderFactory(
     // Buffer.isBuffer uses instanceof, which can run a proxy trap on a
     // prototype or call a replaced Symbol.hasInstance.
     let prototype = prototypeOf(value);
-    for (let depth = 0; prototype && depth < 32; depth++) {
+    for (let depth = 0; prototype && depth < maxPrototypeDepth; depth++) {
       if (prototype === bufferPrototype) return true;
       if (isProxy(prototype)) return false;
       prototype = prototypeOf(prototype);
@@ -111,7 +137,36 @@ function createReaderFactory(
     return false;
   }
 
+  function ownDataValue(object: object, key: PropertyKey): unknown {
+    const property = descriptor(object, key);
+    if (property && hasOwn(property, "value")) return property.value;
+  }
+
+  function constructorName(value: object) {
+    let prototype = prototypeOf(value);
+    for (let depth = 0; prototype && depth < maxPrototypeDepth; depth++) {
+      if (isProxy(prototype)) return;
+      const constructor = ownDataValue(prototype, "constructor");
+      if (typeof constructor === "function" && !isProxy(constructor)) {
+        const name = ownDataValue(constructor, "name");
+        if (typeof name === "string" && name) return clip(name);
+      }
+      prototype = prototypeOf(prototype);
+    }
+  }
+
   function describeObject(value: object) {
+    if (isArrayBuffer(value)) return `ArrayBuffer(${arrayBufferBytes(value)})`;
+    if (isSharedArrayBuffer(value))
+      return `SharedArrayBuffer(${sharedBufferBytes(value)})`;
+    if (isDataView(value)) {
+      try {
+        return `DataView(${dataViewBytes(value)})`;
+      } catch {
+        // The native getter throws when the buffer was detached or shrunk.
+        return "DataView(0)";
+      }
+    }
     if (isMap(value)) return `Map(${mapSize(value)})`;
     if (isSet(value)) return `Set(${setSize(value)})`;
     if (isDate(value)) return dateDescription(value);
@@ -123,22 +178,41 @@ function createReaderFactory(
       }
       return clip(`/${regexpSource(value)}/${flags}`);
     }
-    return isNativeError(value) ? "Error" : "Object";
+    for (let index = 0; index < builtinNames.length; index++) {
+      const { matches, name } = builtinNames[index]!;
+      if (matches(value)) return name;
+    }
+    return (
+      constructorName(value) ?? (isNativeError(value) ? "Error" : "Object")
+    );
   }
 
   function indexed(value: object) {
-    if (isArray(value)) return { type: "Array", length: value.length };
+    // These records are read after the target can modify Object.prototype.
+    if (isArray(value))
+      return {
+        __proto__: null,
+        type: "Array",
+        length: value.length,
+        growable: false,
+      };
     if (isTypedArray(value)) {
       const buffer = typedBuffer(value);
       const name = typedName(value);
       return {
+        __proto__: null,
         type: name === "Uint8Array" && isBufferView(value) ? "Buffer" : name,
         length: typedLength(value),
         growable: isSharedArrayBuffer(buffer) && canGrow(buffer),
       };
     }
     if (isStringObject(value))
-      return { type: "String", length: stringValue(value).length };
+      return {
+        __proto__: null,
+        type: "String",
+        length: stringValue(value).length,
+        growable: false,
+      };
   }
 
   return function createReader() {

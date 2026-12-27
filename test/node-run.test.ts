@@ -417,6 +417,71 @@ test("未初期化の変数とスタック整形用の値を飛ばして残り�
   );
 });
 
+test("プロトタイプの getter があっても配列と String を展開できる", async (context) => {
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "let calls = 0;",
+      "function examine(payload) { debugger; return payload; }",
+      "for (const name of ['growable', 'reference', 'unavailable', 'value']) {",
+      "  Object.defineProperty(Object.prototype, name, { configurable: true, get() { calls++; return true; } });",
+      "}",
+      "examine({ array: [21], boxed: new String('a'), typed: new Uint8Array([22]) });",
+      "for (const name of ['growable', 'reference', 'unavailable', 'value']) delete Object.prototype[name];",
+      "console.log(calls);",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.frames[0]?.functionName).toBe("examine");
+    return pause!;
+  });
+
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const handle = variables?.find(({ name }) => name === "payload")?.handle;
+  expect(handle).toEqual(expect.any(String));
+  const expand = (handle: string) =>
+    api.inspectNodeValue(id, run.id, pause.id, 0, handle);
+  const payload = await expand(handle!);
+  const [array, boxed, typed] = payload?.properties ?? [];
+  expect(array).toEqual({
+    name: "array",
+    value: "Array(1)",
+    handle: expect.any(String),
+  });
+  expect(boxed).toEqual({
+    name: "boxed",
+    value: "String(1)",
+    handle: expect.any(String),
+  });
+  expect(typed).toEqual({
+    name: "typed",
+    value: "Uint8Array(1)",
+    handle: expect.any(String),
+  });
+  expect((await expand(typed!.handle!))?.properties[0]).toEqual({
+    name: "0",
+    value: "22",
+  });
+  expect((await expand(array!.handle!))?.properties[0]).toEqual({
+    name: "0",
+    value: "21",
+  });
+  expect((await expand(boxed!.handle!))?.properties[0]).toEqual({
+    name: "0",
+    value: '"a"',
+  });
+
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "0\n",
+      exitCode: 0,
+    }),
+  );
+});
+
 test("組み込み値の要約は差し替えた getter やメソッドを使わずに表示する", async (context) => {
   vi.stubEnv("TZ", "UTC");
   const { api, id, run } = await startDebug(
@@ -431,12 +496,39 @@ test("組み込み値の要約は差し替えた getter やメソッドを使わ
       "const otherBytes = new Uint8Array([3]);",
       "Object.setPrototypeOf(otherBytes, new Proxy({}, { getPrototypeOf() { calls.push('prototype'); return null; } }));",
       "const unexpected = () => { calls.push('unexpected'); return undefined; };",
+      "const raw = new ArrayBuffer(207);",
+      "const shared = new SharedArrayBuffer(10);",
+      "const view = new DataView(raw);",
+      "const detached = new ArrayBuffer(8);",
+      "const detachedView = new DataView(detached);",
+      "structuredClone(detached, { transfer: [detached] });",
+      "const promise = Promise.resolve(5);",
+      "const weakMap = new WeakMap();",
+      "const weakSet = new WeakSet();",
+      "const number = new Number(95);",
+      "const bool = new Boolean(false);",
+      "const integer = Object(10n);",
+      "const symbol = Object(Symbol('tag'));",
+      "const weakRef = new WeakRef({});",
+      "const error = new TypeError('example');",
+      "class Sample {}",
+      "const sample = new Sample();",
+      "const other = Object.create({ get constructor() { return unexpected(); } });",
+      "const named = Object.create({ constructor: new Proxy(function Untrusted() {}, { getOwnPropertyDescriptor: unexpected }) });",
+      "const nameGetter = function () {};",
+      "Object.defineProperty(nameGetter, 'name', { get: unexpected });",
+      "const unsafeName = Object.create({ constructor: nameGetter });",
+      "const proxyPrototype = Object.create(new Proxy({}, { getOwnPropertyDescriptor: unexpected }));",
+      "for (const value of [raw, shared, view, detachedView]) Object.defineProperty(value, 'byteLength', { get: unexpected });",
+      "for (const value of [number, bool, integer, symbol]) Object.defineProperty(value, 'valueOf', { get: unexpected });",
+      "Object.defineProperty(promise, 'then', { get: unexpected });",
+      "Object.defineProperty(sample, Symbol.toStringTag, { get: unexpected });",
       "for (const value of [map, set]) Object.defineProperty(value, 'size', { get: unexpected });",
       "for (const key of ['source', 'global', 'flags']) Object.defineProperty(pattern, key, { get: unexpected });",
       "Date.prototype.toString = unexpected;",
       "Object.defineProperty(Buffer, Symbol.hasInstance, { value: unexpected });",
       "function examine(payload) { debugger; return payload; }",
-      "examine({ map, set, date, pattern, bytes, otherBytes });",
+      "examine({ map, set, date, pattern, bytes, otherBytes, raw, shared, view, detachedView, promise, weakMap, weakSet, number, bool, integer, symbol, weakRef, error, sample, other, named, unsafeName, proxyPrototype });",
       "console.log(calls.length);",
     ].join("\n"),
   );
@@ -457,6 +549,24 @@ test("組み込み値の要約は差し替えた getter やメソッドを使わ
     ["pattern", "/example/g"],
     ["bytes", "Buffer(2)"],
     ["otherBytes", "Uint8Array(1)"],
+    ["raw", "ArrayBuffer(207)"],
+    ["shared", "SharedArrayBuffer(10)"],
+    ["view", "DataView(207)"],
+    ["detachedView", "DataView(0)"],
+    ["promise", "Promise"],
+    ["weakMap", "WeakMap"],
+    ["weakSet", "WeakSet"],
+    ["number", "Number"],
+    ["bool", "Boolean"],
+    ["integer", "BigInt"],
+    ["symbol", "Symbol"],
+    ["weakRef", "WeakRef"],
+    ["error", "TypeError"],
+    ["sample", "Sample"],
+    ["other", "Object"],
+    ["named", "Object"],
+    ["unsafeName", "Object"],
+    ["proxyPrototype", "Object"],
   ]);
   expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
   await vi.waitFor(() =>
