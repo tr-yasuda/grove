@@ -101,6 +101,7 @@ export async function start() {
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
+    void service.resetHttpMocks();
     service.resetReplacementPreview();
     service.resetGradleConfirmation();
     service.cancelReviewCoverage();

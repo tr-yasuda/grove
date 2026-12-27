@@ -1,9 +1,10 @@
 import { request as connect, type IncomingMessage } from "node:http";
 import type { Header, HttpRequest } from "./request.ts";
 
-const MAX_RESPONSE_BODY_BYTES = 256 * 1024;
+export const MAX_RESPONSE_BODY_BYTES = 256 * 1024;
 const MAX_RESPONSE_HEADER_BYTES = 16 * 1024;
 const HTTP_DEADLINE_MS = 10_000;
+export const unsupportedResponseControls = /(?![\t\r\n])\p{Cc}/u;
 
 type Response = {
   kind: "response";
@@ -36,7 +37,7 @@ function readBody(
             fatal: true,
             ignoreBOM: true,
           }).decode(Buffer.concat(chunks, size), { stream: truncated });
-          if (!/(?![\t\r\n])\p{Cc}/u.test(decoded)) body = decoded;
+          if (!unsupportedResponseControls.test(decoded)) body = decoded;
         } catch {
           // HTTP representation data can be binary or use a different charset.
         }

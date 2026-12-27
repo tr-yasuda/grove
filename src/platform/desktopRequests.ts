@@ -30,6 +30,10 @@ import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import {
+  httpMockResponseSchema,
+  httpMockRouteSchema,
+} from "../modules/http/mockDefinition.ts";
+import {
   languageServerConfiguration,
   languageServerFeature,
   languageServerPosition,
@@ -101,6 +105,10 @@ const requestSchemas = {
     z.string().max(MAX_HTTP_FILE_BYTES),
     z.int().positive(),
   ]),
+  httpMockStart: z.tuple([sessionId, httpMockRouteSchema]),
+  httpMockUpdate: z.tuple([sessionId, z.uuid(), httpMockResponseSchema]),
+  httpMockStatus: sessionRequest,
+  httpMockStop: z.tuple([sessionId, z.uuid()]),
   httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
   httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,

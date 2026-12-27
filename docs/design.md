@@ -5,7 +5,7 @@
 - [IntelliJ](https://www.jetbrains.com/help/idea/searching-everywhere.html) の横断検索、[Conductor](https://www.conductor.build/docs) の独立した作業領域、[VS Code](https://code.visualstudio.com/docs/sourcecontrol/staging-commits) のファイル単位の確認を参考にした。会話とレビューを左右に並べ、依頼したまま対象コードを追えるようにする。
 - Tauri + Rust なら配布サイズを抑えやすい。今回は Rust がなく、Linux WebKit と Chromium の差もあるため Electron + Node を採用。Monaco、PTY、SQLite、プロトコル試験を同じ言語で扱う。代償は配布サイズとChromiumの更新管理。ブラウザ常駐サーバー案はローカルシェルへのネットワーク経路を増やすため避ける。
 - CLI テキスト解析より、承認と thread ID を明示できる App Server を採用。各ターンのプロセスを独立させ、会話継続には保存した ID を使う。
-- 新規作業は必ず HEAD から分岐。元の未コミット差分を持ち込まない。履歴は private ref で保護した tree を参照。archive は表示だけを変更する。
+- 新規作業は必ず HEAD から分岐。元の未コミット差分を持ち込まない。履歴は private ref で保護した tree を参照。アーカイブ後も Git 履歴と作業ツリーを保持する。
 
 ## JFR の実行サンプル
 
@@ -48,7 +48,7 @@ SQLite のバージョン 4 ではセッションと登録途中の作業ツリ�
 
 ## 実装境界と状態遷移
 
-- `src/main.ts` と `desktop.ts` が Electron を起動する。renderer はローカルの配布物だけをロードし、Node 統合を無効化。preload が公開する invoke と購読を経由する。main は送信元フレーム・URL と公開メソッドを照合する。ポートを開かない。
+- `src/main.ts` と `desktop.ts` が Electron を起動する。renderer はローカルの配布物だけをロードし、Node 統合を無効化。preload が公開する invoke と購読を経由する。main は送信元フレーム・URL と公開メソッドを照合する。起動時にポートは開かず、[ローカル API モック](editor.md#ローカル-api-モックで応答を切り替える) を明示的に起動すると IPv4 ループバックで一時ポートを開く。
 - 起動後に一度でもターミナルを開いた場合は、言語設定を保存し、次回起動時に反映する。画面を再読み込みすると、非表示の端末が出力の受信確認を待ち続け、コマンドが停止するため。ターミナルを開く前の言語変更は、設定を保存した後に IPC で main に画面の再読み込みを依頼する。main は起動時と同じ配布ファイルを開く。renderer が起点のページ移動は拒否する。
 - `src/persistence/lease.ts` はセッション DB と別のファイルに排他トランザクションを保持する。通常の Electron singleton はテスト環境でソケットを開けなかった。SQLite によるプロファイル単位の排他なら、別プロセスの稼働中に復旧処理が走るのを防ぎ、強制終了後も OS がロックを解放する。ローカルディスクを想定。
 - `src/service.ts` は機能を組み合わせる。実行中のターンと終了待ちは `src/modules/execution/TurnCoordinator.ts`、Git 所有権を確認してから使うコマンドは `src/modules/workspace/api.ts` に集約。終了時は作成・保存・スナップショット記録が終わるまで DB を閉じない。
