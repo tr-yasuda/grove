@@ -382,6 +382,7 @@ export function useWorkspace() {
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
+    reportStaleResult: (message: string) => void = reportError,
   ) {
     if (!selectedSession || location.session !== id || signal?.aborted)
       return false;
@@ -405,7 +406,7 @@ export function useWorkspace() {
       opened = await call("readWorktreeLocation", location);
     } catch {
       if (isCurrent())
-        reportError(
+        reportStaleResult(
           tr(
             "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
             "Could not read the file. Check the worktree and search again.",
@@ -415,10 +416,28 @@ export function useWorkspace() {
     }
     if (!isCurrent()) return false;
     if (!opened) {
-      reportError(
+      reportStaleResult(
         tr(
           "ファイルが変更されたか、行が存在しません。再検索してください。",
           "The file changed or the line is missing. Search again.",
+        ),
+      );
+      return false;
+    }
+    if ("symbolConfigChanged" in opened) {
+      reportStaleResult(
+        tr(
+          "TypeScript の設定が変わりました。再検索してください。",
+          "The TypeScript configuration changed. Search again.",
+        ),
+      );
+      return false;
+    }
+    if ("symbolScopeChanged" in opened) {
+      reportStaleResult(
+        tr(
+          "TypeScript の検索対象が変わりました。再検索してください。",
+          "The TypeScript search scope changed. Search again.",
         ),
       );
       return false;
@@ -605,6 +624,7 @@ export function useWorkspace() {
       id,
       current,
       projectFiles: editing ? meta?.files : undefined,
+      projectRevision: editing ? meta?.rev : undefined,
       preview,
       previewReady,
       key,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -10,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Dialog } from "playwright";
 import { launchChromium } from "./chromium.ts";
 import { deferred } from "./deferred.ts";
@@ -52,6 +54,98 @@ try {
   writeFileSync(
     join(repository, "日本語", "zz-generated.js"),
     `import { describe } from "./文言";\n${" ".repeat(600)}${"describe();".repeat(5000)}\n`,
+  );
+  const aliasProject = join(repository, "alias-project");
+  for (const directory of ["src", "shared", "other", "config/types/env"])
+    mkdirSync(join(aliasProject, directory), { recursive: true });
+  writeFileSync(
+    join(aliasProject, "tsconfig.json"),
+    '{"files":[],"references":[{"path":"./tsconfig.app.json"}]}',
+  );
+  writeFileSync(
+    join(aliasProject, "tsconfig.app.json"),
+    '{"extends":"./config/local"}',
+  );
+  const aliasConfig = `{
+    // Resolve the local text module.
+    "compilerOptions": {
+      "allowJs": true,
+      "typeRoots": ["./types"],
+      "types": ["env"],
+      "paths": {
+        "@/*": ["../other/*"],
+        "@/messages": ["../absent/messages", "../shared/messages", "../other/messages"],
+      },
+    },
+    "files": ["../src/consumer.js"],
+    "include": ["../src/**/*.ts"],
+    "exclude": ["../src/excluded.ts", "../shared"],
+  }`;
+  writeFileSync(join(aliasProject, "config", "local.json"), aliasConfig);
+  writeFileSync(
+    join(aliasProject, "config", "types", "env", "index.d.ts"),
+    "declare const localLabel: string;\n",
+  );
+  writeFileSync(
+    join(aliasProject, "src", "main.ts"),
+    'import { title } from "@/messages";\nexport const titleText = title();\nexport const typedLabel = localLabel.toUpperCase();\n',
+  );
+  for (const file of ["consumer.js", "excluded.ts"])
+    writeFileSync(
+      join(aliasProject, "src", file),
+      'import { title } from "@/messages";\nexport const sharedTitle = title();\n',
+    );
+  writeFileSync(
+    join(aliasProject, "shared", "messages.ts"),
+    'export const title = () => "Project title";\n',
+  );
+  writeFileSync(
+    join(aliasProject, "other", "messages.ts"),
+    "export const title = (value: number) => String(value);\n",
+  );
+  const compilerTrace = execFileSync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../node_modules/typescript/bin/tsc", import.meta.url),
+      ),
+      "-p",
+      join(aliasProject, "tsconfig.app.json"),
+      "--noEmit",
+      "--traceResolution",
+      "--listFiles",
+    ],
+    { encoding: "utf8" },
+  ).replaceAll("\\", "/");
+  assert.match(
+    compilerTrace,
+    /Module name '@\/messages' was successfully resolved to '.*alias-project\/shared\/messages\.ts'/,
+  );
+  assert.match(compilerTrace, /alias-project\/src\/consumer\.js/m);
+  assert.match(
+    compilerTrace,
+    /alias-project\/config\/types\/env\/index\.d\.ts/m,
+  );
+  assert.doesNotMatch(compilerTrace, /alias-project\/src\/excluded\.ts/);
+  const reuseLimit = join(repository, "reuse-limit");
+  mkdirSync(join(reuseLimit, "src"), { recursive: true });
+  mkdirSync(join(reuseLimit, "lib", "second"), { recursive: true });
+  writeFileSync(
+    join(reuseLimit, "tsconfig.json"),
+    '{"files":["src/main.ts"],"compilerOptions":{"module":"nodenext","paths":{"@/*":["./lib/*"]}}}',
+  );
+  writeFileSync(
+    join(reuseLimit, "src", "main.ts"),
+    'import { consume } from "@/first";\nexport const result = consume(42);\nexport const kept: string = 42;\n',
+  );
+  const largeComment = "/*" + " ".repeat(1_100_000) + "*/\n";
+  writeFileSync(
+    join(reuseLimit, "lib", "first.ts"),
+    largeComment + "export function consume(value: number) { return value; }\n",
+  );
+  writeFileSync(
+    join(reuseLimit, "lib", "second", "index.ts"),
+    largeComment + "export function consume(value: string) { return value; }\n",
   );
   const temporaryModelPath = "__grove-symbols-1";
   mkdirSync(join(repository, temporaryModelPath, temporaryModelPath), {
@@ -131,6 +225,13 @@ try {
         resume: ReturnType<typeof deferred<void>>;
       }
     | undefined;
+  const delayedNavigation = new Map<
+    string,
+    {
+      started: ReturnType<typeof deferred<void>>;
+      resume: ReturnType<typeof deferred<void>>;
+    }
+  >();
   await page.exposeFunction(
     "invoke",
     async (method: string, ...args: unknown[]) => {
@@ -147,10 +248,30 @@ try {
         wait.started.resolve();
         await wait.resume.promise;
       }
+      const delayed = delayedNavigation.get(method);
+      if (delayed) {
+        delayed.started.resolve();
+        await delayed.resume.promise;
+      }
       return Reflect.apply(operation, service.api, args);
     },
   );
   await page.addInitScript((id) => {
+    const projectWorkers = new Set<Worker>();
+    const OriginalWorker = window.Worker;
+    window.Worker = class extends OriginalWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (String(url).includes("symbolProject.worker"))
+          projectWorkers.add(this);
+      }
+
+      terminate() {
+        projectWorkers.delete(this);
+        super.terminate();
+      }
+    };
+    Reflect.set(window, "activeTypeScriptProjects", () => projectWorkers.size);
     if (localStorage.getItem("current") === null) {
       localStorage.setItem(
         "bindings",
@@ -163,7 +284,15 @@ try {
         JSON.stringify("__grove-symbols-1/__grove-symbols-1/file.ts"),
       );
     }
-    window.grove = { invoke: window.invoke, on: () => () => {} };
+    window.grove = {
+      invoke: async (method, ...args) => {
+        const result = await window.invoke(method, ...args);
+        if (method === "verifySymbolConfigs")
+          document.dispatchEvent(new Event("test-symbol-config-verified"));
+        return result;
+      },
+      on: () => () => {},
+    };
   }, session.id);
   async function openSource(path: string) {
     await page.keyboard.press("Shift");
@@ -211,6 +340,7 @@ try {
     name: "日本語/long.ts:1:7 の行へ移動",
   });
   await jumpToStart.click();
+  await definition.waitFor({ state: "hidden" });
   assert.equal(
     await page
       .getByText("エディターの表示範囲外の一致", { exact: false })
@@ -333,6 +463,255 @@ try {
     .waitFor({ state: "hidden" });
   await openSource("日本語/main.ts");
 
+  appendFileSync(
+    join(session.cwd, "alias-project", "src", "main.ts"),
+    "export const visibleError: string = 42;\nexport const invalidCall = title(42);\nexport const draftFlag: boolean = true;\n",
+  );
+  await openSource("alias-project/src/main.ts");
+  const issues = page.getByTestId("issues");
+  const problems = page.getByRole("region", { name: "問題" });
+  const inheritedConfig = join(
+    session.cwd,
+    "alias-project",
+    "config",
+    "local.json",
+  );
+  await issues.click();
+  await problems
+    .getByText(/Type 'number' is not assignable to type 'string'/)
+    .waitFor();
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  assert.equal(
+    await problems.getByText(/Cannot find name 'localLabel'/).count(),
+    0,
+  );
+  const aliasSource = "alias-project/src/main.ts";
+  const savedAliasSource = await service.api.read(session.id, aliasSource);
+  await code.getByText("draftFlag", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("e");
+  const draftDiagnostic = problems.getByText(/Cannot find name 'truee'/);
+  await draftDiagnostic.waitFor();
+  assert.equal(
+    await service.api.read(session.id, aliasSource),
+    savedAliasSource,
+  );
+  await page.keyboard.press("Control+z");
+  await draftDiagnostic.waitFor({ state: "hidden" });
+  await page.getByText("保存済み", { exact: true }).waitFor();
+  assert.equal(
+    await service.api.read(session.id, aliasSource),
+    savedAliasSource,
+  );
+  const dependency = "alias-project/shared/messages.ts";
+  const dependencyFile = join(session.cwd, dependency);
+  const savedDependency = await service.api.read(session.id, dependency);
+  writeFileSync(
+    dependencyFile,
+    "export const title = (value: number) => String(value);\n",
+  );
+  await problems.getByText(/Expected 1 arguments, but got 0/).waitFor();
+  writeFileSync(dependencyFile, savedDependency);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  const unresolvedAlias = problems.getByText(/Cannot find module.*@\/messages/);
+  assert.equal(await unresolvedAlias.count(), 0);
+  writeFileSync(dependencyFile, Buffer.from([0xff]));
+  await unresolvedAlias.waitFor();
+  writeFileSync(dependencyFile, savedDependency);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  writeFileSync(dependencyFile, "/*" + " ".repeat(2_100_000) + "*/");
+  await unresolvedAlias.waitFor();
+  writeFileSync(dependencyFile, savedDependency);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+
+  await code.getByText("title", { exact: true }).nth(1).click();
+  await findDefinition.click();
+  const aliasDefinition = definition.getByRole("button", {
+    name: "alias-project/shared/messages.ts:1:14 の行へ移動",
+    exact: true,
+  });
+  await aliasDefinition.waitFor();
+  const preferredPath = join(
+    session.cwd,
+    "alias-project",
+    "absent",
+    "messages.ts",
+  );
+  mkdirSync(join(session.cwd, "alias-project", "absent"));
+  writeFileSync(
+    preferredPath,
+    "export const title = (value: boolean) => String(value);\n",
+  );
+  await aliasDefinition.click();
+  await definition
+    .getByRole("alert")
+    .filter({
+      hasText: "TypeScript の検索対象が変わりました。再検索してください。",
+    })
+    .waitFor();
+  await problems
+    .getByText(
+      /Argument of type 'number' is not assignable to parameter of type 'boolean'/,
+    )
+    .waitFor();
+  await code.getByText("title", { exact: true }).nth(1).click();
+  await findDefinition.click();
+  await definition
+    .getByText("alias-project/absent/messages.ts:1:14", { exact: true })
+    .waitFor();
+  assert.equal(await definition.getByRole("alert").count(), 0);
+  rmSync(preferredPath);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  writeFileSync(inheritedConfig, "{");
+  await unresolvedAlias.waitFor();
+  writeFileSync(inheritedConfig, aliasConfig);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  assert.equal(await unresolvedAlias.count(), 0);
+  await issues.click();
+  await code.getByText("title", { exact: true }).nth(1).click();
+  await findReferences.click();
+  await definition
+    .getByText("検索範囲 · alias-project/tsconfig.app.json", { exact: true })
+    .waitFor();
+  await definition
+    .getByText("alias-project/src/consumer.js:2:28", { exact: true })
+    .waitFor();
+  assert.equal(
+    await definition.getByText(/alias-project\/(other|src\/excluded)/).count(),
+    0,
+  );
+  await page.waitForFunction(
+    () => Reflect.get(window, "activeTypeScriptProjects")() === 1,
+  );
+  if (screenshot) await page.screenshot({ path: `${screenshot}-alias-ja.png` });
+  await findDefinition.click();
+  await aliasDefinition.waitFor();
+  writeFileSync(
+    inheritedConfig,
+    aliasConfig.replace("../shared/messages", "../other/messages"),
+  );
+  await page.setViewportSize({ width: 1020, height: 660 });
+  await aliasDefinition.click();
+  const changedConfig = "TypeScript の設定が変わりました。再検索してください。";
+  await definition
+    .getByRole("alert")
+    .filter({ hasText: changedConfig })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: new RegExp(changedConfig) }).count(),
+    0,
+  );
+  await aliasDefinition.click({ trial: true });
+  await findDefinition.click({ trial: true });
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-alias-stale-ja-narrow.png` });
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await code.getByText("titleText", { exact: true }).waitFor();
+  await issues.click();
+  await problems.getByText(/Expected 1 arguments, but got 0/).waitFor();
+  assert.equal(
+    await problems.getByText(/Expected 0 arguments, but got 1/).count(),
+    0,
+  );
+  await problems
+    .getByText(/Type 'number' is not assignable to type 'string'/)
+    .waitFor();
+  await issues.click();
+  await findDefinition.click();
+  await definition
+    .getByRole("button", {
+      name: "alias-project/other/messages.ts:1:14 の行へ移動",
+      exact: true,
+    })
+    .waitFor();
+  writeFileSync(inheritedConfig, aliasConfig);
+  await findReferences.click();
+  const localAliasReference = definition.getByRole("button", {
+    name: "alias-project/src/main.ts:2:26 の行へ移動",
+    exact: true,
+  });
+  await localAliasReference.waitFor();
+  const nearerConfig = join(
+    session.cwd,
+    "alias-project",
+    "src",
+    "tsconfig.json",
+  );
+  writeFileSync(
+    nearerConfig,
+    '{"files":["./main.ts"], "compilerOptions":{"paths":{"@/*":["../other/*"]}}}',
+  );
+  await localAliasReference.click();
+  await definition
+    .getByRole("alert")
+    .filter({
+      hasText:
+        "TypeScript の検索範囲を確認できませんでした。再検索してください。",
+    })
+    .waitFor();
+  await localAliasReference.waitFor();
+  writeFileSync(nearerConfig, '{"include":["../../tools/*.ts"]}');
+  await findDefinition.click();
+  await definition
+    .getByText(
+      "alias-project/src/tsconfig.json の検索対象が上限を超えたため、このファイルを含むか確認できませんでした。",
+      { exact: true },
+    )
+    .waitFor();
+  assert.equal(await definition.getByRole("listitem").count(), 0);
+  await issues.click();
+  await unresolvedAlias.waitFor();
+  rmSync(nearerConfig);
+  await problems.getByText(/Expected 0 arguments, but got 1/).waitFor();
+  assert.equal(await unresolvedAlias.count(), 0);
+  await issues.click();
+  await findReferences.click();
+  await localAliasReference.waitFor();
+  await aliasDefinition.waitFor();
+  const firstMove = { started: deferred<void>(), resume: deferred<void>() };
+  const secondMove = { started: deferred<void>(), resume: deferred<void>() };
+  delayedNavigation.set("verifySymbolConfigs", firstMove);
+  delayedNavigation.set("readWorktreeLocation", secondMove);
+  const localResult = await page.evaluateHandle(() => ({
+    reply: new Promise<void>((resolve) => {
+      document.addEventListener(
+        "test-symbol-config-verified",
+        () => queueMicrotask(() => queueMicrotask(resolve)),
+        { once: true },
+      );
+    }),
+  }));
+  async function waitForMove(result: Promise<void>) {
+    await Promise.race([
+      result,
+      new Promise<never>((_, reject) => {
+        setTimeout(
+          () => reject(new Error("行への移動が時間内に進みませんでした。")),
+          8_000,
+        ).unref();
+      }),
+    ]);
+  }
+  try {
+    await localAliasReference.click();
+    await waitForMove(firstMove.started.promise);
+    await aliasDefinition.click();
+    await waitForMove(secondMove.started.promise);
+    firstMove.resume.resolve();
+    await waitForMove(localResult.evaluate(({ reply }) => reply));
+    assert.equal(await definition.count(), 1);
+    secondMove.resume.resolve();
+    await definition.waitFor({ state: "hidden" });
+  } finally {
+    firstMove.resume.resolve();
+    secondMove.resume.resolve();
+    delayedNavigation.clear();
+    await localResult.dispose();
+  }
+  await code.filter({ hasText: '"Project title"' }).waitFor();
+  await openSource("日本語/main.ts");
+
   await code.getByText("hint", { exact: true }).last().click();
   await findDefinition.click();
   await definition
@@ -347,9 +726,10 @@ try {
   const definitionPath = join(session.cwd, "日本語", "文言.ts");
   writeFileSync(definitionPath, `// New line\n${definitionText}`);
   await openDefinition.click();
-  await page
-    .getByRole("button", {
-      name: /ファイルが変更されたか、行が存在しません。再検索してください。/,
+  await definition
+    .getByRole("alert")
+    .filter({
+      hasText: "ファイルが変更されたか、行が存在しません。再検索してください。",
     })
     .waitFor();
   await code.getByText("greeting", { exact: true }).waitFor();
@@ -465,6 +845,9 @@ try {
     .getByText('export const describe = () => "Good morning";', { exact: true })
     .waitFor();
   assert.equal(await definition.getByText(/=> "Hello"/).count(), 0);
+  await page.waitForFunction(
+    () => Reflect.get(window, "activeTypeScriptProjects")() === 0,
+  );
 
   await page.getByTestId("settings").click();
   await page.getByLabel("言語 / Language", { exact: true }).selectOption("en");
@@ -591,6 +974,77 @@ try {
       .waitFor();
     assert.equal(await englishResults.getByRole("listitem").count(), 0);
   }
+
+  await openSource("alias-project/src/main.ts");
+  await code.getByText("title", { exact: true }).last().click();
+  const findEnglishDefinition = page.getByRole("button", {
+    name: "Find definition",
+    exact: true,
+  });
+  await findEnglishDefinition.click();
+  const englishAliasDefinition = englishResults.getByRole("button", {
+    name: "Go to alias-project/shared/messages.ts:1:14",
+    exact: true,
+  });
+  await englishAliasDefinition.waitFor();
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-alias-en-narrow.png` });
+  const englishConfigPath = join(
+    other.cwd,
+    "alias-project",
+    "config",
+    "local.json",
+  );
+  writeFileSync(
+    englishConfigPath,
+    aliasConfig.replace("../shared/messages", "../other/messages"),
+  );
+  await englishAliasDefinition.click();
+  const changedEnglishConfig =
+    "The TypeScript configuration changed. Search again.";
+  await englishResults
+    .getByRole("alert")
+    .filter({ hasText: changedEnglishConfig })
+    .waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: new RegExp(changedEnglishConfig) })
+      .count(),
+    0,
+  );
+  await englishAliasDefinition.click({ trial: true });
+  await findEnglishDefinition.click({ trial: true });
+  if (screenshot)
+    await page.screenshot({ path: `${screenshot}-alias-stale-en-narrow.png` });
+  await findEnglishDefinition.click();
+  await englishResults
+    .getByRole("button", {
+      name: "Go to alias-project/other/messages.ts:1:14",
+      exact: true,
+    })
+    .waitFor();
+  assert.equal(await englishResults.getByRole("alert").count(), 0);
+
+  await openSource("reuse-limit/src/main.ts");
+  await issues.click();
+  const enProblems = page.getByRole("region", { name: "Problems" });
+  await enProblems
+    .getByText(/Type 'number' is not assignable to type 'string'/)
+    .waitFor();
+  await code.getByText("consume", { exact: true }).first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  for (let character = 0; character < "first".length; character++)
+    await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.insertText("second");
+  await enProblems
+    .getByText(
+      /Argument of type 'number' is not assignable to parameter of type 'string'/,
+    )
+    .waitFor();
+  await page.keyboard.press("Control+z");
+  await page.getByText("Saved", { exact: true }).waitFor();
 
   await page
     .getByRole("region", { name: "Session list" })

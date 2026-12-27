@@ -108,6 +108,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
+    readSymbolConfig: [sessionId, "../tsconfig.json"],
+    readSymbolSource: [sessionId, "../source.ts"],
+    verifySymbolProject: [
+      sessionId,
+      [],
+      [{ path: "../source.ts", version: comment.base }],
+      [],
+    ],
+    verifySymbolConfigs: [
+      sessionId,
+      [{ path: "../tsconfig.json", version: null }],
+    ],
     sqliteSnapshot: [sessionId, "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     searchTodos: [
@@ -161,6 +173,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    readSymbolConfig: invalidPath,
+    readSymbolSource: invalidPath,
+    verifySymbolProject: invalidPath,
+    verifySymbolConfigs: invalidPath,
     sqliteSnapshot: invalidPath,
     snapshotFile: invalidPath,
     testSource: invalidPath,

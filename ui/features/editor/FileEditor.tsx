@@ -1,3 +1,4 @@
+import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type { TextMatch } from "../../../src/modules/workspace/searchText.ts";
 import {
@@ -48,6 +49,7 @@ export type OpenEditorLocation = (
   location: WorktreeLocation,
   excerpt: EditorLocation["excerpt"],
   signal: AbortSignal,
+  reportStaleResult?: (message: string) => void,
 ) => Promise<boolean>;
 
 export type FileEditorProps = {
@@ -55,6 +57,7 @@ export type FileEditorProps = {
   path: string;
   after: string;
   projectFiles?: readonly string[];
+  projectRevision?: string;
   location?: EditorLocation;
   openLocation: OpenEditorLocation;
   onSave?: (text: string) => Promise<void>;
@@ -294,6 +297,16 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [lang, path, clearSymbols]);
+  useLayoutEffect(() => {
+    const model = editing.current?.getModel();
+    if (!model || (lang !== "typescript" && lang !== "javascript")) return;
+    return monitorTypeScriptDiagnostics(
+      model,
+      props.session,
+      path,
+      props.projectFiles,
+    );
+  }, [lang, path, props.session, props.projectFiles, props.projectRevision]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
