@@ -57,7 +57,7 @@ export async function inspectJUnitReport(
     name: t("ビルド・テスト", "Build & test"),
   });
   const reportButton = dialog.getByRole("button", {
-    name: t("JUnit XML レポート", "JUnit XML report"),
+    name: t("XML テストレポート", "XML test report"),
   });
   await page.keyboard.press("Tab");
   assert(
@@ -66,7 +66,7 @@ export async function inspectJUnitReport(
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   const path = dialog.getByRole("textbox", {
-    name: t("JUnit XML のパス", "JUnit XML path"),
+    name: t("XML レポートのパス", "XML report path"),
   });
   assert(await path.evaluate((input) => input === document.activeElement));
 
@@ -143,7 +143,7 @@ export async function inspectJUnitReport(
         '<testsuite><testcase name="latest result"/></testsuite>',
       );
       await dialog
-        .getByRole("button", { name: "JUnit XML を再読み込み" })
+        .getByRole("button", { name: "XML を再読み込み" })
         .press("Enter");
       await dialog.getByText("latest result", { exact: true }).waitFor();
       assert.equal(await dialog.getByText("rejectsNegativeAmount").count(), 0);

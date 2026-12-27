@@ -1,5 +1,5 @@
 import { assertOwner } from "./worktrees.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import {
   type FileHandle,
@@ -10,7 +10,7 @@ import {
   rename,
   rm,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { withWorktreeLock } from "./serialize.ts";
 import { validatePath, text, assertEditorSize } from "./validation.ts";
 
@@ -31,6 +31,27 @@ export async function checked(cwd: string, path: string) {
 
 function sameInode(current: Stats, original: Stats) {
   return current.dev === original.dev && current.ino === original.ino;
+}
+
+export function renamedFileIdentity(stat: Stats) {
+  // A rename changes ctime. Compare it separately when the name has not moved.
+  const { dev, ino, size, mode, mtimeMs } = stat;
+  return createHash("sha256")
+    .update(JSON.stringify([dev, ino, size, mode, mtimeMs]))
+    .digest("hex");
+}
+
+export function fileBirthIdentity(stat: Stats) {
+  const { dev, ino, birthtimeMs, uid } = stat;
+  return createHash("sha256")
+    .update(JSON.stringify([dev, ino, birthtimeMs, uid]))
+    .digest("hex");
+}
+
+export function fileIdentity(stat: Stats) {
+  return createHash("sha256")
+    .update(JSON.stringify([renamedFileIdentity(stat), stat.ctimeMs]))
+    .digest("hex");
 }
 
 export function sameVersion(current: Stats, original: Stats) {
@@ -118,14 +139,26 @@ export async function write(
   });
 }
 
+type SaveChecks = {
+  staging?: { directory: string; identity: string; name: string };
+  created?: (stat: Stats) => void;
+  renamed?: (stat: Stats) => void;
+  expectedStat?: Stats;
+  prepared?: (stat: Stats) => void;
+  verify?: () => Promise<void>;
+  beforeRename?: () => void;
+};
+
 export async function saveUnderLock(
   cwd: string,
   path: string,
   expected: string,
   value: string,
-  beforeRename?: () => void,
+  checks: SaveChecks = {},
 ) {
   const { file, stat } = await checked(cwd, path);
+  if (checks.expectedStat && !sameVersion(stat, checks.expectedStat))
+    throw changedBeforeSave();
   await access(file, constants.W_OK);
   const bytes = Buffer.from(value);
   if (text(bytes) !== value)
@@ -138,11 +171,61 @@ export async function saveUnderLock(
           constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
         )
       : undefined;
+  let stagingParent: FileHandle | undefined;
   try {
-    await replaceFile(cwd, path, expected, bytes, file, stat, beforeRename);
+    const pinned = parent ? `/proc/self/fd/${parent.fd}` : undefined;
+    const target = pinned ? join(pinned, basename(file)) : file;
+    const staging = checks.staging;
+    if (staging && process.platform === "linux")
+      stagingParent = await open(
+        staging.directory,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+    const stagedParent = stagingParent
+      ? `/proc/self/fd/${stagingParent.fd}`
+      : staging?.directory;
+    const temporary = join(
+      stagedParent ?? dirname(target),
+      staging?.name ?? `.ade-${randomUUID()}`,
+    );
+    const verifyParents = async () => {
+      if (pinned && (await realpath(pinned)) !== directory)
+        throw Error("保存先のディレクトリーが変更されました。");
+      if (staging && stagedParent) {
+        const current = stagingParent
+          ? await stagingParent.stat()
+          : await lstat(staging.directory);
+        if (
+          !current.isDirectory() ||
+          current.dev !== stat.dev ||
+          fileBirthIdentity(current) !== staging.identity ||
+          (await realpath(stagedParent)) !== staging.directory
+        )
+          throw Error(
+            "保存用のディレクトリーが変更されたか、別のファイルシステムにあります。",
+          );
+      }
+    };
+    await verifyParents();
+    await replaceFile(
+      cwd,
+      path,
+      expected,
+      bytes,
+      target,
+      temporary,
+      stat,
+      checks,
+      verifyParents,
+    );
     if (parent) await syncDirectory(parent);
+    if (stagingParent) await syncDirectory(stagingParent);
   } finally {
-    await parent?.close();
+    try {
+      await stagingParent?.close();
+    } finally {
+      await parent?.close();
+    }
   }
 }
 
@@ -160,16 +243,23 @@ async function syncDirectory(parent: FileHandle) {
   }
 }
 
+function changedBeforeSave() {
+  return Error(
+    "ファイルが外部で変更されました。編集内容をコピーして開き直し、変更を確認してください。",
+  );
+}
+
 async function replaceFile(
   cwd: string,
   path: string,
   expected: string,
   bytes: Buffer,
   file: string,
+  temporaryPath: string,
   original: Stats,
-  beforeRename?: () => void,
+  checks: SaveChecks,
+  verifyParent: () => Promise<void>,
 ) {
-  const temporaryPath = join(dirname(file), `.ade-${randomUUID()}`);
   const temporary = await open(temporaryPath, "wx", 0o600);
   let created: Stats | undefined;
   let committed = false;
@@ -177,6 +267,7 @@ async function replaceFile(
     let prepared: Stats;
     try {
       created = await temporary.stat();
+      checks.created?.(created);
       await temporary.writeFile(bytes);
       await temporary.chmod(original.mode & 0o777);
       prepared = await temporary.stat();
@@ -184,6 +275,9 @@ async function replaceFile(
     } finally {
       await temporary.close();
     }
+    checks.prepared?.(prepared);
+    await checks.verify?.();
+    await verifyParent();
     // Recheck both names after the content comparison, including permissions.
     // These checks narrow the race with external writers, not an atomic CAS.
     const currentText = await read(cwd, path);
@@ -191,18 +285,24 @@ async function replaceFile(
       lstat(file),
       lstat(temporaryPath),
     ]);
-    if (currentText !== expected || !sameVersion(current, original)) {
-      throw new Error(
-        "ファイルが外部で変更されました。編集内容をコピーして開き直し、変更を確認してください。",
-      );
-    }
+    if (currentText !== expected || !sameVersion(current, original))
+      throw changedBeforeSave();
     if (!sameVersion(staged, prepared))
       throw new Error(
         "一時ファイルが外部で変更されたため、保存を中止しました。",
       );
-    beforeRename?.();
+    checks.beforeRename?.();
     await rename(temporaryPath, file);
     committed = true;
+    if (checks.renamed) {
+      const saved = await lstat(file);
+      if (
+        saved.nlink !== 1 ||
+        renamedFileIdentity(saved) !== renamedFileIdentity(prepared)
+      )
+        throw changedBeforeSave();
+      checks.renamed(saved);
+    }
   } finally {
     if (!committed && created) {
       const remaining = await lstat(temporaryPath).catch(

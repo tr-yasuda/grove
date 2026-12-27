@@ -82,11 +82,17 @@ export async function start() {
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
   );
-  function resetEditorRequests() {
+  function resetRendererRequests() {
     service.cancelEslintChecks();
+    service.cancelKotlinChecks();
+    service.cancelPrettierFormats();
+    service.cancelNodeRuns();
     service.resetHttpRequests();
+    service.resetReplacementPreview();
+    service.cancelComposeRequests();
+    service.resetLanguageServers();
   }
-  wc.on("did-navigate", resetEditorRequests);
+  wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
@@ -126,8 +132,14 @@ export async function start() {
         key === "reanchor" ||
         key === "createCandidates" ||
         key === "reviewCandidate" ||
+        key === "stageConflict" ||
         key === "partialApply" ||
         key === "partialUndo" ||
+        key === "previewTextReplacement" ||
+        key === "applyTextReplacement" ||
+        key === "textReplacementStatus" ||
+        key === "readTextReplacementBackup" ||
+        key === "restoreTextReplacement" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
@@ -148,21 +160,20 @@ export async function start() {
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
   win.on("close", (e) => {
+    const running = service.tasks.size > 0 || service.hasActiveNodeRuns;
     discardKnownOutcomes = !service.tasks.size && service.hasPendingOutcomes;
     if (
       !confirmedCrashClose &&
-      (service.tasks.size || service.hasPendingOutcomes) &&
+      (running || service.hasPendingOutcomes) &&
       dialog.showMessageBoxSync(win, {
         type: "warning",
-        message: service.tasks.size
+        message: running
           ? dialogText("実行中のタスクを中断して終了しますか？")
           : dialogText("実行結果を保存せずに終了しますか？"),
         detail: pendingWarning(),
         buttons: [
           dialogText("作業に戻る"),
-          service.tasks.size
-            ? dialogText("中断して終了")
-            : dialogText("保存せずに終了"),
+          running ? dialogText("中断して終了") : dialogText("保存せずに終了"),
         ],
         defaultId: 0,
         cancelId: 0,
@@ -171,7 +182,7 @@ export async function start() {
       e.preventDefault();
   });
   wc.on("render-process-gone", (_, details) => {
-    resetEditorRequests();
+    resetRendererRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
     const hasRunningTasks = service.tasks.size > 0;
     const choice = dialog.showMessageBoxSync(win, {

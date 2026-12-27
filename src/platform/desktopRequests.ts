@@ -1,12 +1,17 @@
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
+import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
+import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection } from "../modules/java/java.ts";
+import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
   searchTextCursor,
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
 import { actionSchema } from "../modules/github/actions.ts";
@@ -20,6 +25,12 @@ import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import {
+  languageServerConfiguration,
+  languageServerFeature,
+  languageServerPosition,
+  languageServerSnapshot,
+} from "../modules/lsp/contracts.ts";
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -74,6 +85,9 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  composeStatus: z.tuple([sessionId, z.uuid()]),
+  composeCancel: z.tuple([sessionId, z.uuid()]),
+  composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
   httpPreview: z.tuple([
     sessionId,
     checkoutPath,
@@ -169,6 +183,49 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  checkKotlin: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(KOTLIN_INPUT_MAX_BYTES),
+  ]),
+  cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
+  cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
+  startNodeRun: z.tuple([sessionId, z.uuid()]),
+  nodeRunState: sessionRequest,
+  moveNodeRun: z.tuple([sessionId, z.uuid(), z.uuid(), nodeDebugMove]),
+  inspectNodeFrame: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.int().nonnegative(),
+  ]),
+  stopNodeRun: z.tuple([sessionId, z.uuid()]),
+  languageServerPrepare: z.tuple([sessionId, languageServerConfiguration]),
+  languageServerCancelPrepare: z.tuple([sessionId, z.uuid()]),
+  languageServerStart: z.tuple([sessionId, z.uuid()]),
+  languageServerStatus: sessionRequest,
+  languageServerStop: z.tuple([sessionId, z.uuid()]),
+  languageServerSync: z.tuple([sessionId, z.uuid(), languageServerSnapshot]),
+  languageServerSaved: z.tuple([sessionId, z.uuid(), languageServerSnapshot]),
+  languageServerClose: z.tuple([sessionId, z.uuid(), z.int().positive()]),
+  languageServerDiagnostics: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.int().positive(),
+    z.int().positive(),
+    z.int().nonnegative(),
+  ]),
+  languageServerCancelQuery: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  languageServerQuery: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    languageServerFeature,
+    languageServerPosition,
+    z.uuid().optional(),
+  ]),
   prepareEslint: fileRequest,
   runEslint: z.tuple([
     sessionId,
@@ -177,6 +234,14 @@ const requestSchemas = {
     z.string().max(ESLINT_INPUT_MAX_BYTES),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
+  preparePrettier: fileRequest,
+  runPrettier: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(PRETTIER_INPUT_MAX_BYTES),
+  ]),
+  cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
@@ -208,6 +273,12 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
+  applyTextReplacement: z.tuple([sessionId, z.uuid()]),
+  textReplacementStatus: sessionRequest,
+  cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
+  readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -223,12 +294,14 @@ const requestSchemas = {
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
+  runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([
     sessionId,
     z.int().positive(),
     taskKeySchema,
     gitRevision,
+    taskKeySchema.optional(),
   ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,
@@ -242,6 +315,13 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  conflictPaths: sessionRequest,
+  conflictFile: fileRequest,
+  stageConflict: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
@@ -278,6 +358,8 @@ const requestSchemas = {
   ]),
   commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkpointFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  checkCheckpointReplacement: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
   diff: z.tuple([
     sessionId,

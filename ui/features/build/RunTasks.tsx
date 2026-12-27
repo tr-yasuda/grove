@@ -2,7 +2,7 @@ import { QuintTools, type QuintWorkspace } from "../quint/QuintTools.tsx";
 import type { Point } from "../../../src/store.ts";
 import { CompareJobs } from "./CompareJobs.tsx";
 import { CoverageReport } from "./CoverageReport.tsx";
-import { JUnitReport } from "./JUnitReport.tsx";
+import { XmlTestReport } from "./XmlTestReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { useEffect, useState } from "react";
@@ -29,17 +29,40 @@ export function RunTasks({
   const active = useDialogLifetime();
   const [jobs, setJobs] = useState<Job[]>(),
     [selectedJob, setSelectedJob] = useState<Job>(),
+    [modulePath, setModulePath] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
+    let current = true;
     void call("jobs", id)
-      .then(setJobs)
-      .catch((e) => setError(String(e)));
+      .then((available) => {
+        if (current) setJobs(available);
+      })
+      .catch((error) => {
+        if (current) setError(String(error));
+      });
+    return () => {
+      current = false;
+    };
   }, [id]);
+  const modules = [
+    ...new Set(
+      jobs?.flatMap((job) => (job.modulePath ? [job.modulePath] : [])),
+    ),
+  ];
+  const visibleJobs = jobs?.filter(
+    (job) => (job.modulePath ?? "") === modulePath,
+  );
+  const directoryLabel = tr("作業先", "Working directory");
+  const rootLabel = tr("作業ツリーのルート", "Worktree root");
+  function select(job: Job) {
+    setModulePath(job.modulePath ?? "");
+    setSelectedJob(job);
+  }
   return (
     <section className="dialog run-tasks max-w-[calc(100vw-1.5rem)]">
       <h3>{tr("ビルド・テスト", "Build and test")}</h3>
       <CoverageReport key={id} id={id} />
-      <JUnitReport key={`junit-${id}`} id={id} />
+      <XmlTestReport key={`xml-report-${id}`} id={id} />
       {quint && (
         <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
       )}
@@ -51,13 +74,34 @@ export function RunTasks({
           "この作業ツリーのルートには対応する設定がありません。",
           "No supported build files at the worktree root.",
         )}
+      {modules.length > 0 && (
+        <label className="mb-3 block">
+          {directoryLabel}
+          <select
+            className="block w-full min-w-0"
+            value={modulePath}
+            onChange={(event) => {
+              setModulePath(event.target.value);
+              setSelectedJob(undefined);
+              setError("");
+            }}
+          >
+            <option value="">{rootLabel}</option>
+            {modules.map((path) => (
+              <option key={path} value={path}>
+                {path}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {jobs && (
         <SetupTemplate
           key={repo}
           repo={repo}
           jobs={jobs}
           selected={selectedJob}
-          select={setSelectedJob}
+          select={select}
         />
       )}
       {points && (
@@ -68,20 +112,35 @@ export function RunTasks({
           disabled={busy}
         />
       )}
-      {jobs?.map((job) => (
+      {visibleJobs?.length === 0 && modules.length > 0 && (
+        <p>
+          {tr(
+            "この作業先には実行できるタスクがありません。",
+            "No tasks in this directory.",
+          )}
+        </p>
+      )}
+      {visibleJobs?.map((job) => (
         <button
           type="button"
           className={`w-full p-[8px] ${selectedJob === job ? "selected" : ""}`}
           key={job.key}
-          onClick={() => setSelectedJob(job)}
+          aria-pressed={selectedJob === job}
+          onClick={() => select(job)}
         >
-          <small className="w-[100px] flex-none">{job.group}</small>
+          <small className="w-[100px] flex-none">{job.group}</small>{" "}
           <code>{job.command}</code>
         </button>
       ))}
       {selectedJob && (
         <div className="task-confirm mt-[10px] border-0 border-t border-solid border-grove-line pt-[10px]">
-          <pre>
+          {modules.length > 0 && (
+            <p className="wrap-anywhere">
+              {directoryLabel} ·{" "}
+              <code>{selectedJob.modulePath ?? rootLabel}</code>
+            </p>
+          )}
+          <pre className="whitespace-pre-wrap wrap-anywhere">
             {selectedJob.command}
             {selectedJob.script ? `\n${selectedJob.script}` : ""}
           </pre>
@@ -97,7 +156,16 @@ export function RunTasks({
             disabled={busy}
             onClick={async () => {
               try {
-                await call("run", id, "", [], selectedJob.key);
+                if (selectedJob.moduleVersion) {
+                  await call(
+                    "runModuleTask",
+                    id,
+                    selectedJob.key,
+                    selectedJob.moduleVersion,
+                  );
+                } else {
+                  await call("run", id, "", [], selectedJob.key);
+                }
                 if (active.current) done();
               } catch (e) {
                 setError(String(e));

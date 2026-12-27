@@ -25,6 +25,10 @@ export function typecheckQuint(spec: string) {
   return runQuint(["typecheck", spec]);
 }
 
+export function testQuint(spec: string) {
+  return runQuint(["test", spec, "--backend=typescript"]);
+}
+
 export function checkSafety(spec: string) {
   return runQuint([
     "run",

@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, renameSync } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -27,7 +27,9 @@ export async function withIndexLock<T>(
       path: string,
       verify: () => Promise<void>,
     ) => Promise<void>;
+    remove: (path: string, verify: () => Promise<void>) => Promise<void>;
   }) => Promise<T>,
+  beforeInstall?: () => void,
 ) {
   const index = await gitText(cwd, [
     "rev-parse",
@@ -52,6 +54,48 @@ export async function withIndexLock<T>(
         entry.nlink === 1
       );
     }
+    async function install(args: string[], verify: () => Promise<void>) {
+      const copy = join(temp, "index");
+      const source = await lstat(index);
+      if (!source.isFile() || source.nlink !== 1)
+        throw Error("Git インデックスを確認できません。");
+      await copyFile(index, copy);
+      // Keep Git’s racy-clean check for same-size edits in unrelated files.
+      await utimes(copy, source.mtime, source.mtime);
+      await git(cwd, ["update-index", ...args], copy);
+      await handle.writeFile(await readFile(copy));
+      await handle.sync();
+      if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
+      const parent =
+        process.platform === "linux"
+          ? await open(
+              dirname(index),
+              constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+            )
+          : undefined;
+      try {
+        await verify();
+        if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
+        if (beforeInstall) {
+          // Session state changes in the same process. Do not yield between
+          // rechecking that state and installing the index entry.
+          beforeInstall();
+          renameSync(lock, index);
+        } else await rename(lock, index);
+        // The lock name is free again even if the directory sync fails.
+        installed = true;
+        await parent?.sync();
+      } catch (cause) {
+        if (!installed) throw cause;
+        const code = (cause as NodeJS.ErrnoException).code;
+        throw new Error(
+          `Git インデックスは書き込み済みですが、永続化を確認できませんでした（${code ?? String(cause)}）。ステージの内容を再確認してください。`,
+          { cause },
+        );
+      } finally {
+        await parent?.close();
+      }
+    }
     try {
       return await operation({
         async writeBlob(value) {
@@ -67,46 +111,11 @@ export async function withIndexLock<T>(
             ]),
           );
         },
-        async stage(mode, blob, path, verify) {
-          const copy = join(temp, "index");
-          await copyFile(index, copy);
-          // Keep Git’s racy-clean check for same-size edits in unrelated files.
-          await utimes(copy, current.mtime, current.mtime);
-          await git(
-            cwd,
-            ["update-index", "--cacheinfo", mode, blob, path],
-            copy,
-          );
-          await handle.writeFile(await readFile(copy));
-          await handle.sync();
-          if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
-          const parent =
-            process.platform === "linux"
-              ? await open(
-                  dirname(index),
-                  constants.O_RDONLY |
-                    constants.O_DIRECTORY |
-                    constants.O_NOFOLLOW,
-                )
-              : undefined;
-          try {
-            await verify();
-            if (!(await ownsLock()))
-              throw Error("Git のロックが変わりました。");
-            await rename(lock, index);
-            // The lock name is free again even if the directory sync fails.
-            installed = true;
-            await parent?.sync();
-          } catch (cause) {
-            if (!installed) throw cause;
-            const code = (cause as NodeJS.ErrnoException).code;
-            throw new Error(
-              `Git インデックスは書き込み済みですが、永続化を確認できませんでした（${code ?? String(cause)}）。ステージの内容を再確認してください。`,
-              { cause },
-            );
-          } finally {
-            await parent?.close();
-          }
+        stage(mode, blob, path, verify) {
+          return install(["--cacheinfo", mode, blob, path], verify);
+        },
+        remove(path, verify) {
+          return install(["--force-remove", "--", path], verify);
         },
       });
     } finally {

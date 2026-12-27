@@ -66,6 +66,16 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
  CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS replacement_batches(
+ key TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id), staging TEXT, staging_name TEXT, stopped TEXT);
+ CREATE INDEX IF NOT EXISTS replacement_batches_session ON replacement_batches(sid);
+ CREATE TABLE IF NOT EXISTS replacement_files(
+ batch TEXT NOT NULL REFERENCES replacement_batches(key) ON DELETE CASCADE,
+ position INTEGER NOT NULL, path TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL,
+ original TEXT NOT NULL, restore_key TEXT NOT NULL,
+ applied_created TEXT, applied TEXT, applied_version TEXT, applied_synced INTEGER DEFAULT 0,
+ restored_created TEXT, restored TEXT, restored_version TEXT, restored_synced INTEGER DEFAULT 0,
+ PRIMARY KEY(batch, path));
  CREATE TABLE IF NOT EXISTS job_checkpoints(
  sid TEXT NOT NULL REFERENCES sessions, run_id TEXT NOT NULL,
  before_revision TEXT NOT NULL, after_revision TEXT NOT NULL, PRIMARY KEY(sid,run_id));
