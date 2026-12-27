@@ -1,4 +1,5 @@
 import { useEslintCheck } from "./EslintCheck.tsx";
+import { useStylelintCheck } from "./StylelintCheck.tsx";
 import { useKotlinCheck } from "./KotlinCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
@@ -30,6 +31,9 @@ export function useInspection(
     pane,
     () => setIssuesVisible(true),
     eslintFix,
+  );
+  const stylelint = useStylelintCheck(sessionId, path, pane, () =>
+    setIssuesVisible(true),
   );
   const kotlin = useKotlinCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),
@@ -128,6 +132,7 @@ export function useInspection(
   const toolbar = (
     <>
       {eslint.toolbar}
+      {stylelint.toolbar}
       {kotlin.toolbar}
       {providers.map((provider) => {
         const plugin = provider === "sql" ? undefined : provider.plugin;
@@ -191,19 +196,21 @@ export function useInspection(
         <span className="@max-[430px]:sr-only">
           {tr("問題", "Problems")}
         </span>{" "}
-        {issues.length + eslint.count}
+        {issues.length + eslint.count + stylelint.count}
       </button>
     </>
   );
   const panel = (
     <>
       {eslint.confirmation}
+      {stylelint.confirmation}
       {visible && (
         <section
           aria-label={tr("問題", "Problems")}
           className={`issues ${editorPanel}`}
         >
           {eslint.results}
+          {stylelint.results}
           {kotlin.result}
           {inspection === "changed" && (
             <output>
@@ -237,6 +244,7 @@ export function useInspection(
             inspection !== "changed" &&
             issues.length === 0 &&
             !eslint.results &&
+            !stylelint.results &&
             !kotlin.result &&
             tr("現在の診断結果はありません", "No diagnostics")}
           {issues.map((issue) => (
@@ -298,6 +306,7 @@ export function useInspection(
     closePreview: () => setPreview(undefined),
     clearInspection: () => {
       kotlin.clear();
+      stylelint.clear();
       setInspection(undefined);
       setExcerpt(undefined);
     },
