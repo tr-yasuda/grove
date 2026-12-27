@@ -93,7 +93,7 @@ export async function start() {
     },
   );
   function resetRendererRequests() {
-    service.cancelEslintChecks();
+    service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
     service.cancelKotlinChecks();

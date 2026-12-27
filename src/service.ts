@@ -23,6 +23,7 @@ import { JavaRuns } from "./modules/java/runApi.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { StylelintChecks } from "./modules/editor/stylelint.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
@@ -37,6 +38,7 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
   private readonly kotlin: KotlinChecks;
@@ -66,14 +68,23 @@ export class Service {
     const runningCode = (id: string) =>
       turnBusy(id) || this.javaRuns.busy(id) || this.nodeRuns.busy(id);
     const runningTools = (id: string) =>
-      turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id);
+      turnBusy(id) ||
+      this.eslint.busy(id) ||
+      this.stylelint.busy(id) ||
+      this.prettier.busy(id);
     this.eslint = new EslintChecks(
       this.store,
-      (id) => runningCode(id) || this.prettier.busy(id),
+      (id) =>
+        runningCode(id) || this.stylelint.busy(id) || this.prettier.busy(id),
+    );
+    this.stylelint = new StylelintChecks(
+      this.store,
+      (id) => runningCode(id) || this.eslint.busy(id) || this.prettier.busy(id),
     );
     this.prettier = new PrettierFormats(
       this.store,
-      (id) => runningCode(id) || this.eslint.busy(id),
+      (id) =>
+        runningCode(id) || this.eslint.busy(id) || this.stylelint.busy(id),
     );
     this.nodeRuns = new NodeRuns(
       this.store,
@@ -97,8 +108,9 @@ export class Service {
   retryAfterShutdown() {
     this.turns.retryAfterShutdown();
   }
-  cancelEslintChecks() {
+  cancelEditorLintChecks() {
     this.eslint.cancelAll();
+    this.stylelint.cancelAll();
   }
   get hasJavaRuns() {
     return this.javaRuns.active;
@@ -143,6 +155,7 @@ export class Service {
     await Promise.all([
       this.turns.shutdown(),
       this.eslint.shutdown(),
+      this.stylelint.shutdown(),
       this.kotlin.shutdown(),
       this.jfr.shutdown(),
       this.prettier.shutdown(),
@@ -179,6 +192,7 @@ export class Service {
       delivery.assertIdle(args[0]);
       if (this.javaRuns.busy(args[0])) throw Error("Java を実行中です。");
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
+      if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
       if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
       return this.turns.api.run(...args);
@@ -220,6 +234,7 @@ export class Service {
       ),
       ...this.replacements.api,
       ...this.eslint.api,
+      ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
       ...this.kotlin.api,
@@ -332,6 +347,7 @@ export class Service {
         if (
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
+          this.stylelint.busy(id) ||
           this.javaRuns.busy(id) ||
           this.prettier.busy(id) ||
           this.nodeRuns.busy(id)
@@ -341,6 +357,7 @@ export class Service {
           throw Error("先に実行結果の保存を再試行してください。");
         this.nodeRuns.forgetApproval(id);
         this.javaRuns.forgetApproval(id);
+        this.stylelint.forgetApproval(id);
         this.store.archive(id, value);
         if (value) this.languageServers.retire(id);
         this.notify(id);
