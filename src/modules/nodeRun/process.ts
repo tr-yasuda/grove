@@ -1,10 +1,16 @@
 import { spawn } from "node:child_process";
-import { delimiter } from "node:path";
+import { delimiter, extname } from "node:path";
+import { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { ownsLocalInspector } from "../../platform/inspectorOwner.ts";
 import type { NodeDebugMove, NodeRunFailure } from "./contract.ts";
 import { NodeDebugger, type NodeDebugSettings } from "./debugger.ts";
 import { nodeSearchPath } from "./target.ts";
+import { captureNodeCpuProfile } from "./cpuProfile.ts";
+import {
+  NODE_CPU_PROFILE_ENV,
+  NODE_CPU_PROFILE_FD,
+} from "./cpuProfileLimits.ts";
 
 const PIPE_DRAIN_MS = 2_000;
 const OUTPUT_TAIL_UNITS = 32_768;
@@ -56,6 +62,7 @@ export function spawnNodeScript({
   source,
   args,
   debug,
+  profileCpu,
   output,
   onStart,
   onExit,
@@ -66,20 +73,34 @@ export function spawnNodeScript({
   source: string;
   args: string[];
   debug?: DebugProcess;
+  profileCpu: boolean;
   output: (stream: "stdout" | "stderr", chunk: string) => void;
   onStart: () => void;
   onExit: () => void;
   onError: (kind: NodeRunFailure) => void;
 }) {
-  const inspectorFlags = debug
+  const flags = debug
     ? ["--inspect-brk=127.0.0.1:0", "--inspect-publish-uid=stderr"]
     : [];
-  const child = spawn(executable, [...inspectorFlags, "--", source, ...args], {
+  const env = nodeEnvironment(cwd);
+  if (profileCpu) {
+    const moduleUrl = new URL(import.meta.url);
+    const preload = new URL(
+      `./cpuProfileInNode${extname(moduleUrl.pathname)}`,
+      moduleUrl,
+    );
+    flags.push("--import", preload.href);
+    env[NODE_CPU_PROFILE_ENV] = "1";
+  }
+  const child = spawn(executable, [...flags, "--", source, ...args], {
     cwd,
     detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: nodeEnvironment(cwd),
+    stdio: ["ignore", "pipe", "pipe", profileCpu ? "pipe" : "ignore"],
+    env,
   });
+  const profileFd = child.stdio[NODE_CPU_PROFILE_FD];
+  const profileStream = profileFd instanceof Readable ? profileFd : undefined;
+  const profileData = profileStream && captureNodeCpuProfile(profileStream);
   let groupSignalled = false;
   let reportedFirstPause = false;
   let debugSession: NodeDebugger | undefined;
@@ -170,11 +191,11 @@ export function spawnNodeScript({
     if (end + 1 < chunk.length) stderr(chunk.slice(end + 1));
   }
   child.stdout
-    .setEncoding("utf8")
+    ?.setEncoding("utf8")
     .on("data", (chunk: string) => output("stdout", chunk))
     .once("error", () => fail("failed"));
   child.stderr
-    .setEncoding("utf8")
+    ?.setEncoding("utf8")
     .on("data", readStderr)
     .once("error", () => fail("failed"));
   child.once("error", () => fail("failed"));
@@ -186,20 +207,26 @@ export function spawnNodeScript({
     debugSession?.close();
     // A descendant in another process group can hold an inherited pipe.
     drain = setTimeout(() => {
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      profileStream?.destroy();
     }, PIPE_DRAIN_MS).unref();
   });
   const completion = new Promise<{
     exitCode: number | null;
     exitSignal: NodeJS.Signals | null;
+    profileData?: string;
   }>((resolve) => {
     child.once("close", (exitCode, exitSignal) => {
       clearTimeout(drain);
       clearTimeout(startup);
       debugSession?.close();
       if (notice) output("stderr", notice);
-      resolve({ exitCode, exitSignal });
+      resolve({
+        exitCode,
+        exitSignal,
+        profileData: profileData?.(),
+      });
     });
   });
   return {

@@ -52,6 +52,7 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const [structureTreeOpen, setStructureTreeOpen] = useState(false);
   const [javaRunRevision, refreshJavaRun] = useState(0);
   const javaRunPanel = id && (
     <JavaRunPanel
@@ -188,6 +189,8 @@ export function EditorCanvas({
               viewPosition={canvas.readEditorPosition}
               openLocation={canvas.openWorktreeLocation}
               split={split}
+              structureTreeOpen={structureTreeOpen}
+              setStructureTreeOpen={setStructureTreeOpen}
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;
               }}

@@ -16,11 +16,11 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
-| JavaScript                                    | 中核・部分対応 | [tsconfig を使った定義・参照の検索](editor.md)       |
+| JavaScript                                    | 中核・部分対応 | [定義・参照](editor.md)、[循環比較](impact.md)       |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js の例外停止と変数展開](node-run.md)          |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |
+| NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -56,7 +56,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | [構文・型検査](java.md)、実行・行と例外での停止      |
+| com.intellij.java                             | 中核・部分対応 | [型検査・実行・停止・例外の追跡](java.md)            |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -117,7 +117,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring.security                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structuralSearch                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.structureView                    | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.intellij.structureView                    | 中核・部分対応 | ファイル構造から移動、JS・TS の階層表示              |
 | com.intellij.stylelint                        | 中核・部分対応 | [未保存の CSS を検査](editor.md)                     |
 | com.intellij.swagger                          | 中核・部分対応 | [OpenAPI から HTTP の下書きを作成](editor.md)        |
 | com.intellij.tailwindcss                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

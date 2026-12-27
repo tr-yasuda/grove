@@ -247,19 +247,13 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
   return tokens;
 }
 
-function scriptModule(path: string, reference: string, files: Set<string>) {
+export function scriptModuleCandidates(
+  path: string,
+  reference: string,
+  resolution: "impact" | "static" = "impact",
+) {
   const base = posix.join(posix.dirname(path), reference);
-  const replacements: Record<string, string[]> = {
-    ".js": [".ts", ".tsx"],
-    ".jsx": [".tsx"],
-    ".mjs": [".mts"],
-    ".cjs": [".cts"],
-  };
-  const extension = posix.extname(base);
-  const alternatives =
-    replacements[extension]?.map(
-      (suffix) => base.slice(0, -extension.length) + suffix,
-    ) ?? [];
+  if (base === ".." || base.startsWith("../")) return [];
   const extensions = [
     ".ts",
     ".tsx",
@@ -270,12 +264,35 @@ function scriptModule(path: string, reference: string, files: Set<string>) {
     ".mjs",
     ".cjs",
   ];
-  return [
-    ...alternatives,
+  if (resolution === "static") extensions.push(".d.ts", ".d.mts", ".d.cts");
+  const indexes = extensions.map((end) => posix.join(base, "index" + end));
+  if (/(?:\/|(?:^|\/)\.{1,2})$/.test(reference)) return indexes;
+
+  const replacements: Record<string, string[]> = {
+    ".js": [".ts", ".tsx"],
+    ".jsx": [".tsx"],
+    ".mjs": [".mts"],
+    ".cjs": [".cts"],
+  };
+  if (resolution === "static") {
+    replacements[".js"].push(".d.ts");
+    replacements[".jsx"].push(".d.ts");
+    replacements[".mjs"].push(".d.mts");
+    replacements[".cjs"].push(".d.cts");
+  }
+  const extension = posix.extname(base);
+  const stem = base.slice(0, base.length - extension.length);
+  const namedCandidates = [
+    ...(replacements[extension] ?? []).map((suffix) => stem + suffix),
     base,
+  ];
+  if (resolution === "static" && extensions.includes(extension))
+    return namedCandidates;
+  return [
+    ...namedCandidates,
     ...extensions.map((end) => base + end),
-    ...extensions.map((end) => posix.join(base, "index" + end)),
-  ].find((file) => files.has(file));
+    ...indexes,
+  ];
 }
 function rustModule(
   path: string,
@@ -398,7 +415,10 @@ export function references(path: string, content: string, files: Set<string>) {
       "$1",
     );
     if (/^\.\.?(?:\/|$)/.test(reference))
-      add(scriptModule(path, reference, files), token.line);
+      add(
+        scriptModuleCandidates(path, reference).find((file) => files.has(file)),
+        token.line,
+      );
   }
   return { edges, unresolved };
 }

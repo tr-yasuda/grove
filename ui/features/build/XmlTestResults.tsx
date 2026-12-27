@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { tr } from "../../shared/ja.ts";
+import { JavaTraceAnalysis } from "./JavaTraceAnalysis.tsx";
+import { parseJavaTrace } from "./parseJavaTrace.ts";
 import type { JUnitStatus } from "./junit.ts";
 import type { TestNgStatus } from "./testng.ts";
 import type { XmlTestReportData } from "./parseTestReport.ts";
@@ -50,7 +52,42 @@ const detailLabels = {
   rerunError: tr("再試行でのエラー", "Error on retry"),
 };
 
-function TestCase({ test }: { test: ReportRow }) {
+function ReportTrace({ session, trace }: { session: string; trace: string }) {
+  const panel = useId();
+  const [analyzing, setAnalyzing] = useState(false);
+  const analysis = useMemo(() => parseJavaTrace(trace), [trace]);
+  return (
+    <div className="mt-1">
+      {(analysis.frames.length > 0 || analysis.textLimited) && (
+        <button
+          type="button"
+          aria-controls={panel}
+          aria-expanded={analyzing}
+          onClick={() => setAnalyzing(!analyzing)}
+        >
+          {tr("Java のソースを調べる", "Find Java source")}
+        </button>
+      )}
+      <div id={panel}>
+        {analyzing ? (
+          <JavaTraceAnalysis session={session} analysis={analysis} />
+        ) : (
+          <section
+            aria-label={tr("スタックトレース", "Stack trace")}
+            className="max-h-48 overflow-auto"
+          >
+            <pre className="m-0 whitespace-pre-wrap wrap-anywhere text-xs">
+              {trace}
+            </pre>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TestCase({ session, test }: { session: string; test: ReportRow }) {
+  const [expanded, setExpanded] = useState(false);
   const testNg = "parameters" in test ? test : undefined;
   const location = testNg
     ? [
@@ -94,7 +131,7 @@ function TestCase({ test }: { test: ReportRow }) {
   if (!test.details.length && !parameters.length)
     return <div className="py-2">{label}</div>;
   return (
-    <details>
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary className="cursor-pointer py-2">{label}</summary>
       {parameters.length > 0 && (
         <dl
@@ -130,15 +167,8 @@ function TestCase({ test }: { test: ReportRow }) {
                 )}
               </small>
               {message && <div className="whitespace-pre-wrap">{message}</div>}
-              {trace && (
-                <section
-                  aria-label={tr("スタックトレース", "Stack trace")}
-                  className="mt-1 max-h-48 overflow-auto"
-                >
-                  <pre className="m-0 whitespace-pre-wrap wrap-anywhere text-xs">
-                    {trace}
-                  </pre>
-                </section>
+              {expanded && trace && (
+                <ReportTrace session={session} trace={trace} />
               )}
             </li>
           ))}
@@ -235,7 +265,13 @@ function TestCounts({ report }: { report: XmlTestReportData }) {
   );
 }
 
-export function XmlTestResults({ report }: { report: XmlTestReportData }) {
+export function XmlTestResults({
+  session,
+  report,
+}: {
+  session: string;
+  report: XmlTestReportData;
+}) {
   const { tests } = report;
   const [query, setQuery] = useState("");
   const [failedOnly, setFailedOnly] = useState(false);
@@ -321,7 +357,7 @@ export function XmlTestResults({ report }: { report: XmlTestReportData }) {
       <ul className="mt-1 list-none p-0 wrap-anywhere">
         {visible.map(({ test, index }) => (
           <li key={index} className="border-t border-grove-line">
-            <TestCase test={test} />
+            <TestCase session={session} test={test} />
           </li>
         ))}
       </ul>

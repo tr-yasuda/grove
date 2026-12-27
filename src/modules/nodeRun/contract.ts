@@ -7,7 +7,7 @@ export type NodeExceptionPauseMode = z.infer<typeof nodeExceptionPauseMode>;
 export const nodeRunOptions = z
   .strictObject({
     version: z.string().regex(/^[a-f0-9]{64}$/),
-    mode: z.enum(["run", "debug"]),
+    mode: z.enum(["run", "debug", "cpu"]),
     args: z
       .array(
         z
@@ -103,6 +103,30 @@ export type NodeProperties = {
 };
 export type NodeVariable = NodeProperty & { scope: string };
 
+export type NodeCpuFrame = {
+  functionName: string;
+  label: string;
+  line: number;
+  samples: number;
+  location?: WorktreeLocation;
+};
+
+export type NodeCpuProfile =
+  | { kind: "ready"; totalSamples: number; frames: NodeCpuFrame[] }
+  | { kind: "discarded" | "unavailable" };
+
+export function profileOnClose(
+  mode: NodeRunOptions["mode"],
+  current: boolean,
+  cancelled: boolean,
+  signalled: boolean,
+  captured: boolean,
+): "none" | NodeCpuProfile["kind"] {
+  if (mode !== "cpu" || !current) return "none";
+  if (cancelled || signalled) return "discarded";
+  return captured ? "ready" : "unavailable";
+}
+
 export type NodeRunState = {
   id: string;
   path: string;
@@ -114,6 +138,8 @@ export type NodeRunState = {
   breakpoints?: NodeBreakpoint[];
   pause?: NodeDebugPause;
   stopped?: boolean;
+  cpuProfile?: NodeCpuProfile;
+  cpuProfileDiscardRequested?: boolean;
   exitCode?: number | null;
   exitSignal?: string | null;
   error?: NodeRunFailure;
