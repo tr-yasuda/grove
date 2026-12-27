@@ -103,6 +103,7 @@ export async function start() {
     service.resetHttpRequests();
     service.resetReplacementPreview();
     service.resetGradleConfirmation();
+    service.cancelReviewCoverage();
     service.cancelComposeRequests();
     service.resetLanguageServers();
   }
@@ -114,6 +115,7 @@ export async function start() {
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
       service.resetGradleConfirmation();
+      service.cancelReviewCoverage();
       return win.loadURL(url);
     },
     setDialogLanguage: (locale: "en" | "ja") => {
@@ -178,7 +180,10 @@ export async function start() {
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
   const hasRunningTasks = () =>
-    service.tasks.size > 0 || service.hasJavaRuns || service.hasActiveNodeRuns;
+    service.tasks.size > 0 ||
+    service.hasJavaRuns ||
+    service.hasActiveNodeRuns ||
+    service.hasActiveReviewCoverage;
   win.on("close", (e) => {
     const running = hasRunningTasks();
     discardKnownOutcomes = !running && service.hasPendingOutcomes;

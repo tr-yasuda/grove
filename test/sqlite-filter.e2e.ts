@@ -152,6 +152,10 @@ async function checkPendingFilter(
     await page.locator("html[data-filter-reply-held]").waitFor();
     await preview.getByText("絞り込み中…", { exact: true }).waitFor();
     assert.equal(await rows.count(), 0);
+    assert.equal(
+      await preview.getByText("行の実行計画", { exact: true }).count(),
+      0,
+    );
   };
   const terminated = () =>
     page.locator("html[data-filter-worker-terminated]").waitFor();
@@ -238,6 +242,7 @@ test("SQLite の静止コピーで先頭100行より後も列値で絞り込み�
         CREATE TABLE "注文""履歴" (
           id INTEGER PRIMARY KEY, "品""名" TEXT COLLATE NOCASE, state REFERENCES states
         );
+        CREATE INDEX "orders\nby_product" ON "注文""履歴"(+"品""名" COLLATE BINARY);
         CREATE TABLE "型の照合" (id INTEGER PRIMARY KEY, value);
         INSERT INTO "型の照合" VALUES
           (1, 9223372036854775807), (2, 9223372036854775806),
@@ -322,6 +327,19 @@ test("SQLite の静止コピーで先頭100行より後も列値で絞り込み�
         const screenshot = process.env.GROVE_SQLITE_FILTER_SCREENSHOTS;
         if (screenshot)
           await page.screenshot({ path: `${screenshot}-${locale}.png` });
+        const plan = preview.getByText(
+          label("行の実行計画", "Row query plan"),
+          { exact: true },
+        );
+        await plan.press("Enter");
+        const searchStep = preview.getByText(
+          /SEARCH snapshot_row USING INDEX orders/,
+        );
+        await searchStep.waitFor();
+        assert((await searchStep.innerText()).includes("orders\\nby_product"));
+        if (screenshot)
+          await page.screenshot({ path: `${screenshot}-plan-${locale}.png` });
+        await plan.press("Enter");
         const clear = preview.getByRole("button", {
           name: label("解除", "Clear filter"),
           exact: true,
@@ -333,6 +351,11 @@ test("SQLite の静止コピーで先頭100行より後も列値で絞り込み�
           await clear.evaluate((button) => button === document.activeElement),
           true,
         );
+
+        await plan.press("Enter");
+        await preview.getByText("SCAN snapshot_row", { exact: true }).waitFor();
+        assert.equal(await searchStep.count(), 0);
+        await plan.press("Enter");
 
         if (japanese) {
           await columns.selectOption({ label: columnName });
