@@ -103,12 +103,14 @@ export async function commitFileContent(
   cwd: string,
   commit: string,
   path: string,
+  localRead?: { signal?: AbortSignal },
 ) {
   const { exists, text } = await readEntry(
     cwd,
     commit,
     path,
     "commit-comparison",
+    localRead,
   );
   if (!exists) throw Error("指定したコミットにファイルがありません。");
   return text;
