@@ -9,6 +9,7 @@ export function RecentFilesList({
   current,
   loadingCurrent,
   open,
+  showLocations,
   close,
 }: {
   paths: string[];
@@ -17,6 +18,7 @@ export function RecentFilesList({
   current?: string;
   loadingCurrent?: boolean;
   open: (path: string) => void;
+  showLocations?: () => void;
   close: () => void;
 }) {
   const visible = files ? paths.filter((path) => files.includes(path)) : [];
@@ -105,7 +107,7 @@ export function RecentFilesList({
           {message}
         </output>
       )}
-      <div className="flex justify-end border-t border-grove-line px-3 py-2">
+      <div className="flex justify-end gap-2 border-t border-grove-line px-3 py-2">
         <button
           type="button"
           ref={closeButton}
@@ -119,6 +121,11 @@ export function RecentFilesList({
         >
           {tr("閉じる", "Close")}
         </button>
+        {showLocations && (
+          <button type="button" onClick={showLocations}>
+            {ja("Recent locations")}
+          </button>
+        )}
       </div>
     </section>
   );

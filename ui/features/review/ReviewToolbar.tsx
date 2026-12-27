@@ -1,6 +1,7 @@
 import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
+import { GitStash } from "./GitStash.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
 import {
@@ -85,6 +86,7 @@ export function ReviewToolbar({
         <ChevronRight />
         <span className="ellipsis">{current || sessionName}</span>
         <div className="push" />
+        {session && <GitStash key={session} session={session} />}
         {conflictResolution && (
           <WorkingConflicts
             key={conflictResolution.session}

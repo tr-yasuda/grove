@@ -12,7 +12,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV](lcov.md)・[JaCoCo XML](jacoco.md) の未実行行  |
 | Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
-| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、競合解消、コミット比較、worktree |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、競合、コミット比較、worktree、stash  |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
@@ -103,7 +103,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.properties                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.react                            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.recentFiles                      | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

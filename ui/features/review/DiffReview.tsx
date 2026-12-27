@@ -270,7 +270,8 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
         event.target instanceof Element &&
         !!event.target.closest(".line-delete");
       setOriginError("");
-      if (deletedZone.current)
+      const { onComment, originContext, session } = latest.current;
+      if (deletedZone.current && (onComment || (session && originContext)))
         setError(
           tr(
             "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
