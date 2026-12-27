@@ -125,9 +125,11 @@ export function useSpringMvcEndpoints(
     const column =
       request.model.getLineFirstNonWhitespaceColumn(lineNumber) || 1;
     const position = { lineNumber, column };
+    pane.layout();
     pane.setPosition(position);
-    pane.revealPositionInCenter(position);
     pane.focus();
+    pane.revealPositionInCenter(position);
+    pane.render(true);
   }
 
   if (!offered) return {};
