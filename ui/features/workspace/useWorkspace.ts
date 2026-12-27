@@ -89,6 +89,9 @@ export function useWorkspace() {
     useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
+  const lastSaveWarning = useRef<
+    { session: string; path: string; message: string } | undefined
+  >(undefined);
   const [archive, showArchive] = usePref("archive", false);
   const [inbox, setInbox] = useState(false);
   // Wait for the initial checkpoint before inspecting. Otherwise the first After
@@ -437,24 +440,29 @@ export function useWorkspace() {
     [id, editing, file, editedFileKey, modal],
   );
 
-  const pendingLocationRecords = useRef(Promise.resolve());
+  const pendingLocationRecords = useRef(new Map<string, Promise<void>>());
   const readEditorPosition = useRef<(() => EditorPoint | undefined) | null>(
     null,
   );
   function recordLocation(
     location: Omit<RecentLocation, "version">,
-    version: string | (() => Promise<string>),
+    version: string | (() => Promise<string | undefined>),
   ) {
-    pendingLocationRecords.current = pendingLocationRecords.current
+    const records = pendingLocationRecords.current;
+    const recording = (records.get(id) ?? Promise.resolve())
       .then(async () => {
-        rememberLocation({
-          ...location,
-          version: typeof version === "string" ? version : await version(),
-        });
+        const verifiedVersion =
+          typeof version === "string" ? version : await version();
+        if (verifiedVersion !== undefined)
+          rememberLocation({ ...location, version: verifiedVersion });
       })
       .catch(() => {
         // History requires an exact version. A failed hash leaves it unrecorded.
       });
+    records.set(id, recording);
+    void recording.then(() => {
+      if (records.get(id) === recording) records.delete(id);
+    });
   }
   function recordCurrentLocation() {
     if (
@@ -475,6 +483,30 @@ export function useWorkspace() {
     recordLocation({ path: current, ...position, kind: "viewed" }, () =>
       textVersion(text),
     );
+  }
+
+  function recordBookmarkJump(request: LineBookmarkJump, line: number) {
+    if (
+      bookmarkJump !== request ||
+      request.session !== id ||
+      current !== request.bookmark.path ||
+      dirty.current ||
+      saving.current ||
+      preview?.key !== key ||
+      preview.after === undefined
+    )
+      return;
+    const text = preview.after;
+    const location = { path: current, line, column: 1 };
+    recordLocation({ ...location, kind: "viewed" }, async () => {
+      const version = await textVersion(text);
+      const opened = await call("readWorktreeLocation", {
+        ...location,
+        session: id,
+        version,
+      });
+      return opened && "content" in opened ? version : undefined;
+    });
   }
 
   async function openWorktreeLocation(
@@ -620,18 +652,33 @@ export function useWorkspace() {
         ? await prepareBookmarks()
         : undefined;
       const warning = await saveBuffer(id, current, preview.after, text);
-      if (warning) reportError(warning);
-      else if (position)
-        recordLocation({ path: current, ...position, kind: "edited" }, () =>
-          textVersion(text),
-        );
+      if (warning) {
+        lastSaveWarning.current = {
+          session: id,
+          path: current,
+          message: warning,
+        };
+        reportError(warning);
+      } else {
+        const lastWarning = lastSaveWarning.current;
+        if (lastWarning?.session === id && lastWarning.path === current) {
+          lastSaveWarning.current = undefined;
+          reportError((message) =>
+            message === lastWarning.message ? "" : message,
+          );
+        }
+        if (position)
+          recordLocation({ path: current, ...position, kind: "edited" }, () =>
+            textVersion(text),
+          );
+      }
       setPreview((currentPreview) =>
         currentPreview?.key === key
           ? { ...preview, after: text }
           : currentPreview,
       );
       invalidateGit((version) => version + 1);
-      if (finishBookmarks) await finishBookmarks();
+      if (!warning && finishBookmarks) await finishBookmarks();
     } finally {
       saving.current = false;
     }
@@ -838,6 +885,7 @@ export function useWorkspace() {
         editing && !compiled
           ? {
               store: lineBookmarks,
+              recordJump: recordBookmarkJump,
               jump:
                 bookmarkJump?.session === id &&
                 bookmarkJump.bookmark.path === current

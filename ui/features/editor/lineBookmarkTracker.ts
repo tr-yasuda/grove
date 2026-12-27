@@ -1,27 +1,43 @@
 import { editor, Range } from "monaco-editor/editor/editor.api.js";
+import {
+  locateLineBookmarks,
+  type LineBookmarkLookup,
+} from "./lineBookmarkAnchor.ts";
 
 type Decoration = { id: string; range: Range };
 type DeletedLine = { line: number; previousVersion: number };
 
-export function trackLineBookmarks(model: editor.ITextModel) {
+function trackRanges(model: editor.ITextModel, visible: boolean) {
   const decorations = new Map<string, Decoration>();
   const deleted = new Map<string, DeletedLine | null>();
+  const keptAtEnd = new Map<string, DeletedLine>();
   let previousVersion = model.getAlternativeVersionId();
+  let previousLength = model.getValueLength();
   const changes = model.onDidChangeContent((event) => {
     const version = model.getAlternativeVersionId();
     for (const [id, decoration] of decorations) {
       const removed =
         event.isFlush ||
-        event.changes.some(({ range }) => {
-          const spansLines = range.startLineNumber !== range.endLineNumber;
-          const joinsEmptyLine =
-            decoration.range.isEmpty() && range.startColumn > 1;
+        event.changes.some(({ range, rangeOffset, rangeLength, text }) => {
+          if (
+            range.startLineNumber === range.endLineNumber ||
+            !Range.containsRange(range, decoration.range)
+          )
+            return false;
+          const removesSuffix =
+            !text && rangeOffset + rangeLength === previousLength;
+          if (removesSuffix && decoration.range.isEmpty()) {
+            if (decoration.range.startLineNumber > range.startLineNumber)
+              return true;
+            // Monaco undoes a tail deletion by inserting at the preceding
+            // line's end. A zero-width decoration would follow that insertion.
+            keptAtEnd.set(id, { line: range.startLineNumber, previousVersion });
+            return false;
+          }
           return (
-            spansLines &&
-            Range.containsRange(range, decoration.range) &&
-            (range.endLineNumber > decoration.range.endLineNumber ||
-              range.endColumn > 1 ||
-              joinsEmptyLine)
+            range.endLineNumber > decoration.range.endLineNumber ||
+            range.endColumn > 1 ||
+            (decoration.range.isEmpty() && range.startColumn > 1)
           );
         });
       const range = model.getDecorationRange(decoration.id);
@@ -34,10 +50,16 @@ export function trackLineBookmarks(model: editor.ITextModel) {
       } else decoration.range = range;
     }
     if (event.isUndoing) {
+      for (const [id, kept] of keptAtEnd) {
+        if (kept.previousVersion !== version) continue;
+        remove([id]);
+        attach(id, kept.line);
+      }
       for (const [id, lost] of deleted)
         if (lost?.previousVersion === version) attach(id, lost.line);
     }
     previousVersion = version;
+    previousLength = model.getValueLength();
   });
 
   function attach(id: string, line: number) {
@@ -50,7 +72,7 @@ export function trackLineBookmarks(model: editor.ITextModel) {
         {
           range,
           options: {
-            linesDecorationsClassName: "gc-line-bookmark",
+            linesDecorationsClassName: visible ? "gc-line-bookmark" : undefined,
             stickiness:
               editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
           },
@@ -63,6 +85,7 @@ export function trackLineBookmarks(model: editor.ITextModel) {
   function remove(ids: Iterable<string>) {
     for (const id of ids) {
       deleted.delete(id);
+      keptAtEnd.delete(id);
       const decoration = decorations.get(id);
       if (!decoration) continue;
       model.deltaDecorations([decoration.id], []);
@@ -115,6 +138,151 @@ export function trackLineBookmarks(model: editor.ITextModel) {
     dispose() {
       changes.dispose();
       remove([...decorations.keys(), ...deleted.keys()]);
+    },
+  };
+}
+
+export function trackLineBookmarks(model: editor.ITextModel) {
+  const bookmarks = trackRanges(model, true);
+  let restoredDraft: ReturnType<typeof trackRanges> | undefined;
+  let restoredCandidates:
+    | { text: string; ranges: ReturnType<typeof trackRanges> }
+    | undefined;
+  let pending:
+    | {
+        cancel: () => void;
+        capture: () => Promise<Map<string, number | null>>;
+        candidates: { text: string; ranges: ReturnType<typeof trackRanges> };
+      }
+    | undefined;
+
+  function snapshot() {
+    return new Map([
+      ...(restoredDraft?.snapshot() ?? []),
+      ...bookmarks.snapshot(),
+    ]);
+  }
+
+  function locate(
+    requested: ReadonlyMap<string, LineBookmarkLookup>,
+    isAvailable: (id: string) => boolean,
+  ) {
+    pending?.cancel();
+    const controller = new AbortController();
+    const inherited = restoredCandidates;
+    restoredCandidates = undefined;
+    const text = inherited?.text ?? model.getValue(undefined, true);
+    const candidates = inherited?.ranges ?? trackRanges(model, false);
+    const lineCount = model.getLineCount();
+    const candidateKey = (id: string, line: number) =>
+      JSON.stringify([id, line]);
+    if (!inherited)
+      for (const [
+        id,
+        { anchor, prepared, observed, priorPreparations },
+      ] of requested) {
+        for (const candidate of [
+          anchor,
+          prepared?.anchor,
+          observed?.anchor,
+          ...(priorPreparations ?? []).map((entry) => entry.anchor),
+        ]) {
+          if (candidate && candidate.line <= lineCount)
+            candidates.attach(candidateKey(id, candidate.line), candidate.line);
+        }
+      }
+
+    const verified = locateLineBookmarks(
+      text,
+      requested,
+      controller.signal,
+    ).catch(() => new Map<string, number>());
+    function project(
+      lines: ReadonlyMap<string, number>,
+      positions: ReadonlyMap<string, number | null>,
+    ) {
+      const resolved = new Map<string, number | null>();
+      for (const [id, line] of lines) {
+        const position = positions.get(candidateKey(id, line));
+        if (position !== undefined) resolved.set(id, position);
+      }
+      return resolved;
+    }
+    const capture = () => {
+      // A save takes positions from its own snapshot while verification is pending.
+      const positions = candidates.snapshot();
+      return verified.then((lines) => project(lines, positions));
+    };
+    const lookup = {
+      capture,
+      candidates: { text, ranges: candidates },
+      cancel: () => {
+        controller.abort();
+        candidates.dispose();
+      },
+    };
+    pending = lookup;
+    void verified
+      .then((lines) => {
+        if (controller.signal.aborted) return;
+        const matches = project(lines, candidates.snapshot());
+        for (const id of bookmarks.snapshot().keys()) matches.delete(id);
+        bookmarks.restore([...matches], isAvailable);
+      })
+      .finally(() => {
+        if (pending === lookup) pending = undefined;
+        if (!controller.signal.aborted) candidates.dispose();
+      });
+  }
+
+  return {
+    ...bookmarks,
+    snapshot,
+    snapshotForSave() {
+      const positions = snapshot();
+      const matches = pending?.capture();
+      return (
+        matches?.then((matched) => new Map([...matched, ...positions])) ??
+        Promise.resolve(positions)
+      );
+    },
+    snapshotDraftCandidates(base: string) {
+      const source = pending?.candidates ?? restoredCandidates;
+      return source?.text === base ? [...source.ranges.snapshot()] : undefined;
+    },
+    restoreDraft(saved: unknown, base?: string, unverified?: unknown) {
+      pending?.cancel();
+      pending = undefined;
+      restoredDraft?.dispose();
+      restoredDraft = trackRanges(model, false);
+      restoredDraft.restore(saved, () => true);
+      restoredCandidates?.ranges.dispose();
+      restoredCandidates = undefined;
+      if (base !== undefined && Array.isArray(unverified)) {
+        const ranges = trackRanges(model, false);
+        ranges.restore(unverified, () => true);
+        restoredCandidates = { text: base, ranges };
+      }
+    },
+    retain(ids: ReadonlySet<string>) {
+      if (restoredDraft) {
+        bookmarks.restore([...restoredDraft.snapshot()], (id) => ids.has(id));
+        restoredDraft.dispose();
+        restoredDraft = undefined;
+      }
+      bookmarks.retain(ids);
+      if (!ids.size) {
+        restoredCandidates?.ranges.dispose();
+        restoredCandidates = undefined;
+      }
+    },
+    locate,
+    resolving: () => !!pending,
+    dispose() {
+      pending?.cancel();
+      restoredDraft?.dispose();
+      restoredCandidates?.ranges.dispose();
+      bookmarks.dispose();
     },
   };
 }

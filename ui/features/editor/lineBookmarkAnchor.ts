@@ -45,14 +45,21 @@ export async function captureLineBookmarks(
   return anchors;
 }
 
-type Lookup = {
+export const bookmarkVersion = z.object({
+  version: digest,
+  anchor: lineBookmarkAnchor.optional(),
+});
+
+export type LineBookmarkLookup = {
   anchor: LineBookmarkAnchor;
-  prepared?: { version: string; anchor?: LineBookmarkAnchor };
+  prepared?: z.infer<typeof bookmarkVersion>;
+  observed?: z.infer<typeof bookmarkVersion>;
+  priorPreparations?: z.infer<typeof bookmarkVersion>[];
 };
 
 export async function locateLineBookmark(
   text: string,
-  lookup: Lookup,
+  lookup: LineBookmarkLookup,
   signal?: AbortSignal,
 ) {
   return (
@@ -62,7 +69,7 @@ export async function locateLineBookmark(
 
 export async function locateLineBookmarks(
   text: string,
-  requested: ReadonlyMap<string, Lookup>,
+  requested: ReadonlyMap<string, LineBookmarkLookup>,
   signal?: AbortSignal,
 ) {
   const lines = editorLines(text);
@@ -70,8 +77,14 @@ export async function locateLineBookmarks(
   signal?.throwIfAborted();
   const lineVersions = new Map<string, string>();
   const matches = new Map<string, number>();
-  for (const [id, { anchor, prepared }] of requested) {
-    const target = prepared?.version === version ? prepared.anchor : anchor;
+  for (const [
+    id,
+    { anchor, prepared, observed, priorPreparations },
+  ] of requested) {
+    const candidate = [prepared, observed, ...(priorPreparations ?? [])].find(
+      (entry) => entry?.version === version,
+    );
+    const target = candidate ? candidate.anchor : anchor;
     if (target?.documentVersion !== version) continue;
     const line = lines[target.line - 1];
     if (line === undefined) continue;

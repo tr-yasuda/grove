@@ -87,3 +87,39 @@ it("ファイルを保存したあと位置の確定処理が失敗しても、�
   await expect(finish!()).rejects.toThrow("Bookmark transaction aborted");
   await expect(locateLineBookmark(text, storage.entries[0])).resolves.toBe(2);
 });
+
+it("確定処理の失敗後に次のファイル書込も失敗しても、現在のディスク版の位置を再開できる", async () => {
+  const initial = "準備\n目印\n片付け";
+  const saved = "一行目\n準備\n目印\n片付け";
+  const unsaved = "次の保存\n一行目\n準備\n目印\n片付け";
+  storage.entries = [
+    {
+      id: "target",
+      path: "notes.txt",
+      anchor: await captureLineBookmark(initial, 2),
+    },
+  ];
+  const { result } = renderHook(() => useLineBookmarks("session"));
+  await waitFor(() => expect(result.current.entries).toHaveLength(1));
+  await act(async () => {
+    await result.current.prepareSave(
+      "notes.txt",
+      saved,
+      new Map([["target", 3]]),
+    );
+  });
+  await act(async () => {
+    await result.current.prepareSave(
+      "notes.txt",
+      unsaved,
+      new Map([["target", 4]]),
+    );
+  });
+  await expect(locateLineBookmark(initial, storage.entries[0])).resolves.toBe(
+    2,
+  );
+  await expect(locateLineBookmark(saved, storage.entries[0])).resolves.toBe(3);
+  await expect(locateLineBookmark(unsaved, storage.entries[0])).resolves.toBe(
+    4,
+  );
+});

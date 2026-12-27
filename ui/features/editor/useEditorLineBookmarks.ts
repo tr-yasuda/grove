@@ -5,10 +5,7 @@ import type {
   useLineBookmarks,
 } from "../workspace/lineBookmarks.ts";
 import { tr } from "../../shared/ja.ts";
-import {
-  locateLineBookmark,
-  locateLineBookmarks,
-} from "./lineBookmarkAnchor.ts";
+import { locateLineBookmark } from "./lineBookmarkAnchor.ts";
 import type { trackLineBookmarks } from "./lineBookmarkTracker.ts";
 
 const BOOKMARK_LOOKUP_IDLE_MS = 180;
@@ -17,6 +14,7 @@ export type EditorLineBookmarkActions = {
   store: ReturnType<typeof useLineBookmarks>;
   jump?: LineBookmarkJump;
   finishJump: (request: LineBookmarkJump) => void;
+  recordJump: (request: LineBookmarkJump, line: number) => void;
 };
 
 export function useEditorLineBookmarks(
@@ -40,49 +38,47 @@ export function useEditorLineBookmarks(
     const tracker = trackedBookmarks.current;
     if (!model || !tracker || !savedBookmarks || waitingForDraft) return;
     const entries = savedBookmarks.filter((bookmark) => bookmark.path === path);
-    const retained = new Set(entries.map((bookmark) => bookmark.id));
+    const retained = new Set(
+      entries
+        .filter((bookmark) =>
+          bookmarksRef.current?.store.isAvailable(bookmark.id),
+        )
+        .map((bookmark) => bookmark.id),
+    );
     if (addingBookmark.current) retained.add(addingBookmark.current);
     tracker.retain(retained);
     if (!entries.length) return;
     const untracked = () =>
       entries.filter((bookmark) => tracker.line(bookmark.id) === undefined);
-    let lookup: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
     const locateMissing = () => {
+      if (tracker.resolving()) return;
       const waiting = new Map(
         untracked().map((bookmark) => [
           bookmark.id,
           {
             anchor: bookmark.anchor,
             prepared: bookmark.prepared,
+            observed: bookmark.observed,
+            priorPreparations: bookmark.priorPreparations,
           },
         ]),
       );
       if (!waiting.size) return;
-      const snapshot = model.getValue(undefined, true);
-      const controller = new AbortController();
-      lookup = controller;
-      void locateLineBookmarks(snapshot, waiting, controller.signal).then(
-        (lines) => {
-          if (controller.signal.aborted) return;
-          for (const [id, line] of lines)
-            if (bookmarksRef.current?.store.isAvailable(id))
-              tracker.attach(id, line);
-        },
-        () => {},
+      tracker.locate(
+        waiting,
+        (id) => !!bookmarksRef.current?.store.isAvailable(id),
       );
     };
 
     const changes = model.onDidChangeContent(() => {
-      lookup?.abort();
       clearTimeout(retry);
-      if (untracked().length)
+      if (!tracker.resolving() && untracked().length)
         retry = setTimeout(locateMissing, BOOKMARK_LOOKUP_IDLE_MS);
     });
     locateMissing();
     return () => {
-      lookup?.abort();
       clearTimeout(retry);
       changes.dispose();
     };
@@ -139,6 +135,7 @@ export function useEditorLineBookmarks(
         pane.setPosition(position);
         pane.revealPositionInCenterIfOutsideViewport(position);
         pane.focus();
+        bookmarksRef.current?.recordJump(request, line);
       })
       .catch(() => {
         if (!signal.aborted) setBookmarkError(unavailable);

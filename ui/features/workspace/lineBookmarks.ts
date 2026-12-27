@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  bookmarkVersion,
   captureLineBookmark,
   captureLineBookmarks,
   lineBookmarkAnchor,
@@ -13,12 +14,9 @@ const lineBookmark = z.object({
   path: z.string(),
   name: z.string().optional(),
   anchor: lineBookmarkAnchor,
-  prepared: z
-    .object({
-      version: z.string().regex(/^[0-9a-f]{64}$/),
-      anchor: lineBookmarkAnchor.optional(),
-    })
-    .optional(),
+  prepared: bookmarkVersion.optional(),
+  observed: bookmarkVersion.optional(),
+  priorPreparations: z.array(bookmarkVersion).optional(),
 });
 export type LineBookmark = z.infer<typeof lineBookmark>;
 export type LineBookmarkJump = { session: string; bookmark: LineBookmark };
@@ -109,7 +107,21 @@ export function useLineBookmarks(session: string) {
           const line = positions.get(bookmark.id);
           const anchor =
             typeof line === "number" ? anchors.get(line) : undefined;
-          return { ...bookmark, prepared: { version, anchor } };
+          const prior = new Map<string, z.infer<typeof bookmarkVersion>>();
+          for (const candidate of [
+            ...(bookmark.priorPreparations ?? []),
+            bookmark.observed,
+            bookmark.prepared,
+          ]) {
+            if (candidate && candidate.version !== version)
+              prior.set(candidate.version, candidate);
+          }
+          return {
+            ...bookmark,
+            observed: undefined,
+            priorPreparations: [...prior.values()],
+            prepared: { version, anchor },
+          };
         }),
       );
       return () =>
@@ -117,16 +129,14 @@ export function useLineBookmarks(session: string) {
           await update((entries) =>
             entries.map((bookmark) => {
               const prepared = bookmark.prepared;
-              if (
-                bookmark.path !== path ||
-                prepared?.version !== version ||
-                !prepared.anchor
-              )
+              if (bookmark.path !== path || prepared?.version !== version)
                 return bookmark;
               return {
                 ...bookmark,
-                anchor: prepared.anchor,
-                prepared: undefined,
+                anchor: prepared.anchor ?? bookmark.anchor,
+                prepared: prepared.anchor ? undefined : prepared,
+                observed: undefined,
+                priorPreparations: undefined,
               };
             }),
           );
@@ -137,6 +147,7 @@ export function useLineBookmarks(session: string) {
   const scope = stored?.session === session ? stored : undefined;
   return {
     entries: scope?.entries,
+    loading: !!session && !scope,
     loadFailed: !!scope && !scope.entries,
     reload: () => {
       latest.current = undefined;

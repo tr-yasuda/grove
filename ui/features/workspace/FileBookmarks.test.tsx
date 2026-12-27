@@ -55,6 +55,7 @@ it("行の読込失敗を空の一覧と表示せず再試行できる", async (
       reportBackgroundFailure={vi.fn()}
       lineBookmarks={{
         entries: undefined,
+        loading: false,
         loadFailed: true,
         reload,
         add: vi.fn(),
@@ -97,6 +98,7 @@ it("最後のファイルブックマークを解除したあとも残った行�
       reportBackgroundFailure={vi.fn()}
       lineBookmarks={{
         entries: [lineBookmark],
+        loading: false,
         loadFailed: false,
         reload: vi.fn(),
         add: vi.fn(),
