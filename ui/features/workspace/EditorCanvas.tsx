@@ -73,6 +73,12 @@ export function EditorCanvas({
       }
     />
   );
+  const runPanels = (
+    <div className="grid max-h-[46%] shrink-0 auto-rows-fr empty:hidden">
+      {javaRunPanel}
+      {nodeRun}
+    </div>
+  );
   if (warning)
     return (
       <div className={editorCanvasClass}>
@@ -86,8 +92,7 @@ export function EditorCanvas({
             {tr("再試行", "Retry")}
           </button>
         </div>
-        {javaRunPanel}
-        {nodeRun}
+        {runPanels}
       </div>
     );
   return (
@@ -201,8 +206,7 @@ export function EditorCanvas({
           </output>
         )}
       </Suspense>
-      {javaRunPanel}
-      {nodeRun}
+      {runPanels}
     </div>
   );
 }

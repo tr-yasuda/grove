@@ -90,6 +90,7 @@ export async function start() {
     service.resetHttpRequests();
     service.resetReplacementPreview();
     service.cancelComposeRequests();
+    service.resetLanguageServers();
   }
   wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);

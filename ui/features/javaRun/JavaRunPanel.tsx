@@ -136,7 +136,7 @@ function JavaRunDetails({
   return (
     <section
       aria-label={tr("Java の実行", "Java run")}
-      className="@container max-h-[46%] shrink-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs whitespace-normal"
+      className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs whitespace-normal"
     >
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
         <strong>
