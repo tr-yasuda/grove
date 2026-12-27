@@ -11,8 +11,8 @@ const englishDialogs = {
   "実行結果を保存せずに終了しますか？": "Quit without saving results?",
   中断して終了: "Stop and quit",
   保存せずに終了: "Quit without saving",
-  "表示プロセスが終了しました。実行中のタスクは継続しています。":
-    "The window crashed. Your tasks are still running.",
+  "表示プロセスが終了しました。画面を再読み込みして、タスクの実行状態を確認してください。":
+    "The window crashed. Reload the window to check the status of your tasks.",
   "表示プロセスが終了しました。": "The window crashed.",
   画面を再読み込み: "Reload window",
   閉じる: "Close",
@@ -21,6 +21,10 @@ const englishDialogs = {
   "保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。":
     "Check your storage and try again. This won’t resend the request to the agent.",
   保存を再試行: "Retry save",
+  "Java のプロセスグループが終了したか確認できませんでした。":
+    "Could not verify that the Java process group exited.",
+  終了を再確認: "Check exit again",
+  確認せずに終了: "Quit without verification",
 } as const;
 export function nativeDialogText(locale: "ja" | "en") {
   return (label: keyof typeof englishDialogs) =>

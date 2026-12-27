@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
+import { call } from "../../shared/bridge.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
-import { editorAction, editorPanel } from "./editorStyles.ts";
+import { editorAction, editorError, editorPanel } from "./editorStyles.ts";
 import {
   findSymbols,
   isSymbolSource,
@@ -14,7 +15,12 @@ import {
 type Lookup = { kind: SymbolLookup; word: string } & (
   | { status: "pending" }
   | { status: "failed"; message: string }
-  | { status: "complete"; result: SymbolResults; version: number }
+  | {
+      status: "complete";
+      result: SymbolResults;
+      version: number;
+      movementError?: string;
+    }
 );
 
 const label = {
@@ -35,7 +41,9 @@ export function useFileSymbols(
   }>();
   const lookup = state && state.files === files ? state.lookup : undefined;
   const request = useRef<AbortController | undefined>(undefined);
+  const movement = useRef<AbortController | undefined>(undefined);
   const resultsPanel = useRef<HTMLElement>(null);
+  const movementAlert = useRef<HTMLParagraphElement>(null);
   const focusResults = useRef(false);
   const clear = useCallback(() => {
     request.current?.abort();
@@ -59,6 +67,7 @@ export function useFileSymbols(
       focusResults.current = false;
       panel.focus();
     }
+    movementAlert.current?.scrollIntoView({ block: "nearest" });
     return () => panel.removeEventListener("keydown", onKeyDown);
   }, [lookup, close]);
 
@@ -119,26 +128,74 @@ export function useFileSymbols(
     }
   }
 
-  function reveal(match: SymbolMatch, version: number) {
+  async function reveal(
+    match: SymbolMatch,
+    lookup: Extract<Lookup, { status: "complete" }>,
+  ) {
     const codeEditor = pane.current;
-    if (!codeEditor || codeEditor.getModel()?.getVersionId() !== version)
-      return;
+    const searchSignal = request.current?.signal;
+    const model = codeEditor?.getModel();
+    if (!codeEditor || !model || !searchSignal || searchSignal.aborted) return;
+    movement.current?.abort();
+    const moving = new AbortController();
+    movement.current = moving;
+    const signal = AbortSignal.any([searchSignal, moving.signal]);
+    const isCurrent = () =>
+      !signal.aborted &&
+      pane.current === codeEditor &&
+      codeEditor.getModel() === model &&
+      model.getVersionId() === lookup.version;
+    if (!isCurrent()) return;
+    const reportStaleResult = (message: string) => {
+      if (!isCurrent()) return;
+      setState((current) =>
+        current?.lookup === lookup
+          ? { ...current, lookup: { ...lookup, movementError: message } }
+          : current,
+      );
+    };
+    const symbolConfigs = lookup.result.configVersions;
+    const symbolMissingSources = lookup.result.missingSources;
     if (match.path !== path) {
-      const signal = request.current?.signal;
-      if (match.fileVersion === undefined || !signal) return;
-      void openLocation(
+      if (match.fileVersion === undefined) return;
+      await openLocation(
         {
           session,
           path: match.path,
           line: match.line,
           column: match.column,
           version: match.fileVersion,
+          symbolConfigs,
+          symbolMissingSources,
         },
         match.excerpt,
         signal,
+        reportStaleResult,
       );
       return;
     }
+
+    let unchanged;
+    try {
+      unchanged = await call(
+        "verifySymbolConfigs",
+        session,
+        symbolConfigs,
+        symbolMissingSources,
+      );
+    } catch {
+      unchanged = false;
+    }
+    if (!unchanged) {
+      reportStaleResult(
+        tr(
+          "TypeScript の検索範囲を確認できませんでした。再検索してください。",
+          "Could not verify the TypeScript search scope. Search again.",
+        ),
+      );
+      return;
+    }
+    if (!isCurrent()) return;
     const position = { lineNumber: match.line, column: match.column };
     codeEditor.setPosition(position);
     codeEditor.revealPositionInCenterIfOutsideViewport(position);
@@ -180,11 +237,16 @@ export function useFileSymbols(
           {tr("閉じる", "Close")}
         </button>
       </div>
+      {lookup.status === "complete" && lookup.movementError && (
+        <p className={`m-0 ${editorError}`} ref={movementAlert} role="alert">
+          {lookup.movementError}
+        </p>
+      )}
       {lookup.status === "complete" ? (
         <MatchList
           result={lookup.result}
           currentPath={path}
-          onReveal={(match) => reveal(match, lookup.version)}
+          onReveal={(match) => void reveal(match, lookup)}
         />
       ) : (
         <output className="my-[4px] block">
@@ -207,7 +269,7 @@ function MatchList({
   currentPath: string;
   onReveal: (match: SymbolMatch) => void;
 }) {
-  const scope = result.directory ?? currentPath;
+  const scope = result.configPath ?? result.directory ?? currentPath;
   return (
     <>
       <output className="mt-0 mb-[6px] block">
@@ -240,16 +302,21 @@ function MatchList({
         )}
         <span className="block">
           {tr(
-            "相対 import を解析します。パス別名とブラウザーのグローバルは対象外です。",
-            "Relative imports only. Path aliases and browser globals are outside this scope.",
+            "外部パッケージとブラウザーのグローバルは検索範囲外です。",
+            "External packages and browser globals are outside this scope.",
           )}
         </span>
         {result.total === 0 && (
           <span className="block">
-            {tr(
-              "該当する箇所が見つかりませんでした。",
-              "No matching locations found.",
-            )}
+            {result.configPath && result.unreadable + result.caseConflicts > 0
+              ? tr(
+                  "読み込めないファイルがあるため、結果を確定できません。",
+                  "Could not determine the result because some files are unavailable.",
+                )
+              : tr(
+                  "該当する箇所が見つかりませんでした。",
+                  "No matching locations found.",
+                )}
           </span>
         )}
       </output>

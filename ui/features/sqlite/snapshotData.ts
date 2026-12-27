@@ -69,9 +69,32 @@ export function readTables(database: Database): SnapshotCatalog {
   }
 }
 
-function identifier(name: string) {
+export function identifier(name: string) {
   if (name.includes("\0")) throw Error("Invalid SQLite identifier");
   return '"' + name.replaceAll('"', '""') + '"';
+}
+
+export function foldSqliteIdentifier(name: string) {
+  // SQLite resolves identifiers case-insensitively only within ASCII.
+  return name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
+}
+
+export function readSnapshotColumns(database: Database, table: string) {
+  const metadata =
+    database.exec(`PRAGMA main.table_xinfo(${identifier(table)})`)[0]?.values ??
+    [];
+  const columns = metadata.map(([, name, , , , primaryKeyOrder, hidden]) => {
+    if (typeof name !== "string" || typeof primaryKeyOrder !== "number") {
+      throw Error("Invalid SQLite column metadata");
+    }
+    return {
+      name,
+      primaryKeyOrder,
+      visibleInRows: hidden === 0 || hidden === 3,
+    };
+  });
+  const labels = displayNames(columns.map(({ name }) => name));
+  return columns.map((column, index) => ({ ...column, label: labels[index] }));
 }
 
 function selectCell(column: string) {
@@ -116,24 +139,18 @@ export function readTable(database: Database, table: string): SnapshotTable {
   if (typeof definition !== "string")
     throw Error("Missing SQLite table definition");
 
-  const tableColumns =
-    database.exec(`PRAGMA main.table_xinfo(${identifier(table)})`)[0]?.values ??
-    [];
+  const tableColumns = readSnapshotColumns(database, table);
   // Virtual generated columns can execute schema expressions when selected.
-  const dataColumns = tableColumns.filter(
-    (column) => column[6] === 0 || column[6] === 3,
-  );
-  const columns = dataColumns.slice(0, MAX_TABLE_COLUMNS).map(([, column]) => {
-    if (typeof column !== "string") throw Error("Invalid SQLite column");
-    return column;
-  });
+  const columns = tableColumns
+    .filter(({ visibleInRows }) => visibleInRows)
+    .slice(0, MAX_TABLE_COLUMNS);
   if (columns.length === 0) throw Error("Missing SQLite table columns");
 
   const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
   if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
   const decoder = new TextDecoder(encoding, { ignoreBOM: true });
   const statement = database.prepare(
-    `SELECT ${columns.map(selectCell).join(", ")} FROM main.${identifier(table)} AS snapshot_row LIMIT ?`,
+    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} FROM main.${identifier(table)} AS snapshot_row LIMIT ?`,
     [MAX_TABLE_ROWS + 1],
   );
   const rows: SnapshotCell[][] = [];
@@ -159,7 +176,7 @@ export function readTable(database: Database, table: string): SnapshotTable {
       definition.length <= MAX_DEFINITION_CHARS
         ? definition
         : definition.slice(0, MAX_DEFINITION_CHARS) + "…",
-    columns: displayNames(columns),
+    columns: columns.map(({ label }) => label),
     rows,
     moreRows,
     omittedColumns: tableColumns.length !== columns.length,
