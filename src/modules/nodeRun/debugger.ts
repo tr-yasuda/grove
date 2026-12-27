@@ -15,7 +15,7 @@ import {
 } from "./contract.ts";
 import { InspectorConnection } from "./inspectorConnection.ts";
 import { createNodeReaderExpression } from "./readerInNode.ts";
-import { inspectorLineSeparators } from "./target.ts";
+import { inspectorLineSeparators } from "./source.ts";
 import { PausedNodeValues, readerObjectId } from "./values.ts";
 
 const MAX_FRAMES = 24;

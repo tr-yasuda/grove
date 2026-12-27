@@ -429,6 +429,9 @@
     width: 470px;
     padding: 22px;
   }
+  .run-tasks:has([data-task-screenshots]) {
+    width: 1024px;
+  }
   .dialog h3 {
     margin: 0 0 16px;
     font-weight: 550;

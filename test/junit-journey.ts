@@ -27,7 +27,12 @@ test("refreshesExchangeRates", { skip: "network disabled" }, () => {});`,
   const report = spawnSync(
     process.execPath,
     ["--test", "--test-reporter=junit", "invoice.test.mjs"],
-    { cwd: fixture, encoding: "utf8" },
+    {
+      cwd: fixture,
+      encoding: "utf8",
+      // The fixture runs its own test runner, even if its caller is a test file.
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+    },
   );
   assert.ifError(report.error);
   assert.equal(report.status, 1, report.stderr);
@@ -106,6 +111,7 @@ export async function inspectJUnitReport(
   const trace = dialog.getByLabel(t("スタックトレース", "Stack trace"), {
     exact: true,
   });
+  await trace.waitFor();
   await page.keyboard.press("Tab");
   assert(await trace.evaluate((area) => area === document.activeElement));
   assert.equal(await trace.getByRole("link").count(), 0);

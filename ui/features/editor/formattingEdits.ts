@@ -1,4 +1,35 @@
-import { editor, Range } from "monaco-editor/editor/editor.api.js";
+import { type editor, Range } from "monaco-editor/editor/editor.api.js";
+
+export function applyPreviewEdits(
+  paneRef: { current: editor.IStandaloneCodeEditor | null },
+  source: string,
+  edits: editor.IIdentifiedSingleEditOperation[],
+  replacement: string,
+) {
+  const pane = paneRef.current;
+  const model = pane?.getModel();
+  if (!pane || !model || !editsProduceText(model, edits, replacement))
+    return false;
+  pane.pushUndoStop();
+  const { trimAutoWhitespace } = model.getOptions();
+  // Automatic trimming can add edits the user did not see in the preview.
+  model.updateOptions({ trimAutoWhitespace: false });
+  let applied: boolean;
+  try {
+    applied = pane.executeEdits(
+      source,
+      edits,
+      pane.getSelections() ?? undefined,
+    );
+  } finally {
+    model.updateOptions({ trimAutoWhitespace });
+    pane.pushUndoStop();
+  }
+  requestAnimationFrame(() => {
+    if (paneRef.current === pane && pane.getModel() === model) pane.focus();
+  });
+  return applied;
+}
 
 type Offsets = {
   from: number;
@@ -73,7 +104,10 @@ export function formattingEdits(
       },
     ];
   });
-  return verifiedEdits(original, before, after, offsets);
+  const edits = offsets.map((part) =>
+    editorEdit(original, before, after, part),
+  );
+  return editsProduceText(original, edits, after) ? edits : undefined;
 }
 
 function lineOffsets(
@@ -90,23 +124,22 @@ function lineOffsets(
     : [offsetAtLine(start), offsetAtLine(end + 1)];
 }
 
-function verifiedEdits(
+function editsProduceText(
   model: editor.ITextModel,
-  before: string,
-  after: string,
-  offsets: Offsets[],
+  edits: readonly editor.IIdentifiedSingleEditOperation[],
+  replacement: string,
 ) {
-  const edits = offsets.map((part) => editorEdit(model, before, after, part));
+  const before = model.getValue();
   const parts: string[] = [];
   let end = 0;
   for (const edit of edits) {
-    const from = model.getOffsetAt(edit.range.getStartPosition());
-    if (from < end) return undefined;
-    parts.push(before.slice(end, from), edit.text);
-    end = model.getOffsetAt(edit.range.getEndPosition());
+    const from = model.getOffsetAt(Range.getStartPosition(edit.range));
+    if (from < end) return false;
+    parts.push(before.slice(end, from), edit.text ?? "");
+    end = model.getOffsetAt(Range.getEndPosition(edit.range));
   }
   parts.push(before.slice(end));
-  return parts.join("") === after ? edits : undefined;
+  return parts.join("") === replacement;
 }
 
 function editorEdit(

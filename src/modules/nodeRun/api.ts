@@ -6,6 +6,7 @@ import { assertOwner } from "../git/worktrees.ts";
 import {
   advanceNodeRun,
   nodeRunOptions,
+  profileOnClose,
   type NodeDebugMove,
   type NodeRunEvent,
   type NodeRunFailure,
@@ -14,6 +15,7 @@ import {
   type NodeRunState,
 } from "./contract.ts";
 import { appendNodeOutput, spawnNodeScript } from "./process.ts";
+import { readNodeCpuProfile, type NodeCpuWorktree } from "./cpuProfile.ts";
 import {
   AmbiguousNodeLines,
   nodeRuntime,
@@ -77,10 +79,38 @@ export class NodeRuns {
   }
 
   private stop(run: Run) {
-    if (run.state.phase === "finished" || run.state.phase === "stopping")
+    if (run.state.phase === "finished") return;
+    if (run.state.phase === "stopping") {
+      if (run.state.mode === "cpu")
+        this.advance(run, "stop", { cpuProfileDiscardRequested: true });
       return;
+    }
     this.advance(run, "stop", { stopped: true });
     run.process?.stop();
+  }
+
+  private async cpuWorktree(
+    id: string,
+    { preview, options, rootIdentity }: Approval,
+    repository: string,
+  ): Promise<NodeCpuWorktree | undefined> {
+    try {
+      await assertOwner(preview.cwd, repository);
+      const session = this.store.get(id);
+      if (
+        session.archived ||
+        resolve(session.cwd) !== preview.cwd ||
+        worktreeIdentity(preview.cwd) !== rootIdentity
+      )
+        return;
+      return {
+        session: id,
+        cwd: preview.cwd,
+        entry: { path: preview.path, version: options.version },
+      };
+    } catch {
+      return;
+    }
   }
 
   private async launch(run: Run, approval: Approval, repository: string) {
@@ -115,6 +145,7 @@ export class NodeRuns {
           executable: preview.executable,
           source: source.file,
           args: preview.args,
+          profileCpu: preview.mode === "cpu",
           debug:
             preview.mode === "debug"
               ? {
@@ -143,7 +174,7 @@ export class NodeRuns {
             };
           },
           onStart: () => {
-            if (preview.mode === "run") this.advance(run, "ready");
+            if (preview.mode !== "debug") this.advance(run, "ready");
           },
           onError: (error) => {
             failure ??= error;
@@ -157,11 +188,45 @@ export class NodeRuns {
         error instanceof AmbiguousNodeLines ? "lineSeparators" : "changed";
     }
     const result = await run.process?.completion;
+    run.process = undefined;
+    const data = result?.profileData;
+    const acceptsProfile = () =>
+      !run.state.stopped &&
+      !run.state.cpuProfileDiscardRequested &&
+      this.runs.get(run.session) === run;
+    const profile =
+      data && !result?.exitSignal && !failure && acceptsProfile()
+        ? await withWorktreeLock(preview.cwd, async () => {
+            if (!acceptsProfile()) return;
+            const worktree = await this.cpuWorktree(
+              run.session,
+              approval,
+              repository,
+            );
+            if (acceptsProfile()) return readNodeCpuProfile(data, worktree);
+          })
+        : undefined;
+    const disposition = profileOnClose(
+      preview.mode,
+      this.runs.get(run.session) === run,
+      Boolean(run.state.stopped || run.state.cpuProfileDiscardRequested),
+      Boolean(result?.exitSignal),
+      Boolean(profile),
+    );
     this.advance(run, "stop", {
-      ...result,
+      exitCode: result?.exitCode,
+      exitSignal: result?.exitSignal,
       ...(failure && !run.state.stopped && { error: failure }),
     });
-    this.advance(run, "close");
+    this.advance(run, "close", {
+      cpuProfileDiscardRequested: undefined,
+      cpuProfile:
+        disposition === "ready"
+          ? profile
+          : disposition === "none"
+            ? undefined
+            : { kind: disposition },
+    });
   }
 
   private async inspectPaused<T>(
