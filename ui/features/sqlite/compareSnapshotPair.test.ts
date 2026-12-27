@@ -1,11 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import type { SnapshotPairRead } from "../../../src/modules/preview/sqliteSnapshot.ts";
-import { compareSnapshotSchemas } from "./compareSnapshotSchemas.ts";
+import {
+  compareSnapshotRows,
+  compareSnapshotSchemas,
+} from "./compareSnapshotPair.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("読み取り待ちの同じ作業ツリーでは中止済みの比較を追加で送らない", async () => {
+it("行比較とスキーマ比較を切り替えても読み取り待ちの中止済み要求を送らない", async () => {
   const old = deferred<SnapshotPairRead>();
   const failure = { kind: "invalid", side: "after" } as const;
   const invoke = vi
@@ -34,10 +37,11 @@ it("読み取り待ちの同じ作業ツリーでは中止済みの比較を追�
     cancelled.push(queued.catch((reason: unknown) => reason));
     request.abort();
   }
-  const latest = compareSnapshotSchemas(
+  const latest = compareSnapshotRows(
     "session-id",
     "baseline.sqlite",
     "chosen.sqlite",
+    "table-id",
     new AbortController().signal,
   );
   const other = compareSnapshotSchemas(
