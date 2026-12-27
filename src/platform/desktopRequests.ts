@@ -251,12 +251,17 @@ const requestSchemas = {
     languageServerPosition,
     z.uuid().optional(),
   ]),
-  prepareEslint: fileRequest,
+  prepareEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["check", "fix"]).optional(),
+  ]),
   runEslint: z.tuple([
     sessionId,
     checkoutPath,
     z.uuid(),
     z.string().max(ESLINT_INPUT_MAX_BYTES),
+    z.enum(["check", "fix"]).optional(),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
   preparePrettier: fileRequest,

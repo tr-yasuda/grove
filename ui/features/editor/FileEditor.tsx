@@ -196,7 +196,11 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const tools = useInspection(props.session, path, editing);
+  const mixedOrCr = endings === "mixed" || endings === "CR";
+  const tools = useInspection(props.session, path, editing, {
+    mixedOrCr,
+    allowFix: editable && !checkingDraft,
+  });
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -205,12 +209,7 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
-  const formatting = usePrettierFormat(
-    props.session,
-    path,
-    editing,
-    endings === "mixed" || endings === "CR",
-  );
+  const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);

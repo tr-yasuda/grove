@@ -21,6 +21,9 @@ import {
   installEslintFixture,
   lintConfig,
   lintDraft,
+  lintFixConfig,
+  lintFixDraft,
+  lintFixedDraft,
   lintPath,
   savedLintSource,
 } from "./fixtures/editorEslint.ts";
@@ -111,6 +114,158 @@ test.skipIf(process.platform === "win32")(
       savedLintSource,
     );
     assert.equal(await readFile(join(repo, lintPath), "utf8"), savedLintSource);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "承認した ESLint の自動修正で未保存の本文を直し、修正後の診断を返す",
+  async (context) => {
+    const { session, request, repo } = await fixture(context);
+    await writeFile(join(session.cwd, "eslint.config.mjs"), lintFixConfig);
+    await installEslintFixture(session.cwd);
+    const target = await request("prepareEslint", session.id, lintPath, "fix");
+    assert.ok(target && typeof target === "object" && "token" in target);
+    assert.deepEqual(
+      await request(
+        "runEslint",
+        session.id,
+        lintPath,
+        target.token,
+        lintFixDraft,
+      ),
+      { kind: "changed" },
+    );
+    const result = await request(
+      "runEslint",
+      session.id,
+      lintPath,
+      target.token,
+      lintFixDraft,
+      "fix",
+    );
+    assert.deepEqual(result, {
+      kind: "fixed",
+      text: lintFixedDraft,
+      total: 2,
+      issues: [
+        {
+          severity: 2,
+          ruleId: "no-unused-vars",
+          message: "'draftOnly' is assigned a value but never used.",
+          line: 2,
+          column: 5,
+        },
+        {
+          severity: 1,
+          ruleId: "no-console",
+          message: "Unexpected console statement.",
+          line: 2,
+          column: 17,
+        },
+      ],
+    });
+    assert.deepEqual(
+      await request(
+        "runEslint",
+        session.id,
+        lintPath,
+        target.token,
+        lintFixDraft,
+        "fix",
+      ),
+      { kind: "changed" },
+    );
+    for (const cwd of [repo, session.cwd])
+      assert.equal(
+        await readFile(join(cwd, lintPath), "utf8"),
+        savedLintSource,
+      );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "致命的な診断がある場合は修正文を返さず、通常の検査では構文エラーを返す",
+  async (context) => {
+    const { session, service } = await fixture(context);
+    await installEslintFixture(
+      session.cwd,
+      process.env.GROVE_TEST_ESLINT_CLI
+        ? undefined
+        : cli(`
+import { resolve } from "node:path";
+const fix = process.argv.includes("--fix-dry-run");
+const parseError = { ruleId: null, fatal: true, severity: 2, message: "Parsing error: Unexpected token =", line: 1, column: 7 };
+console.log(JSON.stringify([{
+  filePath: resolve("src/app.js"),
+  messages: [parseError],
+  fatalErrorCount: 1,
+  ...(fix ? { output: "let source;" } : {}),
+}]));
+process.exitCode = 1;
+`),
+    );
+    const source = "const =\n";
+    const target = await service.api.prepareEslint(session.id, lintPath, "fix");
+    assert.ok("token" in target);
+    assert.deepEqual(
+      await service.api.runEslint(
+        session.id,
+        lintPath,
+        target.token,
+        source,
+        "fix",
+      ),
+      { kind: "fatal" },
+    );
+    const result = await service.api.runEslint(
+      session.id,
+      lintPath,
+      await tokenFor(service, session.id),
+      source,
+    );
+    assert.equal(result.kind, "checked");
+    if (result.kind === "checked")
+      assert.match(result.issues[0]?.message ?? "", /Parsing error:/);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "表示上限より後ろに致命的または不正な診断があっても修正文を返さない",
+  async (context) => {
+    const { session, service } = await fixture(context);
+    const run = async (remaining: string) => {
+      await installEslintFixture(
+        session.cwd,
+        cli(`
+import { resolve } from "node:path";
+const warning = { ruleId: "no-console", severity: 1, message: "Unexpected console statement." };
+const messages = Array(100).fill(warning).concat(${remaining});
+console.log(JSON.stringify([{
+  filePath: resolve("src/app.js"), messages, fatalErrorCount: 0, output: "let draftOnly;",
+}]));
+process.exitCode = 1;
+`),
+      );
+      const target = await service.api.prepareEslint(
+        session.id,
+        lintPath,
+        "fix",
+      );
+      assert.ok("token" in target);
+      return service.api.runEslint(
+        session.id,
+        lintPath,
+        target.token,
+        lintFixDraft,
+        "fix",
+      );
+    };
+    assert.deepEqual(await run("{ ...warning, fatal: true }"), {
+      kind: "fatal",
+    });
+    assert.deepEqual(await run("Array(250_000).fill(null)"), {
+      kind: "invalidOutput",
+    });
   },
 );
 
