@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, expect, vi, type TestContext } from "vitest";
@@ -225,3 +227,234 @@ test("レビュー一覧が空でもインデックスだけ異なるファイ�
   expect(git(cwd, "show", ":" + path)).toBe("base\n");
   expect(await app.api.partialPaths(id, rev)).toEqual([]);
 });
+
+test.for(["stage", "discard"] as const)(
+  "%s の復元後に SQLite の記録削除だけが失敗しても、再起動後に追記を保持して復旧できる",
+  async (action, context) => {
+    const setup = await fixture(context);
+    const { app, id, cwd, file, path, git } = setup;
+    const original = "base\n";
+    const work = "作業中の変更\n";
+    writeFileSync(file, work);
+    const { rev } = await app.api.inspect(id);
+    const { token } = await app.api.partialPreview(id, path, rev);
+    await app.api.partialApply(id, path, rev, token, 0, action);
+    const record = app.api.partialLast(id);
+    if (!record) throw Error("元に戻す操作を取得できません。");
+    app.store.db
+      .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
+      BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      /元に戻しました.*記録/,
+    );
+    expect(git(cwd, "show", ":" + path)).toBe(original);
+    expect(readFileSync(file, "utf8")).toBe(work);
+    expect(app.api.partialLast(id)).toEqual(record);
+    app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
+    writeFileSync(join(cwd, "unrelated.txt"), "追加のステージ済み変更\n");
+    git(cwd, "add", "--", "unrelated.txt");
+    const reopened = await setup.restartAfterGc();
+    const index = git(
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    ).trim();
+    const indexIdentity = lstatSync(index).ino;
+    const fileIdentity = lstatSync(file).ino;
+    await reopened.api.partialUndo(id, record.key);
+    expect(reopened.api.partialLast(id)).toBeUndefined();
+    expect(git(cwd, "show", ":unrelated.txt")).toBe("追加のステージ済み変更\n");
+    expect(git(cwd, "show", ":" + path)).toBe(original);
+    expect(readFileSync(file, "utf8")).toBe(work);
+    expect(lstatSync(index).ino).toBe(indexIdentity);
+    expect(lstatSync(file).ino).toBe(fileIdentity);
+  },
+);
+
+test.for(["stage", "discard"] as const)(
+  "%s の復元記録が残っていても、対象パスに加えた別の変更を再試行で上書きしない",
+  async (action, context) => {
+    const { app, id, cwd, file, path, git } = await fixture(context);
+    writeFileSync(file, "作業中の変更\n");
+    const { rev } = await app.api.inspect(id);
+    const { token } = await app.api.partialPreview(id, path, rev);
+    await app.api.partialApply(id, path, rev, token, 0, action);
+    const record = app.api.partialLast(id);
+    if (!record) throw Error("元に戻す操作を取得できません。");
+    app.store.db
+      .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
+      BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      /元に戻しました.*記録/,
+    );
+    app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
+    writeFileSync(file, "外部で追加した本文\n");
+    git(cwd, "add", "--", path);
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      "変わりました",
+    );
+    expect(readFileSync(file, "utf8")).toBe("外部で追加した本文\n");
+    expect(git(cwd, "show", ":" + path)).toBe("外部で追加した本文\n");
+    expect(app.api.partialLast(id)).toEqual(record);
+  },
+);
+
+test.for(["stage", "discard"] as const)(
+  "%s の復元後に利用者が同じ変更をもう一度加えた場合、残った記録でその変更を取り消さない",
+  async (action, context) => {
+    const { app, id, cwd, file, path, git } = await fixture(context);
+    const original = "base\n";
+    const changed = "編集した本文\n";
+    writeFileSync(file, changed);
+    const { rev } = await app.api.inspect(id);
+    const { token } = await app.api.partialPreview(id, path, rev);
+    await app.api.partialApply(id, path, rev, token, 0, action);
+    const record = app.api.partialLast(id);
+    if (!record) throw Error("元に戻す操作を取得できません。");
+    app.store.db
+      .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
+      BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      /元に戻しました.*記録/,
+    );
+    expect(git(cwd, "show", ":" + path)).toBe(original);
+    expect(readFileSync(file, "utf8")).toBe(changed);
+    app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
+    if (action === "stage") git(cwd, "add", "--", path);
+    else writeFileSync(file, original);
+    const indexBeforeRetry = git(cwd, "show", ":" + path);
+    const workBeforeRetry = readFileSync(file, "utf8");
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      "変わりました",
+    );
+    expect(git(cwd, "show", ":" + path)).toBe(indexBeforeRetry);
+    expect(readFileSync(file, "utf8")).toBe(workBeforeRetry);
+    expect(app.api.partialLast(id)).toEqual(record);
+  },
+);
+
+test("復元の意図を保存できない間は index を変更せず、保存が戻れば元に戻せる", async (context) => {
+  const { app, id, cwd, file, path, git } = await fixture(context);
+  const changed = "編集中の本文\n";
+  writeFileSync(file, changed);
+  const { rev } = await app.api.inspect(id);
+  const { token } = await app.api.partialPreview(id, path, rev);
+  await app.api.partialApply(id, path, rev, token, 0, "stage");
+  const record = app.api.partialLast(id);
+  if (!record) throw Error("元に戻す操作を取得できません。");
+  app.store.db
+    .exec(`CREATE TRIGGER fail_undo_intent BEFORE UPDATE ON partial_recovery
+    BEGIN SELECT RAISE(ABORT, '復元の意図を書き込めない'); END;`);
+  await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+    "復元の意図を書き込めない",
+  );
+  expect(git(cwd, "show", ":" + path)).toBe(changed);
+  expect(readFileSync(file, "utf8")).toBe(changed);
+  expect(app.api.partialLast(id)).toEqual(record);
+  app.store.db.exec("DROP TRIGGER fail_undo_intent");
+  await app.api.partialUndo(id, record.key);
+  expect(git(cwd, "show", ":" + path)).toBe("base\n");
+  expect(readFileSync(file, "utf8")).toBe(changed);
+  expect(app.api.partialLast(id)).toBeUndefined();
+});
+
+test("復元の意図を保存した直後に index の置き換えが失敗しても、同じ index なら再試行できる", async (context) => {
+  const { app, id, cwd, file, path, git } = await fixture(context);
+  const changed = "作業中の変更\n";
+  writeFileSync(file, changed);
+  const { rev } = await app.api.inspect(id);
+  const { token } = await app.api.partialPreview(id, path, rev);
+  await app.api.partialApply(id, path, rev, token, 0, "stage");
+  const record = app.api.partialLast(id);
+  if (!record) throw Error("元に戻す操作を取得できません。");
+  const index = git(
+    cwd,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ).trim();
+  const originalIndex = readFileSync(index);
+  const { default: fs } = await import("node:fs");
+  const rename = fs.renameSync;
+  const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (to === index) throw Error("index の置き換えに失敗");
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+      "index の置き換えに失敗",
+    );
+  } finally {
+    fault.mockRestore();
+    syncBuiltinESMExports();
+  }
+  expect(readFileSync(index)).toEqual(originalIndex);
+  expect(app.api.partialLast(id)).toEqual(record);
+  await app.api.partialUndo(id, record.key);
+  expect(git(cwd, "show", ":" + path)).toBe("base\n");
+  expect(readFileSync(file, "utf8")).toBe(changed);
+  expect(app.api.partialLast(id)).toBeUndefined();
+});
+
+test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
+  "%s の置き換え後にディレクトリを同期できなければ、同期できるまで復旧記録を残す",
+  async (action, context) => {
+    const { app, id, cwd, file, path, git } = await fixture(context);
+    const changed = "編集した本文\n";
+    writeFileSync(file, changed);
+    const { rev } = await app.api.inspect(id);
+    const { token } = await app.api.partialPreview(id, path, rev);
+    await app.api.partialApply(id, path, rev, token, 0, action);
+    const record = app.api.partialLast(id);
+    if (!record) throw Error("元に戻す操作を取得できません。");
+    const index = git(
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    ).trim();
+    const directory = action === "stage" ? dirname(index) : cwd;
+    const handle = await open(directory, "r");
+    const directoryIdentity = await handle.stat();
+    const prototype: FileHandle = Object.getPrototypeOf(handle);
+    await handle.close();
+    const sync = prototype.sync;
+    let failed = 0;
+    const fault = vi
+      .spyOn(prototype, "sync")
+      .mockImplementation(async function (this: FileHandle) {
+        const stat = await this.stat();
+        if (
+          stat.dev === directoryIdentity.dev &&
+          stat.ino === directoryIdentity.ino
+        ) {
+          failed++;
+          throw Object.assign(Error("同期の障害注入"), { code: "EIO" });
+        }
+        await sync.call(this);
+      });
+    try {
+      await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+        /永続化.*EIO/,
+      );
+      expect(git(cwd, "show", ":" + path)).toBe("base\n");
+      expect(readFileSync(file, "utf8")).toBe(changed);
+      await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+        /永続化.*EIO/,
+      );
+      expect(app.api.partialLast(id)).toEqual(record);
+      expect(failed).toBe(2);
+    } finally {
+      fault.mockRestore();
+    }
+    await app.api.partialUndo(id, record.key);
+    expect(app.api.partialLast(id)).toBeUndefined();
+    expect(git(cwd, "show", ":" + path)).toBe("base\n");
+    expect(readFileSync(file, "utf8")).toBe(changed);
+  },
+);

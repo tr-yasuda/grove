@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git, gitText } from "./cli.ts";
+import { confirmRenameDurability, fileIdentity } from "./files.ts";
 import { revision } from "./validation.ts";
 
 // Git and Grove both use the checkout's index.lock. The helper builds a new
@@ -28,6 +29,8 @@ export async function withIndexLock<T>(
       verify: () => Promise<void>,
     ) => Promise<void>;
     remove: (path: string, verify: () => Promise<void>) => Promise<void>;
+    indexIdentity: () => Promise<string>;
+    confirmDurability: () => Promise<void>;
   }) => Promise<T>,
   beforeInstall?: () => void,
 ) {
@@ -116,6 +119,12 @@ export async function withIndexLock<T>(
         },
         remove(path, verify) {
           return install(["--force-remove", "--", path], verify);
+        },
+        async indexIdentity() {
+          return fileIdentity(await lstat(index));
+        },
+        confirmDurability() {
+          return confirmRenameDurability(index);
         },
       });
     } finally {
