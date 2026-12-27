@@ -130,7 +130,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.jetbrains.plugins.webDeployment           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.remoteDevServer                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.remoteDevelopment               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.jetbrains.restClient                      | 中核・部分対応 | ループバック宛ての HTTP リクエストを確認・送信       |
+| com.jetbrains.restClient                      | 中核・部分対応 | ローカル HTTP 送信と固定 JSON 応答の切り替え         |
 | com.jetbrains.restWebServices                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.sh                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.station                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

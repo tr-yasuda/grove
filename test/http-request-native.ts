@@ -91,6 +91,13 @@ paths:
 
     for (const role of ["reload", "forceReload"]) {
       await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
+      await page.getByRole("button", { name: "ローカル API モック" }).click();
+      const mock = page.getByRole("region", { name: "ローカル API モック" });
+      await mock.getByRole("button", { name: "起動する" }).press("Enter");
+      const mockUrl = await mock
+        .getByRole("textbox", { name: "モック URL" })
+        .inputValue();
+      assert.deepEqual(await (await fetch(mockUrl)).json(), { ok: true });
       await page
         .getByRole("button", { name: "HTTP リクエスト" })
         .press("Enter");
@@ -145,6 +152,11 @@ paths:
         ),
       ]);
       assert.deepEqual(navigation, { mainFrame: true, sameDocument: false });
+      await assert.rejects(
+        fetch(mockUrl),
+        `${role} の後もモックに接続できます。`,
+      );
+
       assert(
         await closed,
         `${role} で主文書が切り替わった後も古い HTTP 接続が残っています。`,

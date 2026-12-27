@@ -11,6 +11,7 @@ import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
 import { LocalHttp } from "./modules/http/api.ts";
+import { HttpMocks } from "./modules/http/mock.ts";
 import { gitLabApi } from "./modules/gitlab/api.ts";
 
 import { reanchorDraft } from "./modules/review/reanchor.ts";
@@ -32,6 +33,7 @@ export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
+  private readonly httpMocks: HttpMocks;
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
@@ -49,6 +51,7 @@ export class Service {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.httpMocks = new HttpMocks(this.store);
     this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
@@ -139,6 +142,7 @@ export class Service {
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
       this.languageServers.shutdown(),
+      this.httpMocks.shutdown(),
     ]);
   }
   resetReplacementPreview() {
@@ -150,6 +154,9 @@ export class Service {
   }
   resetHttpRequests() {
     this.http.cancelAll();
+  }
+  resetHttpMocks() {
+    return this.httpMocks.stopAll();
   }
   async create(path: string, name: string, provider?: Provider) {
     if (this.turns.isClosing) throw Error("終了中です");
@@ -249,6 +256,7 @@ export class Service {
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
       ...this.http.api,
+      ...this.httpMocks.api,
       ...gitLabApi(this.store),
       ...githubApi(
         this.store,
@@ -322,7 +330,10 @@ export class Service {
         this.nodeRuns.forgetApproval(id);
         this.javaRuns.forgetApproval(id);
         this.store.archive(id, value);
-        if (value) this.languageServers.retire(id);
+        if (value) {
+          this.languageServers.retire(id);
+          void this.httpMocks.stopSession(id);
+        }
         this.notify(id);
       },
       note: (id: string, note: Comment) => {
