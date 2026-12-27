@@ -65,7 +65,10 @@ try {
     CREATE VIEW daily_summary AS SELECT 'pending  review';
     CREATE VIRTUAL TABLE order_search USING fts4(title);
   `;
-  create("before.sqlite", beforeSchema);
+  create(
+    "before.sqlite",
+    beforeSchema + "INSERT INTO orders VALUES (42), (43);",
+  );
   create(
     "after.sqlite",
     `CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER);
@@ -185,12 +188,32 @@ try {
       const preview = page.getByRole("region", {
         name: tr("SQLite スナップショット", "SQLite snapshot"),
       });
+      const tables = preview.getByRole("combobox", {
+        name: tr("テーブル", "Table"),
+        exact: true,
+      });
+      await tables.selectOption({ label: "orders" });
+      const cells = preview.getByRole("cell");
+      await preview.getByRole("cell", { name: "43", exact: true }).waitFor();
       await preview
-        .getByRole("combobox", {
-          name: tr("テーブル", "Table"),
+        .getByText(tr("行を絞り込む", "Filter rows"), { exact: true })
+        .press("Enter");
+      await preview
+        .getByRole("combobox", { name: tr("型", "Value type"), exact: true })
+        .selectOption("integer");
+      await preview
+        .getByRole("textbox", { name: tr("値", "Value"), exact: true })
+        .fill("42");
+      await preview
+        .getByRole("button", {
+          name: tr("絞り込む", "Apply filter"),
           exact: true,
         })
-        .waitFor();
+        .press("Enter");
+      await preview
+        .getByRole("cell", { name: "43", exact: true })
+        .waitFor({ state: "hidden" });
+      assert.deepEqual(await cells.allTextContents(), ["42"]);
       const opener = preview.getByRole("button", {
         name: tr("スキーマを比較", "Compare schemas"),
       });
@@ -458,10 +481,9 @@ try {
       assert(
         await opener.evaluate((button) => button === document.activeElement),
       );
+      assert.deepEqual(await cells.allTextContents(), ["42"]);
       if (locale === "ja") {
-        await preview
-          .getByRole("combobox", { name: "テーブル", exact: true })
-          .selectOption({ label: "retired_orders" });
+        await tables.selectOption({ label: "retired_orders" });
         await preview.getByText("テーブル定義", { exact: true }).press("Enter");
         await preview
           .getByText("CREATE TABLE retired_orders (id)", { exact: true })

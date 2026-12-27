@@ -9,9 +9,14 @@ import {
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { sessionBookmarks } from "./bookmarkStorage.ts";
+import type { LineBookmark, useLineBookmarks } from "./lineBookmarks.ts";
+import { LineBookmarkItem } from "./LineBookmarkItem.tsx";
 
-type Props = {
+export type FileBookmarksProps = {
   session: string;
+  lineBookmarks?: ReturnType<typeof useLineBookmarks> & {
+    open: (bookmark: LineBookmark) => void;
+  };
   current?: string;
   availableFiles?: string[];
   checkingFiles: boolean;
@@ -22,15 +27,19 @@ type Props = {
 export function FileBookmarks({
   session,
   current,
+  lineBookmarks,
   availableFiles,
   checkingFiles,
   open,
   reportBackgroundFailure,
-}: Props) {
+}: FileBookmarksProps) {
   const listId = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const [paths, setPaths] = useState<string[]>();
-  const [expanded, setExpanded] = useState<boolean>();
+  const [expanded, setExpanded] = useState<{
+    showing: boolean;
+    newestLine?: string;
+  }>();
   const [attempt, retryLoad] = useState(0);
   const [failure, setFailure] = useState<"load" | "save">();
   const [saving, setSaving] = useState(false);
@@ -49,16 +58,23 @@ export function FileBookmarks({
     };
   }, [session, attempt]);
 
+  const lineEntries = lineBookmarks?.entries;
+  const newestLine = lineEntries?.[0]?.id;
+  const count = (paths?.length ?? 0) + (lineEntries?.length ?? 0);
   const missingPaths = useMemo(() => {
-    if (!availableFiles || !paths?.length) return;
+    if (!availableFiles || !count) return;
     const missing = new Set(paths);
+    for (const bookmark of lineEntries ?? []) missing.add(bookmark.path);
     for (const path of availableFiles) {
       missing.delete(path);
       if (!missing.size) break;
     }
     return missing;
-  }, [availableFiles, paths]);
-  const showing = expanded ?? !!paths?.length;
+  }, [availableFiles, count, paths, lineEntries]);
+  const showing =
+    expanded && expanded.newestLine === newestLine
+      ? expanded.showing
+      : count > 0;
   const marked = !!current && !!paths?.includes(current);
   const title = tr("ブックマーク", "Bookmarks");
   const add = tr("ブックマークに追加", "Add bookmark");
@@ -82,7 +98,8 @@ export function FileBookmarks({
       const saved = await sessionBookmarks(session, { path, add });
       if (removeButton === document.activeElement) disclosure.current?.focus();
       setPaths(saved);
-      if (add || !saved.length) setExpanded(add);
+      if (add || (!saved.length && !lineEntries?.length))
+        setExpanded({ showing: add, newestLine });
     } catch {
       if (disclosure.current) setFailure("save");
       else reportBackgroundFailure(path, add);
@@ -104,7 +121,7 @@ export function FileBookmarks({
           data-pane-entry
           aria-expanded={showing}
           aria-controls={listId}
-          onClick={() => setExpanded(!showing)}
+          onClick={() => setExpanded({ showing: !showing, newestLine })}
         >
           {showing ? (
             <ChevronDown aria-hidden="true" />
@@ -112,7 +129,7 @@ export function FileBookmarks({
             <ChevronRight aria-hidden="true" />
           )}
           <span className="truncate">{title}</span>
-          {!!paths?.length && <small>{paths.length}</small>}
+          {count > 0 && <small>{count}</small>}
         </button>
         <button
           type="button"
@@ -154,6 +171,26 @@ export function FileBookmarks({
           </button>
         </div>
       )}
+      {lineBookmarks?.loadFailed && (
+        <div className="flex flex-wrap items-start gap-x-1 px-2 text-xs">
+          <span role="alert" className="text-amber-300">
+            {tr(
+              "行ブックマークを読み込めません。",
+              "Couldn't load line bookmarks.",
+            )}
+          </span>
+          <button
+            type="button"
+            className="px-0 underline"
+            onClick={() => {
+              disclosure.current?.focus();
+              lineBookmarks.reload();
+            }}
+          >
+            {tr("再試行", "Retry")}
+          </button>
+        </div>
+      )}
       {failure === "save" && (
         <p role="alert" className="m-0 px-2 py-1 text-xs text-amber-300">
           {tr(
@@ -162,7 +199,7 @@ export function FileBookmarks({
           )}
         </p>
       )}
-      {showing && !!paths?.length && !availableFiles && (
+      {showing && count > 0 && !availableFiles && (
         <output className="m-0 px-2 py-1 text-xs text-[var(--dim)]">
           {checkingFiles
             ? tr("ファイル一覧を確認中です。", "Checking the file list…")
@@ -177,11 +214,23 @@ export function FileBookmarks({
         hidden={!showing}
         className="m-0 max-h-32 list-none overflow-auto px-0.5"
       >
-        {paths?.length === 0 && (
+        {paths && (!lineBookmarks || lineEntries) && count === 0 && (
           <li className="px-2 py-1 text-xs text-[var(--dim)]">
             {tr("ブックマークはありません。", "No bookmarks yet.")}
           </li>
         )}
+        {lineBookmarks &&
+          lineEntries?.map((bookmark) => (
+            <LineBookmarkItem
+              key={`line:${bookmark.id}`}
+              bookmark={bookmark}
+              missing={!!missingPaths?.has(bookmark.path)}
+              open={() => lineBookmarks.open(bookmark)}
+              rename={(name) => lineBookmarks.rename(bookmark.id, name)}
+              remove={() => lineBookmarks.remove(bookmark.id)}
+              focusList={() => disclosure.current?.focus()}
+            />
+          ))}
         {paths?.map((path) => {
           const directoryEnd = path.lastIndexOf("/") + 1;
           const missing = missingPaths?.has(path);
@@ -191,7 +240,7 @@ export function FileBookmarks({
           );
           const label = missing ? `${path} · ${missingLabel}` : path;
           return (
-            <li key={path} className="flex min-w-0 items-center">
+            <li key={`file:${path}`} className="flex min-w-0 items-center">
               <button
                 type="button"
                 className={`min-w-0 flex-1 font-mono text-[12px] leading-tight disabled:text-[var(--dim)] disabled:opacity-100 ${current === path ? "selected" : ""}`}

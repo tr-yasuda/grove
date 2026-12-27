@@ -6,6 +6,7 @@ import {
   readTables,
   type SnapshotTable,
 } from "./snapshotData.ts";
+import type { SnapshotFilter } from "./snapshotFilter.ts";
 import {
   readForeignKeys,
   type SnapshotRelations,
@@ -19,7 +20,8 @@ import {
 
 export type SnapshotRequest =
   | { kind: "open"; bytes: ArrayBuffer; preferredTable?: string }
-  | { kind: "table"; index: number };
+  | { kind: "table"; index: number }
+  | { kind: "filter"; index: number; filter: SnapshotFilter | undefined };
 
 export type TableCatalog = {
   names: { label: string; id: string }[];
@@ -51,11 +53,12 @@ let tableNames: string[] = [];
 function tryReadTable(
   source: Database,
   index: number,
+  filter?: SnapshotFilter,
 ): SnapshotTablePreview | null {
   const name = tableNames[index];
   if (typeof name !== "string") return null;
   try {
-    const table = readTable(source, name);
+    const table = readTable(source, name, filter);
     try {
       return {
         ...table,
@@ -128,10 +131,11 @@ self.onmessage = async ({
       tableNames = [];
       reply({ kind: "failed" });
     }
-  } else if (data.kind === "table") {
+  } else if (data.kind === "table" || data.kind === "filter") {
+    const filter = data.kind === "filter" ? data.filter : undefined;
     reply({
       kind: "table",
-      table: database ? tryReadTable(database, data.index) : null,
+      table: database ? tryReadTable(database, data.index, filter) : null,
     });
   }
 };

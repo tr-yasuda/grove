@@ -43,6 +43,7 @@ import { bytecode, diagnose } from "../java/java.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
+import { readSpringConfiguration } from "../editor/springMetadata.ts";
 import {
   matchSymbolConfigVersions,
   readSymbolConfigFile,
@@ -167,6 +168,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
     sqliteSnapshotPair: (id: string, before: string, after: string) =>
       queuedRead(id, (cwd) => sqliteSnapshotPair(cwd, before, after)),
+    readSpringConfiguration: (id: string, path: string) =>
+      queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
     readSymbolConfig: (id: string, path: string) =>

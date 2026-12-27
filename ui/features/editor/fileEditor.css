@@ -10,3 +10,13 @@
     left: 8px !important;
   }
 }
+
+.gc-line-bookmark::before {
+  display: block;
+  width: 4px;
+  height: 12px;
+  margin: 4px 0 0 3px;
+  border-radius: 2px;
+  background: #69c79a;
+  content: "";
+}
