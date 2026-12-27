@@ -1081,12 +1081,14 @@ export function FileEditor(props: FileEditorProps) {
               id={structureTreeId}
               editorRef={editing}
               triggerRef={structureTreeTrigger}
-              openDefinition={(position, nameLength) =>
+              openDefinition={(position, nameLength) => {
+                const bookmarks = props.lineBookmarks;
+                if (bookmarks?.jump) bookmarks.finishJump(bookmarks.jump);
                 jumpToLocation(
                   { line: position.lineNumber, column: position.column },
                   nameLength,
-                )
-              }
+                );
+              }}
               close={closeStructure}
             />
           )}

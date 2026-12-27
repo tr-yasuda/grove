@@ -211,6 +211,84 @@ try {
   const code = page.locator(".gc-file-host");
   const toggle = page.getByRole("button", { name: "構造ツリー", exact: true });
 
+  await code.locator(".view-line").first().click();
+  await page
+    .getByRole("button", { name: "現在行をブックマーク", exact: true })
+    .press("Enter");
+  const bookmarks = page.getByRole("region", { name: "ブックマーク" });
+  const bookmark = bookmarks.getByRole("button", {
+    name: `${path}:1`,
+    exact: true,
+  });
+  await bookmark.waitFor();
+  await page.getByTitle("extra.js", { exact: true }).click();
+  await code
+    .locator(".view-line")
+    .filter({ hasText: "function Talk" })
+    .waitFor();
+  await page.evaluate((documentText) => {
+    const digest = SubtleCrypto.prototype.digest;
+    const firstLine = documentText.slice(0, documentText.indexOf("\n"));
+    const results = new Map<string, Promise<ArrayBuffer>>();
+    let releaseLookup: (() => void) | undefined;
+    const hold = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    let lookups = 0;
+    Reflect.set(window, "bookmarkLookups", () => lookups);
+    Reflect.set(window, "releaseBookmarkLookup", releaseLookup);
+    Reflect.set(window, "restoreBookmarkDigest", () => {
+      SubtleCrypto.prototype.digest = digest;
+      releaseLookup?.();
+    });
+    SubtleCrypto.prototype.digest = async function (algorithm, input) {
+      const text =
+        input instanceof Uint8Array
+          ? new TextDecoder().decode(input)
+          : undefined;
+      if (text !== documentText && text !== firstLine)
+        return digest.call(this, algorithm, input);
+      const result = results.get(text) ?? digest.call(this, algorithm, input);
+      results.set(text, result);
+      if (text === documentText) {
+        lookups++;
+        await hold;
+      }
+      return result;
+    };
+  }, source);
+  const activeLine = code.locator(".line-numbers.active-line-number");
+  const mark = code.locator(".gc-line-bookmark");
+  try {
+    await bookmark.press("Enter");
+    await page.waitForFunction(
+      () => Reflect.get(window, "bookmarkLookups")() >= 2,
+    );
+    await toggle.click();
+    await tree.getByRole("treeitem", { name: "Alpha", exact: true }).click();
+    await activeLine.filter({ hasText: /^6$/ }).waitFor();
+    assert.equal(await mark.count(), 0);
+    await page.evaluate(() => Reflect.get(window, "releaseBookmarkLookup")());
+    await mark.waitFor();
+    assert.equal(
+      await activeLine.textContent(),
+      "6",
+      "後から選んだ宣言にとどまる",
+    );
+    assert(await code.evaluate((host) => host.contains(document.activeElement)));
+  } finally {
+    await page.evaluate(() => Reflect.get(window, "restoreBookmarkDigest")());
+  }
+  await bookmark.press("Enter");
+  await activeLine.filter({ hasText: /^1$/ }).waitFor();
+  await bookmarks
+    .getByRole("button", {
+      name: `行ブックマークを解除 · ${path}:1`,
+      exact: true,
+    })
+    .click();
+  await toggle.click();
+
   await page.evaluate(() => window.outlineWorker.hold());
   await toggle.click();
   await loading.waitFor();
