@@ -164,6 +164,7 @@ export function useLanguageServer(
   const [stopping, setStopping] = useState(false);
   const stopInProgress = useRef(false);
   const [status, setStatus] = useState<ConnectionStatus>();
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [problems, setProblems] = useState<Problems>();
   const [result, showResult] = useState<LanguageResult>();
   const [waiting, setWaiting] = useState<Feature>();
@@ -214,6 +215,7 @@ export function useLanguageServer(
           !stopInProgress.current &&
           statusPoll.current === pollingGeneration
         ) {
+          setStatusUnavailable(false);
           setStatus((current) =>
             current?.id === next?.id && current?.state === next?.state
               ? current
@@ -226,12 +228,7 @@ export function useLanguageServer(
           !stopInProgress.current &&
           statusPoll.current === pollingGeneration
         )
-          setActionError(
-            tr(
-              "接続状態を確認できません。",
-              "Could not read connection status.",
-            ),
-          );
+          setStatusUnavailable(true);
       }
       if (live) timer = setTimeout(() => void update(), STATUS_INTERVAL_MS);
     }
@@ -521,7 +518,10 @@ export function useLanguageServer(
     knownSessions.add(session);
     try {
       const next = await call("languageServerStart", session, approved.token);
-      if (mounted.current && statusPoll.current === generation) setStatus(next);
+      if (mounted.current && statusPoll.current === generation) {
+        setStatusUnavailable(false);
+        setStatus(next);
+      }
     } catch {
       if (mounted.current && statusPoll.current === generation)
         setActionError(
@@ -550,8 +550,10 @@ export function useLanguageServer(
     try {
       if (await call("languageServerStop", session, status.id)) {
         knownSessions.delete(session);
-        if (mounted.current && statusPoll.current === generation)
+        if (mounted.current && statusPoll.current === generation) {
+          setStatusUnavailable(false);
           setStatus(undefined);
+        }
       }
     } catch {
       if (mounted.current)
@@ -568,6 +570,11 @@ export function useLanguageServer(
   }
 
   const title = tr("言語サーバー", "Language server");
+  const error =
+    actionError ||
+    (statusUnavailable
+      ? tr("接続状態を確認できません。", "Could not read connection status.")
+      : "");
   return {
     saved(model: editor.ITextModel, version: number) {
       if (!connected || model.getVersionId() !== version) return;
@@ -687,7 +694,7 @@ export function useLanguageServer(
             {tr("応答を待っています…", "Waiting for the server…")}
           </output>
         )}
-        {actionError && <p role="alert">{actionError}</p>}
+        {error && <p role="alert">{error}</p>}
         {connected && result && (
           <LanguageResultView
             result={result}
