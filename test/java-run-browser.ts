@@ -28,6 +28,9 @@ try {
   const repo = join(scratch, "repo");
   await mkdir(join(repo, "src/example"), { recursive: true });
   await writeFile(join(repo, javaRunPath), javaDebugSource);
+  const nested = "sample-project/".repeat(7);
+  await mkdir(join(repo, nested, "src/example"), { recursive: true });
+  await writeFile(join(repo, nested, javaRunPath), javaDebugSource);
   await writeFile(join(repo, "notes.txt"), "別のファイル\n");
   const nodeSource = 'console.log("output\\n".repeat(80));';
   await writeFile(join(repo, "before.js"), nodeSource);
@@ -91,7 +94,11 @@ try {
           on: () => () => {},
         });
       },
-      { language: locale, id: session.id, path: javaRunPath },
+      {
+        language: locale,
+        id: session.id,
+        path: ja ? javaRunPath : nested + javaRunPath,
+      },
     );
     await page.goto(new URL("../dist/index.html", import.meta.url).href);
     const previousRun = page.getByRole("region", {
@@ -158,6 +165,13 @@ try {
         .locator(".gc-file-host")
         .evaluate((el) => el.getBoundingClientRect().height);
       assert(height >= 140, `停止中のソースを表示する高さが ${height}px です`);
+      await page.setViewportSize({ width: 940, height: 450 });
+      await panel
+        .getByRole("button", { name: "Resume", exact: true })
+        .click({ trial: true, timeout: 3000 });
+      if (screenshot)
+        await page.screenshot({ path: `${screenshot}-controls.png` });
+      await panel.getByRole("button", { name: "Go to line 7" }).click();
       await previousRun
         .getByRole("button", { name: "Close run result" })
         .click();

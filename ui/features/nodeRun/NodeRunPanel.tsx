@@ -156,7 +156,7 @@ export function NodeRunPanel({
       aria-label={tr("Node.js の実行", "Node.js run")}
       className="min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
     >
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
         <strong>
           {run.mode === "debug"
             ? tr("Node.js デバッグ", "Node.js debug")
