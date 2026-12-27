@@ -133,3 +133,52 @@ it("JFR の分析は明示操作で始まり、別の記録を開くと古い要
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "分析する" })).toBeTruthy();
 });
+
+it("ファイルを開いているセッションから翻訳差分を読み込む", async () => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+  localStorage.setItem("current", JSON.stringify("alpha"));
+  localStorage.setItem("selected", JSON.stringify("messages.properties"));
+  localStorage.setItem("editing", "true");
+  const compare = vi.fn(() => ({
+    root: "messages.properties",
+    roots: ["messages.properties"],
+    locales: [],
+    rootPresent: true,
+    localePresent: false,
+    rows: [],
+  }));
+  window.grove = {
+    on: () => () => {},
+    invoke: async (method, ...args) => {
+      switch (method) {
+        case "list":
+          return [{ id: "alpha", base: "head", state: "completed" }];
+        case "detail":
+          return { events: [], asks: [], notes: [], points: [] };
+        case "inspect":
+          return { ...checkout, files: ["messages.properties"] };
+        case "changes":
+          return [];
+        case "read":
+          return "hello=Hello\n";
+        case "resourceBundle":
+          return Reflect.apply(compare, undefined, args);
+        default:
+          throw new Error(method);
+      }
+    },
+  };
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "翻訳差分" }));
+  await screen.findByRole("dialog", { name: "翻訳差分" });
+  expect(compare).toHaveBeenCalledExactlyOnceWith("alpha", {
+    path: "messages.properties",
+  });
+});
