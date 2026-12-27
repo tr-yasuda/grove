@@ -25,17 +25,14 @@ const saveRequest = fc.record({
   basis: fc.constantFrom("original", "current", "stale"),
   replacement: fc.oneof(contents, contents, invalid),
 });
-const MAX_QUEUED_SAVES = 8;
+const MAX_ADDITIONAL_SAVES = 8;
 
 test.prop(
-  [
-    contents,
-    fc.array(saveRequest, { minLength: 2, maxLength: MAX_QUEUED_SAVES }),
-  ],
+  [contents, fc.array(saveRequest, { maxLength: MAX_ADDITIONAL_SAVES })],
   propertySettings(40),
 )(
   "同時に依頼された保存を受付順に処理し、バイト列を維持して拒否された依頼の後も保存を続ける",
-  async (original, requests) => {
+  async (original, additionalRequests) => {
     const directory = await realpath(
       await mkdtemp(join(tmpdir(), "grove-property-")),
     );
@@ -44,6 +41,13 @@ test.prop(
     try {
       await writeFile(file, original);
       let expectedContent = original;
+      const requests = [
+        { basis: "current", replacement: "最初の保存\r\n" },
+        { basis: "original", replacement: "古い版からの保存" },
+        { basis: "current", replacement: "\uD800" },
+        { basis: "current", replacement: "\uFEFF保存を再開" },
+        ...additionalRequests,
+      ];
       const submissions = requests.map(({ basis, replacement }) => {
         const expected =
           basis === "current"

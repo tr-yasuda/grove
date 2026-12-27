@@ -176,3 +176,42 @@ it("保存領域が使えないときも登録中は同じ比較と対象行に�
   }
   expect(readNote(noteKey)).toBeUndefined();
 });
+
+it("キャンセルした下書きは同じ比較を開き直しても復元されず、登録もしない", async () => {
+  const user = userEvent.setup();
+  const callbacks = props();
+  const first = render(<CommentForm {...callbacks} />);
+  await user.type(screen.getByRole("textbox"), "保留のコメント");
+  await user.click(screen.getByRole("button", { name: "キャンセル" }));
+  expect(callbacks.onClose).toHaveBeenCalledOnce();
+  expect(callbacks.onComment).not.toHaveBeenCalled();
+  first.unmount();
+  render(<CommentForm {...callbacks} />);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("");
+});
+
+it("送信成功後に下書きを消せなければ保存領域の失敗を伝える", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const callbacks = props();
+  render(<CommentForm {...callbacks} />);
+  await user.type(screen.getByRole("textbox"), "送信するコメント");
+  const remove = vi
+    .spyOn(Storage.prototype, "removeItem")
+    .mockImplementation(() => {
+      throw new DOMException("削除できません", "SecurityError");
+    });
+  onTestFinished(() => remove.mockRestore());
+  await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+  expect(callbacks.onComment).toHaveBeenCalledExactlyOnceWith(
+    "old",
+    7,
+    9,
+    draft.code,
+    "送信するコメント",
+  );
+  expect(callbacks.setError).toHaveBeenLastCalledWith(
+    "SecurityError: 削除できません",
+  );
+});

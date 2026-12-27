@@ -133,6 +133,81 @@ it("検索で選んだ複数ファイルと行だけをプレビュー後に置�
   expect(git("diff", "--cached", "--binary")).toEqual(index);
 });
 
+it("同じファイルの異なる検索結果の版や、一致しない行を選んだ置換を止める", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await checkout(context);
+  const path = join(cwd, "rows.txt");
+  writeFileSync(path, "以前\n対象外\n以前\n");
+  const select = async () =>
+    (await api.searchText(id, "以前")).matches.map(
+      ({ path, line, version, identity }) => ({
+        path,
+        line,
+        version,
+        identity,
+      }),
+    );
+  const [first] = await select();
+  const current = "以前\n追加の本文\n以前\n";
+  writeFileSync(path, current);
+  const [latest, last] = await select();
+  const plan = { query: "以前", replacement: "", rows: [first, last] };
+  await expect(api.previewTextReplacement(id, plan)).rejects.toThrow(
+    "検索し直してください",
+  );
+  await expect(
+    api.previewTextReplacement(id, {
+      ...plan,
+      rows: [latest, { ...last, line: 2 }],
+    }),
+  ).rejects.toThrow("検索し直してください");
+  expect(readFileSync(path, "utf8")).toBe(current);
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+  const preview = await api.previewTextReplacement(id, {
+    ...plan,
+    rows: [last],
+  });
+  expect(preview.files).toEqual([
+    {
+      path: "rows.txt",
+      changes: [{ line: 3, before: "以前", after: "", count: 1 }],
+    },
+  ]);
+  await api.applyTextReplacement(id, preview.key);
+  expect(readFileSync(path, "utf8")).toBe("以前\n追加の本文\n\n");
+});
+
+it("復元の保存に失敗した場合は置換後の本文を保ち、障害を解除すれば同じ本文を復元できる", async (context) => {
+  const {
+    service,
+    session: { id, cwd },
+  } = await checkout(context);
+  const { api, store } = service;
+  const path = join(cwd, "chapter.txt");
+  writeFileSync(path, "以前\n");
+  const { key } = await preview(service, id);
+  const applied = await api.applyTextReplacement(id, key);
+  const restoreKey = applied.files[0]?.restoreKey;
+  if (!restoreKey) throw Error("復元するファイルが見つかりません。");
+  store.db
+    .exec(`CREATE TRIGGER fail_restore BEFORE UPDATE OF restored ON replacement_files
+    BEGIN SELECT RAISE(ABORT, '復元の障害注入'); END;`);
+  expect(await api.restoreTextReplacement(id, key, restoreKey)).toMatchObject({
+    stopped: "chapter.txt",
+    files: [{ path: "chapter.txt", state: "applied", restoreKey }],
+  });
+  expect(readFileSync(path, "utf8")).toBe("以後\n");
+  store.db.exec("DROP TRIGGER fail_restore");
+  const restored = await api.restoreTextReplacement(id, key, restoreKey);
+  expect(restored.stopped).toBeUndefined();
+  expect(restored.files).toMatchObject([
+    { path: "chapter.txt", state: "restored" },
+  ]);
+  expect(readFileSync(path, "utf8")).toBe("以前\n");
+});
+
 it("途中で書き込めなくなって再起動しても反映したファイルだけを明示的に復元する", async (context) => {
   const {
     service,

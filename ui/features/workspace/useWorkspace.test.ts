@@ -4,6 +4,7 @@ import { createHash, webcrypto } from "node:crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
+import * as bookmarkStorage from "./bookmarkStorage.ts";
 import { useWorkspace } from "./useWorkspace.ts";
 
 afterEach(() => {
@@ -319,6 +320,13 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
     "edited",
   );
   result.current.canvas.dirty.current = false;
+  expect(result.current.editedPath(["index.ts"])).toBe("index.ts");
+  expect(result.current.editedPath(["another.ts"])).toBeUndefined();
+  expect(result.current.canStageConflict("index.ts")).toBe(false);
+  expect(result.current.canStageConflict("another.ts")).toBe(true);
+  await expect(result.current.canvas.saveFile("duplicate")).rejects.toThrow(
+    "現在のファイルを保存できません。",
+  );
   const reads = () => invoke.mock.calls.filter(([method]) => method === "read");
   expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
   await act(async () => {
@@ -338,9 +346,103 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
     await pending;
   });
   expect(result.current.canvas.preview?.after).toBe("edited");
+  expect(result.current.editedPath(["index.ts"])).toBeUndefined();
+  expect(result.current.canStageConflict("index.ts")).toBe(true);
+  expect(invoke.mock.calls.filter(([method]) => method === "write")).toEqual([
+    ["write", "bravo", "index.ts", "original", "edited"],
+  ]);
   expect(canUnload()).toBe(true);
   await navigate("alpha");
   expect(result.current.id).toBe("alpha");
+});
+
+it("SHAを指定した比較は、未保存の編集を破棄する許可を得た後だけ選択する", async () => {
+  const { result, preview, readDiff } = await openTwoReviews();
+  const previousInvoke = window.grove.invoke;
+  const invoke = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation(async (method, ...args) =>
+      method === "read" ? "local" : previousInvoke(method, ...args),
+    );
+  await act(async () => result.current.openView(true, "index.ts"));
+  act(() => result.current.showModal("Search everywhere"));
+  result.current.canvas.dirty.current = true;
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  await act(async () => result.current.compare("commit-a"));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(result.current.modal).toBe("Search everywhere");
+  expect(result.current.current).toBe("index.ts");
+  expect(result.current.editing).toBe(true);
+  expect(preview()).toBe("local");
+  expect(result.current.canvas.dirty.current).toBe(true);
+  expect(readDiff).not.toHaveBeenCalled();
+
+  await act(async () => result.current.compare("commit-a"));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(result.current.modal).toBe("");
+  expect(result.current.editing).toBe(false);
+  expect(result.current.canvas.dirty.current).toBe(false);
+  expect(invoke).toHaveBeenCalledWith(
+    "diff",
+    "bravo",
+    "commit-a",
+    "bravo-1",
+    "index.ts",
+    "index.ts",
+  );
+  expect(preview()).toBe("bravo-1");
+});
+
+it("競合解消で保存済みのファイルを更新したらエディターを読み直し、別ファイルだけなら読み直さない", async () => {
+  const { result, preview } = await openTwoReviews();
+  const previousInvoke = window.grove.invoke;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce("before stage")
+    .mockResolvedValueOnce("after stage");
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "read" ? read(...args) : previousInvoke(method, ...args),
+  );
+  await act(async () => result.current.openView(true, "index.ts"));
+  expect(preview()).toBe("before stage");
+  await act(async () => result.current.worktreeFilesChanged(["another.ts"]));
+  expect(preview()).toBe("before stage");
+  expect(read).toHaveBeenCalledExactlyOnceWith("bravo", "index.ts");
+  await act(async () => result.current.worktreeFilesChanged(["index.ts"]));
+  expect(preview()).toBe("after stage");
+  expect(read.mock.calls).toEqual([
+    ["bravo", "index.ts"],
+    ["bravo", "index.ts"],
+  ]);
+});
+
+it("操作できない変更パスは差分取得へ渡さず、操作できる変更の比較を続ける", async () => {
+  const { result, preview, changes, readDiff } = await openTwoReviews();
+  const previousInvoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "changes"
+      ? [
+          {
+            status: "M",
+            path: "escaped",
+            oldPath: "escaped",
+            unsupportedLabel: "bad-\\xff",
+          },
+          ...((await previousInvoke(method, ...args)) as ReturnType<
+            typeof changes
+          >),
+        ]
+      : previousInvoke(method, ...args),
+  );
+  await act(async () => result.current.compare("another"));
+  expect(result.current.unsupportedChanges).toEqual(["bad-\\xff"]);
+  expect(result.current.canvas.hasUnsupportedChanges).toBe(true);
+  expect(result.current.changes.map(({ path }) => path)).toEqual(["index.ts"]);
+  expect(readDiff).toHaveBeenCalledExactlyOnceWith("bravo-1", "index.ts");
+  expect(preview()).toBe("bravo-1");
 });
 
 it("ディレクトリの同期に失敗したらディスクの内容と照合してから取り消し後の内容を保存する", async () => {
@@ -510,6 +612,68 @@ it("作業ツリーの取得エラーを空の差分として扱わず、再試�
   await act(async () => result.current.canvas.retryCanvas());
   expect(result.current.canvas.warning).toBe("");
   expect(preview()).toBe("bravo-1");
+});
+
+it("作業ツリーの一覧を取得できても変更一覧の取得に失敗したら比較を完了させない", async () => {
+  const { result, preview } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  const compare = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Comparison read failed"))
+    .mockResolvedValueOnce([
+      { path: "index.ts", oldPath: "index.ts", status: "M" },
+    ]);
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "changes" ? compare(...args) : invoke(method, ...args),
+  );
+  await act(async () => result.current.compare("commit-marker"));
+  expect(result.current.meta?.files).toEqual(["index.ts"]);
+  expect(result.current.comparisonReady).toBe(false);
+  expect(result.current.canvas.warning).toContain("Comparison read failed");
+  expect(result.current.current).toBeUndefined();
+  await act(async () => result.current.canvas.retryCanvas());
+  expect(result.current.comparisonReady).toBe(true);
+  expect(result.current.canvas.warning).toBe("");
+  expect(preview()).toBe("bravo-1");
+  expect(compare.mock.calls).toEqual([
+    ["bravo", "commit-marker", "bravo-1", true],
+    ["bravo", "commit-marker", "bravo-1", true],
+  ]);
+});
+
+it("記録されていたセッションがなくなっていたら既存のセッションを開き、履歴だけの失敗を知らせる", async () => {
+  localStorage.setItem("current", JSON.stringify("removed-session"));
+  const invoked = vi.fn(async (method: string, session: unknown) => {
+    switch (method) {
+      case "list":
+        return [{ id: "existing-session", base: "head", state: "completed" }];
+      case "detail":
+        if (session === "existing-session")
+          throw new Error("History database is busy");
+        return { events: [], points: [], asks: [], notes: [] };
+      case "inspect":
+        return {
+          rev: "commit-tip",
+          files: ["existing.txt"],
+          branches: ["main"],
+          trees: [],
+        };
+      case "changes":
+        return [];
+      default:
+        throw Error(method);
+    }
+  });
+  vi.stubGlobal("grove", { on: () => () => {}, invoke: invoked });
+  const { result } = renderHook(useWorkspace);
+  await waitFor(() => expect(result.current.comparisonReady).toBe(true));
+  expect(result.current.selectedSession?.id).toBe("existing-session");
+  expect(result.current.meta?.files).toEqual(["existing.txt"]);
+  expect(result.current.error).toContain("History database is busy");
+  expect(result.current.canvas.warning).toBe("");
+  expect(invoked.mock.calls.filter(([method]) => method === "inspect")).toEqual(
+    [["inspect", "existing-session"]],
+  );
 });
 
 it("別のセッションで編集中の内容が未保存なら移動前の再試行の結果を無視する", async () => {
@@ -702,7 +866,7 @@ it("ファイルを開いている途中で更新したら最新の読み込み�
 
 it("検索中の連続通知をまとめ、パレットを閉じなくても最新のセッション状態を反映する", async () => {
   localStorage.setItem("current", JSON.stringify("east"));
-  let notify!: (id: string) => void;
+  let notify!: Parameters<Window["grove"]["on"]>[0];
   let refreshes = 0;
   let state = "running";
   window.grove = {
@@ -730,6 +894,10 @@ it("検索中の連続通知をまとめ、パレットを閉じなくても最�
   refreshes = 0;
   vi.useFakeTimers();
   act(() => result.current.showModal("Search everywhere"));
+  act(() => notify("east", "進捗ログ\n"));
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(refreshes).toBe(0);
+  expect(result.current.selectedSession?.state).toBe("running");
   for (let burst = 0; burst < 4; burst++) {
     notify("east");
     await act(() => vi.advanceTimersByTimeAsync(100));
@@ -775,10 +943,23 @@ it("同じ比較で二つの変更を往復しても本文を再取得せず、�
 });
 
 it("変更前後の本文がUTF-16で合計8MiBを超える比較は別のファイルから戻るときに読み直す", async () => {
-  const { readDiff, open } = await openTwoFiles("a".repeat(4 * 1024 * 1024));
+  const { readDiff, preview, open } = await openTwoFiles(
+    "a".repeat(4 * 1024 * 1024),
+  );
+  expect(preview()).toBe("bravo-1/a.ts");
   await open("b.ts");
+  expect(preview()).toBe("bravo-1/b.ts");
+  readDiff.mockReturnValueOnce({
+    before: "元の内容",
+    after: "作業ツリーにある新しい本文",
+  });
   await open("a.ts");
-  expect(readDiff).toHaveBeenCalledTimes(3);
+  expect(readDiff.mock.calls).toEqual([
+    ["bravo-1", "a.ts"],
+    ["bravo-1", "b.ts"],
+    ["bravo-1", "a.ts"],
+  ]);
+  expect(preview()).toBe("作業ツリーにある新しい本文");
 });
 
 it("読み込みに成功したファイルをセッション別に記録し、再起動後も開いた順に表示する", async () => {
@@ -860,6 +1041,151 @@ it("前に開いた画像を選び直しても、今回の画像の読み込み�
   expect(result.current.canvas.previewReady).toBe(true);
   expect(latest()).toBe("alpha");
 });
+
+it("データベースを解析できて初めて履歴に載せ、読み込み失敗は履歴に載せない", async () => {
+  const { result } = await openTwoReviews();
+  const snapshot = new Uint8Array([0, 1, 2]).buffer;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ kind: "invalid" })
+    .mockResolvedValueOnce({ kind: "sqlite", bytes: snapshot });
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "sqliteSnapshot" ? read(...args) : invoke(method, ...args),
+  );
+  await act(async () => result.current.openView(true, "corrupt.sqlite"));
+  expect(result.current.canvas.warning).toMatch(/認識できませんでした/);
+  expect(result.current.canvas.previewReady).toBe(false);
+  expect(result.current.recentFiles).toEqual([]);
+
+  await act(async () => result.current.openView(true, "good.sqlite"));
+  expect(result.current.canvas.preview?.sqlite).toBe(snapshot);
+  expect(result.current.canvas.previewReady).toBe(false);
+  expect(result.current.recentFiles).toEqual([]);
+  act(() => result.current.canvas.sqliteOpened());
+  expect(result.current.canvas.previewReady).toBe(true);
+  expect(result.current.recentFiles).toEqual(["good.sqlite"]);
+  act(() => result.current.canvas.sqliteOpened());
+  expect(result.current.recentFiles).toEqual(["good.sqlite"]);
+  expect(read.mock.calls).toEqual([
+    ["bravo", "corrupt.sqlite"],
+    ["bravo", "good.sqlite"],
+  ]);
+});
+
+it("テキストとして登録した行ブックマークはファイルがSQLiteに置き換わったら開けないと伝える", async () => {
+  const { result } = await openTwoReviews();
+  const formerText = "以前のメモ";
+  const version = createHash("sha256").update(formerText).digest("hex");
+  const bookmark = {
+    id: "previous-file",
+    path: "notes.db",
+    anchor: { line: 1, documentVersion: version, lineVersion: version },
+  };
+  vi.spyOn(bookmarkStorage, "storedBookmarks").mockImplementation(
+    async (_key, validate) => [bookmark].filter(validate),
+  );
+  const invoke = window.grove.invoke;
+  const bytes = new Uint8Array([0, 1]).buffer;
+  const read = vi.fn();
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "sqliteSnapshot") return { kind: "sqlite", bytes };
+      if (method === "readWorktreeLocation") return read(...args);
+      return invoke(method, ...args);
+    },
+  );
+  await act(async () => result.current.openView(true, "notes.db"));
+  expect(result.current.lineBookmarks.entries).toEqual([bookmark]);
+  expect(result.current.canvas.preview?.sqlite).toBe(bytes);
+  act(() => result.current.lineBookmarks.open(bookmark));
+  expect(result.current.error).toBe(
+    "このファイルで行ブックマークを開けません。テキストファイルを確認してください。",
+  );
+  expect(result.current.canvas.lineBookmarks?.jump).toBeUndefined();
+  expect(result.current.recentLocations).toEqual([]);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    label: "保存済みの本文と一致する",
+    verification: { content: "見出し\nブックマーク" },
+    retained: true,
+  },
+  { label: "外部編集で版が変わった", verification: undefined, retained: false },
+])(
+  "行ブックマークへの移動は同じ位置を保存済みの本文で確認できた場合だけ履歴に残す ($label)",
+  async ({ verification, retained }) => {
+    const { result } = await openTwoReviews();
+    const text = "見出し\nブックマーク";
+    const digest = (contents: string) =>
+      createHash("sha256").update(contents).digest("hex");
+    const bookmark = {
+      id: "line-bookmark",
+      path: "index.ts",
+      anchor: {
+        line: 2,
+        documentVersion: digest(text),
+        lineVersion: digest("ブックマーク"),
+      },
+    };
+    vi.stubGlobal("crypto", webcrypto);
+    vi.spyOn(bookmarkStorage, "storedBookmarks").mockImplementation(
+      async (_key, validate) => [bookmark].filter(validate),
+    );
+    const invoke = window.grove.invoke;
+    const verified = deferred<void>();
+    const readLocation = vi
+      .fn<(...args: unknown[]) => Promise<unknown>>()
+      .mockImplementation(async () => {
+        verified.resolve();
+        return verification;
+      });
+    vi.spyOn(window.grove, "invoke").mockImplementation(
+      async (method, ...args) => {
+        if (method === "read") return text;
+        if (method === "readWorktreeLocation") return readLocation(...args);
+        return invoke(method, ...args);
+      },
+    );
+    await act(async () => result.current.openView(true, "index.ts"));
+    expect(result.current.lineBookmarks.entries).toEqual([bookmark]);
+    act(() =>
+      result.current.lineBookmarks.open({ ...bookmark, id: "removed" }),
+    );
+    expect(result.current.canvas.lineBookmarks?.jump).toBeUndefined();
+    act(() => result.current.lineBookmarks.open(bookmark));
+    const jump = result.current.canvas.lineBookmarks?.jump;
+    expect(jump).toEqual({ session: "bravo", bookmark });
+    result.current.canvas.dirty.current = true;
+    await act(async () =>
+      result.current.canvas.lineBookmarks!.recordJump(jump!, 2),
+    );
+    expect(readLocation).not.toHaveBeenCalled();
+    expect(result.current.recentLocations).toEqual([]);
+    result.current.canvas.dirty.current = false;
+    await act(async () => {
+      result.current.canvas.lineBookmarks!.recordJump(jump!, 2);
+      result.current.canvas.lineBookmarks!.finishJump(jump!);
+      await verified.promise;
+    });
+    const saved = {
+      path: "index.ts",
+      line: 2,
+      column: 1,
+      version: digest(text),
+    };
+    expect(readLocation).toHaveBeenCalledExactlyOnceWith({
+      ...saved,
+      session: "bravo",
+    });
+    expect(result.current.recentLocations).toEqual(
+      retained ? [{ ...saved, kind: "viewed" }] : [],
+    );
+    expect(result.current.canvas.lineBookmarks?.jump).toBeUndefined();
+  },
+);
 
 it("作業ツリーの比較版が読み込まれても選択済みのファイル行を開く", async () => {
   const { result, revisions } = await openTwoReviews();
@@ -948,6 +1274,82 @@ it("結果を閉じると、読み取り中だった別ファイルの候補へ�
   expect(result.current.recentFiles).not.toContain("src/result.ts");
   expect(result.current.canvas.fileLocation).toBeUndefined();
 });
+
+it.each([
+  {
+    condition: "設定の変更",
+    response: { symbolConfigChanged: true },
+    message: "TypeScript の設定が変わりました。再検索してください。",
+  },
+  {
+    condition: "対象フォルダーの変更",
+    response: { symbolScopeChanged: true },
+    message: "TypeScript の検索対象が変わりました。再検索してください。",
+  },
+  {
+    condition: "ファイルの読込失敗",
+    response: new Error("File is unreadable"),
+    message:
+      "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
+  },
+])(
+  "検索結果を照合できない場合は移動せず理由を伝える ($condition)",
+  async ({ response, message }) => {
+    const { result, preview } = await openTwoReviews();
+    const invoke = window.grove.invoke;
+    const read = vi.fn(async () => {
+      if (response instanceof Error) throw response;
+      return response;
+    });
+    vi.spyOn(window.grove, "invoke").mockImplementation(
+      async (method, ...args) => {
+        if (method === "readWorktreeLocation") return read();
+        if (method === "read") return "現在開いている本文";
+        return invoke(method, ...args);
+      },
+    );
+    await act(async () => result.current.openView(true, "index.ts"));
+    act(() => result.current.showModal("Find in worktree"));
+    const location = { session: "bravo", path: "src/result.ts", line: 2 };
+    const report = vi.fn();
+    await act(async () => {
+      expect(
+        await result.current.openWorktreeLocation(
+          { ...location, session: "alpha" },
+          undefined,
+          undefined,
+          report,
+        ),
+      ).toBe(false);
+      expect(
+        await result.current.openWorktreeLocation(
+          location,
+          undefined,
+          AbortSignal.abort(),
+          report,
+        ),
+      ).toBe(false);
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(
+        await result.current.openWorktreeLocation(
+          location,
+          undefined,
+          undefined,
+          report,
+        ),
+      ).toBe(false);
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledExactlyOnceWith(message);
+    expect(result.current.modal).toBe("Find in worktree");
+    expect(result.current.current).toBe("index.ts");
+    expect(preview()).toBe("現在開いている本文");
+    expect(result.current.recentFiles).toEqual(["index.ts"]);
+  },
+);
 
 it.each([
   { label: "ワークスペース", inline: false },

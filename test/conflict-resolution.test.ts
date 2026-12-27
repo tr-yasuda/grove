@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import {
   type FileHandle,
   chmod,
+  mkdir,
+  symlink,
   open,
   readFile,
   rename,
@@ -37,6 +39,65 @@ test("Git が実際に付けた短い競合マーカーがある間は解消を�
   assert.match(preview.working.text ?? "", /^<<<<< HEAD/m);
   assert.equal(preview.token, undefined);
   assert.equal(conflicts(), before);
+});
+
+test("ラベルを取り除いて長さも変わった競合マーカーを残すと確定できない", async (context) => {
+  const { service, session, conflicts, file } = await mergeFixture(context, {
+    markerSize: 5,
+  });
+  const before = conflicts();
+  const text = "\uFEFF<<<<\r\n現在の側\r\n====\r\n取り込み側\r\n>>>>\r\n";
+  await writeFile(file, text);
+  const preview = await service.api.conflictFile(session.id, path);
+  assert.equal(preview.working.text, text);
+  assert.equal(preview.block, "markers");
+  assert.equal(preview.token, undefined);
+  assert.equal(conflicts(), before);
+});
+
+test("競合の過去版がバイナリなら、作業ファイルをテキストで解消しても Grove から確定できない", async (context) => {
+  const { service, session, conflicts, file, checkOriginal } =
+    await mergeFixture(context, {
+      binary: true,
+    });
+  const before = conflicts();
+  await writeFile(file, resolved);
+  const preview = await service.api.conflictFile(session.id, path);
+  assert.deepEqual(
+    preview.stages.map(({ number, text }) => [number, text]),
+    [
+      [1, undefined],
+      [2, undefined],
+      [3, undefined],
+    ],
+  );
+  assert.equal(preview.working.text, resolved);
+  assert.equal(preview.block, "unsupported");
+  assert.equal(preview.token, undefined);
+  assert.equal(conflicts(), before);
+  await checkOriginal();
+});
+
+test("Git が改行を変換する場合は確定できず、変換しない設定で取り直した確認だけを使える", async (context) => {
+  const { service, session, conflicts, file, sessionGit } =
+    await mergeFixture(context);
+  const before = conflicts();
+  const resolution = "確認済み\r\n次の行\r\n";
+  await writeFile(file, resolution);
+  sessionGit("config", "core.autocrlf", "true");
+  const converting = await service.api.conflictFile(session.id, path);
+  assert.equal(converting.block, "unsupported");
+  assert.equal(converting.token, undefined);
+  assert.equal(conflicts(), before);
+  sessionGit("config", "core.autocrlf", "false");
+  const preview = await service.api.conflictFile(session.id, path);
+  assert.ok(preview.token);
+  await service.api.stageConflict(session.id, path, preview.token);
+  assert.equal(sessionGit("show", ":" + path), resolution);
+  await assert.rejects(
+    service.api.conflictFile(session.id, path),
+    /変わりました/,
+  );
 });
 
 test("確認後の作業ファイルとHEADの変更、別セッションでの確定、Gitのロックを拒否し、現在の対象を確認すれば他のステージを保って解消できる", async (context) => {
@@ -361,3 +422,64 @@ test("最後のファイル照合中にアーカイブが完了したら競合�
   assert.equal(conflicts(), prior);
   await assert.rejects(readFile(index + ".lock"), { code: "ENOENT" });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "UTF-8 にならない競合名と同じ表示に見える通常のパスを分け、各ステージを重複表示しない",
+  async (context) => {
+    const { service, session, sessionGit, conflicts, checkOriginal } =
+      await mergeFixture(context);
+    const oid = sessionGit("rev-parse", "HEAD:" + stageOnly).trim();
+    const invalid = Buffer.from([0xff]);
+    const literal = "\\xff";
+    const entries = [invalid, Buffer.from(literal)].flatMap((name) =>
+      [2, 3].map((side) =>
+        Buffer.concat([
+          Buffer.from(`100644 ${oid} ${side}\t`),
+          name,
+          Buffer.of(0),
+        ]),
+      ),
+    );
+    execFileSync("git", ["update-index", "-z", "--index-info"], {
+      cwd: session.cwd,
+      input: Buffer.concat(entries),
+    });
+    const before = conflicts();
+    const listed = await service.api.conflictPaths(session.id);
+    assert.deepEqual(listed.unsupportedPaths, [literal]);
+    assert.deepEqual(
+      listed.paths.toSorted(),
+      [path, other, literal].toSorted(),
+    );
+    assert.equal(conflicts(), before);
+    await checkOriginal();
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "親ごと削除した競合は削除として確認できるが、親が別の作業先へのリンクなら確定できない",
+  async (context) => {
+    const { service, session, another, sessionGit, conflicts, checkOriginal } =
+      await mergeFixture(context);
+    const oid = sessionGit("rev-parse", "HEAD:" + stageOnly).trim();
+    const nested = "nested/removed/note.txt";
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: session.cwd,
+      input: `100644 ${oid} 1\t${nested}\n100644 ${oid} 2\t${nested}\n`,
+    });
+    const before = conflicts();
+    const removed = await service.api.conflictFile(session.id, nested);
+    assert.equal(removed.working.kind, "missing");
+    assert.ok(removed.token);
+    await mkdir(join(session.cwd, "nested"));
+    await symlink(another.cwd, join(session.cwd, "nested/removed"));
+    const linked = await service.api.conflictFile(session.id, nested);
+    assert.equal(linked.block, "unsupported");
+    assert.equal(linked.token, undefined);
+    await assert.rejects(
+      service.api.stageConflict(session.id, nested, removed.token),
+    );
+    assert.equal(conflicts(), before);
+    await checkOriginal();
+  },
+);

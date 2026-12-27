@@ -119,3 +119,48 @@ it("不明な結果を成功にせず、TestNGの設定ファイルと途中の�
     expect(parseXmlTestReport(input)).toEqual({ error: "invalid" });
   }
 });
+
+it("属性が省略された明細も保持し、フルスタックと引数の内容を読める", () => {
+  const result =
+    parseXmlTestReport(`<testng-results ignored="9007199254740992" passed="unknown" failed=" 1 " total="1">
+    <suite><test><class package="[default]">
+      <test-method status="FAIL" test-instance-name="instance 2">
+        <params><param/><param><value>  due &amp; payable  </value></param></params>
+        <exception>
+          <message>  failed to load  </message>
+          <full-stacktrace>java.lang.Exception: failed\n  at Runner.run(Runner.java:9)</full-stacktrace>
+          <short-stacktrace>summary only</short-stacktrace>
+        </exception>
+      </test-method>
+    </class></test></suite>
+  </testng-results>`);
+  expect(result).toEqual({
+    format: "testng",
+    countMismatch: false,
+    ignored: 0,
+    tests: [
+      {
+        name: "",
+        className: "",
+        suiteName: "",
+        contextName: "",
+        instanceName: "instance 2",
+        configuration: false,
+        status: "failed",
+        parameters: [
+          { index: "0", value: "" },
+          { index: "1", value: "  due & payable  " },
+        ],
+        details: [
+          {
+            kind: "exception",
+            type: "",
+            message: "failed to load",
+            trace:
+              "java.lang.Exception: failed\n  at Runner.run(Runner.java:9)",
+          },
+        ],
+      },
+    ],
+  });
+});

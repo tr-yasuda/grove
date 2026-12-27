@@ -195,3 +195,52 @@ it("不正な符号化の文字列を正規の置換文字と区別し、後者�
     }
   }
 });
+
+it("降順の主キーに従って行を並べ、長い定義を切り詰めても値を表示する", async ({
+  onTestFinished,
+}) => {
+  const sqlite = await init();
+  const database = new sqlite.Database();
+  onTestFinished(() => database.close());
+  database.run(`
+    CREATE TABLE samples (
+      first INTEGER, second INTEGER, description TEXT DEFAULT '${"長".repeat(17_000)}',
+      PRIMARY KEY (first DESC, second)
+    ) WITHOUT ROWID;
+    INSERT INTO samples VALUES (1, 2, ''), (2, 2, '後'), (2, 1, '先');
+  `);
+  const table = readTable(database, "samples");
+  expect(table.rows).toEqual([
+    ["2", "1", "先"],
+    ["2", "2", "後"],
+    ["1", "2", ""],
+  ]);
+  expect(table.definition).toMatch(/^CREATE TABLE samples \(/);
+  expect(table.definition).toMatch(/…$/);
+  expect(table.definition).not.toContain("WITHOUT ROWID");
+});
+
+it.each([
+  { column: 0, type: "integer", value: "1.0" },
+  { column: 0, type: "integer", value: "0x1" },
+  { column: 0, type: "integer", value: "-9223372036854775809" },
+  { column: 0, type: "real", value: "1e999" },
+  { column: 0, type: "real", value: "NaN" },
+  { column: 0.5, type: "null" },
+] satisfies SnapshotFilter[])(
+  "不正な絞り込み %j で別の値を選ばない",
+  async (filter) => {
+    const sqlite = await init();
+    const database = new sqlite.Database();
+    try {
+      database.run(
+        "CREATE TABLE samples (value); INSERT INTO samples VALUES (1), (1.0), (1e999), (NULL)",
+      );
+      expect(() => readTable(database, "samples", filter)).toThrow(
+        "Unsupported SQLite filter",
+      );
+    } finally {
+      database.close();
+    }
+  },
+);

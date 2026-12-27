@@ -31,9 +31,14 @@ it("ファイル・行を持たないフレームや Java 以外の位置をリ�
     "\tat runtime.External.load(Unknown Source)",
     "\tat example.Invoice.main(Invoice.java)",
     "\tat example.Invoice.main(Invoice.java:-1)",
+    "\tat example.Invoice.main(Invoice.java:0)",
     "\tat example.Invoice.main(Invoice.java:9007199254740992)",
     "\tat example.Invoice.main(../Invoice.java:10)",
     "\tat example.Invoice.main(Invoice.kt:10)",
+    "\tat example.Invoice.main(Invoice\0.java:10)",
+    "\tat loader/extra/module/example.Invoice.main(Invoice.java:10)",
+    "\tat main(Invoice.java:10)",
+    "\tat example.7Invoice.main(Invoice.java:10)",
   ];
   expect(parseJavaTrace(trace.join("\n")).frames).toEqual([]);
 });
@@ -49,4 +54,20 @@ it("長い例外のリンク数を制限する", () => {
   expect(truncated.text.length).toBe(MAX_JAVA_TRACE_CODE_UNITS);
   expect(truncated.frames).toEqual([]);
   expect(truncated.textLimited).toBe(true);
+});
+
+it("表示上限をまたぐフレームは、残りの字面が完全でもリンクにしない", () => {
+  const first = "\tat example.Invoice.main(Invoice.java:4)\n";
+  const last = "\tat example.Invoice.main(Invoice.java:18)";
+  const padding = "x".repeat(
+    MAX_JAVA_TRACE_CODE_UNITS - first.length - last.length - 1,
+  );
+  const input = `${first}${padding}\r${last} trailing text`;
+  const result = parseJavaTrace(input);
+  expect(result.text).toBe(`${first}${padding}\r${last}`);
+  expect(result.textLimited).toBe(true);
+  expect(result.linksLimited).toBe(false);
+  expect(result.frames.map(({ location }) => location)).toEqual([
+    { sourceTail: "example/Invoice.java", line: 4 },
+  ]);
 });

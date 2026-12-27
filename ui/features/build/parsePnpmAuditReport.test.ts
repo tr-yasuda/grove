@@ -170,3 +170,77 @@ it("角括弧、空白、Unicode を含むワークスペース名をレポー�
     ],
   });
 });
+
+it("依存するパッケージに結び付かない経路を伏せ、単一パッケージの記録は保持する", () => {
+  const input = JSON.parse(reportJson);
+  input.advisories["1001"].findings[0].paths = [
+    "grove-audit-leaf",
+    ".>another-leaf",
+    ">grove-audit-leaf",
+    "apps/../outside>grove-audit-leaf",
+    ".>unknown package>grove-audit-leaf",
+    `${"a".repeat(2048)}>grove-audit-leaf`,
+  ];
+  input.advisories["1001"].patched_versions = "";
+  input.advisories["1001"].patched_versions_unpublished = true;
+  input.advisories["1001"].vulnerable_versions = "^".repeat(256);
+  input.advisories["1001"].github_advisory_id = "unverified identifier";
+  expect(parsePnpmAuditReport(JSON.stringify(input))).toMatchObject({
+    advisories: [
+      {
+        identifier: "1001",
+        affectedRange: undefined,
+        fix: "unknown",
+        findings: [
+          {
+            version: "1.1.0",
+            paths: ["grove-audit-leaf", null, null, null, null, null],
+          },
+        ],
+      },
+      { moduleName: "grove-audit-unfixed" },
+    ],
+  });
+});
+
+it.each([
+  ["明細がオブジェクトに置き換わる", { findings: {} }],
+  ["版ごとの経路が欠ける", { findings: [{ version: "1.1.0" }] }],
+  [
+    "版が無効",
+    { findings: [{ version: "unknown", paths: ["grove-audit-leaf"] }] },
+  ],
+])("監査の %s 場合は正常な明細だけを表示しない", (_condition, fields) => {
+  const input = JSON.parse(reportJson);
+  input.advisories["1002"] = { ...input.advisories["1002"], ...fields };
+  expect(parsePnpmAuditReport(JSON.stringify(input))).toEqual({
+    error: "invalid",
+  });
+});
+
+it.each(["明細", "版別の検出記録"])(
+  "%s だけで上限を超える監査結果を拒否する",
+  (record) => {
+    const input = JSON.parse(cleanJson);
+    const advisory = JSON.parse(reportJson).advisories["1001"];
+    const finding = { version: "1.1.0", paths: [] };
+    if (record === "明細") {
+      input.advisories = Object.fromEntries(
+        Array.from({ length: 2001 }, (_, index) => [
+          index,
+          { ...advisory, findings: [finding] },
+        ]),
+      );
+    } else {
+      input.advisories = {
+        "1001": {
+          ...advisory,
+          findings: Array.from({ length: 2000 }, () => finding),
+        },
+      };
+    }
+    const text = JSON.stringify(input);
+    expect(text.length).toBeLessThan(1024 * 1024);
+    expect(parsePnpmAuditReport(text)).toEqual({ error: "tooLarge" });
+  },
+);

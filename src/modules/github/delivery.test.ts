@@ -36,7 +36,9 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     expect(post).toHaveBeenCalledTimes(1);
     const receipt = delivery.uncertain("a")!;
     expect(delivery.pending("a")?.draftVersion).toBe(draftVersion);
-    expect(receipt).toContain("org/test #4 reply");
+    expect(receipt).toMatch(
+      /^org\/test #4 reply\s+.*\d{4}-\d{2}-\d{2}T\S+\s+.+/,
+    );
     expect(() => delivery.acknowledge("a", "old")).toThrow("確認対象");
     delivery.acknowledge("a", receipt, false);
     expect(delivery.appliedVersions("a")).toEqual([]);

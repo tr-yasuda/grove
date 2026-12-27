@@ -198,31 +198,39 @@ it("比較で指定した作業ツリー内の両方の静止コピーを読み�
   });
 });
 
-it("比較先の読み取り中に比較元が差し替わると比較元の変更を返す", async (context) => {
-  const { api, session } = await checkout(context);
-  const before = join(session.cwd, "before.sqlite");
-  const after = join(session.cwd, "after.sqlite");
-  const replacement = join(session.cwd, "replacement.sqlite");
-  createDatabase(before);
-  createDatabase(after);
-  createDatabase(replacement);
+it.for(["before", "after"] as const)(
+  "両方が同じディレクトリーでも差し替わった %s ファイルだけを開き直すように案内する",
+  async (side, context) => {
+    const { api, session } = await checkout(context);
+    const before = join(session.cwd, "before.sqlite");
+    const after = join(session.cwd, "after.sqlite");
+    const replacement = join(session.cwd, "replacement.sqlite");
+    createDatabase(before);
+    createDatabase(after);
+    createDatabase(replacement);
 
-  const readCheckedBytes = checkedFiles.readCheckedBytes;
-  const read = vi
-    .spyOn(checkedFiles, "readCheckedBytes")
-    .mockImplementation(async (checkedFile) => {
-      const bytes = await readCheckedBytes(checkedFile);
-      if (checkedFile.file === after) renameSync(replacement, before);
-      return bytes;
-    });
-  try {
-    expect(
-      await api.sqliteSnapshotPair(session.id, "before.sqlite", "after.sqlite"),
-    ).toEqual({ kind: "changed", side: "before" });
-  } finally {
-    read.mockRestore();
-  }
-});
+    const readCheckedBytes = checkedFiles.readCheckedBytes;
+    const read = vi
+      .spyOn(checkedFiles, "readCheckedBytes")
+      .mockImplementation(async (checkedFile) => {
+        const bytes = await readCheckedBytes(checkedFile);
+        if (checkedFile.file === after)
+          renameSync(replacement, side === "before" ? before : after);
+        return bytes;
+      });
+    try {
+      expect(
+        await api.sqliteSnapshotPair(
+          session.id,
+          "before.sqlite",
+          "after.sqlite",
+        ),
+      ).toEqual({ kind: "changed", side });
+    } finally {
+      read.mockRestore();
+    }
+  },
+);
 
 it("比較先のファイル容量超過と通常ファイル以外を区別する", async (context) => {
   const { api, session, root } = await checkout(context);
@@ -238,6 +246,108 @@ it("比較先のファイル容量超過と通常ファイル以外を区別す�
     await api.sqliteSnapshotPair(session.id, "before.sqlite", "large.sqlite"),
   ).toEqual({ kind: "fileLimit", side: "after" });
   expect(
+    await api.sqliteSnapshotPair(session.id, "large.sqlite", "before.sqlite"),
+  ).toEqual({ kind: "fileLimit", side: "before" });
+  expect(
     await api.sqliteSnapshotPair(session.id, "before.sqlite", "link.sqlite"),
   ).toEqual({ kind: "unreadable", side: "after" });
+});
+
+it("64 KiB ページで作られた SQLite の静止コピーもバイトを変えずに取得する", async (context) => {
+  const { api, session } = await checkout(context);
+  const path = "wide-page.sqlite";
+  const file = join(session.cwd, path);
+  {
+    using database = new DatabaseSync(file);
+    database.exec(
+      "PRAGMA page_size=65536; CREATE TABLE data (value TEXT); INSERT INTO data VALUES ('照合');",
+    );
+    expect(database.prepare("PRAGMA page_size").get()).toEqual({
+      page_size: 65536,
+    });
+  }
+  const result = await api.sqliteSnapshot(session.id, path);
+  assert(result.kind === "sqlite");
+  expect(Buffer.from(result.bytes)).toEqual(readFileSync(file));
+});
+
+it.for(["before", "after"] as const)(
+  "比較対象の %s が通常のテキストやバイナリーの場合は位置を示して比較を止める",
+  async (side, context) => {
+    const { api, session } = await checkout(context);
+    const other = side === "before" ? "after" : "before";
+    createDatabase(join(session.cwd, `${other}.sqlite`));
+    const path = `${side}.sqlite`;
+    for (const contents of ["SQLite 作業メモ", Buffer.from([0, 255, 12])]) {
+      writeFileSync(join(session.cwd, path), contents);
+      expect(
+        await api.sqliteSnapshotPair(
+          session.id,
+          "before.sqlite",
+          "after.sqlite",
+        ),
+      ).toEqual({
+        kind: "invalid",
+        side,
+      });
+    }
+    expect(await api.sqliteSnapshot(session.id, path)).toEqual({
+      kind: "invalid",
+    });
+  },
+);
+
+it.for(["before", "after"] as const)(
+  "比較対象の %s にロールバックジャーナルがある場合は位置を示して静止コピーを求める",
+  async (side, context) => {
+    const { api, session } = await checkout(context);
+    const before = join(session.cwd, "before.sqlite");
+    const after = join(session.cwd, "after.sqlite");
+    createDatabase(before);
+    createDatabase(after);
+    using database = new DatabaseSync(side === "before" ? before : after);
+    database.exec(
+      "PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; INSERT INTO data VALUES (99)",
+    );
+    expect(readdirSync(session.cwd)).toContain(`${side}.sqlite-journal`);
+    expect(
+      await api.sqliteSnapshotPair(session.id, "before.sqlite", "after.sqlite"),
+    ).toEqual({ kind: "unsafe", side });
+    database.exec("ROLLBACK");
+    expect(
+      await api.sqliteSnapshotPair(session.id, "before.sqlite", "after.sqlite"),
+    ).toEqual({
+      kind: "sqlite",
+      before: Uint8Array.from(readFileSync(before)).buffer,
+      after: Uint8Array.from(readFileSync(after)).buffer,
+    });
+  },
+);
+
+it("比較先の読み取り中に同じディレクトリーでジャーナルが作成されて消えたら両方を開き直す", async (context) => {
+  const { api, session } = await checkout(context);
+  const before = join(session.cwd, "before.sqlite");
+  const after = join(session.cwd, "after.sqlite");
+  createDatabase(before);
+  createDatabase(after);
+  const readCheckedBytes = checkedFiles.readCheckedBytes;
+  const read = vi
+    .spyOn(checkedFiles, "readCheckedBytes")
+    .mockImplementation(async (checkedFile) => {
+      const bytes = await readCheckedBytes(checkedFile);
+      if (checkedFile.file === after) {
+        using database = new DatabaseSync(before);
+        database.exec(
+          "PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; INSERT INTO data VALUES (99); ROLLBACK",
+        );
+      }
+      return bytes;
+    });
+  try {
+    expect(
+      await api.sqliteSnapshotPair(session.id, "before.sqlite", "after.sqlite"),
+    ).toEqual({ kind: "changed", side: "both" });
+  } finally {
+    read.mockRestore();
+  }
 });

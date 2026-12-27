@@ -334,3 +334,128 @@ require("node:fs").writeFileSync(${JSON.stringify(started)}, "");
   expect(await result).toEqual({ kind: "cancelled" });
   await expect(access(started)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+test.skipIf(process.platform === "win32")(
+  "選択を取り消した後は再試行でき、外部の JFR を選んだときだけ記録名を返す",
+  async (context) => {
+    const choose = vi.fn<() => Promise<string | undefined>>();
+    const { root, session, request, service } = await fixture(context, choose);
+    const launcher = join(root, "jdk-launcher");
+    const recording = join(root, "書き出し.JFR");
+    await writeFile(recording, "FLR\0test");
+    await writeFile(
+      launcher,
+      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t2");\n`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("GROVE_JFR_JAVA", launcher);
+    choose
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce("relative.jfr")
+      .mockResolvedValueOnce(join(root, "outside.txt"))
+      .mockResolvedValueOnce(join(root, "missing", "outside.jfr"))
+      .mockResolvedValue(recording);
+    const analyze = () => request("chooseJfr", session.id, randomUUID());
+    expect(await analyze()).toEqual({ kind: "cancelled" });
+    for (let rejected = 0; rejected < 3; rejected++) {
+      expect(await analyze()).toEqual({ kind: "changed" });
+    }
+    expect(await analyze()).toMatchObject({
+      kind: "analyzed",
+      recordingName: "書き出し.JFR",
+      profile: { samples: 0, dataLossEvents: 2 },
+    });
+    await writeFile(join(session.cwd, "capture.jfr"), "FLR\0worktree");
+    const local: JfrResult = await request(
+      "analyzeJfr",
+      session.id,
+      "capture.jfr",
+      randomUUID(),
+    );
+    expect(local).toMatchObject({
+      kind: "analyzed",
+      profile: { samples: 0, dataLossEvents: 2 },
+    });
+    expect(local).not.toHaveProperty("recordingName");
+    expect(
+      await request("analyzeJfr", session.id, "outside.txt", randomUUID()),
+    ).toEqual({ kind: "changed" });
+    await service.shutdown();
+    expect(await analyze()).toEqual({ kind: "cancelled" });
+    expect(choose).toHaveBeenCalledTimes(5);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "一時領域とJDKが作業ツリー外の実ファイルを指す場合だけ分析を開始する",
+  async (context) => {
+    const { root, repo, session, request } = await fixture(context);
+    const recording = "capture.jfr";
+    await writeFile(join(session.cwd, recording), "FLR\0test");
+    const projectExecutable = join(session.cwd, "java");
+    await writeFile(
+      projectExecutable,
+      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t0");\n`,
+      { mode: 0o700 },
+    );
+    const linkedJdk = join(root, "java-link");
+    await symlink(projectExecutable, linkedJdk);
+    const analyze = () =>
+      request("analyzeJfr", session.id, recording, randomUUID());
+    for (const path of [linkedJdk, "relative-java", root]) {
+      vi.stubEnv("GROVE_JFR_JAVA", path);
+      expect(await analyze()).toEqual({ kind: "jdkUnavailable" });
+    }
+    const launcher = join(root, "jdk-launcher");
+    await writeFile(
+      launcher,
+      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t0");\n`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("GROVE_JFR_JAVA", launcher);
+    const linkedTmp = join(root, "linked-temporary");
+    await symlink(repo, linkedTmp);
+    vi.stubEnv("TMPDIR", linkedTmp);
+    expect(await analyze()).toEqual({ kind: "failed" });
+    const sibling = `${repo}-temporary`;
+    await mkdir(sibling);
+    vi.stubEnv("TMPDIR", sibling);
+    expect(await analyze()).toMatchObject({
+      kind: "analyzed",
+      profile: { samples: 0 },
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "分析子が途中で失敗した場合や標準出力が不完全な場合に部分集計を表示しない",
+  async (context) => {
+    const { root, session, request } = await fixture(context);
+    const launcher = join(root, "java");
+    vi.stubEnv("GROVE_JFR_JAVA", launcher);
+    const name = "capture.jfr";
+    await writeFile(join(session.cwd, name), "FLR\0test");
+
+    for (const [body, kind] of [
+      ["process.exitCode = 2;", "invalid"],
+      ["process.exitCode = 3;", "limit"],
+      ["process.exitCode = 1;", "jdkUnavailable"],
+      ['console.log("GroveJfr/1\\nE\\t0"); process.exitCode = 1;', "failed"],
+      ['console.log("GroveJfr/1\\nS\\t1\\t0\\t");', "failed"],
+      ["process.stdout.write(Buffer.from([0xc0, 0x80]));", "failed"],
+      ['process.stderr.write("x".repeat(16 * 1024 * 1024 + 1));', "limit"],
+      [
+        'process.stdout.write("GroveJfr/1\\n" + "S\\t\\t0\\t\\n".repeat(100_001) + "E\\t0\\n");',
+        "limit",
+      ],
+    ] as const) {
+      await writeFile(launcher, `#!${process.execPath}\n${body}\n`, {
+        mode: 0o700,
+      });
+      expect(
+        await request("analyzeJfr", session.id, name, randomUUID()),
+        body,
+      ).toEqual({ kind });
+    }
+  },
+);

@@ -5,7 +5,9 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -84,6 +86,53 @@ test("作業ツリーの設定と未保存の本文で整形し、設定の出�
       await service.api.runPrettier(id, path, prepared.token, draft),
       { kind: "changed" },
     );
+  });
+});
+
+test("改行を保持できない下書きや入力上限を超える下書きを拒否し、保存済み本文を保つ", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    for (const source of [
+      "const a=1;\rconst b=2;\r",
+      "const a=1;\r\nconst b=2;\n",
+    ]) {
+      const { token } = await prepare(service, id);
+      assert.deepEqual(await service.api.runPrettier(id, path, token, source), {
+        kind: "lineEndings",
+      });
+    }
+    const { token } = await prepare(service, id);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, token, "あ".repeat(349_526)),
+      { kind: "inputLimit" },
+    );
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+  });
+});
+
+test("整形処理が結果を返さず終了するか出力上限を超える場合は、プレビューに本文を出さない", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    for (const [configuration, kind] of [
+      ["process.exit(0); export default {};\n", "failed"],
+      [
+        "process.stderr.write('x'.repeat(9 * 1024 * 1024)); export default {};\n",
+        "outputLimit",
+      ],
+    ]) {
+      await writeFile(join(cwd, configName), configuration);
+      const { token } = await prepare(service, id);
+      assert.deepEqual(await service.api.runPrettier(id, path, token, draft), {
+        kind,
+      });
+    }
+    await writeFile(join(cwd, configName), config);
+    const { token } = await prepare(service, id);
+    assert.equal(
+      (await service.api.runPrettier(id, path, token, draft)).kind,
+      "formatted",
+    );
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
   });
 });
 
@@ -212,6 +261,36 @@ test("上限を超えるパッケージのメタデータを確認画面へ進�
     await writeFile(join(cwd, "package.json"), " ".repeat(1024 * 1024 + 1));
     assert.deepEqual(await service.api.preparePrettier(id, path), {
       kind: "metadataLimit",
+    });
+  });
+});
+
+test("Prettier の設定へのリンクと複数の EditorConfig が読込上限を超える場合は確認を止める", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const linkedConfig = join(cwd, ".prettierrc.js");
+    await symlink(configName, linkedConfig);
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "configuration",
+    });
+    await rm(linkedConfig);
+    const editorConfig = "root = true\n#" + " ".repeat(512 * 1024);
+    await writeFile(join(cwd, ".editorconfig"), editorConfig);
+    await writeFile(join(cwd, "src", ".editorconfig"), editorConfig);
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "metadataLimit",
+    });
+  });
+});
+
+test("作業ツリーの node_modules 外に解決された Prettier は確認画面に出さない", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const installed = join(cwd, "node_modules", "prettier");
+    await rename(installed, join(cwd, "external-prettier"));
+    await symlink("../external-prettier", installed, "dir");
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "unavailable",
     });
   });
 });

@@ -52,3 +52,34 @@ test("作成された未追跡の候補から Git の無視対象を除く", asy
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("バイナリのソースは本文を返さず、作業ツリー外の指定を消えた依存ソースとして扱わない", async ({
+  onTestFinished,
+}) => {
+  const cwd = await mkdtemp(join(tmpdir(), "grove-symbol-source-files-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, "asset.ts"), Buffer.from([0, 255]));
+  expect(await readSymbolSource(cwd, "asset.ts")).toEqual({
+    status: "unreadable",
+    version: expect.any(String),
+  });
+  expect(await readSymbolSource(cwd, "../outside.ts")).toEqual({
+    status: "unreadable",
+  });
+  expect(
+    await verifySymbolSourceVersions(cwd, [
+      { path: "../outside.ts", version: "old" },
+    ]),
+  ).toEqual({ current: false, removed: [] });
+  const excess = Array.from({ length: 257 }, (_, index) => `file-${index}.ts`);
+  await expect(findNewSymbolSources(cwd, excess)).rejects.toThrow("上限");
+  expect(
+    await verifySymbolSourceVersions(
+      cwd,
+      excess.map((path) => ({ path, version: "old" })),
+    ),
+  ).toEqual({
+    current: false,
+    removed: [],
+  });
+});

@@ -145,6 +145,8 @@ node test/native.ts
 
 通信処理のファジングは `pnpm run fuzz`。V8 の実行範囲を使って入力を選ぶ。[対象、反例の再実行、制約](docs/fuzzing.md)を参照。
 
+`pnpm run test:coverage` で Vitest の実行範囲を、`pnpm run test:mutation` で誤実装の検出力を確認する。[試験の選び方と全体100%の判定](docs/test-quality.md)を参照。
+
 fast-check公式の `@fast-check/vitest` を使ったプロパティベーステストだけを実行する場合は `pnpm run test:pbt`。通常の `pnpm test` にも含まれる。[検査内容と失敗の再現方法](docs/properties.md)を参照。
 
 形式検査には Quint と Lean 4 を使用する。Lean の取得には curl、tar、zstd を使う。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。

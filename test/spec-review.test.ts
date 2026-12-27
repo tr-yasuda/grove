@@ -16,6 +16,51 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Service } from "../src/service.ts";
 import { Store, type Comment } from "../src/store.ts";
 import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { quintLines } from "../specs/quintCli.ts";
+
+const delivery = z.enum(["draft", "sending", "uncertain", "sent"]);
+const modelReviews = new Map(
+  z
+    .array(
+      z.tuple([
+        z.string(),
+        delivery,
+        delivery,
+        z.enum(["dispatched", "notDispatched"]),
+        z.literal(""),
+      ]),
+    )
+    .length(11)
+    .parse(
+      JSON.parse(
+        quintLines("specs/Reviews.qnt::Reviews", "replayCases").join("\n"),
+      ),
+    )
+    .map(([scenario, first, second, dispatch]) => [
+      scenario,
+      {
+        deliveries: [first, second],
+        dispatches: Number(dispatch === "dispatched"),
+      },
+    ]),
+);
+
+function agreeWithModel(
+  scenario: string,
+  notes: { delivery: string }[],
+  dispatches?: number,
+) {
+  const expected = modelReviews.get(scenario);
+  assert(expected, scenario);
+  assert.deepEqual(
+    notes.map((note) => note.delivery),
+    expected.deliveries,
+    scenario,
+  );
+  if (dispatches !== undefined)
+    assert.equal(dispatches, expected.dispatches, scenario);
+}
 
 const opts = { timeout: 30000, skip: process.platform === "win32" };
 const comment: Comment = {
@@ -45,7 +90,14 @@ test(
     const repo = join(dir, "repo");
     mkdirSync(repo);
     const exe = join(dir, "codex");
-    symlinkSync(join(import.meta.dirname, "../specs/fixtures/review.ts"), exe);
+    // Stryker が複製した TypeScript のファイルには実行権限がない。
+    const peer = join(dir, "review.ts");
+    writeFileSync(
+      peer,
+      readFileSync(join(import.meta.dirname, "../specs/fixtures/review.ts")),
+      { mode: 0o700 },
+    );
+    symlinkSync(peer, exe);
 
     process.env.PATH = dir + delimiter + process.env.PATH;
     process.env.ADE_WORKTREES = join(dir, "trees");
@@ -96,17 +148,22 @@ test(
     ]) {
       svc.api.note(id, { ...note, ...bad });
       const key = notes()[2].id;
+      const before = calls();
       run("complete", [...keys, key]);
       await idle();
       assert.equal(svc.store.get(id).state, "failed");
       assert(notes().every((n) => n.delivery === "draft"));
+      agreeWithModel("invalidAnchor", notes().slice(0, 2), calls() - before);
       svc.api.discard(id, key);
     }
+    let before = calls();
     run("edit", keys);
     await idle();
     assert.equal(svc.store.get(id).state, "failed");
     assert(notes().every((n) => n.delivery === "draft"));
+    agreeWithModel("changedTarget", notes(), calls() - before);
     rmSync(join(s.cwd, "race.txt"));
+    before = calls();
     run("pause", keys);
     await wait(() => readFileSync(log, "utf8").includes("paused"));
     svc.api.interrupt(id);
@@ -114,37 +171,55 @@ test(
     assert.equal(calls(), 0);
     assert.equal(svc.store.get(id).state, "interrupted");
     assert(notes().every((n) => n.delivery === "draft"));
+    agreeWithModel("cancelledBeforeSend", notes(), calls() - before);
+    before = calls();
     run("disconnect", keys);
     await idle();
     assert.equal(calls(), 1);
     assert(notes().every((n) => n.delivery === "uncertain" && !n.sent));
+    agreeWithModel("lost", notes(), calls() - before);
     const first = notes().map((n) => n.retryToken);
     svc.store.db.close();
     svc = new Service(path, () => {});
     assert.equal(svc.tasks.size, 0);
+    agreeWithModel("reopenedUncertain", notes());
+    before = calls();
     run("complete", keys);
     await idle();
     assert.equal(calls(), 1);
+    agreeWithModel("staleConsent", notes(), calls() - before);
+    before = calls();
     run("interrupt", keys, first);
-    await wait(() => !!svc.store.get(id).thread);
+    await wait(
+      () =>
+        calls() === before + 1 &&
+        notes().every((n) => n.delivery === "sending"),
+    );
     svc.api.interrupt(id);
     await idle();
     assert.equal(calls(), 2);
     assert.equal(svc.store.get(id).state, "interrupted");
+    agreeWithModel("cancelledAfterSend", notes(), calls() - before);
     const fresh = notes().map((n) => n.retryToken);
     assert.notDeepEqual(fresh, first);
+    before = calls();
     run("complete", keys, first);
     await idle();
     assert.equal(calls(), 2);
+    agreeWithModel("staleConsent", notes(), calls() - before);
+    before = calls();
     run("slowExit", keys, fresh);
     await wait(() => notes().every((n) => n.sent > 0 && n.delivery === "sent"));
     assert(svc.tasks.has(id));
     assert.equal(svc.store.get(id).state, "completed");
+    agreeWithModel("completedBeforeExit", notes(), calls() - before);
+    before = calls();
     assert.throws(() => svc.api.run(id, "duplicate"));
     svc.api.interrupt(id);
     await idle();
     assert.equal(calls(), 3);
     assert.equal(svc.store.get(id).state, "completed");
+    agreeWithModel("completedAfterExit", notes(), calls() - before);
     run("complete", keys);
     await idle();
     assert.equal(calls(), 3);
@@ -209,6 +284,10 @@ test(
               ? n.delivery === "uncertain" && n.retryToken && !n.sent
               : n.delivery === "sent" && n.sent > 0,
           ),
+      );
+      agreeWithModel(
+        mode === "before" ? "crashBeforeCommit" : "crashAfterCommit",
+        recovered.notes("s"),
       );
       recovered.db.close();
     }

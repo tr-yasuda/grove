@@ -28,3 +28,20 @@ it("受信した本文が 4 MiB を超える場合は一覧に渡さない", asy
     "大きすぎます",
   );
 });
+
+it("配布元が失敗を返したら本文の取り込みを中止して取得失敗を表示する", async () => {
+  const cancel = vi.fn<() => void>();
+  const stream = new ReadableStream<Uint8Array>({ cancel });
+  vi.stubGlobal("fetch", async () => new Response(stream, { status: 503 }));
+  await expect(pluginCatalog("https://example.test")).rejects.toThrow(
+    "カタログを取得できません",
+  );
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("配布元が本文なしの成功を返してもカタログとして取り込まない", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  await expect(pluginCatalog("https://example.test")).rejects.toThrow(
+    "カタログを取得できません",
+  );
+});

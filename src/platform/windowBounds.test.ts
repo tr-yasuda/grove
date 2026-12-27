@@ -1,9 +1,16 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserWindow, Screen } from "electron";
 import { expect, test, vi } from "vitest";
+import { logger } from "./logger.ts";
 import { fitWindow, restoreWindow, trackWindow } from "./windowBounds.ts";
 
 const primary = { x: 0, y: 30, width: 1920, height: 1050 };
@@ -40,12 +47,16 @@ test("最大化したまま外部画面を外しても通常表示に戻った�
     getAllDisplays: () => [{ workArea: primary }],
   });
   let maximized = true;
+  let fullscreen = false;
+  let minimized = false;
+  let destroyed = false;
+  let current = frame;
   const windowEvents = Object.assign(new EventEmitter(), {
-    getNormalBounds: () => frame,
-    isDestroyed: () => false,
+    getNormalBounds: vi.fn(() => current),
+    isDestroyed: () => destroyed,
     isMaximized: () => maximized,
-    isFullScreen: () => false,
-    isMinimized: () => false,
+    isFullScreen: () => fullscreen,
+    isMinimized: () => minimized,
     setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
   });
@@ -54,11 +65,26 @@ test("最大化したまま外部画面を外しても通常表示に戻った�
   displayEvents.emit("display-removed");
   expect(windowEvents.setBounds).not.toHaveBeenCalled();
   maximized = false;
-  windowEvents.emit("unmaximize");
+  fullscreen = true;
+  displayEvents.emit("display-metrics-changed");
+  expect(windowEvents.setBounds).not.toHaveBeenCalled();
+  fullscreen = false;
+  minimized = true;
+  windowEvents.emit("leave-full-screen");
+  expect(windowEvents.setBounds).not.toHaveBeenCalled();
+  minimized = false;
+  windowEvents.emit("restore");
   const expected = { ...frame, x: 343, y: 117 };
-  expect(windowEvents.setBounds).toHaveBeenCalledWith(expected);
+  expect(windowEvents.setBounds).toHaveBeenCalledExactlyOnceWith(expected);
+  current = expected;
+  displayEvents.emit("display-metrics-changed");
+  expect(windowEvents.setBounds).toHaveBeenCalledOnce();
   maximized = true;
   windowEvents.emit("close");
+  destroyed = true;
+  windowEvents.getNormalBounds.mockClear();
+  displayEvents.emit("display-removed");
+  expect(windowEvents.getNormalBounds).not.toHaveBeenCalled();
   windowEvents.emit("closed");
   expect(displayEvents.listenerCount("display-removed")).toBe(0);
   expect(displayEvents.listenerCount("display-metrics-changed")).toBe(0);
@@ -71,9 +97,48 @@ test("最大化したまま外部画面を外しても通常表示に戻った�
     JSON.stringify({ ...frame, width: -100, maximized: true }),
   );
   expect(restoreWindow(screen, file)).toEqual({
-    bounds: fitWindow(primary, []),
+    bounds: {
+      x: 190,
+      y: 75,
+      width: 1540,
+      height: 960,
+      minWidth: 1020,
+      minHeight: 660,
+    },
     maximized: false,
   });
+});
+
+test("設定を保存できなくても画面は閉じられ、作成済みの一時ファイルを片付ける", ({
+  onTestFinished,
+}) => {
+  const scratch = mkdtempSync(join(tmpdir(), "grove-bounds-save-error-"));
+  const storage = join(scratch, "window.json");
+  mkdirSync(storage);
+  writeFileSync(join(storage, "preserved"), "previous data");
+  const warning = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  onTestFinished(() => {
+    warning.mockRestore();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const screen = new EventEmitter();
+  const window = Object.assign(new EventEmitter(), {
+    getNormalBounds: () => frame,
+    isMaximized: () => false,
+  });
+  trackWindow(
+    window as unknown as BrowserWindow,
+    screen as unknown as Screen,
+    storage,
+  );
+  expect(() => window.emit("close")).not.toThrow();
+  window.emit("closed");
+  expect(warning).toHaveBeenCalledExactlyOnceWith(
+    "ウィンドウ位置を保存できませんでした。",
+  );
+  expect(readdirSync(scratch)).toEqual(["window.json"]);
+  expect(readdirSync(storage)).toEqual(["preserved"]);
+  expect(screen.listenerCount("display-removed")).toBe(0);
 });
 
 test("画面情報が未確定の1×1仮想画面では既定サイズを維持する", () => {

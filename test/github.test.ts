@@ -82,6 +82,20 @@ it("紐付けた PR を開き直すと CI と古い版を含む未解決件数�
       ci: "failure",
       unresolved: 2,
     });
+    const otherLink = { ...link, number: 13 };
+    service.api.githubLink(id, otherLink);
+    expect(await service.api.githubPull(repository, 12, id)).toMatchObject({
+      number: 12,
+      summary: { ci: "failure", unresolved: 2 },
+    });
+    expect(service.api.list()[0].github).toEqual(otherLink);
+    service.api.githubLink(id, { ...link, ci: "failure", unresolved: null });
+    await service.api.githubPull(repository, 12, id);
+    expect(service.api.list()[0].github).toEqual({
+      ...link,
+      ci: "failure",
+      unresolved: 2,
+    });
     const updating = service.api.githubPull(repository, 12, id);
     service.api.githubLink(id, null);
     await updating;
@@ -209,6 +223,9 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
     const status = await service.api.githubLocal(id);
     expect(status.uncertain).toBe("review #12");
     service.api.githubAcknowledge(id, "review #12");
+    await expect(service.api.githubLocal(id)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(
       service.api.githubExecute(id, repository, {
         kind: "push",

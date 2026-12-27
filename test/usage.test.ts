@@ -127,3 +127,34 @@ it("実行IDのない旧形式の利用量は移行後も履歴だけに残す",
   expect(service.api.detail(id).usage).toBeUndefined();
   expect(service.api.usageHistory(id).entries[0].usage).toEqual({ quotas: [] });
 });
+
+it("破損した利用量の記録に前回値を表示せず、ほかの履歴は開ける", () => {
+  const app = new Service(":memory:", () => {});
+  try {
+    const id = "sample";
+    app.store.add({
+      id,
+      name: "注文",
+      cwd: "/worktree",
+      repo: "/repo",
+      base: "base",
+      state: "completed",
+      archived: 0,
+    });
+    const runId = "run-2";
+    startUsage(app.store.db, id, runId);
+    recordUsage(app.store.db, id, tokenMethod, { quotas: [] }, "run-1");
+    app.store.db
+      .prepare(
+        "INSERT INTO codex_usage(sid,method,observed,body,run_id) VALUES(?,?,?,?,?)",
+      )
+      .run(id, tokenMethod, 123, "{unreadable", runId);
+    expect(app.api.detail(id)).not.toHaveProperty("usage");
+    expect(app.api.usageHistory(id).entries.map(({ usage }) => usage)).toEqual([
+      undefined,
+      { quotas: [] },
+    ]);
+  } finally {
+    app.store.db.close();
+  }
+});

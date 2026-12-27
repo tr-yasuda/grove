@@ -87,3 +87,245 @@ it("質問が複数ある場合は全回答を同じ要求に返す", () => {
     },
   });
 });
+
+it("結果に本文があり回答が先に届かなかった場合は結果の本文を表示する", () => {
+  const { receive, emit, messages } = start();
+  receive({
+    type: "result",
+    session_id,
+    subtype: "success",
+    is_error: false,
+    stop_reason: "end_turn",
+    result: "完了しました",
+  });
+  expect(emit).toHaveBeenCalledExactlyOnceWith({
+    kind: "delta",
+    text: "完了しました",
+  });
+  expect(messages.completed).toBe(true);
+  expect(() =>
+    receive({ type: "system", subtype: "init", session_id }),
+  ).toThrow(/終了後/);
+  expect(emit).toHaveBeenCalledTimes(1);
+});
+
+it("通常の通知を無視し、ツール操作が失敗したときだけ履歴に残す", () => {
+  const { receive, emit } = start();
+  receive({ type: "system", subtype: "status" });
+  receive({
+    type: "stream_event",
+    event: { type: "message_start" },
+  });
+  receive({
+    type: "user",
+    message: { content: [{ type: "tool_result", is_error: false }] },
+  });
+  expect(emit).not.toHaveBeenCalled();
+  receive({
+    type: "user",
+    message: {
+      content: [{ type: "text" }, { type: "tool_result", is_error: true }],
+    },
+  });
+  expect(emit).toHaveBeenCalledExactlyOnceWith({
+    kind: "error",
+    text: "Claude Code のツール操作が拒否されたか失敗しました。",
+  });
+});
+
+it.each([{}, { session_id }])(
+  "初期化通知に会話がない場合や初期化が重複した場合は拒否する %o",
+  (fields) => {
+    const emit = vi.fn();
+    const persist = vi.fn();
+    const requests = new ClaudeRequests(emit, vi.fn());
+    const messages = new ClaudeMessages(session_id, emit, persist, requests);
+    if (fields.session_id)
+      messages.receive(
+        JSON.stringify({ type: "system", subtype: "init", ...fields }),
+      );
+    expect(() =>
+      messages.receive(
+        JSON.stringify({ type: "system", subtype: "init", ...fields }),
+      ),
+    ).toThrow(/初期化に失敗/);
+    expect(persist).toHaveBeenCalledTimes(fields.session_id ? 1 : 0);
+    expect(emit).not.toHaveBeenCalled();
+  },
+);
+
+it("初期化前の応答と要求 ID のない承認依頼を受理しない", () => {
+  const emit = vi.fn();
+  const persist = vi.fn();
+  const send = vi.fn();
+  const requests = new ClaudeRequests(emit, send);
+  const messages = new ClaudeMessages(session_id, emit, persist, requests);
+  expect(() => messages.receive(JSON.stringify({ type: "assistant" }))).toThrow(
+    /会話を開始できません/,
+  );
+  messages.receive(
+    JSON.stringify({ type: "system", subtype: "init", session_id }),
+  );
+  expect(() =>
+    messages.receive(JSON.stringify({ type: "control_request" })),
+  ).toThrow(/要求 ID/);
+  expect(emit).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("撤回した質問には回答を送れず、正常な結果だけでターンを閉じる", () => {
+  const { receive, emit, send, requests, messages } = start();
+  receive({
+    type: "control_request",
+    request_id: "pending",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "AskUserQuestion",
+      input: {
+        questions: [{ question: "どこ？", options: [{ label: "ここ" }] }],
+      },
+      tool_use_id: "tool",
+    },
+  });
+  const finish = () =>
+    receive({
+      type: "result",
+      session_id,
+      subtype: "success",
+      is_error: false,
+      stop_reason: "end_turn",
+    });
+  expect(finish).toThrow(/完了を確認/);
+  expect(messages.completed).toBe(false);
+  const [{ id }] = emit.mock.calls[0];
+  receive({ type: "control_cancel_request", request_id: "other" });
+  expect(emit).toHaveBeenCalledTimes(1);
+  receive({ type: "control_cancel_request", request_id: "pending" });
+  expect(emit).toHaveBeenLastCalledWith({ kind: "resolved", id, text: "" });
+  const persist = vi.fn();
+  expect(() => requests.answer(id, "選択", persist)).toThrow(/期限/);
+  expect(persist).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  finish();
+  expect(messages.completed).toBe(true);
+});
+
+it("空白だけの回答を拒否し、空白を含む回答は入力どおり送る", () => {
+  const { receive, emit, send, requests } = start();
+  const input = {
+    questions: [{ question: "選択", options: [{ label: "候補" }] }],
+  };
+  receive({
+    type: "control_request",
+    request_id: "question",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "AskUserQuestion",
+      input,
+      tool_use_id: "tool",
+    },
+  });
+  const [{ id, text }] = emit.mock.calls[0];
+  expect(text).toBe("選択\n候補");
+  const persist = vi.fn();
+  expect(() => requests.answer(id, " \t\n", persist)).toThrow(/回答を入力/);
+  expect(persist).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  requests.answer(id, "  自由記入  ", persist);
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "question",
+      response: {
+        behavior: "allow",
+        updatedInput: { ...input, answers: { 選択: "  自由記入  " } },
+      },
+    },
+  });
+});
+
+it.each([
+  ["EnterPlanMode", {}],
+  ["ExitPlanMode", {}],
+  ["Write", { content: "あ".repeat(65_537) }],
+  [
+    "AskUserQuestion",
+    {
+      questions: [
+        { question: "重複", options: [] },
+        { question: "重複", options: [] },
+      ],
+    },
+  ],
+])(
+  "内容が大きすぎる操作、モード変更、回答先が重複する質問は拒否する %s",
+  (tool, input) => {
+    const { receive, emit, send, requests } = start();
+    receive({
+      type: "control_request",
+      request_id: "test",
+      request: {
+        subtype: "can_use_tool",
+        tool_use_id: "tool",
+        tool_name: tool,
+        input,
+      },
+    });
+    expect(requests.waiting).toBe(false);
+    expect(
+      emit.mock.calls.some(
+        ([event]) => event.kind === "approval" || event.kind === "input",
+      ),
+    ).toBe(false);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: "test",
+        response: { behavior: "deny", message: "Permission denied by Grove" },
+      },
+    });
+  },
+);
+
+it("未対応の要求と無効な承認操作で返信せず、表示した許可の判断だけを返す", () => {
+  const { receive, emit, send, requests } = start();
+  expect(() =>
+    receive({
+      type: "control_request",
+      request_id: "other",
+      request: { subtype: "unsupported" },
+    }),
+  ).toThrow(/未対応/);
+  expect(emit).not.toHaveBeenCalled();
+  receive({
+    type: "control_request",
+    request_id: "read",
+    request: {
+      subtype: "can_use_tool",
+      tool_use_id: "tool",
+      tool_name: "Read",
+      input: { file_path: "sample.txt" },
+    },
+  });
+  const [{ id, options }] = emit.mock.calls[0];
+  expect(options).toEqual(["accept", "decline"]);
+  const persist = vi.fn();
+  expect(() => requests.answer(id, "acceptForSession", persist)).toThrow(
+    /無効な承認/,
+  );
+  expect(persist).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  requests.answer(id, "decline", persist);
+  expect(persist).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "read",
+      response: { behavior: "deny", message: "Permission denied by Grove" },
+    },
+  });
+});
