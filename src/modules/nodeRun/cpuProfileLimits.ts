@@ -1,0 +1,6 @@
+export const NODE_CPU_PROFILE_ENV = "GROVE_RECORD_NODE_CPU";
+export const NODE_CPU_PROFILE_FD = 3;
+export const NODE_CPU_TOP_FRAME_COUNT = 20;
+export const NODE_CPU_FRAME_NAME_UNITS = 160;
+export const NODE_CPU_FRAME_PATH_UNITS = 512;
+export const NODE_CPU_PROFILE_BYTE_LIMIT = 128 * 1024;
