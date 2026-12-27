@@ -19,6 +19,7 @@ import type {
   JavaRunState,
 } from "../src/modules/java/runContract.ts";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
+import { javaRuntime } from "../src/modules/java/runTarget.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
@@ -149,6 +150,40 @@ test(
       await readFile(observed, "utf8"),
       "[two words, , @unchanged, -Xmx1m, 日本語]",
     );
+  },
+);
+
+test(
+  "PATHのランチャー経由でJavaが動く環境でもJAVA_HOMEの実JDKで停止点を調べる",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const runtime = javaRuntime();
+    assert(runtime);
+    const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    const { request, session, prepare, phase, scratch } = await fixture(
+      context,
+      javaDebugSource,
+    );
+    const launchers = join(scratch, "launchers");
+    await mkdir(launchers);
+    await symlink(git, join(launchers, "git"));
+    await writeFile(
+      join(launchers, "java"),
+      '#!/bin/sh\nexec "$JAVA_HOME/bin/java" "$@"\n',
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PATH", launchers);
+    vi.stubEnv("JAVA_HOME", dirname(dirname(runtime.executable)));
+    execFileSync("java", ["--describe-module", "jdk.jdi"], { stdio: "ignore" });
+    const approval = await prepare({ mode: "debug" });
+    assert.equal(approval.executable, runtime.executable);
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert.equal(paused.pause?.frames[0]?.line, 6);
+    assert.equal(request("stopJavaRun", session.id, paused.id), true);
+    assert.equal((await phase("finished")).stopped, true);
   },
 );
 

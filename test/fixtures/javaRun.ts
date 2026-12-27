@@ -1,4 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import {
+  javaEnvironment,
+  javaRuntime,
+} from "../../src/modules/java/runTarget.ts";
 
 export const javaRunPath = "src/example/Example.java";
 export const javaDebugSource = `package example;
@@ -22,12 +26,19 @@ public class Example {
 export function javaRunJdkAvailable() {
   if (process.platform !== "linux" && process.platform !== "darwin")
     return false;
-  try {
-    for (const module of ["jdk.compiler", "jdk.jdi"]) {
-      execFileSync("java", ["--describe-module", module], { stdio: "ignore" });
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  const runtime = javaRuntime();
+  const available =
+    !!runtime &&
+    ["jdk.compiler", "jdk.jdi"].every(
+      (module) =>
+        spawnSync(runtime.executable, ["--describe-module", module], {
+          env: javaEnvironment(),
+          stdio: "ignore",
+        }).status === 0,
+    );
+  if (!available && process.env.GITHUB_ACTIONS === "true")
+    throw Error(
+      "Java の試験に必要な JDK 17 以降のコンパイラーと JDI を Grove の起動環境で利用できません。",
+    );
+  return available;
 }

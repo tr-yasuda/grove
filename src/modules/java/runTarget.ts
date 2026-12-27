@@ -43,7 +43,10 @@ export function javaEnvironment() {
 
 export function javaRuntime() {
   if (platform !== "linux" && platform !== "darwin") return;
-  for (const directory of searchPath()) {
+  const directories = searchPath();
+  const javaHome = process.env.JAVA_HOME;
+  if (javaHome && isAbsolute(javaHome)) directories.push(join(javaHome, "bin"));
+  for (const directory of directories) {
     try {
       const executable = realpathSync(join(directory, "java"));
       const binary = lstatSync(executable, { bigint: true });

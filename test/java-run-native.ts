@@ -72,12 +72,25 @@ try {
     await dialog.getByLabel("モード").selectOption("debug");
     await dialog.getByLabel("停止点の行番号").fill("");
     await dialog.getByRole("button", { name: "実行内容を確認" }).click();
-    await dialog.getByRole("button", { name: "実行を開始" }).click();
+    const startJava = dialog.getByRole("button", { name: "実行を開始" });
+    const reviewError = dialog.getByRole("alert");
+    await startJava.or(reviewError).first().waitFor();
+    if (await reviewError.isVisible())
+      throw Error(
+        `Java の起動確認に失敗しました（${await reviewError.innerText()}）。`,
+      );
+    await startJava.click();
     const panel = page.getByRole("region", {
       name: "Java の実行",
       exact: true,
     });
-    await panel.getByText("一時停止中", { exact: true }).waitFor();
+    const paused = panel.getByText("一時停止中", { exact: true });
+    const debugError = panel.getByRole("alert");
+    await paused.or(debugError).first().waitFor();
+    if (await debugError.isVisible())
+      throw Error(
+        `Java の最初の停止点に到達できませんでした（${await debugError.innerText()}）。`,
+      );
     await panel
       .getByRole("button", { name: /Example\.main.*Example\.java:6/ })
       .waitFor();
