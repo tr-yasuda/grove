@@ -425,6 +425,24 @@ export function useWorkspace() {
       );
       return false;
     }
+    if ("symbolConfigChanged" in opened) {
+      reportLocationFailure(
+        tr(
+          "TypeScript の設定が変わりました。再検索してください。",
+          "The TypeScript configuration changed. Search again.",
+        ),
+      );
+      return false;
+    }
+    if ("symbolScopeChanged" in opened) {
+      reportLocationFailure(
+        tr(
+          "TypeScript の検索対象が変わりました。再検索してください。",
+          "The TypeScript search scope changed. Search again.",
+        ),
+      );
+      return false;
+    }
     if (!canJump()) return false;
 
     dirty.current = false;
@@ -625,6 +643,7 @@ export function useWorkspace() {
       id,
       current,
       projectFiles: editing ? meta?.files : undefined,
+      projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
       preview,
       previewReady,

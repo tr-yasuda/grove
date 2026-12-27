@@ -1,3 +1,7 @@
+import {
+  javascriptDefaults,
+  typescriptDefaults,
+} from "monaco-editor/languages/features/typescript/register.js";
 import CssWorker from "monaco-editor/language/css/css.worker.js?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker.js?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
@@ -17,6 +21,12 @@ import "monaco-editor/editor/contrib/folding/browser/folding.js";
 import "monaco-editor/editor/contrib/gotoError/browser/gotoError.js";
 import "monaco-editor/editor/contrib/snippet/browser/snippetController2.js";
 import "monaco-editor/editor/contrib/wordHighlighter/browser/wordHighlighter.js";
+// FileEditor publishes diagnostics from the worktree project or the Monaco worker.
+for (const defaults of [javascriptDefaults, typescriptDefaults])
+  defaults.setModeConfiguration({
+    ...defaults.modeConfiguration,
+    diagnostics: false,
+  });
 self.MonacoEnvironment = {
   getWorker: (_, label) => {
     switch (label) {

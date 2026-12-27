@@ -120,6 +120,7 @@ export function EditorCanvas({
               anchor={anchor}
               session={id}
               projectFiles={canvas.projectFiles}
+              projectRevision={canvas.projectRevision}
               historyPoints={canvas.historyPoints}
               path={current}
               before={preview.before}

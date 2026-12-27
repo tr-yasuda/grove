@@ -1,3 +1,5 @@
+import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
+import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
@@ -48,6 +50,7 @@ type DesktopHandlers = Api & {
 };
 
 const sessionId = z.string().min(1);
+const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const referenceId = z.string().min(1);
 const cursor = z.int().nonnegative().optional();
 const checkoutPath = z.string().transform((path) => {
@@ -57,6 +60,15 @@ const checkoutPath = z.string().transform((path) => {
 const gitRevision = z.string().transform(revision);
 const gitRevisionChoice = z.string().transform(validateGitRevisionChoice);
 const sessionRequest = z.tuple([sessionId]);
+const symbolConfigVersions = z
+  .array(
+    z.object({ path: checkoutPath, version: fileVersion.nullable() }).strict(),
+  )
+  .max(SYMBOL_CONFIG_PROBE_LIMIT);
+const symbolSourceVersions = z
+  .array(z.object({ path: checkoutPath, version: fileVersion }).strict())
+  .max(SYMBOL_SOURCE_LIMIT);
+const symbolMissingSources = z.array(checkoutPath).max(SYMBOL_SOURCE_LIMIT);
 const fileRequest = z.tuple([sessionId, checkoutPath]);
 const reviewComment = commentSchema
   .extend({
@@ -237,6 +249,19 @@ const requestSchemas = {
   bytecode: fileRequest,
   indentation: fileRequest,
   read: fileRequest,
+  readSymbolConfig: fileRequest,
+  readSymbolSource: fileRequest,
+  verifySymbolProject: z.tuple([
+    sessionId,
+    symbolConfigVersions,
+    symbolSourceVersions,
+    symbolMissingSources,
+  ]),
+  verifySymbolConfigs: z.tuple([
+    sessionId,
+    symbolConfigVersions,
+    symbolMissingSources.optional(),
+  ]),
   searchText: z.tuple([
     sessionId,
     searchTextQuery,
@@ -263,10 +288,9 @@ const requestSchemas = {
         path: checkoutPath,
         line: z.int().positive(),
         column: z.int().positive().optional(),
-        version: z
-          .string()
-          .regex(/^[a-f0-9]{64}$/)
-          .optional(),
+        version: fileVersion.optional(),
+        symbolConfigs: symbolConfigVersions.optional(),
+        symbolMissingSources: symbolMissingSources.optional(),
       })
       .strict(),
   ]),
