@@ -149,7 +149,7 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 
 - [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。
 - [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。履歴からの再実行ではセッション、保存済みタスクキー、確認したキー、実行可否を照合し、受付の16組を [jobResults.ts](jobResults.ts) から再生する。
-- [CompareJobs](CompareJobs.qnt) の起動経路は、確認した版の開始時と起動直前の一致、所有権、作業ディレクトリ、中断、新たに検出したタスクキーを [compareJobs.ts](compareJobs.ts) で検査する。開始時の版とタスクキーの組み合わせを加えたため、起動の照合は16組から64組、比較の受付・結果保存を含む照合は43組から91組になった。
+- [CompareJobs](CompareJobs.qnt) の起動経路は、確認した版の開始時と起動直前の一致、所有権、作業ディレクトリ、中断、新たに検出したタスクキーを [compareJobs.ts](compareJobs.ts) で検査する。開始時の版とタスクキーの組み合わせを加えたため、起動の照合は16組から64組、比較の受付・結果保存を含む照合は43組から91組になった。PNG の明示指定、開始前の不在、初回の終了状態、作業先、PNG の妥当性、保持上限の192組と初回固定の故障検査2組を加え、285組を照合する。
 - [Worktree](Worktree.qnt) は再計測と別セッションの応答を含む15遷移を照合。実際のファイルシステムの変化はモデルに含めず一時リポジトリで検査する。
 
 - [ConflictResolution](ConflictResolution.qnt) は、表示した版から作業ツリー・HEAD・競合ステージ・ファイル・本文が変わった場合、操作できない場合、下書き・競合マーカーが残る場合、他の操作が解消した場合を含む10通りを扱う。[conflictResolution.ts](conflictResolution.ts) が実際の Git 競合とステージ操作、下書きの確認を使い、対象と他のステージ、作業ファイル、再試行時の結果を照合する。

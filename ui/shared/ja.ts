@@ -27,6 +27,7 @@ const labels = new Map(
     "Toggle terminal": "ターミナルの表示切り替え",
     Files: "ファイル",
     "Recent files": "最近開いたファイル",
+    "Open JFR recording": "JFR 記録を開く",
     "Recent locations": "最近の位置",
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
