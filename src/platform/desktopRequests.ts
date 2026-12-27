@@ -429,6 +429,9 @@ const requestSchemas = {
   plan: z.tuple([planOperation]),
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
+  previewCherryPick: z.tuple([sessionId, gitRevisionChoice, z.uuid()]),
+  cancelCherryPick: z.tuple([sessionId, z.uuid()]),
+  applyCherryPick: z.tuple([sessionId, z.uuid()]),
   gitRevisionRefs: sessionRequest,
   gitRevisionComparison: z.tuple([
     sessionId,

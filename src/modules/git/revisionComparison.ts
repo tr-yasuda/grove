@@ -44,10 +44,27 @@ export async function compareGitRevisions(
       ? base
       : resolveCommit(cwd, afterSelection),
   ]);
+  return compareFixedCommits(cwd, before, after);
+}
+
+export async function compareFixedCommits(
+  cwd: string,
+  before: string,
+  after: string,
+  signal?: AbortSignal,
+) {
   try {
-    const files = await changes(cwd, before, after, false, "commit-comparison");
+    const files = await changes(
+      cwd,
+      before,
+      after,
+      false,
+      "commit-comparison",
+      signal,
+    );
     return { before, after, files };
   } catch (renameError) {
+    signal?.throwIfAborted();
     // Similarity needs blobs that a partial clone may not have, even when its trees can be compared.
     const files = await changes(
       cwd,
@@ -55,6 +72,7 @@ export async function compareGitRevisions(
       after,
       false,
       "commit-comparison-without-renames",
+      signal,
     ).catch(() => {
       throw renameError;
     });
@@ -62,35 +80,37 @@ export async function compareGitRevisions(
   }
 }
 
-async function resolveCommit(cwd: string, selection: string) {
+export async function resolveCommit(
+  cwd: string,
+  selection: string,
+  signal?: AbortSignal,
+) {
   const choice = validateGitRevisionChoice(selection);
   let object = choice;
   if (commitId.test(choice)) {
     // A branch or tag made of hex digits must not override an entered object ID.
     object = revision(
-      await gitReadLocalText(cwd, [
-        "rev-parse",
-        "--disambiguate=" + choice.toLowerCase(),
-      ]),
+      await gitReadLocalText(
+        cwd,
+        ["rev-parse", "--disambiguate=" + choice.toLowerCase()],
+        { signal },
+      ),
     );
   } else if (choice !== "HEAD") {
     object = revision(
-      await gitReadLocalText(cwd, [
-        "show-ref",
-        "--verify",
-        "--hash",
-        "--",
-        choice,
-      ]),
+      await gitReadLocalText(
+        cwd,
+        ["show-ref", "--verify", "--hash", "--", choice],
+        { signal },
+      ),
     );
   }
   return revision(
-    await gitReadLocalText(cwd, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      object + "^{commit}",
-    ]),
+    await gitReadLocalText(
+      cwd,
+      ["rev-parse", "--verify", "--end-of-options", object + "^{commit}"],
+      { signal },
+    ),
   );
 }
 

@@ -17,6 +17,7 @@ import { gitLabApi } from "./modules/gitlab/api.ts";
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import type { Provider } from "./modules/sessions/session.ts";
+import { CherryPick } from "./modules/provisioning/cherryPick.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
@@ -36,6 +37,7 @@ export class Service {
   private readonly http: LocalHttp;
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
+  private readonly cherryPick: CherryPick;
   private readonly turns: TurnCoordinator;
   private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
@@ -60,6 +62,7 @@ export class Service {
     this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
+    this.cherryPick = new CherryPick(this.store, this.registration);
     this.turns = new TurnCoordinator(this.store, notify);
     const turnBusy = (id: string) =>
       this.turns.isClosing ||
@@ -160,6 +163,7 @@ export class Service {
     this.gradleConfirmations.reset();
   }
   async shutdown() {
+    this.resetCherryPickPreview();
     this.resetGradleConfirmation();
     this.resetHttpRequests();
     this.cancelComposeRequests();
@@ -175,6 +179,9 @@ export class Service {
       this.springMvc.shutdown(),
       this.languageServers.shutdown(),
     ]);
+  }
+  resetCherryPickPreview() {
+    this.cherryPick.reset();
   }
   resetReplacementPreview() {
     this.replacements.resetPreview();
@@ -320,6 +327,21 @@ export class Service {
             ? { ...session, state: "failed" as const }
             : session;
         });
+      },
+      previewCherryPick: (session: string, selection: string, token: string) =>
+        this.cherryPick.preview(session, selection, token),
+      cancelCherryPick: (session: string, token: string) =>
+        this.cherryPick.cancel(session, token),
+      applyCherryPick: async (session: string, token: string) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        try {
+          const result = await this.cherryPick.apply(session, token);
+          if ("session" in result) this.notify(result.session.id);
+          return result;
+        } catch (error) {
+          this.notify(session);
+          throw error;
+        }
       },
       forkSession: async (source: string, tree: string, name: string) => {
         if (this.turns.isClosing) throw Error("終了中です");
