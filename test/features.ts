@@ -397,8 +397,8 @@ export async function parallel(page: Page, service: Service, repo: string) {
   writeFileSync(mainFile, initialMain);
   const refreshChanges = page.getByTitle("変更を再読み込み", { exact: true });
   const stagedWarning = page
-    .locator(".work output code")
-    .filter({ hasText: /^git diff --cached --ignore-submodules=none$/ });
+    .locator(".work output")
+    .filter({ hasText: /^ステージ済みの内容が作業ツリーと異なります。/ });
   await refreshChanges.click();
   await stagedWarning.waitFor();
   assert.equal(

@@ -1,31 +1,11 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { StashGroup } from "../../../src/modules/git/stash.ts";
 import { call } from "../../shared/bridge.ts";
 import { english, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
-import { checkpointTextFormat } from "../editor/checkpointTextFormat.ts";
-import { displayDiffPath } from "./diffPathLabel.ts";
+import { fileChangeLabel } from "./diffPathLabel.ts";
+import { ReadOnlyReviewDiff } from "./ReadOnlyReviewDiff.tsx";
 import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
-
-const DiffReview = lazy(async () => {
-  try {
-    if (!english) await import("monaco-editor/nls/lang/ja.js");
-    return { default: (await import("./DiffReview.tsx")).DiffReview };
-  } catch {
-    return { default: UnavailableDiff };
-  }
-});
-
-function UnavailableDiff() {
-  return (
-    <p role="alert">
-      {tr(
-        "差分表示を読み込めませんでした。作業を保存してから Grove を再起動してください。",
-        "Could not load the diff viewer. Save your work and restart Grove.",
-      )}
-    </p>
-  );
-}
 
 type StashList = Awaited<ReturnType<typeof call<"gitStashList">>>;
 type StashChanges = NonNullable<
@@ -63,15 +43,6 @@ const groups = [
     comparison: tr("未追跡ファイルの追加", "Added untracked files"),
   },
 ] as const;
-const fileStatuses = new Map([
-  ["A", tr("追加", "Added")],
-  ["D", tr("削除", "Deleted")],
-  ["R", tr("改名", "Renamed")],
-  ["C", tr("コピー", "Copied")],
-  ["M", tr("変更", "Modified")],
-  ["T", tr("種類変更", "Type changed")],
-]);
-
 export function GitStash({ session }: { session: string }) {
   const [visible, setVisible] = useState(false);
   return (
@@ -304,15 +275,6 @@ function StashDetails({
   );
 }
 
-function changeLabel(change: StashChange) {
-  const path = displayDiffPath(change.path);
-  const name =
-    change.path === change.oldPath
-      ? path
-      : `${displayDiffPath(change.oldPath)} → ${path}`;
-  return `${fileStatuses.get(change.status) ?? change.status} · ${name}`;
-}
-
 function StashFiles({
   session,
   oid,
@@ -347,13 +309,13 @@ function StashFiles({
             <span>{tr("ファイル", "File")}</span>
             <select
               className="w-full min-w-0 max-w-full"
-              title={changeLabel(selected)}
+              title={fileChangeLabel(selected)}
               value={selected.path}
               onChange={(event) => select(event.currentTarget.value)}
             >
               {files.map((change) => (
                 <option key={change.path} value={change.path}>
-                  {changeLabel(change)}
+                  {fileChangeLabel(change)}
                 </option>
               ))}
             </select>
@@ -408,67 +370,15 @@ function StashFilePreview({
       </p>
     );
   if (preview === null) return <p role="alert">{missingStash}</p>;
-  const loading = (
-    <output>{tr("差分を読み込み中…", "Loading the diff…")}</output>
-  );
-  if (!preview) return loading;
+  if (!preview)
+    return <output>{tr("差分を読み込み中…", "Loading the diff…")}</output>;
 
   return (
-    <>
-      {file.status !== "A" && file.status !== "D" && (
-        <StashTextFormat {...preview} />
-      )}
-      <section
-        aria-label={tr("stash の差分", "Stash diff")}
-        className="flex h-[min(42vh,420px)] min-h-36 min-w-0 flex-col overflow-hidden rounded border border-grove-line"
-      >
-        <Suspense fallback={loading}>
-          <DiffReview
-            before={preview.before}
-            after={preview.after}
-            modeChange={file.modeChange}
-            path={file.path}
-            revisionKey={JSON.stringify([oid, group, file.path])}
-            split={false}
-          />
-        </Suspense>
-      </section>
-    </>
-  );
-}
-
-function formatLabel({ bom, ending }: ReturnType<typeof checkpointTextFormat>) {
-  const endings =
-    ending === "mixed"
-      ? tr("改行が混在", "mixed endings")
-      : (ending ?? tr("改行なし", "no line endings"));
-  return `${endings} · ${bom ? tr("BOM あり", "BOM") : tr("BOM なし", "no BOM")}`;
-}
-
-function StashTextFormat({ before, after }: { before: string; after: string }) {
-  const original = checkpointTextFormat(before);
-  const modified = checkpointTextFormat(after);
-  if (original.bom === modified.bom && original.ending === modified.ending)
-    return null;
-
-  return (
-    <output
-      className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-grove-dim"
-      aria-label={tr("本文の形式", "Text format")}
-    >
-      <span>
-        {tr("変更前", "Before")} {formatLabel(original)}
-      </span>
-      <span aria-hidden="true">→</span>
-      <span>
-        {tr("変更後", "After")} {formatLabel(modified)}
-      </span>
-      <span>
-        {tr(
-          "件数は本文の変更箇所を示します。",
-          "The count shows changed sections of text.",
-        )}
-      </span>
-    </output>
+    <ReadOnlyReviewDiff
+      {...preview}
+      file={file}
+      label={tr("stash の差分", "Stash diff")}
+      revisionKey={JSON.stringify([oid, group, file.path])}
+    />
   );
 }
