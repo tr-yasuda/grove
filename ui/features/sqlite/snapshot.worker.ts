@@ -12,6 +12,12 @@ import {
   type SnapshotRelations,
 } from "./snapshotRelations.ts";
 
+import {
+  compareSnapshotSchemaBytes,
+  type SchemaReply,
+  type SchemaRequest,
+} from "./snapshotSchema.ts";
+
 export type SnapshotRequest =
   | { kind: "open"; bytes: ArrayBuffer; preferredTable?: string }
   | { kind: "table"; index: number }
@@ -36,6 +42,11 @@ export type SnapshotReply =
   | { kind: "table"; table: SnapshotTablePreview | null }
   | { kind: "failed" };
 
+export type SnapshotWorkerReply =
+  | SnapshotReply
+  | { kind: "schemaCompared"; comparison: SchemaReply };
+
+const sqliteOptions = { useOldExtensionFunctions: false };
 let database: Database | undefined;
 let tableNames: string[] = [];
 
@@ -71,14 +82,28 @@ async function tableId(name: string) {
   ).join("");
 }
 
-function reply(message: SnapshotReply) {
+function reply(message: SnapshotWorkerReply) {
   self.postMessage(message);
 }
 
-self.onmessage = async ({ data }: MessageEvent<SnapshotRequest>) => {
+self.onmessage = async ({
+  data,
+}: MessageEvent<SnapshotRequest | SchemaRequest>) => {
+  if (data.kind === "compareSchema") {
+    try {
+      const sqlite = await init(sqliteOptions);
+      reply({
+        kind: "schemaCompared",
+        comparison: compareSnapshotSchemaBytes(sqlite, data),
+      });
+    } catch {
+      reply({ kind: "schemaCompared", comparison: { kind: "failed" } });
+    }
+    return;
+  }
   if (data.kind === "open") {
     try {
-      const sqlite = await init({ useOldExtensionFunctions: false });
+      const sqlite = await init(sqliteOptions);
       database = new sqlite.Database(new Uint8Array(data.bytes));
       database.run("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON");
       const { names, moreTables } = readTables(database);
