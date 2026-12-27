@@ -33,6 +33,10 @@ import {
   type ReviewText,
 } from "./comparison.ts";
 const DIFF_CONTEXT_LINES = 5;
+const deletedLineHint = tr(
+  "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
+  "Select deleted lines on the original side in split view.",
+);
 export type DiffReviewProps = ReviewText & {
   path: string;
   split: boolean;
@@ -197,12 +201,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   const readSelection = useCallback(
     (reportError: (message: string) => void) => {
       if (!latest.current.split && deletedZone.current) {
-        reportError(
-          tr(
-            "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
-            "Select deleted lines on the original side in split view.",
-          ),
-        );
+        reportError(deletedLineHint);
         return;
       }
       const side = active.current;
@@ -272,12 +271,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       setOriginError("");
       const { onComment, originContext, session } = latest.current;
       if (deletedZone.current && (onComment || (session && originContext)))
-        setError(
-          tr(
-            "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
-            "Select deleted lines on the original side in split view.",
-          ),
-        );
+        setError(deletedLineHint);
       else setError("");
     };
     node.addEventListener("pointerdown", track, true);
@@ -425,7 +419,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       )}
       {(error || originError || (draft && onComment)) && (
         <div className="order-last">
-          {originError && (
+          {originError && originError !== error && (
             <div role="alert" className={editorError}>
               {originError}
             </div>

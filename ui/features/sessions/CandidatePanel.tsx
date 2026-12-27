@@ -155,25 +155,26 @@ function SourcePanel({
 }) {
   const [index, setIndex] =
     useState<Awaited<ReturnType<CandidateApi["candidateIndex"]>>>();
+  const [indexFailed, setIndexFailed] = useState(false);
   const [tree, setTree] = useState("");
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(2);
   const [batch, setBatch] = useState("");
   const [board, setBoard] = useState<Board>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [operationError, setOperationError] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
     void call("candidateIndex", source.id)
       .then((data) => {
-        if (active) setIndex(data);
+        if (active) {
+          setIndex(data);
+          setIndexFailed(false);
+        }
       })
       .catch(() => {
-        if (active)
-          setError(
-            tr("開始版を取得できません。", "Could not load checkpoints."),
-          );
+        if (active) setIndexFailed(true);
       });
     return () => {
       active = false;
@@ -182,14 +183,14 @@ function SourcePanel({
   async function perform(action: () => Promise<string>) {
     if (busy) return;
     setBusy(true);
-    setError("");
+    setOperationError("");
     setBoard(undefined);
     try {
       const id = await action();
       setBatch(id);
       setBoard(await call("candidateBoard", id));
     } catch {
-      setError(
+      setOperationError(
         tr(
           "結果を確認できません。再実行の前に比較履歴、セッション、作成の復旧記録を確認してください。",
           "Couldn't verify the result. Before retrying, check comparison history, sessions and recovery records.",
@@ -202,6 +203,10 @@ function SourcePanel({
   }
   const groups = index?.groups ?? [];
   const selected = batch || groups[0]?.id;
+  const error =
+    operationError ||
+    (indexFailed &&
+      tr("開始版を取得できません。", "Could not load checkpoints."));
   const points = new Map<string, string>();
   for (const point of index?.points ?? [])
     if (!points.has(point.rev))

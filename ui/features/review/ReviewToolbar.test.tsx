@@ -156,3 +156,105 @@ it.for([
     );
   },
 );
+
+it("表示形式、比較の両端、エディターで開く対象はそれぞれ選んだ値だけを更新する", async () => {
+  const user = userEvent.setup();
+  const divide = vi.fn();
+  const from = vi.fn();
+  const to = vi.fn();
+  const open = vi.fn();
+  const props = {
+    editing: false,
+    current: "notes.ts",
+    base: "starting",
+    worktree: "latest",
+    split: true,
+    old: "",
+    target: "",
+    tip: { hash: "branch-tip", name: "main" },
+    points: [
+      { rev: "checkpoint", label: "Before", time: Date.UTC(2026, 11, 26) },
+    ],
+    divide,
+    from,
+    to,
+    open,
+  };
+  const { rerender } = render(<ReviewToolbar {...props} />);
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "比較元" }),
+    "branch-tip",
+  );
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "比較先" }),
+    "checkpoint",
+  );
+  await user.click(screen.getByRole("button", { name: "統合表示" }));
+  await user.click(screen.getByRole("button", { name: "左右に並べる" }));
+  await user.click(screen.getByRole("button", { name: "エディターで開く" }));
+  expect(from).toHaveBeenCalledExactlyOnceWith("branch-tip");
+  expect(to).toHaveBeenCalledExactlyOnceWith("checkpoint");
+  expect(divide.mock.calls).toEqual([[false], [true]]);
+  expect(open).toHaveBeenCalledExactlyOnceWith("notes.ts");
+
+  rerender(<ReviewToolbar {...props} editing />);
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "統合表示" })).toBeNull();
+  expect(screen.getByText("notes.ts")).toBeTruthy();
+});
+
+it("固定版のレビューでは部分操作を表示せず、作業ツリーへ戻せば選択した版で開く", async () => {
+  const user = userEvent.setup();
+  const props = {
+    editing: false,
+    session: "review",
+    current: "rules.ts",
+    base: "base",
+    worktree: "snapshot",
+    partial: { session: "review", refresh: vi.fn() },
+    conflictResolution: {
+      session: "review",
+      cwd: "/trees/review",
+      canStage: () => true,
+      refresh: vi.fn(),
+    },
+    split: true,
+    old: "",
+    points: [],
+    divide: vi.fn(),
+    from: vi.fn(),
+    to: vi.fn(),
+    open: vi.fn(),
+  };
+  const invoke = vi.fn(async (method: string) => {
+    if (method === "partialPaths") return ["rules.ts"];
+    if (method === "partialPreview")
+      return { token: "snapshot", hunks: [{ patch: "changed rule" }] };
+  });
+  vi.stubGlobal("grove", { invoke });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const view = render(<ReviewToolbar {...props} target="checkpoint" />);
+  try {
+    expect(screen.getByRole("button", { name: "影響範囲" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Git の競合" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "部分操作" })).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    view.rerender(<ReviewToolbar {...props} target="" />);
+    await user.click(screen.getByRole("button", { name: "部分操作" }));
+    expect(await screen.findByText("changed rule")).toBeTruthy();
+    expect(invoke.mock.calls).toEqual([
+      ["partialLast", "review"],
+      ["partialPaths", "review", "snapshot"],
+      ["partialPreview", "review", "rules.ts", "snapshot"],
+    ]);
+  } finally {
+    view.unmount();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  }
+});
