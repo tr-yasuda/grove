@@ -27,6 +27,7 @@ const labels = new Map(
     Files: "ファイル",
     "Recent files": "最近開いたファイル",
     Review: "レビュー",
+    "Compare Git commits": "Git のコミットを比較",
     "Focus prompt": "依頼欄へ移動・送信",
     "Key bindings": "キーボードショートカット",
     Rename: "名前を変更",
