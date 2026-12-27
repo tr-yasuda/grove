@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { Store } from "../../store.ts";
 import { it, expect, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,26 +27,30 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     });
     await expect(
       delivery.execute("a", "org/test #4 reply", post, draftVersion),
-    ).rejects.toThrow("通信切断");
+    ).rejects.toThrow(errorWithMessage("通信切断"));
     store.db.close();
     store = new Store(path);
     delivery = new GitHubDelivery(store.db);
     await expect(
       delivery.execute("a", "org/test #4 reply", post, draftVersion),
-    ).rejects.toThrow("直前の操作");
+    ).rejects.toThrow(errorWithMessage("直前の操作"));
     expect(post).toHaveBeenCalledTimes(1);
     const receipt = delivery.uncertain("a")!;
     expect(delivery.pending("a")?.draftVersion).toBe(draftVersion);
     expect(receipt).toMatch(
       /^org\/test #4 reply\s+.*\d{4}-\d{2}-\d{2}T\S+\s+.+/,
     );
-    expect(() => delivery.acknowledge("a", "old")).toThrow("確認対象");
+    expect(() => delivery.acknowledge("a", "old")).toThrow(
+      errorWithMessage("確認対象"),
+    );
     delivery.acknowledge("a", receipt, false);
     expect(delivery.appliedVersions("a")).toEqual([]);
     await expect(
       delivery.execute("a", "org/test #4 reply", post, draftVersion),
-    ).rejects.toThrow("通信切断");
-    expect(() => delivery.acknowledge("a", receipt)).toThrow("確認対象");
+    ).rejects.toThrow(errorWithMessage("通信切断"));
+    expect(() => delivery.acknowledge("a", receipt)).toThrow(
+      errorWithMessage("確認対象"),
+    );
     delivery.acknowledge("a", delivery.uncertain("a")!, true);
     store.db.close();
     store = new Store(path);
@@ -53,7 +58,7 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     expect(delivery.appliedVersions("a")).toEqual([draftVersion]);
     await expect(
       delivery.execute("a", "reply", post, draftVersion),
-    ).rejects.toThrow("反映済み");
+    ).rejects.toThrow(errorWithMessage("反映済み"));
     const sent = await delivery.execute(
       "a",
       "org/test #4 reply",
@@ -64,7 +69,7 @@ it("応答を失った操作は再起動後も再送せず、今回の確認だ�
     delivery = new GitHubDelivery(store.db);
     await expect(
       delivery.execute("a", "org/test #4 reply", post, draftVersion),
-    ).rejects.toThrow("直前の操作");
+    ).rejects.toThrow(errorWithMessage("直前の操作"));
     expect(post).toHaveBeenCalledTimes(2);
     expect(delivery.uncertain("a")).toBe(sent.receipt);
     delivery.acknowledge("a", sent.receipt);

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../test/errorWithMessage.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +31,7 @@ test("未対応の新しいプロファイルを移行せず、会話データ�
   }
 
   expect(() => new Store(path)).toThrow(
-    "このデータベースのバージョンには対応していません。",
+    errorWithMessage("このデータベースのバージョンには対応していません。"),
   );
   using newer = new DatabaseSync(path);
   expect(newer.prepare("PRAGMA user_version").get()).toEqual({
@@ -62,7 +63,7 @@ test("存在しないセッションへの遷移では別の会話の状態や�
       archived: 0,
     });
     expect(() => store.transition("missing", "start")).toThrow(
-      "セッションが見つかりません。",
+      errorWithMessage("セッションが見つかりません。"),
     );
     expect(store.get("existing").state).toBe("ready");
     expect(store.events("existing")).toEqual([]);

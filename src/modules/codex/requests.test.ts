@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it, vi } from "vitest";
 import { TurnActivity } from "./activity.ts";
 import type { AgentEvent } from "./protocol.ts";
@@ -92,9 +93,13 @@ it("確認した差分が消えて許可しか選べない場合は、以前の�
     itemId: "file",
     changes: [],
   });
-  expect(() => requests.patchChanged("file", false)).toThrow(/更新された差分/);
+  expect(() => requests.patchChanged("file", false)).toThrow(
+    errorWithMessage(/更新された差分/),
+  );
   expect(events).toHaveLength(2);
   expect(events[1]).toMatchObject({ kind: "resolved", id: key });
-  expect(() => requests.answer(key, "accept")).toThrow(/終了/);
+  expect(() => requests.answer(key, "accept")).toThrow(
+    errorWithMessage(/終了/),
+  );
   expect(reply).not.toHaveBeenCalled();
 });

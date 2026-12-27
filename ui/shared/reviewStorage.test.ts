@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { afterEach, it, expect, vi } from "vitest";
 import { readPreference, writePreference } from "./preferenceStorage.ts";
 import {
@@ -185,7 +186,7 @@ it("コメント下書きは必要な分だけ解放し、権限エラーでは�
   set.mockImplementationOnce(() => {
     throw new DOMException("denied", "SecurityError");
   });
-  expect(() => storeDraft("note", "text")).toThrow("denied");
+  expect(() => storeDraft("note", "text")).toThrow(errorWithMessage("denied"));
   expect(localStorage.length).toBe(2);
   set.mockImplementationOnce(() => {
     throw new DOMException("full", "QuotaExceededError");
@@ -271,7 +272,7 @@ it("最近開いたファイルのディスク書き込みに失敗しても、�
   vi.stubGlobal("alert", warn);
   expect(writePreference("grove.recentFiles", [])).toBe(true);
   await expect(unavailable.mock.results[0].value).rejects.toThrow(
-    "flush failed",
+    errorWithMessage("flush failed"),
   );
   expect(warn).not.toHaveBeenCalled();
 });

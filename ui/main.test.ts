@@ -16,6 +16,9 @@ import type { Installed } from "./features/plugins/installation.ts";
 import type { Meta } from "./shared/bridge.ts";
 
 vi.mock("react-dom/client", { spy: true });
+// These entry point tests reopen the renderer in one jsdom window.
+// Monaco's global command registry persists across those resets.
+vi.mock("./features/workspace/Code.tsx", () => ({ Code: () => null }));
 vi.mock("./features/search/search.worker.ts?worker", async () => {
   const { createSearchIndex } =
     await import("./features/search/searchIndex.ts");
@@ -35,11 +38,6 @@ vi.mock("./features/search/search.worker.ts?worker", async () => {
 });
 
 beforeAll(async () => {
-  // Grove uses Chromium. Avoid Monaco's Safari-specific clipboard behavior in jsdom.
-  Object.defineProperty(window.navigator, "userAgent", {
-    value:
-      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
-  });
   await import("./main.tsx");
 });
 
@@ -60,7 +58,6 @@ beforeEach(() => {
       this.scrollTop = top;
     },
   });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -895,12 +892,11 @@ it("スクラッチの読み込みを待っている間も戻れ、読み込み�
     expect(screen.queryByRole("dialog", { name: "スクラッチ" })).toBeNull();
     await user.click(scratch);
     await act(async () => resource.resolve());
-    const failed = within(
-      await screen.findByRole("dialog", { name: "スクラッチ" }),
+    const warning = await screen.findByText(
+      /作業を保存してから Grove を再起動してください。/,
     );
-    expect((await failed.findByRole("alert")).textContent).toContain(
-      "作業を保存してから Grove を再起動してください。",
-    );
+    expect(warning.getAttribute("role")).toBe("alert");
+    const failed = within(screen.getByRole("dialog", { name: "スクラッチ" }));
     await user.click(failed.getByText("閉じる"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(scratch);
@@ -911,10 +907,18 @@ it("スクラッチの読み込みを待っている間も戻れ、読み込み�
 });
 
 it("スクラッチはセッションの作業先を保ったまま開き、閉じられる", async () => {
-  await import("monaco-editor/nls/lang/ja.js");
-  await import("./features/scratch/ScratchNotes.tsx");
+  vi.doMock("./features/scratch/ScratchEditor.tsx", () => ({
+    defaultScratchLanguage: "plaintext",
+    scratchLanguages: [{ id: "plaintext", label: "プレーンテキスト" }],
+    ScratchEditor() {
+      throw Error("ノートがない状態ではエディターを開きません");
+    },
+  }));
+  const readNotes = deferred<void>();
   vi.stubGlobal("indexedDB", {
     open(name: string) {
+      if (name !== "grove-scratch-notes")
+        throw Error("データベースを開けません");
       const request: {
         onsuccess?: () => void;
         result: { close(): void; transaction(): unknown };
@@ -930,26 +934,35 @@ it("スクラッチはセッションの作業先を保ったまま開き、閉�
                 return { getAll: () => ({ result: [] }) };
               },
             };
-            queueMicrotask(() => transaction.oncomplete?.());
+            queueMicrotask(() => {
+              transaction.oncomplete?.();
+              readNotes.resolve();
+            });
             return transaction;
           },
         },
       };
-      if (name === "grove-scratch-notes")
-        queueMicrotask(() => request.onsuccess?.());
+      queueMicrotask(() => request.onsuccess?.());
       return request;
     },
   });
-  const user = await start(sessionService([worktree]));
-  await user.click(screen.getByRole("button", { name: "スクラッチ" }));
-  expect(await screen.findByText("スクラッチはまだありません。")).toBeTruthy();
-  const dialog = within(screen.getByRole("dialog", { name: "スクラッチ" }));
-  await user.click(dialog.getByText("閉じる"));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByRole("button", { current: true }).textContent).toContain(
-    worktree.name,
-  );
-  expect(screen.getByRole("contentinfo").textContent).toContain(worktree.cwd);
+  try {
+    const user = await start(sessionService([worktree]));
+    await user.click(screen.getByRole("button", { name: "スクラッチ" }));
+    await readNotes.promise;
+    expect(
+      await screen.findByText("スクラッチはまだありません。"),
+    ).toBeTruthy();
+    const dialog = within(screen.getByRole("dialog", { name: "スクラッチ" }));
+    await user.click(dialog.getByText("閉じる"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { current: true }).textContent).toContain(
+      worktree.name,
+    );
+    expect(screen.getByRole("contentinfo").textContent).toContain(worktree.cwd);
+  } finally {
+    vi.doUnmock("./features/scratch/ScratchEditor.tsx");
+  }
 });
 
 it("Quint のビルド操作から選んだセッションの定義を開き、読み取り失敗を確認できる", async () => {

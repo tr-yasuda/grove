@@ -265,6 +265,41 @@ test("上限を超えるパッケージのメタデータを確認画面へ進�
   });
 });
 
+test("有効な Prettier 設定を書いた package.yaml だけが確認候補に加わる", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const manifest = join(cwd, "package.yaml");
+    await writeFile(manifest, "name: example\n");
+    assert.deepEqual((await prepare(service, id)).configPaths, [
+      join(cwd, configName),
+    ]);
+    await writeFile(manifest, "prettier: [\n");
+    const before = await prepare(service, id);
+    assert.deepEqual(before.configPaths, [join(cwd, configName)]);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, before.token, draft),
+      {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: "\uFEFFconst saved = 1\r\nconst draft = { key: 2 }\r\n",
+      },
+    );
+
+    await writeFile(manifest, "prettier:\n  semi: true\n");
+    const after = await prepare(service, id);
+    assert.ok(after.configPaths.includes(manifest));
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, after.token, draft),
+      {
+        kind: "formatted",
+        config: manifest,
+        text: "\uFEFFconst saved = 1;\r\nconst draft = { key: 2 };\r\n",
+      },
+    );
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+  });
+});
+
 test("Prettier の設定へのリンクと複数の EditorConfig が読込上限を超える場合は確認を止める", async () => {
   await inWorktree(async (service, { id, cwd }) => {
     await installPrettierFixture(cwd);
@@ -289,6 +324,34 @@ test("作業ツリーの node_modules 外に解決された Prettier は確認�
     const installed = join(cwd, "node_modules", "prettier");
     await rename(installed, join(cwd, "external-prettier"));
     await symlink("../external-prettier", installed, "dir");
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "unavailable",
+    });
+  });
+});
+
+test("Prettier の package.json がリンクになっている場合は実行を確認できない", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const directory = join(cwd, "node_modules", "prettier");
+    const manifest = join(directory, "package.json");
+    await rename(manifest, join(directory, "package-original.json"));
+    await symlink("package-original.json", manifest);
+
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "unavailable",
+    });
+  });
+});
+
+test("Prettier の読み込み先がパッケージの外へ移った場合は実行を確認できない", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const { entry } = await prepare(service, id);
+    const moved = join(cwd, "prettier-entry.cjs");
+    await rename(entry, moved);
+    await symlink(moved, entry);
+
     assert.deepEqual(await service.api.preparePrettier(id, path), {
       kind: "unavailable",
     });
@@ -378,5 +441,31 @@ test("導入した版の EditorConfig ルールで設定を解決し、作業ツ
         },
       );
     }
+  });
+});
+
+test("実行確認の後に EditorConfig を削除すると再確認を求め、再確認後は整形できる", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const editorConfig = join(cwd, ".editorconfig");
+    await writeFile(editorConfig, "root = true\n[*]\nindent_style = tab\n");
+    const before = await prepare(service, id);
+    await rm(editorConfig);
+
+    const source = "function answer(){\nreturn 42\n}\n";
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, before.token, source),
+      { kind: "changed" },
+    );
+    const after = await prepare(service, id);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, after.token, source),
+      {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: "function answer() {\n  return 42\n}\n",
+      },
+    );
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
   });
 });

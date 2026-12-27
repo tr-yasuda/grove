@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdir,
@@ -217,7 +218,9 @@ test("同じセッションの取得だけを中断して Docker プロセスを
   const retry = crypto.randomUUID();
   const retried = testApp.invoke("composeStatus", session.id, retry);
   expect(await pending).toEqual({ kind: "cancelled" });
-  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+  await vi.waitFor(() =>
+    expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/)),
+  );
   const retriedPid = await vi.waitFor(async () => {
     const processId = Number(await readFile(started, "utf8"));
     expect(processId).toBeGreaterThan(0);
@@ -230,7 +233,9 @@ test("同じセッションの取得だけを中断して Docker プロセスを
   testApp.invoke("composeCancel", session.id, retry);
   expect(await retried).toEqual({ kind: "cancelled" });
   await vi.waitFor(() =>
-    expect(() => process.kill(retriedPid, 0)).toThrow(/ESRCH/),
+    expect(() => process.kill(retriedPid, 0)).toThrow(
+      errorWithMessage(/ESRCH/),
+    ),
   );
 });
 
@@ -483,7 +488,9 @@ test("Compose の取得期限が過ぎると Docker CLI を止めて期限切れ
     expect(timeout).toHaveBeenCalledWith(8000);
     deadline.abort(new DOMException("Deadline passed", "TimeoutError"));
     expect(await pending).toEqual({ kind: "timeout" });
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+    await vi.waitFor(() =>
+      expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/)),
+    );
   } finally {
     timeout.mockRestore();
     deadline.abort();

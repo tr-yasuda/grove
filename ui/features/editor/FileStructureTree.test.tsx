@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -9,9 +8,9 @@ import {
 } from "@testing-library/react";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { FileStructureTree } from "./FileStructureTree.tsx";
 import { parseStructureTree } from "./structureTree.ts";
-
 import { useStructureTree } from "./useStructureTree.ts";
 
 vi.mock("./useStructureTree.ts", () => ({ useStructureTree: vi.fn() }));
@@ -62,23 +61,29 @@ function ready(
   };
 }
 
+function openEditor(model: editor.ITextModel) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  return editor.create(host, { model, minimap: { enabled: false } });
+}
+
 beforeEach(() => {
+  stubMonacoEnvironment();
   vi.mocked(useStructureTree).mockReturnValue(
     ready(editor.createModel("Receipt\n明細(){}\nOrder extends B")),
-  );
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
   );
 });
 
 afterEach(() => {
   cleanup();
+  for (const pane of editor.getEditors()) {
+    const host = pane.getContainerDomNode();
+    pane.dispose();
+    host.remove();
+  }
   for (const model of editor.getModels()) model.dispose();
   vi.mocked(useStructureTree).mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -138,13 +143,13 @@ it("左右キーで折りたたみ、検索すると一致する子を開く", (
 it("フィルターの下キーでツリーへ移り、キーボードで選んだ宣言名に移動する", () => {
   const model = editor.createModel("Receipt\n明細(){}\nOrder extends B");
   vi.mocked(useStructureTree).mockReturnValue(ready(model));
-  const pane = { getModel: () => model } as editor.IStandaloneCodeEditor;
+  const pane = openEditor(model);
   const openDefinition = vi.fn();
   const trigger = document.createElement("button");
   document.body.append(trigger);
   trigger.focus();
 
-  render(
+  const view = render(
     <FileStructureTree
       id="test-structure-tree"
       editorRef={{ current: pane }}
@@ -199,6 +204,9 @@ it("フィルターの下キーでツリーへ移り、キーボードで選ん�
   openDefinition.mockClear();
   fireEvent.keyDown(tree, { key: "Enter" });
   expect(openDefinition).not.toHaveBeenCalled();
+
+  view.unmount();
+  expect(pane.hasTextFocus()).toBe(true);
 });
 
 it("同じクラスにある同名の宣言を行・列とアクセサーで見分け、折りたたむと親を強調する", () => {
@@ -246,8 +254,8 @@ it("同じクラスにある同名の宣言を行・列とアクセサーで見�
     ready(model, symbols, [bill, bill.children[0]]),
   );
   const openDefinition = vi.fn();
-  const pane = { getModel: () => model } as editor.IStandaloneCodeEditor;
-  render(
+  const pane = openEditor(model);
+  const view = render(
     <FileStructureTree
       id="test-structure-tree"
       editorRef={{ current: pane }}
@@ -272,6 +280,16 @@ it("同じクラスにある同名の宣言を行・列とアクセサーで見�
   expect(parent.getAttribute("aria-current")).toBe("location");
   expect(screen.queryByRole("treeitem", { name: /total/ })).toBeNull();
   expect(openDefinition).not.toHaveBeenCalled();
+
+  render(<button type="button">別の操作</button>);
+  const nextAction = screen.getByRole("button", { name: "別の操作" });
+  nextAction.focus();
+  const focusEditor = vi.fn();
+  const focusSubscription = pane.onDidFocusEditorText(focusEditor);
+  view.unmount();
+  focusSubscription.dispose();
+  expect(document.activeElement).toBe(nextAction);
+  expect(focusEditor).not.toHaveBeenCalled();
 });
 
 it("構造を取得できなかったときは再試行し、絞り込みから操作を再開できる", () => {
@@ -299,5 +317,5 @@ it("構造を取得できなかったときは再試行し、絞り込みから�
   expect(tree.tabIndex).toBe(-1);
   fireEvent.keyDown(filter, { key: "ArrowDown" });
   expect(document.activeElement).toBe(filter);
-  act(() => view.unmount());
+  view.unmount();
 });

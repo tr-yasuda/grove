@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -30,12 +31,12 @@ it("開始版や作業先を確認できない候補作成は、まとめと実�
   });
   await expect(
     api.createCandidates(source, tree, "案を作る", 2),
-  ).rejects.toThrow("開始版");
+  ).rejects.toThrow(errorWithMessage("開始版"));
   store.point(source, tree, "Snapshot");
   store.archive(source, true);
   await expect(
     api.createCandidates(source, tree, "案を作る", 2),
-  ).rejects.toThrow("アーカイブ");
+  ).rejects.toThrow(errorWithMessage("アーカイブ"));
   expect(api.candidateIndex(source).groups).toEqual([]);
   expect(fork).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
@@ -158,7 +159,7 @@ it("候補の作業先を準備する途中で失敗しても、その前に開�
   });
   await expect(
     api.createCandidates(source, tree, "別案を調べる", 3),
-  ).rejects.toThrow("作業先を作成");
+  ).rejects.toThrow(errorWithMessage("作業先を作成"));
   expect(run).toHaveBeenCalledExactlyOnceWith(candidate, "別案を調べる", tree);
   expect(fork).toHaveBeenCalledTimes(2);
   const { groups } = api.candidateIndex(source);
@@ -179,6 +180,6 @@ it("候補の作業先を準備する途中で失敗しても、その前に開�
   ]);
   await expect(
     api.reviewCandidate(groups[0].id, candidate, tree),
-  ).rejects.toThrow("再取得");
+  ).rejects.toThrow(errorWithMessage("再取得"));
   expect(fork).toHaveBeenCalledTimes(2);
 });

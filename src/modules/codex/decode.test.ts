@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it } from "vitest";
 import { DecodeError, decodeMessage } from "./decode.ts";
 import { ServerRequests } from "./requests.ts";
@@ -55,7 +56,7 @@ it("セッション全体のファイル操作許可を単一のパッチに対�
   const fileRequest = "item/fileChange/requestApproval";
   expect(() =>
     decodeMessage(request(fileRequest, { grantRoot: "/work" })),
-  ).toThrow(/セッション全体/);
+  ).toThrow(errorWithMessage(/セッション全体/));
   expect(
     decodeMessage(request(fileRequest, { grantRoot: null })).params?.itemId,
   ).toBe("item");

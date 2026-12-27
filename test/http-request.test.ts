@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
@@ -129,7 +130,9 @@ test("確認の上書き、期限切れ、アーカイブ済みファイルで�
 
   api.httpPreview(session, path, second, source, 1);
   api.archive(session, true);
-  await expect(api.httpSend(session, path, second)).rejects.toThrow(".http");
+  await expect(api.httpSend(session, path, second)).rejects.toThrow(
+    errorWithMessage(".http"),
+  );
   api.archive(session, false);
   http.reset();
   expect(await api.httpSend(session, path, second)).toEqual({
@@ -137,7 +140,7 @@ test("確認の上書き、期限切れ、アーカイブ済みファイルで�
   });
   expect(() =>
     api.httpPreview(session, "orders.txt", first, source, 1),
-  ).toThrow(".http");
+  ).toThrow(errorWithMessage(".http"));
   expect(received).toEqual([]);
   const valid = crypto.randomUUID();
   api.httpPreview(session, path, valid, `GET ${server.url}/ready`, 1);

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -194,10 +195,10 @@ it("画像はエディターの本文として開かず、拡張子と内容が�
     }),
   ).toBeUndefined();
   await expect(api.image(id, "wrong.png")).rejects.toThrow(
-    "内容が一致しません",
+    errorWithMessage("内容が一致しません"),
   );
   await expect(api.bytecode(id, "invalid.class")).rejects.toThrow(
-    "無効な Java",
+    errorWithMessage("無効な Java"),
   );
 });
 
@@ -214,7 +215,9 @@ it("変更の影響範囲は失敗後に再解析でき、最初のソースが�
   const invalid = api.impact(id, base, "a".repeat(40));
   await Promise.all([
     expect(invalid).rejects.toMatchObject({ code: 128 }),
-    expect(api.impact(id, base, rev)).rejects.toThrow("解析中"),
+    expect(api.impact(id, base, rev)).rejects.toThrow(
+      errorWithMessage("解析中"),
+    ),
   ]);
   const report = await api.impact(id, base, rev);
   expect(report.changed).toBe(2);
@@ -253,7 +256,9 @@ it("使用量の計測枠を超えた要求には再試行を案内し、容量�
   const fourthRequest = api.worktreeUsage(fourth.id);
   try {
     expect(api.worktreeUsage(third.id)).toBe(queued);
-    await expect(api.worktreeUsage(fifth.id)).rejects.toThrow("しばらく待って");
+    await expect(api.worktreeUsage(fifth.id)).rejects.toThrow(
+      errorWithMessage("しばらく待って"),
+    );
     await vi.waitFor(() => expect(diskRead).toHaveBeenCalledTimes(2));
     expect(diskRead.mock.calls.map(([cwd]) => cwd).sort()).toEqual(
       [session.cwd, second.cwd].sort(),
@@ -328,13 +333,13 @@ it("バンドル比較で記録された改名前のパスだけを使い、別�
       path,
       review: { ...review, oldPath: "other.properties" },
     }),
-  ).rejects.toThrow("改名前");
+  ).rejects.toThrow(errorWithMessage("改名前"));
   await expect(
     api.resourceBundle(id, {
       path,
       review: { ...review, target: "a".repeat(40) },
     }),
-  ).rejects.toThrow("チェックポイント");
+  ).rejects.toThrow(errorWithMessage("チェックポイント"));
   expect(await api.resourceBundle(id, { path })).toMatchObject({
     rows: [
       expect.objectContaining({

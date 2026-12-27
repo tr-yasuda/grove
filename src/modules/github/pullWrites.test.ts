@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { it, expect, vi } from "vitest";
 import { gh } from "./client.ts";
 import { requireMergeApproval } from "./pulls.ts";
@@ -67,7 +68,7 @@ it.each([
   { commits: { nodes: [] } },
 ])("マージ条件を満たさない PR を拒否する %j", async (change) => {
   respond(change);
-  await expect(requireMergeApproval(repo, action)).rejects.toThrow(
+  await expect(requireMergeApproval(repo, action)).rejects.toBeInstanceOf(
     GitHubWritePreflightError,
   );
 });
@@ -96,7 +97,7 @@ it.each(["PENDING", "FAILURE", "ERROR"])(
   "検査が %s なら拒否する",
   async (state) => {
     respond({}, 1, state);
-    await expect(requireMergeApproval(repo, action)).rejects.toThrow(
+    await expect(requireMergeApproval(repo, action)).rejects.toBeInstanceOf(
       GitHubWritePreflightError,
     );
   },
@@ -107,7 +108,7 @@ it("別セッションから同じ PR に同時にマージを要求できず、
   await withMerge(target, async () => {
     await expect(
       withMerge({ ...target, repository: repo.toUpperCase() }, send),
-    ).rejects.toThrow("処理中");
+    ).rejects.toThrow(errorWithMessage("処理中"));
     expect(send).not.toHaveBeenCalled();
   });
   await withMerge(target, send);

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -341,7 +342,7 @@ it("対象が別形式か消えたファイルかを区別する", async () => {
   await withWorktree(async (cwd) => {
     await expect(
       resourceBundleReport(cwd, { path: "src/messages.txt" }),
-    ).rejects.toThrow("対象は .properties です。");
+    ).rejects.toThrow(errorWithMessage("対象は .properties です。"));
     await expect(
       resourceBundleReport(cwd, { path: "src/messages.properties" }),
     ).resolves.toEqual({ issue: "changed", path: "src/messages.properties" });

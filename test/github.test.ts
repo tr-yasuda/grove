@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import { expect, it, vi } from "vitest";
 import { Service } from "../src/service.ts";
@@ -152,7 +153,7 @@ it("セッションから外れたリポジトリへの書き込みを GitHub CL
         baseSha: "a".repeat(40),
         headSha: "b".repeat(40),
       }),
-    ).rejects.toThrow("remote");
+    ).rejects.toThrow(errorWithMessage("remote"));
     expect(
       (await service.api.githubLocal(session.id)).uncertain,
     ).toBeUndefined();
@@ -191,8 +192,12 @@ it("GitHub 操作の開始直後から同じセッションのアーカイブと
       expect(receipt).toContain("run 1 · attempt 1");
       expect(receipt).toContain("a".repeat(40));
       service.api.archive("b", true);
-      expect(() => service.api.archive("a", true)).toThrow("GitHub");
-      expect(() => service.api.run("a", "")).toThrow("GitHub");
+      expect(() => service.api.archive("a", true)).toThrow(
+        errorWithMessage("GitHub"),
+      );
+      expect(() => service.api.run("a", "")).toThrow(
+        errorWithMessage("GitHub"),
+      );
     } finally {
       await pending;
     }
@@ -232,7 +237,7 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
         branch: "main",
         head,
       }),
-    ).rejects.toThrow("作業先");
+    ).rejects.toThrow(errorWithMessage("作業先"));
     expect(
       service.store.db.prepare("SELECT * FROM github_sends").all(),
     ).toEqual([]);
@@ -283,7 +288,7 @@ it("Issue からの登録が中断しても再起動後に作成時の題名と�
     );
     await expect(
       service.api.githubCreate(session.id, repository, "issue", 11),
-    ).rejects.toThrow("storage fault");
+    ).rejects.toThrow(errorWithMessage("storage fault"));
     const [pending] = service.api.pendingSessions();
     service.store.db.close();
     service = new Service(path, () => {});

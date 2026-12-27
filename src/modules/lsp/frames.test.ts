@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, test } from "vitest";
 import { encodeLspFrame, LspFrames, MAX_LSP_FRAME_BYTES } from "./frames.ts";
 
@@ -32,7 +33,9 @@ test("必須ヘッダーの重複と受信上限超過を本文の割り当て�
       frames.push(Buffer.from(header + "\r\n\r\n"), () => {
         throw Error("不正なフレームを読み出しました");
       }),
-    ).toThrow(/Invalid LSP content length|Unsupported LSP encoding/);
+    ).toThrow(
+      errorWithMessage(/Invalid LSP content length|Unsupported LSP encoding/),
+    );
   }
 });
 
@@ -43,7 +46,7 @@ test("ヘッダーの上限で終端を受け取れない場合は本文を待�
   frames.push(Buffer.from("a".repeat(4095)), collect);
   expect(collected).toEqual([]);
   expect(() => frames.push(Buffer.from("a"), collect)).toThrow(
-    "LSP header too large",
+    errorWithMessage("LSP header too large"),
   );
   expect(collected).toEqual([]);
 });
@@ -58,7 +61,7 @@ test("メッセージ上限は JSON-RPC の本文の UTF-8 バイト数に適用
   frames.push(valid, (value) => decoded.push(value));
   expect(decoded).toEqual([{ jsonrpc: "2.0", id: 1, result }]);
   expect(() => encodeLspFrame({ id: 1, result: result + "a" })).toThrow(
-    "LSP frame too large",
+    errorWithMessage("LSP frame too large"),
   );
 });
 
@@ -85,7 +88,7 @@ test.each(["utf-8x", "xutf8", "utf-16"])(
     );
     expect(() =>
       new LspFrames().push(bytes, (value) => received.push(value)),
-    ).toThrow("Unsupported LSP encoding");
+    ).toThrow(errorWithMessage("Unsupported LSP encoding"));
     expect(received).toEqual([]);
   },
 );
@@ -102,6 +105,6 @@ test("ヘッダーの終端を分割した場合も最後の1バイトまでを�
   const withinLimit = finishHeader(4096);
   withinLimit();
   expect(received).toEqual([{}]);
-  expect(finishHeader(4097)).toThrow("LSP header too large");
+  expect(finishHeader(4097)).toThrow(errorWithMessage("LSP header too large"));
   expect(received).toEqual([{}]);
 });

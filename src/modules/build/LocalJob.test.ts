@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +32,7 @@ it("起動準備の待機中にスクリプトが変わると、同じコマン�
         dispatch();
       },
     ),
-  ).rejects.toThrow("タスクの定義が変更されています");
+  ).rejects.toThrow(errorWithMessage("タスクの定義が変更されています"));
   expect(log).not.toHaveBeenCalled();
 });
 

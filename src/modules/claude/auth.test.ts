@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import {
   existsSync,
   mkdtempSync,
@@ -83,7 +84,7 @@ for (const variable of [
         JSON.stringify(subscription),
       );
       await expect(check({ [variable]: "test-override" })).rejects.toThrow(
-        /上書きする環境変数/,
+        errorWithMessage(/上書きする環境変数/),
       );
       expect(existsSync(invocation)).toBe(false);
     },
@@ -95,7 +96,7 @@ it(
   opts,
   async (context) => {
     const { check } = authFixture(context);
-    await expect(check()).rejects.toThrow(cliUnavailable);
+    await expect(check()).rejects.toThrow(errorWithMessage(cliUnavailable));
   },
 );
 
@@ -104,7 +105,7 @@ it(
   opts,
   async (context) => {
     const { check } = authFixture(context, "not JSON");
-    await expect(check()).rejects.toThrow(cliUnavailable);
+    await expect(check()).rejects.toThrow(errorWithMessage(cliUnavailable));
   },
 );
 
@@ -120,7 +121,9 @@ for (const [condition, status] of [
     async (context) => {
       const { check } = authFixture(context, JSON.stringify(status));
       await expect(check()).rejects.toThrow(
-        /Claude プランにログイン.*API 課金を避けるため送信しませんでした/,
+        errorWithMessage(
+          /Claude プランにログイン.*API 課金を避けるため送信しませんでした/,
+        ),
       );
     },
   );

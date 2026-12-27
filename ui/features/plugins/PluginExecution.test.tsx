@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { MessageChannel, MessagePort } from "node:worker_threads";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -134,7 +135,7 @@ it.each([
     const result = execute(entry, "summary", {}, new AbortController().signal);
     const { frame, reply } = openPluginFrame();
     reply(received);
-    await expect(result).rejects.toThrow(message);
+    await expect(result).rejects.toThrow(errorWithMessage(message));
     expect(frame.isConnected).toBe(false);
   },
 );

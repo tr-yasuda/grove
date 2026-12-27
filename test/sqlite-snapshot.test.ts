@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   linkSync,
@@ -107,14 +108,14 @@ it("リンク・ツリー外・容量超過を拒否してテキストの同名�
     "outside-dir/external.sqlite",
   ]) {
     await expect(api.sqliteSnapshot(session.id, path)).rejects.toThrow(
-      "作業ツリー内の通常ファイル",
+      errorWithMessage("作業ツリー内の通常ファイル"),
     );
   }
   await expect(
     api.sqliteSnapshot(session.id, "../external.sqlite"),
-  ).rejects.toThrow("作業ツリー内の相対パス");
+  ).rejects.toThrow(errorWithMessage("作業ツリー内の相対パス"));
   await expect(api.sqliteSnapshot(session.id, "large.sqlite")).rejects.toThrow(
-    "8 MiB",
+    errorWithMessage("8 MiB"),
   );
   writeFileSync(join(session.cwd, "notes.db"), "手順\n");
   expect(await api.sqliteSnapshot(session.id, "notes.db")).toEqual({

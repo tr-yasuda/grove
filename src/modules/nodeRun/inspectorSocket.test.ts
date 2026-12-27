@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { MessageChannel } from "node:worker_threads";
 import { once } from "node:events";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
@@ -41,7 +42,7 @@ it.each([undefined, "wss://127.0.0.1:9229/a", "ws://example.test/a"])(
     const connect = vi.fn();
     vi.stubGlobal("WebSocket", connect);
     await expect(import("./inspectorSocket.ts")).rejects.toThrow(
-      "ローカル Inspector",
+      errorWithMessage("ローカル Inspector"),
     );
     expect(connect).not.toHaveBeenCalled();
   },

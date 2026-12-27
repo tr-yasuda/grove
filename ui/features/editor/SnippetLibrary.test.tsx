@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import {
   act,
   cleanup,
@@ -438,19 +439,19 @@ it("外部の保存失敗、破損した登録、入力規則違反を成功と�
   const storage = snippetDatabase([valid]);
   await expect(
     profileSnippets({ next: { name: "illegal name", body: "invalid" } }),
-  ).rejects.toThrow("Snippet transaction aborted");
+  ).rejects.toThrow(errorWithMessage("Snippet transaction aborted"));
   storage.failOnCommit();
   await expect(profileSnippets({ previous: valid })).rejects.toThrow(
-    "Interrupted",
+    errorWithMessage("Interrupted"),
   );
   await expect(profileSnippets()).resolves.toEqual({ snippets: [valid] });
 
   snippetDatabase([valid, { ...valid, body: "duplicate on disk" }]);
   await expect(profileSnippets()).rejects.toThrow(
-    "Snippet transaction aborted",
+    errorWithMessage("Snippet transaction aborted"),
   );
   await expect(profileSnippets({ previous: valid })).rejects.toThrow(
-    "Snippet transaction aborted",
+    errorWithMessage("Snippet transaction aborted"),
   );
 });
 

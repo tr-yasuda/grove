@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../test/errorWithMessage.ts";
 import { deferred } from "../test/deferred.ts";
 import type { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -319,7 +320,7 @@ it("Git リポジトリを選ぶダイアログはウィンドウから開き、
     Object.assign(window.webContents, { mainFrame: frame });
     const dispatch = desktop.handle.mock.lastCall?.[1];
     expect(() => dispatch({ senderFrame: { ...frame } }, "choose")).toThrow(
-      "無効なリクエストです。",
+      errorWithMessage("無効なリクエストです。"),
     );
     expect(desktop.openDialog).not.toHaveBeenCalled();
     expect(await dispatch({ senderFrame: frame }, "choose")).toBeUndefined();

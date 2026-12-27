@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -236,7 +237,9 @@ it("本文が書けなくなったら先に追加した名前も同じトラン�
   request.onsuccess?.();
   await opened;
   summaryRequest.onsuccess?.();
-  await expect(result).rejects.toThrow("Scratch transaction aborted");
+  await expect(result).rejects.toThrow(
+    errorWithMessage("Scratch transaction aborted"),
+  );
   expect(notes.put).toHaveBeenCalledWith(savedSummary);
   expect(transaction.abort).toHaveBeenCalledTimes(1);
   expect(database.close).toHaveBeenCalledTimes(1);

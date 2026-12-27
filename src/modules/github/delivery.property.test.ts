@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,7 +97,7 @@ test.prop(
                 applied[id].add(pending.draftVersion);
             } else {
               expect(() => delivery.acknowledge(id, "absent")).toThrow(
-                "確認対象",
+                errorWithMessage("確認対象"),
               );
             }
           } else if (event === "ackStorageFailure") {
@@ -107,13 +108,13 @@ test.prop(
               try {
                 expect(() =>
                   delivery.acknowledge(id, pending.uncertain),
-                ).toThrow("確認の保存失敗");
+                ).toThrow(errorWithMessage("確認の保存失敗"));
               } finally {
                 store.db.exec("DROP TRIGGER fail_acknowledgement");
               }
             } else {
               expect(() => delivery.acknowledge(id, "absent")).toThrow(
-                "確認対象",
+                errorWithMessage("確認対象"),
               );
             }
           } else if (event === "foreign" || event === "stale") {
@@ -123,7 +124,7 @@ test.prop(
                 : previous.get(id);
             expect(() =>
               delivery.acknowledge(id, unusable ?? "absent"),
-            ).toThrow("確認対象");
+            ).toThrow(errorWithMessage("確認対象"));
           } else {
             let invocations = 0;
             const result = delivery.execute(
@@ -131,17 +132,19 @@ test.prop(
               "test",
               async () => {
                 invocations++;
-                expect(() => delivery.assertIdle(id)).toThrow("お待ち");
+                expect(() => delivery.assertIdle(id)).toThrow(
+                  errorWithMessage("お待ち"),
+                );
                 expect(delivery.pending(id)).toBeUndefined();
                 expect(() => delivery.acknowledge(id, "absent")).toThrow(
-                  "操作中",
+                  errorWithMessage("操作中"),
                 );
                 await expect(
                   delivery.execute(id, "duplicate", async () => {
                     invocations++;
                     return "duplicate";
                   }),
-                ).rejects.toThrow("直前の操作");
+                ).rejects.toThrow(errorWithMessage("直前の操作"));
                 if (event === "reject")
                   throw new GitHubWritePreflightError("版違い");
                 if (event === "loss") throw Error("通信切断");
@@ -152,16 +155,18 @@ test.prop(
 
             if (pending || (version && applied[id].has(version))) {
               await expect(result).rejects.toThrow(
-                pending ? "直前の操作" : "反映済み",
+                errorWithMessage(pending ? "直前の操作" : "反映済み"),
               );
               expect(invocations).toBe(0);
             } else if (event === "reject") {
-              await expect(result).rejects.toThrow("版違い");
+              await expect(result).rejects.toThrow(errorWithMessage("版違い"));
               expect(invocations).toBe(1);
             } else {
               let receipt: string | undefined;
               if (event === "loss") {
-                await expect(result).rejects.toThrow("通信切断");
+                await expect(result).rejects.toThrow(
+                  errorWithMessage("通信切断"),
+                );
                 receipt = delivery.uncertain(id);
               } else {
                 const sent = await result;

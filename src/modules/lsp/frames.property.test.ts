@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vitest";
 import { propertySettings } from "../../../test/properties/settings.ts";
@@ -121,7 +122,9 @@ test.prop(
     const seen: unknown[] = [];
     const collect = (message: unknown) => seen.push(message);
     frames.push(bytes.subarray(0, boundary), collect);
-    expect(() => frames.push(bytes.subarray(boundary), collect)).toThrow(error);
+    expect(() => frames.push(bytes.subarray(boundary), collect)).toThrow(
+      errorWithMessage(error),
+    );
     expect(seen).toEqual([]);
   },
 );
@@ -143,7 +146,7 @@ test.prop(
     const collect = (message: unknown) => seen.push(message);
     frames.push(bytes.subarray(0, boundary), collect);
     expect(() => frames.push(bytes.subarray(boundary), collect)).toThrow(
-      /UTF-8/i,
+      errorWithMessage(/UTF-8/i),
     );
     expect(seen).toEqual([]);
   },

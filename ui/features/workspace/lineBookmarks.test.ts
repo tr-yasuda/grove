@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
@@ -165,7 +166,7 @@ it("1件目の登録が失敗しても後から受け付けた登録は保存で
     const second = result.current.add("second", "notes.txt", "続き", 1);
     expect(storage.entries).toEqual([]);
     pending.resolve();
-    await expect(first).rejects.toThrow("Profile is full");
+    await expect(first).rejects.toThrow(errorWithMessage("Profile is full"));
     await expect(second).resolves.toBe(true);
   });
   expect(result.current.entries?.map(({ id }) => id)).toEqual(["second"]);
@@ -302,7 +303,9 @@ it("ファイルを保存したあと位置の確定処理が失敗しても、�
   storage.nextWrite = async () => {
     throw new Error("Bookmark transaction aborted");
   };
-  await expect(finish!()).rejects.toThrow("Bookmark transaction aborted");
+  await expect(finish!()).rejects.toThrow(
+    errorWithMessage("Bookmark transaction aborted"),
+  );
   expect(storage.entries[0].anchor).toEqual(originalAnchor);
   await expect(locateLineBookmark(original, storage.entries[0])).resolves.toBe(
     2,

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import {
@@ -221,7 +222,7 @@ it("Worker の異常終了を失敗として返し、同じ Worker に再試行�
   const signal = new AbortController().signal;
   await expect(
     runner.analyze("worktree-a", request, signal, readSource),
-  ).rejects.toThrow("worker exited");
+  ).rejects.toThrow(errorWithMessage("worker exited"));
   expect(workerTransport.instances[0].terminate).toHaveBeenCalledOnce();
   await expect(
     runner.analyze("worktree-a", request, signal, readSource),

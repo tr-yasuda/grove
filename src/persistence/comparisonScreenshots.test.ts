@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -218,7 +219,7 @@ it("終了の保存が失敗したときは画像も戻り、同じ画像で確�
         { command, revision: target, locations: [] },
         outcome,
       );
-    expect(finish).toThrow("終了状態の保存に失敗");
+    expect(finish).toThrow(errorWithMessage("終了状態の保存に失敗"));
     expect(readComparisonScreenshots(store.db, child, child)).toEqual([
       { side: 0, status: "requested" },
     ]);

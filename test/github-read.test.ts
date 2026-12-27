@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { pullSummary as summarizeLink } from "../src/modules/github/links.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -353,7 +354,9 @@ test.each([
 
 test("取得中に PR のヘッドが変わったときは詳細を表示しない", async () => {
   await fakePull({ moved: true });
-  await expect(pull(repo, 12)).rejects.toThrow("PR の版が変わりました");
+  await expect(pull(repo, 12)).rejects.toThrow(
+    errorWithMessage("PR の版が変わりました"),
+  );
 });
 
 test("Issue を番号で開くと本文と GitHub で確認するリンクを返す", async (context) => {
@@ -380,7 +383,9 @@ test.each([
     [`${repository}/issues/3`]: { value: { ...issueSummary, ...override } },
   });
   await expect(issue(repo, 3)).rejects.toThrow(
-    "要求した GitHub リポジトリと Issue を確認できませんでした",
+    errorWithMessage(
+      "要求した GitHub リポジトリと Issue を確認できませんでした",
+    ),
   );
 });
 
@@ -401,7 +406,7 @@ test.each([
         status: message.includes("HTTP 500") ? 500 : 200,
       },
     });
-    await expect(issue(repo, 3)).rejects.toThrow(message);
+    await expect(issue(repo, 3)).rejects.toThrow(errorWithMessage(message));
   },
 );
 
@@ -458,7 +463,7 @@ test("異なる実行のジョブが混ざっていれば Actions のログを�
     },
   });
   await expect(logs(repo, 345, 2)).rejects.toThrow(
-    "要求した GitHub Actions のジョブを確認できませんでした",
+    errorWithMessage("要求した GitHub Actions のジョブを確認できませんでした"),
   );
 });
 
@@ -655,7 +660,9 @@ test("送信先の確認には PR 本体だけを取得し、リポジトリの�
     headRef: "fix",
     headRepo: repo,
   });
-  await expect(pullTarget(repo, 12)).rejects.toThrow("リポジトリ");
+  await expect(pullTarget(repo, 12)).rejects.toThrow(
+    errorWithMessage("リポジトリ"),
+  );
 });
 
 test("行番号がないレビュースレッドも PR の差分と一緒に取得できる", async () => {

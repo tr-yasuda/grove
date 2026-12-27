@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -184,7 +185,7 @@ it("最初のコミットは空の履歴との差分を返し、タグの ID を
   git(...testGitIdentity, "tag", "-a", "review", "-m", "Review");
   const tag = git("rev-parse", "refs/tags/review");
   await expect(commitOriginPatch(cwd, tag)).rejects.toThrow(
-    "コミットの差分を読み込めません。",
+    errorWithMessage("コミットの差分を読み込めません。"),
   );
 });
 

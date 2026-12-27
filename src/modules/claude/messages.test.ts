@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { it, expect, vi } from "vitest";
 import { ClaudeMessages } from "./messages.ts";
 import { ClaudeRequests } from "./requests.ts";
@@ -50,7 +51,7 @@ it.each([
       stop_reason: "end_turn",
       ...change,
     }),
-  ).toThrow(/会話が一致|完了を確認/);
+  ).toThrow(errorWithMessage(/会話が一致|完了を確認/));
   expect(messages.completed).toBe(false);
 });
 it("質問が複数ある場合は全回答を同じ要求に返す", () => {
@@ -105,7 +106,7 @@ it("結果に本文があり回答が先に届かなかった場合は結果の�
   expect(messages.completed).toBe(true);
   expect(() =>
     receive({ type: "system", subtype: "init", session_id }),
-  ).toThrow(/終了後/);
+  ).toThrow(errorWithMessage(/終了後/));
   expect(emit).toHaveBeenCalledTimes(1);
 });
 
@@ -148,7 +149,7 @@ it.each([{}, { session_id }])(
       messages.receive(
         JSON.stringify({ type: "system", subtype: "init", ...fields }),
       ),
-    ).toThrow(/初期化に失敗/);
+    ).toThrow(errorWithMessage(/初期化に失敗/));
     expect(persist).toHaveBeenCalledTimes(fields.session_id ? 1 : 0);
     expect(emit).not.toHaveBeenCalled();
   },
@@ -161,14 +162,14 @@ it("初期化前の応答と要求 ID のない承認依頼を受理しない", 
   const requests = new ClaudeRequests(emit, send);
   const messages = new ClaudeMessages(session_id, emit, persist, requests);
   expect(() => messages.receive(JSON.stringify({ type: "assistant" }))).toThrow(
-    /会話を開始できません/,
+    errorWithMessage(/会話を開始できません/),
   );
   messages.receive(
     JSON.stringify({ type: "system", subtype: "init", session_id }),
   );
   expect(() =>
     messages.receive(JSON.stringify({ type: "control_request" })),
-  ).toThrow(/要求 ID/);
+  ).toThrow(errorWithMessage(/要求 ID/));
   expect(emit).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
@@ -195,7 +196,7 @@ it("撤回した質問には回答を送れず、正常な結果だけでター�
       is_error: false,
       stop_reason: "end_turn",
     });
-  expect(finish).toThrow(/完了を確認/);
+  expect(finish).toThrow(errorWithMessage(/完了を確認/));
   expect(messages.completed).toBe(false);
   const [{ id }] = emit.mock.calls[0];
   receive({ type: "control_cancel_request", request_id: "other" });
@@ -203,7 +204,9 @@ it("撤回した質問には回答を送れず、正常な結果だけでター�
   receive({ type: "control_cancel_request", request_id: "pending" });
   expect(emit).toHaveBeenLastCalledWith({ kind: "resolved", id, text: "" });
   const persist = vi.fn();
-  expect(() => requests.answer(id, "選択", persist)).toThrow(/期限/);
+  expect(() => requests.answer(id, "選択", persist)).toThrow(
+    errorWithMessage(/期限/),
+  );
   expect(persist).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   finish();
@@ -228,7 +231,9 @@ it("空白だけの回答を拒否し、空白を含む回答は入力どおり�
   const [{ id, text }] = emit.mock.calls[0];
   expect(text).toBe("選択\n候補");
   const persist = vi.fn();
-  expect(() => requests.answer(id, " \t\n", persist)).toThrow(/回答を入力/);
+  expect(() => requests.answer(id, " \t\n", persist)).toThrow(
+    errorWithMessage(/回答を入力/),
+  );
   expect(persist).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   requests.answer(id, "  自由記入  ", persist);
@@ -298,7 +303,7 @@ it("未対応の要求と無効な承認操作で返信せず、表示した許�
       request_id: "other",
       request: { subtype: "unsupported" },
     }),
-  ).toThrow(/未対応/);
+  ).toThrow(errorWithMessage(/未対応/));
   expect(emit).not.toHaveBeenCalled();
   receive({
     type: "control_request",
@@ -314,7 +319,7 @@ it("未対応の要求と無効な承認操作で返信せず、表示した許�
   expect(options).toEqual(["accept", "decline"]);
   const persist = vi.fn();
   expect(() => requests.answer(id, "acceptForSession", persist)).toThrow(
-    /無効な承認/,
+    errorWithMessage(/無効な承認/),
   );
   expect(persist).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();

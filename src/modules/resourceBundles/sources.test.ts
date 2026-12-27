@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdir,
@@ -61,7 +62,7 @@ it("フォルダーが読み取りの途中でリンクに置き換われば置�
   await rename(folder, join(cwd, "other"));
   await symlink("other", folder);
   await expect(source.verify(new Set([base]))).rejects.toThrow(
-    "Directory moved",
+    errorWithMessage("Directory moved"),
   );
 });
 

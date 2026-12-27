@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { createHash, webcrypto } from "node:crypto";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -206,14 +207,14 @@ it.each([
   "設定付きの検索が %s で止まると、別の検索範囲の結果を返さない",
   async (status, error) => {
     configured.mockResolvedValueOnce({ status, path: config });
-    await expect(search()).rejects.toThrow(error);
+    await expect(search()).rejects.toThrow(errorWithMessage(error));
     expect(fallback.post).not.toHaveBeenCalled();
   },
 );
 
 it("ファイル名に大文字と小文字だけの違いがあるとき、編集中のファイルの定義を誤って案内しない", async () => {
   await expect(search({ files: [path, "app/src/Main.ts"] })).rejects.toThrow(
-    /大文字・小文字だけが異なる/,
+    errorWithMessage(/大文字・小文字だけが異なる/),
   );
   expect(configured).not.toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalled();
@@ -364,7 +365,9 @@ it("設定のない作業ツリーで容量上限に達すると周辺だけを�
 it("容量上限を超えた編集中の本文を Worker に送らない", async () => {
   await expect(
     search({ text: "x".repeat(2 * 1024 * 1024 + 1) }),
-  ).rejects.toThrow(/編集中のファイルが大きすぎて検索できません/);
+  ).rejects.toThrow(
+    errorWithMessage(/編集中のファイルが大きすぎて検索できません/),
+  );
   expect(configured).not.toHaveBeenCalled();
   expect(fallback.post).not.toHaveBeenCalled();
 });
@@ -385,7 +388,7 @@ it("設定付きの検索で読めない依存先と容量上限を超えた依�
     },
   );
   await expect(search({ files: [path, denied, large] })).rejects.toThrow(
-    /検索対象が上限を超えました/,
+    errorWithMessage(/検索対象が上限を超えました/),
   );
   expect(replies).toEqual([{ status: "unreadable" }, { status: "tooLarge" }]);
 });
@@ -441,6 +444,8 @@ it("CRLF と CR が混ざった依存先は正規化後の本文でも検索上�
       return { status: "tooLarge", path: config };
     },
   );
-  await expect(search()).rejects.toThrow(/検索対象が上限を超えました/);
+  await expect(search()).rejects.toThrow(
+    errorWithMessage(/検索対象が上限を超えました/),
+  );
   expect(reads).toEqual([{ status: "tooLarge" }]);
 });

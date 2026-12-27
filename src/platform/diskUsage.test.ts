@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ test("du が容量を報告できないときはエラーを返し、容量0と�
     mode: 0o700,
   });
   await expect(diskUsageKiB(directory)).rejects.toThrow(
-    "容量を確認できません。",
+    errorWithMessage("容量を確認できません。"),
   );
   writeFileSync(command, `#!${process.execPath}\nconsole.log("0\\t.");\n`);
   await expect(diskUsageKiB(directory)).resolves.toBe(0);

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +46,9 @@ test(
     expect(emit).not.toHaveBeenCalled();
     expect(saveThread).not.toHaveBeenCalled();
     expect(success).not.toHaveBeenCalled();
-    expect(() => readFileSync(join(root, "hello.ts"))).toThrow(/ENOENT/);
+    expect(() => readFileSync(join(root, "hello.ts"))).toThrow(
+      errorWithMessage(/ENOENT/),
+    );
   },
 );
 
@@ -67,11 +70,15 @@ test(
       name: "AbortError",
     });
     const persist = vi.fn();
-    expect(() => client.answer("expired", "accept", persist)).toThrow(/期限/);
+    expect(() => client.answer("expired", "accept", persist)).toThrow(
+      errorWithMessage(/期限/),
+    );
     expect(persist).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
     expect(saveThread).not.toHaveBeenCalled();
-    expect(() => readFileSync(join(root, "hello.ts"))).toThrow(/ENOENT/);
+    expect(() => readFileSync(join(root, "hello.ts"))).toThrow(
+      errorWithMessage(/ENOENT/),
+    );
   },
 );
 

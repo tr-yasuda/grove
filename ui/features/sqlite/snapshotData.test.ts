@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,12 +157,12 @@ it("列値の照合で格納型と隣り合う64ビット整数を区別する",
     ]);
     expect(() =>
       rowsFor({ column: 1, type: "integer", value: "9223372036854775808" }),
-    ).toThrow("Unsupported SQLite filter");
+    ).toThrow(errorWithMessage("Unsupported SQLite filter"));
     expect(() => rowsFor({ column: 1, type: "text", value: "\uD800" })).toThrow(
-      "Unsupported SQLite filter",
+      errorWithMessage("Unsupported SQLite filter"),
     );
     expect(() => rowsFor({ column: 2, type: "text", value: "NULL" })).toThrow(
-      "Unsupported SQLite filter",
+      errorWithMessage("Unsupported SQLite filter"),
     );
   } finally {
     database.close();
@@ -237,7 +238,7 @@ it.each([
         "CREATE TABLE samples (value); INSERT INTO samples VALUES (1), (1.0), (1e999), (NULL)",
       );
       expect(() => readTable(database, "samples", filter)).toThrow(
-        "Unsupported SQLite filter",
+        errorWithMessage("Unsupported SQLite filter"),
       );
     } finally {
       database.close();

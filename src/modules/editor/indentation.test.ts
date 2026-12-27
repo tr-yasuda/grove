@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,9 @@ it(
     await writeFile(outside, "[*]\nindent_size = 8\n");
     expect((await indentation(worktree, "app.ts")).tabSize).toBeUndefined();
     await symlink(outside, join(worktree, ".editorconfig"));
-    await expect(indentation(worktree, "app.ts")).rejects.toThrow(/リンク/);
+    await expect(indentation(worktree, "app.ts")).rejects.toThrow(
+      errorWithMessage(/リンク/),
+    );
   },
 );
 

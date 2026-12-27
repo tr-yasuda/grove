@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { createHash, webcrypto } from "node:crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -325,7 +326,7 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
   expect(result.current.canStageConflict("index.ts")).toBe(false);
   expect(result.current.canStageConflict("another.ts")).toBe(true);
   await expect(result.current.canvas.saveFile("duplicate")).rejects.toThrow(
-    "現在のファイルを保存できません。",
+    errorWithMessage("現在のファイルを保存できません。"),
   );
   const reads = () => invoke.mock.calls.filter(([method]) => method === "read");
   expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
@@ -509,7 +510,7 @@ it.each(["original", "another edit", undefined])(
     );
     await act(async () => result.current.openView(true, "index.ts"));
     await expect(result.current.canvas.saveFile("change")).rejects.toThrow(
-      "conflict",
+      errorWithMessage("conflict"),
     );
     expect(read).toHaveBeenNthCalledWith(2, "bravo", "index.ts");
     expect(result.current.canvas.preview?.after).toBe("original");
@@ -1491,7 +1492,7 @@ it("保存が失敗した位置は記録せず、成功した変更箇所を保�
   await act(async () => {
     await expect(
       result.current.canvas.saveFile("failed", { line: 1, column: 1 }),
-    ).rejects.toThrow("保存先の空き容量が不足しています。");
+    ).rejects.toThrow(errorWithMessage("保存先の空き容量が不足しています。"));
   });
   expect(result.current.recentLocations).toEqual([]);
 

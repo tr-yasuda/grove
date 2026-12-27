@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import * as files from "../src/modules/git/files.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { execFileSync } from "node:child_process";
@@ -99,7 +100,7 @@ it(
     expect(events.at(-1)?.text).toContain("実行前の版");
     await expect(
       app.api.quintChecks(id, "../Counter.qnt", "safe"),
-    ).rejects.toThrow("相対パス");
+    ).rejects.toThrow(errorWithMessage("相対パス"));
   },
 );
 

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it, vi } from "vitest";
 import { createSearchIndex } from "./searchIndex.ts";
 it("履歴の上位が同点でも追加直後に古い検索キャッシュを捨て、1万件を超えた発言を返さない", () => {
@@ -35,7 +36,7 @@ it.each([-1, 0.5, 2, NaN])(
     search({ id: 1, query, slot: 0, files: [], workspaceEntries: [original] });
     expect(() =>
       search({ id: 2, query, slot, files: [query], workspaceEntries: [] }),
-    ).toThrow("Invalid file search slot");
+    ).toThrow(errorWithMessage("Invalid file search slot"));
     expect(search({ id: 3, query, slot: 0 }).results).toEqual([original]);
   },
 );
@@ -73,7 +74,9 @@ it("作業先を往復して同じ語を検索しても、要求番号と作業�
 it("ワーカーの再起動後は未登録の作業先を空の検索結果と誤認させず、一覧を受け取ると再開できる", () => {
   const search = createSearchIndex();
   const request = { id: 1, query: "復旧", slot: 0 };
-  expect(() => search(request)).toThrow("Missing file search index");
+  expect(() => search(request)).toThrow(
+    errorWithMessage("Missing file search index"),
+  );
   expect(search({ ...request, id: 2, files: ["復旧.md"] }).results).toEqual([
     { type: "File", label: "復旧.md" },
   ]);

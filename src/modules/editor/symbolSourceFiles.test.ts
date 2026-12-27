@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,7 +73,9 @@ test("バイナリのソースは本文を返さず、作業ツリー外の指�
     ]),
   ).toEqual({ current: false, removed: [] });
   const excess = Array.from({ length: 257 }, (_, index) => `file-${index}.ts`);
-  await expect(findNewSymbolSources(cwd, excess)).rejects.toThrow("上限");
+  await expect(findNewSymbolSources(cwd, excess)).rejects.toThrow(
+    errorWithMessage("上限"),
+  );
   expect(
     await verifySymbolSourceVersions(
       cwd,

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { GitHubRequestError } from "./client.ts";
 import { beforeEach, expect, test, vi } from "vitest";
 import { GitHubWritePreflightError } from "./preflight.ts";
@@ -63,7 +64,7 @@ test.each([false, null, undefined])(
         ...branches,
         method: "squash",
       }),
-    ).rejects.toThrow(GitHubWritePreflightError);
+    ).rejects.toBeInstanceOf(GitHubWritePreflightError);
     expect(gh.mock.calls).toEqual([[pullPath, "GET"]]);
   },
 );
@@ -80,7 +81,7 @@ test("PR の BASE が変わっていればマージを送らず種類を区別�
       ...branches,
       method: "squash",
     }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh.mock.calls).toEqual([[pullPath, "GET"]]);
 });
 
@@ -190,7 +191,7 @@ test("別の行に同じ抜粋があっても投稿できない", async () => {
       body: "確認結果",
       comments: [comment],
     }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh.mock.calls).toEqual([
     [pullPath, "GET"],
     [filesPath, "GET"],
@@ -247,7 +248,7 @@ test.each([
       commentId: 55,
       body: "修正しました",
     }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh.mock.calls).toEqual([
     [`repos/${repository}/pulls/comments/55`, "GET"],
   ]);
@@ -313,7 +314,7 @@ test("他の PR に属するスレッドは解決しない", async () => {
 
   await expect(
     write(repository, { kind: "resolve", ...version, threadId }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh).toHaveBeenCalledTimes(1);
 });
 
@@ -404,7 +405,7 @@ test("ブランチの SHA が確認時から変わったら Draft PR を作ら�
     branch(draftAction.base, baseSha),
   ).mockResolvedValueOnce(branch(draftAction.head, mergeSha));
 
-  await expect(write(repository, draftAction)).rejects.toThrow(
+  await expect(write(repository, draftAction)).rejects.toBeInstanceOf(
     GitHubWritePreflightError,
   );
   expect(gh).toHaveBeenCalledTimes(2);
@@ -435,7 +436,7 @@ test("指定した完了済みの実行を再実行し受理を通知する", as
 test("確認後に GitHub で再実行された Actions は重ねて再実行しない", async () => {
   gh.mockResolvedValueOnce(JSON.stringify({ ...workflowRun, run_attempt: 3 }));
 
-  await expect(write(repository, rerunAction)).rejects.toThrow(
+  await expect(write(repository, rerunAction)).rejects.toBeInstanceOf(
     GitHubWritePreflightError,
   );
   expect(gh.mock.calls).toEqual([[runPath, "GET"]]);
@@ -474,7 +475,9 @@ test("送信後の不正な応答は応答本文を表示せず結果不明と�
       event: "APPROVE",
       body: "",
     }),
-  ).rejects.toThrow("GitHub の応答から送信結果を確認できませんでした。");
+  ).rejects.toThrow(
+    errorWithMessage("GitHub の応答から送信結果を確認できませんでした。"),
+  );
   expect(gh).toHaveBeenCalledTimes(2);
 });
 
@@ -514,7 +517,7 @@ test("すでに公開された Draft PR に Ready for review を送らない", a
   gh.mockResolvedValueOnce(JSON.stringify({ ...pull, node_id: "PR_example" }));
   await expect(
     write(repository, { kind: "ready", ...version, ...branches }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh.mock.calls).toEqual([[pullPath, "GET"]]);
 });
 
@@ -529,7 +532,7 @@ test("比較先ブランチが同じ SHA の別ブランチに変わってもマ
       ...branches,
       method: "merge",
     }),
-  ).rejects.toThrow(GitHubWritePreflightError);
+  ).rejects.toBeInstanceOf(GitHubWritePreflightError);
   expect(gh.mock.calls).toEqual([[pullPath, "GET"]]);
 });
 

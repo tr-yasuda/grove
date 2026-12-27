@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -413,14 +414,16 @@ else {
     });
     await expect(
       service.api.githubExecute(session.id, repository, action, 21),
-    ).rejects.toThrow(`GitHub が要求を完了できませんでした (HTTP ${status})`);
+    ).rejects.toThrow(
+      errorWithMessage(`GitHub が要求を完了できませんでした (HTTP ${status})`),
+    );
     const { uncertain } = await service.api.githubLocal(session.id);
     expect(uncertain).toContain(
       `${repository} #12 · ${label} · ${headSha} · ${kind} · GitHub ID 21`,
     );
     await expect(
       service.api.githubExecute(session.id, repository, action, 21),
-    ).rejects.toThrow("直前の操作の結果を確認してください");
+    ).rejects.toThrow(errorWithMessage("直前の操作の結果を確認してください"));
     expect(readFileSync(writes, "utf8")).toBe(
       (kind === "resolve"
         ? "/graphql"

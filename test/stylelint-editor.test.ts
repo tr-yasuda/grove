@@ -271,6 +271,80 @@ describe("エディターからの Stylelint 実行", () => {
     });
   });
 
+  it.each(["リンク", "読込上限を超えた内容"])(
+    "Stylelint の設定が %s の場合は修正するまで実行を確認できない",
+    async (condition) => {
+      const { id, cwd } = await service.api.create(repository, "CSS 設定");
+      const directory = join(cwd, packages[0]);
+      await installStylelintFixture(directory);
+      const filename = `${packages[0]}/${stylelintPath}`;
+      const config = join(directory, configName);
+      if (condition === "リンク") {
+        await rename(config, join(directory, "shared-stylelint.json"));
+        await symlink("shared-stylelint.json", config);
+      } else {
+        await writeFile(config, stylelintConfig.padEnd(1024 * 1024 + 1));
+      }
+
+      await expect(service.api.prepareStylelint(id, filename)).resolves.toEqual(
+        {
+          kind: "noConfig",
+        },
+      );
+      await rm(config);
+      await writeFile(config, stylelintConfig);
+      await expect(
+        service.api.prepareStylelint(id, filename),
+      ).resolves.toMatchObject({
+        config,
+        token: expect.any(String),
+      });
+    },
+  );
+
+  it("作業ツリー外の Stylelint を参照するパッケージでは実行を確認できない", async () => {
+    const { id, cwd } = await service.api.create(repository, "CSS 検査");
+    const external = join(scratch, "external");
+    await installStylelintFixture(external);
+    const modules = join(cwd, packages[0], "node_modules");
+    await mkdir(modules);
+    await symlink(
+      join(external, "node_modules", "stylelint"),
+      join(modules, "stylelint"),
+    );
+
+    await expect(
+      service.api.prepareStylelint(id, `${packages[0]}/${stylelintPath}`),
+    ).resolves.toEqual({ kind: "unavailable" });
+  });
+
+  it.each([
+    [
+      "パッケージ名が異なる",
+      {
+        name: "another-package",
+        version: "18.1.0",
+        bin: { stylelint: "bin/stylelint.mjs" },
+      },
+    ],
+    ["CLI の指定がない", { name: "stylelint", version: "18.1.0" }],
+  ])(
+    "Stylelint の %s 場合は実行を確認できない",
+    async (_condition, metadata) => {
+      const { id, cwd } = await service.api.create(repository, "CSS 検査");
+      const directory = join(cwd, packages[0]);
+      await installStylelintFixture(directory);
+      await writeFile(
+        join(directory, "node_modules", "stylelint", "package.json"),
+        JSON.stringify(metadata),
+      );
+
+      await expect(
+        service.api.prepareStylelint(id, `${packages[0]}/${stylelintPath}`),
+      ).resolves.toEqual({ kind: "unavailable" });
+    },
+  );
+
   it("JavaScript 設定が null を返した場合も未承認の設定を実行しない", async () => {
     const session = await service.api.create(
       repository,
@@ -339,5 +413,36 @@ describe("エディターからの Stylelint 実行", () => {
     await expect(
       service.api.runStylelint(session.id, filename, approval.token, draft),
     ).resolves.toEqual({ kind: "configuration" });
+  });
+
+  it("直近の Stylelint 設定に構文エラーがあっても親の設定を確認対象にしない", async () => {
+    const { id, cwd } = await service.api.create(repository, "CSS 設定");
+    const directory = join(cwd, packages[0]);
+    const config = join(directory, configName);
+    const filename = `${packages[0]}/${stylelintPath}`;
+    await installStylelintFixture(directory);
+    await writeFile(join(cwd, configName), '{"rules":{}}');
+    await writeFile(config, '{"rules":');
+
+    const before = await service.api.prepareStylelint(id, filename);
+    expect(before).toMatchObject({ config, token: expect.any(String) });
+    if (!("token" in before))
+      throw new Error("Stylelint の承認を作成できません。");
+    await writeFile(config, stylelintConfig);
+    await expect(
+      service.api.runStylelint(id, filename, before.token, draft),
+    ).resolves.toEqual({ kind: "changed" });
+
+    const after = await service.api.prepareStylelint(id, filename);
+    expect(after).toMatchObject({ config });
+    if (!("token" in after))
+      throw new Error("Stylelint の承認を作成できません。");
+    await expect(
+      service.api.runStylelint(id, filename, after.token, draft),
+    ).resolves.toMatchObject({
+      kind: "checked",
+      total: 1,
+      issues: [{ ruleId: "color-no-invalid-hex" }],
+    });
   });
 });

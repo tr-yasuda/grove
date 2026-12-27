@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ZodError } from "zod";
 import { Store, type Comment } from "../../store.ts";
@@ -60,7 +61,7 @@ it("依頼文の保存に失敗したらコメントとチェックポイント�
   const original = store.notes(reviewSession);
   expect(() =>
     store.beginReview(reviewSession, original, [], comment.target, "apply"),
-  ).toThrow("disk full");
+  ).toThrow(errorWithMessage("disk full"));
   expect(store.notes(reviewSession)).toEqual(original);
   expect(store.points(reviewSession)).toEqual([]);
   expect(store.events(reviewSession)).toEqual([]);
@@ -91,7 +92,9 @@ it("別の送信が先に下書きを確保したら古い選択から重複送�
       comment.target,
       "duplicate",
     ),
-  ).toThrow("レビューは更新済みです。もう一度確認してください。");
+  ).toThrow(
+    errorWithMessage("レビューは更新済みです。もう一度確認してください。"),
+  );
   expect(store.notes(reviewSession)).toMatchObject([
     { id: selected.id, delivery: "sending" },
   ]);
@@ -137,7 +140,9 @@ it("送信結果が分からない2件の指摘は、両方の再送確認が揃
         "unsafe retry",
       ),
     ).toThrow(
-      "前回の送信結果が不明です。履歴を確認し、再送を明示してください。",
+      errorWithMessage(
+        "前回の送信結果が不明です。履歴を確認し、再送を明示してください。",
+      ),
     );
     expect(store.notes(reviewSession)).toEqual(uncertain);
     expect(store.events(reviewSession)).toEqual(history);

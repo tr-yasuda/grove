@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -175,11 +176,13 @@ test.skipIf(process.platform === "win32")(
     await link(outside, join(session.cwd, "hard.jfr"));
     const analyze = (path: string) =>
       request("analyzeJfr", session.id, path, randomUUID());
-    expect(() => analyze("../outside.jfr")).toThrow("相対パス");
-    expect(() => analyze(outside)).toThrow("相対パス");
+    expect(() => analyze("../outside.jfr")).toThrow(
+      errorWithMessage("相対パス"),
+    );
+    expect(() => analyze(outside)).toThrow(errorWithMessage("相対パス"));
     expect(() =>
       request("analyzeJfr", session.id, "sample.jfr", "bad"),
-    ).toThrow("引数が不正");
+    ).toThrow(errorWithMessage("引数が不正"));
 
     vi.stubEnv("GROVE_JFR_JAVA", process.execPath);
     expect(await analyze("symbolic.jfr")).toEqual({ kind: "changed" });
@@ -321,7 +324,7 @@ require("node:fs").writeFileSync(${JSON.stringify(started)}, "");
   vi.stubEnv("GROVE_JFR_JAVA", launcher);
   const id = randomUUID();
   expect(() => request("chooseJfr", session.id, id, outside)).toThrow(
-    "引数が不正",
+    errorWithMessage("引数が不正"),
   );
   expect(chooseRecording).not.toHaveBeenCalled();
   const result = request("chooseJfr", session.id, id);

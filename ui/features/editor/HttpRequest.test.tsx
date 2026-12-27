@@ -12,6 +12,7 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { requestAtLine } from "../../../src/modules/http/request.ts";
 import type { HttpResult } from "../../../src/modules/http/transport.ts";
+import { Service } from "../../../src/service.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { useHttpRequest } from "./HttpRequest.tsx";
@@ -357,4 +358,120 @@ test("本文を開けないときはプレビューせず、比較画面と拡�
   model?.dispose();
   expect(invoke).not.toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: title })).toBeNull();
+});
+
+test("ローカル API モックの URL を使い、同じ .http の操作で更新前後の JSON 応答を受け取る", async () => {
+  const mockTitle = "ローカル API モック";
+  const pane = attachEditor(request);
+  const service = new Service(":memory:", () => {});
+  try {
+    service.store.add({
+      id: session,
+      name: session,
+      repo: "/repo",
+      cwd: "/tree/orders",
+      base: "base",
+      archived: 0,
+      state: "ready",
+    });
+    invoke.mockImplementation(async (operation, ...args) => {
+      const handler: unknown = Reflect.get(service.api, operation);
+      if (typeof handler !== "function")
+        throw Error("試験対象の操作が見つかりません。");
+      return Reflect.apply(handler, service.api, args);
+    });
+
+    render(<RequestEditor />);
+    const user = userEvent.setup();
+    const mockButton = screen.getByRole("button", { name: mockTitle });
+
+    await user.click(requestButton());
+    expect(await requestPanel().findByText(request)).toBeDefined();
+    await user.click(mockButton);
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+    expect(callsFor("httpCancel")).toHaveLength(1);
+    const area = within(screen.getByRole("region", { name: mockTitle }));
+    expect(await area.findByText("停止中")).toBeDefined();
+    const path = area.getByRole<HTMLInputElement>("textbox", { name: "パス" });
+    const body = area.getByRole("textbox", { name: "JSON 本文" });
+    const initialBody = '{"orders":["ペン"]}';
+    await user.selectOptions(
+      area.getByRole("combobox", { name: "メソッド" }),
+      "POST",
+    );
+    await user.clear(path);
+    await user.type(path, "/orders");
+    await user.clear(body);
+    await user.paste(initialBody);
+    await user.click(area.getByRole("button", { name: "起動する" }));
+    expect(await area.findByText("実行中 · HTTP 200")).toBeDefined();
+    expect(path.readOnly).toBe(true);
+    expect(area.queryByRole("combobox", { name: "メソッド" })).toBeNull();
+    expect(area.getByText("POST")).toBeDefined();
+    const address = area.getByRole<HTMLInputElement>("textbox", {
+      name: "モック URL",
+    });
+    expect(address.value).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/orders$/);
+    expect(callsFor("httpMockStart")).toEqual([
+      [
+        "httpMockStart",
+        session,
+        { method: "POST", path: "/orders", status: 200, body: initialBody },
+      ],
+    ]);
+
+    await user.click(area.getByRole("button", { name: "URL をコピー" }));
+    expect(await area.findByText("URL をコピーしました")).toBeDefined();
+    const copiedUrl = await navigator.clipboard.readText();
+    expect(copiedUrl).toBe(address.value);
+    expect(pane.getValue()).toBe(request);
+    act(() => pane.setValue(`POST ${copiedUrl}?page=2`));
+    await user.click(requestButton());
+    expect(screen.queryByRole("region", { name: mockTitle })).toBeNull();
+    expect(
+      await requestPanel().findByText(`POST ${copiedUrl}?page=2`),
+    ).toBeDefined();
+    await user.click(requestPanel().getByRole("button", { name: "1件を送信" }));
+    expect(await requestPanel().findByText("HTTP 200")).toBeDefined();
+    expect(requestPanel().getByText(initialBody)).toBeDefined();
+
+    await user.click(mockButton);
+    expect(await area.findByText("実行中 · HTTP 200")).toBeDefined();
+    const status = area.getByRole("spinbutton", { name: "ステータス" });
+    await user.clear(status);
+    await user.type(status, "503");
+    await user.clear(body);
+    const failureBody = '{"error":"maintenance"}';
+    await user.paste(failureBody);
+    await user.click(area.getByRole("button", { name: "応答を更新" }));
+    expect(await area.findByText("実行中 · HTTP 503")).toBeDefined();
+    expect(address.value).toBe(copiedUrl);
+    expect(area.queryByText("URL をコピーしました")).toBeNull();
+    await user.click(requestButton());
+    await user.click(
+      await requestPanel().findByRole("button", { name: "1件を送信" }),
+    );
+    expect(await requestPanel().findByText("HTTP 503")).toBeDefined();
+    expect(requestPanel().getByText(failureBody)).toBeDefined();
+
+    await user.click(mockButton);
+    await user.click(await area.findByRole("button", { name: "停止する" }));
+    expect(await area.findByText("停止中")).toBeDefined();
+    expect(area.queryByRole("textbox", { name: "モック URL" })).toBeNull();
+    expect(await service.api.httpMockStatus(session)).toEqual({
+      kind: "stopped",
+    });
+    await user.click(mockButton);
+    expect(screen.queryByRole("region", { name: mockTitle })).toBeNull();
+    expect(mockButton).toBe(document.activeElement);
+    await user.click(mockButton);
+    expect(await area.findByText("停止中")).toBeDefined();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: mockTitle })).toBeNull();
+    expect(mockButton).toBe(document.activeElement);
+  } finally {
+    cleanup();
+    await service.shutdown();
+    service.store.db.close();
+  }
 });

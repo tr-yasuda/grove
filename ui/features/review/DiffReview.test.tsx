@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash, webcrypto } from "node:crypto";
 import { z } from "zod";
 import { evaluateQuint } from "../../../specs/quintCli.ts";
 import {
@@ -7,6 +8,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -54,6 +56,10 @@ const monaco = vi.hoisted(() => {
         };
       }),
       focus: vi.fn(() => focused?.()),
+      createDecorationsCollection: vi.fn(() => ({
+        set: vi.fn(),
+        clear: vi.fn(),
+      })),
       addAction: vi.fn(({ run }: { run: () => void }) => {
         comment = run;
         return {
@@ -67,12 +73,19 @@ const monaco = vi.hoisted(() => {
   }
   const originalPane = makePane(),
     modifiedPane = makePane();
+  const diffListeners = new Set<() => void>();
   type Comparison = { original: TextModel; modified: TextModel };
   const view = {
     getOriginalEditor: () => originalPane,
     getModifiedEditor: () => modifiedPane,
     updateOptions: vi.fn(),
-    onDidUpdateDiff: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidUpdateDiff: vi.fn((listener: () => void) => {
+      diffListeners.add(listener);
+      return { dispose: vi.fn(() => diffListeners.delete(listener)) };
+    }),
+    emitDiffUpdate: () => {
+      for (const listener of diffListeners) listener();
+    },
     createViewModel: vi.fn((comparison: Comparison) => ({
       ...comparison,
       dispose: vi.fn(),
@@ -82,7 +95,12 @@ const monaco = vi.hoisted(() => {
       modifiedPane.setModel(comparison?.modified);
     },
     getLineChanges: vi.fn(
-      (): { modifiedStartLineNumber: number }[] | null => null,
+      ():
+        | {
+            modifiedStartLineNumber: number;
+            modifiedEndLineNumber?: number;
+          }[]
+        | null => null,
     ),
     goToDiff: vi.fn(),
     dispose: vi.fn(),
@@ -109,6 +127,7 @@ vi.mock("monaco-editor/editor/editor.api.js", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  monaco.view.getLineChanges.mockReset();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -765,4 +784,376 @@ it("本文に差がなくてもファイルモードの変更だけを表示す�
   expect(screen.getByText("モード 100644 → 100755")).toBeTruthy();
   expect(screen.getByText("変更 0 か所")).toBeTruthy();
   expect(screen.queryByText(/末尾改行なし/)).toBeNull();
+});
+
+const coverageTitle = "追加行のカバレッジ";
+const coverageComparison = {
+  path: "src/rate.ts",
+  session: "billing",
+  revisionKey: "billing/working/rate.ts",
+  coverageTarget: "working-tree",
+  split: true,
+  before: "export const oldRate = 0;\n/* unchanged */\n",
+  after:
+    "export const rate = 10;\r\nexport type Currency = 'JPY';\r\nexport const regional = 8;\r\nexport function quote() { return rate; }\r\n/* unchanged */\r\n",
+};
+const addedCoverageLines = [
+  {
+    modifiedStartLineNumber: 1,
+    modifiedEndLineNumber: 4,
+  },
+];
+const measuredCoverage = {
+  kind: "measured",
+  path: coverageComparison.path,
+  absolutePath: "/trees/billing/src/rate.ts",
+};
+const coverageReport = [
+  "SF:/trees/billing/src/rate.ts",
+  "DA:1,2",
+  "DA:3,0",
+  "DA:4,1",
+  "DA:5,0",
+  "end_of_record",
+  "SF:unrelated/rate.ts",
+  "DA:3,4",
+  "end_of_record",
+].join("\n");
+const coverageResult = { ...measuredCoverage, report: coverageReport };
+const coverageLaunch = () =>
+  screen.getByRole("button", { name: coverageTitle });
+const coveragePanel = () =>
+  within(screen.getByRole("region", { name: coverageTitle }));
+const measureCoverage = () =>
+  coveragePanel().getByRole("button", { name: "Vitest で計測する" });
+const stopCoverage = () =>
+  coveragePanel().getByRole<HTMLButtonElement>("button", {
+    name: "計測を停止",
+  });
+
+async function openCoverage(invoke: ReturnType<typeof vi.fn>) {
+  monaco.view.getLineChanges.mockReturnValue(addedCoverageLines);
+  vi.stubGlobal("grove", { invoke });
+  vi.stubGlobal("crypto", webcrypto);
+  const user = userEvent.setup();
+  const view = render(<DiffReview {...coverageComparison} />);
+  await user.click(coverageLaunch());
+  return { user, view };
+}
+
+it("計測できる作業ツリーの追加行があると分かった時だけボタンを表示する", () => {
+  const { rerender } = render(<DiffReview {...coverageComparison} />);
+  expect(screen.queryByRole("button", { name: coverageTitle })).toBeNull();
+  monaco.view.getLineChanges.mockReturnValue(addedCoverageLines);
+  act(() => monaco.view.emitDiffUpdate());
+  expect(coverageLaunch().getAttribute("aria-expanded")).toBe("false");
+  expect(coverageLaunch().hasAttribute("aria-controls")).toBe(false);
+  rerender(<DiffReview {...coverageComparison} path="src/rate.properties" />);
+  expect(screen.queryByRole("button", { name: coverageTitle })).toBeNull();
+  rerender(<DiffReview {...coverageComparison} coverageTarget={undefined} />);
+  expect(screen.queryByRole("button", { name: coverageTitle })).toBeNull();
+  monaco.view.getLineChanges.mockReturnValue([
+    { modifiedStartLineNumber: 1, modifiedEndLineNumber: 0 },
+  ]);
+  rerender(<DiffReview {...coverageComparison} after="" />);
+  expect(screen.queryByRole("button", { name: coverageTitle })).toBeNull();
+});
+
+it("表示した本文の版で一度だけ計測し、差分の追加行だけを実行済み・未実行・未記録に分類する", async () => {
+  const pending = deferred<typeof coverageResult>();
+  const invoke = vi.fn().mockReturnValueOnce(pending.promise);
+  const { user } = await openCoverage(invoke);
+  const panel = screen.getByRole("region", { name: coverageTitle });
+  expect(coverageLaunch().getAttribute("aria-expanded")).toBe("true");
+  expect(coverageLaunch().getAttribute("aria-controls")).toBe(panel.id);
+  const run = measureCoverage();
+  await user.click(run);
+  expect(run.getAttribute("aria-disabled")).toBe("true");
+  expect(coveragePanel().getByText("計測中…")).toBeTruthy();
+  await user.click(run);
+  await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  const checksum = createHash("sha256")
+    .update(coverageComparison.after.split("\r").join(""))
+    .digest("hex");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "measureReviewCoverage",
+    "billing",
+    "src/rate.ts",
+    "working-tree",
+    checksum,
+    expect.stringMatching(/^[0-9a-f-]{36}$/),
+  );
+
+  monaco.view.getLineChanges.mockReturnValue(null);
+  await act(async () => pending.resolve(coverageResult));
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  monaco.view.getLineChanges.mockReturnValue(addedCoverageLines);
+  act(() => monaco.view.emitDiffUpdate());
+  const results = coveragePanel().getByRole("list", {
+    name: "追加行の計測結果",
+  });
+  expect(
+    within(results)
+      .getAllByRole("listitem")
+      .map((entry) => entry.textContent),
+  ).toEqual(["実行済みの追加行 1, 4", "未実行の追加行 3", "未記録の追加行 2"]);
+  expect(run.getAttribute("aria-disabled")).toBe("false");
+  const decorations =
+    monaco.modifiedPane.createDecorationsCollection.mock.results[0].value;
+  expect(decorations.set).toHaveBeenCalledExactlyOnceWith(
+    [
+      [1, "covered", "実行済みの追加行"],
+      [4, "covered", "実行済みの追加行"],
+      [3, "uncovered", "未実行の追加行"],
+      [2, "unrecorded", "未記録の追加行"],
+    ].map(([line, status, tooltip]) => ({
+      range: {
+        startLineNumber: line,
+        endLineNumber: line,
+        startColumn: 1,
+        endColumn: 1,
+      },
+      options: {
+        isWholeLine: true,
+        linesDecorationsClassName: `grove-coverage-${status}`,
+        linesDecorationsTooltip: tooltip,
+      },
+    })),
+  );
+  await user.click(coverageLaunch());
+  expect(screen.queryByRole("region", { name: coverageTitle })).toBeNull();
+  expect(decorations.clear).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it.for([
+  {
+    result: { kind: "busy" },
+    message: "このセッションで実行中の処理を停止してから計測してください。",
+  },
+  { result: { kind: "unsupportedVersion" }, message: /Vitest 4\.1 以降/ },
+  {
+    result: { kind: "reportMissing" },
+    message: /今回の LCOV レポートを読み込めませんでした/,
+  },
+  {
+    result: { ...coverageResult, path: "src/alternate.ts" },
+    message: /表示中の版と作業ツリーの一致を確認できません/,
+  },
+  {
+    result: {
+      ...coverageResult,
+      report: "SF:src/rate.ts\nDA:wrong\nend_of_record",
+    },
+    message: /今回の LCOV レポートを読み込めませんでした/,
+  },
+  {
+    result: { ...coverageResult, report: "# comment\n".repeat(250_001) },
+    message: /LCOV レポートが読み込み上限を超えています/,
+  },
+])(
+  "失敗時に結果を出さず原因を表示する（$message）",
+  async ({ result, message }) => {
+    const invoke = vi.fn().mockResolvedValueOnce(result);
+    const { user } = await openCoverage(invoke);
+    await user.click(measureCoverage());
+    expect((await coveragePanel().findByRole("alert")).textContent).toMatch(
+      message,
+    );
+    expect(coveragePanel().queryByRole("list")).toBeNull();
+    expect(
+      monaco.modifiedPane.createDecorationsCollection,
+    ).not.toHaveBeenCalled();
+    expect(measureCoverage().getAttribute("aria-disabled")).toBe("false");
+  },
+);
+
+it("再計測の開始で以前の塗り分けを消し、通信が失敗しても古い結果を復元しない", async () => {
+  const unrecorded = {
+    ...coverageResult,
+    report: "SF:other.ts\nDA:1,8\nend_of_record",
+  };
+  const failure = deferred<void>();
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce(unrecorded)
+    .mockImplementationOnce(async () => {
+      await failure.promise;
+      throw Error("IPC unavailable");
+    });
+  const { user } = await openCoverage(invoke);
+  await user.click(measureCoverage());
+  expect(await coveragePanel().findByText("未記録の追加行 1–4")).toBeTruthy();
+  expect(coveragePanel().getAllByRole("listitem")).toHaveLength(1);
+  const decoration =
+    monaco.modifiedPane.createDecorationsCollection.mock.results[0].value;
+  await user.click(measureCoverage());
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  expect(decoration.clear).toHaveBeenCalledOnce();
+  await act(async () => failure.resolve());
+  expect(coveragePanel().getByRole("alert").textContent).toContain(
+    "Vitest の実行に失敗しました",
+  );
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+});
+
+it("停止要求に失敗したら同じ計測を停止し直せ、停止中に計測結果が届いても表示しない", async () => {
+  const pending = deferred<typeof coverageResult>();
+  const invoke = vi
+    .fn()
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(Error("transport"))
+    .mockResolvedValueOnce(undefined);
+  const { user } = await openCoverage(invoke);
+  await user.click(measureCoverage());
+  await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  await user.click(stopCoverage());
+  expect((await coveragePanel().findByRole("alert")).textContent).toBe(
+    "停止を要求できませんでした。",
+  );
+  expect(stopCoverage().disabled).toBe(false);
+  await user.click(stopCoverage());
+  expect(coveragePanel().getByText("停止中…")).toBeTruthy();
+  expect(stopCoverage().disabled).toBe(true);
+  const nonce: unknown = invoke.mock.calls[0][5];
+  expect(invoke.mock.calls.slice(1)).toEqual([
+    ["cancelReviewCoverage", "billing", nonce],
+    ["cancelReviewCoverage", "billing", nonce],
+  ]);
+  await act(async () => pending.resolve(coverageResult));
+  expect(coveragePanel().getByRole("alert").textContent).toBe(
+    "計測を中断しました。",
+  );
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  expect(measureCoverage().getAttribute("aria-disabled")).toBe("false");
+});
+
+it("表示している本文の識別子を求めている途中でも停止でき、Vitest の起動を要求しない", async () => {
+  const hashing = deferred<ArrayBuffer>();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  const { user } = await openCoverage(invoke);
+  vi.stubGlobal("crypto", {
+    randomUUID: () => webcrypto.randomUUID(),
+    subtle: { digest: () => hashing.promise },
+  });
+  await user.click(measureCoverage());
+  expect(invoke).not.toHaveBeenCalled();
+  await user.click(stopCoverage());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "cancelReviewCoverage",
+    "billing",
+    expect.any(String),
+  );
+  await act(async () => hashing.resolve(new ArrayBuffer(32)));
+  expect(coveragePanel().getByRole("alert").textContent).toBe(
+    "計測を中断しました。",
+  );
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it.for(["変更前", "変更後", "別セッション"] as const)(
+  "%sへ表示が切り替わると古い計測を止め、前の結果を次の表示に持ち込まない",
+  async (changed) => {
+    const pending = deferred<typeof coverageResult>();
+    const invoke = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(undefined);
+    const { user, view } = await openCoverage(invoke);
+    await user.click(measureCoverage());
+    await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    const nextComparison = {
+      ...coverageComparison,
+      ...(changed === "変更前" ? { before: "changed base\n" } : {}),
+      ...(changed === "変更後" ? { after: "changed target\n" } : {}),
+      ...(changed === "別セッション"
+        ? { session: "shipping", revisionKey: "shipping/current/rate.ts" }
+        : {}),
+    };
+    view.rerender(<DiffReview {...nextComparison} />);
+    expect(screen.queryByRole("region", { name: coverageTitle })).toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith(
+      "cancelReviewCoverage",
+      "billing",
+      invoke.mock.calls[0][5],
+    );
+    await user.click(coverageLaunch());
+    await act(async () => pending.resolve(coverageResult));
+    expect(coveragePanel().queryByRole("list")).toBeNull();
+    expect(coveragePanel().queryByRole("alert")).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("識別子の計算中にパネルを閉じたら、その後に計算が完了しても計測を起動しない", async () => {
+  const hashing = deferred<ArrayBuffer>();
+  const invoke = vi.fn().mockRejectedValueOnce(Error("already closed"));
+  const { user } = await openCoverage(invoke);
+  vi.stubGlobal("crypto", {
+    randomUUID: () => webcrypto.randomUUID(),
+    subtle: { digest: () => hashing.promise },
+  });
+  await user.click(measureCoverage());
+  await user.click(coverageLaunch());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "cancelReviewCoverage",
+    "billing",
+    expect.any(String),
+  );
+  await user.click(coverageLaunch());
+  await act(async () => hashing.resolve(new ArrayBuffer(32)));
+  expect(coveragePanel().queryByRole("alert")).toBeNull();
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it("終了した計測の停止応答が遅れて失敗しても、やり直した計測を止めない", async () => {
+  const oldRun = deferred<typeof coverageResult>();
+  const delayedStop = deferred<void>();
+  const newRun = deferred<typeof coverageResult>();
+  const invoke = vi
+    .fn()
+    .mockReturnValueOnce(oldRun.promise)
+    .mockImplementationOnce(async () => {
+      await delayedStop.promise;
+      throw Error("old stop failed");
+    })
+    .mockReturnValueOnce(newRun.promise);
+  const { user } = await openCoverage(invoke);
+  await user.click(measureCoverage());
+  await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  await user.click(stopCoverage());
+  await act(async () => oldRun.resolve(coverageResult));
+  expect(coveragePanel().getByRole("alert").textContent).toBe(
+    "計測を中断しました。",
+  );
+  await user.click(measureCoverage());
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(3));
+  expect(invoke.mock.calls[2][5]).not.toBe(invoke.mock.calls[0][5]);
+  await act(async () => delayedStop.resolve());
+  expect(coveragePanel().getByText("計測中…")).toBeTruthy();
+  expect(coveragePanel().queryByRole("alert")).toBeNull();
+  await act(async () => newRun.resolve(coverageResult));
+  expect(coveragePanel().getByText("実行済みの追加行 1, 4")).toBeTruthy();
+});
+
+it("パネルを閉じた後に計測が失敗しても、開き直したパネルには前のエラーを出さない", async () => {
+  const pending = deferred<void>();
+  const invoke = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      await pending.promise;
+      throw Error("failed before reopened");
+    })
+    .mockResolvedValueOnce(undefined);
+  const { user } = await openCoverage(invoke);
+  await user.click(measureCoverage());
+  await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  await user.click(coverageLaunch());
+  await user.click(coverageLaunch());
+  await act(async () => pending.resolve());
+  expect(coveragePanel().queryByRole("alert")).toBeNull();
+  expect(coveragePanel().queryByRole("list")).toBeNull();
+  expect(measureCoverage().getAttribute("aria-disabled")).toBe("false");
 });

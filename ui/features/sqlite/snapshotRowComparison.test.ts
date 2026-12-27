@@ -246,3 +246,118 @@ it("符号化が異なるコピーも、元のバイト数が上限内なら比�
     counts: { added: 0, changed: 1, removed: 0 },
   });
 });
+
+it("主キーを持たない比較元と、仮想の生成列を持つ比較先は理由を区別する", () => {
+  const normal = "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount);";
+  expect(compare("CREATE TABLE orders (id INTEGER, amount);", normal)).toEqual({
+    kind: "missingKey",
+    side: "before",
+  });
+  expect(
+    compare(
+      normal,
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount AS (id + 1) VIRTUAL);",
+    ),
+  ).toEqual({ kind: "unsupportedColumns", side: "after" });
+  expect(
+    compare(
+      normal,
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount AS (id + 1) STORED);",
+    ),
+  ).toMatchObject({ kind: "compared", changes: [] });
+});
+
+it("どちらのコピーも上限内でも両方の列名を合わせて25列なら未比較になる", () => {
+  const schema = (columns: string[]) =>
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, " + columns.join(", ") + ");";
+  const oldColumns = Array.from({ length: 12 }, (_, index) => "prior_" + index);
+  const newColumns = Array.from({ length: 12 }, (_, index) => "next_" + index);
+  expect(
+    compare(schema(oldColumns), schema(newColumns.slice(1))),
+  ).toMatchObject({
+    kind: "compared",
+    columns: ["id", ...oldColumns, ...newColumns.slice(1)],
+  });
+  expect(compare(schema(oldColumns), schema(newColumns))).toEqual({
+    kind: "columnLimit",
+  });
+});
+
+it("同じ符号化なら不正な文字列の主キーをバイト単位で比較し、符号化が異なる場合は未比較にする", () => {
+  const schema = "CREATE TABLE orders (id TEXT PRIMARY KEY, amount);";
+  const damaged =
+    schema + "INSERT INTO orders VALUES (CAST(X'FF' AS TEXT), 11);";
+  expect(
+    compare(damaged, damaged + "UPDATE orders SET amount = 12;"),
+  ).toMatchObject({
+    kind: "compared",
+    counts: { added: 0, changed: 1, removed: 0 },
+    changes: [
+      {
+        kind: "changed",
+        before: [
+          { type: "text", value: { kind: "invalidText" } },
+          { type: "integer", value: "11" },
+        ],
+        after: [
+          { type: "text", value: { kind: "invalidText" } },
+          { type: "integer", value: "12" },
+        ],
+        changedColumns: [1],
+      },
+    ],
+  });
+  expect(compare(damaged, "PRAGMA encoding = 'UTF-16be'; " + schema)).toEqual({
+    kind: "incompatibleEncoding",
+  });
+});
+
+it("長い主キーでも先頭と末尾を表示し、表示上限で文字を壊さない", () => {
+  const textStart = "a".repeat(23);
+  const textEnd = "z".repeat(22);
+  const text = textStart + "🚀" + "中間".repeat(20) + "🚀" + textEnd;
+  const schema = "CREATE TABLE orders (id PRIMARY KEY, amount);";
+  const source =
+    schema +
+    `INSERT INTO orders VALUES ('${text}', 3),
+    (X'112233445566778800010299aabbccddeeff00', 4);`;
+  const result = compare(
+    source,
+    source + "UPDATE orders SET amount = amount + 1;",
+  );
+  expect(result).toMatchObject({
+    kind: "compared",
+    counts: { added: 0, changed: 2, removed: 0 },
+    changes: [
+      {
+        kind: "changed",
+        before: [
+          { keyPreview: JSON.stringify(textStart + "…" + textEnd) },
+          { value: "3" },
+        ],
+      },
+      {
+        kind: "changed",
+        before: [
+          { keyPreview: "X'1122334455667788…99AABBCCDDEEFF00'" },
+          { value: "4" },
+        ],
+      },
+    ],
+  });
+});
+
+it("比較を開始してから値の合計が上限を超えた場合は該当するコピーを伝える", () => {
+  const schema = "CREATE TABLE orders (id INTEGER PRIMARY KEY, payload);";
+  const larger =
+    schema +
+    "INSERT INTO orders VALUES (1, zeroblob(4194304)), (2, zeroblob(4194305));";
+  expect(compare(larger, schema)).toEqual({
+    kind: "valueLimit",
+    side: "before",
+  });
+  expect(compare(schema, larger)).toEqual({
+    kind: "valueLimit",
+    side: "after",
+  });
+});

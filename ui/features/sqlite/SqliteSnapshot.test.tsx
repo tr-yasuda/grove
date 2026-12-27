@@ -17,6 +17,10 @@ import type {
   SnapshotWorkerReply,
   SnapshotTablePreview,
 } from "./snapshot.worker.ts";
+import type {
+  RowComparisonReply,
+  RowDifferences,
+} from "./snapshotRowComparison.ts";
 
 const workers: ControlledWorker[] = [];
 
@@ -112,6 +116,401 @@ function snapshot(props: Partial<ComponentProps<typeof SqliteSnapshot>> = {}) {
 
 const tablePicker = () => screen.getByRole("combobox", { name: "テーブル" });
 const tableRows = () => screen.queryByRole("region", { name: "テーブルの行" });
+
+it("絞り込み中の表を選んでコピー全体を比較し、格納型や欠けた列を見分ける", async () => {
+  const user = userEvent.setup();
+  const before = Uint8Array.of(1).buffer;
+  const after = Uint8Array.of(2).buffer;
+  const invoke = vi.fn<Window["grove"]["invoke"]>().mockResolvedValue({
+    kind: "sqlite",
+    before,
+    after,
+  } satisfies SnapshotPairRead);
+  vi.stubGlobal("grove", { invoke });
+  render(snapshot());
+  const [browser] = workers;
+  const table = { ...preview(["未処理"]), columns: ["状態"] };
+  const opener = screen.getByRole<HTMLButtonElement>("button", {
+    name: "行を比較",
+  });
+  expect(opener.disabled).toBe(true);
+  opened(browser, table);
+  await user.selectOptions(tablePicker(), "items");
+  browser.reply({ kind: "table", table });
+  await user.click(screen.getByText("行を絞り込む"));
+  const value = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "値",
+  });
+  await user.type(value, "未処理");
+  await user.click(screen.getByRole("button", { name: "絞り込む" }));
+  browser.reply({ kind: "table", table });
+  await user.click(opener);
+  const dialog = within(
+    screen.getByRole("dialog", { name: "SQLite の行比較" }),
+  );
+  expect(dialog.getByText("items")).toBeDefined();
+  const picker = dialog.getByRole("combobox", { name: "比較先" });
+  expect(document.activeElement).toBe(picker);
+  await user.selectOptions(picker, "after.db");
+  await user.click(dialog.getByRole("button", { name: "比較を実行" }));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "sqliteSnapshotPair",
+    "orders-session",
+    "orders.sqlite",
+    "after.db",
+  );
+  const comparison = workers[1];
+  expect(comparison.postMessage).toHaveBeenCalledExactlyOnceWith(
+    { kind: "compareRows", tableId: "items", before, after },
+    [before, after],
+  );
+  const editedKey = {
+    type: "blob",
+    value: { bytes: 1 },
+    keyPreview: "X'01'",
+  } as const;
+  const deletedKey = {
+    type: "blob",
+    value: { bytes: 1 },
+    keyPreview: "X'02'",
+  } as const;
+  const insertedKey = {
+    type: "blob",
+    value: { bytes: 1 },
+    keyPreview: "X'03'",
+  } as const;
+  await act(async () =>
+    comparison.reply({
+      kind: "rowsCompared",
+      comparison: {
+        kind: "compared",
+        columns: ["id", "状態", "金額", "備考"],
+        keyColumns: [0],
+        counts: { added: 1, changed: 1, removed: 1 },
+        changes: [
+          {
+            kind: "changed",
+            before: [
+              editedKey,
+              { type: "text", value: "未処理\0担当" },
+              { type: "integer", value: "1" },
+              null,
+            ],
+            after: [
+              editedKey,
+              { type: "text", value: "処理済み" },
+              { type: "real", value: "1" },
+              { type: "null", value: null },
+            ],
+            changedColumns: [1, 2, 3],
+          },
+          {
+            kind: "removed",
+            before: [
+              deletedKey,
+              { type: "text", value: { kind: "invalidText" } },
+              { type: "integer", value: "3" },
+              null,
+            ],
+            after: null,
+            changedColumns: [],
+          },
+          {
+            kind: "added",
+            before: null,
+            after: [
+              insertedKey,
+              { type: "text", value: "新規" },
+              { type: "integer", value: "8" },
+              { type: "null", value: null },
+            ],
+            changedColumns: [],
+          },
+        ],
+      } satisfies RowDifferences,
+    }),
+  );
+  expect(comparison.terminate).toHaveBeenCalledOnce();
+  expect(dialog.getByText("追加 1 行・変更 1 行・削除 1 行")).toBeDefined();
+  const diff = within(dialog.getByRole("list", { name: "行の差分" }));
+  const details = within(
+    dialog.getByRole("table", { name: "選択した行の差分" }),
+  );
+  expect(
+    details.getByRole("rowheader", { name: /^id\s*主キー$/ }),
+  ).toBeDefined();
+  expect(
+    details.getByRole("rowheader", { name: /^金額\s*変更$/ }),
+  ).toBeDefined();
+  const amount = within(details.getByRole("row", { name: /^金額/ }));
+  const [beforeAmount, afterAmount] = amount.getAllByRole("cell");
+  expect(within(beforeAmount).getByText("INTEGER")).toBeDefined();
+  expect(within(afterAmount).getByText("REAL")).toBeDefined();
+  expect(within(beforeAmount).getByText("1")).toBeDefined();
+  expect(within(afterAmount).getByText("1")).toBeDefined();
+  expect(details.getByText("未処理\\0担当")).toBeDefined();
+  expect(details.getByRole("cell", { name: "列なし" })).toBeDefined();
+  expect(details.getByRole("cell", { name: "NULL" })).toBeDefined();
+  expect(
+    details.getAllByRole("cell", { name: /^BLOB \(1 B\)\s*X'01'$/ }),
+  ).toHaveLength(2);
+  const deleted = diff.getByRole("button", { name: /^削除\s*X'02'$/ });
+  await user.click(deleted);
+  expect(deleted.getAttribute("aria-pressed")).toBe("true");
+  expect(details.getAllByRole("cell", { name: "行なし" })).toHaveLength(4);
+  expect(
+    details.getByRole("cell", { name: /不正な符号化の文字列/ }),
+  ).toBeDefined();
+  await user.click(diff.getByRole("button", { name: /^追加\s*X'03'$/ }));
+  expect(details.getByText("新規")).toBeDefined();
+  await user.click(dialog.getByText("閉じる"));
+  expect(document.activeElement).toBe(opener);
+  expect(value.value).toBe("未処理");
+  expect(screen.getByRole("cell", { name: "未処理" })).toBeDefined();
+});
+
+it("行比較を中止すると遅れて届いた結果を表示せず、再試行で差分なしと未比較を区別する", async () => {
+  const user = userEvent.setup();
+  const invoke = vi.fn<Window["grove"]["invoke"]>().mockResolvedValue({
+    kind: "sqlite",
+    before: Uint8Array.of(1).buffer,
+    after: Uint8Array.of(2).buffer,
+  } satisfies SnapshotPairRead);
+  vi.stubGlobal("grove", { invoke });
+  render(snapshot());
+  opened(workers[0]);
+  await user.click(screen.getByRole("button", { name: "行を比較" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "SQLite の行比較" }),
+  );
+  await user.selectOptions(
+    dialog.getByRole("combobox", { name: "比較先" }),
+    "after.db",
+  );
+  const compare = dialog.getByRole("button", { name: "比較を実行" });
+  await user.click(compare);
+  const old = workers[1];
+  const late = old.pendingReply();
+  await user.click(dialog.getByRole("button", { name: "中止" }));
+  expect(old.terminate).toHaveBeenCalledOnce();
+  expect(dialog.getByRole("status").textContent).toBe("比較を中止しました。");
+  await user.click(compare);
+  await act(async () => {
+    workers[2].reply({
+      kind: "rowsCompared",
+      comparison: { kind: "missingKey", side: "after" },
+    });
+    late({
+      kind: "rowsCompared",
+      comparison: { kind: "rowLimit", side: "before" },
+    });
+  });
+  expect(dialog.getByRole("alert").textContent).toMatch(
+    /^比較先.*主キーがありません/,
+  );
+  expect(dialog.queryByRole("list", { name: "行の差分" })).toBeNull();
+  await user.click(compare);
+  await act(async () =>
+    workers[3].reply({
+      kind: "rowsCompared",
+      comparison: {
+        kind: "compared",
+        columns: ["id"],
+        keyColumns: [0],
+        counts: { added: 0, changed: 0, removed: 0 },
+        changes: [],
+      },
+    }),
+  );
+  expect(dialog.getByRole("status").textContent).toBe("行に差分がありません。");
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  [{ kind: "failed" }, /^行を比較できませんでした/],
+  [{ kind: "keyMismatch" }, /^主キーの定義が一致しない/],
+  [{ kind: "columnLimit" }, /24列を超える/],
+  [{ kind: "incompatibleEncoding" }, /符号化が異なるコピーに不正な文字列/],
+  [{ kind: "unavailableTable", side: "before" }, /^比較元.*同名のテーブル/],
+  [{ kind: "nullKey", side: "after" }, /^比較先.*主キーに NULL/],
+  [{ kind: "duplicateKey", side: "before" }, /^比較元.*同じ主キーの行が複数/],
+  [{ kind: "unsupportedColumns", side: "after" }, /^比較先.*仮想の生成列/],
+  [{ kind: "unsupportedCollation", side: "before" }, /^比較元.*照合順序/],
+  [{ kind: "rowLimit", side: "after" }, /^比較先.*2,000行/],
+  [
+    { kind: "valueLimit", side: "after" },
+    /^比較先.*文字列と BLOB が合計 8 MiB/,
+  ],
+] satisfies [RowComparisonReply, RegExp][])(
+  "行比較を完了できない場合は %j の理由を表示する",
+  async (comparison, reason) => {
+    const invoke = vi.fn<Window["grove"]["invoke"]>().mockResolvedValue({
+      kind: "sqlite",
+      before: Uint8Array.of(1).buffer,
+      after: Uint8Array.of(2).buffer,
+    } satisfies SnapshotPairRead);
+    vi.stubGlobal("grove", { invoke });
+    render(snapshot());
+    opened(workers[0]);
+    fireEvent.click(screen.getByRole("button", { name: "行を比較" }));
+    const dialog = within(
+      screen.getByRole("dialog", { name: "SQLite の行比較" }),
+    );
+    fireEvent.change(dialog.getByRole("combobox", { name: "比較先" }), {
+      target: { value: "after.db" },
+    });
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: "比較を実行" })),
+    );
+    await act(async () =>
+      workers[1].reply({ kind: "rowsCompared", comparison }),
+    );
+    expect(dialog.getByRole("alert").textContent).toMatch(reason);
+    expect(dialog.queryByRole("list", { name: "行の差分" })).toBeNull();
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", { name: "比較を実行" })
+        .disabled,
+    ).toBe(false);
+  },
+);
+
+it("行比較の読み取りでコピーが変わった場合と解析が時間切れになった場合を区別する", async () => {
+  vi.useFakeTimers();
+  const invoke = vi
+    .fn<Window["grove"]["invoke"]>()
+    .mockResolvedValueOnce({
+      kind: "invalid",
+      side: "before",
+    } satisfies SnapshotPairRead)
+    .mockResolvedValueOnce({
+      kind: "changed",
+      side: "both",
+    } satisfies SnapshotPairRead)
+    .mockResolvedValueOnce({
+      kind: "sqlite",
+      before: Uint8Array.of(1).buffer,
+      after: Uint8Array.of(2).buffer,
+    } satisfies SnapshotPairRead);
+  vi.stubGlobal("grove", { invoke });
+  render(snapshot());
+  opened(workers[0]);
+  fireEvent.click(screen.getByRole("button", { name: "行を比較" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "SQLite の行比較" }),
+  );
+  fireEvent.change(dialog.getByRole("combobox", { name: "比較先" }), {
+    target: { value: "after.db" },
+  });
+  const compare = dialog.getByRole("button", { name: "比較を実行" });
+  await act(async () => fireEvent.click(compare));
+  expect(workers).toHaveLength(1);
+  expect(dialog.getByRole("alert").textContent).toMatch(
+    /^比較元.*別の静止コピー/,
+  );
+  await act(async () => fireEvent.click(compare));
+  expect(workers).toHaveLength(1);
+  expect(dialog.getByRole("alert").textContent).toMatch(
+    /^比較元と比較先.*コピーの作成が完了してから/,
+  );
+  await act(async () => fireEvent.click(compare));
+  const comparison = workers[1];
+  await act(() => vi.advanceTimersByTimeAsync(7_999));
+  expect(dialog.getByRole("status").textContent).toBe("比較しています…");
+  expect(comparison.terminate).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "比較が時間内に終わりませんでした。",
+  );
+  expect(comparison.terminate).toHaveBeenCalledOnce();
+  expect(screen.getByRole("cell", { name: "注文" })).toBeDefined();
+});
+
+it("行の差分は総数を保持して先頭100行を表示し、省略した件数を知らせる", async () => {
+  const invoke = vi.fn<Window["grove"]["invoke"]>().mockResolvedValue({
+    kind: "sqlite",
+    before: Uint8Array.of(1).buffer,
+    after: Uint8Array.of(2).buffer,
+  } satisfies SnapshotPairRead);
+  vi.stubGlobal("grove", { invoke });
+  render(snapshot());
+  opened(workers[0]);
+  fireEvent.click(screen.getByRole("button", { name: "行を比較" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "SQLite の行比較" }),
+  );
+  fireEvent.change(dialog.getByRole("combobox", { name: "比較先" }), {
+    target: { value: "after.db" },
+  });
+  await act(async () =>
+    fireEvent.click(dialog.getByRole("button", { name: "比較を実行" })),
+  );
+  await act(async () =>
+    workers[1].reply({
+      kind: "rowsCompared",
+      comparison: {
+        kind: "compared",
+        columns: ["id"],
+        keyColumns: [0],
+        counts: { added: 103, changed: 0, removed: 0 },
+        changes: Array.from({ length: 100 }, (_, index) => ({
+          kind: "added",
+          before: null,
+          after: [{ type: "integer", value: String(index + 1) }],
+          changedColumns: [],
+        })),
+      },
+    }),
+  );
+  expect(dialog.getByText("追加 103 行・変更 0 行・削除 0 行")).toBeDefined();
+  expect(dialog.getByText("差分 3 行の表示を省略しています。")).toBeDefined();
+  const list = within(dialog.getByRole("list", { name: "行の差分" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(100);
+});
+
+it("行を表示できる場合は実行計画がなくても行を保持し、絞り込み後の計画に切り替わる", async () => {
+  const user = userEvent.setup();
+  render(snapshot());
+  const [worker] = workers;
+  opened(worker);
+  await user.click(screen.getByText("行の実行計画"));
+  expect(
+    screen.getByText("行は取得できましたが、実行計画を表示できません。"),
+  ).toBeDefined();
+  expect(screen.getByRole("cell", { name: "注文" })).toBeDefined();
+  await user.click(screen.getByText("行を絞り込む"));
+  await user.type(screen.getByRole("textbox", { name: "値" }), "確定");
+  await user.click(screen.getByRole("button", { name: "絞り込む" }));
+  expect(screen.queryByText("行の実行計画")).toBeNull();
+  worker.reply({
+    kind: "table",
+    table: {
+      ...preview(["確定"]),
+      plan: [
+        {
+          id: 3,
+          parent: 0,
+          detail: "SEARCH snapshot_row USING INDEX label\u2028index",
+        },
+        { id: 6, parent: 3, detail: "SCAN filter" },
+        { id: 7, parent: 0, detail: "USE TEMP B-TREE FOR ORDER BY" },
+      ],
+    },
+  });
+  await user.click(screen.getByText("行の実行計画"));
+  expect(
+    screen.getByText(/表示用の SELECT に対する SQLite の計画/),
+  ).toBeDefined();
+  const search = screen.getByText(
+    '"SEARCH snapshot_row USING INDEX label\\u{2028}index"',
+  );
+  const group = search.closest("li");
+  if (!group) throw Error("実行計画の親ステップがありません。");
+  expect(within(group).getByText("SCAN filter")).toBeDefined();
+  expect(within(group).queryByText("USE TEMP B-TREE FOR ORDER BY")).toBeNull();
+  expect(screen.getByText("USE TEMP B-TREE FOR ORDER BY")).toBeDefined();
+  expect(screen.getByRole("cell", { name: "確定" })).toBeDefined();
+});
 
 it("NULL の絞り込みを解除すると全行に戻り、別の型の条件を続けて指定できる", async () => {
   const user = userEvent.setup();
@@ -622,11 +1021,33 @@ it("複合キーが指す親行と省略情報を表示し、親行がなけれ�
     kind: "parentRow",
     result: {
       kind: "found",
-      table: { ...preview(["関連する商品"]), omittedColumns: true },
+      table: {
+        ...preview(["関連する商品"]),
+        omittedColumns: true,
+        plan: [
+          { id: 2, parent: 0, detail: "CO-ROUTINE source_key" },
+          { id: 5, parent: 2, detail: "SCAN snapshot_row" },
+          {
+            id: 7,
+            parent: 0,
+            detail: "SEARCH parent_row USING INTEGER PRIMARY KEY (rowid=?)",
+          },
+        ],
+      },
     },
   });
   expect(dialog().getByRole("cell", { name: "関連する商品" })).toBeDefined();
   expect(dialog().getByText("一部の列を省略しています。")).toBeDefined();
+  await user.click(dialog().getByText("行の実行計画"));
+  expect(
+    dialog().getByText(
+      "snapshot_row は子テーブル、parent_row は親テーブルの別名です。",
+    ),
+  ).toBeDefined();
+  expect(dialog().getByText("SCAN snapshot_row")).toBeDefined();
+  expect(
+    dialog().getByText("SEARCH parent_row USING INTEGER PRIMARY KEY (rowid=?)"),
+  ).toBeDefined();
   await user.click(dialog().getByRole("button", { name: "子行に戻る" }));
   await user.click(second);
   expect(workers[2].postMessage).toHaveBeenCalledWith(

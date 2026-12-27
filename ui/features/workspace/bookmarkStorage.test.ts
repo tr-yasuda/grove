@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -109,7 +110,9 @@ it.each([{ unexpected: {} }, { unexpected: ["valid.ts", 55] }])(
     const { database, transaction, store, read } = browserDatabase(unexpected);
     const result = sessionBookmarks("alpha", { path: "new.ts", add: true });
     await Promise.all([
-      expect(result).rejects.toThrow("Bookmark transaction aborted"),
+      expect(result).rejects.toThrow(
+        errorWithMessage("Bookmark transaction aborted"),
+      ),
       read(),
     ]);
     expect(transaction.abort).toHaveBeenCalledOnce();
@@ -140,7 +143,9 @@ it("他の画面が接続を塞いだ場合は失敗を返し、後から開い�
   const { database, request } = browserDatabase(["old.ts"]);
   const result = sessionBookmarks("alpha");
   request.onblocked?.();
-  await expect(result).rejects.toThrow("Bookmark database is blocked");
+  await expect(result).rejects.toThrow(
+    errorWithMessage("Bookmark database is blocked"),
+  );
   request.onsuccess?.();
   expect(database.transaction).not.toHaveBeenCalled();
   expect(database.close).toHaveBeenCalledOnce();
