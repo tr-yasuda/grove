@@ -22,6 +22,7 @@ import {
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
+import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import {
   languageServerConfiguration,
@@ -271,6 +272,9 @@ const requestSchemas = {
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
+  previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
+  runGradleDependencies: z.tuple([sessionId, z.uuid()]),
+  cancelGradleConfirmation: z.tuple([sessionId, z.uuid()]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([
     sessionId,
@@ -278,6 +282,7 @@ const requestSchemas = {
     taskKeySchema,
     gitRevision,
     taskKeySchema.optional(),
+    z.uuid().optional(),
   ]),
   quintChecks: z.tuple([sessionId, checkoutPath, invariantName]),
   inspect: sessionRequest,

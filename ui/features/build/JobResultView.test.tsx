@@ -309,3 +309,35 @@ it("自分の履歴から現在のタスクと作業先を確認してから再�
   );
   expect(onTaskRerun).toHaveBeenCalledOnce();
 });
+
+it("Gradle のツリーを先頭から読み、起動出力を履歴から展開できる", () => {
+  const startup = "Welcome to Gradle\n\n> Task :app:dependencies\n\n";
+  const graph =
+    "Project ':app'\n+--- demo:common:1 -> 2\n\\--- demo:missing:1 FAILED\n";
+  const reportEvent: Entry = {
+    ...event,
+    jobResult: {
+      command: "../gradlew dependencies",
+      state: "completed",
+      locations: [],
+      revision,
+      gradleDependencies: {
+        query: { modulePath: "app" },
+        stdout: startup + graph,
+        stdoutTruncated: false,
+        stderr: "",
+        stderrTruncated: false,
+        resolutionFailed: true,
+      },
+    },
+  };
+  render(<ActivityLog events={[reportEvent]} filter="Tools" />);
+  expect(screen.getByRole("region", { name: "標準出力" }).textContent).toBe(
+    graph,
+  );
+  const startupDisclosure = screen.getByText("Gradle の起動出力");
+  expect(startupDisclosure.closest("details")?.open).toBe(false);
+  fireEvent.click(startupDisclosure);
+  expect(startupDisclosure.closest("details")?.open).toBe(true);
+  expect(screen.getByText(/Welcome to Gradle/u).textContent).toBe(startup);
+});
