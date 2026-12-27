@@ -49,14 +49,14 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.diagram                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.findusages.ml                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.flyway                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.gradle                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.gradle                           | 中核・部分対応 | モジュール別タスク、依存経路、採用版の調査           |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.groovy.scripting                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.hibernate                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | [構文・型検査](java.md)と実行・デバッグ              |
+| com.intellij.java                             | 中核・部分対応 | [構文・型検査](java.md)、実行・行と例外での停止      |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

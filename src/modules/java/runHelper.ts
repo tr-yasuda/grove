@@ -15,14 +15,19 @@ import javax.tools.*;
 
 class GroveJavaRun {
   private static final int MAX_FRAMES = 12;
+  private static final int STACK_SCAN_BATCH_FRAMES = 64;
   private static final int MAX_VARIABLES = 24;
   private static final int MAX_LABEL_UNITS = 240;
   private static final Base64.Encoder ENCODER = Base64.getEncoder();
 
   private record Program(Path classes, String mainClass, Set<String> classNames) {}
+  private record IndexedFrame(int index, StackFrame frame) {}
+  private record DebugStops(Set<Integer> lines, boolean notifyCaught, boolean notifyUncaught) {
+    boolean stopsOnExceptions() { return notifyCaught || notifyUncaught; }
+  }
 
   public static void main(String[] args) throws Exception {
-    if (!args[6].equals("\u00e9\u6f22\ud83c\udf31")) {
+    if (!args[8].equals("\u00e9\u6f22\ud83c\udf31")) {
       emit("failure", "encoding");
       return;
     }
@@ -33,6 +38,7 @@ class GroveJavaRun {
     boolean debug = args[4].equals("debug");
     Set<Integer> lines = Arrays.stream(args[5].split(","))
         .filter(line -> !line.isEmpty()).map(Integer::valueOf).collect(Collectors.toSet());
+    String[] programArgs = Arrays.copyOfRange(args, 9, args.length);
     var commands = new LinkedBlockingQueue<String>();
     Thread control = new Thread(() -> {
       try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
@@ -57,13 +63,14 @@ class GroveJavaRun {
     List<String> command = new ArrayList<>(List.of(java, "-Dfile.encoding=UTF-8", "-Xmx256m"));
     if (debug) {
       try {
-        debug(command, cwd, program, lines, Arrays.copyOfRange(args, 7, args.length), commands);
+        var stops = new DebugStops(lines, Boolean.parseBoolean(args[6]), Boolean.parseBoolean(args[7]));
+        debug(command, cwd, program, stops, programArgs, commands);
       } catch (Exception failure) {
         emit("stderr", label(failure.toString()));
         emit("failure", "debugger");
       }
     } else {
-      run(launch(command, cwd, program, Arrays.copyOfRange(args, 7, args.length)));
+      run(launch(command, cwd, program, programArgs));
     }
     while (!commands.take().equals("closed")) { }
   }
@@ -127,7 +134,7 @@ class GroveJavaRun {
     emit("exit", Integer.toString(code));
   }
 
-  private static void debug(List<String> command, Path cwd, Program program, Set<Integer> lines,
+  private static void debug(List<String> command, Path cwd, Program program, DebugStops stops,
       String[] args, BlockingQueue<String> commands) throws Exception {
     var connector = Bootstrap.virtualMachineManager().listeningConnectors().stream()
         .filter(candidate -> candidate.name().equals("com.sun.jdi.SocketListen")).findFirst().orElseThrow();
@@ -152,7 +159,7 @@ class GroveJavaRun {
     emit("online");
     try {
       target.onExit().thenRun(() -> commands.offer("target-exit"));
-      receiveEvents(vm, program, lines, commands);
+      receiveEvents(vm, program, stops, commands);
     } catch (VMDisconnectedException exited) {
     }
     int code = target.waitFor();
@@ -161,7 +168,7 @@ class GroveJavaRun {
     emit("exit", Integer.toString(code));
   }
 
-  private static void receiveEvents(VirtualMachine vm, Program program, Set<Integer> lines,
+  private static void receiveEvents(VirtualMachine vm, Program program, DebugStops stops,
       BlockingQueue<String> commands) throws Exception {
     var manager = vm.eventRequestManager();
     for (String name : program.classNames()) {
@@ -189,23 +196,48 @@ class GroveJavaRun {
               for (var pending : pendingTypes) {
                 if (applicationLoader.equals(pending.classLoader())) {
                   sourceTypes.add(pending);
-                  installBreakpoints(manager, pending, program.mainClass(), lines);
+                  installBreakpoints(manager, pending, program.mainClass(), stops);
                 }
               }
               pendingTypes.clear();
+              if (stops.stopsOnExceptions()) {
+                var exceptions = manager.createExceptionRequest(null, stops.notifyCaught(), stops.notifyUncaught());
+                exceptions.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+                exceptions.enable();
+              }
             }
           } else if (applicationLoader.equals(type.classLoader())) {
             sourceTypes.add(type);
-            installBreakpoints(manager, type, program.mainClass(), lines);
+            installBreakpoints(manager, type, program.mainClass(), stops);
           }
         }
         if (event instanceof BreakpointEvent hit) pause = hit;
-        if (event instanceof StepEvent stepped && pause == null) pause = stepped;
+        if (event instanceof StepEvent stepped && pause == null && stepping != null
+            && stepping.equals(stepped.request())) pause = stepped;
+        if (event instanceof ExceptionEvent thrown) pause = thrown;
       }
       if (pause != null) {
+        var thread = pause.thread();
+        int frameCount = thread.frameCount();
+        var visibleFrames = thread.frames(0, Math.min(MAX_FRAMES, frameCount));
+        IndexedFrame sourceFrame = null;
+        if (pause instanceof ExceptionEvent && visibleFrames.stream().noneMatch(
+            frame -> sourceTypes.contains(frame.location().declaringType()))) {
+          sourceFrame = findSourceFrame(thread, visibleFrames.size(), frameCount, sourceTypes);
+          if (sourceFrame == null) {
+            events.resume();
+            continue;
+          }
+        }
         if (stepping != null) manager.deleteEventRequest(stepping);
         stepping = null;
-        reportPause(pause, sourceTypes);
+        var frames = new ArrayList<IndexedFrame>(visibleFrames.size());
+        int firstFrames = sourceFrame == null ? visibleFrames.size() : MAX_FRAMES - 1;
+        for (int index = 0; index < firstFrames; index++) {
+          frames.add(new IndexedFrame(index, visibleFrames.get(index)));
+        }
+        if (sourceFrame != null) frames.add(sourceFrame);
+        reportPause(pause, frames, sourceTypes);
         String command = commands.take();
         if (command.equals("closed") || command.equals("target-exit")) return;
         int depth = switch (command) {
@@ -215,7 +247,7 @@ class GroveJavaRun {
           default -> 0;
         };
         if (!command.equals("continue")) {
-          stepping = manager.createStepRequest(pause.thread(), StepRequest.STEP_LINE, depth);
+          stepping = manager.createStepRequest(thread, StepRequest.STEP_LINE, depth);
           for (String prefix : List.of("java.", "javax.", "jdk.", "sun.", "com.sun.")) {
             if (program.classNames().stream().noneMatch(name -> name.startsWith(prefix)))
               stepping.addClassExclusionFilter(prefix + "*");
@@ -230,8 +262,8 @@ class GroveJavaRun {
   }
 
   private static void installBreakpoints(EventRequestManager manager, ReferenceType type, String mainClass,
-      Set<Integer> lines) throws AbsentInformationException {
-    if (lines.isEmpty() && type.name().equals(mainClass)) {
+      DebugStops stops) throws AbsentInformationException {
+    if (!stops.stopsOnExceptions() && stops.lines().isEmpty() && type.name().equals(mainClass)) {
       for (var main : type.methodsByName("main", "([Ljava/lang/String;)V")) {
         if (main.isPublic() && main.isStatic() && main.location() != null) {
           var request = breakpoint(manager, main.location());
@@ -240,7 +272,7 @@ class GroveJavaRun {
         }
       }
     }
-    for (int line : lines) {
+    for (int line : stops.lines()) {
       var locations = type.locationsOfLine(line);
       for (var location : locations) breakpoint(manager, location).enable();
       if (!locations.isEmpty()) emit("bound", Integer.toString(line));
@@ -253,16 +285,18 @@ class GroveJavaRun {
     return request;
   }
 
-  private static void reportPause(LocatableEvent event, Set<ReferenceType> sourceTypes) throws IncompatibleThreadStateException {
-    var thread = event.thread();
-    for (var frame : thread.frames(0, Math.min(MAX_FRAMES, thread.frameCount()))) {
+  private static void reportPause(LocatableEvent event, List<IndexedFrame> frames,
+      Set<ReferenceType> sourceTypes) {
+    for (var indexed : frames) {
+      var frame = indexed.frame();
       var location = frame.location();
       String type = location.declaringType().name();
       String source;
       try { source = location.sourceName(); }
       catch (AbsentInformationException absent) { source = ""; }
       emit("frame", label(type + "." + location.method().name()), label(source),
-          Integer.toString(location.lineNumber()), sourceTypes.contains(location.declaringType()) ? "1" : "0");
+          Integer.toString(location.lineNumber()), sourceTypes.contains(location.declaringType()) ? "1" : "0",
+          Integer.toString(indexed.index()));
       try {
         var visible = frame.visibleVariables();
         var selected = visible.subList(0, Math.min(MAX_VARIABLES, visible.size()));
@@ -270,7 +304,24 @@ class GroveJavaRun {
         for (var variable : selected) emit("local", label(variable.name()), label(display(values.get(variable))));
       } catch (AbsentInformationException absent) { }
     }
-    emit("paused");
+    if (event instanceof ExceptionEvent thrown) {
+      var thread = thrown.thread();
+      emit("paused", label(thrown.exception().referenceType().name()),
+          thrown.catchLocation() != null ? "1" : "0", Long.toString(thread.uniqueID()), label(thread.name()));
+    } else emit("paused");
+  }
+
+  private static IndexedFrame findSourceFrame(ThreadReference thread, int firstHiddenFrame,
+      int frameCount, Set<ReferenceType> sourceTypes) throws IncompatibleThreadStateException {
+    for (int start = firstHiddenFrame; start < frameCount; start += STACK_SCAN_BATCH_FRAMES) {
+      int count = Math.min(STACK_SCAN_BATCH_FRAMES, frameCount - start);
+      var batch = thread.frames(start, count);
+      for (int offset = 0; offset < batch.size(); offset++) {
+        var frame = batch.get(offset);
+        if (sourceTypes.contains(frame.location().declaringType())) return new IndexedFrame(start + offset, frame);
+      }
+    }
+    return null;
   }
 
   private static String display(Value value) {

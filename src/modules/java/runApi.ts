@@ -199,14 +199,14 @@ export class JavaRuns {
               );
               if (requested) requested.bound = true;
             },
-            paused: (frames) => {
+            paused: (pause) => {
               if (
                 this.runs.get(run.session) !== run ||
                 run.state.phase !== "running"
               )
                 return;
-              this.advance(run, "pause");
-              run.state.pause = { id: randomUUID(), frames };
+              this.advance(run, pause.exception ? "exceptionPause" : "pause");
+              run.state.pause = { id: randomUUID(), ...pause };
             },
             stopping: () => this.advance(run, "stop"),
           },

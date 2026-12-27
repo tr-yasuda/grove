@@ -4,6 +4,7 @@ import { ja, tr } from "../../shared/ja.ts";
 import { jobRevision } from "./jobRevision.ts";
 import { SourceLine } from "./SourceLine.tsx";
 import { TestFailureList } from "./TestFailureList.tsx";
+import { GradleDependencyReport } from "./GradleDependencyReport.tsx";
 
 const SHORT_REVISION_LENGTH = 8;
 
@@ -45,6 +46,9 @@ export function JobResultView({
           </small>
           <pre>{summary}</pre>
         </>
+      )}
+      {result.gradleDependencies && (
+        <GradleDependencyReport report={result.gradleDependencies} />
       )}
       {result.quint?.output && (
         <details open={state === "failed"}>
