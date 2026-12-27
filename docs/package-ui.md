@@ -15,6 +15,8 @@
 | [editorconfig](https://github.com/editorconfig/editorconfig-core-js)                                                                                                                             | 作業ツリー内で検査済みの設定だけを `src/modules/editor/indentation.ts` に渡す。互換APIを残した理由は下記を参照。                                                                                                                                                         |
 | [loglevel](https://github.com/pimterry/loglevel#getloggerloggername)・[zod](https://zod.dev/basics)                                                                                              | `src/platform/logger.ts` で名前付きロガーと既定レベルを使用。セッション保存失敗時は例外の種類とIDだけを記録する。`desktopRequests.ts` でIPC引数を `safeParse` してから処理する。                                                                                         |
 
+メインプロセスの [prettierTarget.ts](../src/modules/editor/prettierTarget.ts) で `package.yaml` の `prettier` キーを調べるため、配布版に `yaml` を同梱する。 同じく [Kotlin の診断](../src/modules/kotlin/compiler.ts) ではコンパイラが出力する XML を `parseXmlDocument` で解析するため、`slimdom` を同梱する。
+
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
 
 ## 更新時に注意する箇所

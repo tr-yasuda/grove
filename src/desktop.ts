@@ -84,9 +84,13 @@ export async function start() {
   );
   function resetRendererRequests() {
     service.cancelEslintChecks();
+    service.cancelKotlinChecks();
+    service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
+    service.resetReplacementPreview();
     service.cancelComposeRequests();
+    service.resetLanguageServers();
   }
   wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);
@@ -131,6 +135,11 @@ export async function start() {
         key === "stageConflict" ||
         key === "partialApply" ||
         key === "partialUndo" ||
+        key === "previewTextReplacement" ||
+        key === "applyTextReplacement" ||
+        key === "textReplacementStatus" ||
+        key === "readTextReplacementBackup" ||
+        key === "restoreTextReplacement" ||
         key === "compareWorktrees" ||
         key === "worktreeUsage" ||
         key === "inspect") &&
