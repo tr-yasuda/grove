@@ -109,10 +109,6 @@ export function FileEditor(props: FileEditorProps) {
   const structureTreeId = useId();
   const structureTreeTrigger = useRef<HTMLButtonElement>(null);
   const structureOpen = hasStructureTree && props.structureTreeOpen;
-  function closeStructure() {
-    props.setStructureTreeOpen(false);
-    editing.current?.focus();
-  }
   const [history, setHistory] = useState<{
     current: string;
     points: readonly Point[];
@@ -153,6 +149,10 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  function closeStructure() {
+    props.setStructureTreeOpen(false);
+    editing.current?.focus();
+  }
   const viewed = useRef(false);
   function markViewed() {
     viewed.current = true;
