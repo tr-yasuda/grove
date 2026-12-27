@@ -3,6 +3,7 @@ import {
   parseSnapshotFilterValue,
   type SnapshotFilter,
 } from "./snapshotFilter.ts";
+import { explainSelection, type PlanStep } from "./snapshotPlan.ts";
 
 const MAX_TABLES = 128;
 export const MAX_TABLE_ROWS = 100;
@@ -22,6 +23,7 @@ export type SnapshotCell =
   | { kind: "invalidText" };
 export type SnapshotTable = {
   definition: string;
+  plan: PlanStep[] | null;
   columns: string[];
   rows: SnapshotCell[][];
   moreRows: boolean;
@@ -111,8 +113,8 @@ export function readSnapshotColumns(database: Database, table: string) {
   return columns.map((column, index) => ({ ...column, label: labels[index] }));
 }
 
-function selectCell(column: string) {
-  const quoted = `snapshot_row.${identifier(column)}`;
+function selectCell(alias: RowSource["alias"], column: string) {
+  const quoted = `${alias}.${identifier(column)}`;
   // Bound the value before sql.js copies it from WASM. Casting INTEGER in SQL
   // keeps all 64 bits even when the renderer cannot represent it as a number.
   return `typeof(${quoted}), CASE typeof(${quoted})
@@ -203,7 +205,11 @@ export function readSnapshotTableInfo(database: Database, table: string) {
     : undefined;
 }
 
-type RowSource = { sql: string; parameters: SqlValue[] };
+type RowSource = {
+  alias: "snapshot_row" | "parent_row";
+  sql: string;
+  parameters: SqlValue[];
+};
 
 export function snapshotRowSource(
   database: Database,
@@ -253,6 +259,7 @@ export function snapshotRowSource(
   const from = `FROM main.${identifier(table)} AS snapshot_row`;
   const where = condition ? ` ${condition}` : "";
   return {
+    alias: "snapshot_row",
     sql: order
       ? `${from}${where} ORDER BY ${order}`
       : `${from} NOT INDEXED${where}`,
@@ -290,10 +297,9 @@ export function readTableSelection(
   const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
   if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
   const decoder = new TextDecoder(encoding, textDecoderOptions);
-  const statement = database.prepare(
-    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} ${source.sql} LIMIT ?`,
-    [...source.parameters, limit + 1],
-  );
+  const sql = `SELECT ${columns.map(({ name }) => selectCell(source.alias, name)).join(", ")} ${source.sql} LIMIT ?`;
+  const parameters = [...source.parameters, limit + 1];
+  const statement = database.prepare(sql, parameters);
   const rows: SnapshotCell[][] = [];
   let moreRows = false;
   try {
@@ -313,6 +319,7 @@ export function readTableSelection(
     statement.free();
   }
   return {
+    plan: explainSelection(database, sql, parameters),
     definition:
       definition.length <= MAX_DEFINITION_CHARS
         ? definition

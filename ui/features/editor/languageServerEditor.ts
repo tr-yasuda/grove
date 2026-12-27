@@ -11,6 +11,7 @@ import type {
   Feature,
   LanguageResult,
   Range,
+  SupportedFeature,
 } from "../../../src/modules/lsp/contracts.ts";
 
 const MARKER_OWNER = "grove.languageServer";
@@ -48,7 +49,7 @@ export function markLanguageProblems(
 
 export function bindLanguageProviders(
   model: editor.ITextModel,
-  features: readonly Feature[],
+  features: readonly SupportedFeature[],
   query: (
     feature: Feature,
     position: IPosition,

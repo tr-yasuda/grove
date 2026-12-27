@@ -3,6 +3,7 @@ import {
   currentStructurePath,
   filterStructureTree,
   parseStructureTree,
+  structureFromDocumentSymbols,
 } from "./structureTree.ts";
 
 it("オーバーロードの各範囲を調べ、重なる宣言では内側の名前を現在地にする", () => {
@@ -170,4 +171,77 @@ it("別の範囲にある宣言名を現在地にし、親の名前の位置で�
   expect(namesAt(34)).toEqual(["Talk", "say"]);
   expect(namesAt(37)).toEqual(["Talk"]);
   expect(namesAt(9)).toEqual(["Talk"]);
+});
+
+it("LSP で選択範囲が複数行の宣言全体でも、現在地は子の宣言に合わせる", () => {
+  const object = {
+    start: { line: 0, character: 1 },
+    end: { line: 2, character: 1 },
+  };
+  const property = {
+    start: { line: 1, character: 3 },
+    end: { line: 1, character: 9 },
+  };
+  const lineOffsets = [0, 3, 17];
+  const symbols = structureFromDocumentSymbols(
+    [
+      {
+        name: "0",
+        kind: 19,
+        range: object,
+        selectionRange: object,
+        children: [
+          {
+            name: "amount",
+            kind: 7,
+            range: property,
+            selectionRange: property,
+            children: [],
+          },
+        ],
+      },
+    ],
+    ({ line, character }) => lineOffsets[line] + character,
+  );
+  expect(currentStructurePath(symbols, 8).map(({ name }) => name)).toEqual([
+    "0",
+    "amount",
+  ]);
+  expect(symbols[0]).toMatchObject({ offset: 1, previewLength: 0 });
+  expect(symbols[0].children[0]).toMatchObject({ offset: 6, previewLength: 6 });
+});
+
+it("同じ宣言範囲を持つ LSP の兄弟を選択範囲で見分ける", () => {
+  const declaration = {
+    start: { line: 0, character: 0 },
+    end: { line: 0, character: 19 },
+  };
+  const symbols = structureFromDocumentSymbols(
+    [
+      {
+        name: "left",
+        kind: 13,
+        range: declaration,
+        selectionRange: {
+          start: { line: 0, character: 4 },
+          end: { line: 0, character: 8 },
+        },
+        children: [],
+      },
+      {
+        name: "right",
+        kind: 13,
+        range: declaration,
+        selectionRange: {
+          start: { line: 0, character: 10 },
+          end: { line: 0, character: 15 },
+        },
+        children: [],
+      },
+    ],
+    ({ character }) => character,
+  );
+  expect(currentStructurePath(symbols, 11).map(({ name }) => name)).toEqual([
+    "right",
+  ]);
 });
