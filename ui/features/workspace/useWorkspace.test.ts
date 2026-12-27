@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createHash, webcrypto } from "node:crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -10,6 +11,7 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 it("前回の完了情報が後から届いてもセッションの初回検査は一度だけ行い、要求に応じて更新する", async () => {
   localStorage.setItem("current", JSON.stringify("alpha"));
@@ -972,4 +974,163 @@ it("別ファイルの照合中に編集が始まると、保存を案内して�
   expect(result.current.current).toBe("index.ts");
   expect(result.current.canvas.dirty.current).toBe(true);
   expect(result.current.error).toContain("編集中のファイルを保存してから");
+});
+
+it("同じ作業ツリーファイルの別々の行へ移動すると、両方の位置が新しい順に残る", async () => {
+  const { result } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "readWorktreeLocation"
+      ? { content: "first\nsecond\n" }
+      : invoke(method, ...args),
+  );
+  const location = {
+    session: "bravo",
+    path: "index.ts",
+    column: 2,
+    version: "a".repeat(64),
+  };
+  for (const line of [1, 2]) {
+    act(() => result.current.showModal("Find in worktree"));
+    await act(async () => {
+      expect(
+        await result.current.openWorktreeLocation({ ...location, line }),
+      ).toBe(true);
+    });
+  }
+
+  expect(result.current.recentLocations).toEqual([
+    {
+      path: "index.ts",
+      line: 2,
+      column: 2,
+      version: location.version,
+      kind: "viewed",
+    },
+    {
+      path: "index.ts",
+      line: 1,
+      column: 2,
+      version: location.version,
+      kind: "viewed",
+    },
+  ]);
+});
+
+it("最近の位置は記録時の版を指定し、本文が変わればエディターを切り替えない", async () => {
+  const { result } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ content: "abc\ndef\n" })
+    .mockResolvedValueOnce(undefined);
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "readWorktreeLocation" ? read(...args) : invoke(method, ...args),
+  );
+  const saved = {
+    path: "index.ts",
+    line: 2,
+    column: 2,
+    version: "a".repeat(64),
+    kind: "viewed" as const,
+  };
+  const { kind: _, ...location } = saved;
+  const report = vi.fn();
+  act(() => result.current.reportError("永続化を確認できませんでした。"));
+  await act(async () => {
+    expect(await result.current.openRecentLocation(saved, report)).toBe(true);
+  });
+  expect(read).toHaveBeenLastCalledWith({ session: "bravo", ...location });
+  expect(result.current.canvas.fileLocation).toMatchObject({
+    line: 2,
+    column: 2,
+  });
+
+  act(() => result.current.showModal("Recent locations"));
+  await act(async () => {
+    expect(await result.current.openRecentLocation(saved, report)).toBe(false);
+  });
+  expect(result.current.modal).toBe("Recent locations");
+  expect(report).toHaveBeenLastCalledWith(
+    expect.stringContaining("変更を再読み込み"),
+  );
+  expect(result.current.error).toBe("永続化を確認できませんでした。");
+  expect(result.current.canvas.preview?.after).toBe("abc\ndef\n");
+});
+
+it("保存が失敗した位置は記録せず、成功した変更箇所を保存した本文の版で記録する", async () => {
+  const { result } = await openTwoReviews();
+  vi.stubGlobal("crypto", webcrypto);
+  const invoke = window.grove.invoke;
+  const write = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("ENOSPC"))
+    .mockResolvedValueOnce(undefined);
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "read") return "original";
+      if (method === "write") return write(...args);
+      return invoke(method, ...args);
+    },
+  );
+  await act(async () => result.current.openView(true, "index.ts"));
+
+  await act(async () => {
+    await expect(
+      result.current.canvas.saveFile("failed", { line: 1, column: 1 }),
+    ).rejects.toThrow("保存先の空き容量が不足しています。");
+  });
+  expect(result.current.recentLocations).toEqual([]);
+
+  await act(async () =>
+    result.current.canvas.saveFile("original\n編集した行", {
+      line: 2,
+      column: 1,
+    }),
+  );
+  vi.useRealTimers();
+  await waitFor(() =>
+    expect(result.current.recentLocations).toEqual([
+      {
+        path: "index.ts",
+        line: 2,
+        column: 1,
+        kind: "edited",
+        version: createHash("sha256")
+          .update("original\n編集した行")
+          .digest("hex"),
+      },
+    ]),
+  );
+});
+
+it("離れたセッションの本文照合が遅れても、新しいセッションのファイル履歴を先頭に保つ", async () => {
+  const { result, navigate } = await openTwoReviews();
+  const digest = deferred<ArrayBuffer>();
+  vi.stubGlobal("crypto", { subtle: { digest: () => digest.promise } });
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
+    method === "read" ? args.join("/") : invoke(method, ...args),
+  );
+  await navigate("alpha");
+  await act(async () => result.current.openView(true, "index.ts"));
+  result.current.canvas.readEditorPosition.current = () => ({
+    line: 1,
+    column: 3,
+  });
+  await navigate("bravo");
+  result.current.canvas.readEditorPosition.current = null;
+  await act(async () => result.current.openView(true, "index.ts"));
+  const sessionOrder = () =>
+    JSON.parse(localStorage.getItem("grove.recentFiles") ?? "[]").map(
+      (entry: { sessionId: string }) => entry.sessionId,
+    );
+  expect(sessionOrder()).toEqual(["bravo", "alpha"]);
+
+  await act(async () => digest.resolve(new ArrayBuffer(32)));
+  expect(sessionOrder()).toEqual(["bravo", "alpha"]);
+  await navigate("alpha");
+  expect(result.current.recentLocations).toMatchObject([
+    { path: "index.ts", line: 1, column: 3, kind: "viewed" },
+  ]);
 });

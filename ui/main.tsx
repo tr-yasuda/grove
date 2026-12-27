@@ -16,6 +16,7 @@ import { SessionList } from "./features/sessions/SessionList.tsx";
 import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
+import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
@@ -107,6 +108,8 @@ function App() {
     openWorktreeLocation,
     files,
     recentFiles,
+    recentLocations,
+    openRecentLocation,
     cycleSession,
     compare,
     openNote,
@@ -196,7 +199,7 @@ function App() {
     cycleSession,
     dismiss: () => {
       closeModal();
-      reportError("");
+      if (modal !== "Recent locations") reportError("");
     },
   });
   function runPluginCommand(commandId: string | undefined) {
@@ -656,6 +659,15 @@ function App() {
               current={editing && !canvas.warning ? current : undefined}
               loadingCurrent={!canvas.previewReady}
               open={(path) => openView(true, path)}
+              showLocations={() => action("Recent locations")}
+              close={closeModal}
+            />
+          ) : modal === "Recent locations" ? (
+            <RecentLocationsList
+              key={id}
+              locations={recentLocations}
+              open={openRecentLocation}
+              showFiles={() => showModal("Recent files")}
               close={closeModal}
             />
           ) : modal === "Find in worktree" || modal === "TODO & FIXME" ? (
