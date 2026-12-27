@@ -9,6 +9,7 @@ import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 import { nodeRunMessage } from "./messages.ts";
 import { NodeRunVariables } from "./NodeRunVariables.tsx";
+import { NodeCpuProfilePanel } from "./NodeCpuProfilePanel.tsx";
 
 const REFRESH_MS = 200;
 
@@ -27,6 +28,10 @@ function phaseLabel(state: NodeRunState) {
     case "running":
       return tr("実行中", "Running");
     case "stopping":
+      if (state.mode === "cpu" && !state.stopped)
+        return state.cpuProfileDiscardRequested
+          ? tr("計測結果を破棄中", "Discarding profile")
+          : tr("計測結果を読み込み中", "Reading profile");
       return tr("停止処理中", "Stopping");
     case "finished":
       if (state.stopped) return tr("停止しました", "Stopped");
@@ -109,6 +114,8 @@ export function NodeRunPanel({
 
   if (!state || dismissed === state.id) return null;
   const run = state;
+  const collectingCpuProfile =
+    run.phase === "stopping" && run.mode === "cpu" && !run.stopped;
 
   async function stop() {
     setError(undefined);
@@ -164,7 +171,9 @@ export function NodeRunPanel({
         <strong>
           {run.mode === "debug"
             ? tr("Node.js デバッグ", "Node.js debug")
-            : "Node.js"}
+            : run.mode === "cpu"
+              ? tr("Node.js CPU 計測", "Node.js CPU profiling")
+              : "Node.js"}
         </strong>
         <code className="min-w-0 wrap-anywhere">{run.path}</code>
         <output className="text-[#b7cbbd]">{phaseLabel(run)}</output>
@@ -182,10 +191,15 @@ export function NodeRunPanel({
             <button
               type="button"
               className={editorAction}
-              disabled={run.phase === "stopping"}
+              disabled={
+                run.phase === "stopping" &&
+                (!collectingCpuProfile || run.cpuProfileDiscardRequested)
+              }
               onClick={() => void stop()}
             >
-              {tr("停止", "Stop")}
+              {collectingCpuProfile
+                ? tr("計測結果を破棄", "Discard profile")
+                : tr("停止", "Stop")}
             </button>
           )}
         </div>
@@ -250,6 +264,13 @@ export function NodeRunPanel({
             </span>
           ))}
         </section>
+      )}
+      {run.cpuProfile && (
+        <NodeCpuProfilePanel
+          key={run.id}
+          profile={run.cpuProfile}
+          openLocation={openLocation}
+        />
       )}
       {run.clipped && (
         <p className="m-2 text-grove-dim">
