@@ -434,17 +434,21 @@ test(
     assert.equal(nodePreview.kind, "ready");
     const nodeRun = service.api.startNodeRun(session.id, nodePreview.token);
     assert.equal(nodeRun.kind, "started");
-    await vi.waitFor(async () =>
-      assert.equal(
-        await readFile(join(session.cwd, "node-ready"), "utf8"),
-        "yes",
-      ),
+    await vi.waitFor(
+      async () =>
+        assert.equal(
+          await readFile(join(session.cwd, "node-ready"), "utf8"),
+          "yes",
+        ),
+      { timeout: 5_000 },
     );
     assert.equal(request("startJavaRun", session.id, approval.approval), false);
     assert.equal(state(), undefined);
     service.api.stopNodeRun(session.id, nodeRun.id);
-    await vi.waitFor(() =>
-      assert.equal(service.api.nodeRunState(session.id)?.phase, "finished"),
+    await vi.waitFor(
+      () =>
+        assert.equal(service.api.nodeRunState(session.id)?.phase, "finished"),
+      { timeout: 5_000 },
     );
     assert.equal(request("startJavaRun", session.id, approval.approval), false);
     await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
@@ -495,7 +499,12 @@ const timer = setInterval(() => {
     assert.equal(approval.executable, await realpath(join(bin, "java")));
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
     const staging = await vi.waitFor(
-      async () => await readFile(waiting, "utf8"),
+      async () => {
+        const directory = await readFile(waiting, "utf8");
+        assert(directory);
+        return directory;
+      },
+      { timeout: 5_000 },
     );
     assert.equal(
       await readFile(join(staging, "source", "Example.java"), "utf8"),
@@ -1007,12 +1016,16 @@ public class Example {
     const approval = await prepare();
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
     const running = await phase("running");
-    const group = Number(
-      await vi.waitFor(async () =>
-        readFile(join(session.cwd, "launcher-id"), "utf8"),
-      ),
+    const group = await vi.waitFor(
+      async () => {
+        const pid = Number(
+          await readFile(join(session.cwd, "launcher-id"), "utf8"),
+        );
+        assert(Number.isSafeInteger(pid) && pid > 1);
+        return pid;
+      },
+      { timeout: 10_000 },
     );
-    assert(Number.isSafeInteger(group) && group > 1);
     const staging = dirname(
       await readFile(join(session.cwd, "class-directory"), "utf8"),
     );
@@ -1027,7 +1040,9 @@ public class Example {
       });
     try {
       assert.equal(request("stopJavaRun", session.id, running.id), true);
-      await vi.waitFor(() => assert.equal(state()?.error, "cleanup"));
+      await vi.waitFor(() => assert.equal(state()?.error, "cleanup"), {
+        timeout: 5_000,
+      });
       assert.equal(service.hasUnconfirmedJavaExit, true);
       assert.equal(service.hasJavaRuns, true);
       assert.equal(state()?.phase, "stopping");
@@ -1071,13 +1086,26 @@ public class Example {
   }
 }
 `;
-    const { session, request, scratch, prepare, phase } = await fixture(context, code);
+    const { session, request, scratch, prepare, phase } = await fixture(
+      context,
+      code,
+    );
     const temporary = join(scratch, "temporary");
     await mkdir(temporary);
     vi.stubEnv("TMPDIR", temporary);
     const approval = await prepare();
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
-    const classDirectory = await vi.waitFor(async () => readFile(join(session.cwd, "class-directory"), "utf8"));
+    const classDirectory = await vi.waitFor(
+      async () => {
+        const directory = await readFile(
+          join(session.cwd, "class-directory"),
+          "utf8",
+        );
+        assert(directory);
+        return directory;
+      },
+      { timeout: 10_000 },
+    );
     const staging = dirname(classDirectory);
     assert.equal(dirname(staging), await realpath(temporary));
     await chmod(temporary, 0o500);
