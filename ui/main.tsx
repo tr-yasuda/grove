@@ -470,31 +470,33 @@ function App() {
             >
               {tr("ファイル", "Files")}
             </button>
-            <button
-              type="button"
-              title={ja("Recent files")}
-              aria-label={ja("Recent files")}
-              disabled={!selectedSession}
-              onClick={() => showModal("Recent files")}
-            >
-              <History aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={ja(compareGitCommits)}
-              title={ja(compareGitCommits)}
-              disabled={!selectedSession}
-              onClick={() => action(compareGitCommits)}
-            >
-              <SquareStack aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              title={ja("Refresh changes")}
-              onClick={() => action("Refresh changes")}
-            >
-              <RefreshCw />
-            </button>
+            <div className="ml-auto flex flex-wrap gap-[3px]">
+              <button
+                type="button"
+                title={ja("Recent files")}
+                aria-label={ja("Recent files")}
+                disabled={!selectedSession}
+                onClick={() => showModal("Recent files")}
+              >
+                <History aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={ja(compareGitCommits)}
+                title={ja(compareGitCommits)}
+                disabled={!selectedSession}
+                onClick={() => action(compareGitCommits)}
+              >
+                <SquareStack aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title={ja("Refresh changes")}
+                onClick={() => action("Refresh changes")}
+              >
+                <RefreshCw />
+              </button>
+            </div>
           </div>
           <Tree
             review={{
