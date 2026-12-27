@@ -104,7 +104,7 @@ export function readParentRow(
       ? ` COLLATE ${identifier(collation)}`
       : "";
     matches.push(
-      `snapshot_row.${identifier(parentColumn.name)}${parentCollation} = +source_key.${valueAlias}`,
+      `parent_row.${identifier(parentColumn.name)}${parentCollation} = +source_key.${valueAlias}`,
     );
   }
 
@@ -123,10 +123,11 @@ export function readParentRow(
     database,
     parent.name,
     {
+      alias: "parent_row",
       sql: `FROM (
       SELECT ${childValues.join(", ")} ${sourceRow}
     ) AS source_key
-    CROSS JOIN main.${identifier(parent.name)} AS snapshot_row
+    CROSS JOIN main.${identifier(parent.name)} AS parent_row
     WHERE ${matches.join(" AND ")}`,
       parameters,
     },

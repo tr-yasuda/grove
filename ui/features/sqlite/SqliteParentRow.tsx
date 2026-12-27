@@ -1,3 +1,4 @@
+import { SqliteQueryPlan } from "./SqliteQueryPlan.tsx";
 import { useLayoutEffect, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
@@ -205,6 +206,7 @@ export function SqliteParentRow({
                 {tr("一部の列を省略しています。", "Some columns are omitted.")}
               </p>
             )}
+            <SqliteQueryPlan parentLookup plan={result.table.plan} />
             <SqliteTableRows table={result.table} />
           </>
         )}
