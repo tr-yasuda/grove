@@ -40,6 +40,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import { indentation } from "../editor/indentation.ts";
@@ -269,6 +270,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       listGitRevisionRefs(await ownedCwd(id)),
     gitRevisionComparison: async (id: string, before: string, after: string) =>
       compareGitRevisions(await ownedCwd(id), before, after),
+    ...javaTraceApi(ownedCwd),
     gitRevisionFile: async (
       id: string,
       before: string,

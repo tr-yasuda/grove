@@ -383,6 +383,16 @@ const requestSchemas = {
     gitRevisionChoice,
     gitRevisionChoice,
   ]),
+  cancelJavaTraceRead: z.tuple([sessionId, z.uuid()]),
+  javaTraceSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
+  javaTraceSources: z.tuple([
+    sessionId,
+    z.uuid(),
+    gitRevision.optional(),
+    checkoutPath,
+    z.string().min(1).optional(),
+    checkoutPath.optional(),
+  ]),
   gitRevisionFile: z.tuple([
     sessionId,
     gitRevision,
