@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorPanel } from "../editor/editorStyles.ts";
 import { MigrationReport } from "./MigrationReport.tsx";
-import { visibleName } from "./SqliteSchemaChanges.tsx";
+import { visibleName } from "./snapshotComparisonText.ts";
 import {
   runSnapshotMigration,
   type MigrationResult,

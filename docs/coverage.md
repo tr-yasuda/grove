@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | SQLite の定義比較・抽出・親行・実行計画・移行試行    |
+| com.intellij.database                         | 中核・部分対応 | SQLite の定義・行比較、抽出、親行、計画、移行試行    |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
