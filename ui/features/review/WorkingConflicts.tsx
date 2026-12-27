@@ -6,23 +6,10 @@ import { Modal } from "../../shared/Modal.tsx";
 import { getDraft } from "../editor/drafts.ts";
 import { canStageSavedText } from "./conflictDraft.ts";
 import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
+import { displayDiffPath } from "./diffPathLabel.ts";
 
 type Listing = Awaited<ReturnType<Api["conflictPaths"]>>;
 type Preview = Awaited<ReturnType<Api["conflictFile"]>>;
-
-function displayPath(path: string) {
-  // Native option labels collapse consecutive spaces and control characters.
-  // Keep the original path as the selected value and display its escapes.
-  return JSON.stringify(path)
-    .slice(1, -1)
-    .replace(/[\p{White_Space}\p{Cc}\p{Cf}]/gu, (character) => {
-      const codePoint = character.codePointAt(0)!;
-      const hex = codePoint.toString(16);
-      return codePoint <= 0xffff
-        ? "\\u" + hex.padStart(4, "0")
-        : "\\u{" + hex + "}";
-    });
-}
 
 type Props = {
   session: string;
@@ -116,8 +103,8 @@ function ConflictDialog({
         {completed && (
           <output className="block wrap-anywhere">
             {tr(
-              `${displayPath(completed)} をステージしました。`,
-              `Staged ${displayPath(completed)}.`,
+              `${displayDiffPath(completed)} をステージしました。`,
+              `Staged ${displayDiffPath(completed)}.`,
             )}
           </output>
         )}
@@ -152,7 +139,7 @@ function ConflictDialog({
               >
                 {listing?.paths.map((candidate) => (
                   <option key={candidate} value={candidate}>
-                    {displayPath(candidate)}
+                    {displayDiffPath(candidate)}
                   </option>
                 ))}
               </select>
@@ -303,7 +290,7 @@ function ConflictFile({
 
   const selected = preview.stages.find(({ number }) => number === side);
   const hasUnsavedEdits = !canStage();
-  const pathLabel = displayPath(path);
+  const pathLabel = displayDiffPath(path);
   return (
     <>
       <label className="bar">
