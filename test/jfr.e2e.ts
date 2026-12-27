@@ -155,6 +155,75 @@ test(
           viewport: { width: 860, height: 740 },
         });
         await open(en, "en");
+        const refresh = en
+          .locator("aside > .tabs")
+          .getByTitle("Refresh changes");
+        await refresh.waitFor();
+        assert.equal(
+          await refresh.evaluate((button) => {
+            const control = button.getBoundingClientRect();
+            const tabs = button.parentElement?.getBoundingClientRect();
+            return (
+              !!tabs && control.left >= tabs.left && control.right <= tabs.right
+            );
+          }),
+          true,
+        );
+        await en.setViewportSize({ width: 760, height: 740 });
+        const top = en.locator("main > header");
+        const clippedControls = await top.evaluate((toolbar) => {
+          const area = toolbar.getBoundingClientRect();
+          return [...toolbar.querySelectorAll("button")].flatMap((button) => {
+            const bounds = button.getBoundingClientRect();
+            return bounds.left < area.left ||
+              bounds.right > area.right ||
+              bounds.top < area.top ||
+              bounds.bottom > area.bottom
+              ? [
+                  button.getAttribute("aria-label") ??
+                    button.title ??
+                    button.textContent,
+                ]
+              : [];
+          });
+        });
+        assert.deepEqual(clippedControls, []);
+        const jfrEntry = top.getByRole("button", {
+          name: "Open JFR recording",
+          exact: true,
+          disabled: false,
+        });
+        await jfrEntry.press("Enter");
+        const externalDialog = en.getByRole("dialog", {
+          name: "Open JFR recording",
+        });
+        await externalDialog
+          .getByRole("button", { name: "Close JFR" })
+          .press("Enter");
+        await externalDialog.waitFor({ state: "hidden" });
+        assert.equal(
+          await jfrEntry.evaluate(
+            (button) => document.activeElement === button,
+          ),
+          true,
+        );
+
+        const commandEntry = top.getByTitle("Command palette");
+        await commandEntry.press("Enter");
+        const commands = en.getByRole("dialog", { name: "Command palette" });
+        await commands.getByRole("combobox").fill("JFR");
+        await commands
+          .getByRole("option", { name: /Open JFR recording/ })
+          .click();
+        await externalDialog.getByRole("button", { name: "Close JFR" }).click();
+        await externalDialog.waitFor({ state: "hidden" });
+        assert.equal(
+          await commandEntry.evaluate(
+            (button) => document.activeElement === button,
+          ),
+          true,
+        );
+
         await en.getByTitle(methods, { exact: true }).click();
         const english = en.getByRole("region", { name: "JFR profile" });
         await english
@@ -225,10 +294,12 @@ test(
 
         const missingExternalView = await browser.newPage();
         await open(missingExternalView, "ja", brokenApp);
-        const openDialog = missingExternalView.getByRole("button", {
-          name: "JFR 記録を開く",
-          exact: true,
-        });
+        const openDialog = missingExternalView
+          .locator("main > header")
+          .getByRole("button", {
+            name: "JFR 記録を開く",
+            exact: true,
+          });
         await openDialog.click();
         const brokenDialog = missingExternalView.getByRole("dialog", {
           name: "JFR 記録を開く",

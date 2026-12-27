@@ -94,12 +94,14 @@ export async function start() {
   );
   function resetRendererRequests() {
     service.cancelEslintChecks();
+    service.resetJavaRunRequests();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
     service.resetReplacementPreview();
+    service.resetGradleConfirmation();
     service.cancelComposeRequests();
     service.resetLanguageServers();
   }
@@ -109,7 +111,10 @@ export async function start() {
     ...service.api,
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
-    reloadRenderer: () => win.loadURL(url),
+    reloadRenderer: () => {
+      service.resetGradleConfirmation();
+      return win.loadURL(url);
+    },
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
     },
@@ -135,6 +140,7 @@ export async function start() {
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
+        key === "previewGradleDependencies" ||
         key === "forkSession" ||
         key === "recoverSession" ||
         key === "githubCreate" ||
@@ -170,9 +176,11 @@ export async function start() {
       : "";
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
+  const hasRunningTasks = () =>
+    service.tasks.size > 0 || service.hasJavaRuns || service.hasActiveNodeRuns;
   win.on("close", (e) => {
-    const running = service.tasks.size > 0 || service.hasActiveNodeRuns;
-    discardKnownOutcomes = !service.tasks.size && service.hasPendingOutcomes;
+    const running = hasRunningTasks();
+    discardKnownOutcomes = !running && service.hasPendingOutcomes;
     if (
       !confirmedCrashClose &&
       (running || service.hasPendingOutcomes) &&
@@ -195,18 +203,18 @@ export async function start() {
   wc.on("render-process-gone", (_, details) => {
     resetRendererRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
-    const hasRunningTasks = service.tasks.size > 0;
+    const running = hasRunningTasks();
     const choice = dialog.showMessageBoxSync(win, {
       type: "error",
       detail: pendingWarning(),
-      message: hasRunningTasks
+      message: running
         ? dialogText(
-            "表示プロセスが終了しました。実行中のタスクは継続しています。",
+            "表示プロセスが終了しました。画面を再読み込みして、タスクの実行状態を確認してください。",
           )
         : dialogText("表示プロセスが終了しました。"),
       buttons: [
         dialogText("画面を再読み込み"),
-        hasRunningTasks ? dialogText("中断して終了") : dialogText("閉じる"),
+        running ? dialogText("中断して終了") : dialogText("閉じる"),
       ],
       defaultId: 0,
       cancelId: 0,
@@ -234,7 +242,20 @@ export async function start() {
       terminals.close(),
       service.shutdown(),
       ...pendingMutations,
-    ]).then(() => {
+    ]).then(async () => {
+      while (service.hasUnconfirmedJavaExit) {
+        const answer = dialog.showMessageBoxSync({
+          type: "warning",
+          message: dialogText(
+            "Java のプロセスグループが終了したか確認できませんでした。",
+          ),
+          buttons: [dialogText("終了を再確認"), dialogText("確認せずに終了")],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (answer === 1) break;
+        await service.retryJavaRunCleanup();
+      }
       // A cancellation may fail to commit only after the window has gone.
       // Keep the database and profile lease alive while recovery is possible.
       while (!discardKnownOutcomes && service.hasPendingOutcomes) {

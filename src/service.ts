@@ -2,7 +2,10 @@ import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
-import { taskRerunApi } from "./modules/build/rerun.ts";
+import {
+  confirmedTaskApi,
+  GradleConfirmations,
+} from "./modules/build/confirmedTasks.ts";
 import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
@@ -16,6 +19,7 @@ import type { Provider } from "./modules/sessions/session.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
+import { JavaRuns } from "./modules/java/runApi.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
@@ -32,12 +36,14 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly javaRuns: JavaRuns;
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
+  private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
   constructor(
     path: string,
@@ -55,25 +61,27 @@ export class Service {
       this.turns.isClosing ||
       this.tasks.has(id) ||
       this.turns.hasPendingOutcome(id);
+    const runningCode = (id: string) =>
+      turnBusy(id) || this.javaRuns.busy(id) || this.nodeRuns.busy(id);
+    const runningTools = (id: string) =>
+      turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id);
     this.eslint = new EslintChecks(
       this.store,
-      (id) => turnBusy(id) || this.prettier.busy(id) || this.nodeRuns.busy(id),
+      (id) => runningCode(id) || this.prettier.busy(id),
     );
     this.prettier = new PrettierFormats(
       this.store,
-      (id) => turnBusy(id) || this.eslint.busy(id) || this.nodeRuns.busy(id),
+      (id) => runningCode(id) || this.eslint.busy(id),
     );
     this.nodeRuns = new NodeRuns(
       this.store,
-      (id) => turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id),
+      (id) => runningTools(id) || this.javaRuns.busy(id),
     );
-    this.replacements = new ProjectReplace(
+    this.javaRuns = new JavaRuns(
       this.store,
-      (id) =>
-        this.turns.isClosing ||
-        this.tasks.has(id) ||
-        this.turns.hasPendingOutcome(id),
+      (id) => runningTools(id) || this.nodeRuns.busy(id),
     );
+    this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
@@ -89,6 +97,18 @@ export class Service {
   }
   cancelEslintChecks() {
     this.eslint.cancelAll();
+  }
+  get hasJavaRuns() {
+    return this.javaRuns.active;
+  }
+  get hasUnconfirmedJavaExit() {
+    return this.javaRuns.unconfirmedExit;
+  }
+  retryJavaRunCleanup() {
+    return this.javaRuns.retryUnconfirmedExit();
+  }
+  resetJavaRunRequests() {
+    this.javaRuns.resetRequests();
   }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
@@ -108,7 +128,11 @@ export class Service {
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
   }
+  resetGradleConfirmation() {
+    this.gradleConfirmations.reset();
+  }
   async shutdown() {
+    this.resetGradleConfirmation();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     await Promise.all([
@@ -118,6 +142,7 @@ export class Service {
       this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
+      this.javaRuns.shutdown(),
       this.languageServers.shutdown(),
     ]);
   }
@@ -146,6 +171,7 @@ export class Service {
     const delivery = new GitHubDelivery(this.store.db);
     const run = (...args: Parameters<typeof this.turns.api.run>) => {
       delivery.assertIdle(args[0]);
+      if (this.javaRuns.busy(args[0])) throw Error("Java を実行中です。");
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
       if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
@@ -188,6 +214,7 @@ export class Service {
       ),
       ...this.replacements.api,
       ...this.eslint.api,
+      ...this.javaRuns.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,
@@ -205,14 +232,15 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         notify: this.notify,
       }),
-      ...taskRerunApi(
+      ...confirmedTaskApi(
         this.store,
+        this.gradleConfirmations,
         (id) => {
           delivery.assertIdle(id);
           return this.turns.requireIdleSession(id);
         },
-        (id, key, rerunTree, moduleVersion) =>
-          run(id, "", [], key, [], { rerunTree }, moduleVersion),
+        (id, key, startTree, moduleVersion, gradleDependency) =>
+          run(id, "", [], key, [], startTree, moduleVersion, gradleDependency),
       ),
       run,
       runModuleTask: (id: string, key: string, moduleVersion: string) =>
@@ -289,6 +317,7 @@ export class Service {
         if (
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
+          this.javaRuns.busy(id) ||
           this.prettier.busy(id) ||
           this.nodeRuns.busy(id)
         )
@@ -296,6 +325,7 @@ export class Service {
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");
         this.nodeRuns.forgetApproval(id);
+        this.javaRuns.forgetApproval(id);
         this.store.archive(id, value);
         if (value) this.languageServers.retire(id);
         this.notify(id);

@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   NodeDebugMove,
   NodeRunState,
-  NodeVariable,
 } from "../../../src/modules/nodeRun/contract.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 import { nodeRunMessage } from "./messages.ts";
+import { NodeRunVariables } from "./NodeRunVariables.tsx";
 
 const REFRESH_MS = 200;
 
@@ -154,9 +154,9 @@ export function NodeRunPanel({
   return (
     <section
       aria-label={tr("Node.js の実行", "Node.js run")}
-      className="max-h-[46%] shrink-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
+      className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
     >
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
         <strong>
           {run.mode === "debug"
             ? tr("Node.js デバッグ", "Node.js debug")
@@ -220,9 +220,9 @@ export function NodeRunPanel({
           ))}
         </div>
       )}
-      {run.pause && (
+      {run.pause && moving !== run.pause.id && (
         <PausedRun
-          key={run.pause.id}
+          key={`${session}:${run.id}:${run.pause.id}`}
           {...{ session, run, pause: run.pause, openLocation }}
         />
       )}
@@ -285,28 +285,8 @@ function PausedRun({
   openLocation: OpenLocation;
 }) {
   const [frame, selectFrame] = useState(0);
-  const [variables, setVariables] = useState<NodeVariable[]>();
   const [error, setError] = useState("");
   const location = pause.frames[frame]?.location;
-  useEffect(() => {
-    let active = true;
-    void call("inspectNodeFrame", session, run.id, pause.id, frame)
-      .then((result) => {
-        if (active) setVariables(result ?? []);
-      })
-      .catch(() => {
-        if (active) {
-          setVariables([]);
-          setError(
-            tr("変数を取得できませんでした。", "Could not read variables."),
-          );
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [session, run.id, pause.id, frame]);
-
   const navigation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => navigation.current?.abort(), []);
 
@@ -334,7 +314,7 @@ function PausedRun({
           {error}
         </p>
       )}
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2 @[500px]:grid-cols-2">
         <section
           aria-label={tr("コールスタック", "Call stack")}
           className="min-w-0"
@@ -353,7 +333,6 @@ function PausedRun({
                 onClick={() => {
                   if (index === frame) return;
                   navigation.current?.abort();
-                  setVariables(undefined);
                   setError("");
                   selectFrame(index);
                 }}
@@ -379,33 +358,11 @@ function PausedRun({
             </button>
           )}
         </section>
-        <section className="min-w-0" aria-label={tr("変数", "Variables")}>
-          <strong>{tr("変数", "Variables")}</strong>
-          {variables?.length ? (
-            <dl className="my-1 max-h-28 overflow-auto">
-              {variables.map(({ scope, name, value }, index) => (
-                <div
-                  key={index}
-                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 wrap-anywhere"
-                >
-                  <dt>
-                    <code>{name}</code>
-                    <span className="ml-1 text-grove-dim">{scope}</span>
-                  </dt>
-                  <dd className="m-0">
-                    <code>{value}</code>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="m-0 text-grove-dim">
-              {variables
-                ? tr("表示できる変数はありません", "No visible variables")
-                : tr("変数を確認中…", "Reading variables…")}
-            </p>
-          )}
-        </section>
+        <NodeRunVariables
+          key={frame}
+          selection={{ session, run: run.id, pause: pause.id, frame }}
+          valuesUnavailable={pause.frames[frame]?.valuesUnavailable}
+        />
       </div>
     </div>
   );

@@ -145,6 +145,12 @@ jobs:
           export npm_config_nodedir
           test -f "$npm_config_nodedir/include/node/node.h"
           pnpm rebuild node-pty
+      - name: Use the runner's JDK 21 for Java debugging
+        run: |
+          test -n "$JAVA_HOME_21_arm64"
+          test -x "$JAVA_HOME_21_arm64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_arm64/bin" >> "$GITHUB_PATH"
       - run: pnpm run package:mac
       - run: node test/native.ts
       - run: sh test/staged-mac.sh

@@ -119,9 +119,23 @@ try {
       .getByRole("region", { name: "セッション一覧" })
       .getByRole("button", { name: /^外部 JFR の分析/ })
       .click();
-    await page
-      .getByRole("button", { name: "JFR 記録を開く", exact: true })
-      .click();
+    const refresh = page
+      .locator("aside > .tabs")
+      .getByTitle("変更を再読み込み");
+    assert.equal(
+      await refresh.evaluate((button) => {
+        const control = button.getBoundingClientRect();
+        const tabs = button.parentElement?.getBoundingClientRect();
+        return (
+          !!tabs && control.left >= tabs.left && control.right <= tabs.right
+        );
+      }),
+      true,
+    );
+    const jfrEntry = page
+      .locator("main > header")
+      .getByRole("button", { name: "JFR 記録を開く", exact: true });
+    await jfrEntry.click();
     const inspector = page.getByRole("region", { name: "JFR プロファイル" });
     const choose = inspector.getByRole("button", { name: "記録を選んで分析" });
     await choose.click();
@@ -175,10 +189,8 @@ try {
     await jfrDialog.getByRole("button", { name: "JFR を閉じる" }).click();
     await jfrDialog.waitFor({ state: "hidden" });
     assert.equal(
-      await page.evaluate(() =>
-        document.activeElement?.getAttribute("aria-label"),
-      ),
-      "JFR 記録を開く",
+      await jfrEntry.evaluate((button) => document.activeElement === button),
+      true,
     );
     assert.deepEqual(readFileSync(recording), bytes);
     assert.equal(git(session.cwd, "status", "--porcelain"), "");
