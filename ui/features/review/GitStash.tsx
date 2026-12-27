@@ -1,12 +1,31 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { StashGroup } from "../../../src/modules/git/stash.ts";
 import { call } from "../../shared/bridge.ts";
 import { english, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { checkpointTextFormat } from "../editor/checkpointTextFormat.ts";
-import { DiffReview } from "./DiffReview.tsx";
 import { displayDiffPath } from "./diffPathLabel.ts";
 import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
+
+const DiffReview = lazy(async () => {
+  try {
+    if (!english) await import("monaco-editor/nls/lang/ja.js");
+    return { default: (await import("./DiffReview.tsx")).DiffReview };
+  } catch {
+    return { default: UnavailableDiff };
+  }
+});
+
+function UnavailableDiff() {
+  return (
+    <p role="alert">
+      {tr(
+        "差分表示を読み込めませんでした。作業を保存してから Grove を再起動してください。",
+        "Could not load the diff viewer. Save your work and restart Grove.",
+      )}
+    </p>
+  );
+}
 
 type StashList = Awaited<ReturnType<typeof call<"gitStashList">>>;
 type StashChanges = NonNullable<
@@ -389,8 +408,10 @@ function StashFilePreview({
       </p>
     );
   if (preview === null) return <p role="alert">{missingStash}</p>;
-  if (!preview)
-    return <output>{tr("差分を読み込み中…", "Loading the diff…")}</output>;
+  const loading = (
+    <output>{tr("差分を読み込み中…", "Loading the diff…")}</output>
+  );
+  if (!preview) return loading;
 
   return (
     <>
@@ -401,14 +422,16 @@ function StashFilePreview({
         aria-label={tr("stash の差分", "Stash diff")}
         className="flex h-[min(42vh,420px)] min-h-36 min-w-0 flex-col overflow-hidden rounded border border-grove-line"
       >
-        <DiffReview
-          before={preview.before}
-          after={preview.after}
-          modeChange={file.modeChange}
-          path={file.path}
-          revisionKey={JSON.stringify([oid, group, file.path])}
-          split={false}
-        />
+        <Suspense fallback={loading}>
+          <DiffReview
+            before={preview.before}
+            after={preview.after}
+            modeChange={file.modeChange}
+            path={file.path}
+            revisionKey={JSON.stringify([oid, group, file.path])}
+            split={false}
+          />
+        </Suspense>
       </section>
     </>
   );
