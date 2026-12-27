@@ -12,7 +12,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV](lcov.md)・[JaCoCo XML](jacoco.md) の未実行行  |
 | Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
-| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、worktree、ブランチ検索、競合解消 |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴取込、競合解消、コミット比較、worktree |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |

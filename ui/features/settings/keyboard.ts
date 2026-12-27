@@ -1,3 +1,5 @@
+export const compareGitCommits = "Compare Git commits";
+
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Docker Compose services": "",
@@ -11,6 +13,7 @@ export const shortcuts = {
   "Toggle terminal": "Ctrl+`",
   Files: "Ctrl+Alt+F",
   Review: "Ctrl+Alt+D",
+  [compareGitCommits]: "",
   "Focus prompt": "Ctrl+Enter",
   "Key bindings": "Ctrl+Alt+K",
 };
