@@ -28,6 +28,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
@@ -650,6 +651,8 @@ function App() {
                 )}
               </section>
             )
+          ) : modal === "Spring cron preview" ? (
+            <SpringCronPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
