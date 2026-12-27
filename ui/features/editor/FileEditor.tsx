@@ -32,7 +32,7 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { ChevronDown, History, Save } from "../../shared/icons.ts";
+import { Bookmark, ChevronDown, History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
@@ -65,6 +65,11 @@ import {
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
+import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
+import {
+  useEditorLineBookmarks,
+  type EditorLineBookmarkActions,
+} from "./useEditorLineBookmarks.ts";
 import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
@@ -84,6 +89,10 @@ export type OpenEditorLocation = (
   reportFailure?: (message: string) => void,
 ) => Promise<boolean>;
 
+export type BookmarkSavePreparation = () => Promise<
+  (() => Promise<void>) | undefined
+>;
+
 export type FileEditorProps = {
   session: string;
   path: string;
@@ -92,8 +101,13 @@ export type FileEditorProps = {
   projectRevision?: string;
   historyPoints?: readonly Point[];
   location?: EditorLocation;
+  lineBookmarks?: EditorLineBookmarkActions;
   openLocation: OpenEditorLocation;
-  onSave?: (text: string, position?: EditorPoint) => Promise<void>;
+  onSave?: (
+    text: string,
+    position?: EditorPoint,
+    prepareBookmarks?: BookmarkSavePreparation,
+  ) => Promise<void>;
   viewPosition?: Ref<() => EditorPoint | undefined>;
   onDirty?: (dirty: boolean) => void;
   onJavaRunChange?: () => void;
@@ -108,6 +122,9 @@ export function FileEditor(props: FileEditorProps) {
     apply?: ApplyCheckpoint;
   }>();
   const [backup, recover] = useState<Draft>();
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [skipBookmarkWait, setSkipBookmarkWait] = useState(false);
+  const [bookmarkListChecked, setBookmarkListChecked] = useState(false);
   const [endings, setEndings] = useState<LineEndings>(() =>
     originalEndings(after),
   );
@@ -115,13 +132,24 @@ export function FileEditor(props: FileEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [bookmarkError, setBookmarkError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [visibleExcerpt, showExcerpt] = useState<EditorLocation["excerpt"]>();
   const [multiCursorOpen, setMultiCursorOpen] = useState(false);
   const [cursorCount, setCursorCount] = useState(1);
   const multiCursorPanel = useId();
-  const editable = !!onSave && !recoveryFailure && !backup;
+  const bookmarkListLoading = props.lineBookmarks?.store.loading;
+  if (bookmarkListLoading === false && !bookmarkListChecked)
+    setBookmarkListChecked(true);
+  const checkingBookmarks =
+    bookmarkListLoading &&
+    !bookmarkListChecked &&
+    !skipBookmarkWait &&
+    !restoredDraft &&
+    !backup;
+  const editable =
+    !!onSave && !recoveryFailure && !backup && !checkingBookmarks;
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
@@ -142,6 +170,9 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const trackedBookmarks = useRef<
+    ReturnType<typeof trackLineBookmarks> | undefined
+  >(undefined);
   const viewed = useRef(false);
   function markViewed() {
     viewed.current = true;
@@ -215,6 +246,8 @@ export function FileEditor(props: FileEditorProps) {
       multiCursorLimit: MAX_EDITOR_CURSORS,
     });
     editing.current = pane;
+    const bookmarks = trackLineBookmarks(model);
+    trackedBookmarks.current = bookmarks;
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
@@ -257,11 +290,14 @@ export function FileEditor(props: FileEditorProps) {
           : model.getValue(undefined, true);
       // A write may already have committed when the renderer loses the
       // acknowledgement. Both versions are valid recovery bases until then.
+      const positions = bookmarks.snapshot();
       void putDraft(
         bufferKey,
         expected,
         value,
         pendingSaveText ?? uncertainSaveText,
+        positions.size ? [...positions] : undefined,
+        bookmarks.snapshotDraftCandidates(expected),
       )
         .then((stored) => {
           if (seq === sequence && !model.isDisposed()) mark(stored);
@@ -269,14 +305,12 @@ export function FileEditor(props: FileEditorProps) {
         .catch((err) => setError(String(err)));
     }
     function loadRecovery() {
-      container.ariaBusy = "true";
       setCheckingDraft(true);
       setRecoveryFailure("");
       pane.updateOptions({ readOnly: true });
       void getDraft(bufferKey)
         .then((d) => {
           if (model.isDisposed()) return;
-          container.ariaBusy = "false";
           setCheckingDraft(false);
           // Older versions backed up normalized newlines even after Undo.
           const unchangedDraft =
@@ -285,14 +319,10 @@ export function FileEditor(props: FileEditorProps) {
             d.pendingBase === undefined &&
             d.text === model.getValue(undefined, true);
           if (d && d.text !== expected && !unchangedDraft) recover(d);
-          else {
-            if (d) checkpoint();
-            pane.updateOptions({ readOnly: false });
-          }
+          else if (d) checkpoint();
         })
         .catch((e) => {
           if (model.isDisposed()) return;
-          container.ariaBusy = "false";
           setCheckingDraft(false);
           // Never overwrite a recovery copy that we could not inspect.
           setRecoveryFailure(String(e));
@@ -352,7 +382,13 @@ export function FileEditor(props: FileEditorProps) {
     );
     async function persist() {
       const write = latest.current.onSave;
-      if (!write || pendingSaveText !== undefined || !changed) return;
+      if (
+        !write ||
+        pane.getOption(editor.EditorOption.readOnly) ||
+        pendingSaveText !== undefined ||
+        !changed
+      )
+        return;
       if (normalized) {
         setError(
           tr(
@@ -376,9 +412,49 @@ export function FileEditor(props: FileEditorProps) {
       const text = model.getValue(undefined, true);
       const version = model.getAlternativeVersionId();
       const savedBufferVersion = model.getVersionId();
+      const bookmarkStorage = latest.current.lineBookmarks?.store;
+      const bookmarkPositions = bookmarks.snapshotForSave();
       pendingSaveText = text;
       setBusy(true);
       setError("");
+      setBookmarkError("");
+      const reportBookmarkSaveFailure = (prepared: boolean) => {
+        if (model.isDisposed()) return;
+        setBookmarkError(
+          prepared
+            ? tr(
+                "ファイルは保存しましたが、行ブックマークの位置を確定できませんでした。開き直すと保存予定の位置を照合します。",
+                "The file was saved, but line bookmark positions weren't confirmed. Reopening the file checks the positions recorded before saving.",
+              )
+            : tr(
+                "ファイルは保存しましたが、行ブックマークの位置を記録できませんでした。目的の行を確認して登録し直してください。",
+                "The file was saved, but line bookmark positions couldn't be recorded. Find the intended lines and bookmark them again.",
+              ),
+        );
+      };
+      const prepareBookmarks =
+        bookmarkStorage &&
+        (bookmarks.snapshot().size ||
+          bookmarkStorage.entries?.some((bookmark) => bookmark.path === path))
+          ? async () => {
+              try {
+                const complete = await bookmarkStorage.prepareSave(
+                  path,
+                  text,
+                  await bookmarkPositions,
+                );
+                return async () => {
+                  try {
+                    await complete();
+                  } catch {
+                    reportBookmarkSaveFailure(true);
+                  }
+                };
+              } catch {
+                return async () => reportBookmarkSaveFailure(false);
+              }
+            }
+          : undefined;
       try {
         // Undo restores an earlier alternative version and its surviving edit.
         let position =
@@ -396,7 +472,7 @@ export function FileEditor(props: FileEditorProps) {
           const changedAt = model.getPositionAt(offset - bom);
           position = { line: changedAt.lineNumber, column: changedAt.column };
         }
-        await write(text, position);
+        await write(text, position, prepareBookmarks);
         uncertainSaveText = undefined;
         pendingSaveText = undefined;
         expected = text;
@@ -492,6 +568,8 @@ export function FileEditor(props: FileEditorProps) {
       compositionBlur.dispose();
       endComposition();
       saveAction?.dispose();
+      bookmarks.dispose();
+      trackedBookmarks.current = undefined;
       pane.dispose();
       model.dispose();
     };
@@ -549,9 +627,23 @@ export function FileEditor(props: FileEditorProps) {
       cancelAnimationFrame(frame);
     };
   }, [location, clearSymbols]);
+  const waitingForDraft = checkingDraft || !!backup;
+  const addLineBookmark = useEditorLineBookmarks(
+    path,
+    editing,
+    trackedBookmarks,
+    props.lineBookmarks,
+    waitingForDraft,
+    setBookmarkError,
+  );
+
+  useLayoutEffect(() => {
+    editing.current?.updateOptions({ readOnly: !editable || checkingDraft });
+  }, [editable, checkingDraft]);
+
   useLayoutEffect(() => {
     const status = draftStatus.current;
-    if (!status || checkingDraft) return;
+    if (!status || checkingDraft || checkingBookmarks) return;
     function resumeFocus() {
       if (
         document.activeElement !== status ||
@@ -568,7 +660,7 @@ export function FileEditor(props: FileEditorProps) {
     status.addEventListener("focus", onReturn);
     resumeFocus();
     return () => status.removeEventListener("focus", onReturn);
-  }, [checkingDraft]);
+  }, [checkingDraft, checkingBookmarks]);
   return (
     <div className={editorFrame}>
       <div
@@ -577,18 +669,54 @@ export function FileEditor(props: FileEditorProps) {
         <span
           ref={draftStatus}
           tabIndex={-1}
-          data-pane-entry={checkingDraft || undefined}
+          data-pane-entry={checkingDraft || checkingBookmarks || undefined}
         >
           {checkingDraft
             ? tr("下書きを確認中…", "Checking draft…")
-            : dirty
-              ? written
-                ? tr("未保存・下書きあり", "Modified · backed up")
-                : tr("未保存", "Modified")
-              : editable
-                ? tr("保存済み", "Saved")
-                : tr("読み取り専用", "Read only")}
+            : checkingBookmarks
+              ? tr("行ブックマークを読み込み中…", "Loading line bookmarks…")
+              : dirty
+                ? written
+                  ? tr("未保存・下書きあり", "Modified · backed up")
+                  : tr("未保存", "Modified")
+                : editable
+                  ? tr("保存済み", "Saved")
+                  : tr("読み取り専用", "Read only")}
         </span>
+        {checkingBookmarks && !checkingDraft && (
+          <>
+            <span className="min-w-0 basis-full whitespace-normal text-xs text-amber-300">
+              {tr(
+                "読み込み前に編集すると、登録した行を追跡できないことがあります。",
+                "Editing before bookmarks load can lose track of bookmarked lines.",
+              )}
+            </span>
+            <button
+              className={editorAction}
+              type="button"
+              onClick={() => {
+                setSkipBookmarkWait(true);
+                draftStatus.current?.focus();
+              }}
+            >
+              {tr(
+                "ブックマークを待たずに編集",
+                "Edit without waiting for bookmarks",
+              )}
+            </button>
+          </>
+        )}
+        {props.lineBookmarks && (
+          <button
+            className={editorAction}
+            type="button"
+            disabled={!props.lineBookmarks.store.entries || waitingForDraft}
+            onClick={addLineBookmark}
+          >
+            <Bookmark aria-hidden="true" />
+            {tr("現在行をブックマーク", "Bookmark current line")}
+          </button>
+        )}
         {editable && (
           <button
             className={editorAction}
@@ -803,6 +931,14 @@ export function FileEditor(props: FileEditorProps) {
                 setError(tr("復元に失敗しました。", "Restore failed."));
                 return;
               }
+              if (model.getValue(undefined, true) === backup.text) {
+                trackedBookmarks.current?.restoreDraft(
+                  backup.bookmarkPositions,
+                  backup.base,
+                  backup.unverifiedBookmarkPositions,
+                );
+              }
+              setRestoredDraft(!backup.unverifiedBookmarkPositions?.length);
               recover(undefined);
               cursor.current?.restore();
               pane.focus();
@@ -810,7 +946,6 @@ export function FileEditor(props: FileEditorProps) {
           }}
           onDiscard={async () => {
             await putDraft(backup.key, after, after);
-            editing.current?.updateOptions({ readOnly: false });
             recover(undefined);
           }}
         />
@@ -847,6 +982,7 @@ export function FileEditor(props: FileEditorProps) {
       <div
         className={`${editorHost} gc-file-host`}
         ref={host}
+        aria-busy={checkingDraft || checkingBookmarks}
         onWheelCapture={markViewed}
         onPointerDownCapture={markViewed}
       />
@@ -886,6 +1022,11 @@ export function FileEditor(props: FileEditorProps) {
       {openApi.panel}
       {languageServer.panel}
       {languageServer.dialog}
+      {bookmarkError && (
+        <p role="alert" className={editorError}>
+          {bookmarkError}
+        </p>
+      )}
       {error && (
         <div role="alert" className={editorError}>
           {error}

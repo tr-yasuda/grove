@@ -3,7 +3,7 @@ import { ReviewProgress, type ReviewScope } from "../review/ReviewProgress.tsx";
 import { reviewState, type Viewed } from "../review/progress.ts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isCompositionKey } from "../settings/keyboard.ts";
-import { FileBookmarks } from "./FileBookmarks.tsx";
+import { FileBookmarks, type FileBookmarksProps } from "./FileBookmarks.tsx";
 import { ROW_HEIGHT_PX, useTreeViewport } from "./useTreeViewport.ts";
 import type { Change } from "../../shared/bridge.ts";
 import { Check, FileCode2, Folder } from "../../shared/icons.ts";
@@ -13,6 +13,7 @@ type Props = {
   editing: boolean;
   bookmarks?: {
     session: string;
+    lineBookmarks?: FileBookmarksProps["lineBookmarks"];
     availableFiles?: string[];
     checkingFiles: boolean;
     reportBackgroundFailure: (path: string, adding: boolean) => void;
