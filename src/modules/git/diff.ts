@@ -17,7 +17,9 @@ export async function changes(
     | "local-history"
     | "stash"
     | "commit-comparison"
-    | "commit-comparison-without-renames",
+    | "commit-comparison-without-renames"
+    | "commit-history"
+    | "commit-history-without-renames",
   signal?: AbortSignal,
 ) {
   const read = (args: string[]) =>
@@ -30,11 +32,13 @@ export async function changes(
       "--no-ext-diff",
       "--no-textconv",
       // The repository's diff.orderFile may exist only in another worktree.
-      ...(source === "stash" ? ["-O/dev/null"] : []),
+      ...(source === "stash" || source?.startsWith("commit-history")
+        ? ["-O/dev/null"]
+        : []),
       ...(source && source !== "local-history"
         ? ["--ignore-submodules=none"]
         : []),
-      source === "commit-comparison-without-renames" ? "--no-renames" : "-M",
+      source?.endsWith("-without-renames") ? "--no-renames" : "-M",
       "-z",
       revision(base),
       revision(target),
