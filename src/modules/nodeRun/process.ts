@@ -227,5 +227,7 @@ export function spawnNodeScript({
     },
     inspect: (pauseId: string, frame: number) =>
       debugSession?.inspect(pauseId, frame),
+    expand: (pauseId: string, frame: number, handle: string) =>
+      debugSession?.expand(pauseId, frame, handle),
   };
 }

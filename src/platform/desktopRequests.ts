@@ -205,6 +205,13 @@ const requestSchemas = {
     z.uuid(),
     z.int().nonnegative(),
   ]),
+  inspectNodeValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.int().nonnegative(),
+    z.uuid(),
+  ]),
   stopNodeRun: z.tuple([sessionId, z.uuid()]),
   languageServerPrepare: z.tuple([sessionId, languageServerConfiguration]),
   languageServerCancelPrepare: z.tuple([sessionId, z.uuid()]),

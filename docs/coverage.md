@@ -17,7 +17,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [tsconfig を使った定義・参照の検索](editor.md)       |
-| JavaScriptDebugger                            | 中核・部分対応 | [Node.js の停止点・ステップ・変数](node-run.md)      |
+| JavaScriptDebugger                            | 中核・部分対応 | [Node.js の停止・ステップ・変数展開](node-run.md)    |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | NodeJS                                        | 中核・部分対応 | モジュール別実行と [pnpm の依存経路](editor.md)      |

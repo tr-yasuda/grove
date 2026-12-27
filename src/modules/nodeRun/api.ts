@@ -163,6 +163,31 @@ export class NodeRuns {
     this.advance(run, "close");
   }
 
+  private async inspectPaused<T>(
+    id: string,
+    runId: string,
+    pauseId: string,
+    read: (
+      process: ReturnType<typeof spawnNodeScript>,
+    ) => Promise<T> | undefined,
+  ): Promise<T | undefined> {
+    const run = this.runs.get(id);
+    if (
+      !run?.process ||
+      run.state.id !== runId ||
+      run.state.pause?.id !== pauseId
+    )
+      return;
+    const current = () =>
+      this.runs.get(id) === run && run.state.pause?.id === pauseId;
+    try {
+      const result = await read(run.process);
+      if (current()) return result;
+    } catch (error) {
+      if (current()) throw error;
+    }
+  }
+
   readonly api = {
     prepareNodeRun: async (
       id: string,
@@ -280,16 +305,25 @@ export class NodeRuns {
         return false;
       return (await run.process?.move(pauseId, action)) ?? false;
     },
-    inspectNodeFrame: async (
+    inspectNodeFrame: (
       id: string,
       runId: string,
       pauseId: string,
       frame: number,
-    ) => {
-      const run = this.runs.get(id);
-      if (run?.state.id === runId && run.state.pause?.id === pauseId)
-        return run.process?.inspect(pauseId, frame);
-    },
+    ) =>
+      this.inspectPaused(id, runId, pauseId, (process) =>
+        process.inspect(pauseId, frame),
+      ),
+    inspectNodeValue: (
+      id: string,
+      runId: string,
+      pauseId: string,
+      frame: number,
+      handle: string,
+    ) =>
+      this.inspectPaused(id, runId, pauseId, (process) =>
+        process.expand(pauseId, frame, handle),
+      ),
     stopNodeRun: (id: string, runId: string) => {
       const run = this.runs.get(id);
       if (run?.state.id === runId) this.stop(run);
