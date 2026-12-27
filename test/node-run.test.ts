@@ -16,13 +16,14 @@ import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { expect, test, vi, type TestContext } from "vitest";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
+import { InspectorConnection } from "../src/modules/nodeRun/inspectorConnection.ts";
 import { ownsLocalInspector } from "../src/platform/inspectorOwner.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const filename = "src/実行 sample.mjs";
 
-async function setup(context: TestContext, source: string) {
+async function setup(context: TestContext, source: string, script = filename) {
   const temporary = await mkdtemp(join(tmpdir(), "grove-node-run-"));
   const repository = join(temporary, "repo");
   const service = new Service(join(temporary, "grove.sqlite"), () => {});
@@ -37,7 +38,7 @@ async function setup(context: TestContext, source: string) {
   });
   vi.stubEnv("ADE_WORKTREES", join(temporary, "trees"));
   await mkdir(join(repository, "src"), { recursive: true });
-  await writeFile(join(repository, filename), source);
+  await writeFile(join(repository, script), source);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repository });
   git("init", "-q");
@@ -74,6 +75,25 @@ async function startDebug(context: TestContext, source: string) {
   return { api, id, run, initial };
 }
 
+function nextDebugPauseOrExit(
+  api: Service["api"],
+  id: string,
+  previousPause?: string,
+) {
+  return vi.waitFor(
+    () => {
+      const state = api.nodeRunState(id);
+      if (
+        state?.phase === "finished" ||
+        (state?.pause && state.pause.id !== previousPause)
+      )
+        return state;
+      throw Error("次の停止または終了を待っています。");
+    },
+    { timeout: 5000 },
+  );
+}
+
 test("確認した保存版を作業ツリー直下から引数配列で実行し、出力と終了コードを返す", async (context) => {
   const { api, id, cwd, version } = await setup(
     context,
@@ -101,6 +121,253 @@ test("確認した保存版を作業ツリー直下から引数配列で実行�
     { timeout: 5000 },
   );
 }, 10000);
+
+test(
+  "未捕捉の例外だけで停止し、再開後に実際の終了コードを返す",
+  { timeout: 15000 },
+  async (context) => {
+    const source = [
+      'debugger; try { throw new Error("caught"); } catch {}',
+      'console.log("caught exception passed");',
+      'throw new Error("uncaught");',
+    ].join("\n");
+    const script = "src/例外.cjs";
+    const { api, id, version } = await setup(context, source, script);
+    const options = {
+      version,
+      mode: "debug" as const,
+      args: [],
+      breakpoints: [99],
+      pauseOnExceptions: "uncaught" as const,
+    };
+    const preview = await api.prepareNodeRun(id, script, options);
+    expect(preview).toMatchObject({
+      kind: "ready",
+      pauseOnExceptions: "uncaught",
+    });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+    const entry = await vi.waitFor(() => {
+      const state = api.nodeRunState(id);
+      const pause = state?.pause;
+      expect(state?.breakpoints).toEqual([{ line: 99, bound: false }]);
+      expect(pause?.frames[0]?.location).toMatchObject({
+        path: script,
+        line: 1,
+      });
+      return pause!;
+    });
+    expect(await api.moveNodeRun(id, run.id, entry.id, "resume")).toBe(true);
+    const exception = await vi.waitFor(() => {
+      const state = api.nodeRunState(id);
+      expect(state?.pause).toMatchObject({ reason: "exception" });
+      expect(state?.pause?.frames[0]?.location).toMatchObject({
+        path: script,
+        line: 3,
+        version,
+      });
+      expect(state?.stdout).toContain("caught exception passed");
+      return state!.pause!;
+    });
+    expect(await api.moveNodeRun(id, run.id, exception.id, "resume")).toBe(
+      true,
+    );
+    await vi.waitFor(() =>
+      expect(api.nodeRunState(id)).toMatchObject({
+        phase: "finished",
+        exitCode: 1,
+      }),
+    );
+  },
+);
+
+test(
+  "例外停止の設定を Inspector が拒否したときは利用者のスクリプトを開始しない",
+  { timeout: 15000 },
+  async (context) => {
+    const { api, id, cwd, version } = await setup(
+      context,
+      'import { writeFileSync } from "node:fs";\nwriteFileSync("ran-script", "ran");\n',
+    );
+    const request = InspectorConnection.prototype.request;
+    const requests = vi.spyOn(InspectorConnection.prototype, "request");
+    requests.mockImplementation(function (
+      this: InspectorConnection,
+      method,
+      params,
+    ) {
+      if (method === "Debugger.setPauseOnExceptions")
+        return Promise.reject(Error("例外停止の設定を拒否しました。"));
+      return request.call(this, method, params);
+    });
+    try {
+      const preview = await api.prepareNodeRun(id, filename, {
+        version,
+        mode: "debug",
+        args: [],
+        breakpoints: [],
+        pauseOnExceptions: "all",
+      });
+      if (preview.kind !== "ready") throw Error(preview.kind);
+      expect(api.startNodeRun(id, preview.token)).toMatchObject({
+        kind: "started",
+      });
+      await vi.waitFor(() =>
+        expect(api.nodeRunState(id)).toMatchObject({
+          phase: "finished",
+          error: "exceptionSettings",
+          exitSignal: "SIGKILL",
+        }),
+      );
+      expect(requests).toHaveBeenCalledWith("Debugger.setPauseOnExceptions", {
+        state: "all",
+      });
+      expect(
+        requests.mock.calls.some(
+          ([method]) => method === "Runtime.runIfWaitingForDebugger",
+        ),
+      ).toBe(false);
+      await expect(access(join(cwd, "ran-script"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      requests.mockRestore();
+    }
+  },
+);
+
+test(
+  "例外で停止しない設定でも、例外による終了コードを返す",
+  { timeout: 15000 },
+  async (context) => {
+    const script = "src/no-pause.cjs";
+    const { api, id, version } = await setup(
+      context,
+      'throw new Error("uncaught");\n',
+      script,
+    );
+    const preview = await api.prepareNodeRun(id, script, {
+      version,
+      mode: "debug",
+      args: [],
+      breakpoints: [],
+    });
+    expect(preview).toMatchObject({ kind: "ready", pauseOnExceptions: "none" });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+    const entry = await vi.waitFor(() => {
+      const pause = api.nodeRunState(id)?.pause;
+      expect(pause?.frames[0]?.location).toMatchObject({
+        path: script,
+        line: 1,
+      });
+      return pause!;
+    });
+    expect(await api.moveNodeRun(id, run.id, entry.id, "resume")).toBe(true);
+    await vi.waitFor(() => {
+      const state = api.nodeRunState(id);
+      expect(state).toMatchObject({ phase: "finished", exitCode: 1 });
+      expect(state?.stderr).toContain("Error: uncaught");
+      expect(state?.pause).toBeUndefined();
+    });
+  },
+);
+
+test.for([
+  { control: "再開", action: "resume" },
+  { control: "ステップイン", action: "stepInto" },
+  { control: "ステップオーバー", action: "stepOver" },
+] as const)(
+  "起動時の停止より先に静的 import が失敗したときに「$control」で進み、診断を確認できる",
+  { timeout: 15000 },
+  async ({ action }, context) => {
+    const { api, id, version } = await setup(
+      context,
+      'import "./missing.mjs";\n',
+    );
+    const preview = await api.prepareNodeRun(id, filename, {
+      version,
+      mode: "debug",
+      args: [],
+      breakpoints: [1],
+      pauseOnExceptions: "all",
+    });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+
+    let state = await nextDebugPauseOrExit(api, id);
+    expect(state.phase).toBe("paused");
+    expect(state.pause?.reason).toMatch(/^(exception|promiseRejection)$/);
+    expect(state.breakpoints).toEqual([]);
+    if (!state.pause) throw Error("例外で停止しませんでした。");
+    expect(await api.moveNodeRun(id, run.id, state.pause.id, action)).toBe(
+      true,
+    );
+    state = await nextDebugPauseOrExit(api, id, state.pause.id);
+    while (state.pause) {
+      expect(await api.moveNodeRun(id, run.id, state.pause.id, "resume")).toBe(
+        true,
+      );
+      state = await nextDebugPauseOrExit(api, id, state.pause.id);
+    }
+    expect(state).toMatchObject({ phase: "finished", exitCode: 1 });
+    expect(state.error).toBeUndefined();
+    expect(state.stderr).toContain("ERR_MODULE_NOT_FOUND");
+    expect(state.stderr).toContain("missing.mjs");
+  },
+);
+
+test(
+  "すべての例外を選ぶと Node.js 内部の Promise の拒否でも停止する",
+  { timeout: 15000 },
+  async (context) => {
+    const script = "src/async-read.cjs";
+    const { api, id, version } = await setup(
+      context,
+      [
+        'const { readFile } = require("node:fs/promises");',
+        'process.on("unhandledRejection", () => console.log("rejection listener ran"));',
+        'void readFile("missing.json");',
+      ].join("\n"),
+      script,
+    );
+    const preview = await api.prepareNodeRun(id, script, {
+      version,
+      mode: "debug",
+      args: [],
+      breakpoints: [],
+      pauseOnExceptions: "all",
+    });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+
+    const entry = await nextDebugPauseOrExit(api, id);
+    expect(entry.pause?.frames[0]?.location).toMatchObject({ path: script });
+    if (!entry.pause) throw Error("起動時に停止しませんでした。");
+    expect(await api.moveNodeRun(id, run.id, entry.pause.id, "resume")).toBe(
+      true,
+    );
+
+    let state = await nextDebugPauseOrExit(api, id, entry.pause.id);
+    expect(state.pause?.reason).toBe("promiseRejection");
+    expect(state.stdout).toBe("");
+    while (state.pause) {
+      expect(await api.moveNodeRun(id, run.id, state.pause.id, "resume")).toBe(
+        true,
+      );
+      state = await nextDebugPauseOrExit(api, id, state.pause.id);
+    }
+    expect(state).toMatchObject({
+      phase: "finished",
+      exitCode: 0,
+      stdout: "rejection listener ran\n",
+    });
+  },
+);
 
 test(
   "実際に停止点へ進み、変数を確認してステップ操作の後に終了する",

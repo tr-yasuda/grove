@@ -5,6 +5,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import init from "sql.js";
 import { displayNames, readTables, readTable } from "./snapshotData.ts";
+import type { SnapshotFilter } from "./snapshotFilter.ts";
 
 it("通常テーブルを一覧にし、引用符付きの名前とSQLiteの値を読み取る", async () => {
   const fixture = new DatabaseSync(":memory:");
@@ -109,4 +110,88 @@ it("画面で同じに見える空白違いの名前を区別する", () => {
   expect(new Set(visibleLabels).size).toBe(labels.length);
   expect(labels[0]).toBe("A B");
   expect(labels[3]).toBe("#2 A B");
+});
+
+it("空の識別子と引用符・空白を含む識別子を表示で区別する", () => {
+  expect(displayNames(["", '""', " ", '" "'])).toEqual([
+    '""',
+    '#2 ""',
+    '" "',
+    '#4 " "',
+  ]);
+});
+
+it("列値の照合で格納型と隣り合う64ビット整数を区別する", async () => {
+  const sqlite = await init();
+  const database = new sqlite.Database();
+  try {
+    database.run(`
+      CREATE TABLE samples (id INTEGER PRIMARY KEY, value COLLATE NOCASE);
+      INSERT INTO samples VALUES
+        (1, 9223372036854775807), (2, 9223372036854775806),
+        (3, '9223372036854775807'), (4, -9223372036854775808),
+        (5, NULL), (6, 'NULL'), (7, 3.0), (8, 3), (9, '3'), (10, ''),
+        (11, 'null'), (12, x'4e554c4c'), (13, 1e999);
+    `);
+    const rowsFor = (filter: SnapshotFilter) =>
+      readTable(database, "samples", filter).rows.map(([id]) => id);
+
+    expect(
+      rowsFor({ column: 1, type: "integer", value: "9223372036854775807" }),
+    ).toEqual(["1"]);
+    expect(
+      rowsFor({ column: 1, type: "integer", value: "-9223372036854775808" }),
+    ).toEqual(["4"]);
+    expect(
+      rowsFor({ column: 1, type: "text", value: "9223372036854775807" }),
+    ).toEqual(["3"]);
+    expect(rowsFor({ column: 1, type: "null" })).toEqual(["5"]);
+    expect(rowsFor({ column: 1, type: "text", value: "NULL" })).toEqual(["6"]);
+    expect(rowsFor({ column: 1, type: "real", value: "3" })).toEqual(["7"]);
+    expect(rowsFor({ column: 1, type: "integer", value: "3" })).toEqual(["8"]);
+    expect(rowsFor({ column: 1, type: "text", value: "3" })).toEqual(["9"]);
+    expect(rowsFor({ column: 1, type: "text", value: "" })).toEqual(["10"]);
+    expect(rowsFor({ column: 1, type: "real", value: "Infinity" })).toEqual([
+      "13",
+    ]);
+    expect(() =>
+      rowsFor({ column: 1, type: "integer", value: "9223372036854775808" }),
+    ).toThrow("Unsupported SQLite filter");
+    expect(() => rowsFor({ column: 1, type: "text", value: "\uD800" })).toThrow(
+      "Unsupported SQLite filter",
+    );
+    expect(() => rowsFor({ column: 2, type: "text", value: "NULL" })).toThrow(
+      "Unsupported SQLite filter",
+    );
+  } finally {
+    database.close();
+  }
+});
+
+it("不正な符号化の文字列を正規の置換文字と区別し、後者だけを照合する", async () => {
+  const sqlite = await init();
+  for (const [encoding, malformed] of [
+    ["UTF-8", "FF"],
+    ["UTF-16le", "00D8"],
+    ["UTF-16be", "D800"],
+  ]) {
+    const database = new sqlite.Database();
+    try {
+      database.run(`
+        PRAGMA encoding = '${encoding}';
+        CREATE TABLE samples (id INTEGER PRIMARY KEY, value TEXT);
+        INSERT INTO samples VALUES (1, CAST(x'${malformed}' AS TEXT)), (2, char(65533));
+      `);
+      expect(readTable(database, "samples").rows).toEqual([
+        ["1", { kind: "invalidText" }],
+        ["2", "�"],
+      ]);
+      expect(
+        readTable(database, "samples", { column: 1, type: "text", value: "�" })
+          .rows,
+      ).toEqual([["2", "�"]]);
+    } finally {
+      database.close();
+    }
+  }
 });

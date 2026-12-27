@@ -47,6 +47,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
@@ -247,6 +248,11 @@ export function FileEditor(props: FileEditorProps) {
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
+  const springMvc = useSpringMvcEndpoints(
+    path,
+    editable && !checkingDraft,
+    editing,
+  );
   const languageServer = useLanguageServer(
     props.session,
     path,
@@ -975,6 +981,7 @@ export function FileEditor(props: FileEditorProps) {
               />
             )}
             {openApi.toolbar}
+            {springMvc.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1135,6 +1142,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
+      {springMvc.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (
