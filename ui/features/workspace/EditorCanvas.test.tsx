@@ -60,6 +60,7 @@ function renderWorkspace(
           return inspection;
         case "changes":
           return [];
+        case "javaRunState":
         case "nodeRunState":
           return undefined;
         case "image":
