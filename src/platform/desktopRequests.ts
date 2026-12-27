@@ -2,7 +2,7 @@ import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
-import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
@@ -266,10 +266,18 @@ const requestSchemas = {
     sessionId,
     checkoutPath,
     z.uuid(),
-    z.string().max(ESLINT_INPUT_MAX_BYTES),
+    z.string().max(LINT_INPUT_MAX_BYTES),
     z.enum(["check", "fix"]).optional(),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
+  prepareStylelint: fileRequest,
+  runStylelint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelStylelint: z.tuple([sessionId, z.uuid()]),
   preparePrettier: fileRequest,
   runPrettier: z.tuple([
     sessionId,

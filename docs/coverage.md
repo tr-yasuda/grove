@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | SQLite の定義・行の比較、抽出、親行の参照、実行計画  |
+| com.intellij.database                         | 中核・部分対応 | SQLite の定義・行比較、抽出、親行、計画、移行試行    |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -118,7 +118,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structuralSearch                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structureView                    | 中核・部分対応 | ファイル構造から移動、JS・TS の階層表示              |
-| com.intellij.stylelint                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.stylelint                        | 中核・部分対応 | [未保存の CSS を検査](editor.md)                     |
 | com.intellij.swagger                          | 中核・部分対応 | [OpenAPI から HTTP の下書きを作成](editor.md)        |
 | com.intellij.tailwindcss                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.thymeleaf                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

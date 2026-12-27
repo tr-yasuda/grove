@@ -1,3 +1,4 @@
+import { visibleName } from "./snapshotComparisonText.ts";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
@@ -6,14 +7,6 @@ type ComparisonState<Result> =
   | { kind: "idle" | "loading" | "cancelled" | "failed" }
   | { kind: "targetMissing"; path: string }
   | { kind: "result"; comparison: Result };
-
-export function visibleName(name: string) {
-  if (name && !/[\s"\\\p{Cc}\p{Cf}]/u.test(name)) return name;
-  return JSON.stringify(name).replace(
-    /[\s\p{Cc}\p{Cf}]/gu,
-    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
-  );
-}
 
 function comparisonStatus(
   result: Exclude<ComparisonState<unknown>, { kind: "result" }>,

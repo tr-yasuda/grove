@@ -49,3 +49,11 @@ export function snapshotFileIssue(
   }[kind];
   return describeComparisonSide(side, message);
 }
+
+export function visibleName(name: string) {
+  if (name && !/[\s"\\\p{Cc}\p{Cf}]/u.test(name)) return name;
+  return JSON.stringify(name).replace(
+    /[\s\p{Cc}\p{Cf}]/gu,
+    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
+  );
+}
