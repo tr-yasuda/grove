@@ -6,22 +6,23 @@ import {
   languageServerPosition,
   type Completion,
   type Diagnostic,
-  type Feature,
   type Position,
   type Range,
+  type SupportedFeature,
   type Target,
 } from "./contracts.ts";
 
 const MAX_RESULTS = 100;
 const MAX_HOVER_CHARS = 8_000;
 const MAX_RESULT_TEXT_CHARS = 2_000;
-const range = z
+
+export function comparePositions(left: Position, right: Position) {
+  return left.line - right.line || left.character - right.character;
+}
+
+export const languageServerRange = z
   .object({ start: languageServerPosition, end: languageServerPosition })
-  .refine(
-    ({ start, end }) =>
-      start.line < end.line ||
-      (start.line === end.line && start.character <= end.character),
-  );
+  .refine(({ start, end }) => comparePositions(start, end) <= 0);
 const uri = z.string().max(16_384);
 const diagnostics = z.object({
   uri,
@@ -29,27 +30,29 @@ const diagnostics = z.object({
   diagnostics: z.array(z.unknown()),
 });
 const diagnostic = z.object({
-  range,
+  range: languageServerRange,
   severity: z.int().min(1).max(4).optional(),
   message: z.string(),
 });
 const location = z.union([
   z
-    .object({ uri, range })
+    .object({ uri, range: languageServerRange })
     .transform((value) => ({ uri: value.uri, range: value.range })),
   z
-    .object({ targetUri: uri, targetSelectionRange: range })
+    .object({ targetUri: uri, targetSelectionRange: languageServerRange })
     .transform((value) => ({
       uri: value.targetUri,
       range: value.targetSelectionRange,
     })),
 ]);
 const edit = z.union([
-  z.object({ range, newText: z.string() }),
-  z.object({ replace: range, newText: z.string() }).transform((value) => ({
-    range: value.replace,
-    newText: value.newText,
-  })),
+  z.object({ range: languageServerRange, newText: z.string() }),
+  z
+    .object({ replace: languageServerRange, newText: z.string() })
+    .transform((value) => ({
+      range: value.replace,
+      newText: value.newText,
+    })),
 ]);
 const item = z.object({
   label: z.string(),
@@ -89,6 +92,7 @@ const initialize = z.object({
       ])
       .optional(),
     hoverProvider: enabled.optional(),
+    documentSymbolProvider: enabled.optional(),
     definitionProvider: enabled.optional(),
     referencesProvider: enabled.optional(),
     completionProvider: z.object({}).optional(),
@@ -104,11 +108,12 @@ export function capabilities(value: unknown) {
       ? requested
       : requested?.openClose && requested.change;
   if (!sync) return;
-  const features: Feature[] = [];
+  const features: SupportedFeature[] = [];
   if (server.definitionProvider) features.push("definition");
   if (server.referencesProvider) features.push("references");
   if (server.completionProvider) features.push("completion");
   if (server.hoverProvider) features.push("hover");
+  if (server.documentSymbolProvider) features.push("documentSymbol");
   const saveCapability = typeof requested === "object" ? requested.save : false;
   const save = saveCapability
     ? {
@@ -154,7 +159,8 @@ export function published(
   lines: readonly string[],
 ) {
   const parsed = diagnostics.safeParse(value);
-  if (!parsed.success || insideWorktree(cwd, parsed.data.uri) !== path) return;
+  if (!parsed.success || worktreePathForUri(cwd, parsed.data.uri) !== path)
+    return;
   if (parsed.data.version === null || parsed.data.version === undefined)
     return { kind: "unversioned" } as const;
   if (parsed.data.version !== version) return;
@@ -178,7 +184,7 @@ export function published(
 }
 export type DiagnosticState = ReturnType<typeof published>;
 
-function insideWorktree(cwd: string, documentUri: string) {
+export function worktreePathForUri(cwd: string, documentUri: string) {
   try {
     const url = new URL(documentUri);
     if (
@@ -210,7 +216,7 @@ export function locations(value: unknown, cwd: string) {
   for (const candidate of candidates.slice(0, MAX_RESULTS)) {
     const parsed = location.safeParse(candidate);
     if (!parsed.success) continue;
-    const path = insideWorktree(cwd, parsed.data.uri);
+    const path = worktreePathForUri(cwd, parsed.data.uri);
     if (path) targets.push({ path, range: parsed.data.range });
   }
   return { targets, excluded: targets.length < candidates.length };

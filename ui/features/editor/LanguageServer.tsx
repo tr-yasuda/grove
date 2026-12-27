@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -246,7 +247,8 @@ export function useLanguageServer(
       ? status
       : undefined;
 
-  useEffect(() => {
+  // An already-open structure tree can request symbols from its first effect. Assign its view before then.
+  useLayoutEffect(() => {
     const activePane = pane.current;
     const activeModel = activePane?.getModel();
     if (!connected || !activePane || !activeModel) return;
@@ -381,6 +383,40 @@ export function useLanguageServer(
       );
     };
   }, [session, path, view, connected, pane]);
+
+  const readDocumentSymbols = useCallback(
+    async (model: editor.ITextModel, signal: AbortSignal) => {
+      if (!connected || signal.aborted)
+        throw Error("Language server unavailable");
+      const snapshot = documentSnapshot(model, path, view.current);
+      if (!snapshot) throw Error("Language server buffer limit");
+      const request = crypto.randomUUID();
+      const cancel = () => {
+        void call(
+          "languageServerCancelQuery",
+          session,
+          connected.id,
+          request,
+        ).catch(() => {});
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const result = await call(
+          "languageServerDocumentSymbols",
+          session,
+          connected.id,
+          snapshot,
+          request,
+        );
+        if (result.kind !== "documentSymbol")
+          throw Error("Document symbols unavailable");
+        return result.symbols;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    [connected, path, session],
+  );
 
   async function run(feature: Feature) {
     const active = pane.current;
@@ -575,7 +611,14 @@ export function useLanguageServer(
     (statusUnavailable
       ? tr("接続状態を確認できません。", "Could not read connection status.")
       : "");
+  const unsupported = features.filter(
+    (feature) => !connected?.features.includes(feature),
+  );
   return {
+    documentSymbols:
+      connected?.features.includes("documentSymbol") && !stopping
+        ? readDocumentSymbols
+        : undefined,
     saved(model: editor.ITextModel, version: number) {
       if (!connected || model.getVersionId() !== version) return;
       setNavigationError("");
@@ -661,14 +704,11 @@ export function useLanguageServer(
                 </button>
               ))}
             </div>
-            {connected.features.length < features.length && (
+            {unsupported.length > 0 && (
               <p>
                 {tr("サーバーが未対応", "Unsupported by server")}
                 {" · "}
-                {features
-                  .filter((feature) => !connected.features.includes(feature))
-                  .map(featureLabel)
-                  .join(" / ")}
+                {unsupported.map(featureLabel).join(" / ")}
               </p>
             )}
           </div>

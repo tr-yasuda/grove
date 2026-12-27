@@ -1,14 +1,16 @@
 import type { editor } from "monaco-editor/editor/editor.api.js";
-import type { EslintIssue } from "../../../src/modules/editor/eslintProcess.ts";
+import type { LintIssue } from "../../../src/modules/editor/lintProcess.ts";
 import { tr } from "../../shared/ja.ts";
 
-export function EslintIssues({
+export function LintIssues({
   total,
   issues,
   pane,
+  empty,
 }: {
+  empty: string;
   total: number;
-  issues: readonly EslintIssue[];
+  issues: readonly LintIssue[];
   pane?: React.RefObject<editor.IStandaloneCodeEditor | null>;
 }) {
   const model = pane?.current?.getModel();
@@ -17,7 +19,7 @@ export function EslintIssues({
     <>
       <output className={total && issues.length === total ? "sr-only" : ""}>
         {total === 0
-          ? tr("指摘はありません。", "No ESLint issues.")
+          ? empty
           : tr(
               `${total} 件中 ${issues.length} 件を表示しています。`,
               `Showing ${issues.length} of ${total} issues.`,

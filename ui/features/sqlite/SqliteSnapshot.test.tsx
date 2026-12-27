@@ -65,6 +65,7 @@ afterEach(() => {
 function preview(...rows: SnapshotTablePreview["rows"]): SnapshotTablePreview {
   return {
     columns: ["label"],
+    plan: null,
     rows,
     definition: "CREATE TABLE orders (label TEXT)",
     moreRows: false,

@@ -45,8 +45,16 @@ export const languageServerSnapshot = z
 export type LanguageServerConfig = z.infer<typeof languageServerConfiguration>;
 export type Position = z.infer<typeof languageServerPosition>;
 export type Feature = z.infer<typeof languageServerFeature>;
+export type SupportedFeature = Feature | "documentSymbol";
 export type Snapshot = z.infer<typeof languageServerSnapshot>;
 export type Range = { start: Position; end: Position };
+export type DocumentSymbol = {
+  name: string;
+  kind: number;
+  range: Range;
+  selectionRange?: Range;
+  children: DocumentSymbol[];
+};
 export type Target = { path: string; range: Range; version?: string };
 export type Diagnostic = { range: Range; severity: number; message: string };
 export type Completion = {
@@ -61,7 +69,7 @@ export type ConnectionStatus = {
   config: LanguageServerConfig;
 } & (
   | { state: "starting" | "stopping" }
-  | { state: "connected"; features: Feature[] }
+  | { state: "connected"; features: SupportedFeature[] }
   | {
       state: "failed";
       reason: "changed" | "protocol" | "ended" | "timeout" | "unsupported";
@@ -76,4 +84,5 @@ export type LanguageResult =
       changed?: boolean;
     }
   | { kind: "completion"; items: Completion[] }
-  | { kind: "hover"; text: string | undefined };
+  | { kind: "hover"; text: string | undefined }
+  | { kind: "documentSymbol"; symbols: DocumentSymbol[] };

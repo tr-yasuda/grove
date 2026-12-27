@@ -2,6 +2,7 @@ import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
+import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
 import {
@@ -86,6 +87,9 @@ export function ReviewToolbar({
         <ChevronRight />
         <span className="ellipsis">{current || sessionName}</span>
         <div className="push" />
+        {!editing && session && (
+          <StagedReview key={`staged:${session}`} session={session} />
+        )}
         {session && <GitStash key={`stash:${session}`} session={session} />}
         {conflictResolution && (
           <WorkingConflicts
@@ -180,12 +184,9 @@ export function ReviewToolbar({
           <Problem aria-hidden="true" />
           <span className="min-w-0 wrap-anywhere">
             {tr(
-              "ステージ済みの内容が作業ツリーと異なります。コミット前にセッションのターミナルで確認してください。",
-              "Staged changes differ from the worktree. Check them in the session terminal before committing.",
-            )}{" "}
-            <code className="inline-block max-w-full">
-              git diff --cached --ignore-submodules=none
-            </code>
+              "ステージ済みの内容が作業ツリーと異なります。コミット前に「ステージ済みの差分」を開いて確認してください。",
+              "Staged changes differ from the worktree. Open Staged changes to check them before committing.",
+            )}
           </span>
         </output>
       )}

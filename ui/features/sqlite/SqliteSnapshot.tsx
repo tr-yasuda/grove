@@ -1,3 +1,4 @@
+import { SqliteQueryPlan } from "./SqliteQueryPlan.tsx";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { RefreshCw, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -12,6 +13,7 @@ import { SqliteFilter } from "./SqliteFilter.tsx";
 import type { SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
 import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
+import { SqliteRowCompare } from "./SqliteRowCompare.tsx";
 import { SqliteParentRow } from "./SqliteParentRow.tsx";
 import { SqliteTableRows } from "./SqliteTableRows.tsx";
 
@@ -71,6 +73,8 @@ export default function SqliteSnapshot({
   onReload: () => void;
 }) {
   const [comparingSchema, setComparingSchema] = useState(false);
+  const [comparingRows, setComparingRows] =
+    useState<TableCatalog["names"][number]>();
   const [parentRowSource, setParentRowSource] = useState<number>();
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
@@ -274,6 +278,8 @@ export default function SqliteSnapshot({
       (view.table === undefined || view.filterStatus === "loading"));
   const renewing =
     readingSource || (view.kind === "ready" && view.reloadingCatalog);
+  const selectedTable =
+    view.kind === "ready" ? view.catalog.names[view.selected] : undefined;
   if (parentRowSource !== undefined && (loading || renewing))
     setParentRowSource(undefined);
   return (
@@ -289,6 +295,13 @@ export default function SqliteSnapshot({
           onClick={() => setComparingSchema(true)}
         >
           {tr("スキーマを比較", "Compare schemas")}
+        </button>
+        <button
+          type="button"
+          disabled={!projectFiles || !selectedTable || renewing}
+          onClick={() => setComparingRows(selectedTable)}
+        >
+          {tr("行を比較", "Compare rows")}
         </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
@@ -419,6 +432,9 @@ export default function SqliteSnapshot({
                   onChange={(filter) => connection.current?.filter(filter)}
                 />
                 <TableDefinition table={view.table} />
+                {!loading && !renewing && view.filterStatus === "idle" && (
+                  <SqliteQueryPlan plan={view.table.plan} />
+                )}
               </>
             )}
             {view.filterStatus === "failed" && (
@@ -460,6 +476,15 @@ export default function SqliteSnapshot({
             close={() => setParentRowSource(undefined)}
           />
         )}
+      {comparingRows && (
+        <SqliteRowCompare
+          session={session}
+          path={path}
+          files={projectFiles ?? []}
+          table={comparingRows}
+          close={() => setComparingRows(undefined)}
+        />
+      )}
       {comparingSchema && (
         <SqliteSchemaCompare
           session={session}

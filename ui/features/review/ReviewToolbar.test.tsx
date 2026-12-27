@@ -12,6 +12,7 @@ afterEach(() => {
 it("作業ツリーとステージの内容が異なる間はコミット前の確認方法を表示する", () => {
   const props = {
     editing: false,
+    session: "review",
     split: true,
     old: "",
     target: "",
@@ -23,8 +24,11 @@ it("作業ツリーとステージの内容が異なる間はコミット前の�
   };
   const { rerender } = render(<ReviewToolbar {...props} stagedChangesDiffer />);
   expect(screen.getByRole("status").textContent).toContain(
-    "git diff --cached --ignore-submodules=none",
+    "コミット前に「ステージ済みの差分」を開いて確認してください。",
   );
+  expect(
+    screen.getByRole("button", { name: "ステージ済みの差分" }),
+  ).toBeTruthy();
   rerender(<ReviewToolbar {...props} stagedChangesDiffer={false} />);
   expect(screen.queryByRole("status")).toBeNull();
 });

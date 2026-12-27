@@ -244,3 +244,41 @@ it.each([
     }
   },
 );
+it("静止コピーで適用した条件と同じ実行計画を返し、解除後は索引検索を残さない", async () => {
+  const sql = await init();
+  const db = new sql.Database();
+  try {
+    db.run(`CREATE TABLE events (notes TEXT);
+      CREATE INDEX "missing notes" ON events(notes);
+      INSERT INTO events VALUES ('done'), (NULL);`);
+    const filtered = readTable(db, "events", { column: 0, type: "null" });
+    expect(filtered.rows).toEqual([[null]]);
+    expect(filtered.plan).toEqual([
+      {
+        id: expect.any(Number),
+        parent: 0,
+        detail: expect.stringMatching(/SEARCH .*missing notes/),
+      },
+    ]);
+    expect(readTable(db, "events").plan?.map((step) => step.detail)).toEqual([
+      "SCAN snapshot_row",
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("索引名だけで計画の表示上限を超えても、絞り込んだ行を読める", async () => {
+  const sql = await init();
+  const db = new sql.Database();
+  try {
+    db.run(`CREATE TABLE events (notes TEXT);
+      CREATE INDEX "${"x".repeat(17000)}" ON events(notes);
+      INSERT INTO events VALUES ('done'), (NULL);`);
+    const filtered = readTable(db, "events", { column: 0, type: "null" });
+    expect(filtered.rows).toEqual([[null]]);
+    expect(filtered.plan).toBeNull();
+  } finally {
+    db.close();
+  }
+});

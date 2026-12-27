@@ -12,24 +12,33 @@ export function GitRevisionDiff({
   before,
   after,
   file,
+  history,
 }: {
   session: string;
   before: string;
   after: string;
   file: Change;
+  history?: boolean;
 }) {
   const [text, setText] = useState<FileText | "error">();
   const { path, oldPath, status } = file;
   useEffect(() => {
     let current = true;
-    void call(
-      "gitRevisionFile",
-      session,
-      before,
-      after,
-      status === "A" ? null : oldPath,
-      status === "D" ? null : path,
-    ).then(
+    const oldFile = status === "A" ? null : oldPath;
+    const newFile = status === "D" ? null : path;
+    const request = history ? crypto.randomUUID() : undefined;
+    const read = request
+      ? call(
+          "gitCommitHistoryFile",
+          session,
+          before,
+          after,
+          oldFile,
+          newFile,
+          request,
+        )
+      : call("gitRevisionFile", session, before, after, oldFile, newFile);
+    void read.then(
       (content) => {
         if (current) setText(content);
       },
@@ -39,8 +48,10 @@ export function GitRevisionDiff({
     );
     return () => {
       current = false;
+      if (request)
+        void call("gitCommitHistoryCancel", session, request).catch(() => {});
     };
-  }, [session, before, after, path, oldPath, status]);
+  }, [session, before, after, path, oldPath, status, history]);
 
   if (!text) return <output>{tr("読み込み中…", "Loading…")}</output>;
   if (text === "error")

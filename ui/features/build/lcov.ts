@@ -27,9 +27,11 @@ function summarizeFile(path: string, { lines }: FileCoverage) {
 
 export type LcovFile = ReturnType<typeof summarizeFile>;
 
-type LcovResult = { files: LcovFile[] } | { error: "invalid" | "tooLarge" };
+type LcovError = { error: "invalid" | "tooLarge" };
 
-export function parseLcov(text: string): LcovResult {
+function parseRecords(
+  text: string,
+): { files: Map<string, FileCoverage> } | LcovError {
   const files = new Map<string, FileCoverage>();
   let current: RecordCoverage | undefined;
   let recordCount = 0;
@@ -99,7 +101,37 @@ export function parseLcov(text: string): LcovResult {
     }
   }
   if (current || pendingTestName || files.size === 0) return INVALID_REPORT;
+  return { files };
+}
+
+export function parseLcov(text: string): { files: LcovFile[] } | LcovError {
+  const records = parseRecords(text);
+  if ("error" in records) return records;
   return {
-    files: Array.from(files, ([path, file]) => summarizeFile(path, file)),
+    files: Array.from(records.files, ([path, file]) =>
+      summarizeFile(path, file),
+    ),
+  };
+}
+
+export function readLcovHits(
+  text: string,
+  paths: readonly string[],
+): { hits: Map<number, boolean> } | LcovError {
+  if (!text.trim()) return { hits: new Map() };
+  const records = parseRecords(text);
+  if ("error" in records) return records;
+  const matchingFiles = paths.flatMap((path) => {
+    const file = records.files.get(path);
+    return file ? [file] : [];
+  });
+  if (matchingFiles.length > 1) return INVALID_REPORT;
+  return {
+    hits: new Map(
+      Array.from(matchingFiles[0]?.lines ?? [], ([line, entry]) => [
+        line,
+        entry.covered,
+      ]),
+    ),
   };
 }

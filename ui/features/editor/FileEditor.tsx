@@ -136,10 +136,9 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
-  const hasStructureTree = lang === "typescript" || lang === "javascript";
+  const builtInStructure = lang === "typescript" || lang === "javascript";
   const structureTreeId = useId();
   const structureTreeTrigger = useRef<HTMLButtonElement>(null);
-  const structureOpen = hasStructureTree && props.structureTreeOpen;
   const [history, setHistory] = useState<{
     current: string;
     points: readonly Point[];
@@ -231,10 +230,16 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const mixedOrCr = endings === "mixed" || endings === "CR";
-  const tools = useInspection(props.session, path, editing, {
-    mixedOrCr,
-    allowFix: editable && !checkingDraft,
-  });
+  const tools = useInspection(
+    props.session,
+    path,
+    editing,
+    {
+      mixedOrCr,
+      allowFix: editable && !checkingDraft,
+    },
+    props.projectFiles,
+  );
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -262,6 +267,12 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
 
+  const readDocumentSymbols = builtInStructure
+    ? undefined
+    : languageServer.documentSymbols;
+  const hasStructureTree = builtInStructure || !!readDocumentSymbols;
+  const structureOpen = hasStructureTree && props.structureTreeOpen;
+
   const notifyLanguageServerSaved = useRef(languageServer.saved);
   useLayoutEffect(() => {
     notifyLanguageServerSaved.current = languageServer.saved;
@@ -275,7 +286,7 @@ export function FileEditor(props: FileEditorProps) {
     const bufferKey = JSON.stringify([latest.current.session, path]);
     // Monaco reserves root file:///lib.*.d.ts URIs and the TS Worker caches syntax
     // by URI and model version. New models restart their version at 1.
-    const modelPath = hasStructureTree
+    const modelPath = builtInStructure
       ? `/grove-worktree/${latest.current.session}/${++nextTypeScriptModel}/${path.replace(/\.[^/.]+$/, (extension) => extension.toLowerCase())}`
       : `/${path}`;
     const model = editor.createModel(
@@ -618,7 +629,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path, hasStructureTree, clearSymbols, clearFormatting]);
+  }, [lang, path, builtInStructure, clearSymbols, clearFormatting]);
   useLayoutEffect(() => {
     const model = editing.current?.getModel();
     if (!model || (lang !== "typescript" && lang !== "javascript")) return;
@@ -1090,6 +1101,7 @@ export function FileEditor(props: FileEditorProps) {
               id={structureTreeId}
               editorRef={editing}
               triggerRef={structureTreeTrigger}
+              readDocumentSymbols={readDocumentSymbols}
               openDefinition={(position, nameLength) => {
                 const bookmarks = props.lineBookmarks;
                 if (bookmarks?.jump) bookmarks.finishJump(bookmarks.jump);
