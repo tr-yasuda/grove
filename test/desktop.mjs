@@ -139,10 +139,15 @@ void app.whenReady().then(async () => {
       await wait("!!document.querySelector('dialog form input[name=root]')");
       await js("document.querySelector('.backdrop').click()");
       await js("document.querySelector('[title=コマンドパレット]').click()");
-      await wait("!!document.querySelector('dialog [role=option]')");
-      await js(
-        "Array.from(document.querySelectorAll('dialog [role=option]')).find(b=>b.textContent.includes('Change folders')).click()",
+      await wait(
+        "document.activeElement?.matches('dialog [data-testid=search]')",
       );
+      await wc.insertText("Change folders");
+      const changeFolders = `Array.from(document.querySelectorAll('dialog [role=option]')).find(b=>b.textContent.includes('Change folders'))`;
+      await wait(
+        `document.activeElement.value === 'Change folders' && !!(${changeFolders}) && !document.querySelector('dialog [aria-busy=true]')`,
+      );
+      await js(`(${changeFolders}).click()`);
       await wait(
         "document.querySelector('dialog output')?.innerText === '. · 1'",
       );

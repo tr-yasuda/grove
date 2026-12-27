@@ -13,7 +13,11 @@ export async function changes(
   base: string,
   target: string,
   includeVersions = false,
-  source?: "local-history" | "stash",
+  source?:
+    | "local-history"
+    | "stash"
+    | "commit-comparison"
+    | "commit-comparison-without-renames",
   signal?: AbortSignal,
 ) {
   const read = (args: string[]) =>
@@ -26,10 +30,11 @@ export async function changes(
       "--no-ext-diff",
       "--no-textconv",
       // The repository's diff.orderFile may exist only in another worktree.
-      ...(source === "stash"
-        ? ["--ignore-submodules=none", "-O/dev/null"]
+      ...(source === "stash" ? ["-O/dev/null"] : []),
+      ...(source && source !== "local-history"
+        ? ["--ignore-submodules=none"]
         : []),
-      "-M",
+      source === "commit-comparison-without-renames" ? "--no-renames" : "-M",
       "-z",
       revision(base),
       revision(target),
@@ -94,6 +99,21 @@ export async function content(
   return (await readEntry(cwd, rev, path, "diff", localRead)).text;
 }
 
+export async function commitFileContent(
+  cwd: string,
+  commit: string,
+  path: string,
+) {
+  const { exists, text } = await readEntry(
+    cwd,
+    commit,
+    path,
+    "commit-comparison",
+  );
+  if (!exists) throw Error("指定したコミットにファイルがありません。");
+  return text;
+}
+
 export async function snapshotFile(cwd: string, rev: string, path: string) {
   const { exists, symlink, text } = await readEntry(
     cwd,
@@ -112,12 +132,15 @@ async function readEntry(
   cwd: string,
   rev: string,
   path: string,
-  purpose: "diagnostic" | "diff" | "history",
+  purpose: "diagnostic" | "diff" | "history" | "commit-comparison",
   localRead?: { signal?: AbortSignal },
 ) {
   validatePath(path);
   const options = purpose === "diagnostic" ? ["--no-replace-objects"] : [];
-  const local = purpose === "history" || localRead !== undefined;
+  const local =
+    purpose === "history" ||
+    purpose === "commit-comparison" ||
+    localRead !== undefined;
   const read = (args: string[]) =>
     local ? gitReadLocal(cwd, args, localRead) : git(cwd, args);
   const entry = utf8(
@@ -133,11 +156,14 @@ async function readEntry(
   );
   if (!entry) return { exists: false, text: "" };
   const [mode, type, hash, size] = entry.split("\t", 1)[0].split(/ +/);
-  if (mode === "120000" && purpose !== "diff")
+  if (mode === "120000" && (purpose === "history" || purpose === "diagnostic"))
     return { exists: true, symlink: true, text: "" };
   if (type === "tree") return { exists: false, text: "" };
   if (type === "commit")
-    return { exists: false, text: `Subproject commit ${hash}\n` };
+    return {
+      exists: purpose === "commit-comparison",
+      text: `Subproject commit ${hash}\n`,
+    };
   const id = revision(hash);
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");
