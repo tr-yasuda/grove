@@ -777,9 +777,10 @@ try {
   page.on("dialog", changeDestinationDuringConfirmation);
   try {
     await movedDefinition.click();
-    await page
-      .getByRole("button", {
-        name: /編集中のファイルを保存してから、もう一度検索してください。/,
+    await definition
+      .getByRole("alert")
+      .filter({
+        hasText: "編集中のファイルを保存してから、もう一度検索してください。",
       })
       .waitFor();
   } finally {
