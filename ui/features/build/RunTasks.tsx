@@ -2,6 +2,7 @@ import { QuintTools, type QuintWorkspace } from "../quint/QuintTools.tsx";
 import type { Point } from "../../../src/store.ts";
 import { CompareJobs } from "./CompareJobs.tsx";
 import { CoverageReport } from "./CoverageReport.tsx";
+import { GradleDependencies } from "./GradleDependencies.tsx";
 import { PnpmAuditReport } from "./PnpmAuditReport.tsx";
 import { XmlTestReport } from "./XmlTestReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
@@ -96,6 +97,15 @@ export function RunTasks({
             ))}
           </select>
         </label>
+      )}
+      {visibleJobs?.some(({ group }) => group === "Gradle") && (
+        <GradleDependencies
+          key={JSON.stringify([id, modulePath])}
+          id={id}
+          modulePath={modulePath || undefined}
+          busy={busy}
+          done={done}
+        />
       )}
       {jobs && (
         <SetupTemplate

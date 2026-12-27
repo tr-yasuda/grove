@@ -64,6 +64,7 @@ export const nodeDebugMove = z.enum([
 ]);
 export type NodeDebugMove = z.infer<typeof nodeDebugMove>;
 export type NodeBreakpoint = { line: number; bound: boolean };
+export type NodeFrameValuesUnavailable = "otherContext" | "readerUnavailable";
 export type NodeDebugPause = {
   id: string;
   frames: {
@@ -71,9 +72,28 @@ export type NodeDebugPause = {
     label: string;
     line: number;
     location?: WorktreeLocation;
+    valuesUnavailable?: NodeFrameValuesUnavailable;
   }[];
 };
-export type NodeVariable = { scope: string; name: string; value: string };
+export type NodeProperty = {
+  name: string;
+  value: string;
+  handle?: string;
+  unavailable?:
+    | "proxy"
+    | "accessor"
+    | "growableBuffer"
+    | "indexedLimit"
+    | "lazyStack"
+    | "referenceLimit"
+    | "unreadable";
+};
+export type NodeProperties = {
+  properties: NodeProperty[];
+  truncated: boolean;
+  unavailable?: "indexedLimit" | "readFailed";
+};
+export type NodeVariable = NodeProperty & { scope: string };
 
 export type NodeRunState = {
   id: string;

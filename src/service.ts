@@ -2,7 +2,10 @@ import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
-import { taskRerunApi } from "./modules/build/rerun.ts";
+import {
+  confirmedTaskApi,
+  GradleConfirmations,
+} from "./modules/build/confirmedTasks.ts";
 import { currentUsage, usageHistory } from "./persistence/usage.ts";
 import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
@@ -40,6 +43,7 @@ export class Service {
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
+  private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
   constructor(path: string, notify: (id: string) => void) {
     this.store = new Store(path);
@@ -119,7 +123,11 @@ export class Service {
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
   }
+  resetGradleConfirmation() {
+    this.gradleConfirmations.reset();
+  }
   async shutdown() {
+    this.resetGradleConfirmation();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     await Promise.all([
@@ -219,14 +227,15 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         notify: this.notify,
       }),
-      ...taskRerunApi(
+      ...confirmedTaskApi(
         this.store,
+        this.gradleConfirmations,
         (id) => {
           delivery.assertIdle(id);
           return this.turns.requireIdleSession(id);
         },
-        (id, key, rerunTree, moduleVersion) =>
-          run(id, "", [], key, [], { rerunTree }, moduleVersion),
+        (id, key, startTree, moduleVersion, gradleDependency) =>
+          run(id, "", [], key, [], startTree, moduleVersion, gradleDependency),
       ),
       run,
       runModuleTask: (id: string, key: string, moduleVersion: string) =>

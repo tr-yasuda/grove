@@ -309,3 +309,90 @@ it("自分の履歴から現在のタスクと作業先を確認してから再�
   );
   expect(onTaskRerun).toHaveBeenCalledOnce();
 });
+
+it("Gradle のツリーを先頭から読み、起動出力を履歴から展開できる", () => {
+  const startup = "Welcome to Gradle\n\n> Task :app:dependencies\n\n";
+  const graph =
+    "Project ':app'\n+--- demo:common:1 -> 2\n\\--- demo:missing:1 FAILED\n";
+  const reportEvent: Entry = {
+    ...event,
+    jobResult: {
+      command: "../gradlew dependencies",
+      state: "completed",
+      locations: [],
+      revision,
+      gradleDependencies: {
+        query: { modulePath: "app" },
+        stdout: startup + graph,
+        stdoutTruncated: false,
+        stderr: "",
+        stderrTruncated: false,
+        resolutionFailed: true,
+      },
+    },
+  };
+  render(<ActivityLog events={[reportEvent]} filter="Tools" />);
+  expect(screen.getByRole("region", { name: "標準出力" }).textContent).toBe(
+    graph,
+  );
+  const startupDisclosure = screen.getByText("Gradle の起動出力");
+  expect(startupDisclosure.closest("details")?.open).toBe(false);
+  fireEvent.click(startupDisclosure);
+  expect(startupDisclosure.closest("details")?.open).toBe(true);
+  expect(screen.getByText(/Welcome to Gradle/u).textContent).toBe(startup);
+});
+
+it("Gradle が出した採用理由と解決失敗へ移動し、レポート本文を保つ", () => {
+  const reasons = "   Selection reasons:";
+  const failed = "demo:missing:1 FAILED";
+  const stdout = [
+    "demo:common:2",
+    "  Variant runtime:",
+    reasons,
+    "      - By conflict resolution: between versions 1 and 2",
+    "demo:common:1 -> 2",
+    "\\--- demo:parent:1",
+    failed,
+  ].join("\n");
+  const result = {
+    ...event.jobResult!,
+    gradleDependencies: {
+      query: { configuration: "runtimeClasspath", dependency: "demo" },
+      stdout,
+      stdoutTruncated: false,
+      stderr: "",
+      stderrTruncated: false,
+      resolutionFailed: true,
+    },
+  };
+  const { rerender } = render(
+    <ActivityLog events={[{ ...event, jobResult: result }]} filter="Tools" />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "採用理由へ移動" }));
+  expect(document.activeElement?.textContent).toBe(reasons);
+  fireEvent.click(screen.getByRole("button", { name: "解決失敗へ移動" }));
+  expect(document.activeElement?.textContent).toBe(failed);
+  expect(screen.getByRole("region", { name: "標準出力" }).textContent).toBe(
+    stdout,
+  );
+
+  const truncated = {
+    ...result,
+    gradleDependencies: {
+      ...result.gradleDependencies,
+      stdout: "demo:common:2\nBUILD FAILED\n",
+      stdoutTruncated: true,
+    },
+  };
+  rerender(
+    <ActivityLog
+      events={[{ ...event, seq: event.seq + 1, jobResult: truncated }]}
+      filter="Tools"
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "採用理由へ移動" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "解決失敗へ移動" })).toBeNull();
+  expect(
+    screen.getByText("Gradle は依存関係の解決に失敗した項目を報告しました。"),
+  ).toBeTruthy();
+});

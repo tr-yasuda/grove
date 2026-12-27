@@ -91,6 +91,7 @@ export async function start() {
     service.cancelNodeRuns();
     service.resetHttpRequests();
     service.resetReplacementPreview();
+    service.resetGradleConfirmation();
     service.cancelComposeRequests();
     service.resetLanguageServers();
   }
@@ -100,7 +101,10 @@ export async function start() {
     ...service.api,
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
-    reloadRenderer: () => win.loadURL(url),
+    reloadRenderer: () => {
+      service.resetGradleConfirmation();
+      return win.loadURL(url);
+    },
     setDialogLanguage: (locale: "en" | "ja") => {
       dialogText = nativeDialogText(locale);
     },
@@ -126,6 +130,7 @@ export async function start() {
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
+        key === "previewGradleDependencies" ||
         key === "forkSession" ||
         key === "recoverSession" ||
         key === "githubCreate" ||

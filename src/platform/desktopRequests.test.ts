@@ -64,6 +64,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     nodeRunState: [""],
     moveNodeRun: [sessionId, "bad", "bad", "evaluate"],
     inspectNodeFrame: [sessionId, "bad", "bad", -1],
+    inspectNodeValue: [
+      sessionId,
+      "c964640b-2c1e-47bc-a84a-d47ae2340ea0",
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+      0,
+      "not-a-handle",
+    ],
     stopNodeRun: [sessionId, "bad"],
     languageServerPrepare: [
       "id",
@@ -234,6 +241,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     stopJavaRun: [sessionId, 123],
     jobs: [""],
     runModuleTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
+    previewGradleDependencies: [sessionId, { modulePath: "../outside" }],
+    runGradleDependencies: [sessionId, "not-a-confirmation"],
+    cancelGradleConfirmation: [sessionId, "not-a-confirmation"],
     previewTaskRerun: [sessionId, 0],
     rerunTask: [sessionId, 1, "not-a-job", comment.base],
     quintChecks: [sessionId, "model.qnt", "--help"],
@@ -268,6 +278,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     plan: [{ kind: "start", limit: 0 }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
+    readSpringConfiguration: [sessionId, "../application.properties"],
     gitRevisionRefs: [],
     gitRevisionComparison: [sessionId, false, comment.target],
     gitRevisionFile: [sessionId, comment.base, comment.target, "../file", null],
@@ -296,6 +307,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    readSpringConfiguration: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,
     verifySymbolProject: invalidPath,

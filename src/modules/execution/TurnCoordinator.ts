@@ -14,6 +14,7 @@ import * as git from "../../git.ts";
 import { Claude } from "../claude/client.ts";
 import { Codex } from "../../codex.ts";
 import { LocalJob, TaskDefinitionChanged } from "../build/LocalJob.ts";
+import type { GradleDependencyQuery } from "../build/gradleDependencies.ts";
 import type {
   Store,
   Session,
@@ -96,6 +97,7 @@ export class TurnCoordinator {
     confirmations: string[] = [],
     startTree?: StartTree,
     moduleVersion?: string,
+    gradleDependency?: GradleDependencyQuery,
   ) {
     const rerunTree =
       typeof startTree === "object" && "rerunTree" in startTree
@@ -177,6 +179,7 @@ export class TurnCoordinator {
             this.notify(id);
           },
           moduleVersion,
+          gradleDependency,
         );
       }
       if (session.provider === "claude") {
@@ -446,6 +449,7 @@ export class TurnCoordinator {
       confirmations: string[] = [],
       startTree?: StartTree,
       moduleVersion?: string,
+      gradleDependency?: GradleDependencyQuery,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -481,6 +485,7 @@ export class TurnCoordinator {
         confirmations,
         startTree,
         moduleVersion,
+        gradleDependency,
       )
         .catch((error) => {
           logSessionFailure(id, error);
