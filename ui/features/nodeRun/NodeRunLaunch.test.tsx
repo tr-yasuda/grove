@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -166,11 +167,13 @@ it("確認後にファイルが変わったら古い承認を解放し、開き�
 
   await user.click(screen.getByRole("button", { name: title }));
   await user.click(screen.getByRole("button", { name: "実行内容を確認" }));
-  expect(invoke).toHaveBeenCalledWith(
-    "prepareNodeRun",
-    draft.session,
-    draft.path,
-    expect.objectContaining({ version }),
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "prepareNodeRun",
+      draft.session,
+      draft.path,
+      expect.objectContaining({ version }),
+    ),
   );
 
   view.rerender(
@@ -209,6 +212,7 @@ it("確認後にファイルが変わったら古い承認を解放し、開き�
   );
   await user.click(screen.getByRole("button", { name: title }));
   await user.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  const start = await screen.findByRole("button", { name: "実行を開始" });
   expect(invoke).toHaveBeenLastCalledWith(
     "prepareNodeRun",
     draft.session,
@@ -217,7 +221,7 @@ it("確認後にファイルが変わったら古い承認を解放し、開き�
       version: createHash("sha256").update(changedSource).digest("hex"),
     }),
   );
-  await user.click(await screen.findByRole("button", { name: "実行を開始" }));
+  await user.click(start);
   expect(
     invoke.mock.calls.filter(([method]) => method === "startNodeRun"),
   ).toEqual([["startNodeRun", draft.session, "latest"]]);

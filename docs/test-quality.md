@@ -18,11 +18,10 @@ CI は全体で文94%、分岐90%、関数94%、行96%を下限にする。[個�
 
 ## 試験が誤りを検出できるか
 
-次の2コマンドで、Git のパス、GitHub の送信記録、端末の受領確認、CLI の行分割、検索の索引と順位、Claude Code の認証、Codex の利用量、LSP の通信の計11ファイルを検査する。
+次のコマンドで、Git のパス、GitHub の送信記録、端末の受領確認、CLI の行分割、検索の索引と順位、Claude Code の認証、Codex の利用量、LSP の通信の計11ファイルを検査する。
 
 ```sh
-pnpm run test:mutation
-node scripts/check-mutation.ts
+pnpm run test:mutation && node scripts/check-mutation.ts
 ```
 
 [変異対象](../scripts/mutation-targets.ts)を増やすときは[実行する試験](../vitest.mutation.config.ts)に間接的に使う統合試験も含める。StrykerJS 10.2.0 の `testFiles` で試験を絞ると、[初期化時の変異が有効になる前にモジュールが読み込まれる](https://github.com/stryker-mutator/stryker-js/issues/6144)ことがある。端末の出力上限の誤りを見逃すため、Vitest の `include` で指定する。生成入力は既定で `FC_SEED=42` に固定する。`FC_PATH` は単一反例に絞るため解除する。

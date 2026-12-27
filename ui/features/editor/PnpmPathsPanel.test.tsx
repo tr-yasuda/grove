@@ -17,6 +17,14 @@ import { SnippetLibrary } from "./SnippetLibrary.tsx";
 
 vi.mock("./drafts.ts", () => ({ getDraft: vi.fn(), putDraft: vi.fn() }));
 
+// jsdom にはロックファイルの構文を別途調べる Web Worker がない。
+vi.mock("./validate.worker.ts?worker", () => ({
+  default: class {
+    postMessage() {}
+    terminate() {}
+  },
+}));
+
 const { workers, AnalysisWorker } = vi.hoisted(() => {
   const workers: AnalysisWorker[] = [];
   class AnalysisWorker {

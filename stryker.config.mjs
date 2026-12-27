@@ -22,5 +22,7 @@ export default {
     "!vitest.mutation.config.ts",
   ],
   concurrency: 2,
+  // 並行ビルド中は LSP の上限変更を検出する前に既定の5秒を使い切る。初回実測の処理時間約14秒を別に確保する。
+  timeoutMS: 15_000,
   reporters: ["clear-text", "json", "html"],
 };

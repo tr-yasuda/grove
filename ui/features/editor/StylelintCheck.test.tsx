@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { cssDefaults } from "monaco-editor/languages/features/css/register.js";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StylelintResult } from "../../../src/modules/editor/stylelintProcess.ts";
@@ -57,6 +58,7 @@ beforeEach(() => {
   };
   vi.stubGlobal("grove", { invoke: request, on: () => () => {} });
   stubMonacoEnvironment();
+  cssDefaults.setModeConfiguration({});
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
