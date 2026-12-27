@@ -9,6 +9,7 @@ import type {
 } from "./snapshot.worker.ts";
 import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
+import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
 
 const SQLITE_TIMEOUT_MS = 8_000;
 const snapshotName = () => tr("SQLite スナップショット", "SQLite snapshot");
@@ -93,16 +94,23 @@ function TablePreview({ table }: { table: SnapshotTable }) {
 }
 
 export default function SqliteSnapshot({
+  session,
+  path,
+  projectFiles,
   bytes,
   readingSource,
   onOpened,
   onReload,
 }: {
+  session: string;
+  path: string;
+  projectFiles: readonly string[] | undefined;
   bytes: ArrayBuffer;
   readingSource: boolean;
   onOpened: () => void;
   onReload: () => void;
 }) {
+  const [comparingSchema, setComparingSchema] = useState(false);
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
   if (displayedBytes !== bytes) {
@@ -258,7 +266,14 @@ export default function SqliteSnapshot({
       className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-3 text-sm"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">{snapshotName()}</h2>
+        <h2 className="mr-auto font-medium">{snapshotName()}</h2>
+        <button
+          type="button"
+          disabled={!projectFiles}
+          onClick={() => setComparingSchema(true)}
+        >
+          {tr("スキーマを比較", "Compare schemas")}
+        </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
             <Square aria-hidden="true" />
@@ -364,6 +379,14 @@ export default function SqliteSnapshot({
             {view.table && <TablePreview table={view.table} />}
           </>
         ))}
+      {comparingSchema && (
+        <SqliteSchemaCompare
+          session={session}
+          path={path}
+          files={projectFiles ?? []}
+          close={() => setComparingSchema(false)}
+        />
+      )}
     </section>
   );
 }

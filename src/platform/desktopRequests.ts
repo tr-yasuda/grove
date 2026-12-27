@@ -247,6 +247,7 @@ const requestSchemas = {
   cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   sqliteSnapshot: fileRequest,
+  sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),

@@ -108,6 +108,9 @@ export function EditorCanvas({
           preview.sqlite ? (
             <SqliteSnapshot
               key={key}
+              session={id}
+              path={current}
+              projectFiles={canvas.projectFiles}
               bytes={preview.sqlite}
               readingSource={readingSnapshot}
               onOpened={sqliteOpened}
