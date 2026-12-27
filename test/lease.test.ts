@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -36,3 +36,16 @@ test(
     }
   },
 );
+
+test("ロックファイルが破損している場合は二重起動と区別して失敗を返し、元のファイルを保持する", ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-invalid-lock-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "grove.lock.sqlite");
+  const existing = "invalid SQLite lock file";
+  writeFileSync(path, existing);
+
+  assert.throws(() => acquireProfile(path), /not a database/i);
+  assert.equal(readFileSync(path, "utf8"), existing);
+});

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -312,7 +313,7 @@ describe("Git のコミット履歴", () => {
         "rates.txt",
         crypto.randomUUID(),
       ),
-    ).rejects.toThrow(/Git|git/);
+    ).rejects.toThrow(errorWithMessage(/Git|git/));
     await expect(
       service.api.gitCommitHistoryFile(
         session.id,
@@ -374,7 +375,7 @@ if (args[2] === "log") {
       expect(() => process.kill(pid, 0)).not.toThrow();
       await service.shutdown();
       expect(await outcome).toMatchObject({ name: "AbortError" });
-      expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/));
     } finally {
       vi.unstubAllEnvs();
     }

@@ -6,6 +6,8 @@ import {
   rmSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,6 +89,78 @@ test(
     );
   },
 );
+test(
+  "空の依頼やビルドと同時の依頼を受理せず、承認待ちの実行中は結果だけの再保存を拒否する",
+  opts,
+  async (context) => {
+    const { service, id } = await workspace(context);
+    assert.throws(
+      () => service.api.run(id, " \t\n "),
+      /依頼を入力してください/,
+    );
+    assert.throws(
+      () => service.api.run(id, "修正してください", [], "build"),
+      /タスクと依頼は同時に送れません/,
+    );
+    assert.equal(service.store.get(id).state, "ready");
+    assert.equal(service.tasks.has(id), false);
+    assert.deepEqual(service.store.events(id), []);
+
+    service.api.run(id, "approval");
+    while (service.api.detail(id).asks.length === 0) {
+      context.signal.throwIfAborted();
+      await sleep(10);
+    }
+    const { asks } = service.api.detail(id);
+    assert.throws(() => service.api.retryOutcome(id), /保存を再試行できません/);
+    assert.deepEqual(service.api.detail(id).asks, asks);
+    assert.equal(service.store.get(id).state, "waiting");
+    service.api.interrupt(id);
+    await idle(service, id);
+    assert.equal(service.store.get(id).state, "interrupted");
+    assert.deepEqual(service.api.detail(id).asks, []);
+  },
+);
+
+test(
+  "作業ツリーの位置がファイルに変わったら依頼を履歴に残して実行を止め、復元後に再開できる",
+  opts,
+  async (context) => {
+    const { service, id } = await workspace(context);
+    const { cwd } = service.store.get(id);
+    const moved = `${cwd}-moved`;
+    renameSync(cwd, moved);
+    writeFileSync(cwd, "別のファイル");
+    try {
+      service.api.run(id, "create");
+      await idle(service, id);
+      assert.equal(service.store.get(id).state, "failed");
+      assert.equal(service.store.get(id).thread, null);
+      assert.equal(readFileSync(cwd, "utf8"), "別のファイル");
+      assert.ok(
+        service.store
+          .events(id)
+          .some((event) => event.kind === "user" && event.text === "create"),
+      );
+      assert.ok(
+        service.store
+          .events(id)
+          .some(
+            (event) =>
+              event.kind === "error" && /ルートが移動/.test(event.text),
+          ),
+      );
+    } finally {
+      unlinkSync(cwd);
+      renameSync(moved, cwd);
+    }
+    service.api.run(id, "create");
+    await idle(service, id);
+    assert.equal(service.store.get(id).state, "completed");
+    assert.match(readFileSync(join(cwd, "hello.ts"), "utf8"), /Hi/);
+  },
+);
+
 const rejectTerminalWrites = `CREATE TEMP TRIGGER reject_terminal BEFORE UPDATE OF state ON sessions
  WHEN NEW.state IN ('failed','completed','interrupted')
  BEGIN SELECT RAISE(ABORT, 'terminal write blocked'); END;`;

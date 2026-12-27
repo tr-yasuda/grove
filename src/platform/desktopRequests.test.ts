@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { Service } from "../service.ts";
 import { dispatchDesktopRequest } from "./desktopRequests.ts";
@@ -47,7 +48,7 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
     undefined,
   ])
     expect(() => dispatchDesktopRequest(handlers, operation, [])).toThrow(
-      "無効なリクエスト",
+      errorWithMessage("無効なリクエスト"),
     );
   expect(list).not.toHaveBeenCalled();
 });
@@ -431,7 +432,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       () =>
         dispatchDesktopRequest(handlers, operation, invalidRequests[operation]),
       operation,
-    ).toThrow(specificErrors[operation] ?? `引数が不正です（${operation}）。`);
+    ).toThrow(
+      errorWithMessage(
+        specificErrors[operation] ?? `引数が不正です（${operation}）。`,
+      ),
+    );
     expect(invoke, operation).not.toHaveBeenCalled();
   }
 });
@@ -444,7 +449,7 @@ it("SARIF のソース読み込みは省略していない Git オブジェク�
       comment.path,
       { kind: "supplied", revision: "HEAD" },
     ]),
-  ).toThrow(invalidRevision);
+  ).toThrow(errorWithMessage(invalidRevision));
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -469,7 +474,7 @@ it("引数の省略と明示したundefinedを区別し、検証エラーに依�
       [],
       null,
     ]),
-  ).toThrow(/^引数が不正です（run）。$/);
+  ).toThrow(errorWithMessage(/^引数が不正です（run）。$/));
   expect(run).toHaveBeenCalledTimes(2);
   expect(dispatchDesktopRequest(handlers, "history", [])).toEqual([]);
   expect(dispatchDesktopRequest(handlers, "history", [0])).toEqual([]);
@@ -487,7 +492,7 @@ it("Gitの両オブジェクト形式を受け付け、不正なレビュー項�
   ] as const)
     expect(() =>
       dispatchDesktopRequest(handlers, "note", [sessionId, invalid]),
-    ).toThrow(expectedError);
+    ).toThrow(errorWithMessage(expectedError));
   expect(note).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
   expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);
@@ -509,7 +514,7 @@ it("旧画面のコミット要求を実行前に拒否する", () => {
         message: "test",
       },
     ]),
-  ).toThrow("引数が不正");
+  ).toThrow(errorWithMessage("引数が不正"));
   expect(execute).not.toHaveBeenCalled();
 });
 
@@ -527,7 +532,7 @@ it("Java 検査ではパスや任意の JVM オプションを渡せない", () 
         "",
         { ...options, ...invalid },
       ]),
-    ).toThrow(/引数/);
+    ).toThrow(errorWithMessage(/引数/));
   }
   expect(inspect).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "diagnose", ["", options]);

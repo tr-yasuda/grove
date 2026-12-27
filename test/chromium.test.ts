@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { expect, it } from "vitest";
 import { browserSelection } from "./chromium.ts";
 
@@ -5,7 +6,7 @@ it("既定ではPlaywrightのChromiumを使い、CIではインストール済�
   expect(browserSelection()).toEqual({});
   expect(browserSelection(undefined, "chrome")).toEqual({ channel: "chrome" });
   expect(() => browserSelection(undefined, "invalid")).toThrow(
-    /CHROMIUM_CHANNEL/,
+    errorWithMessage(/CHROMIUM_CHANNEL/),
   );
 });
 it("実行ファイルが明示されたらChromeチャンネルと二重指定しない", () => {

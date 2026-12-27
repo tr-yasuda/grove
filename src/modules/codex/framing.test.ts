@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it } from "vitest";
 import { CodexFrames, FrameError } from "./framing.ts";
 
@@ -25,10 +26,12 @@ it("改行前のバイト数を数え、CRLFの場合だけ末尾のCRを上限�
   reader.push(Buffer.from("名\r"));
   reader.push(Buffer.from("\n名\r"));
   expect(accepted).toEqual(["名"]);
-  expect(() => reader.end()).toThrow(/上限/);
+  expect(() => reader.end()).toThrow(errorWithMessage(/上限/));
   expect(() => reader.push(Buffer.from("\n"))).toThrow(FrameError);
   const oversized = new CodexFrames(() => {}, 3);
-  expect(() => oversized.push(Buffer.from("🌱"))).toThrow(/上限/);
+  expect(() => oversized.push(Buffer.from("🌱"))).toThrow(
+    errorWithMessage(/上限/),
+  );
 });
 
 it("不正なUTF-8や末尾の欠損を検出すると、壊れたフレームを出力せず後続の入力も拒否する", () => {
@@ -63,7 +66,7 @@ it("入力バッファを再利用しても未処理のバイト列を保持し�
   for (let repetition = 0; repetition < 10; repetition++) reader.push(block);
   block.fill(0);
   expect(() => reader.push(Buffer.from("\nreject\nlater\n"))).toThrow(
-    "consumer failed",
+    errorWithMessage("consumer failed"),
   );
   reader.end();
   expect(emitted).toEqual(["a".repeat(10 * block.length)]);

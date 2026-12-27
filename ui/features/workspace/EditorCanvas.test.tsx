@@ -6,20 +6,51 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
-import { it, expect, afterEach, vi } from "vitest";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
+import { SnippetLibrary } from "../editor/SnippetLibrary.tsx";
+import * as drafts from "../editor/drafts.ts";
+import { it, expect, afterEach, beforeEach, beforeAll, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
+import { createHash, webcrypto } from "node:crypto";
+import type { JfrResult } from "../../../src/modules/jfr/profile.ts";
+import type {
+  BundleReport,
+  BundleValue,
+} from "../../../src/modules/resourceBundles/contracts.ts";
+import { RECENT_FILES_KEY } from "../../shared/reviewStorage.ts";
 import { EditorCanvas } from "./EditorCanvas.tsx";
 import { useWorkspace } from "./useWorkspace.ts";
 
-vi.mock("./Code.tsx", () => ({
-  Code: () => <output>比較エディターを準備中</output>,
-}));
+beforeAll(async () => {
+  await import("monaco-editor/nls/lang/ja.js");
+  await import("./Code.tsx");
+});
+beforeEach(stubMonacoEnvironment);
 
+const dialog = HTMLDialogElement.prototype;
+const showModal = Object.getOwnPropertyDescriptor(dialog, "showModal");
+const closeDialog = Object.getOwnPropertyDescriptor(dialog, "close");
+function stubDialog() {
+  Object.assign(dialog, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+}
 afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  if (showModal) Object.defineProperty(dialog, "showModal", showModal);
+  else Reflect.deleteProperty(dialog, "showModal");
+  if (closeDialog) Object.defineProperty(dialog, "close", closeDialog);
+  else Reflect.deleteProperty(dialog, "close");
 });
 
 function Harness() {
@@ -35,7 +66,9 @@ function Harness() {
       <button type="button" onClick={() => openView(true, "second.jfr")}>
         Open second JFR
       </button>
-      <EditorCanvas canvas={canvas} split />
+      <SnippetLibrary>
+        <EditorCanvas canvas={canvas} split />
+      </SnippetLibrary>
     </>
   );
 }
@@ -72,7 +105,7 @@ function renderWorkspace(
       }
     },
   };
-  render(<Harness />);
+  return within(render(<Harness />).container);
 }
 
 it("画像のデコードを再試行するたびに読み直し、読み込み中は古い画像を表示しない", async () => {
@@ -80,16 +113,13 @@ it("画像のデコードを再試行するたびに読み直し、読み込み�
   const readImage = vi
     .fn(() => nextImage.promise)
     .mockResolvedValueOnce("data:image/png;base64,broken");
-  renderWorkspace(checkout, readImage);
-  await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toContain(
-      "選択した2つの版に差分はありません",
-    ),
+  const workspace = renderWorkspace(checkout, readImage);
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Open image" })),
   );
-  fireEvent.click(screen.getByText("Open image"));
-  const first = await screen.findByRole("img");
+  const first = screen.getByRole("img", { name: "icon.png" });
   fireEvent.error(first);
-  expect(screen.getByRole("alert").textContent).toContain("読み込めません");
+  expect(workspace.getByRole("alert").textContent).toContain("読み込めません");
   fireEvent.click(screen.getByRole("button", { name: "再試行" }));
   expect(screen.queryByRole("img")).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("読み込み中");
@@ -100,21 +130,42 @@ it("画像のデコードを再試行するたびに読み直し、読み込み�
   expect(readImage).toHaveBeenCalledTimes(2);
 });
 
-it("起動時に作業ツリーの検査が終わる前から比較エディターを準備する", async () => {
+it("起動直後は検査が終わるまで差分なしと表示しない", async () => {
   const inspection = deferred<typeof checkout>();
   renderWorkspace(inspection.promise);
-  await screen.findByText("比較エディターを準備中");
+  await screen.findByText("読み込み中…");
+  expect(screen.queryByText("選択した2つの版に差分はありません")).toBeNull();
   await act(async () => inspection.resolve(checkout));
   expect(screen.getByText("選択した2つの版に差分はありません")).toBeTruthy();
 });
 
 it("JFR の分析は明示操作で始まり、別の記録を開くと古い要求を中断する", async () => {
-  const pending = deferred<{ kind: "invalid" }>();
-  const invoke = vi.fn<Window["grove"]["invoke"]>((method) => {
-    if (method === "analyzeJfr") return pending.promise;
+  const pending = deferred<JfrResult>();
+  const report = (name: string) =>
+    ({
+      kind: "analyzed",
+      recordingName: name,
+      profile: {
+        samples: 0,
+        missingStacks: 0,
+        truncatedStacks: 0,
+        dataLossEvents: 0,
+        methodCount: 0,
+        pathCount: 0,
+        threadCount: 0,
+        methods: [],
+        paths: [],
+        threads: [],
+      },
+    }) satisfies JfrResult;
+  const invoke = vi.fn<Window["grove"]["invoke"]>((method, _session, path) => {
+    if (method === "analyzeJfr")
+      return path === "first.jfr"
+        ? pending.promise
+        : Promise.resolve(report("second.jfr"));
     return Promise.resolve(undefined);
   });
-  renderWorkspace(checkout, undefined, invoke);
+  const workspace = renderWorkspace(checkout, undefined, invoke);
   await screen.findByText("選択した2つの版に差分はありません");
   fireEvent.click(screen.getByRole("button", { name: "Open first JFR" }));
   const analyze = await screen.findByRole("button", { name: "分析する" });
@@ -129,31 +180,67 @@ it("JFR の分析は明示操作で始まり、別の記録を開くと古い要
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Open second JFR" }));
   expect(invoke).toHaveBeenCalledWith("cancelJfrAnalysis", "alpha", request[3]);
-  await act(async () => pending.resolve({ kind: "invalid" }));
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("button", { name: "分析する" })).toBeTruthy();
+  await act(async () => pending.resolve(report("first.jfr")));
+  expect(workspace.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("first.jfr")).toBeNull();
+  expect(localStorage.getItem(RECENT_FILES_KEY)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "分析する" }));
+  await screen.findByRole("button", { name: "再分析する" });
+  expect(screen.getByText("second.jfr")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith(
+    "analyzeJfr",
+    "alpha",
+    "second.jfr",
+    expect.any(String),
+  );
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(RECENT_FILES_KEY)!)).toEqual([
+      { sessionId: "alpha", paths: ["second.jfr"], locations: [] },
+    ]),
+  );
 });
 
-it("ファイルを開いているセッションから翻訳差分を読み込む", async () => {
-  Object.assign(HTMLDialogElement.prototype, {
-    showModal(this: HTMLDialogElement) {
-      this.open = true;
-    },
-    close(this: HTMLDialogElement) {
-      this.open = false;
-    },
-  });
+it("翻訳差分から記録の版を照合して定義行へ移動し、失敗時は一覧を保つ", async () => {
+  stubDialog();
   localStorage.setItem("current", JSON.stringify("alpha"));
   localStorage.setItem("selected", JSON.stringify("messages.properties"));
   localStorage.setItem("editing", "true");
-  const compare = vi.fn(() => ({
-    root: "messages.properties",
-    roots: ["messages.properties"],
-    locales: [],
-    rootPresent: true,
-    localePresent: false,
-    rows: [],
-  }));
+  const translation = "Hello=こんにちは\n";
+  const version = createHash("sha256").update(translation).digest("hex");
+  const localeFile = "messages_ja.properties";
+  const compare = vi.fn((): BundleReport => {
+    const definition: BundleValue = {
+      file: {
+        path: localeFile,
+        version,
+        encoding: "utf-8",
+        editorCompatible: true,
+      },
+      value: "こんにちは",
+      definitions: [
+        { line: 1, value: "こんにちは", sourceText: "Hello=こんにちは" },
+      ],
+    };
+    return {
+      root: "messages.properties",
+      roots: ["messages.properties"],
+      locales: ["ja"],
+      locale: "ja",
+      rootPresent: true,
+      localePresent: true,
+      rows: [
+        {
+          key: "Hello",
+          explicit: definition,
+          otherDuplicates: [],
+        },
+      ],
+    };
+  });
+  const readLocation = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({ content: translation });
   window.grove = {
     on: () => () => {},
     invoke: async (method, ...args) => {
@@ -163,13 +250,15 @@ it("ファイルを開いているセッションから翻訳差分を読み込�
         case "detail":
           return { events: [], asks: [], notes: [], points: [] };
         case "inspect":
-          return { ...checkout, files: ["messages.properties"] };
+          return { ...checkout, files: ["messages.properties", localeFile] };
         case "changes":
           return [];
         case "read":
           return "hello=Hello\n";
         case "resourceBundle":
           return Reflect.apply(compare, undefined, args);
+        case "readWorktreeLocation":
+          return readLocation(...args);
         default:
           throw new Error(method);
       }
@@ -177,8 +266,305 @@ it("ファイルを開いているセッションから翻訳差分を読み込�
   };
   render(<Harness />);
   fireEvent.click(await screen.findByRole("button", { name: "翻訳差分" }));
-  await screen.findByRole("dialog", { name: "翻訳差分" });
+  const comparison = within(
+    await screen.findByRole("dialog", { name: "翻訳差分" }),
+  );
   expect(compare).toHaveBeenCalledExactlyOnceWith("alpha", {
     path: "messages.properties",
   });
+  const openDefinition = await comparison.findByRole("button", {
+    name: `${localeFile} · 1 行`,
+  });
+  fireEvent.click(openDefinition);
+  expect((await comparison.findByRole("alert")).textContent).toContain(
+    "翻訳差分を再読み込みしてください",
+  );
+  expect(localStorage.getItem("selected")).toBe(
+    JSON.stringify("messages.properties"),
+  );
+  fireEvent.click(openDefinition);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "翻訳差分" })).toBeNull(),
+  );
+  const destination = { session: "alpha", path: localeFile, line: 1, version };
+  expect(readLocation.mock.calls).toEqual([[destination], [destination]]);
+  expect(localStorage.getItem("selected")).toBe(JSON.stringify(localeFile));
+  expect(JSON.parse(localStorage.getItem(RECENT_FILES_KEY)!)).toEqual([
+    {
+      sessionId: "alpha",
+      paths: [localeFile, "messages.properties"],
+      locations: [
+        { path: localeFile, line: 1, column: 1, version, kind: "viewed" },
+      ],
+    },
+  ]);
+});
+
+it.each([
+  {
+    name: "Node.js",
+    path: "run.mjs",
+    source: `const total = 5;\nconsole.log(total);\n`,
+    prepareMethod: "prepareNodeRun",
+    startMethod: "startNodeRun",
+    stateMethod: "nodeRunState",
+    command: "/toolchain/node",
+    approval: {
+      kind: "ready",
+      token: "confirmed-run",
+      pauseOnExceptions: "none",
+    },
+    started: { kind: "started", id: "run-42" },
+    output: "Node output",
+    locationButton: "選択位置を開く",
+  },
+  {
+    name: "Java",
+    path: "Main.java",
+    source:
+      "class Main { public static void main(String[] args) {\n  System.out.println(5);\n} }\n",
+    prepareMethod: "prepareJavaRun",
+    startMethod: "startJavaRun",
+    stateMethod: "javaRunState",
+    command: "/toolchain/java",
+    approval: { approval: "confirmed-run", exceptionStop: "off", jdk: "21" },
+    started: true,
+    output: "Java output",
+    locationButton: "2 行へ移動",
+  },
+])(
+  "$name を保存版から確認して起動し、停止したフレームから行を開く",
+  async (run) => {
+    stubDialog();
+    vi.stubGlobal("crypto", webcrypto);
+    vi.spyOn(drafts, "getDraft").mockResolvedValue(undefined);
+    localStorage.setItem("current", JSON.stringify("alpha"));
+    localStorage.setItem("selected", JSON.stringify(run.path));
+    localStorage.setItem("editing", "true");
+    const version = createHash("sha256").update(run.source).digest("hex");
+    const prepare = vi.fn();
+    const start = vi.fn();
+    const open = vi.fn();
+    const location = { session: "alpha", path: run.path, line: 2, version };
+    vi.stubGlobal("grove", {
+      on: () => () => {},
+      invoke: async (method: string, ...args: unknown[]) => {
+        if (method === run.prepareMethod) {
+          prepare(...args);
+          return {
+            ...run.approval,
+            path: run.path,
+            cwd: "/worktrees/alpha",
+            executable: run.command,
+            mode: "debug",
+            version,
+            args: [],
+            breakpoints: [2],
+          };
+        }
+        if (method === run.startMethod) {
+          start(...args);
+          return run.started;
+        }
+        if (method === run.stateMethod && start.mock.calls.length)
+          return {
+            id: "run-42",
+            path: run.path,
+            mode: "debug",
+            phase: "paused",
+            clipped: false,
+            stdout: run.output,
+            stderr: "",
+            breakpoints: [{ line: 2, bound: true }],
+            pause: {
+              id: "pause-42",
+              frames: [
+                {
+                  functionName: "main",
+                  method: "Main.main",
+                  index: 0,
+                  variables: [],
+                  label: run.path,
+                  source: run.path,
+                  line: 2,
+                  location,
+                },
+              ],
+            },
+          };
+        switch (method) {
+          case "list":
+            return [{ id: "alpha", base: "head", state: "completed" }];
+          case "inspect":
+            return { ...checkout, files: [run.path] };
+          case "detail":
+            return { events: [], asks: [], notes: [], points: [] };
+          case "changes":
+            return [];
+          case "read":
+            return run.source;
+          case "readWorktreeLocation":
+            open(...args);
+            return { content: run.source };
+          case "inspectNodeFrame":
+            return [];
+          default:
+            return;
+        }
+      },
+    });
+    render(<Harness />);
+    const title = `${run.name} を実行またはデバッグ`;
+    const launch = await screen.findByRole<HTMLButtonElement>("button", {
+      name: title,
+    });
+    await waitFor(() => expect(launch.disabled).toBe(false));
+    fireEvent.click(launch);
+    const confirmation = within(screen.getByRole("dialog", { name: title }));
+    fireEvent.change(confirmation.getByRole("combobox", { name: "モード" }), {
+      target: { value: "debug" },
+    });
+    fireEvent.change(
+      confirmation.getByRole("textbox", { name: /停止点の行番号/ }),
+      { target: { value: "2" } },
+    );
+    fireEvent.click(
+      confirmation.getByRole("button", { name: "実行内容を確認" }),
+    );
+    expect(await confirmation.findByText(run.command)).toBeTruthy();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      run.path,
+      expect.objectContaining({ version, mode: "debug", breakpoints: [2] }),
+    );
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.click(
+      confirmation.getByRole("button", { name: /^(実行|デバッグ)を開始$/ }),
+    );
+    const panel = within(
+      await screen.findByRole("region", { name: `${run.name} の実行` }),
+    );
+    expect(await panel.findByText(run.output)).toBeTruthy();
+    expect(panel.getByText(run.path)).toBeTruthy();
+    expect(start).toHaveBeenCalledExactlyOnceWith("alpha", "confirmed-run");
+    expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+    fireEvent.click(
+      await panel.findByRole("button", { name: run.locationButton }),
+    );
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(RECENT_FILES_KEY)!)).toEqual([
+        {
+          sessionId: "alpha",
+          paths: [run.path],
+          locations: [
+            { path: run.path, line: 2, column: 1, version, kind: "viewed" },
+          ],
+        },
+      ]),
+    );
+    expect(open).toHaveBeenCalledExactlyOnceWith(location);
+  },
+);
+
+it("改名後のパスでレビューコメントを保存すると変更前のパスと比較版も記録する", async () => {
+  const note = vi.fn();
+  const readDiff = vi.fn();
+  vi.stubGlobal("grove", {
+    on: () => () => {},
+    invoke: async (method: string, ...args: unknown[]) => {
+      switch (method) {
+        case "list":
+          return [{ id: "alpha", base: "head", state: "completed" }];
+        case "detail":
+          return { events: [], asks: [], notes: [], points: [] };
+        case "inspect":
+          return { ...checkout, files: ["new.txt"] };
+        case "changes":
+          return [{ status: "R", path: "new.txt", oldPath: "old.txt" }];
+        case "diff":
+          readDiff(...args);
+          return { before: "古い本文", after: "新しい本文" };
+        case "note":
+          note(...args);
+          return;
+        case "javaRunState":
+        case "nodeRunState":
+          return;
+        default:
+          throw new Error(method);
+      }
+    },
+  });
+  localStorage.setItem("current", JSON.stringify("alpha"));
+  render(<Harness />);
+  const comment = await screen.findByRole("button", {
+    name: /^コメント Alt C$/,
+  });
+  fireEvent.click(comment);
+  const field = screen.getByRole("textbox", { name: /変更後 · L1 新しい本文/ });
+  fireEvent.change(field, { target: { value: "この変更を確認しました" } });
+  fireEvent.click(screen.getByRole("button", { name: "コメントを追加" }));
+  await waitFor(() =>
+    expect(note).toHaveBeenCalledExactlyOnceWith("alpha", {
+      path: "new.txt",
+      oldPath: "old.txt",
+      side: "new",
+      start: 1,
+      end: 1,
+      code: "新しい本文",
+      text: "この変更を確認しました",
+      base: "head",
+      target: "tip",
+    }),
+  );
+  expect(readDiff).toHaveBeenCalledExactlyOnceWith(
+    "alpha",
+    "head",
+    "tip",
+    "new.txt",
+    "old.txt",
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: /変更後 · L1 新しい本文/ }),
+    ).toBeNull(),
+  );
+});
+
+it("レビュー対象が壊れたUTF-8パスだけなら差分なしと表示しない", async () => {
+  localStorage.setItem("current", JSON.stringify("alpha"));
+  const readDiff = vi.fn();
+  vi.stubGlobal("grove", {
+    on: () => () => {},
+    invoke: async (method: string, ...args: unknown[]) => {
+      switch (method) {
+        case "list":
+          return [{ id: "alpha", base: "head", state: "completed" }];
+        case "detail":
+          return { events: [], asks: [], notes: [], points: [] };
+        case "inspect":
+          return { ...checkout, files: [] };
+        case "changes":
+          return [
+            {
+              status: "A",
+              path: "escaped",
+              oldPath: "escaped",
+              unsupportedLabel: "bad-\\xff",
+            },
+          ];
+        case "diff":
+          readDiff(...args);
+          throw new Error("Unsupported path cannot be read");
+        default:
+          return;
+      }
+    },
+  });
+  render(<Harness />);
+  expect(
+    await screen.findByText("変更されたパスを UTF-8 で読めません。"),
+  ).toBeTruthy();
+  expect(screen.queryByText("選択した2つの版に差分はありません")).toBeNull();
+  expect(readDiff).not.toHaveBeenCalled();
 });

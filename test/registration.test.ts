@@ -229,6 +229,20 @@ test("差し替えられた作業ディレクトリの登録を拒否し、登�
   service.api.forgetPendingSession(pending.id);
   assert.equal(readFileSync(marker, "utf8"), "own files");
   assert.deepEqual(service.api.pendingSessions(), []);
+  assert.throws(
+    () => service.api.forgetPendingSession(pending.id),
+    /復旧対象が見つかりません/,
+  );
+  assert.equal(readFileSync(marker, "utf8"), "own files");
+});
+
+test("空欄でセッションを登録してもリポジトリ名から識別できる名前を表示する", async (context) => {
+  const { repo, database } = fixture(context);
+  const service = new Service(database, () => {});
+  context.onTestFinished(() => service.store.db.close());
+  const created = await service.api.create(repo, "  \t ");
+  assert.match(created.name, /^repo \/ [a-f0-9]{6}$/);
+  assert.equal(service.api.list()[0].name, created.name);
 });
 
 test("スキーマをv2に移行するときに既存セッションを保持して登録履歴を追加する", async (context) => {

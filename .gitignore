@@ -4,3 +4,6 @@ out/
 .codex/
 *.log
 release/
+/coverage/
+/.stryker-tmp/
+/reports/mutation/

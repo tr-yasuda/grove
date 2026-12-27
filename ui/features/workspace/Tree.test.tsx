@@ -10,6 +10,7 @@ import { useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Tree } from "./Tree.tsx";
+import * as bookmarkStorage from "./bookmarkStorage.ts";
 import { writeReview, REVIEW_RECORDS } from "../../shared/reviewStorage.ts";
 
 beforeEach(() => {
@@ -24,6 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
@@ -122,9 +124,167 @@ it("IME変換中や修飾キーを押している間はキーボードで項目�
   render(<Tree {...treeProps} />);
   const first = screen.getByTitle(filePaths[0]);
   act(() => first.focus());
-  fireEvent.keyDown(first, { key: "ArrowDown", keyCode: 229 });
-  fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true });
-  expect(document.activeElement).toBe(first);
+  for (const modifiers of [
+    { keyCode: 229 },
+    { shiftKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+  ]) {
+    expect(fireEvent.keyDown(first, { key: "ArrowDown", ...modifiers })).toBe(
+      true,
+    );
+    expect(document.activeElement).toBe(first);
+  }
+});
+
+it("ページ単位と行単位でファイル一覧を移動し、選択するまではファイルを開かない", () => {
+  const view = vi.fn();
+  render(<Tree {...treeProps} view={view} />);
+  const row = (index: number) =>
+    screen.getByRole("button", { name: filePaths[index] });
+  row(0).focus();
+  expect(fireEvent.keyDown(row(0), { key: "ArrowLeft" })).toBe(true);
+  expect(fireEvent.keyDown(row(0), { key: "ArrowRight" })).toBe(true);
+  expect(fireEvent.keyDown(row(0), { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(row(0));
+  fireEvent.keyDown(row(0), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(row(1));
+  fireEvent.keyDown(row(1), { key: "PageDown" });
+  expect(document.activeElement).toBe(row(20));
+  fireEvent.keyDown(row(20), { key: "PageUp" });
+  expect(document.activeElement).toBe(row(1));
+  fireEvent.keyDown(row(1), { key: "ArrowUp" });
+  expect(document.activeElement).toBe(row(0));
+  expect(view).not.toHaveBeenCalled();
+  fireEvent.click(row(0));
+  expect(view).toHaveBeenCalledExactlyOnceWith(true, filePaths[0]);
+});
+
+it("親フォルダーへのボタンと最初のファイルの間を矢印で移動できる", () => {
+  render(<Browser />);
+  fireEvent.keyDown(screen.getByRole("button", { name: filePaths[0] }), {
+    key: "End",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "フォルダー z/" }));
+  const row = screen.getByRole("button", { name: "z/nested.ts" });
+  const parent = screen.getByRole("button", { name: "親フォルダーに戻る" });
+  expect(document.activeElement).toBe(row);
+  fireEvent.keyDown(row, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(parent);
+  for (const modifiers of [
+    { keyCode: 229 },
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+  ]) {
+    expect(fireEvent.keyDown(parent, { key: "ArrowDown", ...modifiers })).toBe(
+      true,
+    );
+    expect(document.activeElement).toBe(parent);
+  }
+  expect(fireEvent.keyDown(parent, { key: "Tab" })).toBe(true);
+  fireEvent.keyDown(parent, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(row);
+  fireEvent.click(parent);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "フォルダー z/" }),
+  );
+});
+
+it("空のフォルダーの読み込み後も親へ戻る操作を続けられる", () => {
+  const folder = vi.fn();
+  const pane = render(
+    <Tree {...treeProps} files={["empty/"]} folder={folder} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "フォルダー empty/" }));
+  expect(folder).toHaveBeenCalledExactlyOnceWith("empty/");
+  const cwd = { ...treeProps, dir: "empty/", files: [], folder };
+  pane.rerender(<Tree {...cwd} />);
+  const parent = screen.getByRole("button", { name: "親フォルダーに戻る" });
+  expect(document.activeElement).toBe(parent);
+  fireEvent.keyDown(parent, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(parent);
+  fireEvent.click(parent);
+  expect(folder).toHaveBeenLastCalledWith("");
+  pane.rerender(<Tree {...treeProps} files={["empty/"]} folder={folder} />);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "フォルダー empty/" }),
+  );
+});
+
+it("検索から別フォルダーの一覧へ移ると表示位置を戻し、別フォルダーで開いたファイルを選択扱いにしない", () => {
+  const pane = render(<Tree {...treeProps} current="source-98000.ts" />);
+  const tree = screen.getByRole("region", { name: "ファイル一覧" });
+  fireEvent.scroll(tree, { target: { scrollTop: 2_940_000 } });
+  expect(tree.scrollTop).toBeGreaterThan(0);
+  pane.rerender(
+    <Tree
+      {...treeProps}
+      dir="src/"
+      files={["another.ts", ...filePaths]}
+      current="source-98000.ts"
+    />,
+  );
+  expect(tree.scrollTop).toBe(0);
+  expect(screen.queryByRole("button", { current: true })).toBeNull();
+  const first = screen.getByRole("button", { name: "src/another.ts" });
+  expect(first.tabIndex).toBe(0);
+});
+
+it("改名前のパスを読み上げ、選択した場合は変更後のパスで差分を開く", () => {
+  const view = vi.fn();
+  render(
+    <Tree
+      {...treeProps}
+      editing={false}
+      files={[]}
+      current="renamed.txt"
+      changes={[
+        { status: "R", path: "renamed.txt", oldPath: "before.txt" },
+        { status: "C", path: "copied.txt", oldPath: "renamed.txt" },
+      ]}
+      view={view}
+    />,
+  );
+  const renamed = screen.getByRole("button", {
+    name: "名前変更 before.txt → renamed.txt",
+    current: true,
+  });
+  fireEvent.click(renamed);
+  fireEvent.click(screen.getByRole("button", { name: "C copied.txt" }));
+  expect(view.mock.calls).toEqual([
+    [false, "renamed.txt"],
+    [false, "copied.txt"],
+  ]);
+});
+
+it("ファイル一覧のブックマークからフォルダーをたどらずに保存したファイルを開く", async () => {
+  const path = "src/main.ts";
+  const stored = vi
+    .spyOn(bookmarkStorage, "sessionBookmarks")
+    .mockResolvedValue([path]);
+  const open = vi.fn();
+  const folder = vi.fn();
+  render(
+    <Tree
+      {...treeProps}
+      files={["src/"]}
+      folder={folder}
+      view={open}
+      bookmarks={{
+        session: "alpha",
+        availableFiles: [path],
+        checkingFiles: false,
+        reportBackgroundFailure: vi.fn(),
+      }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: path }));
+  expect(stored).toHaveBeenCalledExactlyOnceWith("alpha");
+  expect(open).toHaveBeenCalledExactlyOnceWith(true, path);
+  expect(folder).not.toHaveBeenCalled();
 });
 
 it("メタデータの更新後も選択項目とは独立してキーボードのカーソル位置を維持する", () => {

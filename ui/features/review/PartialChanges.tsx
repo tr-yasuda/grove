@@ -48,6 +48,10 @@ function PartialDialog({
   const [preview, setPreview] = useState<Preview>();
   const [last, setLast] = useState<Last>();
   const [failure, setFailure] = useState("");
+  const [undoIssue, setUndoIssue] = useState<
+    | { status: "recovery-pending" }
+    | { status: "outcome-unknown"; detail: string }
+  >();
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<"stage" | "discard" | "undo">();
@@ -97,12 +101,17 @@ function PartialDialog({
   }, [session, path, target]);
   const hunk = preview?.hunks[index];
   async function confirm() {
-    if (!action || busy) return;
+    if (!action || busy || undoIssue) return;
     setBusy(true);
     try {
-      if (action === "undo" && last)
-        await call("partialUndo", session, last.key);
-      else if (action !== "undo" && path && hunk && preview)
+      if (action === "undo" && last) {
+        const result = await call("partialUndo", session, last.key);
+        if (result?.status === "recovery-pending") {
+          setUndoIssue(result);
+          setAction(undefined);
+          return;
+        }
+      } else if (action !== "undo" && path && hunk && preview)
         await call(
           "partialApply",
           session,
@@ -118,6 +127,11 @@ function PartialDialog({
         refresh();
       }
     } catch (error) {
+      if (action === "undo") {
+        setUndoIssue({ status: "outcome-unknown", detail: String(error) });
+        setAction(undefined);
+        return;
+      }
       setFailure(
         tr(
           "操作結果を確認できません。変更を再読み込みし、ステージとファイルを確認してください。",
@@ -153,7 +167,7 @@ function PartialDialog({
           )}
         </p>
         <UnsupportedPaths paths={listing?.unsupportedPaths} />
-        {paths && paths.length > 0 && (
+        {!undoIssue && paths && paths.length > 0 && (
           <label className="bar">
             {tr("部分操作の対象ファイル", "File for hunk actions")}
             <select
@@ -178,19 +192,54 @@ function PartialDialog({
             </select>
           </label>
         )}
-        {!path && !failure && !listing?.unsupportedPaths.length && (
-          <output>
-            {paths
-              ? tr("未ステージの変更はありません。", "No unstaged changes.")
-              : tr("読み込み中…", "Loading…")}
-          </output>
-        )}
-        {failure && (
+        {!undoIssue &&
+          !path &&
+          !failure &&
+          !listing?.unsupportedPaths.length && (
+            <output>
+              {paths
+                ? tr("未ステージの変更はありません。", "No unstaged changes.")
+                : tr("読み込み中…", "Loading…")}
+            </output>
+          )}
+        {undoIssue ? (
           <p role="alert" className="wrap-anywhere">
-            {failure}
+            {undoIssue.status === "recovery-pending"
+              ? tr(
+                  "直前の操作を元に戻しましたが、復旧記録を削除できませんでした。",
+                  "Grove undid the previous hunk operation but couldn't remove the undo record.",
+                )
+              : tr(
+                  "元に戻せたか確認できません。",
+                  "Couldn't verify the Undo result.",
+                )}
+            {tr(
+              "閉じて「変更を再読み込み」を押し、ステージ済みの差分と対象ファイルを確認してください。",
+              " Close this dialog, use Refresh changes, and check the staged changes and the file.",
+            )}
+            {undoIssue.status === "recovery-pending" ? (
+              tr(
+                "「部分操作」を開き直し、同じ操作が表示されていれば「元に戻す」を選んでください。",
+                " Reopen Hunks and choose Undo if the same operation is still listed.",
+              )
+            ) : (
+              <>
+                <span className="block">{undoIssue.detail}</span>
+                {tr(
+                  "原因を解消し、HEAD、対象ファイル、ステージに別の変更がないことを確認できた場合に限り、「部分操作」を開き直して同じ操作を再試行してください。",
+                  "Retry the same operation in Hunks only after resolving the error and confirming that HEAD, the file, and the index have no other changes.",
+                )}
+              </>
+            )}
           </p>
+        ) : (
+          failure && (
+            <p role="alert" className="wrap-anywhere">
+              {failure}
+            </p>
+          )
         )}
-        {action !== "undo" && path && (
+        {!undoIssue && action !== "undo" && path && (
           <>
             <strong className="wrap-anywhere">{path}</strong>
             {!preview && !failure && (
@@ -239,7 +288,7 @@ function PartialDialog({
             )}
           </>
         )}
-        {last && (!action || action === "undo") && (
+        {!undoIssue && last && (!action || action === "undo") && (
           <div className="mt-3 wrap-anywhere">
             {last.action === "discard"
               ? tr("直前の破棄", "Last discard")

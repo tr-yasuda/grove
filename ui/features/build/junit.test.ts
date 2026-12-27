@@ -184,3 +184,99 @@ it("GoogleTestで無効にした未実行のテストを成功に数えない", 
     ],
   });
 });
+
+it("再試行だけが記録された失敗とエラーを別々に数え、成功した再試行と区別する", () => {
+  expect(
+    parseXmlTestReport(`<testsuite tests=" 3 " flakes="1" errors="1" failures="1">
+    <properties><property name="generator" value="Surefire"/></properties>
+    <testcase name="fails again">
+      <system-out>setup output</system-out>
+      <rerunFailure>assertion<context>irrelevant</context><![CDATA[ at test:1]]></rerunFailure>
+    </testcase>
+    <testcase name="throws again"><rerunError><stackTrace/></rerunError></testcase>
+    <testcase name="recovers"><flakyError message="transient"/></testcase>
+  </testsuite>`),
+  ).toEqual({
+    format: "junit",
+    countMismatch: false,
+    tests: [
+      {
+        name: "fails again",
+        className: "",
+        status: "failed",
+        details: [
+          {
+            kind: "rerunFailure",
+            type: "",
+            message: "",
+            trace: "assertion at test:1",
+          },
+        ],
+      },
+      {
+        name: "throws again",
+        className: "",
+        status: "error",
+        details: [{ kind: "rerunError", type: "", message: "", trace: "" }],
+      },
+      {
+        name: "recovers",
+        className: "",
+        status: "flaky",
+        details: [
+          { kind: "flakyError", type: "", message: "transient", trace: "" },
+        ],
+      },
+    ],
+  });
+});
+
+it("件数欄を出力できなかったテスト実行でも記録済みの明細を読める", () => {
+  expect(
+    parseXmlTestReport('<testsuite tests="unknown"><testcase/></testsuite>'),
+  ).toEqual({
+    format: "junit",
+    countMismatch: false,
+    tests: [{ name: "", className: "", status: "passed", details: [] }],
+  });
+});
+
+it("失敗明細のないテストが件数上限を超えた場合も部分結果を返さない", () => {
+  const cases = '<testcase name="runs"/>'.repeat(5000);
+  const result = parseXmlTestReport(`<testsuite>${cases}</testsuite>`);
+  expect(result).toMatchObject({ countMismatch: false });
+  expect(result).toHaveProperty("tests.length", 5000);
+  expect(
+    parseXmlTestReport(
+      `<testsuite>${cases}<testcase name="extra"/></testsuite>`,
+    ),
+  ).toEqual({ error: "tooLarge" });
+  expect(
+    parseXmlTestReport(
+      `<testsuite>${cases.slice(0, -'<testcase name="runs"/>'.length)}<testcase name="last"><failure/></testcase></testsuite>`,
+    ),
+  ).toEqual({ error: "tooLarge" });
+});
+
+it("深く入れ子になったテストスイートを再帰上限で拒否する", () => {
+  const nested = (depth: number) =>
+    "<testsuite>".repeat(depth) +
+    '<testcase name="nested"/>' +
+    "</testsuite>".repeat(depth);
+  expect(parseXmlTestReport(nested(32))).toMatchObject({
+    tests: [{ name: "nested" }],
+  });
+  expect(parseXmlTestReport(nested(33))).toEqual({ error: "tooLarge" });
+});
+
+it("閉じられていない CDATA を DOM に渡す前に拒否する", () => {
+  const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
+  try {
+    expect(parseXmlTestReport("<testsuite><![CDATA[incomplete")).toEqual({
+      error: "invalid",
+    });
+    expect(parse).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+  }
+});

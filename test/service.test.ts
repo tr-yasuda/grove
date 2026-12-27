@@ -119,6 +119,15 @@ test(
     );
     assert.equal(app.store.get(a.id).state, "completed");
     assert.equal(app.store.get(b.id).state, "waiting");
+    assert.equal(
+      app.api.list().find(({ id }) => id === a.id)?.state,
+      "completed",
+    );
+    assert.equal(
+      app.api.list().find(({ id }) => id === b.id)?.state,
+      "waiting",
+    );
+    assert.throws(() => app.api.discard(b.id, "review"), /実行中/);
     const ask = () => app.api.detail(b.id).asks[0].id;
     await assert.rejects(() => app.api.answer(a.id, ask(), "accept"));
     await app.api.answer(b.id, ask(), "decline");
@@ -178,7 +187,13 @@ test(
       readFileSync(join(repo, "index.ts"), "utf8"),
       "// local changes\n",
     );
-    app.api.rename(a.id, "Revision");
+    assert.throws(() => app.api.rename(a.id, " \t "), /名前を入力/);
+    assert.equal(app.api.list().find(({ id }) => id === a.id)?.name, "A");
+    app.api.rename(a.id, "  Revision  ");
+    assert.equal(
+      app.api.list().find(({ id }) => id === a.id)?.name,
+      "Revision",
+    );
     app.api.archive(b.id, true);
     app.store.db.close();
     app = service();
@@ -248,10 +263,33 @@ test(
     const prior = process.env.SHELL;
     vi.stubEnv("SHELL", "/bin/sh");
     try {
-      await shells.attach(s.id, 90, 20);
-      await shells.attach(s.id, 100, 30);
+      await assert.rejects(shells.attach(s.id, 90, 20, true), /開き直/);
+      await assert.rejects(
+        shells.attach(s.id, 0, 20),
+        /無効なターミナルサイズ/,
+      );
+      await assert.rejects(
+        shells.attach(s.id, 90, 4097),
+        /無効なターミナルサイズ/,
+      );
+      await assert.rejects(
+        shells.attach(s.id, 90.5, 20),
+        /無効なターミナルサイズ/,
+      );
+      assert.throws(() => shells.input(s.id, "echo"), /開き直/);
+      await Promise.all([
+        shells.attach(s.id, 90, 20, false, "first-view"),
+        shells.attach(s.id, 100, 30, false, "second-view"),
+      ]);
+      await shells.attach(s.id, 100, 30, true);
+      assert.throws(
+        () => shells.input(s.id, "x".repeat(1_048_577)),
+        /無効なターミナル入力/,
+      );
       shells.input(s.id, 'printf "GROVE[%s]\\n" "$PWD"\r');
       await until(() => log.includes(`GROVE[${s.cwd}]`));
+      shells.input(s.id, 'printf "PTY_SIZE[%s]\\n" "$(stty size)"\r');
+      await until(() => log.includes("PTY_SIZE[30 100]"));
       await shells.close();
       assert.match(log, /シェルが終了/);
       await assert.rejects(shells.attach(s.id, 90, 20), /終了/);

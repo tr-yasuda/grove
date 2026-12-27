@@ -571,12 +571,13 @@ test(
     cpSync(installedTypeScript, join(modules, "typescript"), {
       recursive: true,
     });
-    const nativeTypeScript = join(dirname(installedTypeScript), "@typescript");
-    if (existsSync(nativeTypeScript))
-      cpSync(nativeTypeScript, join(modules, "@typescript"), {
-        recursive: true,
-        dereference: true,
-      });
+    const platformPackage = `typescript-${process.platform}-${process.arch}`;
+    const nativeTypeScript = realpathSync(
+      join(dirname(installedTypeScript), "@typescript", platformPackage),
+    );
+    cpSync(nativeTypeScript, join(modules, "@typescript", platformPackage), {
+      recursive: true,
+    });
     symlinkSync("../typescript/bin/tsc", join(binaries, "tsc"));
     const modulePath = "packages/api";
     const directory = join(cwd, modulePath);

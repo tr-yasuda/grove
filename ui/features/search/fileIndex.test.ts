@@ -2,7 +2,7 @@ import { it, expect } from "vitest";
 import { createFileIndex } from "./fileIndex.ts";
 import { rank, rankGroups } from "./search.ts";
 
-it("入力の変更、同点、セッション切り替え、履歴を含めても全件を安定ソートした順位と一致する", () => {
+it("検索語を変更しても、ファイルを先に絞る場合とセッション・履歴をまとめて検索する場合で結果が一致する", () => {
   const paths = Array.from(
     { length: 1500 },
     (_, index) => `src/日本語/${index}/handler.ts`,
@@ -36,8 +36,10 @@ it("入力の変更、同点、セッション切り替え、履歴を含めて�
 });
 it("キャッシュを更新しても更新前後のパスが混ざらない", () => {
   const before = createFileIndex(["before.ts"]);
+  expect(before("ts")).toEqual([{ type: "File", label: "before.ts" }]);
   const after = createFileIndex(["after.ts"]);
-  expect(before("ts")).toBe(before("ts"));
+  expect(after("ts")).toEqual([{ type: "File", label: "after.ts" }]);
+  expect(before("ts")).toEqual([{ type: "File", label: "before.ts" }]);
   expect(after("ts")).toEqual([{ type: "File", label: "after.ts" }]);
 });
 
@@ -53,21 +55,25 @@ it("索引で末尾を照合しても飛び飛びの文字、繰り返し、Unic
     "README.md",
   ];
   const match = createFileIndex(paths);
-  const rows = paths.map((label) => ({ type: "File", label }));
-  for (const query of [
-    "aaa",
-    "a aa",
-    "a名b",
-    "a😀",
-    "😀b",
-    "a.t",
-    "a.b",
-    "RdM",
-    "abc",
-    "aab",
-    "A BB",
-  ]) {
-    expect(match(query)).toEqual(rank(rows, query));
+  const expected = [
+    ["aaa", ["a.aaa"]],
+    ["a aa", ["a.aaa"]],
+    ["a名b", ["a名bb"]],
+    ["a😀", ["a😀b"]],
+    ["😀b", ["a😀b"]],
+    ["a.t", ["src/a b.ts"]],
+    ["a.b", []],
+    ["RdM", ["README.md"]],
+    ["abc", []],
+    ["aab", []],
+    ["A BB", ["a名bb"]],
+    ["aa", ["aa", "a-a", "a.aaa"]],
+  ] as const;
+  for (const [query, labels] of expected) {
+    expect(
+      match(query).map((row) => row.label),
+      query,
+    ).toEqual(labels);
   }
 });
 

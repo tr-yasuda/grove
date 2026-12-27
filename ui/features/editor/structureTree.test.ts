@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it } from "vitest";
 import {
   currentStructurePath,
@@ -93,7 +94,7 @@ it("Workerの名前順を宣言順に直し、同名のメソッドを親ごと�
   expect(new Set(entries.map(({ children }) => children[0].id)).size).toBe(2);
   expect(() =>
     parseStructureTree({ ...root, childItems: [alpha] }, 112),
-  ).toThrow("Navigation span exceeds the current buffer");
+  ).toThrow(errorWithMessage("Navigation span exceeds the current buffer"));
 });
 
 it("名前が一致する枝を親ごと残し、無関係な兄弟は含めない", () => {

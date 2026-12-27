@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { expect, test } from "vitest";
 import { execFileSync } from "node:child_process";
@@ -39,7 +40,7 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
       "# Changelog\n\n## 0.1.1 (2026-12-26)\n\n## What's Changed\n",
     );
     commit("chore(main): 安定版を準備する 0.1.1");
-    expect(() => run("plan")).toThrow(/manifest/);
+    expect(() => run("plan")).toThrow(errorWithMessage(/manifest/));
     writeFileSync(join(cwd, ".release-please-manifest.json"), '{".":"0.1.1"}');
     git("add", ".");
     git(...testGitIdentity, "commit", "--amend", "--no-edit");
@@ -50,7 +51,7 @@ test("main の通常の変更は開発版、版を更新した変更は安定版
     writeFileSync(join(cwd, ".release-please-manifest.json"), '{".":"0.1.0"}');
     writeFileSync(join(cwd, "CHANGELOG.md"), "## v0.1.0\n\n- 再利用\n");
     commit("chore: 以前の版に戻す");
-    expect(() => run("plan")).toThrow(/以前の版/);
+    expect(() => run("plan")).toThrow(errorWithMessage(/以前の版/));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

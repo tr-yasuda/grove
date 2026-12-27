@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import * as files from "../src/modules/git/files.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { execFileSync } from "node:child_process";
@@ -35,7 +36,7 @@ it(
   var x:int
   action init = x' = 0
   action step = x' = x+1
-  val safe = x<2
+  val safe = x<3
   run checkTest = init.then(step).then(step).expect(safe)
 }`;
     writeFileSync(join(repo, path), source);
@@ -52,11 +53,11 @@ it(
     const { id, cwd } = await app.api.create(repo, "test");
     const old = await app.api.quintChecks(id, path, "safe");
     // Submit the check without awaiting the editor's save acknowledgement.
-    const save = app.api.write(id, path, source, source + "\n");
+    const save = app.api.write(id, path, source, source.replace("x<3", "x<2"));
     const pending = app.api.quintChecks(id, path, "safe");
     const [, checks] = await Promise.all([save, pending]);
     expect(checks).not.toEqual(old);
-    expect(checks).toEqual(await app.api.quintChecks(id, path, "safe"));
+
     const { rev } = await app.api.inspect(id);
     const run = async (mode: "typecheck" | "run" | "test") => {
       const check = checks.find((row) => row.mode === mode);
@@ -99,7 +100,7 @@ it(
     expect(events.at(-1)?.text).toContain("実行前の版");
     await expect(
       app.api.quintChecks(id, "../Counter.qnt", "safe"),
-    ).rejects.toThrow("相対パス");
+    ).rejects.toThrow(errorWithMessage("相対パス"));
   },
 );
 

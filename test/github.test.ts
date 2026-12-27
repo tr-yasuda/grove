@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import { expect, it, vi } from "vitest";
 import { Service } from "../src/service.ts";
@@ -82,6 +83,20 @@ it("紐付けた PR を開き直すと CI と古い版を含む未解決件数�
       ci: "failure",
       unresolved: 2,
     });
+    const otherLink = { ...link, number: 13 };
+    service.api.githubLink(id, otherLink);
+    expect(await service.api.githubPull(repository, 12, id)).toMatchObject({
+      number: 12,
+      summary: { ci: "failure", unresolved: 2 },
+    });
+    expect(service.api.list()[0].github).toEqual(otherLink);
+    service.api.githubLink(id, { ...link, ci: "failure", unresolved: null });
+    await service.api.githubPull(repository, 12, id);
+    expect(service.api.list()[0].github).toEqual({
+      ...link,
+      ci: "failure",
+      unresolved: 2,
+    });
     const updating = service.api.githubPull(repository, 12, id);
     service.api.githubLink(id, null);
     await updating;
@@ -138,7 +153,7 @@ it("セッションから外れたリポジトリへの書き込みを GitHub CL
         baseSha: "a".repeat(40),
         headSha: "b".repeat(40),
       }),
-    ).rejects.toThrow("remote");
+    ).rejects.toThrow(errorWithMessage("remote"));
     expect(
       (await service.api.githubLocal(session.id)).uncertain,
     ).toBeUndefined();
@@ -177,8 +192,12 @@ it("GitHub 操作の開始直後から同じセッションのアーカイブと
       expect(receipt).toContain("run 1 · attempt 1");
       expect(receipt).toContain("a".repeat(40));
       service.api.archive("b", true);
-      expect(() => service.api.archive("a", true)).toThrow("GitHub");
-      expect(() => service.api.run("a", "")).toThrow("GitHub");
+      expect(() => service.api.archive("a", true)).toThrow(
+        errorWithMessage("GitHub"),
+      );
+      expect(() => service.api.run("a", "")).toThrow(
+        errorWithMessage("GitHub"),
+      );
     } finally {
       await pending;
     }
@@ -209,13 +228,16 @@ it("作業先がなくても過去の送信結果を確認でき、新しい送�
     const status = await service.api.githubLocal(id);
     expect(status.uncertain).toBe("review #12");
     service.api.githubAcknowledge(id, "review #12");
+    await expect(service.api.githubLocal(id)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(
       service.api.githubExecute(id, repository, {
         kind: "push",
         branch: "main",
         head,
       }),
-    ).rejects.toThrow("作業先");
+    ).rejects.toThrow(errorWithMessage("作業先"));
     expect(
       service.store.db.prepare("SELECT * FROM github_sends").all(),
     ).toEqual([]);
@@ -266,7 +288,7 @@ it("Issue からの登録が中断しても再起動後に作成時の題名と�
     );
     await expect(
       service.api.githubCreate(session.id, repository, "issue", 11),
-    ).rejects.toThrow("storage fault");
+    ).rejects.toThrow(errorWithMessage("storage fault"));
     const [pending] = service.api.pendingSessions();
     service.store.db.close();
     service = new Service(path, () => {});
