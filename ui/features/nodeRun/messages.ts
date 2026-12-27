@@ -23,6 +23,11 @@ export function nodeRunMessage(kind: NodeRunFailure) {
         "Inspector と通信できなかったため実行を終了しました。",
         "The run ended because Grove could not communicate with the Inspector.",
       );
+    case "exceptionSettings":
+      return tr(
+        "Inspector で例外停止を設定できなかったため、スクリプトを開始せずに終了しました。",
+        "Grove could not configure exception pauses in the Inspector. The script did not start.",
+      );
     case "lineSeparators":
       return tr(
         "このファイルの Unicode 行区切り（U+2028 または U+2029）はデバッガーとエディターで行番号が異なります。通常実行を選ぶか、ファイルの行区切りを確認してください。",
