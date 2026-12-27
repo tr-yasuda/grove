@@ -23,7 +23,8 @@ const repo = join(scratch, "worktree-source");
 const service = new Service(join(scratch, "sessions.sqlite"), () => {});
 const browser = await launchChromium();
 const source =
-  'package sample\n\n// Greeting sounds friendly.\nfunc Greeting() string { return "hello" }\n\nfunc Use() string { return Greeting() }\n';
+  'package sample\n\n// Greeting sounds friendly.\nfunc Greeting() string { return "hello" }\n\nfunc Use() string { return Greeting() }\n' +
+  "type Wallet struct {\n\tTax, Total int\n}\n";
 const draft = source + "\nfunc Broken() string { return MissingName }\n";
 const file = "sample.go";
 let currentPage: Page | undefined;
@@ -54,8 +55,17 @@ try {
     currentPage = page;
     page.setDefaultTimeout(15_000);
     page.on("pageerror", (error) => failures.push(error.message));
-    await page.exposeFunction("invoke", (key: string, ...args: unknown[]) =>
-      dispatchDesktopRequest(
+    let structureText: unknown;
+    await page.exposeFunction("invoke", (key: string, ...args: unknown[]) => {
+      const snapshot = args[2];
+      if (
+        key === "languageServerDocumentSymbols" &&
+        snapshot &&
+        typeof snapshot === "object" &&
+        "text" in snapshot
+      )
+        structureText = snapshot.text;
+      return dispatchDesktopRequest(
         {
           ...service.api,
           choose: async () => undefined,
@@ -69,8 +79,8 @@ try {
         },
         key,
         args,
-      ),
-    );
+      );
+    });
     await page.addInitScript(
       ({ id, path, locale }) => {
         localStorage.setItem("grove.locale", locale);
@@ -138,6 +148,40 @@ try {
     await diagnostic.waitFor();
     assert.equal(await readFile(join(session.cwd, file), "utf8"), source);
     await screenshot("diagnostics");
+
+    await toolbar.click();
+    const structureTitle = ja ? "構造ツリー" : "Structure tree";
+    const structure = page.getByRole("region", {
+      name: structureTitle,
+      exact: true,
+    });
+    await page
+      .getByRole("button", { name: structureTitle, exact: true })
+      .click();
+    const tree = structure.getByRole("tree");
+    const field = tree.getByRole("treeitem", { name: "Total", exact: true });
+    await tree.getByRole("treeitem", { name: "Broken", exact: true }).waitFor();
+    await field.click();
+    assert.equal(await field.getAttribute("aria-level"), "2");
+    await field.and(tree.locator('[aria-current="location"]')).waitFor();
+    await screenshot("structure");
+    await page.keyboard.insertText("Net");
+    const changedField = tree.getByRole("treeitem", {
+      name: "NetTotal",
+      exact: true,
+    });
+    await changedField.waitFor();
+    await line.filter({ hasText: "NetTotal int" }).waitFor();
+    assert.equal(await readFile(join(session.cwd, file), "utf8"), source);
+    await changedField.click();
+    for (const _ of "Net") await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Backspace");
+    await field.waitFor();
+    assert.equal(structureText, draft);
+    await structure
+      .getByRole("button", { name: ja ? "閉じる" : "Close" })
+      .click();
+    await toolbar.click();
     await diagnostic.click();
     const status = service.api.languageServerStatus(session.id);
     assert.equal(status?.state, "connected");

@@ -147,6 +147,15 @@ async function checkForeignKeyChoiceAndCancel(
     "Exact parent",
   ]);
   if (screenshot) await page.screenshot({ path: `${screenshot}-en.png` });
+  const plan = dialog.getByText("Row query plan", { exact: true });
+  await plan.press("Enter");
+  await dialog
+    .locator("code")
+    .filter({ hasText: /SEARCH parent_row/ })
+    .first()
+    .waitFor();
+  if (screenshot) await page.screenshot({ path: `${screenshot}-en-plan.png` });
+  await plan.press("Enter");
   await key.selectOption({ label: "folders (folder → id)" });
   await dialog.getByRole("cell", { name: "Shipping folder" }).waitFor();
   assert.deepEqual(await dialog.getByRole("cell").allTextContents(), [

@@ -1,3 +1,4 @@
+import { SqliteQueryPlan } from "./SqliteQueryPlan.tsx";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { RefreshCw, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -419,6 +420,9 @@ export default function SqliteSnapshot({
                   onChange={(filter) => connection.current?.filter(filter)}
                 />
                 <TableDefinition table={view.table} />
+                {!loading && !renewing && view.filterStatus === "idle" && (
+                  <SqliteQueryPlan plan={view.table.plan} />
+                )}
               </>
             )}
             {view.filterStatus === "failed" && (

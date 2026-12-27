@@ -35,11 +35,18 @@ import {
   alignedRange,
   type DiagnosticState,
 } from "./responses.ts";
+import {
+  documentSymbolKinds,
+  parseDocumentSymbols,
+} from "./documentSymbols.ts";
 import { RpcFailure, StdioLanguageServer } from "./transport.ts";
 
 const MAX_CONNECTIONS = 4;
 const MAX_EDITOR_QUERIES = 8;
 const MAX_LOCATION_SOURCE_BYTES = 8 * 1024 * 1024;
+type EditorQuery =
+  | { feature: Feature; position: Position }
+  | { feature: "documentSymbol" };
 type FailureReason = Extract<ConnectionStatus, { state: "failed" }>["reason"];
 type Document = Snapshot & {
   uri: string;
@@ -107,7 +114,27 @@ export class LanguageServers {
       feature: Feature,
       position: Position,
       request?: string,
-    ) => this.editorQuery(id, connection, snapshot, feature, position, request),
+    ) =>
+      this.editorQuery(
+        id,
+        connection,
+        snapshot,
+        { feature, position },
+        request,
+      ),
+    languageServerDocumentSymbols: (
+      id: string,
+      connection: string,
+      snapshot: Snapshot,
+      request?: string,
+    ) =>
+      this.editorQuery(
+        id,
+        connection,
+        snapshot,
+        { feature: "documentSymbol" },
+        request,
+      ),
     languageServerCancelQuery: (
       id: string,
       connection: string,
@@ -272,6 +299,10 @@ export class LanguageServers {
             publishDiagnostics: { versionSupport: true },
             completion: { completionItem: { snippetSupport: false } },
             hover: { contentFormat: ["plaintext"] },
+            documentSymbol: {
+              hierarchicalDocumentSymbolSupport: true,
+              symbolKind: { valueSet: documentSymbolKinds },
+            },
           },
         },
         ...(approval.config.language === "go" && {
@@ -550,12 +581,11 @@ export class LanguageServers {
     id: string,
     connection: string,
     snapshot: Snapshot,
-    feature: Feature,
-    position: Position,
+    query: EditorQuery,
     request?: string,
   ): Promise<LanguageResult> {
     if (request === undefined)
-      return this.query(id, connection, snapshot, feature, position);
+      return this.query(id, connection, snapshot, query);
     const run = this.connected(id, connection)?.run;
     if (!run) return { kind: "stale" };
     if (run.requests.has(request) || run.requests.size >= MAX_EDITOR_QUERIES)
@@ -563,14 +593,7 @@ export class LanguageServers {
     const cancel = new AbortController();
     run.requests.set(request, cancel);
     try {
-      return await this.query(
-        id,
-        connection,
-        snapshot,
-        feature,
-        position,
-        cancel.signal,
-      );
+      return await this.query(id, connection, snapshot, query, cancel.signal);
     } finally {
       run.requests.delete(request);
     }
@@ -580,10 +603,10 @@ export class LanguageServers {
     id: string,
     connection: string,
     snapshot: Snapshot,
-    feature: Feature,
-    position: Position,
+    query: EditorQuery,
     cancellation?: AbortSignal,
   ): Promise<LanguageResult> {
+    const { feature } = query;
     const active = this.connected(id, connection);
     if (!active) return { kind: "stale" };
     const { run, peer, status } = active;
@@ -597,7 +620,11 @@ export class LanguageServers {
       run.document === doc &&
       doc?.view === snapshot.view &&
       doc.version === snapshot.version;
-    if (!doc || !current() || !validPosition(doc.lines, position))
+    if (!doc || !current()) return { kind: "stale" };
+    if (
+      feature !== "documentSymbol" &&
+      !validPosition(doc.lines, query.position)
+    )
       return { kind: "stale" };
     let reply: unknown;
     const requestedAt = Date.now();
@@ -606,7 +633,7 @@ export class LanguageServers {
         `textDocument/${feature}`,
         {
           textDocument: { uri: doc.uri },
-          position,
+          ...("position" in query && { position: query.position }),
           ...(feature === "references" && {
             context: { includeDeclaration: true },
           }),
@@ -627,8 +654,19 @@ export class LanguageServers {
       return { kind: "stale" };
     }
     if (!current()) return { kind: "stale" };
+    if (feature === "documentSymbol") {
+      const symbols = parseDocumentSymbols(reply, {
+        cwd: status.cwd,
+        path: doc.path,
+        lines: doc.lines,
+      });
+      return symbols ? { kind: feature, symbols } : { kind: "failed" };
+    }
     if (feature === "completion")
-      return { kind: feature, items: completions(reply, doc.lines, position) };
+      return {
+        kind: feature,
+        items: completions(reply, doc.lines, query.position),
+      };
     if (feature === "hover") return { kind: feature, text: hoverText(reply) };
     const parsed = locations(reply, status.cwd);
     const targets = [];

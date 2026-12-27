@@ -1,5 +1,5 @@
 import { editor, KeyCode, KeyMod } from "monaco-editor/editor/editor.api.js";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -18,6 +18,7 @@ import {
 } from "../editor/editorStyles.ts";
 import { language, options } from "../editor/monaco.ts";
 import { CommentForm, readNote } from "./CommentForm.tsx";
+import { coverageTitle, ReviewCoverage } from "./ReviewCoverage.tsx";
 import { LineOrigin, originLabel } from "./LineOrigin.tsx";
 import type { LineOriginSelection } from "../../../src/modules/review/lineOrigin.ts";
 import {
@@ -39,6 +40,7 @@ export type DiffReviewProps = ReviewText & {
   modeChange?: Change["modeChange"];
   anchor?: Omit<Anchor, "code">;
   onComment?: AddComment;
+  coverageTarget?: string;
   originContext?: Pick<
     LineOriginSelection,
     "base" | "target" | "oldPath" | "head"
@@ -181,6 +183,26 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   if (origin && origin.request.head !== props.originContext?.head)
     setOrigin(undefined);
   const [count, setCount] = useState<number>();
+  const [coverageComparison, setCoverageComparison] = useState<{
+    before: string;
+    after: string;
+  }>();
+  if (
+    coverageComparison &&
+    (coverageComparison.before !== before || coverageComparison.after !== after)
+  )
+    setCoverageComparison(undefined);
+  const coverageOpen = !!coverageComparison;
+  const coverageId = useId();
+  const coverageTarget =
+    session &&
+    props.coverageTarget &&
+    /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(path) &&
+    view
+      .getLineChanges()
+      ?.some(({ modifiedEndLineNumber }) => modifiedEndLineNumber > 0)
+      ? props.coverageTarget
+      : undefined;
   const [previousSplit, setPreviousSplit] = useState(split);
   if (previousSplit !== split) {
     setPreviousSplit(split);
@@ -397,6 +419,21 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
             {originLabel}
           </button>
         )}
+        {coverageTarget && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={coverageOpen}
+            aria-controls={coverageOpen ? coverageId : undefined}
+            onClick={() =>
+              setCoverageComparison(
+                coverageOpen ? undefined : { before, after },
+              )
+            }
+          >
+            {coverageTitle}
+          </button>
+        )}
         {onComment && (
           <button
             className={editorAction}
@@ -410,6 +447,16 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           </button>
         )}
       </div>
+      {session && coverageTarget && coverageOpen && (
+        <ReviewCoverage
+          panelId={coverageId}
+          session={session}
+          path={path}
+          target={coverageTarget}
+          displayedSource={after}
+          view={view}
+        />
+      )}
       {session && origin && (
         <LineOrigin
           key={origin.serial}
