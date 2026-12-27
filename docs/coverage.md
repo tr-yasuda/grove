@@ -32,7 +32,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.air                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.aop                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.beanValidation                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.bookmarks                        | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| com.intellij.bookmarks                        | 中核・部分対応 | ファイルと行の登録、名前付きの行への移動             |
 | com.intellij.browserControl                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.builtInBrowser                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cdi                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの表定義・外部キー・行        |
+| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの定義比較・外部キー・行抽出  |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -113,7 +113,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring.data                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.messaging                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.modulith                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.spring.mvc                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.mvc                       | 中核・部分対応 | Java のマッピング候補から HTTP 下書きを作成          |
 | com.intellij.spring.security                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structuralSearch                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

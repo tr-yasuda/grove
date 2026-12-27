@@ -148,6 +148,7 @@ function App() {
     active,
     current,
     openView,
+    lineBookmarks,
     openWorktreeLocation,
     files,
     recentFiles,
@@ -517,6 +518,7 @@ function App() {
             bookmarks={
               selectedSession && {
                 session: id,
+                lineBookmarks,
                 availableFiles: meta?.files,
                 checkingFiles: updating || canvas.comparing,
                 reportBackgroundFailure: (path, adding) => {

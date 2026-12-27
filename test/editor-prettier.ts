@@ -19,8 +19,21 @@ const browser = await launchChromium();
 const path = "src/example.js";
 const largePath = "src/large.js";
 const longFile = `${"\r\n".repeat(65_000)}const many={ value:1 };\r\n`;
-const saved = "\uFEFFconst saved={ key:  1 };\r\n";
-const draft = "const draft={ value:  2 };";
+const lineBoundaryFixtures = [
+  {
+    path: "src/leading-blank.js",
+    before: "\nconst a=1",
+    after: "const a = 1\n",
+  },
+  {
+    path: "src/trailing-blanks.js",
+    before: "const s = `hello\n\nworld`\n\n\n",
+    after: "const s = `hello\n\nworld`\n",
+  },
+];
+const saved =
+  "\uFEFF// keep before\r\nconst saved={ key:  1 };\r\n// keep middle\r\n";
+const draft = "const draft={ value:  2 };\r\n// keep after";
 const formattedDraft = /const\s+draft\s*=\s*\{\s*value:\s*2\s*\}/;
 const config = "prettier.config.mjs";
 const screenshot = process.env.GROVE_PRETTIER_SCREENSHOTS;
@@ -28,6 +41,8 @@ try {
   await mkdir(join(repository, "src"), { recursive: true });
   await writeFile(join(repository, path), saved);
   await writeFile(join(repository, largePath), longFile);
+  for (const fixture of lineBoundaryFixtures)
+    await writeFile(join(repository, fixture.path), fixture.before);
   await writeFile(join(repository, ".gitignore"), "/node_modules/\n");
   await writeFile(
     join(repository, config),
@@ -140,6 +155,28 @@ try {
     await lines.first().click();
     await page.keyboard.press("Control+End");
     await page.keyboard.insertText(draft);
+    const bookmarks = page.getByRole("region", { name: "ブックマーク" });
+    const mark = page.locator(".gc-file-host .gc-line-bookmark");
+    if (ja) {
+      const add = page.getByRole("button", {
+        name: "現在行をブックマーク",
+        exact: true,
+      });
+      await add.press("Enter");
+      await bookmarks
+        .getByRole("button", { name: `${path}:5`, exact: true })
+        .waitFor();
+      await lines.getByText("// keep middle", { exact: true }).click();
+      await add.press("Enter");
+      await bookmarks
+        .getByRole("button", { name: `${path}:3`, exact: true })
+        .waitFor();
+      await lines.first().click();
+      await add.press("Enter");
+      await bookmarks
+        .getByRole("button", { name: `${path}:1`, exact: true })
+        .waitFor();
+    }
     const action = page.getByRole("button", {
       name: ja ? "Prettier で整形" : "Format with Prettier",
       exact: true,
@@ -224,6 +261,7 @@ try {
     await applyButton.click();
     await preview.waitFor({ state: "hidden" });
     await lines.filter({ hasText: formattedDraft }).waitFor();
+    if (ja) assert.equal(await mark.count(), 3);
     assert.equal(await readFile(diskFile, "utf8"), saved);
 
     await page
@@ -232,6 +270,7 @@ try {
       .waitFor({ state: "attached" });
     await page.keyboard.press("Control+z");
     await lines.filter({ hasText: /const\s+draft=\{/ }).waitFor();
+    if (ja) assert.equal(await mark.count(), 3);
     const save = page.getByRole("button", {
       name: ja ? "保存" : "Save",
       exact: true,
@@ -250,6 +289,18 @@ try {
       await page.getByText("保存済み", { exact: true }).waitFor();
       assert.equal(await save.isDisabled(), true);
       assert.equal(await readFile(diskFile, "utf8"), saved + draft);
+      for (const fixture of lineBoundaryFixtures) {
+        await page.getByTitle(fixture.path, { exact: true }).click();
+        await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
+        await requestFormatting();
+        await applyButton.click();
+        await save.click();
+        await page.getByText("保存済み", { exact: true }).waitFor();
+        assert.equal(
+          await readFile(join(session.cwd, fixture.path), "utf8"),
+          fixture.after,
+        );
+      }
       await page.getByTitle(largePath, { exact: true }).click();
       await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
       const start = performance.now();
@@ -276,8 +327,8 @@ try {
       );
     } else {
       const edited = await holdFormatting();
-      await lines.first().click();
-      await page.keyboard.press("Control+End");
+      await lines.filter({ hasText: /const\s+draft/ }).click();
+      await page.keyboard.press("End");
       await page.keyboard.insertText(" // newer");
       await lines.getByText("// newer", { exact: true }).waitFor();
       edited.release.resolve();
@@ -291,7 +342,7 @@ try {
       await page.getByText("Saved", { exact: true }).waitFor();
       assert.equal(
         await readFile(diskFile, "utf8"),
-        `${saved}${draft} // newer`,
+        `${saved}${draft.replace(";\r\n", "; // newer\r\n")}`,
       );
 
       await requestFormatting();
@@ -300,7 +351,7 @@ try {
       await page.getByText("Saved", { exact: true }).waitFor();
       assert.equal(
         await readFile(diskFile, "utf8"),
-        "\uFEFFconst saved = { key: 1 }\r\nconst draft = { value: 2 } // newer\r\n",
+        "\uFEFF// keep before\r\nconst saved = { key: 1 }\r\n// keep middle\r\nconst draft = { value: 2 } // newer\r\n// keep after\r\n",
       );
 
       await writeFile(

@@ -1,4 +1,8 @@
 import type { Database, SqlValue } from "sql.js";
+import {
+  parseSnapshotFilterValue,
+  type SnapshotFilter,
+} from "./snapshotFilter.ts";
 
 const MAX_TABLES = 128;
 const MAX_TABLE_ROWS = 100;
@@ -8,9 +12,14 @@ const MAX_DEFINITION_CHARS = 8_000;
 const MAX_NAME_LENGTH = 160;
 const NAME_PREFIX_LENGTH = 96;
 const NAME_SUFFIX_LENGTH = 55;
+const textDecoderOptions = { fatal: true, ignoreBOM: true };
 
 export type SnapshotCatalog = { names: string[]; moreTables: boolean };
-export type SnapshotCell = string | null | { bytes: number };
+export type SnapshotCell =
+  | string
+  | null
+  | { bytes: number }
+  | { kind: "invalidText" };
 export type SnapshotTable = {
   definition: string;
   columns: string[];
@@ -20,13 +29,18 @@ export type SnapshotTable = {
 };
 
 export function displayNames(names: string[]) {
-  const labels = names.map((name) =>
-    name.length <= MAX_NAME_LENGTH
-      ? name
-      : name.slice(0, NAME_PREFIX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "") +
-        "…" +
-        name.slice(-NAME_SUFFIX_LENGTH).replace(/^[\uDC00-\uDFFF]/u, ""),
-  );
+  const labels = names.map((name) => {
+    const label =
+      name.length <= MAX_NAME_LENGTH && !name.trim()
+        ? JSON.stringify(name)
+        : name;
+    if (label.length <= MAX_NAME_LENGTH) return label;
+    return (
+      label.slice(0, NAME_PREFIX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "") +
+      "…" +
+      label.slice(-NAME_SUFFIX_LENGTH).replace(/^[\uDC00-\uDFFF]/u, "")
+    );
+  });
   // Native options and table cells collapse whitespace before rendering.
   const visibleLabel = (label: string) => label.replace(/\s+/gu, " ").trim();
   const reserved = new Set(labels.map(visibleLabel));
@@ -117,13 +131,22 @@ function readCell(
   if (type === "blob" && typeof value === "number") return { bytes: value };
   if (type === "text" && value === null) return "";
   if (type === "text" && value instanceof Uint8Array) {
-    if (value.byteLength <= MAX_TEXT_BYTES) return decoder.decode(value);
-    // A prefix can end in the middle of a code point.
-    const prefix = decoder.decode(value.subarray(0, MAX_TEXT_BYTES), {
-      stream: true,
-    });
-    decoder.decode();
-    return prefix + "…";
+    try {
+      if (value.byteLength <= MAX_TEXT_BYTES) return decoder.decode(value);
+      // A prefix can end in the middle of a valid code point.
+      const prefixDecoder = new TextDecoder(
+        decoder.encoding,
+        textDecoderOptions,
+      );
+      return (
+        prefixDecoder.decode(value.subarray(0, MAX_TEXT_BYTES), {
+          stream: true,
+        }) + "…"
+      );
+    } catch (error) {
+      if (error instanceof TypeError) return { kind: "invalidText" };
+      throw error;
+    }
   }
   if (type === "null" && value === null) return null;
   if (type === "integer" && typeof value === "string") return value;
@@ -131,7 +154,11 @@ function readCell(
   throw Error("Invalid SQLite cell");
 }
 
-export function readTable(database: Database, table: string): SnapshotTable {
+export function readTable(
+  database: Database,
+  table: string,
+  filter?: SnapshotFilter,
+): SnapshotTable {
   const definition = database.exec(
     "SELECT substr(sql, 1, ?) FROM main.sqlite_schema WHERE type = 'table' AND name = ?",
     [MAX_DEFINITION_CHARS + 1, table],
@@ -148,10 +175,28 @@ export function readTable(database: Database, table: string): SnapshotTable {
 
   const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
   if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
-  const decoder = new TextDecoder(encoding, { ignoreBOM: true });
+  const decoder = new TextDecoder(encoding, textDecoderOptions);
+  let condition = "";
+  const parameters: SqlValue[] = [];
+  if (filter !== undefined) {
+    if (!filter || !Number.isInteger(filter.column))
+      throw Error("Unsupported SQLite filter");
+    const column = columns[filter.column];
+    const parsed = parseSnapshotFilterValue(filter);
+    if (!column || !parsed) throw Error("Unsupported SQLite filter");
+    const reference = `snapshot_row.${identifier(column.name)}`;
+    if (parsed.type === "null") {
+      condition = `WHERE ${reference} IS NULL`;
+    } else {
+      const parameter = parsed.type === "integer" ? "CAST(? AS INTEGER)" : "?";
+      // Unary + removes column affinity; BINARY overrides declared collation.
+      condition = `WHERE typeof(${reference}) = ? AND +${reference} COLLATE BINARY = ${parameter}`;
+      parameters.push(parsed.type, parsed.value);
+    }
+  }
   const statement = database.prepare(
-    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} FROM main.${identifier(table)} AS snapshot_row LIMIT ?`,
-    [MAX_TABLE_ROWS + 1],
+    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} FROM main.${identifier(table)} AS snapshot_row ${condition} LIMIT ?`,
+    [...parameters, MAX_TABLE_ROWS + 1],
   );
   const rows: SnapshotCell[][] = [];
   let moreRows = false;
