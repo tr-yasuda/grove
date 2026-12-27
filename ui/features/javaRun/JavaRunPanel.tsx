@@ -277,13 +277,31 @@ function JavaPause({
   moving: boolean;
   openLocation: OpenLocation;
 }) {
-  const [selected, select] = useState(0);
+  const [selected, select] = useState(() =>
+    pause.exception
+      ? Math.max(
+          0,
+          pause.frames.findIndex(({ location }) => !!location),
+        )
+      : 0,
+  );
   const [error, setError] = useState("");
   const jump = useRef<AbortController | undefined>(undefined);
+  const stackList = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => () => jump.current?.abort(), []);
   useLayoutEffect(() => {
     if (moving) jump.current?.abort();
   }, [moving]);
+  useLayoutEffect(() => {
+    const list = stackList.current;
+    const row = list?.children.item(selected);
+    if (list && row) {
+      const overflow =
+        row.getBoundingClientRect().bottom -
+        list.getBoundingClientRect().bottom;
+      if (overflow > 0) list.scrollTop += overflow;
+    }
+  }, [selected]);
   async function show(location: WorktreeLocation) {
     jump.current?.abort();
     const request = new AbortController();
@@ -304,6 +322,26 @@ function JavaPause({
   const location = frame?.location;
   return (
     <div className="px-3 py-1">
+      {pause.exception && (
+        <section
+          aria-label={tr("例外停止", "Exception stop")}
+          className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 border-l-2 border-[#c39068] bg-[#201f1b] px-2 py-1"
+        >
+          <strong className="text-[#f2c4a4]">
+            {pause.exception.caught
+              ? tr("捕捉ありの例外", "Caught exception")
+              : tr("未捕捉の例外", "Uncaught exception")}
+          </strong>
+          <code className="min-w-0 wrap-anywhere">{pause.exception.type}</code>
+          <span className="flex min-w-0 flex-wrap gap-x-1 wrap-anywhere text-grove-dim">
+            {tr("スレッド", "Thread")}
+            {pause.exception.thread.name && (
+              <code>{pause.exception.thread.name}</code>
+            )}
+            <code>#{pause.exception.thread.id}</code>
+          </span>
+        </section>
+      )}
       {location && (
         <button
           type="button"
@@ -327,27 +365,42 @@ function JavaPause({
           <h3 className="m-0 mb-1 text-xs text-grove-dim">
             {tr("コールスタック", "Call stack")}
           </h3>
-          <ol className="m-0 max-h-24 list-none overflow-auto p-0">
-            {pause.frames.map((item, index) => (
-              <li key={index}>
-                <button
-                  type="button"
-                  className={`${editorAction} h-auto w-full px-2 py-1 whitespace-normal wrap-anywhere ${selected === index ? "selected" : ""}`}
-                  aria-pressed={selected === index}
-                  onClick={() => {
-                    jump.current?.abort();
-                    setError("");
-                    select(index);
-                  }}
-                >
-                  <code>
-                    {item.method}
-                    {item.source &&
-                      ` · ${item.source}${item.line > 0 ? `:${item.line}` : ""}`}
-                  </code>
-                </button>
-              </li>
-            ))}
+          <ol
+            ref={stackList}
+            className="m-0 max-h-24 list-none overflow-auto p-0"
+          >
+            {pause.frames.map((item, index) => {
+              const previous = pause.frames[index - 1];
+              const omitted = previous ? item.index - previous.index - 1 : 0;
+              return (
+                <li key={item.index}>
+                  {omitted > 0 && (
+                    <p className="m-0 px-2 py-1 text-grove-dim">
+                      {tr(
+                        `${omitted} フレームを省略`,
+                        `${omitted} ${omitted === 1 ? "frame" : "frames"} omitted`,
+                      )}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className={`${editorAction} h-auto w-full px-2 py-1 whitespace-normal wrap-anywhere ${selected === index ? "selected" : ""}`}
+                    aria-pressed={selected === index}
+                    onClick={() => {
+                      jump.current?.abort();
+                      setError("");
+                      select(index);
+                    }}
+                  >
+                    <code>
+                      #{item.index + 1} {item.method}
+                      {item.source &&
+                        ` · ${item.source}${item.line > 0 ? `:${item.line}` : ""}`}
+                    </code>
+                  </button>
+                </li>
+              );
+            })}
           </ol>
         </section>
         <section

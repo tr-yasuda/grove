@@ -15,8 +15,29 @@ import {
   javaRunPath,
 } from "./fixtures/javaRun.ts";
 
+const debugAndExceptionSource = javaDebugSource
+  .replace(
+    "  }\n  static int calculate",
+    `    if (args.length == 1 && args[0].equals("--fail")) throw new IllegalStateException("total: " + result);
+    if (args.length == 1 && args[0].equals("--deep")) writeDeep();
+  }
+  static int calculate`,
+  )
+  .replace(
+    /\n}\n$/,
+    `
+  static void writeDeep() throws java.io.IOException {
+    Object nested = new Object();
+    for (int level = 0; level < 160; level++) nested = new Object[] { nested };
+    var output = new java.io.ObjectOutputStream(new java.io.ByteArrayOutputStream());
+    output.writeObject(nested);
+  }
+}
+`,
+  );
+
 test(
-  "保存済み Java を起動し、JDI の停止点で変数を調べて終了まで進める",
+  "保存済み Java の行停止点と例外停止で変数を調べて終了まで進める",
   {
     skip: javaRunJdkAvailable()
       ? false
@@ -30,10 +51,10 @@ test(
     try {
       const repo = join(scratch, "repo");
       await mkdir(join(repo, "src/example"), { recursive: true });
-      await writeFile(join(repo, javaRunPath), javaDebugSource);
+      await writeFile(join(repo, javaRunPath), debugAndExceptionSource);
       const nested = "sample-project/".repeat(7);
       await mkdir(join(repo, nested, "src/example"), { recursive: true });
-      await writeFile(join(repo, nested, javaRunPath), javaDebugSource);
+      await writeFile(join(repo, nested, javaRunPath), debugAndExceptionSource);
       await writeFile(join(repo, "notes.txt"), "別のファイル\n");
       const nodeSource = 'console.log("output\\n".repeat(80));';
       await writeFile(join(repo, "before.js"), nodeSource);
@@ -232,7 +253,7 @@ test(
         await stepInto.focus();
         await page.keyboard.press("Enter");
         await stack
-          .getByRole("button", { name: /Example\.calculate.*Example\.java:12/ })
+          .getByRole("button", { name: /Example\.calculate.*Example\.java:14/ })
           .waitFor();
         assert(
           await stepInto.evaluate(
@@ -247,7 +268,7 @@ test(
           .getByRole("button", { name: text("ステップオーバー", "Step over") })
           .click();
         await stack
-          .getByRole("button", { name: /Example\.calculate.*Example\.java:13/ })
+          .getByRole("button", { name: /Example\.calculate.*Example\.java:15/ })
           .waitFor();
         await variables.getByText("doubled", { exact: true }).waitFor();
         await variables.getByText("14", { exact: true }).waitFor();
@@ -279,11 +300,153 @@ test(
           await page.screenshot({
             path: `${screenshot}-${locale}-finished.png`,
           });
+        await panel
+          .getByRole("button", { name: text("閉じる", "Close") })
+          .click();
+        await run.click();
+        await dialog.getByLabel(text("モード", "Mode")).selectOption("debug");
+        await dialog
+          .getByLabel(text("引数（JSON 配列）", "Arguments (JSON array)"))
+          .fill(ja ? '["--fail"]' : '["--deep"]');
+        await dialog
+          .getByLabel(text("停止点の行番号", "Breakpoint lines"))
+          .fill("");
+        await dialog
+          .getByLabel(text("例外で停止", "Stop on exceptions"))
+          .selectOption(ja ? "uncaught" : "caught");
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-exception-settings.png`,
+          });
+        await dialog
+          .getByRole("button", {
+            name: text("実行内容を確認", "Review launch"),
+          })
+          .click();
+        await dialog
+          .getByText(text("未捕捉のみ", "Caught only"), { exact: true })
+          .waitFor();
+        await dialog.getByText(text("なし", "None"), { exact: true }).waitFor();
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-exception-confirm.png`,
+          });
+        await dialog
+          .getByRole("button", { name: text("実行を開始", "Start Java") })
+          .click();
+        const exception = panel.getByRole("region", {
+          name: text("例外停止", "Exception stop"),
+        });
+        const reason = exception.getByText(
+          text("未捕捉の例外", "Caught exception"),
+          { exact: true },
+        );
+        const expectedType = exception.getByText(
+          text(
+            "java.lang.IllegalStateException",
+            "java.io.NotSerializableException",
+          ),
+          { exact: true },
+        );
+        await reason.waitFor();
+        if (!ja) {
+          for (
+            let observed = 0;
+            observed < 100 && !(await expectedType.isVisible());
+            observed++
+          ) {
+            const previous = await reason.elementHandle();
+            await resume.click();
+            await previous.waitForElementState("hidden");
+            await reason.waitFor();
+          }
+          await expectedType.waitFor();
+          const sourceFrame = stack.getByRole("button", {
+            name: /^#\d+ example\.Example\.writeDeep/,
+          });
+          assert.equal(await sourceFrame.getAttribute("aria-pressed"), "true");
+          const frameNumber = Number(
+            /^#(\d+)/.exec(await sourceFrame.innerText())?.[1],
+          );
+          assert(frameNumber > 12);
+          await stack
+            .getByText(`${frameNumber - 12} frames omitted`, { exact: true })
+            .waitFor();
+          assert(
+            await sourceFrame.evaluate((button) => {
+              const stack = button.closest("ol")!.getBoundingClientRect();
+              const row = button.getBoundingClientRect();
+              return row.top >= stack.top && row.bottom <= stack.bottom + 1;
+            }),
+          );
+        }
+        await expectedType.waitFor();
+        await exception.getByText("main", { exact: true }).waitFor();
+        await exception.getByText(/^#\d+$/).waitFor();
+        await variables
+          .getByText(text("result", "nested"), { exact: true })
+          .waitFor();
+        await variables
+          .getByText(text("15", "java.lang.Object[] (1)"), { exact: true })
+          .waitFor();
+        const sourceText = text("IllegalStateException", "writeObject(nested)");
+        const sourceLine =
+          debugAndExceptionSource
+            .split("\n")
+            .findIndex((line) => line.includes(sourceText)) + 1;
+        const goToThrow = panel.getByRole("button", {
+          name: text(`${sourceLine} 行へ移動`, `Go to line ${sourceLine}`),
+        });
+        await goToThrow.click();
+        await page.waitForFunction((sourceText) => {
+          const editor = document.querySelector(".gc-file-host");
+          const cursor = editor?.querySelector(".cursors-layer .cursor");
+          const line = [...(editor?.querySelectorAll(".view-line") ?? [])].find(
+            (candidate) => candidate.textContent?.includes(sourceText),
+          );
+          return !!(
+            cursor &&
+            line &&
+            editor?.contains(document.activeElement) &&
+            Math.abs(
+              cursor.getBoundingClientRect().top -
+                line.getBoundingClientRect().top,
+            ) < 3
+          );
+        }, sourceText);
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-exception-paused.png`,
+          });
+        await writeFile(
+          join(session.cwd, ja ? javaRunPath : nested + javaRunPath),
+          `// different saved version\n${debugAndExceptionSource}`,
+        );
+        await goToThrow.click();
+        await panel
+          .getByRole("alert")
+          .filter({
+            hasText: text(
+              "停止時の保存版を開けませんでした。編集中のファイルと実行対象の版を確認してください。",
+              "Could not open the source for this pause. Check the current draft and the saved source version.",
+            ),
+          })
+          .waitFor();
+        if (ja) {
+          await resume.click();
+          await panel.getByText("終了コード 1", { exact: true }).waitFor();
+          await panel.getByText(/IllegalStateException: total: 15/).waitFor();
+        } else {
+          await panel
+            .getByRole("button", { name: "Stop", exact: true })
+            .click();
+          await panel.getByText("Stopped", { exact: true }).waitFor();
+        }
         await page.close();
       }
       assert.deepEqual(errors, []);
       process.stdout.write(
-        "保存済み Java の起動、JDI の停止点とステップ、変数、終了の操作を日英で確認しました。\n",
+        "保存済み Java の行停止点・ステップ・例外停止、変数、版を照合した行移動、終了の操作を日英で確認しました。\n",
       );
     } finally {
       await browser.close();
