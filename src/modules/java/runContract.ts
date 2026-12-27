@@ -3,6 +3,7 @@ import type { WorktreeLocation } from "../editor/location.ts";
 
 const MAX_ARGUMENT_BYTES = 32 * 1024;
 const MAX_BREAKPOINTS = 50;
+const javaExceptionStop = z.enum(["off", "uncaught", "caught", "all"]);
 export const javaRunOptions = z
   .strictObject({
     mode: z.enum(["run", "debug"]),
@@ -27,13 +28,23 @@ export const javaRunOptions = z
           .max(8 * 1024 * 1024),
       )
       .max(MAX_BREAKPOINTS),
+    exceptionStop: javaExceptionStop.optional(),
     version: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .refine(
-    ({ mode, breakpoints }) => mode === "debug" || breakpoints.length === 0,
+    ({ mode, breakpoints, exceptionStop }) =>
+      mode === "debug" ||
+      (breakpoints.length === 0 && (!exceptionStop || exceptionStop === "off")),
   );
 export const javaMove = z.enum(["continue", "over", "into", "out"]);
 export type JavaMove = z.infer<typeof javaMove>;
+export type JavaExceptionStop = z.infer<typeof javaExceptionStop>;
+export function javaExceptionMatches(
+  stop: JavaExceptionStop | undefined,
+  caught: boolean,
+): boolean {
+  return stop === "all" || stop === (caught ? "caught" : "uncaught");
+}
 export type JavaRunOptions = z.infer<typeof javaRunOptions>;
 export type JavaRunFailure =
   | "changed"
@@ -65,6 +76,7 @@ export const javaEvents = [
   "approve",
   "compiled",
   "pause",
+  "exceptionPause",
   "move",
   "stop",
   "cleaned",
@@ -72,11 +84,22 @@ export const javaEvents = [
 export type JavaPhase = (typeof javaPhases)[number];
 export type JavaEvent = (typeof javaEvents)[number];
 export type JavaFrame = {
+  index: number;
   method: string;
   source: string;
   line: number;
   location?: WorktreeLocation;
   variables: { name: string; value: string }[];
+};
+export type JavaException = {
+  type: string;
+  caught: boolean;
+  thread: { id: string; name: string };
+};
+export type JavaPause = {
+  id: string;
+  frames: JavaFrame[];
+  exception?: JavaException;
 };
 export type JavaRunState = {
   id: string;
@@ -87,7 +110,7 @@ export type JavaRunState = {
   stderr: string;
   clipped: boolean;
   breakpoints: { line: number; bound: boolean }[];
-  pause?: { id: string; frames: JavaFrame[] };
+  pause?: JavaPause;
   stopped?: boolean;
   exitCode?: number;
   error?: JavaRunFailure;
@@ -107,6 +130,8 @@ export function advanceJavaRun(
       return phase === "compiling" ? (valid ? "running" : "stopping") : phase;
     case "pause":
       return phase === "running" ? "paused" : phase;
+    case "exceptionPause":
+      return phase === "running" && valid ? "paused" : phase;
     case "move":
       return phase === "paused" && valid ? "running" : phase;
     case "stop":

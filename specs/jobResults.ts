@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { Store } from "../src/store.ts";
-import { taskRerunApi } from "../src/modules/build/rerun.ts";
+import {
+  confirmedTaskApi,
+  GradleConfirmations,
+} from "../src/modules/build/confirmedTasks.ts";
 import { TurnCoordinator } from "../src/modules/execution/TurnCoordinator.ts";
 import { jobRevision } from "../ui/features/build/jobRevision.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
@@ -79,14 +82,15 @@ try {
           const key = confirmedKey ? rerunKey : "d".repeat(64);
           store.state(id, idle ? "ready" : "waiting");
           let accepted = false;
-          const api = taskRerunApi(
+          const api = confirmedTaskApi(
             store,
+            new GradleConfirmations(),
             (sessionId) => turns.requireIdleSession(sessionId),
             (sessionId, taskKey, tree) => {
               turns.requireIdleSession(sessionId);
               assert.equal(sessionId, id);
               assert.equal(taskKey, rerunKey);
-              assert.equal(tree, confirmedTree);
+              assert.deepEqual(tree, { rerunTree: confirmedTree });
               accepted = true;
             },
           );
@@ -112,3 +116,60 @@ assert.equal(rerunOutputs.length, rerunCases.length);
 rerunCases.forEach(({ expression, accepted }, index) =>
   assert.equal(rerunOutputs[index], String(accepted), expression),
 );
+
+const confirmationTraces = [
+  ["run", "run"],
+  ["cancel", "run"],
+  ["reload", "run"],
+  ["replace", "run"],
+  ["wrongSession", "run"],
+  ["wrongSequence", "run"],
+];
+const confirmationOutcomes = quintLines(
+  file + "::JobResults",
+  ...confirmationTraces.map(
+    (trace) =>
+      `gradleAttempts(List(${trace.map((action) => JSON.stringify(action)).join(",")}))`,
+  ),
+);
+assert.equal(confirmationOutcomes.length, confirmationTraces.length);
+for (const [index, trace] of confirmationTraces.entries()) {
+  const confirmations = new GradleConfirmations();
+  const discover = async () => ({
+    cwd: "source",
+    tree: confirmedTree,
+    job: { key: rerunKey, group: "Gradle", command: "gradle dependencies" },
+  });
+  const preview = await confirmations.preview("source", {}, discover, 1);
+  assert(preview);
+  const { confirmation } = preview;
+  const accepted: boolean[] = [];
+  for (const action of trace) {
+    switch (action) {
+      case "cancel":
+        confirmations.cancel("source", confirmation);
+        break;
+      case "reload":
+        confirmations.reset();
+        break;
+      case "replace":
+        assert(await confirmations.preview("source", {}, discover, 1));
+        break;
+      default:
+        try {
+          const session = action === "wrongSession" ? "other" : "source";
+          const sequence = action === "wrongSequence" ? 2 : 1;
+          confirmations.consume(session, confirmation, sequence);
+          accepted.push(true);
+        } catch (error) {
+          assert.match(String(error), /確認/u);
+          accepted.push(false);
+        }
+    }
+  }
+  assert.deepEqual(
+    accepted,
+    JSON.parse(confirmationOutcomes[index]!),
+    trace.join(", "),
+  );
+}

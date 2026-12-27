@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { z } from "zod";
 import { evaluateQuint } from "../../../specs/quintCli.ts";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -401,4 +407,27 @@ it("ほかの画面に移るときに容量上限を超える比較を保持し�
   expect(
     monaco.view.createViewModel.mock.results[0].value.dispose,
   ).toHaveBeenCalledOnce();
+});
+
+it("閲覧専用の差分では削除行を選んでもレビュー操作の案内を表示しない", () => {
+  const props = {
+    path: "rules.txt",
+    revisionKey: "saved",
+    split: false,
+    before: "base rule",
+    after: "saved rule",
+  };
+  const { container, rerender } = render(<DiffReview {...props} />);
+  const deletedLine = document.createElement("div");
+  deletedLine.className = "line-delete";
+  container.querySelector(".gc-host")!.append(deletedLine);
+
+  fireEvent.pointerDown(deletedLine);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  rerender(<DiffReview {...props} onComment={vi.fn()} />);
+  fireEvent.pointerDown(deletedLine);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "左右表示に切り替えて",
+  );
 });

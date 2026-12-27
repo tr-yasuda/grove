@@ -1,10 +1,12 @@
 export const compareGitCommits = "Compare Git commits";
+export const scratchNotes = "Scratch notes";
 
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Docker Compose services": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
+  "Recent locations": "",
   "TODO & FIXME": "",
   Commands: "Ctrl+Shift+P",
   "New session": "Ctrl+Alt+N",
@@ -13,6 +15,7 @@ export const shortcuts = {
   Files: "Ctrl+Alt+F",
   Review: "Ctrl+Alt+D",
   [compareGitCommits]: "",
+  [scratchNotes]: "",
   "Focus prompt": "Ctrl+Enter",
   "Key bindings": "Ctrl+Alt+K",
 };
