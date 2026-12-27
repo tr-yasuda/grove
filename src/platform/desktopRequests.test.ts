@@ -290,6 +290,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     commitOriginPatch: [sessionId, "HEAD"],
     snapshotFile: [sessionId, comment.base, "../file"],
+    sarifSource: [
+      sessionId,
+      "../file",
+      { kind: "supplied", revision: comment.base },
+    ],
     checkpointFile: [sessionId, comment.base, "../file"],
     checkCheckpointReplacement: [sessionId, comment.base, "../file"],
     testSource: [sessionId, sessionId, comment.base, "../file"],
@@ -307,6 +312,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshot: invalidPath,
     previewTextReplacement: invalidPath,
     snapshotFile: invalidPath,
+    sarifSource: invalidPath,
     checkpointFile: invalidPath,
     checkCheckpointReplacement: invalidPath,
     testSource: invalidPath,
@@ -331,6 +337,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ).toThrow(specificErrors[operation] ?? `引数が不正です（${operation}）。`);
     expect(invoke, operation).not.toHaveBeenCalled();
   }
+});
+
+it("SARIF のソース読み込みは省略していない Git オブジェクト ID を要求する", () => {
+  const read = vi.spyOn(handlers, "sarifSource");
+  expect(() =>
+    dispatchDesktopRequest(handlers, "sarifSource", [
+      sessionId,
+      comment.path,
+      { kind: "supplied", revision: "HEAD" },
+    ]),
+  ).toThrow(invalidRevision);
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("引数の省略と明示したundefinedを区別し、検証エラーに依頼文を含めない", () => {

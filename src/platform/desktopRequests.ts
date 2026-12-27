@@ -402,6 +402,18 @@ const requestSchemas = {
   ]),
   commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  sarifSource: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("supplied"), revision: gitRevision }),
+      z.strictObject({
+        kind: z.literal("recorded"),
+        revision: gitRevision,
+        repositoryUri: z.string().min(1).max(4096),
+      }),
+    ]),
+  ]),
   checkpointFile: z.tuple([sessionId, gitRevision, checkoutPath]),
   checkCheckpointReplacement: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
