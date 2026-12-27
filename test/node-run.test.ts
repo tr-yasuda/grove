@@ -54,6 +54,26 @@ async function setup(context: TestContext, source: string) {
   };
 }
 
+async function startDebug(context: TestContext, source: string) {
+  const { api, id, version } = await setup(context, source);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "debug",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  const initial = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause).toBeDefined();
+    return pause!;
+  });
+  expect(await api.moveNodeRun(id, run.id, initial.id, "resume")).toBe(true);
+  return { api, id, run, initial };
+}
+
 test("確認した保存版を作業ツリー直下から引数配列で実行し、出力と終了コードを返す", async (context) => {
   const { api, id, cwd, version } = await setup(
     context,
@@ -163,6 +183,329 @@ test(
     );
   },
 );
+
+test("停止中のフレームでオブジェクトと配列を一段ずつ展開する", async (context) => {
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "function examine(payload) {",
+      "  debugger;",
+      "  console.log(payload.entries[0].label);",
+      "  debugger;",
+      "}",
+      "examine({ entries: [{ label: '確認済み' }] });",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.frames[0]?.functionName).toBe("examine");
+    return pause!;
+  });
+
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const payload = variables?.find(({ name }) => name === "payload");
+  expect(payload).toMatchObject({
+    value: "Object",
+    handle: expect.any(String),
+  });
+  const expand = (handle: string) =>
+    api.inspectNodeValue(id, run.id, pause.id, 0, handle);
+  const properties = await expand(payload!.handle!);
+  const entries = properties?.properties.find(({ name }) => name === "entries");
+  expect(entries).toMatchObject({
+    value: "Array(1)",
+    handle: expect.any(String),
+  });
+  const array = await expand(entries!.handle!);
+  const first = array?.properties.find(({ name }) => name === "0");
+  expect(first?.handle).toEqual(expect.any(String));
+  expect(await expand(first!.handle!)).toEqual({
+    properties: [{ name: "label", value: '"確認済み"' }],
+    truncated: false,
+  });
+  await api.inspectNodeFrame(id, run.id, pause.id, 1);
+  expect(
+    await api.inspectNodeValue(id, run.id, pause.id, 1, payload!.handle!),
+  ).toBeUndefined();
+  expect(await expand(payload!.handle!)).toBeUndefined();
+
+  const freshVariables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const fresh = freshVariables?.find(({ name }) => name === "payload")?.handle;
+  expect(fresh).toEqual(expect.any(String));
+  expect(fresh).not.toBe(payload!.handle);
+  expect(await expand(payload!.handle!)).toBeUndefined();
+  expect(
+    await api.inspectNodeValue(id, pause.id, pause.id, 0, payload!.handle!),
+  ).toBeUndefined();
+  expect(
+    await api.inspectNodeValue(run.id, run.id, pause.id, 0, payload!.handle!),
+  ).toBeUndefined();
+
+  const pending = expand(fresh!);
+  const resume = api.moveNodeRun(id, run.id, pause.id, "resume");
+  expect(await pending).toBeUndefined();
+  expect(await resume).toBe(true);
+  const next = await vi.waitFor(() => {
+    const next = api.nodeRunState(id)?.pause;
+    expect(next).toBeDefined();
+    expect(next?.id).not.toBe(pause.id);
+    return next!;
+  });
+  expect(
+    await api.inspectNodeValue(id, run.id, next.id, 0, fresh!),
+  ).toBeUndefined();
+
+  expect(await api.moveNodeRun(id, run.id, next.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "確認済み\n",
+      exitCode: 0,
+    }),
+  );
+});
+
+test("巨大な配列や Proxy を展開せず、値の読み取りでコードを実行しない", async (context) => {
+  const { api, id, run, initial } = await startDebug(
+    context,
+    [
+      "const calls = [];",
+      "Error.prepareStackTrace = () => { calls.push('stack'); return 'stack'; };",
+      "const error = new Error('例外');",
+      "Object.defineProperty(error, 'name', { get() { calls.push('name'); } });",
+      "const payload = Object.create({ inherited: 9 });",
+      "Object.assign(payload, {",
+      "  error,",
+      "  proxy: new Proxy({}, { ownKeys() { calls.push('proxy'); return []; } }),",
+      "  hugeTypedArray: new Uint8Array(125000),",
+      "  hugeArray: new Array(1048576),",
+      "  sample: new Uint16Array([23]),",
+      "  shared: new Uint8Array(new SharedArrayBuffer(1, { maxByteLength: 125000 })),",
+      "  longText: 'a'.repeat(1048576),",
+      "});",
+      "payload.self = payload;",
+      "Object.defineProperty(payload, 'accessor', { get() { calls.push('getter'); } });",
+      "Reflect.ownKeys = () => { calls.push('patched ownKeys'); return []; };",
+      "Object.getOwnPropertyDescriptor = () => { calls.push('patched descriptor'); };",
+      "queueMicrotask(() => calls.push('microtask'));",
+      "debugger;",
+      "console.log(calls.length);",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.id).not.toBe(initial.id);
+    expect(pause?.frames[0]?.location?.line).toBe(20);
+    return pause!;
+  });
+
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const root = variables?.find(({ name }) => name === "payload");
+  expect(root?.handle).toEqual(expect.any(String));
+  const expand = (handle: string) =>
+    api.inspectNodeValue(id, run.id, pause.id, 0, handle);
+  const children = (await expand(root!.handle!))?.properties;
+  expect(children?.map(({ name }) => name)).not.toContain("inherited");
+  expect(children).toEqual(
+    expect.arrayContaining([
+      { name: "self", value: "Object", handle: root!.handle },
+      { name: "accessor", value: "—", unavailable: "accessor" },
+      { name: "proxy", value: "Proxy", unavailable: "proxy" },
+      {
+        name: "hugeTypedArray",
+        value: "Uint8Array(125000)",
+        unavailable: "indexedLimit",
+      },
+      {
+        name: "hugeArray",
+        value: "Array(1048576)",
+        unavailable: "indexedLimit",
+      },
+      expect.objectContaining({ name: "sample", value: "Uint16Array(1)" }),
+      { name: "shared", value: "Uint8Array(1)", unavailable: "growableBuffer" },
+    ]),
+  );
+  const sample = children?.find(({ name }) => name === "sample");
+  expect(await expand(sample!.handle!)).toEqual({
+    properties: [{ name: "0", value: "23" }],
+    truncated: false,
+  });
+  const error = children?.find(({ name }) => name === "error");
+  expect((await expand(error!.handle!))?.properties).toEqual(
+    expect.arrayContaining([
+      { name: "name", value: "—", unavailable: "accessor" },
+      { name: "stack", value: "—", unavailable: "lazyStack" },
+      { name: "message", value: '"例外"' },
+    ]),
+  );
+  const longText = children?.find(({ name }) => name === "longText");
+  expect(longText?.value).toHaveLength(280);
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "0\n",
+      exitCode: 0,
+    }),
+  );
+}, 10000);
+
+test("未初期化の変数とスタック整形用の値を飛ばして残りの変数を読める", async (context) => {
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "function inspect() {",
+      "  const calls = [];",
+      "  Error.prepareStackTrace = () => { calls.push('stack'); return 'stack'; };",
+      "  const captured = { ready: 37 };",
+      "  Error.captureStackTrace(captured);",
+      "  const stack = 45;",
+      "  const many = [10];",
+      "  for (let index = 0; index < 50000; index++) many['property' + index] = index;",
+      "  debugger;",
+      "  const pending = 5;",
+      "  console.log(captured.ready, pending, stack, many.length, calls.length);",
+      "}",
+      "inspect();",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.frames[0]?.functionName).toBe("inspect");
+    return pause!;
+  });
+
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const captured = variables?.find(({ name }) => name === "captured");
+  expect(captured?.handle).toEqual(expect.any(String));
+  expect(variables?.find(({ name }) => name === "pending")).toMatchObject({
+    value: "—",
+    unavailable: "unreadable",
+  });
+  expect(variables?.find(({ name }) => name === "stack")).toMatchObject({
+    value: "45",
+  });
+  const many = variables?.find(({ name }) => name === "many");
+  expect(many).toMatchObject({ value: "Array(1)", handle: expect.any(String) });
+  const bounded = await api.inspectNodeValue(
+    id,
+    run.id,
+    pause.id,
+    0,
+    many!.handle!,
+  );
+  expect(bounded?.truncated).toBe(true);
+  expect(bounded?.properties).toHaveLength(60);
+  expect(bounded?.properties[0]).toEqual({ name: "0", value: "10" });
+  expect(bounded?.properties[59]).toEqual({ name: "property57", value: "57" });
+  expect(
+    await api.inspectNodeValue(id, run.id, pause.id, 0, captured!.handle!),
+  ).toEqual({
+    properties: [
+      { name: "ready", value: "37" },
+      { name: "stack", value: "—", unavailable: "lazyStack" },
+    ],
+    truncated: false,
+  });
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "37 5 45 1 0\n",
+      exitCode: 0,
+    }),
+  );
+});
+
+test("組み込み値の要約は差し替えた getter やメソッドを使わずに表示する", async (context) => {
+  vi.stubEnv("TZ", "UTC");
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "const calls = [];",
+      "const map = new Map([[1, 2]]);",
+      "const set = new Set([1, 2]);",
+      "const date = new Date('2023-11-14T00:00:00.000Z');",
+      "const pattern = /example/g;",
+      "const bytes = Buffer.from([1, 2]);",
+      "const otherBytes = new Uint8Array([3]);",
+      "Object.setPrototypeOf(otherBytes, new Proxy({}, { getPrototypeOf() { calls.push('prototype'); return null; } }));",
+      "const unexpected = () => { calls.push('unexpected'); return undefined; };",
+      "for (const value of [map, set]) Object.defineProperty(value, 'size', { get: unexpected });",
+      "for (const key of ['source', 'global', 'flags']) Object.defineProperty(pattern, key, { get: unexpected });",
+      "Date.prototype.toString = unexpected;",
+      "Object.defineProperty(Buffer, Symbol.hasInstance, { value: unexpected });",
+      "function examine(payload) { debugger; return payload; }",
+      "examine({ map, set, date, pattern, bytes, otherBytes });",
+      "console.log(calls.length);",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.frames[0]?.functionName).toBe("examine");
+    return pause!;
+  });
+
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const handle = variables?.find(({ name }) => name === "payload")?.handle;
+  expect(handle).toEqual(expect.any(String));
+  const payload = await api.inspectNodeValue(id, run.id, pause.id, 0, handle!);
+  expect(payload?.properties.map(({ name, value }) => [name, value])).toEqual([
+    ["map", "Map(1)"],
+    ["set", "Set(2)"],
+    ["date", new Date("2023-11-14T00:00:00.000Z").toString()],
+    ["pattern", "/example/g"],
+    ["bytes", "Buffer(2)"],
+    ["otherBytes", "Uint8Array(1)"],
+  ]);
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "0\n",
+      exitCode: 0,
+    }),
+  );
+});
+
+test("別の実行コンテキストで停止しても、呼び出し元の変数を読んで再開できる", async (context) => {
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "import vm from 'node:vm';",
+      "function caller() {",
+      "  const callerValue = 17;",
+      "  vm.runInNewContext('const vmValue = 21; debugger;', {});",
+      "  console.log(callerValue);",
+      "}",
+      "caller();",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const pause = api.nodeRunState(id)?.pause;
+    expect(pause?.frames[0]?.label).toBe("evalmachine.<anonymous>");
+    return pause!;
+  });
+  expect(pause.frames[0]?.valuesUnavailable).toBe("otherContext");
+  expect(await api.inspectNodeFrame(id, run.id, pause.id, 0)).toBeUndefined();
+  const caller = pause.frames.findIndex(
+    ({ functionName }) => functionName === "caller",
+  );
+  expect(caller).toBeGreaterThan(0);
+  expect(await api.inspectNodeFrame(id, run.id, pause.id, caller)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "callerValue", value: "17" }),
+    ]),
+  );
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  await vi.waitFor(() =>
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "finished",
+      stdout: "17\n",
+      exitCode: 0,
+    }),
+  );
+});
 
 test("版変更で実行を拒否し、古い停止要求と承認を次の実行に使わない", async (context) => {
   const source = "console.log('ready'); setInterval(() => {}, 1000);\n";
