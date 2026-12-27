@@ -25,6 +25,7 @@ import {
 } from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
+import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
@@ -154,7 +155,15 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
-  compareJobs: z.tuple([sessionId, gitRevision, gitRevision, taskKeySchema]),
+  compareJobs: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    taskKeySchema,
+    comparisonPngPath.optional(),
+  ]),
+  jobComparisonScreenshots: z.tuple([sessionId, z.uuid()]),
+  removeJobComparisonScreenshots: z.tuple([sessionId, z.uuid()]),
   jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),

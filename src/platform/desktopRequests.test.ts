@@ -147,8 +147,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     forgetPendingSession: [],
     create: ["", "empty path"],
     impact: [sessionId, comment.target, false],
-    compareJobs: [sessionId, comment.target, comment.base, "not-a-job"],
+    compareJobs: [
+      sessionId,
+      comment.target,
+      comment.base,
+      "a".repeat(64),
+      "../capture.png",
+    ],
     jobComparisons: [false],
+    jobComparisonScreenshots: [sessionId, "invalid-batch"],
+    removeJobComparisonScreenshots: [sessionId, "invalid-batch"],
     forkSession: [sessionId, comment.target, false],
     forkHistory: [sessionId, -1],
     rename: [sessionId, null],
@@ -308,6 +316,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
+    compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,

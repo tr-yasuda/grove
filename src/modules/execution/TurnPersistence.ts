@@ -1,3 +1,4 @@
+import type { ScreenshotOutcome } from "../build/comparisonScreenshot.ts";
 import type { JobEvidence } from "../build/jobResult.ts";
 import type {
   Store,
@@ -13,6 +14,7 @@ type Outcome = {
   error?: TurnError;
   bufferedOutput?: BufferedOutput;
   jobEvidence?: JobEvidence;
+  screenshot?: ScreenshotOutcome;
 };
 type WriteKind = "result" | "checkpoint";
 type PendingWrites = Partial<Record<WriteKind, () => void>>;
@@ -53,7 +55,14 @@ export class TurnPersistence {
   }
   settle(
     sessionId: string,
-    { state, reviewIds, error, bufferedOutput, jobEvidence }: Outcome,
+    {
+      state,
+      reviewIds,
+      error,
+      bufferedOutput,
+      jobEvidence,
+      screenshot,
+    }: Outcome,
   ) {
     this.attempt(sessionId, "result", () =>
       this.store.finish(
@@ -63,6 +72,7 @@ export class TurnPersistence {
         error,
         bufferedOutput,
         jobEvidence,
+        screenshot,
       ),
     );
   }
