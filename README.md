@@ -95,6 +95,7 @@ NixOS で開発する場合は先に `nix-shell` を実行する。nixpkgs の E
 
 「ビルド・テスト」の **カバレッジレポート** で、[LCOV の未実行行](docs/lcov.md)や [JaCoCo XML の未実行行、部分実行行、分岐](docs/jacoco.md)を確認できます。
 **XML テストレポート** では、作業ツリーに生成された JUnit と TestNG の結果を開き、失敗や例外を確認できます。[XML レポートの読み込み方](docs/junit-report.md)
+**pnpm 監査レポート** では、保存済みの指摘から影響を受ける版、修正版情報、依存経路を確認できます。[pnpm 監査レポートの読み込み方](docs/pnpm-audit-report.md)
 
 ## キーボード
 
