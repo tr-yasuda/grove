@@ -86,19 +86,29 @@ function outputText(stdout: Buffer) {
   return utf8(stdout).replace(/\n$/, "");
 }
 
-export function gitReadLocal(cwd: string, args: string[]) {
+type LocalGitRead = { input?: string; signal?: AbortSignal };
+
+export function gitReadLocal(
+  cwd: string,
+  args: string[],
+  { input, signal }: LocalGitRead = {},
+) {
   return git(
     cwd,
     ["--no-replace-objects", ...args],
     undefined,
-    undefined,
-    undefined,
+    input,
+    signal,
     true,
   );
 }
 
-export async function gitReadLocalText(cwd: string, args: string[]) {
-  return outputText(await gitReadLocal(cwd, args));
+export async function gitReadLocalText(
+  cwd: string,
+  args: string[],
+  options?: LocalGitRead,
+) {
+  return outputText(await gitReadLocal(cwd, args, options));
 }
 
 export function gitReadLocalPreview(
