@@ -93,6 +93,24 @@ try {
     await page.screenshot({
       path: join(screenshotDir, "git-origin-ja-deleted-line.png"),
     });
+
+  const nextChange = page.getByRole("button", { name: "次の変更箇所" });
+  await nextChange.click();
+  await nextChange.click();
+  await inspect.click();
+  await panel.getByText(`${file}:3`, { exact: true }).waitFor();
+  await panel
+    .getByText("この行には未コミットの変更が含まれています。")
+    .waitFor();
+  assert.equal(await deletedLineNotice.count(), 0);
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  const previousChange = page.getByRole("button", { name: "前の変更箇所" });
+  await previousChange.click();
+  await inspect.click();
+  assert.equal(await panel.count(), 0);
+  await deletedLineNotice.waitFor();
+
   await page.getByTitle("左右に並べる", { exact: true }).click();
   await deletedLineNotice.waitFor({ state: "hidden" });
 
@@ -152,7 +170,7 @@ try {
   await panel.waitFor({ state: "hidden" });
   releaseLookup.resolve();
   await page.waitForFunction(
-    () => document.documentElement.dataset.originReplies === "4",
+    () => document.documentElement.dataset.originReplies === "5",
   );
   assert.equal(await panel.count(), 0);
 

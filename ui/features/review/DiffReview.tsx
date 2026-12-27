@@ -360,8 +360,29 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   }, [props.anchor, view]);
   function step(direction: "previous" | "next") {
     active.current = "new";
+    const modified = view.getModifiedEditor();
     view.goToDiff(direction);
-    view.getModifiedEditor().focus();
+    // Monaco reports deletions at the preceding modified line but navigates
+    // to the following line, clamped to the end of the modified model.
+    const selectedDeletion =
+      !split &&
+      (view
+        .getLineChanges()
+        ?.some(({ modifiedStartLineNumber, modifiedEndLineNumber }) => {
+          if (modifiedEndLineNumber !== 0) return false;
+          const lastLine = modified.getModel()?.getLineCount() ?? 0;
+          return (
+            Math.min(modifiedStartLineNumber + 1, lastLine) ===
+            modified.getPosition()?.lineNumber
+          );
+        }) ??
+        false);
+    deletedZone.current = selectedDeletion;
+    if (selectedDeletion && (onComment || (session && props.originContext)))
+      setError(deletedLineHint);
+    else setError((message) => (message === deletedLineHint ? "" : message));
+    setOriginError((message) => (message === deletedLineHint ? "" : message));
+    modified.focus();
   }
   return (
     <>
