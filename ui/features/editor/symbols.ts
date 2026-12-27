@@ -1,3 +1,4 @@
+import { EXCERPT_UTF16_LIMIT, matchExcerpt } from "./locationExcerpt.ts";
 import { textVersion } from "./textVersion.ts";
 import { editor, Uri } from "monaco-editor/editor/editor.api.js";
 import {
@@ -12,19 +13,23 @@ import {
 import TypeScriptWorkerEntry from "monaco-editor/language/typescript/ts.worker.js?worker";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
+import type { SymbolConfigVersion } from "../../../src/modules/editor/symbolConfigFiles.ts";
+import { analyzeConfiguredProject, untilAbort } from "./symbolProjectClient.ts";
+import {
+  isSymbolSource,
+  parentDirectories,
+  pathsWithCaseConflicts,
+} from "./symbolSourcePath.ts";
+import {
+  PROJECT_FILE_LIMIT,
+  PROJECT_UTF16_LIMIT,
+} from "./symbolProjectProtocol.ts";
 
-// Each file crosses the existing, ownership-checked read boundary. Keep the
-// number of reads and the size of the text mirrored into the worker bounded.
-const PROJECT_FILE_LIMIT = 256;
-const PROJECT_UTF16_LIMIT = 2 * 1024 * 1024;
+export { isSymbolSource } from "./symbolSourcePath.ts";
+
 const DISPLAY_MATCH_LIMIT = 100;
-const EXCERPT_UTF16_LIMIT = 320;
 const WORKER_TIMEOUT_MS = 12_000;
 let nextProject = 0;
-
-export function isSymbolSource(path: string) {
-  return /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(path);
-}
 
 export type SymbolLookup = "definition" | "references";
 
@@ -40,6 +45,9 @@ export type SymbolMatch = {
 
 export type SymbolResults = {
   directory: string | undefined;
+  configPath?: string;
+  configVersions: readonly SymbolConfigVersion[];
+  missingSources: readonly string[];
   total: number;
   unreadable: number;
   caseConflicts: number;
@@ -62,70 +70,11 @@ type LookupRequest = {
   signal: AbortSignal;
 };
 
-function parentDirectories(path: string) {
-  const directories: string[] = [];
-  for (
-    let slash = path.indexOf("/");
-    slash !== -1;
-    slash = path.indexOf("/", slash + 1)
-  )
-    directories.push(path.slice(0, slash + 1));
-  return directories;
-}
-
-function pathsWithCaseConflicts(paths: string[]) {
-  const byCanonicalPath = new Map<string, string>();
-  const conflicts = new Set<string>();
-  for (const path of paths) {
-    // TypeScript also keys its module-resolution cache by containing directory.
-    // Match its file-name casing, which preserves dotted I, dotless i, and sharp s.
-    for (const entry of [...parentDirectories(path), path]) {
-      const canonical = entry.replace(
-        /[^\u0130\u0131\u00dfa-z0-9\\/:\-_. ]+/g,
-        (part) => part.toLowerCase(),
-      );
-      const previousPath = byCanonicalPath.get(canonical);
-      if (previousPath === undefined) byCanonicalPath.set(canonical, entry);
-      else if (previousPath !== entry) {
-        conflicts.add(previousPath);
-        conflicts.add(entry);
-      }
-    }
-  }
-  return new Set(
-    paths.filter(
-      (path) =>
-        conflicts.has(path) ||
-        parentDirectories(path).some((directory) => conflicts.has(directory)),
-    ),
-  );
-}
-
-async function loadSources({
-  session,
-  path,
-  files,
-  text,
-  signal,
-}: LookupRequest) {
-  if (text.length > PROJECT_UTF16_LIMIT)
-    throw new Error(
-      tr(
-        "編集中のファイルが大きすぎて検索できません。",
-        "The current file is too large to search.",
-      ),
-    );
-  const candidates = files.filter(
-    (candidate) => candidate !== path && isSymbolSource(candidate),
-  );
-  const conflictingPaths = pathsWithCaseConflicts([path, ...candidates]);
-  if (conflictingPaths.has(path))
-    throw new Error(
-      tr(
-        "編集中のファイルか親フォルダーに大文字・小文字だけが異なる名前があるため、検索できません。",
-        "The current file or a parent directory has a name that differs only by letter case. Cannot search this file.",
-      ),
-    );
+async function loadSources(
+  { session, path, text, signal }: LookupRequest,
+  candidates: readonly string[],
+  conflictingPaths: ReadonlySet<string>,
+) {
   const read = new Map<string, string | null>();
   for (const directory of ["", ...parentDirectories(path), undefined]) {
     const paths =
@@ -148,8 +97,9 @@ async function loadSources({
       let source = read.get(candidate);
       if (source === undefined) {
         try {
-          source = await call("read", session, candidate);
+          source = await untilAbort(call("read", session, candidate), signal);
         } catch {
+          signal.throwIfAborted();
           source = null;
         }
         read.set(candidate, source);
@@ -177,45 +127,23 @@ function contextLine(model: editor.ITextModel, line: number) {
     : text;
 }
 
-function matchExcerpt(text: string, position: number, length: number) {
-  const start = Math.max(
-    0,
-    Math.min(
-      position - Math.floor(EXCERPT_UTF16_LIMIT / 3),
-      text.length - EXCERPT_UTF16_LIMIT,
-    ),
-  );
-  const end = Math.min(text.length, start + EXCERPT_UTF16_LIMIT);
-  const matchEnd = Math.min(position + length, end);
-  return {
-    before: `${start > 0 ? "…" : ""}${text.slice(start, position)}`,
-    match: text.slice(position, matchEnd),
-    after: `${text.slice(matchEnd, end)}${end < text.length ? "…" : ""}`,
-  };
-}
-
-function untilAbort<T>(operation: Promise<T>, signal: AbortSignal) {
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-    void operation.then(
-      (value) => {
-        signal.removeEventListener("abort", abort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
-  });
-}
-
 export async function findSymbols(
   request: LookupRequest,
 ): Promise<SymbolResults> {
-  const { directory, sources, caseConflicts } = await loadSources(request);
+  if (request.text.length > PROJECT_UTF16_LIMIT)
+    throw new Error(
+      tr(
+        "編集中のファイルが大きすぎて検索できません。",
+        "The current file is too large to search.",
+      ),
+    );
+  const candidates = request.files.filter(
+    (candidate) => candidate !== request.path && isSymbolSource(candidate),
+  );
+  const conflictingPaths = pathsWithCaseConflicts([
+    request.path,
+    ...candidates,
+  ]);
   const signal = AbortSignal.any([
     request.signal,
     AbortSignal.timeout(WORKER_TIMEOUT_MS),
@@ -228,64 +156,198 @@ export async function findSymbols(
     text: string | null;
   }[] = [];
   const byFile = new Map<string, (typeof models)[number]>();
+  const addSource = (path: string, text: string | null) => {
+    // Reserve skipped module paths so resolution cannot attribute symbols
+    // from a fallback, such as a .js file, to a skipped .ts file.
+    const model = editor.createModel(
+      text ?? "export {};",
+      "plaintext",
+      Uri.from({ scheme: "grove-symbols", path: `${root}/${path}` }),
+    );
+    const source = { path, model, text };
+    models.push(source);
+    byFile.set(model.uri.path, source);
+    return model;
+  };
   let worker: Worker | undefined;
   let proxy: editor.MonacoWebWorker<TypeScriptWorker> | undefined;
   try {
-    const extraLibs: IExtraLibs = {};
-    for (const { path, text } of sources) {
-      // Reserve skipped module paths so resolution cannot attribute symbols
-      // from a fallback, such as a .js file, to a skipped .ts file.
-      const model = editor.createModel(
-        text ?? "export {};",
-        "plaintext",
-        Uri.from({ scheme: "grove-symbols", path: `${root}/${path}` }),
-      );
-      const source = { path, model, text };
-      models.push(source);
-      // TypeScript appends a relative import to its source directory as text.
-      // Encoded URIs would mix encoded directory names with raw module names.
-      const fileName = model.uri.path;
-      byFile.set(fileName, source);
-      extraLibs[fileName] = { content: model.getValue(), version: 1 };
-    }
-    worker = new TypeScriptWorkerEntry();
-    // Monaco 0.58's bundled TypeScript worker receives an initialization signal
-    // and compiler settings before serving requests on the public worker proxy.
-    worker.postMessage("ignore");
-    worker.postMessage({
-      compilerOptions: {
-        allowJs: true,
-        noLib: true,
-        jsx: JsxEmit.Preserve,
-        target: ScriptTarget.ESNext,
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.NodeJs,
-        // Isolate script globals from same-named declarations in other packages.
-        moduleDetection: 3,
-      } satisfies CompilerOptions,
-      extraLibs,
-    });
-    proxy = editor.createWebWorker<TypeScriptWorker>({ worker });
-    const client = await untilAbort(proxy.getProxy(), signal);
-    const sourceName = models[0].model.uri.path;
-    const definitions: readonly WorkerLocation[] =
-      (await untilAbort(
-        client.getDefinitionAtPosition(sourceName, request.offset),
+    const { lookup, session, path, text, offset } = request;
+    async function analyze(
+      files: readonly string[],
+      conflicts: ReadonlySet<string>,
+    ) {
+      if (conflicts.has(path))
+        throw new Error(
+          tr(
+            "編集中のファイルか親フォルダーに大文字・小文字だけが異なる名前があるため、検索できません。",
+            "The current file or a parent directory has a name that differs only by letter case. Cannot search this file.",
+          ),
+        );
+      let configuredCharacters = request.text.length;
+      return analyzeConfiguredProject(
+        session,
+        { lookup, path, files, text, offset, conflictingPaths: conflicts },
         signal,
-      )) ?? [];
-    const resolved = definitions.filter((definition) => {
-      const source = byFile.get(definition.fileName);
-      return (
-        !definition.failedAliasResolution && source && source.text !== null
+        async (path) => {
+          const cached = byFile.get(`${root}/${path}`);
+          if (cached)
+            return { status: "file", content: cached.model.getValue() };
+          let text;
+          try {
+            text = await call("read", request.session, path);
+          } catch {
+            return { status: "unreadable" };
+          }
+          signal.throwIfAborted();
+          if (
+            models.length + 1 >= PROJECT_FILE_LIMIT ||
+            configuredCharacters + text.length > PROJECT_UTF16_LIMIT
+          )
+            return { status: "tooLarge" };
+          const normalized = addSource(path, text).getValue();
+          configuredCharacters += Math.max(normalized.length, text.length);
+          if (configuredCharacters > PROJECT_UTF16_LIMIT)
+            return { status: "tooLarge" };
+          return { status: "file", content: normalized };
+        },
       );
-    });
-    const locations: readonly WorkerLocation[] =
-      request.lookup === "references" && resolved.length > 0
-        ? ((await untilAbort(
-            client.getReferencesAtPosition(sourceName, request.offset),
-            signal,
-          )) ?? [])
-        : resolved;
+    }
+    let configured = await analyze(request.files, conflictingPaths);
+    if (configured.status === "complete" && configured.missingSources.length) {
+      const state = await untilAbort(
+        call(
+          "verifySymbolProject",
+          session,
+          configured.versions,
+          [],
+          configured.missingSources,
+        ),
+        signal,
+      );
+      if (!state.current) {
+        for (const { model } of models) model.dispose();
+        models.length = 0;
+        byFile.clear();
+        const files = [...new Set([...request.files, ...state.added])];
+        configured = await analyze(
+          files,
+          pathsWithCaseConflicts([
+            path,
+            ...files.filter((file) => file !== path && isSymbolSource(file)),
+          ]),
+        );
+      }
+    }
+    if (configured.status === "invalidConfig")
+      throw new Error(
+        tr(
+          `${configured.path} を読み込めないか、設定に問題があります。`,
+          `Could not use ${configured.path}. Check the configuration.`,
+        ),
+      );
+    if (configured.status === "outsideWorktree")
+      throw new Error(
+        tr(
+          `${configured.path} が作業ツリー外のファイルを参照しているため、移動先を表示できません。`,
+          `Could not show a destination because ${configured.path} refers to a file outside the worktree.`,
+        ),
+      );
+    if (configured.status === "tooLarge")
+      throw new Error(
+        tr(
+          `${configured.path} の検索対象が上限を超えました。`,
+          `The search scope of ${configured.path} exceeds the limit.`,
+        ),
+      );
+    if (configured.status === "membershipUnknown")
+      throw new Error(
+        tr(
+          `${configured.path} の検索対象が上限を超えたため、このファイルを含むか確認できませんでした。`,
+          `Could not determine whether ${configured.path} includes this file because its search scope exceeds the limit.`,
+        ),
+      );
+    if (
+      configured.status === "analysisFailed" ||
+      configured.status === "diagnostics"
+    )
+      throw new Error(
+        tr(
+          "コードを解析できませんでした。もう一度検索してください。",
+          "Could not analyze the code. Try searching again.",
+        ),
+      );
+
+    let directory: string | undefined;
+    let caseConflicts = 0;
+    let unreadable = 0;
+    let configPath: string | undefined;
+    let locations: readonly WorkerLocation[];
+    if (configured.status === "complete") {
+      addSource(request.path, request.text);
+      configPath = configured.configPath;
+      unreadable = configured.unreadable;
+      caseConflicts = configured.caseConflicts;
+      locations = configured.locations.map(({ fileName, textSpan }) => ({
+        fileName: `${root}/${fileName}`,
+        textSpan,
+      }));
+    } else {
+      for (const { model } of models) model.dispose();
+      models.length = 0;
+      byFile.clear();
+      const sources = await loadSources(
+        { ...request, signal },
+        candidates,
+        conflictingPaths,
+      );
+      directory = sources.directory;
+      caseConflicts = sources.caseConflicts;
+      unreadable =
+        sources.sources.filter(({ text }) => text === null).length -
+        caseConflicts;
+      const extraLibs: IExtraLibs = {};
+      for (const { path, text } of sources.sources) {
+        const model = addSource(path, text);
+        // Encoded URIs would mix encoded directory names with raw module names.
+        extraLibs[model.uri.path] = { content: model.getValue(), version: 1 };
+      }
+      worker = new TypeScriptWorkerEntry();
+      // Monaco 0.58 requires compiler options before serving proxy requests.
+      worker.postMessage("ignore");
+      worker.postMessage({
+        compilerOptions: {
+          allowJs: true,
+          noLib: true,
+          jsx: JsxEmit.Preserve,
+          target: ScriptTarget.ESNext,
+          module: ModuleKind.ESNext,
+          moduleResolution: ModuleResolutionKind.NodeJs,
+          moduleDetection: 3,
+        } satisfies CompilerOptions,
+        extraLibs,
+      });
+      proxy = editor.createWebWorker<TypeScriptWorker>({ worker });
+      const client = await untilAbort(proxy.getProxy(), signal);
+      const sourceName = models[0].model.uri.path;
+      const definitions: readonly WorkerLocation[] =
+        (await untilAbort(
+          client.getDefinitionAtPosition(sourceName, request.offset),
+          signal,
+        )) ?? [];
+      const resolved = definitions.filter(
+        (definition) =>
+          !definition.failedAliasResolution &&
+          typeof byFile.get(definition.fileName)?.text === "string",
+      );
+      locations =
+        request.lookup === "references" && resolved.length > 0
+          ? ((await untilAbort(
+              client.getReferencesAtPosition(sourceName, request.offset),
+              signal,
+            )) ?? [])
+          : resolved;
+    }
     const coordinates = new Map<
       string,
       {
@@ -353,20 +415,15 @@ export async function findSymbols(
     );
     return {
       directory,
+      configPath,
+      configVersions: configured.versions,
+      missingSources:
+        configured.status === "complete" ? configured.missingSources : [],
       total: ordered.length,
-      unreadable:
-        sources.filter(({ text }) => text === null).length - caseConflicts,
+      unreadable,
       caseConflicts,
       matches,
     };
-  } catch {
-    signal.throwIfAborted();
-    throw new Error(
-      tr(
-        "コードを解析できませんでした。もう一度検索してください。",
-        "Could not analyze the code. Try searching again.",
-      ),
-    );
   } finally {
     if (proxy) proxy.dispose();
     else worker?.terminate();

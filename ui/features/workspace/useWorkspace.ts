@@ -1,7 +1,9 @@
 import type {
   BookmarkSavePreparation,
   EditorLocation,
+  EditorPoint,
 } from "../editor/FileEditor.tsx";
+import { textVersion } from "../editor/textVersion.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
@@ -27,7 +29,7 @@ import {
   type LineBookmark,
   type LineBookmarkJump,
 } from "./lineBookmarks.ts";
-import { useRecentFiles } from "./recentFiles.ts";
+import { useRecentFiles, type RecentLocation } from "./recentFiles.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
@@ -47,16 +49,44 @@ function parentDirectory(path: string) {
   return path.slice(0, path.lastIndexOf("/") + 1);
 }
 const emptyDetail = { events: [], notes: [], points: [], asks: [] };
-const waitForSave = () =>
-  tr(
-    "保存が完了してから移動してください。",
-    "Wait for the save to finish before switching.",
-  );
+const saveInProgress = tr(
+  "保存が完了してから移動してください。",
+  "Wait for the save to finish before switching.",
+);
+const searchLocationErrors = {
+  unsaved: tr(
+    "編集中のファイルを保存してから、もう一度検索してください。",
+    "Save the current file, then search again.",
+  ),
+  unreadable: tr(
+    "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
+    "Could not read the file. Check the worktree and search again.",
+  ),
+  stale: tr(
+    "ファイルが変更されたか、行が存在しません。再検索してください。",
+    "The file changed or the line is missing. Search again.",
+  ),
+};
+const recentLocationErrors = {
+  unsaved: tr(
+    "一覧を閉じて編集中のファイルを保存し、位置を選び直してください。",
+    "Close this list, save the current file, and pick the location again.",
+  ),
+  unreadable: tr(
+    "記録した位置のファイルを読み込めませんでした。作業ツリーを確認してください。",
+    "Could not read the file for this location. Check the worktree.",
+  ),
+  stale: tr(
+    "記録した位置を確認できませんでした。ファイルが変更されたか、行がありません。現在のファイルを開くか、検索し直してください。",
+    "Could not verify the saved location. The file changed or the line is missing. Open the current file or search again.",
+  ),
+};
 export function useWorkspace() {
   const [sessions, setSessions] = useState<Session[]>([]),
     [id, selectSession] = usePref("current", "");
   const selectedSession = sessions.find((session) => session.id === id);
-  const { recentFiles, rememberFile } = useRecentFiles(id);
+  const { recentFiles, recentLocations, rememberFile, rememberLocation } =
+    useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
   const [archive, showArchive] = usePref("archive", false);
@@ -108,7 +138,7 @@ export function useWorkspace() {
   const saving = useRef(false);
   function canLeaveFile() {
     if (saving.current) {
-      reportError(waitForSave());
+      reportError(saveInProgress);
       return false;
     }
     return (
@@ -131,6 +161,7 @@ export function useWorkspace() {
   function navigate(next: string, seq?: number) {
     if (next !== id && !canLeaveFile()) return;
     if (next !== id) {
+      recordCurrentLocation();
       dirty.current = false;
       requestedFileOpen.current = undefined;
       requestedInspection.current = undefined;
@@ -406,24 +437,62 @@ export function useWorkspace() {
     [id, editing, file, editedFileKey, modal],
   );
 
+  const pendingLocationRecords = useRef(Promise.resolve());
+  const readEditorPosition = useRef<(() => EditorPoint | undefined) | null>(
+    null,
+  );
+  function recordLocation(
+    location: Omit<RecentLocation, "version">,
+    version: string | (() => Promise<string>),
+  ) {
+    pendingLocationRecords.current = pendingLocationRecords.current
+      .then(async () => {
+        rememberLocation({
+          ...location,
+          version: typeof version === "string" ? version : await version(),
+        });
+      })
+      .catch(() => {
+        // History requires an exact version. A failed hash leaves it unrecorded.
+      });
+  }
+  function recordCurrentLocation() {
+    if (
+      !editing ||
+      !current ||
+      dirty.current ||
+      saving.current ||
+      warning ||
+      isImage ||
+      compiled ||
+      preview?.key !== key ||
+      preview.after === undefined
+    )
+      return;
+    const position = readEditorPosition.current?.();
+    if (!position) return;
+    const text = preview.after;
+    recordLocation({ path: current, ...position, kind: "viewed" }, () =>
+      textVersion(text),
+    );
+  }
+
   async function openWorktreeLocation(
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
-    reportLocationFailure: (message: string) => void = reportError,
+    report: (message: string) => void = reportError,
+    errors = searchLocationErrors,
   ) {
     if (!selectedSession || location.session !== id || signal?.aborted)
       return false;
     const canJump = () => {
-      if (!saving.current && !dirty.current) return true;
-      reportLocationFailure(
-        saving.current
-          ? waitForSave()
-          : tr(
-              "編集中のファイルを保存してから、もう一度検索してください。",
-              "Save the current file, then search again.",
-            ),
-      );
+      if (saving.current) {
+        report(saveInProgress);
+        return false;
+      }
+      if (!dirty.current) return true;
+      report(errors.unsaved);
       return false;
     };
     if (!canJump()) return false;
@@ -435,27 +504,35 @@ export function useWorkspace() {
     try {
       opened = await call("readWorktreeLocation", location);
     } catch {
-      if (isCurrent())
-        reportLocationFailure(
-          tr(
-            "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
-            "Could not read the file. Check the worktree and search again.",
-          ),
-        );
+      if (isCurrent()) report(errors.unreadable);
       return false;
     }
     if (!isCurrent()) return false;
     if (!opened) {
-      reportLocationFailure(
+      report(errors.stale);
+      return false;
+    }
+    if ("symbolConfigChanged" in opened) {
+      report(
         tr(
-          "ファイルが変更されたか、行が存在しません。再検索してください。",
-          "The file changed or the line is missing. Search again.",
+          "TypeScript の設定が変わりました。再検索してください。",
+          "The TypeScript configuration changed. Search again.",
+        ),
+      );
+      return false;
+    }
+    if ("symbolScopeChanged" in opened) {
+      report(
+        tr(
+          "TypeScript の検索対象が変わりました。再検索してください。",
+          "The TypeScript search scope changed. Search again.",
         ),
       );
       return false;
     }
     if (!canJump()) return false;
 
+    recordCurrentLocation();
     dirty.current = false;
     setBookmarkJump(undefined);
     requestedFileOpen.current = undefined;
@@ -469,13 +546,44 @@ export function useWorkspace() {
       excerpt,
     });
     rememberFile(location.path);
+    recordLocation(
+      {
+        path: location.path,
+        line: location.line,
+        column: location.column ?? 1,
+        kind: "viewed",
+      },
+      location.version ?? (() => textVersion(opened.content)),
+    );
     if (!meta?.files.includes(location.path)) {
       requestedInspection.current = { sessionId: id };
       invalidateGit((version) => version + 1);
     }
-    reportError("");
+    report("");
     showModal("");
     return true;
+  }
+  function openRecentLocation(
+    { path, line, column, version }: RecentLocation,
+    report: (message: string) => void,
+  ) {
+    const errors =
+      editing && current === path
+        ? {
+            ...recentLocationErrors,
+            stale: tr(
+              "記録した位置を確認できませんでした。一覧を閉じて「変更を再読み込み」で現在のファイルを更新してください。",
+              "Could not verify the saved location. Close this list and use Refresh changes to update the current file.",
+            ),
+          }
+        : recentLocationErrors;
+    return openWorktreeLocation(
+      { session: id, path, line, column, version },
+      undefined,
+      undefined,
+      report,
+      errors,
+    );
   }
   const reviewFailure =
     !editing && (matchingComparison?.error || (!target && inspectionFailure));
@@ -491,6 +599,7 @@ export function useWorkspace() {
   }
   async function saveFile(
     text: string,
+    position?: EditorPoint,
     prepareBookmarks?: BookmarkSavePreparation,
   ) {
     if (
@@ -512,6 +621,10 @@ export function useWorkspace() {
         : undefined;
       const warning = await saveBuffer(id, current, preview.after, text);
       if (warning) reportError(warning);
+      else if (position)
+        recordLocation({ path: current, ...position, kind: "edited" }, () =>
+          textVersion(text),
+        );
       setPreview((currentPreview) =>
         currentPreview?.key === key
           ? { ...preview, after: text }
@@ -539,6 +652,7 @@ export function useWorkspace() {
       return true;
     }
     if (!canLeaveFile()) return false;
+    recordCurrentLocation();
     dirty.current = false;
     requestedFileOpen.current = isFile && path ? path : undefined;
     // Never reuse a mutable buffer across A → B → A while B is loading.
@@ -581,6 +695,7 @@ export function useWorkspace() {
   }
   function compare(revision: string) {
     if (!canLeaveFile()) return;
+    recordCurrentLocation();
     dirty.current = false;
     requestedFileOpen.current = undefined;
     setEditing(false);
@@ -592,6 +707,7 @@ export function useWorkspace() {
   function openNote(note: Detail["notes"][number]) {
     if (!selectedSession) return;
     if (canLeaveFile()) {
+      recordCurrentLocation();
       dirty.current = false;
       requestedFileOpen.current = undefined;
       setBaseRevision(note.base === selectedSession.base ? "" : note.base);
@@ -663,6 +779,8 @@ export function useWorkspace() {
     openWorktreeLocation,
     files,
     recentFiles,
+    recentLocations,
+    openRecentLocation,
     cycleSession,
     compare,
     openNote,
@@ -675,6 +793,7 @@ export function useWorkspace() {
       id,
       current,
       projectFiles: editing ? meta?.files : undefined,
+      projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
       preview,
       previewReady,
@@ -732,6 +851,7 @@ export function useWorkspace() {
             }
           : undefined,
       openWorktreeLocation,
+      readEditorPosition,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,
