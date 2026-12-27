@@ -64,6 +64,7 @@ const runtimePackages = new Set([
   "editorconfig",
   "node-pty",
   "loglevel",
+  "slimdom",
   "yaml",
   "zod",
 ]);

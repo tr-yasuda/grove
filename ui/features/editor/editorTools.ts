@@ -10,13 +10,20 @@ const MARKER_LIMIT = 100;
 const VALIDATION_TIMEOUT_MS = 5_000;
 const VALIDATION_DEBOUNCE_MS = 250;
 
-export function showIssues(model: editor.ITextModel, issues: Issue[]) {
+export function showIssues(
+  model: editor.ITextModel,
+  issues: (Issue & { severity?: "error" | "warning" })[],
+  owner = "grove",
+) {
   if (model.isDisposed()) return;
   editor.setModelMarkers(
     model,
-    "grove",
+    owner,
     issues.slice(0, MARKER_LIMIT).map((issue) => ({
-      severity: MarkerSeverity.Error,
+      severity:
+        issue.severity === "warning"
+          ? MarkerSeverity.Warning
+          : MarkerSeverity.Error,
       message: issue.message,
       startLineNumber: issue.line,
       endLineNumber: issue.line,

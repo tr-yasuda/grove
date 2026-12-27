@@ -18,6 +18,7 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
@@ -30,6 +31,7 @@ export class Service {
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
   private readonly eslint: EslintChecks;
+  private readonly kotlin: KotlinChecks;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
@@ -66,6 +68,7 @@ export class Service {
         this.tasks.has(id) ||
         this.turns.hasPendingOutcome(id),
     );
+    this.kotlin = new KotlinChecks(this.store);
     this.api = this.compose();
   }
   get tasks() {
@@ -79,6 +82,9 @@ export class Service {
   }
   cancelEslintChecks() {
     this.eslint.cancelAll();
+  }
+  cancelKotlinChecks() {
+    this.kotlin.cancelAll();
   }
   resetLanguageServers() {
     this.languageServers.reset();
@@ -98,6 +104,7 @@ export class Service {
     await Promise.all([
       this.turns.shutdown(),
       this.eslint.shutdown(),
+      this.kotlin.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.languageServers.shutdown(),
@@ -170,6 +177,7 @@ export class Service {
       ),
       ...this.replacements.api,
       ...this.eslint.api,
+      ...this.kotlin.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
       ...this.languageServers.api,
