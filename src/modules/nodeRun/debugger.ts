@@ -8,6 +8,7 @@ import {
   type NodeBreakpoint,
   type NodeDebugMove,
   type NodeDebugPause,
+  type NodeExceptionPauseMode,
   type NodeFrameValuesUnavailable,
   type NodeRunFailure,
   type NodeVariable,
@@ -38,6 +39,14 @@ const frameSchema = z.object({
     }),
   ),
 });
+const pauseSchema = z.object({
+  callFrames: z.array(frameSchema),
+  reason: z.string(),
+  data: z.unknown().optional(),
+});
+const combinedPauseReasons = z.object({
+  reasons: z.array(z.object({ reason: z.string() })),
+});
 const sourceSchema = z.object({ scriptSource: z.string() });
 const scriptSchema = z.object({
   url: z.string(),
@@ -50,12 +59,13 @@ const scriptSchema = z.object({
 type Frame = z.infer<typeof frameSchema>;
 type Paused = { id: string; frames: Frame[]; values?: PausedNodeValues };
 type Script = { path: string; label: string; executionContextId?: number };
-type DebugSettings = {
+export type NodeDebugSettings = {
   session: string;
   cwd: string;
   path: string;
   version: string;
   breakpoints: number[];
+  pauseOnExceptions: NodeExceptionPauseMode;
   failed: (kind: NodeRunFailure) => void;
   paused: (pause: NodeDebugPause, breakpoints: NodeBreakpoint[]) => void;
   resumed: () => void;
@@ -89,18 +99,18 @@ function loadedBomColumns(loaded: string, version: string) {
 }
 
 export class NodeDebugger {
-  private readonly settings: DebugSettings;
+  private readonly settings: NodeDebugSettings;
   private readonly connection: InspectorConnection;
   private readonly scripts = new Map<string, Script>();
   private current?: Paused;
   private defaultContext?: number;
   private valueReaderFactory?: string;
   private entryScript?: { scriptId: string; endLine: number };
-  private initial = true;
+  private awaitingEntryPause = true;
   private bindings: NodeBreakpoint[] = [];
   private closed = false;
 
-  constructor(endpoint: string, settings: DebugSettings) {
+  constructor(endpoint: string, settings: NodeDebugSettings) {
     this.settings = settings;
     this.connection = new InspectorConnection(
       endpoint,
@@ -122,9 +132,20 @@ export class NodeDebugger {
       .then(readerObjectId)
       .catch(() => undefined);
     await connection.request("Debugger.enable");
-    await connection.request("Debugger.setBlackboxPatterns", {
-      patterns: ["^node:"],
-    });
+    const { pauseOnExceptions } = this.settings;
+    // V8 suppresses exceptions from blackboxed scripts if the stack has no visible frame.
+    if (pauseOnExceptions === "none")
+      await connection.request("Debugger.setBlackboxPatterns", {
+        patterns: ["^node:"],
+      });
+    try {
+      await connection.request("Debugger.setPauseOnExceptions", {
+        state: pauseOnExceptions,
+      });
+    } catch {
+      this.fail("exceptionSettings");
+      return;
+    }
     await connection.request("Runtime.runIfWaitingForDebugger");
   }
 
@@ -162,14 +183,24 @@ export class NodeDebugger {
       const parsed = scriptSchema.safeParse(params);
       if (parsed.success) this.rememberScript(parsed.data);
     } else if (method === "Debugger.paused") {
-      const parsed = z
-        .object({ callFrames: z.array(frameSchema) })
-        .safeParse(params);
-      if (parsed.success)
-        void this.handlePause(
-          parsed.data.callFrames.slice(0, MAX_FRAMES),
-        ).catch(() => this.fail("inspector"));
-      else this.fail("inspector");
+      const parsed = pauseSchema.safeParse(params);
+      if (!parsed.success) {
+        this.fail("inspector");
+        return;
+      }
+      const { reason, callFrames, data } = parsed.data;
+      let reasons = [reason];
+      if (reason === "ambiguous") {
+        const combined = combinedPauseReasons.safeParse(data);
+        if (!combined.success) {
+          this.fail("inspector");
+          return;
+        }
+        reasons = combined.data.reasons.map(({ reason }) => reason);
+      }
+      void this.handlePause(callFrames.slice(0, MAX_FRAMES), reasons).catch(
+        () => this.fail("inspector"),
+      );
     } else if (method === "Debugger.resumed") {
       this.clearPause();
       this.settings.resumed();
@@ -276,7 +307,7 @@ export class NodeDebugger {
     return true;
   }
 
-  private async handlePause(frames: Frame[]) {
+  private async handlePause(frames: Frame[], reasons: readonly string[]) {
     this.clearPause();
     const id = randomUUID();
     const pause: Paused = {
@@ -287,8 +318,9 @@ export class NodeDebugger {
         : undefined,
     };
     this.current = pause;
-    if (this.initial) {
-      this.initial = false;
+    // Loader exceptions and subsequent steps can pause before Node's --inspect-brk stop.
+    if (this.awaitingEntryPause && reasons.includes("Break on start")) {
+      this.awaitingEntryPause = false;
       if (!(await this.bindEntryBreakpoints())) return;
     }
     const sources = new Map<
@@ -328,11 +360,15 @@ export class NodeDebugger {
         };
       }),
     );
-    if (!this.closed && this.current === pause)
+    if (!this.closed && this.current === pause) {
+      const reason = reasons.find(
+        (reason) => reason === "exception" || reason === "promiseRejection",
+      );
       this.settings.paused(
-        { id: pause.id, frames: visibleFrames },
+        { id: pause.id, reason, frames: visibleFrames },
         this.bindings,
       );
+    }
   }
 
   private async locateSource(path: string, scriptId: string) {

@@ -233,6 +233,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { scope: "changed", marker: "all", filter: "one\ntwo" },
     ],
     cancelTextSearch: [sessionId, "missing request ID"],
+    resourceBundle: [
+      sessionId,
+      { path: "messages.properties", root: "../messages.properties" },
+    ],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
     indentation: [sessionId, ".git/index"],
@@ -325,6 +329,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshot: invalidPath,
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
+    resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     checkpointFile: invalidPath,
     checkCheckpointReplacement: invalidPath,
