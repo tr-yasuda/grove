@@ -1,9 +1,10 @@
 import { isAbsolute, sep } from "node:path";
 
 const MAX_EDITOR_MIB = 8;
+export class EditorFileTooLarge extends Error {}
 export function assertEditorSize(size: number) {
   if (size > MAX_EDITOR_MIB * 1024 * 1024)
-    throw new Error(
+    throw new EditorFileTooLarge(
       `${MAX_EDITOR_MIB} MiB を超えるファイルはエディターで開けません。`,
     );
 }

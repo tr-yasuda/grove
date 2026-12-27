@@ -53,6 +53,8 @@ import {
   readSymbolSource,
   type SymbolSourceVersion,
 } from "../editor/symbolSourceFiles.ts";
+import { resourceBundleReport } from "../resourceBundles/report.ts";
+import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
@@ -162,6 +164,33 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     sqliteSnapshot: (id: string, path: string) =>
       queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
+    resourceBundle: (id: string, request: BundleRequest) =>
+      queuedRead(id, async (cwd) => {
+        if (request.review) {
+          const sessionStart = store.get(id).base;
+          for (const rev of new Set([
+            request.review.base,
+            request.review.target,
+          ]))
+            if (rev !== sessionStart) assertCheckpoint(id, rev);
+          const { base, target, oldPath } = request.review;
+          if (oldPath && oldPath !== request.path) {
+            const changed = await git.changes(cwd, base, target);
+            if (
+              !changed.some(
+                (file) =>
+                  file.status === "R" &&
+                  file.path === request.path &&
+                  file.oldPath === oldPath,
+              )
+            )
+              throw Error(
+                "比較した版で改名前のファイルを確認できませんでした。",
+              );
+          }
+        }
+        return resourceBundleReport(cwd, request);
+      }),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
     readSymbolConfig: (id: string, path: string) =>

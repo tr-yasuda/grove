@@ -5,6 +5,7 @@ import { call } from "../../shared/bridge.ts";
 import { Check, Problem, RefreshCw } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
 import { JavaRunPanel } from "../javaRun/JavaRunPanel.tsx";
+import { ResourceBundles } from "../resourceBundles/ResourceBundles.tsx";
 import type { useWorkspace } from "./useWorkspace.ts";
 
 const SqliteSnapshot = lazy(() => import("../sqlite/SqliteSnapshot.tsx"));
@@ -79,6 +80,36 @@ export function EditorCanvas({
       {nodeRun}
     </div>
   );
+  const review =
+    !editing && base && rev
+      ? { base, target: rev, oldPath: previous }
+      : undefined;
+  const resourceBundles = id &&
+    current?.endsWith(".properties") &&
+    (editing || review) && (
+      <ResourceBundles
+        key={key}
+        session={id}
+        path={current}
+        review={review}
+        openLocation={(location, signal, report) =>
+          canvas.openWorktreeLocation(location, undefined, signal, report, {
+            unsaved: tr(
+              "編集中のファイルを保存してから定義に移動してください。",
+              "Save the current file before opening a definition.",
+            ),
+            unreadable: tr(
+              "定義ファイルを読み込めませんでした。作業ツリーを確認してください。",
+              "Could not read the definition file. Check the worktree.",
+            ),
+            stale: tr(
+              "ファイルが変更されたか、行がありません。翻訳差分を再読み込みしてください。",
+              "The file changed or the line is missing. Refresh the translation comparison.",
+            ),
+          })
+        }
+      />
+    );
   if (warning)
     return (
       <div className={editorCanvasClass}>
@@ -92,6 +123,7 @@ export function EditorCanvas({
             {tr("再試行", "Retry")}
           </button>
         </div>
+        {resourceBundles}
         {runPanels}
       </div>
     );
@@ -208,6 +240,7 @@ export function EditorCanvas({
           </output>
         )}
       </Suspense>
+      {resourceBundles}
       {runPanels}
     </div>
   );
