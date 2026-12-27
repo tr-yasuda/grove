@@ -7,30 +7,42 @@ import type {
   SnapshotTablePreview,
   TableCatalog,
 } from "./snapshot.worker.ts";
+import type { SnapshotFilter } from "./snapshotFilter.ts";
+import { SqliteFilter } from "./SqliteFilter.tsx";
 import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
+
+type TableRequest = Exclude<SnapshotRequest, { kind: "open" }>;
 
 const SQLITE_TIMEOUT_MS = 8_000;
 const snapshotName = () => tr("SQLite スナップショット", "SQLite snapshot");
 
 type View =
-  | { kind: "opening" | "stopped" | "failed" | "timedOut" }
+  | { kind: "opening" }
+  | { kind: "stopped" | "failed" | "timedOut"; filtering: boolean }
   | {
       kind: "ready";
       catalog: TableCatalog;
       selected: number;
       table: SnapshotTablePreview | null | undefined;
       reloadingCatalog: boolean;
+      filter?: SnapshotFilter;
+      filterStatus: "idle" | "loading" | "failed";
     };
 
 function formatCell(cell: SnapshotCell) {
   if (cell === null) return <span className="text-[#a4b4aa]">NULL</span>;
   if (typeof cell === "string") return cell.replaceAll("\0", "\\0");
-  return <span className="text-[#a4b4aa]">{`BLOB (${cell.bytes} B)`}</span>;
+  return (
+    <span className="text-[#a4b4aa]">
+      {"bytes" in cell
+        ? `BLOB (${cell.bytes} B)`
+        : tr("不正な符号化の文字列", "Invalid text encoding")}
+    </span>
+  );
 }
 
-function TablePreview({ table }: { table: SnapshotTable }) {
-  const rowCount = table.rows.length;
+function TableDefinition({ table }: { table: SnapshotTable }) {
   return (
     <>
       <details className="shrink-0 rounded border border-[#2a4033] px-2 py-1">
@@ -46,14 +58,45 @@ function TablePreview({ table }: { table: SnapshotTable }) {
           {tr("一部の列を省略しています。", "Some columns are omitted.")}
         </p>
       )}
-      <p className="text-[#a4b4aa]">
-        {table.moreRows
-          ? tr(
-              `${table.rows.length} 行を表示中。続く行は省略しています。`,
-              `Showing ${table.rows.length} rows. More rows are omitted.`,
-            )
-          : tr(`${rowCount} 行`, rowCount === 1 ? "1 row" : `${rowCount} rows`)}
-      </p>
+    </>
+  );
+}
+
+function TableRows({
+  table,
+  filtered,
+}: {
+  table: SnapshotTable;
+  filtered: boolean;
+}) {
+  const rowCount = table.rows.length;
+  let rowStatus: string;
+  if (filtered && rowCount === 0) {
+    rowStatus = tr("一致する行がありません。", "No matching rows.");
+  } else if (table.moreRows) {
+    rowStatus = filtered
+      ? tr(
+          `${rowCount} 行を表示中。続く一致行は省略しています。`,
+          `Showing ${rowCount} matching rows. More matches are omitted.`,
+        )
+      : tr(
+          `${rowCount} 行を表示中。続く行は省略しています。`,
+          `Showing ${rowCount} rows. More rows are omitted.`,
+        );
+  } else if (filtered) {
+    rowStatus = tr(
+      `${rowCount} 行が一致しました。`,
+      rowCount === 1 ? "1 matching row" : `${rowCount} matching rows`,
+    );
+  } else {
+    rowStatus = tr(
+      `${rowCount} 行`,
+      rowCount === 1 ? "1 row" : `${rowCount} rows`,
+    );
+  }
+  return (
+    <>
+      <output className="text-[#a4b4aa]">{rowStatus}</output>
       <section
         aria-label={tr("テーブルの行", "Table rows")}
         className="min-h-24 overflow-auto rounded border border-[#2a4033]"
@@ -105,22 +148,33 @@ export default function SqliteSnapshot({
 }) {
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
+  const [workerVersion, setWorkerVersion] = useState(0);
   if (displayedBytes !== bytes) {
     setDisplayedBytes(bytes);
     setView(
       view.kind === "ready"
-        ? { ...view, table: undefined, reloadingCatalog: true }
+        ? {
+            ...view,
+            table: undefined,
+            reloadingCatalog: true,
+            filter: undefined,
+            filterStatus: "idle",
+          }
         : { kind: "opening" },
     );
   }
   const connection = useRef<
     | {
         select: (index: number) => void;
+        filter: (filter: SnapshotFilter | undefined) => void;
         stop: () => void;
       }
     | undefined
   >(undefined);
   const opened = useEffectEvent(onOpened);
+  const isCurrentCopy = useEffectEvent(
+    (workerCopy: ArrayBuffer) => bytes === workerCopy,
+  );
   const preferredTable = useRef<string | undefined>(undefined);
   const tablePicker = useRef<HTMLSelectElement>(null);
 
@@ -133,8 +187,8 @@ export default function SqliteSnapshot({
         { type: "module" },
       );
       let deadline: ReturnType<typeof setTimeout>;
-      let selectedTable = 0;
-      let readingTable: number | undefined;
+      let selectedTable: TableRequest = { kind: "table", index: 0 };
+      let readingTable: TableRequest | undefined;
       let catalog: TableCatalog | undefined;
       let disposed = false;
       function dispose() {
@@ -149,8 +203,10 @@ export default function SqliteSnapshot({
       }
 
       function fail(kind: "failed" | "stopped" | "timedOut") {
+        if (disposed) return;
+        const filtering = readingTable?.kind === "filter";
         dispose();
-        setView({ kind });
+        if (isCurrentCopy(bytes)) setView({ kind, filtering });
       }
 
       function send(request: SnapshotRequest, transfer: Transferable[] = []) {
@@ -165,24 +221,30 @@ export default function SqliteSnapshot({
 
       function readSelectedTable() {
         readingTable = selectedTable;
-        send({ kind: "table", index: readingTable });
+        send(readingTable);
       }
 
       sqliteWorker.onerror = () => fail("failed");
       sqliteWorker.onmessageerror = () => fail("failed");
       sqliteWorker.onmessage = ({ data }: MessageEvent<SnapshotReply>) => {
+        if (disposed) return;
+        if (!isCurrentCopy(bytes)) {
+          dispose();
+          return;
+        }
         clearTimeout(deadline);
         switch (data.kind) {
           case "opened":
             catalog = data.catalog;
-            selectedTable = data.selected;
-            preferredTable.current = catalog.names[selectedTable]?.id;
+            selectedTable = { kind: "table", index: data.selected };
+            preferredTable.current = catalog.names[data.selected]?.id;
             setView({
               kind: "ready",
               catalog,
-              selected: selectedTable,
+              selected: data.selected,
               table: data.table,
               reloadingCatalog: false,
+              filterStatus: "idle",
             });
             opened();
             break;
@@ -192,11 +254,16 @@ export default function SqliteSnapshot({
               break;
             }
             readingTable = undefined;
-            setView((current) =>
-              current.kind === "ready"
-                ? { ...current, table: data.table }
-                : current,
-            );
+            setView((current) => {
+              if (current.kind !== "ready" || current.reloadingCatalog)
+                return current;
+              const filterFailed = !data.table && current.filter !== undefined;
+              return {
+                ...current,
+                table: filterFailed ? current.table : data.table,
+                filterStatus: filterFailed ? "failed" : "idle",
+              };
+            });
             break;
           case "failed":
             fail("failed");
@@ -208,10 +275,37 @@ export default function SqliteSnapshot({
           const selection = catalog?.names[index];
           if (!selection) return;
           preferredTable.current = selection.id;
-          selectedTable = index;
+          const restartWorker = readingTable?.kind === "filter";
+          selectedTable = { kind: "table", index };
           setView((current) =>
             current.kind === "ready"
-              ? { ...current, selected: index, table: undefined }
+              ? {
+                  ...current,
+                  selected: index,
+                  table: undefined,
+                  reloadingCatalog: restartWorker,
+                  filter: undefined,
+                  filterStatus: "idle",
+                }
+              : current,
+          );
+          if (restartWorker) {
+            // A synchronous SQLite read cannot be interrupted by the next message.
+            dispose();
+            setWorkerVersion((version) => version + 1);
+          } else if (readingTable === undefined) {
+            readSelectedTable();
+          }
+        },
+        filter(filter: SnapshotFilter | undefined) {
+          selectedTable = {
+            kind: "filter",
+            index: selectedTable.index,
+            filter,
+          };
+          setView((current) =>
+            current.kind === "ready"
+              ? { ...current, filter, filterStatus: "loading" }
               : current,
           );
           if (readingTable === undefined) readSelectedTable();
@@ -238,18 +332,20 @@ export default function SqliteSnapshot({
         else dispose();
       },
       () => {
-        if (active) setView({ kind: "failed" });
+        if (active && isCurrentCopy(bytes))
+          setView({ kind: "failed", filtering: false });
       },
     );
     return () => {
       active = false;
       disconnect?.();
     };
-  }, [bytes]);
+  }, [bytes, workerVersion]);
 
   const loading =
     view.kind === "opening" ||
-    (view.kind === "ready" && view.table === undefined);
+    (view.kind === "ready" &&
+      (view.table === undefined || view.filterStatus === "loading"));
   const renewing =
     readingSource || (view.kind === "ready" && view.reloadingCatalog);
   return (
@@ -283,28 +379,42 @@ export default function SqliteSnapshot({
         <output>
           {renewing
             ? tr("テーブル一覧を再読み込み中…", "Refreshing tables…")
-            : tr("読み込み中…", "Loading…")}
+            : view.kind === "ready" && view.filterStatus === "loading"
+              ? tr("絞り込み中…", "Filtering rows…")
+              : tr("読み込み中…", "Loading…")}
         </output>
       )}
       {view.kind === "stopped" && (
         <output>
-          {tr("読み込みを中止しました。", "Snapshot loading was cancelled.")}
+          {view.filtering
+            ? tr("絞り込みを中止しました。", "Filtering was cancelled.")
+            : tr("読み込みを中止しました。", "Snapshot loading was cancelled.")}
         </output>
       )}
       {view.kind === "failed" && (
         <p role="alert">
-          {tr(
-            "スナップショットを開けませんでした。別のコピーをお試しください。",
-            "Could not open the snapshot. Try a different copy.",
-          )}
+          {view.filtering
+            ? tr(
+                "絞り込みを完了できませんでした。コピーを再読み込みしてください。",
+                "Filtering could not finish. Reload the snapshot.",
+              )
+            : tr(
+                "スナップショットを開けませんでした。別のコピーをお試しください。",
+                "Could not open the snapshot. Try a different copy.",
+              )}
         </p>
       )}
       {view.kind === "timedOut" && (
         <p role="alert">
-          {tr(
-            "読み込みが時間内に終わりませんでした。",
-            "The snapshot took too long to read.",
-          )}
+          {view.filtering
+            ? tr(
+                "絞り込みが時間内に終わりませんでした。",
+                "Filtering took too long.",
+              )
+            : tr(
+                "読み込みが時間内に終わりませんでした。",
+                "The snapshot took too long to read.",
+              )}
         </p>
       )}
       {view.kind === "ready" &&
@@ -361,7 +471,38 @@ export default function SqliteSnapshot({
                 }}
               />
             )}
-            {view.table && <TablePreview table={view.table} />}
+            {view.table && (
+              <>
+                <SqliteFilter
+                  key={view.catalog.names[view.selected]?.id}
+                  columns={view.table.columns}
+                  applied={
+                    view.filterStatus === "failed" ? undefined : view.filter
+                  }
+                  canClear={view.filter !== undefined}
+                  busy={loading || renewing}
+                  onChange={(filter) => connection.current?.filter(filter)}
+                />
+                <TableDefinition table={view.table} />
+              </>
+            )}
+            {view.filterStatus === "failed" && (
+              <p role="alert">
+                {tr(
+                  "この条件で絞り込めませんでした。",
+                  "Could not filter rows with this condition.",
+                )}
+              </p>
+            )}
+            {view.table &&
+              !loading &&
+              view.filterStatus !== "failed" &&
+              (!readingSource || view.filter === undefined) && (
+                <TableRows
+                  table={view.table}
+                  filtered={view.filter !== undefined}
+                />
+              )}
           </>
         ))}
     </section>
