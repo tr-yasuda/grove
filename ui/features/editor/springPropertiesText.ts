@@ -7,8 +7,9 @@ export type SpringPropertyContext = (
 ) & { range: IRange };
 
 function continues(line: string) {
-  const trailingBackslashes = line.match(/\\+$/)?.[0].length ?? 0;
-  return trailingBackslashes % 2 === 1;
+  let end = line.length;
+  while (end > 0 && line[end - 1] === "\\") end--;
+  return (line.length - end) % 2 === 1;
 }
 
 export function springPropertyContext(

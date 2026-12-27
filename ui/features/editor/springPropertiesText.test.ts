@@ -118,3 +118,15 @@ test.each(["Headline #123", "Important !"])(
     );
   },
 );
+
+test("値の途中に多数のバックスラッシュがあっても末尾だけで行継続を判定する", () => {
+  const line = "demo.mode=" + "\\".repeat(40_000) + "x";
+  for (const count of [0, 1, 2, 3]) {
+    const context = springPropertyContext(
+      () => line + "\\".repeat(count),
+      1,
+      11,
+    );
+    expect(context?.kind).toBe(count % 2 === 0 ? "value" : undefined);
+  }
+});
