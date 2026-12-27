@@ -16,9 +16,11 @@ import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { expect, test, vi, type TestContext } from "vitest";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { InspectorConnection } from "../src/modules/nodeRun/inspectorConnection.ts";
 import { ownsLocalInspector } from "../src/platform/inspectorOwner.ts";
 import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const filename = "src/実行 sample.mjs";
@@ -93,6 +95,242 @@ function nextDebugPauseOrExit(
     { timeout: 5000 },
   );
 }
+
+test("保存した JavaScript を計測し、実行時の版で上位フレームを開ける", async (context) => {
+  const source = [
+    'import { setTimeout as delay } from "node:timers/promises";',
+    "function calculate() {",
+    "  const end = Date.now() + 180;",
+    "  let sum = 1;",
+    "  while (Date.now() < end) sum = Math.sqrt(sum + 3);",
+    "  return sum;",
+    "}",
+    "console.log(calculate());",
+    "await delay(250);",
+  ].join("\n");
+  const { api, id, cwd, version } = await setup(context, source);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "cpu",
+    args: [],
+    breakpoints: [],
+  });
+  expect(preview).toMatchObject({ kind: "ready", mode: "cpu" });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(api.startNodeRun(id, preview.token).kind).toBe("started");
+  const result = await nextDebugPauseOrExit(api, id);
+  expect(result).toMatchObject({ phase: "finished", exitCode: 0 });
+  const profile = result.cpuProfile;
+  if (profile?.kind !== "ready") throw Error("CPU 計測結果がありません。");
+  const hot = profile.frames.find(
+    (frame) => frame.functionName === "calculate",
+  );
+  expect(hot?.location).toMatchObject({
+    session: id,
+    path: filename,
+    line: 2,
+    version,
+  });
+  expect(hot?.samples).toBeGreaterThan(20);
+  const idle = profile.frames.find((frame) => frame.functionName === "(idle)");
+  expect(idle?.samples).toBeGreaterThan(20);
+  expect(profile.totalSamples).toBeGreaterThan(hot!.samples);
+  expect(
+    execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
+      cwd,
+      encoding: "utf8",
+    }),
+  ).toBe("");
+});
+
+test("別セッションの同名ファイルの計測を強制停止し、完了した側の結果だけを保持する", async (context) => {
+  const source = [
+    'import { setTimeout as delay } from "node:timers/promises";',
+    "function countDuringProfile() {",
+    "  const until = Date.now() + 180;",
+    "  while (Date.now() < until) {}",
+    "}",
+    "countDuringProfile();",
+    'console.log("profile-ready", process.pid);',
+    "await delay(100);",
+  ].join("\n");
+  const { api, id, cwd, version, temporary } = await setup(context, source);
+  const other = await api.create(join(temporary, "repo"), "別のセッション");
+  const helper = [
+    'const fs = require("node:fs");',
+    'fs.writeFileSync("helper-ready", "yes");',
+    'setInterval(() => { if (fs.existsSync("release")) fs.writeFileSync("leftover", "yes"); }, 25);',
+  ].join("\n");
+  const otherSource = [
+    'import { spawn } from "node:child_process";',
+    'import { existsSync } from "node:fs";',
+    `const helper = ${JSON.stringify(helper)};`,
+    'spawn(process.execPath, ["-e", helper], { stdio: "ignore" }).unref();',
+    'const leader = setInterval(() => { if (existsSync("helper-ready")) { clearInterval(leader); console.log(process.pid); setInterval(() => {}, 1000); } }, 25);',
+  ].join("\n");
+  await writeFile(join(other.cwd, filename), otherSource);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "cpu",
+    args: [],
+    breakpoints: [],
+  });
+  const otherPreview = await api.prepareNodeRun(other.id, filename, {
+    version: fileTextVersion(otherSource),
+    mode: "cpu",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready" || otherPreview.kind !== "ready")
+    throw Error("両方の作業ツリーで実行内容を確認できません。");
+  expect(api.startNodeRun(other.id, preview.token).kind).toBe("changed");
+  const otherRun = api.startNodeRun(other.id, otherPreview.token);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started" || otherRun.kind !== "started")
+    throw Error("両方の作業ツリーで実行を開始できません。");
+
+  const beforeStop = await vi.waitFor(() => {
+    const state = api.nodeRunState(other.id);
+    expect(state?.stdout).toMatch(/^\d+\n$/);
+    expect(state).toMatchObject({ phase: "running" });
+    return state!;
+  });
+  api.stopNodeRun(other.id, run.id);
+  expect(api.nodeRunState(other.id)?.phase).toBe("running");
+  api.stopNodeRun(other.id, otherRun.id);
+  expect(await nextDebugPauseOrExit(api, other.id)).toMatchObject({
+    id: otherRun.id,
+    phase: "finished",
+    stopped: true,
+    exitSignal: "SIGKILL",
+    cpuProfile: { kind: "discarded" },
+  });
+  expect(() => process.kill(Number(beforeStop.stdout), 0)).toThrow(
+    expect.objectContaining({ code: "ESRCH" }),
+  );
+  await writeFile(join(other.cwd, "release"), "yes");
+  const completed = await nextDebugPauseOrExit(api, id);
+  expect(completed).toMatchObject({ id: run.id, exitCode: 0 });
+  if (completed.cpuProfile?.kind !== "ready")
+    throw Error("完了したセッションの CPU 計測結果がありません。");
+  expect(completed.cpuProfile.frames).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        functionName: "countDuringProfile",
+        location: { session: id, path: filename, line: 2, version },
+      }),
+    ]),
+  );
+  await wait(180);
+  await expect(access(join(other.cwd, "leftover"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  const git = (workspace: string) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "core.quotePath=false",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+      ],
+      { cwd: workspace, encoding: "utf8" },
+    );
+  expect(git(cwd)).toBe("");
+  expect(git(other.cwd).split("\n").filter(Boolean).sort()).toEqual(
+    [` M "${filename}"`, "?? helper-ready", "?? release"].sort(),
+  );
+});
+
+test("Node.js が自然終了した直後でも、結果を表示する前の停止を受け付ける", async (context) => {
+  const helper = [
+    'const fs = require("node:fs");',
+    'const check = setInterval(() => { if (fs.existsSync("release")) clearInterval(check); }, 15);',
+    "setTimeout(() => process.exit(), 3000).unref();",
+  ].join("\n");
+  const source = [
+    'import { spawn } from "node:child_process";',
+    `spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();`,
+    "const until = Date.now() + 180;",
+    "while (Date.now() < until) {}",
+  ].join("\n");
+  const { api, id, cwd, version } = await setup(context, source);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "cpu",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  const release = join(cwd, "release");
+  try {
+    await vi.waitFor(() =>
+      expect(api.nodeRunState(id)?.phase).toBe("stopping"),
+    );
+    api.stopNodeRun(id, run.id);
+    await writeFile(release, "yes");
+    expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+      phase: "finished",
+      exitCode: 0,
+      cpuProfile: { kind: "discarded" },
+    });
+  } finally {
+    await writeFile(release, "yes");
+  }
+});
+
+test("先に受け付けた保存を待ち、保存で版が変わった行へのリンクを表示しない", async (context) => {
+  const source = [
+    'import { existsSync } from "node:fs";',
+    'import { setTimeout as delay } from "node:timers/promises";',
+    "function measure() {",
+    "  const until = Date.now() + 180;",
+    "  while (Date.now() < until) {}",
+    "}",
+    "measure();",
+    'console.log("profile-ready");',
+    'while (!existsSync("exit-now")) await delay(20);',
+  ].join("\n");
+  const { api, id, cwd, version } = await setup(context, source);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "cpu",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(api.startNodeRun(id, preview.token).kind).toBe("started");
+  const exit = join(cwd, "exit-now");
+  const release = deferred<void>();
+  try {
+    await vi.waitFor(() =>
+      expect(api.nodeRunState(id)?.stdout).toContain("profile-ready"),
+    );
+    const held = withWorktreeLock(cwd, () => release.promise);
+    const saved = api.write(id, filename, source, "// 計測後の保存\n" + source);
+    await writeFile(exit, "yes");
+    await vi.waitFor(() =>
+      expect(api.nodeRunState(id)?.phase).toBe("stopping"),
+    );
+    release.resolve();
+    await Promise.all([held, saved]);
+    const state = await nextDebugPauseOrExit(api, id);
+    if (state.cpuProfile?.kind !== "ready")
+      throw Error("CPU 計測結果を取得できません。");
+    const measure = state.cpuProfile.frames.find(
+      ({ functionName }) => functionName === "measure",
+    );
+    expect(measure).toMatchObject({ label: filename, line: 3 });
+    expect(measure?.location).toBeUndefined();
+  } finally {
+    release.resolve();
+    await writeFile(exit, "yes");
+  }
+});
 
 test("確認した保存版を作業ツリー直下から引数配列で実行し、出力と終了コードを返す", async (context) => {
   const { api, id, cwd, version } = await setup(
