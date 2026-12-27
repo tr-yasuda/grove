@@ -211,8 +211,10 @@ try {
         })
         .press("Enter");
       await preview
-        .getByRole("cell", { name: "43", exact: true })
-        .waitFor({ state: "hidden" });
+        .getByText(tr("1 行が一致しました。", "1 matching row"), {
+          exact: true,
+        })
+        .waitFor();
       assert.deepEqual(await cells.allTextContents(), ["42"]);
       const opener = preview.getByRole("button", {
         name: tr("スキーマを比較", "Compare schemas"),
