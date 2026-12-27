@@ -17,6 +17,7 @@ import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
   activityPane,
@@ -424,6 +425,15 @@ function App() {
             </button>
             <button
               type="button"
+              title={ja("Open JFR recording")}
+              aria-label={ja("Open JFR recording")}
+              disabled={!selectedSession}
+              onClick={() => action("Open JFR recording")}
+            >
+              JFR
+            </button>
+            <button
+              type="button"
               aria-label={ja(compareGitCommits)}
               title={ja(compareGitCommits)}
               disabled={!selectedSession}
@@ -631,6 +641,27 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "Open JFR recording" ? (
+            <section className="dialog w-[min(960px,94vw)] p-0">
+              <div className="flex max-h-[70vh] flex-col overflow-hidden">
+                {selectedSession ? (
+                  <JfrView key={id} session={id} />
+                ) : (
+                  <p className="px-4">
+                    {tr("セッションを選んでください", "Choose a session")}
+                  </p>
+                )}
+              </div>
+              <div className="flex justify-end border-t border-grove-line px-4 py-2">
+                <button
+                  type="button"
+                  aria-label={tr("JFR を閉じる", "Close JFR")}
+                  onClick={closeModal}
+                >
+                  {tr("閉じる", "Close")}
+                </button>
+              </div>
+            </section>
           ) : modal === "Docker Compose services" ? (
             selectedSession && !selectedSession.archived ? (
               <ComposeServices

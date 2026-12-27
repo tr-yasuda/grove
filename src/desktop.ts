@@ -81,10 +81,21 @@ export async function start() {
   const service = new Service(
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
+    async () => {
+      const choice = await dialog.showOpenDialog(win, {
+        title: dialogText("JFR 記録を選択"),
+        defaultPath: app.getPath("downloads"),
+        buttonLabel: dialogText("選択"),
+        properties: ["openFile"],
+        filters: [{ name: "JFR", extensions: ["jfr"] }],
+      });
+      return choice.canceled ? undefined : choice.filePaths[0];
+    },
   );
   function resetRendererRequests() {
     service.cancelEslintChecks();
     service.cancelKotlinChecks();
+    service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();

@@ -3,6 +3,7 @@ export const compareGitCommits = "Compare Git commits";
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Docker Compose services": "",
+  "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
   "TODO & FIXME": "",

@@ -165,6 +165,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "private source",
     ],
     cancelKotlinCheck: [sessionId, "invalid request ID"],
+    analyzeJfr: [sessionId, "../outside.jfr", "invalid request ID"],
+    chooseJfr: [sessionId, "invalid request ID", "/outside.jfr"],
+    cancelJfrAnalysis: [sessionId, "invalid request ID"],
     prepareEslint: [sessionId, false],
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
@@ -255,6 +258,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     read: invalidPath,
     sqliteSnapshot: invalidPath,
+    analyzeJfr: invalidPath,
     previewTextReplacement: invalidPath,
     snapshotFile: invalidPath,
     checkpointFile: invalidPath,

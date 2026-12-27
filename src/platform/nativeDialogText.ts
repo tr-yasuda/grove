@@ -4,6 +4,7 @@ const englishDialogs = {
   作業に戻る: "Keep working",
   保存せずに離れる: "Leave without saving",
   "Git リポジトリを選択": "Choose a Git repository",
+  "JFR 記録を選択": "Choose a JFR recording",
   選択: "Open",
   "未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。":
     "Some results are still in memory. Go back and save them before quitting. Once you quit, you won’t be able to retry.",
