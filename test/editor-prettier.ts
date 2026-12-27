@@ -296,7 +296,10 @@ try {
         await applyButton.click();
         await save.click();
         await page.getByText("保存済み", { exact: true }).waitFor();
-        assert.equal(await readFile(join(session.cwd, fixture.path), "utf8"), fixture.after);
+        assert.equal(
+          await readFile(join(session.cwd, fixture.path), "utf8"),
+          fixture.after,
+        );
       }
       await page.getByTitle(largePath, { exact: true }).click();
       await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
