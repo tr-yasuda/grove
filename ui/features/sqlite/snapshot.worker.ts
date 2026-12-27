@@ -8,6 +8,11 @@ import {
 } from "./snapshotData.ts";
 import type { SnapshotFilter } from "./snapshotFilter.ts";
 import {
+  readParentRow,
+  type ParentRowReply,
+  type ParentRowRequest,
+} from "./snapshotParentRow.ts";
+import {
   readForeignKeys,
   type SnapshotRelations,
 } from "./snapshotRelations.ts";
@@ -44,7 +49,8 @@ export type SnapshotReply =
 
 export type SnapshotWorkerReply =
   | SnapshotReply
-  | { kind: "schemaCompared"; comparison: SchemaReply };
+  | { kind: "schemaCompared"; comparison: SchemaReply }
+  | { kind: "parentRow"; result: ParentRowReply };
 
 const sqliteOptions = { useOldExtensionFunctions: false };
 let database: Database | undefined;
@@ -88,7 +94,21 @@ function reply(message: SnapshotWorkerReply) {
 
 self.onmessage = async ({
   data,
-}: MessageEvent<SnapshotRequest | SchemaRequest>) => {
+}: MessageEvent<SnapshotRequest | SchemaRequest | ParentRowRequest>) => {
+  if (data.kind === "findParentRow") {
+    let snapshot: Database | undefined;
+    try {
+      const sqlite = await init(sqliteOptions);
+      snapshot = new sqlite.Database(new Uint8Array(data.bytes));
+      snapshot.run("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON");
+      reply({ kind: "parentRow", result: readParentRow(snapshot, data) });
+    } catch {
+      reply({ kind: "parentRow", result: { kind: "failed" } });
+    } finally {
+      snapshot?.close();
+    }
+    return;
+  }
   if (data.kind === "compareSchema") {
     try {
       const sqlite = await init(sqliteOptions);
