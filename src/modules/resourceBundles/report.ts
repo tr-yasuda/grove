@@ -1,6 +1,10 @@
 import { posix } from "node:path";
 import { fileTextVersion } from "../editor/location.ts";
-import { EditorFileTooLarge, utf8, validatePath } from "../git/validation.ts";
+import {
+  EditorFileTooLargeError,
+  utf8,
+  validatePath,
+} from "../git/validation.ts";
 import type {
   BundleChoices,
   BundleFile,
@@ -108,7 +112,7 @@ class UnreadablePropertyFile extends Error {
         : {
             issue:
               error instanceof BundleSizeError ||
-              error instanceof EditorFileTooLarge ||
+              error instanceof EditorFileTooLargeError ||
               error instanceof PropertyDefinitionLimit
                 ? "limit"
                 : "unreadable",

@@ -1,4 +1,5 @@
 export const compareGitCommits = "Compare Git commits";
+export const scratchNotes = "Scratch notes";
 
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
@@ -14,6 +15,7 @@ export const shortcuts = {
   Files: "Ctrl+Alt+F",
   Review: "Ctrl+Alt+D",
   [compareGitCommits]: "",
+  [scratchNotes]: "",
   "Focus prompt": "Ctrl+Enter",
   "Key bindings": "Ctrl+Alt+K",
 };

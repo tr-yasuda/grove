@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { requestAtLine } from "../src/modules/http/request.ts";
 import { readOpenApi } from "../ui/features/editor/openApiDocument.ts";
-import { openApiDraft } from "../ui/features/editor/openApiDraft.ts";
+import { httpDraft } from "../ui/features/editor/httpDraft.ts";
 
 import { openApiSharedParameters } from "./fixtures/openApiSharedParameters.ts";
 
@@ -53,8 +53,8 @@ test("ローカルの参照と操作による上書きからパスとクエリ�
     paths: { "/products/{id}": { $ref: "#/components/pathItems/item" } },
   });
   const operation = operations[0];
-  expect(openApiDraft(operation, base, ["赤/青"])).toBeUndefined();
-  const draft = openApiDraft(operation, base, ["赤/青", "在庫 あり&sort=0"]);
+  expect(httpDraft(operation, base, ["赤/青"])).toBeUndefined();
+  const draft = httpDraft(operation, base, ["赤/青", "在庫 あり&sort=0"]);
   const url =
     "http://127.0.0.1:4040/api/products/%E8%B5%A4%2F%E9%9D%92?q=%E5%9C%A8%E5%BA%AB%20%E3%81%82%E3%82%8A%26sort%3D0";
   expect(draft).toBe(`GET ${url}`);
@@ -77,7 +77,7 @@ test("ローカルの参照と操作による上書きからパスとクエリ�
       },
     },
   });
-  expect(openApiDraft(overrides[0], base)).toBe(
+  expect(httpDraft(overrides[0], base)).toBe(
     "GET http://127.0.0.1:4040/api/products",
   );
 });
@@ -153,7 +153,7 @@ test("認証、必須本文、未解決の入力を省いて下書きを作ら�
   });
   expect(unresolvedPaths).toEqual(["/unresolved-path"]);
   expect(
-    operations.flatMap((operation) => openApiDraft(operation, base) ?? []),
+    operations.flatMap((operation) => httpDraft(operation, base) ?? []),
   ).toEqual([
     "GET http://127.0.0.1:4040/api/public",
     "GET http://127.0.0.1:4040/api/anonymous",
@@ -192,14 +192,14 @@ test("ローカル URL の権限とパスを変える入力を拒否する", () 
     "http://127.0.0.1/a#fragment",
     "http://127.0.0.1/a?query=x",
   ])
-    expect(openApiDraft(operation, url, ["ok"]), url).toBeUndefined();
+    expect(httpDraft(operation, url, ["ok"]), url).toBeUndefined();
   for (const path of unsafePaths)
-    expect(openApiDraft(path, base), path.path).toBeUndefined();
-  expect(openApiDraft(operation, base, [".."])).toBeUndefined();
-  expect(openApiDraft(operation, base, ["%2e."])).toBe(
+    expect(httpDraft(path, base), path.path).toBeUndefined();
+  expect(httpDraft(operation, base, [".."])).toBeUndefined();
+  expect(httpDraft(operation, base, ["%2e."])).toBe(
     "GET http://127.0.0.1:4040/api/%252e.",
   );
-  expect(openApiDraft(operation, "http://[::1]:4040", ["/?#@"])).toBe(
+  expect(httpDraft(operation, "http://[::1]:4040", ["/?#@"])).toBe(
     "GET http://[::1]:4040/%2F%3F%23%40",
   );
 });
@@ -243,7 +243,7 @@ test("ベースパスのスラッシュを保ち、参照したパスに固有�
     },
   });
   expect(unresolvedPaths).toEqual(["/ambiguous/{id}"]);
-  expect(openApiDraft(operations[0], "http://localhost/api//", ["123"])).toBe(
+  expect(httpDraft(operations[0], "http://localhost/api//", ["123"])).toBe(
     "GET http://localhost/api//items/123",
   );
 });
@@ -272,7 +272,7 @@ test("多数のパスが同じ長い参照列を共有しても各パスの操�
   expect(operations.map((operation) => operation.path)).toEqual(
     Object.keys(paths),
   );
-  expect(openApiDraft(operations.at(-1)!, base)).toBe(
+  expect(httpDraft(operations.at(-1)!, base)).toBe(
     "GET http://127.0.0.1:4040/api/items/299",
   );
 });
@@ -313,11 +313,11 @@ test("参照の追加フィールドを無視し、未入力と明示した空�
     },
   });
   const operation = operations[0];
-  expect(openApiDraft(operation, base)).toBeUndefined();
-  expect(openApiDraft(operation, base, [""])).toBe(
+  expect(httpDraft(operation, base)).toBeUndefined();
+  expect(httpDraft(operation, base, [""])).toBe(
     "GET http://127.0.0.1:4040/api/search?search=",
   );
-  expect(openApiDraft(operation, base, ["all"])).toBe(
+  expect(httpDraft(operation, base, ["all"])).toBe(
     "GET http://127.0.0.1:4040/api/search?search=all",
   );
 });
