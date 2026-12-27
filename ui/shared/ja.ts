@@ -30,6 +30,7 @@ const labels = new Map(
     "Recent locations": "最近の位置",
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
+    "Scratch notes": "スクラッチ",
     "Focus prompt": "依頼欄へ移動・送信",
     "Key bindings": "キーボードショートカット",
     Rename: "名前を変更",

@@ -50,6 +50,7 @@ import {
   Run,
   Search,
   Settings2,
+  ScratchIcon,
   SquareStack,
   TerminalSquare,
 } from "./shared/icons.ts";
@@ -61,6 +62,7 @@ import {
   type Action,
   compareGitCommits,
   restoreBindings,
+  scratchNotes,
   shortcuts,
 } from "./features/settings/keyboard.ts";
 import type { Result } from "./features/search/search.ts";
@@ -71,6 +73,44 @@ import { pruneReviews } from "./shared/reviewStorage.ts";
 pruneReviews();
 document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
+const ScratchNotes = lazy(async () => {
+  try {
+    if (!english) await import("monaco-editor/nls/lang/ja.js");
+    return await import("./features/scratch/ScratchNotes.tsx");
+  } catch {
+    return { default: ScratchLoadStatus };
+  }
+});
+
+function ScratchLoadStatus({
+  close,
+  loading,
+}: {
+  close: () => void;
+  loading?: boolean;
+}) {
+  return (
+    <Modal title={ja(scratchNotes)} close={close}>
+      <section className="dialog grid w-[min(470px,calc(100vw-1rem))]! gap-3">
+        {loading ? (
+          <output>
+            {tr("スクラッチを読み込み中…", "Loading scratch notes…")}
+          </output>
+        ) : (
+          <p role="alert">
+            {tr(
+              "スクラッチを読み込めませんでした。作業を保存してから Grove を再起動してください。",
+              "Could not load scratch notes. Save your work and restart Grove.",
+            )}
+          </p>
+        )}
+        <button type="button" onClick={close}>
+          {tr("閉じる", "Close")}
+        </button>
+      </section>
+    </Modal>
+  );
+}
 
 const STATUS_HASH_LENGTH = 8;
 
@@ -109,6 +149,7 @@ function App() {
     active,
     current,
     openView,
+    lineBookmarks,
     openWorktreeLocation,
     files,
     recentFiles,
@@ -143,6 +184,7 @@ function App() {
     setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
   const [showRepoPath, setShowRepoPath] = useState(false);
+  const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(
@@ -164,6 +206,9 @@ function App() {
   function action(command: Action) {
     showModal("");
     switch (command) {
+      case scratchNotes:
+        setScratchOpen(true);
+        break;
       case "Find in worktree":
       case "Run tasks":
         showModal(command);
@@ -197,11 +242,12 @@ function App() {
   }
 
   useWorkspaceKeys({
-    modal,
+    modal: scratchOpen ? scratchNotes : modal,
     bindings,
     action,
     cycleSession,
     dismiss: () => {
+      if (scratchOpen) return;
       closeModal();
       if (modal !== "Recent locations") reportError("");
     },
@@ -364,6 +410,15 @@ function App() {
           </button>
           <button
             type="button"
+            aria-label={ja(scratchNotes)}
+            title={ja(scratchNotes)}
+            onClick={() => action(scratchNotes)}
+          >
+            <ScratchIcon />
+            <span className="max-[800px]:hidden">{ja(scratchNotes)}</span>
+          </button>
+          <button
+            type="button"
             aria-label={ja("Plugins")}
             title={ja("Plugins")}
             onClick={() => showModal("Plugins")}
@@ -462,6 +517,7 @@ function App() {
             bookmarks={
               selectedSession && {
                 session: id,
+                lineBookmarks,
                 availableFiles: meta?.files,
                 checkingFiles: updating || canvas.comparing,
                 reportBackgroundFailure: (path, adding) => {
@@ -596,7 +652,16 @@ function App() {
         {updating && <output>{tr("更新中…", "Refreshing…")}</output>}
         <span className="push ellipsis">{selectedSession?.cwd}</span>
       </footer>
-      {modal && (
+      {scratchOpen && (
+        <Suspense
+          fallback={
+            <ScratchLoadStatus loading close={() => setScratchOpen(false)} />
+          }
+        >
+          <ScratchNotes close={() => setScratchOpen(false)} />
+        </Suspense>
+      )}
+      {!scratchOpen && modal && (
         <Modal key={modal} title={ja(modal)} close={closeModal}>
           {error &&
             modal !== "Find in worktree" &&

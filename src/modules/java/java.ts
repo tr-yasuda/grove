@@ -5,6 +5,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { readBytes } from "../../git.ts";
+import {
+  MAX_SPRING_MVC_SOURCE_BYTES,
+  readSpringMvcResult,
+  springMvcParser,
+  type SpringMvcResult,
+} from "./springMvcParser.ts";
 
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
@@ -12,8 +18,28 @@ const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
 
 // Only this constant source is launched. Input.java is passed to javac as data.
-const parser = String.raw`
-import com.sun.source.util.JavacTask;
+type JavaParseMode = "syntax" | "types" | "spring-mvc";
+
+const inspectSpringMvc = String.raw`
+      if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+        System.out.println("syntax");
+        return;
+      }
+      for (var unit : units) new SpringMvcParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
+`;
+const inspectDiagnostics = String.raw`
+      if (args[1].equals("types")) task.analyze();
+      for (var d : diagnostics.getDiagnostics()) {
+        if (d.getKind() != Diagnostic.Kind.ERROR) continue;
+        String message = d.getMessage(locale).replaceAll("[\\r\\n\\t]+", " ");
+        System.out.println(d.getPosition() + "\t" + message);
+      }
+`;
+
+function parser(mode: JavaParseMode) {
+  return String.raw`
+import com.sun.source.tree.*;
+import com.sun.source.util.*;
 import javax.tools.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -41,17 +67,14 @@ class GroveParser {
       };
       var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
           List.of("-proc:none", "-Xmaxerrs", "100"), null, List.of(input));
-      task.parse();
-      if (args[1].equals("types")) task.analyze();
-      for (var d : diagnostics.getDiagnostics()) {
-        if (d.getKind() != Diagnostic.Kind.ERROR) continue;
-        String message = d.getMessage(locale).replaceAll("[\\r\\n\\t]+", " ");
-        System.out.println(d.getPosition() + "\t" + message);
-      }
+      var units = task.parse();
+      ${mode === "spring-mvc" ? inspectSpringMvc : inspectDiagnostics}
     }
   }
 }
+${mode === "spring-mvc" ? springMvcParser : ""}
 `;
+}
 
 async function isolated<T>(fn: (dir: string) => Promise<T>) {
   const dir = await mkdtemp(join(tmpdir(), "grove-java-"));
@@ -62,7 +85,7 @@ async function isolated<T>(fn: (dir: string) => Promise<T>) {
   }
 }
 
-async function java(cwd: string, args: string[]) {
+async function java(cwd: string, args: string[], signal?: AbortSignal) {
   const env = { ...process.env };
   for (const variable of [
     "CLASSPATH",
@@ -71,21 +94,30 @@ async function java(cwd: string, args: string[]) {
     "_JAVA_OPTIONS",
   ])
     delete env[variable];
-  try {
-    const { stdout } = await exec(
-      "java",
-      ["-Xmx256m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", ...args],
-      {
-        cwd,
-        env,
-        timeout: JAVA_PROCESS_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        windowsHide: true,
-        maxBuffer: MAX_JAVA_OUTPUT_BYTES,
-      },
+  const execution = exec(
+    "java",
+    ["-Xmx256m", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", ...args],
+    {
+      cwd,
+      env,
+      signal,
+      timeout: JAVA_PROCESS_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+      maxBuffer: MAX_JAVA_OUTPUT_BYTES,
+    },
+  );
+  // execFile can reject as soon as cancellation is requested. Keep the analysis
+  // slot and staged source until the child and its output streams have closed.
+  const closed =
+    signal &&
+    new Promise<void>((resolve) =>
+      execution.child.once("close", () => resolve()),
     );
-    return stdout;
+  try {
+    return (await execution).stdout;
   } catch (error) {
+    signal?.throwIfAborted();
     const err = error as NodeJS.ErrnoException & { killed?: boolean };
     if (err.code === "ENOENT")
       throw Error(
@@ -97,13 +129,17 @@ async function java(cwd: string, args: string[]) {
     throw Error(
       `Java の解析に失敗しました。JDK と対象ファイルを確認してください。\n${err.message}`,
     );
+  } finally {
+    await closed;
   }
 }
+export const javaSourceName = z
+  .string()
+  .max(255)
+  .regex(/^[^/\\\0]+\.java$/i, "Java ファイル名が無効です。");
+
 export const javaInspection = z.strictObject({
-  fileName: z
-    .string()
-    .max(255)
-    .regex(/^[^/\\\0]+\.java$/i, "Java ファイル名が無効です。"),
+  fileName: javaSourceName,
   locale: z.enum(["ja", "en"]),
   mode: z.enum(["syntax", "types"]),
 });
@@ -116,39 +152,65 @@ export async function diagnose(
   const { locale, fileName, mode } = javaInspection.parse(
     options ?? { locale: "ja", fileName: "Input.java", mode: "syntax" },
   );
+  const output = await parseJava(text, fileName, locale, mode);
+  // Monaco uses UTF-16 offsets. javac's visual columns would expand tabs.
+  const starts = [0];
+  for (const match of text.matchAll(/\r\n?|\n/g))
+    starts.push(match.index + match[0].length);
+  return output
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((row) => {
+      const sep = row.indexOf("\t");
+      const offset = Number(row.slice(0, sep));
+      if (sep < 1 || !Number.isInteger(offset))
+        throw Error("Java の診断結果を読み取れませんでした。");
+      const pos = Math.max(0, offset);
+      let low = 0,
+        high = starts.length;
+      while (low + 1 < high) {
+        const middle = (low + high) >>> 1;
+        if (starts[middle] <= pos) low = middle;
+        else high = middle;
+      }
+      return {
+        line: low + 1,
+        column: pos - starts[low] + 1,
+        message: row.slice(sep + 1),
+      };
+    });
+}
+
+async function parseJava(
+  text: string,
+  fileName: string,
+  locale: "ja" | "en",
+  mode: JavaParseMode,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
   return isolated(async (dir) => {
-    await writeFile(join(dir, "GroveParser.java"), parser);
+    await writeFile(join(dir, "GroveParser.java"), parser(mode));
     await writeFile(join(dir, "Input.java"), text);
     await writeFile(join(dir, "Name.txt"), fileName);
-    const output = await java(dir, ["GroveParser.java", locale, mode]);
-    // Monaco uses UTF-16 offsets. javac's visual columns would expand tabs.
-    const starts = [0];
-    for (const match of text.matchAll(/\r\n?|\n/g))
-      starts.push(match.index + match[0].length);
-    return output
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((row) => {
-        const sep = row.indexOf("\t");
-        const offset = Number(row.slice(0, sep));
-        if (sep < 1 || !Number.isInteger(offset))
-          throw Error("Java の診断結果を読み取れませんでした。");
-        const pos = Math.max(0, offset);
-        let low = 0,
-          high = starts.length;
-        while (low + 1 < high) {
-          const middle = (low + high) >>> 1;
-          if (starts[middle] <= pos) low = middle;
-          else high = middle;
-        }
-        return {
-          line: low + 1,
-          column: pos - starts[low] + 1,
-          message: row.slice(sep + 1),
-        };
-      });
+    signal?.throwIfAborted();
+    return java(dir, ["GroveParser.java", locale, mode], signal);
   });
 }
+
+export async function springMvcEndpoints(
+  text: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<SpringMvcResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_SPRING_MVC_SOURCE_BYTES)
+    return { kind: "tooLarge" };
+  return readSpringMvcResult(
+    await parseJava(text, name, "en", "spring-mvc", signal),
+  );
+}
+
 export async function bytecode(cwd: string, path: string): Promise<string> {
   if (!path.endsWith(".class"))
     throw Error(".class ファイルを選択してください。");

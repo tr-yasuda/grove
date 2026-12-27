@@ -1,7 +1,7 @@
 import { lstat, opendir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { checked, readCheckedBytes, sameVersion } from "../git/files.ts";
-import { text } from "../git/validation.ts";
+import { EditorFileTooLargeError, text } from "../git/validation.ts";
 
 const SQLITE_SIGNATURE = "SQLite format 3\0";
 const SQLITE_HEADER_BYTES = 100;
@@ -34,15 +34,40 @@ async function hasSidecar(file: string) {
   return false;
 }
 
-export async function sqliteSnapshot(
-  cwd: string,
-  path: string,
-): Promise<SnapshotRead> {
-  const original = await checked(cwd, path);
-  const directory = dirname(original.file);
-  const before = await lstat(directory, { bigint: true });
-  const sidecarBefore = await hasSidecar(original.file);
-  const bytes = await readCheckedBytes(original);
+async function capture(cwd: string, path: string) {
+  const checkedFile = await checked(cwd, path);
+  const directory = dirname(checkedFile.file);
+  return {
+    path,
+    checkedFile,
+    directory,
+    directoryStat: await lstat(directory, { bigint: true }),
+  };
+}
+
+type SnapshotSource = Awaited<ReturnType<typeof capture>>;
+
+async function sourceChange(cwd: string, source: SnapshotSource) {
+  const file = await checked(cwd, source.path).catch(() => undefined);
+  if (!file || !sameVersion(file.stat, source.checkedFile.stat)) return "file";
+  // SQLite can create and unlink a rollback journal between both name checks.
+  const before = source.directoryStat;
+  const after = await lstat(source.directory, { bigint: true }).catch(
+    () => undefined,
+  );
+  if (
+    !after ||
+    after.dev !== before.dev ||
+    after.ino !== before.ino ||
+    after.mtimeNs !== before.mtimeNs ||
+    after.ctimeNs !== before.ctimeNs
+  )
+    return "directory";
+}
+
+async function readSource(source: SnapshotSource): Promise<SnapshotRead> {
+  const sidecarBefore = await hasSidecar(source.checkedFile.file);
+  const bytes = await readCheckedBytes(source.checkedFile);
   if (
     bytes.toString("latin1", 0, SQLITE_SIGNATURE.length) !== SQLITE_SIGNATURE
   ) {
@@ -53,7 +78,7 @@ export async function sqliteSnapshot(
     }
   }
   if (bytes.length < SQLITE_HEADER_BYTES) return { kind: "invalid" };
-  if (sidecarBefore || (await hasSidecar(original.file)))
+  if (sidecarBefore || (await hasSidecar(source.checkedFile.file)))
     return { kind: "unsafe" };
   if (bytes[18] === 2 || bytes[19] === 2) return { kind: "unsafe" };
 
@@ -77,16 +102,91 @@ export async function sqliteSnapshot(
     return { kind: "invalid" };
   }
 
-  // SQLite can create and unlink a rollback journal between both name checks.
-  const after = await lstat(directory, { bigint: true });
-  if (
-    after.dev !== before.dev ||
-    after.ino !== before.ino ||
-    after.mtimeNs !== before.mtimeNs ||
-    after.ctimeNs !== before.ctimeNs ||
-    !sameVersion((await checked(cwd, path)).stat, original.stat)
-  ) {
-    return { kind: "changed" };
-  }
   return { kind: "sqlite", bytes: Uint8Array.from(bytes).buffer };
+}
+
+export async function sqliteSnapshot(
+  cwd: string,
+  path: string,
+): Promise<SnapshotRead> {
+  const source = await capture(cwd, path);
+  const snapshot = await readSource(source);
+  return snapshot.kind === "sqlite" && (await sourceChange(cwd, source))
+    ? { kind: "changed" }
+    : snapshot;
+}
+
+export type SnapshotSide = "before" | "after";
+
+type PairReadFailure = {
+  kind: "unsafe" | "changed" | "invalid" | "unreadable" | "fileLimit";
+  side: SnapshotSide | "both";
+};
+
+export type SnapshotPairRead =
+  | { kind: "sqlite"; before: ArrayBuffer; after: ArrayBuffer }
+  | PairReadFailure;
+
+async function captureSide(
+  cwd: string,
+  path: string,
+  side: SnapshotSide,
+): Promise<{ kind: "captured"; source: SnapshotSource } | PairReadFailure> {
+  try {
+    return { kind: "captured", source: await capture(cwd, path) };
+  } catch (error) {
+    return {
+      kind:
+        error instanceof EditorFileTooLargeError ? "fileLimit" : "unreadable",
+      side,
+    };
+  }
+}
+
+async function readSide(
+  source: SnapshotSource,
+  side: SnapshotSide,
+): Promise<Extract<SnapshotRead, { kind: "sqlite" }> | PairReadFailure> {
+  try {
+    const result = await readSource(source);
+    if (result.kind === "sqlite") return result;
+    return { kind: result.kind === "text" ? "invalid" : result.kind, side };
+  } catch {
+    return { kind: "unreadable", side };
+  }
+}
+
+export async function sqliteSnapshotPair(
+  cwd: string,
+  beforePath: string,
+  afterPath: string,
+): Promise<SnapshotPairRead> {
+  const before = await captureSide(cwd, beforePath, "before");
+  if (before.kind !== "captured") return before;
+  const after = await captureSide(cwd, afterPath, "after");
+  if (after.kind !== "captured") return after;
+
+  const beforeSnapshot = await readSide(before.source, "before");
+  const afterSnapshot = await readSide(after.source, "after");
+  const [beforeChange, afterChange] = await Promise.all([
+    sourceChange(cwd, before.source),
+    sourceChange(cwd, after.source),
+  ]);
+  // A file replacement also changes its directory. Identify the actual file
+  // when both copies share the directory.
+  if (beforeChange === "file") return { kind: "changed", side: "before" };
+  if (afterChange === "file") return { kind: "changed", side: "after" };
+  if (beforeSnapshot.kind === "unsafe") return beforeSnapshot;
+  if (afterSnapshot.kind === "unsafe") return afterSnapshot;
+  if (beforeChange && afterChange) return { kind: "changed", side: "both" };
+  if (beforeChange) return { kind: "changed", side: "before" };
+  if (afterChange) return { kind: "changed", side: "after" };
+
+  if (beforeSnapshot.kind !== "sqlite") return beforeSnapshot;
+  if (afterSnapshot.kind !== "sqlite") return afterSnapshot;
+  return {
+    kind: "sqlite",
+    before: beforeSnapshot.bytes,
+    after: afterSnapshot.bytes,
+  };
 }
