@@ -23,7 +23,7 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { ChevronDown, History, Save } from "../../shared/icons.ts";
+import { AccountTree, ChevronDown, History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
@@ -31,6 +31,7 @@ import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
@@ -58,6 +59,7 @@ import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
+let nextTypeScriptModel = 0;
 export type EditorLocation = {
   line: number;
   column?: number;
@@ -79,6 +81,8 @@ export type FileEditorProps = {
   historyPoints?: readonly Point[];
   location?: EditorLocation;
   openLocation: OpenEditorLocation;
+  structureTreeOpen: boolean;
+  setStructureTreeOpen: (open: boolean) => void;
   onSave?: (text: string) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
   onNodeRunChange?: (started?: NodeRunState) => void;
@@ -86,6 +90,14 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const hasStructureTree = lang === "typescript" || lang === "javascript";
+  const structureTreeId = useId();
+  const structureTreeTrigger = useRef<HTMLButtonElement>(null);
+  const structureOpen = hasStructureTree && props.structureTreeOpen;
+  function closeStructure() {
+    props.setStructureTreeOpen(false);
+    editing.current?.focus();
+  }
   const [history, setHistory] = useState<{
     current: string;
     points: readonly Point[];
@@ -166,10 +178,15 @@ export function FileEditor(props: FileEditorProps) {
     if (!host.current) return;
     const container = host.current;
     const bufferKey = JSON.stringify([latest.current.session, path]);
+    // Monaco reserves root file:///lib.*.d.ts URIs and the TS Worker caches syntax
+    // by URI and model version. New models restart their version at 1.
+    const modelPath = hasStructureTree
+      ? `/grove-worktree/${latest.current.session}/${++nextTypeScriptModel}/${path.replace(/\.[^/.]+$/, (extension) => extension.toLowerCase())}`
+      : `/${path}`;
     const model = editor.createModel(
       latest.current.after,
       lang,
-      Uri.from({ scheme: "file", path: `/${path}` }),
+      Uri.from({ scheme: "file", path: modelPath }),
     );
     const pane = editor.create(host.current, {
       ...options,
@@ -420,7 +437,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path, clearSymbols, clearFormatting]);
+  }, [lang, path, hasStructureTree, clearSymbols, clearFormatting]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
@@ -555,6 +572,26 @@ export function FileEditor(props: FileEditorProps) {
           ))}
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {hasStructureTree && (
+          <button
+            className={editorAction}
+            type="button"
+            ref={structureTreeTrigger}
+            title={structureTreeLabel}
+            aria-expanded={structureOpen}
+            aria-controls={structureOpen ? structureTreeId : undefined}
+            onClick={(event) => {
+              if (structureOpen) closeStructure();
+              else {
+                event.currentTarget.focus();
+                props.setStructureTreeOpen(true);
+              }
+            }}
+          >
+            <AccountTree size={14} aria-hidden="true" />
+            <span className="@max-[560px]:sr-only">{structureTreeLabel}</span>
+          </button>
+        )}
         {isPnpmLockfile && (
           <button
             className={editorAction}
@@ -724,7 +761,19 @@ export function FileEditor(props: FileEditorProps) {
           </code>
         </output>
       )}
-      <div className={`${editorHost} gc-file-host`} ref={host} />
+      <div className="@container/buffer flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col @min-[640px]/buffer:flex-row-reverse">
+          {structureOpen && (
+            <FileStructureTree
+              id={structureTreeId}
+              editorRef={editing}
+              triggerRef={structureTreeTrigger}
+              close={closeStructure}
+            />
+          )}
+          <div className={`${editorHost} gc-file-host`} ref={host} />
+        </div>
+      </div>
       {formatting.panel}
       {history && (
         <FileHistory

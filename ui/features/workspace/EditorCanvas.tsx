@@ -47,6 +47,7 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const [structureTreeOpen, setStructureTreeOpen] = useState(false);
   const [nodeLaunch, refreshNodeRun] = useState<{
     session: string;
     started?: NodeRunState;
@@ -127,6 +128,8 @@ export function EditorCanvas({
               location={canvas.fileLocation}
               openLocation={canvas.openWorktreeLocation}
               split={split}
+              structureTreeOpen={structureTreeOpen}
+              setStructureTreeOpen={setStructureTreeOpen}
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;
               }}
