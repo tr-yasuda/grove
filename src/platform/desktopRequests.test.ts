@@ -236,6 +236,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     plan: [{ kind: "start", limit: 0 }],
     compareWorktrees: [sessionId, ""],
     branch: [sessionId, undefined],
+    gitRevisionRefs: [],
+    gitRevisionComparison: [sessionId, false, comment.target],
+    gitRevisionFile: [sessionId, comment.base, comment.target, "../file", null],
     changes: [sessionId, "HEAD", comment.target],
     lineOrigin: [
       sessionId,
@@ -268,6 +271,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     checkCheckpointReplacement: invalidPath,
     testSource: invalidPath,
     indentation: invalidPath,
+    gitRevisionFile: invalidPath,
     changes: invalidRevision,
     conflictFile: invalidPath,
     commitOriginPatch: invalidRevision,

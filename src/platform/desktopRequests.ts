@@ -33,6 +33,7 @@ import {
 import { z } from "zod";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
+import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
@@ -55,6 +56,7 @@ const checkoutPath = z.string().transform((path) => {
   return path;
 });
 const gitRevision = z.string().transform(revision);
+const gitRevisionChoice = z.string().transform(validateGitRevisionChoice);
 const sessionRequest = z.tuple([sessionId]);
 const fileRequest = z.tuple([sessionId, checkoutPath]);
 const reviewComment = commentSchema
@@ -320,6 +322,19 @@ const requestSchemas = {
   plan: z.tuple([planOperation]),
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
+  gitRevisionRefs: sessionRequest,
+  gitRevisionComparison: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    gitRevisionChoice,
+  ]),
+  gitRevisionFile: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    checkoutPath.nullable(),
+    checkoutPath.nullable(),
+  ]),
   changes: z.tuple([
     sessionId,
     gitRevision,

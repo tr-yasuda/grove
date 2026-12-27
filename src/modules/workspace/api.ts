@@ -14,6 +14,11 @@ import {
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import {
+  compareGitRevisions,
+  gitRevisionFile,
+  listGitRevisionRefs,
+} from "../git/revisionComparison.ts";
+import {
   commitOriginPatch,
   lineOrigin,
   type LineOrigin,
@@ -194,6 +199,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     branch: async (id: string, name: string) =>
       git.branchTip(await ownedCwd(id), name),
+    gitRevisionRefs: async (id: string) =>
+      listGitRevisionRefs(await ownedCwd(id)),
+    gitRevisionComparison: async (id: string, before: string, after: string) =>
+      compareGitRevisions(await ownedCwd(id), before, after),
+    gitRevisionFile: async (
+      id: string,
+      before: string,
+      after: string,
+      oldPath: string | null,
+      path: string | null,
+    ) => gitRevisionFile(await ownedCwd(id), before, after, oldPath, path),
     changes: async (
       id: string,
       base: string,

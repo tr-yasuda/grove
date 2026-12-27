@@ -1,20 +1,10 @@
-import { editor } from "monaco-editor/editor/editor.api.js";
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Point } from "../../../src/modules/activity/records.ts";
 import { call } from "../../shared/bridge.ts";
 import { english, ja, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { editorError } from "./editorStyles.ts";
-import { reviewLanguage } from "./languages.ts";
-import { options } from "./monaco.ts";
-import { checkpointTextFormat } from "./checkpointTextFormat.ts";
+import { ReadOnlyDiff } from "./ReadOnlyDiff.tsx";
 
 export const fileHistoryTitle = tr("ファイルの変更履歴", "File history");
 const checkpointTime = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
@@ -204,7 +194,13 @@ function CheckpointComparison({
   }
   return (
     <>
-      <HistoryDiff before={historical} after={current} language={language} />
+      <ReadOnlyDiff
+        before={historical}
+        after={current}
+        language={language}
+        originalLabel={tr("過去の本文", "Checkpoint text")}
+        modifiedLabel={tr("現在の編集内容", "Current editor text")}
+      />
       {sameContents && (
         <output className="text-grove-dim">
           {historical === current
@@ -265,70 +261,4 @@ function CheckpointComparison({
       )}
     </>
   );
-}
-
-function HistoryDiff({
-  before,
-  after,
-  language,
-}: {
-  before: string;
-  after: string;
-  language: string;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const originalLabel = tr("過去の本文", "Checkpoint text");
-  const modifiedLabel = tr("現在の編集内容", "Current editor text");
-  const originalFormat = useMemo(() => formatDescription(before), [before]);
-  const modifiedFormat = useMemo(() => formatDescription(after), [after]);
-  useLayoutEffect(() => {
-    if (!host.current) return;
-    const diff = editor.createDiffEditor(host.current, {
-      ...options,
-      readOnly: true,
-      originalEditable: false,
-      originalAriaLabel: originalLabel,
-      modifiedAriaLabel: modifiedLabel,
-      ignoreTrimWhitespace: false,
-      renderOverviewRuler: false,
-      renderSideBySideInlineBreakpoint: 680,
-    });
-    const original = editor.createModel(before, reviewLanguage(language));
-    const modified = editor.createModel(after, reviewLanguage(language));
-    const comparison = diff.createViewModel({ original, modified });
-    diff.setModel(comparison);
-    return () => {
-      diff.setModel(null);
-      // Cancel pending worker requests before releasing their text models.
-      comparison.dispose();
-      diff.dispose();
-      original.dispose();
-      modified.dispose();
-    };
-  }, [before, after, language, originalLabel, modifiedLabel]);
-  return (
-    <div className="@container flex min-h-0 flex-1 flex-col rounded border border-grove-line">
-      <div className="flex gap-2 border-b border-grove-line px-2 py-1 text-xs text-grove-dim @min-[680px]:grid @min-[680px]:grid-cols-2">
-        <span>
-          {originalLabel} · {originalFormat}
-        </span>
-        <span aria-hidden="true" className="@min-[680px]:hidden">
-          →
-        </span>
-        <span>
-          {modifiedLabel} · {modifiedFormat}
-        </span>
-      </div>
-      <div ref={host} className="min-h-0 flex-1" />
-    </div>
-  );
-}
-
-function formatDescription(text: string) {
-  const { bom, ending } = checkpointTextFormat(text);
-  const lineEndings =
-    ending === "mixed"
-      ? tr("改行が混在", "mixed endings")
-      : (ending ?? tr("改行なし", "no line endings"));
-  return `${lineEndings} · ${bom ? tr("BOM あり", "BOM") : tr("BOM なし", "no BOM")}`;
 }
