@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { gradleFiles } from "./gradleDependencies.ts";
 import {
   buildTool,
   installedTypeScriptLauncher,
@@ -16,12 +17,6 @@ import {
   type ModuleDirectory,
 } from "./moduleTarget.ts";
 
-const gradleFiles = [
-  "build.gradle",
-  "build.gradle.kts",
-  "settings.gradle",
-  "settings.gradle.kts",
-];
 const composeFiles = [
   "docker-compose.yml",
   "docker-compose.yaml",
@@ -244,7 +239,8 @@ export function presentJob({
     group,
     command,
     script,
-    ...(modulePath && { modulePath, moduleVersion }),
+    ...(modulePath && { modulePath }),
+    ...(moduleVersion && { moduleVersion }),
   };
 }
 
