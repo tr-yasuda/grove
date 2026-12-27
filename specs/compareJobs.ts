@@ -16,6 +16,8 @@ typecheckQuint(file);
 const cases: { expression: string; actual: boolean | number }[] = [
   { expression: "stable(false)", actual: true },
   { expression: "stable(true)", actual: false },
+  { expression: "screenshotStable(false)", actual: true },
+  { expression: "screenshotStable(true)", actual: false },
 ];
 const flags = [true, false];
 for (const different of flags)
@@ -134,6 +136,82 @@ try {
         actual: 1 + outcomes.findIndex((state) => state === row?.state),
       });
     }
+  const path = "output/capture.png";
+  const target = "a".repeat(40);
+  const png = (version: number) => ({
+    status: "saved" as const,
+    width: 1,
+    height: 1,
+    png: Uint8Array.of(version),
+  });
+  for (const [index, state] of outcomes.entries())
+    for (const approved of flags)
+      for (const absent of flags)
+        for (const sameCheckout of flags)
+          for (const validPng of flags)
+            for (const expired of flags) {
+              const child = `screenshot-${cases.length}`;
+              const session = (id: string) => ({
+                id,
+                name: id,
+                repo: "repo",
+                cwd: id,
+                base: "base",
+                state: "running" as const,
+                archived: 0,
+              });
+              store.add(session(child));
+              const compare = store.db
+                .prepare(`INSERT INTO job_comparisons(child,source,batch,side,target,command,created)
+                VALUES(?,?,?,?,?,'test',0)`);
+              compare.run(child, child, child, 1, target);
+              const request = store.db.prepare(
+                `INSERT INTO job_comparison_screenshots(child,path,status) VALUES(?,?,?)`,
+              );
+              if (approved) request.run(child, path, "requested");
+              const sibling = child + "-other-side";
+              store.add(session(sibling));
+              compare.run(sibling, child, child, 0, target);
+              if (expired) request.run(sibling, path, "expired");
+              const actualCapture = store.db.prepare(
+                "SELECT png FROM job_comparison_screenshots WHERE child=?",
+              );
+              const evidence = {
+                command: "test",
+                revision: sameCheckout ? target : "b".repeat(40),
+                locations: [],
+              };
+              const capture = !absent
+                ? { status: "exists" as const }
+                : validPng
+                  ? png(1)
+                  : { status: "invalid" as const };
+              store.finish(child, state, [], undefined, undefined, evidence, {
+                batch: child,
+                path,
+                capture,
+              });
+              const first = actualCapture.get(child)?.png;
+              cases.push({
+                expression: `saveScreenshot(true,${approved},${absent},${index + 1},${sameCheckout},${validPng},${expired})`,
+                actual: first instanceof Uint8Array && first[0] === 1,
+              });
+              store.transition(child, "start");
+              store.finish(
+                child,
+                "completed",
+                [],
+                undefined,
+                undefined,
+                { ...evidence, revision: target },
+                { batch: child, path, capture: png(2) },
+              );
+              const later = actualCapture.get(child)?.png;
+              cases.push({
+                expression: `screenshotTerminal(${index + 1},${first instanceof Uint8Array ? 1 : 0},2,false)`,
+                actual: later instanceof Uint8Array ? later[0] : 0,
+              });
+            }
 } finally {
   store.db.close();
 }
@@ -141,7 +219,8 @@ const output = quintLines(
   file + "::CompareJobs",
   ...cases.map((row) => row.expression),
 );
-assert.equal(cases.length, 91);
+assert.equal(cases.length, 285);
+process.stdout.write(`比較の実装照合 ${cases.length} 通り\n`);
 assert.equal(output.length, cases.length);
 cases.forEach(({ expression, actual }, i) =>
   assert.equal(output[i], String(actual), expression),

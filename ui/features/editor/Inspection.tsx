@@ -20,11 +20,16 @@ export function useInspection(
   sessionId: string,
   path: string,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
+  eslintFix: { mixedOrCr: boolean; allowFix: boolean },
 ) {
   const [issues, report] = useState<editor.IMarker[]>([]);
   const [visible, setIssuesVisible] = useState(false);
-  const eslint = useEslintCheck(sessionId, path, pane, () =>
-    setIssuesVisible(true),
+  const eslint = useEslintCheck(
+    sessionId,
+    path,
+    pane,
+    () => setIssuesVisible(true),
+    eslintFix,
   );
   const kotlin = useKotlinCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),

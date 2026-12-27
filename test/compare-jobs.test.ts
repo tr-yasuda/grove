@@ -87,10 +87,20 @@ it(
     context.onTestFinished(() => {
       spy.mockRestore();
     });
-    await service.api.compareJobs(source.id, before, after, job.key);
+    const batch = await service.api.compareJobs(
+      source.id,
+      before,
+      after,
+      job.key,
+      "runs.png",
+    );
     await vi.waitFor(() => expect(service.tasks.size).toBe(0), {
       timeout: 20000,
     });
+    expect(service.api.jobComparisonScreenshots(source.id, batch)).toEqual([
+      { side: 0, status: "requested" },
+      { side: 1, status: "requested" },
+    ]);
     const rows = service.api.jobComparisons(source.id);
     expect(rows).toHaveLength(2);
     expect(spy).toHaveBeenCalledTimes(2);

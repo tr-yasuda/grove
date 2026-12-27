@@ -4,6 +4,7 @@ import { CompareJobs } from "./CompareJobs.tsx";
 import { CoverageReport } from "./CoverageReport.tsx";
 import { GradleDependencies } from "./GradleDependencies.tsx";
 import { PnpmAuditReport } from "./PnpmAuditReport.tsx";
+import { SarifReport } from "./SarifReport.tsx";
 import { XmlTestReport } from "./XmlTestReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
@@ -66,6 +67,7 @@ export function RunTasks({
       <CoverageReport key={id} id={id} />
       <XmlTestReport key={`xml-report-${id}`} id={id} />
       <PnpmAuditReport key={`pnpm-audit-${id}`} id={id} />
+      <SarifReport key={`sarif-${id}`} id={id} points={points} />
       {quint && (
         <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
       )}

@@ -13,6 +13,7 @@ export const tr = (ja: string, en: string) => (english ? en : ja);
 const labels = new Map(
   Object.entries({
     "Run tasks": "ビルド・テスト",
+    "Spring cron preview": "Spring cron の実行予定",
     "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",
     "Find in worktree": "作業ツリー内を検索",
@@ -26,6 +27,7 @@ const labels = new Map(
     "Toggle terminal": "ターミナルの表示切り替え",
     Files: "ファイル",
     "Recent files": "最近開いたファイル",
+    "Open JFR recording": "JFR 記録を開く",
     "Recent locations": "最近の位置",
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
