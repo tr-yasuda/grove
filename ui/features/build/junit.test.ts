@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { parseJUnitReport } from "./junit.ts";
+import { parseXmlTestReport } from "./parseTestReport.ts";
 
 it("JUnit XMLの失敗・エラー・スキップと再試行を区別する", () => {
-  const report = parseJUnitReport(`<testsuites>
+  const report = parseXmlTestReport(`<testsuites>
     <testsuite name="example.TotalsTest">
       <testcase name="calculates totals" classname="example.TotalsTest"/>
       <testcase name="rejects negatives">
@@ -66,12 +66,12 @@ it("DOCTYPEをパースする前に拒否し、例外内の同じ字面は表示
   try {
     const external =
       '<!DOCTYPE testsuite SYSTEM "https://example.invalid/report.dtd"><testsuite/>';
-    expect(parseJUnitReport(external)).toEqual({
+    expect(parseXmlTestReport(external)).toEqual({
       error: "untrustedDeclaration",
     });
     expect(parseFromString).not.toHaveBeenCalled();
     expect(
-      parseJUnitReport(`<testsuite>
+      parseXmlTestReport(`<testsuite>
       <!-- <!DOCTYPE test> -->
       <testcase name="source"><failure><![CDATA[<!DOCTYPE test>]]></failure></testcase>
     </testsuite>`),
@@ -83,12 +83,12 @@ it("DOCTYPEをパースする前に拒否し、例外内の同じ字面は表示
 
 it("XMLが途中で切れた場合とJUnit XML以外のファイルを拒否する", () => {
   expect(
-    parseJUnitReport('<testsuite><testcase name="not completed"/>'),
+    parseXmlTestReport('<testsuite><testcase name="not completed"/>'),
   ).toEqual({
     error: "invalid",
   });
   expect(
-    parseJUnitReport(
+    parseXmlTestReport(
       '<coverage><testcase name="not a test report"/></coverage>',
     ),
   ).toEqual({
@@ -100,13 +100,13 @@ it("パース前の容量と読み込むテストケース・例外の件数を�
   const input = `<testsuite><!--${"a".repeat(1024 * 1024)}--></testsuite>`;
   const parseFromString = vi.spyOn(DOMParser.prototype, "parseFromString");
   try {
-    expect(parseJUnitReport(input)).toEqual({ error: "tooLarge" });
+    expect(parseXmlTestReport(input)).toEqual({ error: "tooLarge" });
     expect(parseFromString).not.toHaveBeenCalled();
   } finally {
     parseFromString.mockRestore();
   }
   expect(
-    parseJUnitReport(
+    parseXmlTestReport(
       `<testsuite>${'<testcase name="case"><failure/></testcase>'.repeat(2501)}</testsuite>`,
     ),
   ).toEqual({ error: "tooLarge" });
@@ -114,7 +114,7 @@ it("パース前の容量と読み込むテストケース・例外の件数を�
 
 it("集計上のエラーに対応するケースがないことを保持する", () => {
   expect(
-    parseJUnitReport(`<testsuites tests="2" errors="1">
+    parseXmlTestReport(`<testsuites tests="2" errors="1">
       <testsuite name="Example" tests="2" errors="1"><testcase name="recorded test"/></testsuite>
     </testsuites>`),
   ).toMatchObject({ countMismatch: true, tests: [{ name: "recorded test" }] });
@@ -128,7 +128,7 @@ it.each([
   "Gradleの試行単位の集計との件数差を保持する (%s)",
   (details, status, failures, skipped) => {
     expect(
-      parseJUnitReport(`<testsuite name="Example" tests="2" failures="${failures}" skipped="${skipped}">
+      parseXmlTestReport(`<testsuite name="Example" tests="2" failures="${failures}" skipped="${skipped}">
       <testcase name="recorded test">${details}</testcase>
     </testsuite>`),
     ).toMatchObject({ countMismatch: true, tests: [{ status }] });
@@ -136,7 +136,7 @@ it.each([
 );
 
 it("Node.jsのTODOに併記された例外を保持し、TODOを失敗に数えない", () => {
-  const report = parseJUnitReport(`<testsuites>
+  const report = parseXmlTestReport(`<testsuites>
     <testcase name="planned" classname="test" failure="planned failure">
       <skipped type="todo" message="waiting for fix"/>
       <failure type="testCodeFailure" message="planned failure">at todo.test.mjs:2:60</failure>
@@ -168,7 +168,7 @@ it("Node.jsのTODOに併記された例外を保持し、TODOを失敗に数え�
 
 it("GoogleTestで無効にした未実行のテストを成功に数えない", () => {
   const report =
-    parseJUnitReport(`<testsuites tests="2" failures="0" disabled="1" errors="0">
+    parseXmlTestReport(`<testsuites tests="2" failures="0" disabled="1" errors="0">
     <testsuite name="SuccessfulTest" tests="1" failures="0" disabled="0" skipped="0" errors="0">
       <testcase name="Succeeds" status="run" result="completed" classname="SuccessfulTest"/>
     </testsuite>
