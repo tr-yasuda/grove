@@ -95,6 +95,7 @@ NixOS で開発する場合は先に `nix-shell` を実行する。nixpkgs の E
 
 「ビルド・テスト」の **カバレッジレポート** で、[LCOV の未実行行](docs/lcov.md)や [JaCoCo XML の未実行行、部分実行行、分岐](docs/jacoco.md)を確認できます。
 **XML テストレポート** では、作業ツリーに生成された JUnit と TestNG の結果を開き、失敗や例外を確認できます。[XML レポートの読み込み方](docs/junit-report.md)
+**pnpm 監査レポート** では、保存済みの指摘から影響を受ける版、修正版情報、依存経路を確認できます。[pnpm 監査レポートの読み込み方](docs/pnpm-audit-report.md)
 
 ## キーボード
 
@@ -121,6 +122,8 @@ NixOS で開発する場合は先に `nix-shell` を実行する。nixpkgs の E
 テスト名は日本語で、操作の条件と期待する結果を書く。プロトコルの識別子や外部ツールの出力は原文のまま扱う。
 
 `pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
+
+新しいブラウザー試験は `test/*.e2e.ts` に置く。ビルド後に `pnpm run e2e` を実行すると、既存の試験に続いて Node.js がファイルごとに別プロセスで1件ずつ実行する。
 
 [本番依存](docs/package-ui.md)と[開発・テスト用依存](docs/package-tools.md)の使い方、公式資料、互換APIを残した理由を記録している。
 
