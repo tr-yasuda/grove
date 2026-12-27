@@ -162,7 +162,8 @@ function SourcePanel({
   const [batch, setBatch] = useState("");
   const [board, setBoard] = useState<Board>();
   const [busy, setBusy] = useState(false);
-  const [operationError, setOperationError] = useState("");
+  const [operationFailed, setOperationFailed] = useState(false);
+  const [boardFailed, setBoardFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
@@ -180,33 +181,33 @@ function SourcePanel({
       active = false;
     };
   }, [source.id, refresh]);
-  async function perform(action: () => Promise<string>) {
+  const groups = index?.groups ?? [];
+  const selected = batch || groups[0]?.id || "";
+  async function perform(action?: () => Promise<string>) {
     if (busy) return;
+    if (!action && (indexFailed || !selected)) {
+      setRefresh((value) => value + 1);
+      return;
+    }
     setBusy(true);
-    setOperationError("");
+    setBoardFailed(false);
     setBoard(undefined);
     try {
-      const id = await action();
+      const id = action ? await action() : selected;
+      if (action) setOperationFailed(false);
       setBatch(id);
-      setBoard(await call("candidateBoard", id));
+      try {
+        setBoard(await call("candidateBoard", id));
+      } catch {
+        setBoardFailed(true);
+      }
     } catch {
-      setOperationError(
-        tr(
-          "結果を確認できません。再実行の前に比較履歴、セッション、作成の復旧記録を確認してください。",
-          "Couldn't verify the result. Before retrying, check comparison history, sessions and recovery records.",
-        ),
-      );
+      setOperationFailed(true);
     } finally {
       setRefresh((value) => value + 1);
       setBusy(false);
     }
   }
-  const groups = index?.groups ?? [];
-  const selected = batch || groups[0]?.id;
-  const error =
-    operationError ||
-    (indexFailed &&
-      tr("開始版を取得できません。", "Could not load checkpoints."));
   const points = new Map<string, string>();
   for (const point of index?.points ?? [])
     if (!points.has(point.rev))
@@ -221,10 +222,11 @@ function SourcePanel({
           className="min-w-0 max-w-full flex-1"
           aria-label={tr("比較履歴", "Comparison history")}
           disabled={busy}
-          value={selected ?? ""}
+          value={selected}
           onChange={(event) => {
             setBatch(event.target.value);
             setBoard(undefined);
+            setBoardFailed(false);
           }}
         >
           {!groups.length && (
@@ -236,15 +238,7 @@ function SourcePanel({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            selected
-              ? perform(async () => selected)
-              : setRefresh((value) => value + 1)
-          }
-        >
+        <button type="button" disabled={busy} onClick={() => perform()}>
           {tr("比較を更新", "Refresh comparison")}
         </button>
       </div>
@@ -329,7 +323,34 @@ function SourcePanel({
         </button>
       </details>
       {busy && <output>{tr("処理中…", "Working…")}</output>}
-      {error && <p role="alert">{error}</p>}
+      {(operationFailed || boardFailed || indexFailed) && (
+        <div role="alert">
+          {operationFailed && (
+            <p>
+              {tr(
+                "結果を確認できません。再実行の前に比較履歴、セッション、作成の復旧記録を確認してください。",
+                "Couldn't verify the result. Before retrying, check comparison history, sessions and recovery records.",
+              )}
+            </p>
+          )}
+          {boardFailed && (
+            <p>
+              {tr(
+                "選択した比較を取得できません。",
+                "Could not load the selected comparison.",
+              )}
+            </p>
+          )}
+          {indexFailed && (
+            <p>
+              {tr(
+                "比較履歴と開始版を取得できません。",
+                "Could not load comparison history and checkpoints.",
+              )}
+            </p>
+          )}
+        </div>
+      )}
       {board && (
         <Comparison
           board={board}
