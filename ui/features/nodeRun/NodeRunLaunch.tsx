@@ -265,6 +265,12 @@ function LaunchDialog({
                 label={tr("引数", "Arguments")}
                 value={JSON.stringify(preview.args)}
               />
+              {preview.mode === "cpu" && (
+                <LaunchDetail
+                  label={tr("モード", "Mode")}
+                  value={tr("CPU 計測", "CPU profiling")}
+                />
+              )}
               {preview.mode === "debug" && (
                 <>
                   <LaunchDetail
@@ -281,6 +287,14 @@ function LaunchDialog({
                 </>
               )}
             </dl>
+            {preview.mode === "cpu" && (
+              <p className="text-grove-dim">
+                {tr(
+                  "短時間で終了する実行向けです。Node.js のメインスレッドを exit イベントまで計測し、サンプルの蓄積に伴ってメモリ使用量が増えます。",
+                  "Use this mode for short runs. It samples the Node.js main thread until the exit event, and memory use grows as samples accumulate.",
+                )}
+              </p>
+            )}
             {preview.pauseOnExceptions === "uncaught" && (
               <p className="text-grove-dim">
                 {tr(
@@ -312,12 +326,16 @@ function LaunchDialog({
                 value={mode}
                 onChange={(event) =>
                   setMode(
-                    event.currentTarget.value === "debug" ? "debug" : "run",
+                    event.currentTarget.value === "debug" ||
+                      event.currentTarget.value === "cpu"
+                      ? event.currentTarget.value
+                      : "run",
                   )
                 }
               >
                 <option value="run">{tr("実行", "Run")}</option>
                 <option value="debug">{tr("デバッグ", "Debug")}</option>
+                <option value="cpu">{tr("CPU 計測", "CPU profiling")}</option>
               </select>
             </label>
             <label className="grid gap-1">
