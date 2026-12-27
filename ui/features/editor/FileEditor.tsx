@@ -1,3 +1,4 @@
+import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import type { Point } from "../../../src/modules/activity/records.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
@@ -86,6 +87,7 @@ export type FileEditorProps = {
   path: string;
   after: string;
   projectFiles?: readonly string[];
+  projectRevision?: string;
   historyPoints?: readonly Point[];
   location?: EditorLocation;
   openLocation: OpenEditorLocation;
@@ -491,6 +493,16 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [lang, path, clearSymbols, clearFormatting]);
+  useLayoutEffect(() => {
+    const model = editing.current?.getModel();
+    if (!model || (lang !== "typescript" && lang !== "javascript")) return;
+    return monitorTypeScriptDiagnostics(
+      model,
+      props.session,
+      path,
+      props.projectFiles,
+    );
+  }, [lang, path, props.session, props.projectFiles, props.projectRevision]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
