@@ -117,16 +117,18 @@ test("同じモック URL から .http で成功と障害の JSON を受け取�
       const url = await urlField.inputValue();
       assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/orders$/);
 
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
       await mock
         .getByRole("button", { name: "URL をコピー", exact: true })
         .click();
-      const clipboard = mock.getByText(
-        /URL をコピーしました|URL を選択しました/,
+      await mock.getByText(/URL をコピーしました/).waitFor();
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        url,
       );
-      await clipboard.waitFor();
       const modifier = process.platform === "darwin" ? "Meta" : "Control";
-      if ((await clipboard.textContent())?.includes("選択"))
-        await page.keyboard.press(`${modifier}+c`);
       await page.keyboard.press("Escape");
       await mock.waitFor({ state: "hidden" });
       assert(
@@ -173,7 +175,13 @@ test("同じモック URL から .http で成功と障害の JSON を受け取�
         .getByRole("alert")
         .filter({ hasText: /有効な JSON/ })
         .waitFor();
-      await mock.getByText("実行中 · HTTP 200", { exact: true }).waitFor();
+      const runningStatus = mock
+        .getByRole("status")
+        .filter({ hasText: "実行中" });
+      assert.equal(await runningStatus.innerText(), "実行中 · HTTP 200");
+      await mock.getByText("URL をコピーしました", { exact: true }).waitFor();
+      if (screenshots)
+        await page.screenshot({ path: `${screenshots}-ja-copy.png` });
       await jsonField.fill(failedBody);
       await update.click();
       await mock.getByText("実行中 · HTTP 503", { exact: true }).waitFor();

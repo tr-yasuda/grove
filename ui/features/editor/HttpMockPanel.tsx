@@ -240,7 +240,6 @@ export function HttpMockPanel({
                       `Running · HTTP ${mock.route.status}`,
                     )
                   : tr("停止中", "Stopped")}
-              {copied && tr(" · URL をコピーしました", " · URL copied")}
             </output>
             {mock && (
               <>
@@ -267,24 +266,29 @@ export function HttpMockPanel({
         )}
       </div>
       {mock && (
-        <div className="mb-2 flex flex-wrap items-end gap-2">
-          <label className="min-w-36 flex-1">
-            {tr("モック URL", "Mock URL")}
-            <input
-              ref={urlField}
-              readOnly
-              className={`${field} w-full font-mono`}
-              value={url}
-            />
-          </label>
-          <button
-            type="button"
-            className={editorAction}
-            disabled={pending}
-            onClick={() => void copyUrl()}
-          >
-            {tr("URL をコピー", "Copy URL")}
-          </button>
+        <div className="mb-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-36 flex-1">
+              {tr("モック URL", "Mock URL")}
+              <input
+                ref={urlField}
+                readOnly
+                className={`${field} w-full font-mono`}
+                value={url}
+              />
+            </label>
+            <button
+              type="button"
+              className={editorAction}
+              disabled={pending}
+              onClick={() => void copyUrl()}
+            >
+              {tr("URL をコピー", "Copy URL")}
+            </button>
+          </div>
+          <output className="block text-grove-dim">
+            {copied && tr("URL をコピーしました", "URL copied")}
+          </output>
         </div>
       )}
       {state.kind === "loading" && (
