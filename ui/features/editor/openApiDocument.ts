@@ -1,4 +1,9 @@
 import { parseDocument } from "yaml";
+import {
+  PATH_PARAMETER,
+  SCALAR_TYPES,
+  type RequestDraftParameter,
+} from "./httpDraft.ts";
 
 type RecordValue = Record<string, unknown>;
 const METHODS = [
@@ -15,17 +20,10 @@ const MAX_OPENAPI_BYTES = 512 * 1024;
 export const MAX_EXPANDED_PARAMETERS = 16_384;
 export const MAX_OPENAPI_ENTRIES = 2_048;
 
-const SCALAR_TYPES = ["string", "boolean", "integer", "number"] as const;
-export const PATH_PARAMETER = /\{([^{}/]+)\}/g;
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 
-export type OpenApiParameter = {
-  name: string;
-  location: "path" | "query";
-  type: (typeof SCALAR_TYPES)[number];
-};
 type DraftRequirements =
-  | { parameters: OpenApiParameter[]; problem?: never }
+  | { parameters: RequestDraftParameter[]; problem?: never }
   | { problem: DraftProblem; parameters?: never };
 export type OpenApiOperation = {
   method: (typeof METHODS)[number];
@@ -265,7 +263,7 @@ function draftRequirements(
   if (/[{}]/.test(path.replace(PATH_PARAMETER, "")))
     return { problem: "parameters" };
 
-  const parameters: OpenApiParameter[] = [];
+  const parameters: RequestDraftParameter[] = [];
   for (const { name, location, definition } of definitions) {
     if (location === "path") {
       if (definition.required !== true || !placeholders.delete(name))
