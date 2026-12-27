@@ -172,7 +172,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.textmate                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.vue                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.yaml                    | 中核・部分対応 | 構文診断                                             |
-| org.jetbrains.security.package-checker        | 中核・未実装   | 実装・検査・レビューの往復に必要                     |
+| org.jetbrains.security.package-checker        | 中核・部分対応 | 保存済みの pnpm audit レポートを確認                 |
 | org.toml.lang                                 | 中核・部分対応 | 構文診断                                             |
 | tanvd.grazi                                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | training                                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
