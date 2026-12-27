@@ -156,7 +156,10 @@ export class JavaRuns {
         const source = await this.verifiedSource(run, approval);
         if (!source) return;
         try {
-          staging = await stageJavaSource(source.fileName, source.content);
+          staging = await stageJavaSource(source.fileName, source.content, {
+            worktree: preview.cwd,
+            repository: approval.repository,
+          });
         } catch {
           failure = "process";
           return;

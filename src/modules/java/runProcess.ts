@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import type {
@@ -16,12 +16,31 @@ import { javaEnvironment } from "./runTarget.ts";
 
 const JAVA_START_TIMEOUT_MS = 35_000;
 const MAX_JAVA_OUTPUT_UNITS = 32 * 1024;
-export async function stageJavaSource(fileName: string, content: string) {
-  const temporary = tmpdir();
-  // A classpath entry containing the platform separator would add other directories.
-  const staging = await mkdtemp(
-    join(temporary.includes(delimiter) ? "/tmp" : temporary, "grove-java-run-"),
-  );
+export async function stageJavaSource(
+  fileName: string,
+  content: string,
+  { worktree, repository }: { worktree: string; repository: string },
+) {
+  const [configuredRoot, worktreeRoot, repositoryRoot] = await Promise.all([
+    realpath(tmpdir()),
+    realpath(worktree),
+    realpath(repository),
+  ]);
+  const canStageIn = (directory: string) =>
+    // A classpath entry containing the platform separator would add other directories.
+    !directory.includes(delimiter) &&
+    [worktreeRoot, repositoryRoot].every((checkout) => {
+      const path = relative(checkout, directory);
+      return isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`);
+    });
+  const temporaryRoot = canStageIn(configuredRoot)
+    ? configuredRoot
+    : await realpath("/tmp");
+  if (!canStageIn(temporaryRoot))
+    throw Error(
+      "作業ツリーと元のリポジトリの外に Java の一時ディレクトリを用意してください。",
+    );
+  const staging = await mkdtemp(join(temporaryRoot, "grove-java-run-"));
   try {
     await mkdir(join(staging, "source"));
     await writeFile(join(staging, "source", fileName), content);

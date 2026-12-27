@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, vi, type TestContext } from "vitest";
 import type {
@@ -143,6 +151,60 @@ test(
     );
   },
 );
+
+for (const location of [
+  "元のリポジトリ",
+  "作業ツリーへのリンク",
+  "実パスに区切り文字があるリンク",
+  "元のリポジトリと名前が似た別ディレクトリ",
+] as const) {
+  test(
+    `一時保存先が ${location} のときに実パスを検査してから Java を起動する`,
+    { skip, timeout: 35000 },
+    async (context) => {
+      const content = `package example;
+import java.nio.file.Path;
+public class Example {
+  public static void main(String[] args) throws Exception {
+    System.out.println(Path.of(System.getProperty("java.class.path")).toRealPath());
+  }
+}
+`;
+      const { request, session, prepare, phase, scratch } = await fixture(
+        context,
+        content,
+      );
+      const systemTemporary = await realpath("/tmp");
+      const externalTemporary = join(scratch, "repo-temporary");
+      let requested = session.repo;
+      if (location === "作業ツリーへのリンク") {
+        const pathInsideWorktree = join(session.cwd, "temporary");
+        await mkdir(pathInsideWorktree);
+        requested = join(scratch, "worktree-temporary");
+        await symlink(pathInsideWorktree, requested);
+      } else if (location === "実パスに区切り文字があるリンク") {
+        const pathWithSeparator = join(scratch, "classpath:temporary");
+        await mkdir(pathWithSeparator);
+        requested = join(scratch, "linked-temporary");
+        await symlink(pathWithSeparator, requested);
+      } else if (location === "元のリポジトリと名前が似た別ディレクトリ") {
+        await mkdir(externalTemporary);
+        requested = externalTemporary;
+      }
+      vi.stubEnv("TMPDIR", requested);
+      const launch = await prepare();
+      assert.equal(request("startJavaRun", session.id, launch.approval), true);
+      const result = await phase("finished");
+      assert.equal(result.exitCode, 0, result.stderr);
+      const staging = dirname(result.stdout.trim());
+      const approvedTemporary =
+        requested === externalTemporary
+          ? await realpath(externalTemporary)
+          : systemTemporary;
+      assert.equal(dirname(staging), approvedTemporary);
+    },
+  );
+}
 
 test(
   "アーカイブしたセッションを戻しても以前の起動確認を再利用できない",
