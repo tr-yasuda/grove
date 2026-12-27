@@ -11,6 +11,7 @@ import {
   type LineEndings,
 } from "./lineEndings.ts";
 import { trackCursor } from "./cursor.ts";
+import { matchExcerpt } from "./locationExcerpt.ts";
 import { UnchangedFileError } from "./saveBuffer.ts";
 import {
   editor,
@@ -18,7 +19,14 @@ import {
   KeyMod,
   Uri,
 } from "monaco-editor/editor/editor.api.js";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
@@ -60,6 +68,8 @@ import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
+const RECENT_EDIT_VERSIONS = 1024;
+export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
   column?: number;
@@ -82,7 +92,8 @@ export type FileEditorProps = {
   historyPoints?: readonly Point[];
   location?: EditorLocation;
   openLocation: OpenEditorLocation;
-  onSave?: (text: string) => Promise<void>;
+  onSave?: (text: string, position?: EditorPoint) => Promise<void>;
+  viewPosition?: Ref<() => EditorPoint | undefined>;
   onDirty?: (dirty: boolean) => void;
   onJavaRunChange?: () => void;
   onNodeRunChange?: (started?: NodeRunState) => void;
@@ -105,7 +116,7 @@ export function FileEditor(props: FileEditorProps) {
   const [error, setError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
-  const [excerptVisible, showExcerpt] = useState(false);
+  const [visibleExcerpt, showExcerpt] = useState<EditorLocation["excerpt"]>();
   const [multiCursorOpen, setMultiCursorOpen] = useState(false);
   const [cursorCount, setCursorCount] = useState(1);
   const multiCursorPanel = useId();
@@ -130,6 +141,27 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const viewed = useRef(false);
+  function markViewed() {
+    viewed.current = true;
+  }
+  useImperativeHandle(
+    props.viewPosition,
+    () => () => {
+      if (!viewed.current) return;
+      const pane = editing.current;
+      const position = pane?.getPosition();
+      if (!pane || !position) return;
+      const ranges = pane.getVisibleRanges();
+      if (
+        ranges.length &&
+        !ranges.some((range) => range.containsPosition(position))
+      )
+        return { line: ranges[0].startLineNumber, column: 1 };
+      return { line: position.lineNumber, column: position.column };
+    },
+    [],
+  );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(props.session, path, editing);
   const symbols = useFileSymbols(
@@ -182,6 +214,8 @@ export function FileEditor(props: FileEditorProps) {
       multiCursorLimit: MAX_EDITOR_CURSORS,
     });
     editing.current = pane;
+    viewed.current = false;
+    const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
     function endComposition() {
       delete container.dataset.editorComposing;
@@ -278,7 +312,7 @@ export function FileEditor(props: FileEditorProps) {
     function update() {
       callbacks.current.closePreview();
       clearSymbols();
-      showExcerpt(false);
+      showExcerpt(undefined);
       mark(false);
       sequence++;
       clearTimeout(pending);
@@ -289,13 +323,32 @@ export function FileEditor(props: FileEditorProps) {
       else pending = setTimeout(checkpoint, DRAFT_DEBOUNCE_MS);
       reportDirty(!atCleanVersion || saveUnconfirmed);
     }
-    const listener = model.onDidChangeContent(() => {
-      callbacks.current.clearEslint();
-      clearFormatting();
-      callbacks.current.clearInspection();
-      if (!normalized) setEndings(modelEndings(model));
-      update();
-    });
+    const editPositions = new Map<number, EditorPoint>();
+    const listener = model.onDidChangeContent(
+      ({ changes, isUndoing, isRedoing }) => {
+        // Monaco orders concurrent edits from the end of the document.
+        const firstChange = changes.at(-1);
+        if (firstChange && !isUndoing && !isRedoing) {
+          const position = model.validatePosition({
+            lineNumber: firstChange.range.startLineNumber,
+            column: firstChange.range.startColumn,
+          });
+          editPositions.set(model.getAlternativeVersionId(), {
+            line: position.lineNumber,
+            column: position.column,
+          });
+          if (editPositions.size > RECENT_EDIT_VERSIONS) {
+            const oldest = editPositions.keys().next().value;
+            if (oldest !== undefined) editPositions.delete(oldest);
+          }
+        }
+        callbacks.current.clearEslint();
+        clearFormatting();
+        callbacks.current.clearInspection();
+        if (!normalized) setEndings(modelEndings(model));
+        update();
+      },
+    );
     async function persist() {
       const write = latest.current.onSave;
       if (!write || pendingSaveText !== undefined || !changed) return;
@@ -326,7 +379,23 @@ export function FileEditor(props: FileEditorProps) {
       setBusy(true);
       setError("");
       try {
-        await write(text);
+        // Undo restores an earlier alternative version and its surviving edit.
+        let position =
+          text !== expected && version > cleanVersion
+            ? editPositions.get(version)
+            : undefined;
+        if (!position && expected !== text) {
+          // Versions older than the saved model or tracking limit can still be
+          // saved after Undo. Use a location where the saved text really differs.
+          let offset = 0;
+          const sharedLength = Math.min(expected.length, text.length);
+          while (offset < sharedLength && expected[offset] === text[offset])
+            offset++;
+          const bom = offset > 0 && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+          const changedAt = model.getPositionAt(offset - bom);
+          position = { line: changedAt.lineNumber, column: changedAt.column };
+        }
+        await write(text, position);
         uncertainSaveText = undefined;
         pendingSaveText = undefined;
         expected = text;
@@ -414,6 +483,7 @@ export function FileEditor(props: FileEditorProps) {
       cursor.current = undefined;
       editing.current = null;
       listener.dispose();
+      textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
       compositionStart.dispose();
@@ -447,10 +517,16 @@ export function FileEditor(props: FileEditorProps) {
       editor.EditorOption.stopRenderingLineAfter,
     );
     const hidden =
-      !!location.excerpt &&
       renderLimit >= 0 &&
-      position.column - 1 + location.excerpt.match.length > renderLimit;
-    showExcerpt(hidden);
+      position.column - 1 + (location.excerpt?.match.length ?? 1) > renderLimit;
+    let excerpt = location.excerpt;
+    if (hidden && !excerpt) {
+      const text = pane.getModel()?.getLineContent(position.lineNumber) ?? "";
+      const offset = position.column - 1;
+      const character = text.codePointAt(offset) ?? 0;
+      excerpt = matchExcerpt(text, offset, character > 0xffff ? 2 : 1);
+    }
+    showExcerpt(hidden ? excerpt : undefined);
     pane.setPosition(position);
     if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
     else pane.focus();
@@ -464,7 +540,7 @@ export function FileEditor(props: FileEditorProps) {
             next.lineNumber !== position.lineNumber ||
             next.column !== position.column
           )
-            showExcerpt(false);
+            showExcerpt(undefined);
         })
       : undefined;
     return () => {
@@ -728,7 +804,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
-      {excerptVisible && location?.excerpt && (
+      {visibleExcerpt && location && (
         <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
           <span className="mb-1 block">
             <strong>
@@ -738,21 +814,31 @@ export function FileEditor(props: FileEditorProps) {
               )}
             </strong>
             {" · "}
-            {tr(
-              "エディターの表示範囲外の一致",
-              "Match beyond the editor’s rendered text",
-            )}
+            {location.excerpt
+              ? tr(
+                  "エディターの表示範囲外の一致",
+                  "Match beyond the editor’s rendered text",
+                )
+              : tr(
+                  "エディターの表示範囲外の位置",
+                  "Location beyond the editor’s rendered text",
+                )}
           </span>
           <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
-            {location.excerpt.before}
+            {visibleExcerpt.before}
             <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
-              {location.excerpt.match}
+              {visibleExcerpt.match}
             </mark>
-            {location.excerpt.after}
+            {visibleExcerpt.after}
           </code>
         </output>
       )}
-      <div className={`${editorHost} gc-file-host`} ref={host} />
+      <div
+        className={`${editorHost} gc-file-host`}
+        ref={host}
+        onWheelCapture={markViewed}
+        onPointerDownCapture={markViewed}
+      />
       {formatting.panel}
       {history && (
         <FileHistory
