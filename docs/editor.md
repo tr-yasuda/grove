@@ -267,7 +267,7 @@ pnpm の依存経路だけを確認する場合は、ビルド後に `node test/
 
 複数カーソルだけを確認する場合は、ビルド後に `node test/editor-multi-cursor.ts` を実行します。`GROVE_MULTI_CURSOR_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語と英語の操作画面を保存します。
 
-最近の位置だけを確認する場合は、ビルド後に `node test/recent-locations.ts` を実行します。`GROVE_RECENT_LOCATION_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語と英語の画面を保存できます。
+最近の位置だけを確認する場合は、ビルド後に `node test/recent-locations.e2e.ts` を実行します。`GROVE_RECENT_LOCATION_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語と英語の画面を保存できます。
 
 Prettier の操作だけを確認する場合は、ビルド後に `node test/editor-prettier.ts` を実行します。`GROVE_PRETTIER_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の実行確認と差分を保存します。
 
