@@ -331,6 +331,16 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  gitStashList: sessionRequest,
+  gitStashChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
+  gitStashCancel: z.tuple([sessionId, z.uuid()]),
+  gitStashFile: z.tuple([
+    sessionId,
+    gitRevision,
+    z.enum(["staged", "unstaged", "untracked"]),
+    checkoutPath,
+    z.uuid(),
+  ]),
   conflictPaths: sessionRequest,
   conflictFile: fileRequest,
   stageConflict: z.tuple([
