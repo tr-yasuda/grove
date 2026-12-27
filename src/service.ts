@@ -2,6 +2,7 @@ import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
+import { ReviewCoverage } from "./modules/build/reviewCoverage.ts";
 import {
   confirmedTaskApi,
   GradleConfirmations,
@@ -35,6 +36,7 @@ export class Service {
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
+  private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
@@ -58,9 +60,15 @@ export class Service {
       this.tasks.has(id) ||
       this.turns.hasPendingOutcome(id);
     const runningCode = (id: string) =>
-      turnBusy(id) || this.javaRuns.busy(id) || this.nodeRuns.busy(id);
+      turnBusy(id) ||
+      this.reviewCoverage.busy(id) ||
+      this.javaRuns.busy(id) ||
+      this.nodeRuns.busy(id);
     const runningTools = (id: string) =>
-      turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id);
+      turnBusy(id) ||
+      this.reviewCoverage.busy(id) ||
+      this.eslint.busy(id) ||
+      this.prettier.busy(id);
     this.eslint = new EslintChecks(
       this.store,
       (id) => runningCode(id) || this.prettier.busy(id),
@@ -76,6 +84,15 @@ export class Service {
     this.javaRuns = new JavaRuns(
       this.store,
       (id) => runningTools(id) || this.nodeRuns.busy(id),
+    );
+    this.reviewCoverage = new ReviewCoverage(
+      this.store,
+      (id) =>
+        turnBusy(id) ||
+        this.eslint.busy(id) ||
+        this.prettier.busy(id) ||
+        this.nodeRuns.busy(id) ||
+        this.javaRuns.busy(id),
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
@@ -123,6 +140,12 @@ export class Service {
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
   }
+  get hasActiveReviewCoverage() {
+    return this.reviewCoverage.active;
+  }
+  cancelReviewCoverage() {
+    this.reviewCoverage.cancelAll();
+  }
   resetGradleConfirmation() {
     this.gradleConfirmations.reset();
   }
@@ -132,6 +155,7 @@ export class Service {
     this.cancelComposeRequests();
     await Promise.all([
       this.turns.shutdown(),
+      this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
       this.kotlin.shutdown(),
       this.prettier.shutdown(),
@@ -170,6 +194,8 @@ export class Service {
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
       if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
+      if (this.reviewCoverage.busy(args[0]))
+        throw Error("カバレッジを計測中です。");
       return this.turns.api.run(...args);
     };
     return {
@@ -216,6 +242,7 @@ export class Service {
       ...this.nodeRuns.api,
       ...this.languageServers.api,
       ...this.turns.api,
+      ...this.reviewCoverage.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
@@ -314,7 +341,8 @@ export class Service {
           this.eslint.busy(id) ||
           this.javaRuns.busy(id) ||
           this.prettier.busy(id) ||
-          this.nodeRuns.busy(id)
+          this.nodeRuns.busy(id) ||
+          this.reviewCoverage.busy(id)
         )
           throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))

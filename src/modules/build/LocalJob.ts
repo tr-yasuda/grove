@@ -81,7 +81,7 @@ export class LocalJob {
     const quint = await resolveQuintJob(this.cwd, this.key, before);
     return (verifyDirectory: () => undefined) => {
       this.quint = { path: quint.path, mode: quint.mode, output: "" };
-      return this.start(quint, verifyDirectory);
+      return this.startPreparedJob(quint, verifyDirectory);
     };
   }
   async findSelectedTask() {
@@ -113,7 +113,10 @@ export class LocalJob {
   ) {
     await verifyOwner();
     if (!prepare)
-      return this.start(await this.findSelectedTask(), verifyDirectory);
+      return this.startPreparedJob(
+        await this.findSelectedTask(),
+        verifyDirectory,
+      );
     let matchedTask:
       | Awaited<ReturnType<LocalJob["findSelectedTask"]>>
       | undefined;
@@ -121,7 +124,7 @@ export class LocalJob {
     await prepare(
       () => {
         if (matchedTask)
-          completion ??= this.start(matchedTask, verifyDirectory);
+          completion ??= this.startPreparedJob(matchedTask, verifyDirectory);
       },
       async () => {
         matchedTask = await this.findSelectedTask();
@@ -130,13 +133,14 @@ export class LocalJob {
     if (!completion) throw Error("タスクの起動を確認できませんでした。");
     return completion;
   }
-  private start(
+  startPreparedJob(
     job: Pick<Job, "command" | "modulePath" | "moduleVersion"> & {
       exe: string;
       args: string[];
       cwd?: string;
       moduleInputs?: string[];
       installedLauncher?: string;
+      env?: NodeJS.ProcessEnv;
     },
     verifyDirectory: () => undefined,
   ) {
@@ -172,7 +176,7 @@ export class LocalJob {
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
-        env: { ...environment, NO_COLOR: "1" },
+        env: { ...environment, ...job.env, NO_COLOR: "1" },
       });
       this.child = child;
       if (this.gradleDependencies)
