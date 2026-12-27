@@ -17,6 +17,7 @@
     "specs",
     "scripts",
     "vite.config.ts",
-    "vitest.mutation.config.ts"
+    "vitest.mutation.config.ts",
+    "vitest.replacement.config.ts"
   ]
 }

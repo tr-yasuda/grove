@@ -7,6 +7,7 @@ const position = z.object({
   column: z.number().int().positive(),
 });
 const mutant = z.object({
+  id: z.string().min(1),
   status: z.enum(["Killed", "Timeout", "Survived"]),
   location: z.object({ start: position }),
   replacement: z.string(),
@@ -33,6 +34,12 @@ for (const [path, baseline] of targets) {
   if (!file || file.source !== readFileSync(path, "utf8"))
     throw Error(`変異試験の対象が現在のソースと一致しません。 ${path}`);
   const reviewed = new Set(baseline.reviewed);
+  const minimum = baseline.killed + baseline.reviewed.length;
+  if (file.mutants.length < minimum)
+    regressions.push(`${path} 変異数 ${file.mutants.length} < ${minimum}`);
+  const ids = new Set(file.mutants.map(({ id }) => id));
+  if (ids.size !== file.mutants.length)
+    regressions.push(`${path} 変異の ID が重複しています。`);
   let killed = 0;
   for (const { status, location, replacement } of file.mutants) {
     if (status === "Killed") {
