@@ -64,6 +64,8 @@ const runtimePackages = new Set([
   "editorconfig",
   "node-pty",
   "loglevel",
+  "slimdom",
+  "yaml",
   "zod",
 ]);
 const installedModules = resolve("node_modules");

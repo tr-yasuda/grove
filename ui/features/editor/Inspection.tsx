@@ -1,8 +1,9 @@
 import { useEslintCheck } from "./EslintCheck.tsx";
+import { useKotlinCheck } from "./KotlinCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
-import { editor } from "monaco-editor/editor/editor.api.js";
+import { editor, MarkerSeverity } from "monaco-editor/editor/editor.api.js";
 import { lazy, Suspense, useState, useContext } from "react";
 import { call } from "../../shared/bridge.ts";
 import { showIssues } from "./editorTools.ts";
@@ -25,6 +26,9 @@ export function useInspection(
   const eslint = useEslintCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),
   );
+  const kotlin = useKotlinCheck(sessionId, path, pane, () =>
+    setIssuesVisible(true),
+  );
   const plugins = useContext(ActivePlugins);
   const lowerPath = path.toLowerCase();
   const providers: PreviewProvider[] = plugins.filter(({ plugin }) =>
@@ -44,7 +48,7 @@ export function useInspection(
   function reveal(issue: editor.IMarker) {
     const view = pane.current;
     const model = view?.getModel();
-    if (!view || !model) return;
+    if (!view || !model || !kotlin.canReveal(issue, model)) return;
     const position = {
       lineNumber: issue.startLineNumber,
       column: issue.startColumn,
@@ -119,6 +123,7 @@ export function useInspection(
   const toolbar = (
     <>
       {eslint.toolbar}
+      {kotlin.toolbar}
       {providers.map((provider) => {
         const plugin = provider === "sql" ? undefined : provider.plugin;
         let label = tr("プレビュー", "Preview");
@@ -194,6 +199,7 @@ export function useInspection(
           className={`issues ${editorPanel}`}
         >
           {eslint.results}
+          {kotlin.result}
           {inspection === "changed" && (
             <output>
               {tr(
@@ -226,6 +232,7 @@ export function useInspection(
             inspection !== "changed" &&
             issues.length === 0 &&
             !eslint.results &&
+            !kotlin.result &&
             tr("現在の診断結果はありません", "No diagnostics")}
           {issues.map((issue) => (
             <button
@@ -240,10 +247,15 @@ export function useInspection(
               ])}
               onClick={() => reveal(issue)}
             >
-              <small className="shrink-0 whitespace-nowrap text-[#ef928b]">
+              <small
+                className={`shrink-0 whitespace-nowrap ${issue.severity === MarkerSeverity.Warning ? "text-[#e7be81]" : "text-[#ef928b]"}`}
+              >
                 {issue.startLineNumber}:{issue.startColumn}
               </small>
               <span>
+                {issue.severity === MarkerSeverity.Warning && (
+                  <span className="sr-only">{tr("警告 ", "Warning ")}</span>
+                )}
                 {issue.message}
                 {excerpt?.issue === issue && (
                   <code className="block wrap-anywhere whitespace-pre-wrap">
@@ -280,6 +292,7 @@ export function useInspection(
     clearEslint: eslint.clear,
     closePreview: () => setPreview(undefined),
     clearInspection: () => {
+      kotlin.clear();
       setInspection(undefined);
       setExcerpt(undefined);
     },

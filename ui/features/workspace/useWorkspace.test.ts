@@ -949,32 +949,43 @@ it("結果を閉じると、読み取り中だった別ファイルの候補へ�
   expect(result.current.canvas.fileLocation).toBeUndefined();
 });
 
-it("別ファイルの照合中に編集が始まると、保存を案内して元のファイルに留まる", async () => {
-  const { result } = await openTwoReviews();
-  const readLocation = deferred<{ content: string }>();
-  const invoke = window.grove.invoke;
-  vi.spyOn(window.grove, "invoke").mockImplementation(
-    async (method, ...args) => {
-      if (method === "read") return "source";
-      if (method === "readWorktreeLocation") return readLocation.promise;
-      return invoke(method, ...args);
-    },
-  );
-  const confirmChange = vi.spyOn(window, "confirm").mockReturnValue(true);
-  await act(async () => result.current.openView(true, "index.ts"));
-  const opening = result.current.openWorktreeLocation({
-    session: "bravo",
-    path: "src/result.ts",
-    line: 1,
-  });
-  result.current.canvas.dirty.current = true;
-  await act(async () => readLocation.resolve({ content: "destination" }));
-  expect(await opening).toBe(false);
-  expect(confirmChange).not.toHaveBeenCalled();
-  expect(result.current.current).toBe("index.ts");
-  expect(result.current.canvas.dirty.current).toBe(true);
-  expect(result.current.error).toContain("編集中のファイルを保存してから");
-});
+it.each([
+  { label: "ワークスペース", inline: false },
+  { label: "結果一覧", inline: true },
+])(
+  "別ファイルの照合中に編集が始まると、$label で保存を案内して元のファイルに留まる",
+  async ({ inline }) => {
+    const { result } = await openTwoReviews();
+    const readLocation = deferred<{ content: string }>();
+    const invoke = window.grove.invoke;
+    vi.spyOn(window.grove, "invoke").mockImplementation(
+      async (method, ...args) => {
+        if (method === "read") return "source";
+        if (method === "readWorktreeLocation") return readLocation.promise;
+        return invoke(method, ...args);
+      },
+    );
+    const confirmChange = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await act(async () => result.current.openView(true, "index.ts"));
+    const reportInline = vi.fn<(message: string) => void>();
+    const opening = result.current.openWorktreeLocation(
+      { session: "bravo", path: "src/result.ts", line: 1 },
+      undefined,
+      undefined,
+      inline ? reportInline : undefined,
+    );
+    result.current.canvas.dirty.current = true;
+    await act(async () => readLocation.resolve({ content: "destination" }));
+    expect(await opening).toBe(false);
+    expect(confirmChange).not.toHaveBeenCalled();
+    expect(result.current.current).toBe("index.ts");
+    expect(result.current.canvas.dirty.current).toBe(true);
+    const message =
+      "編集中のファイルを保存してから、もう一度検索してください。";
+    expect(reportInline.mock.calls).toEqual(inline ? [[message]] : []);
+    expect(result.current.error).toBe(inline ? "" : message);
+  },
+);
 
 it("同じ作業ツリーファイルの別々の行へ移動すると、両方の位置が新しい順に残る", async () => {
   const { result } = await openTwoReviews();

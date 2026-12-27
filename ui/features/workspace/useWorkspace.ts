@@ -452,12 +452,9 @@ export function useWorkspace() {
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
-    feedback: {
-      errors: typeof searchLocationErrors;
-      report: (message: string) => void;
-    } = { errors: searchLocationErrors, report: reportError },
+    report: (message: string) => void = reportError,
+    errors = searchLocationErrors,
   ) {
-    const { errors, report } = feedback;
     if (!selectedSession || location.session !== id || signal?.aborted)
       return false;
     const canJump = () => {
@@ -535,7 +532,8 @@ export function useWorkspace() {
       { session: id, path, line, column, version },
       undefined,
       undefined,
-      { errors, report },
+      report,
+      errors,
     );
   }
   const reviewFailure =

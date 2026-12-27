@@ -1,0 +1,688 @@
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { basename } from "node:path";
+import type { Store } from "../../store.ts";
+import { checked, readCheckedBytes } from "../git/files.ts";
+import { text as editorText } from "../git/validation.ts";
+import { withWorktreeLock } from "../git/serialize.ts";
+import { fileTextVersion } from "../editor/location.ts";
+import {
+  LANGUAGE_SERVER_BUFFER_BYTES,
+  languageServerConfiguration,
+  languageServerSnapshot,
+  type ConnectionStatus,
+  type Feature,
+  type LanguageResult,
+  type LanguageServerConfig,
+  type Position,
+  type Snapshot,
+} from "./contracts.ts";
+import {
+  checkoutIdentity,
+  prepareApproval,
+  verifyApproval,
+  verifyCheckout,
+  verifyExecutable,
+  type Approval,
+} from "./ownership.ts";
+import {
+  capabilities,
+  completions,
+  hoverText,
+  locations,
+  published,
+  validPosition,
+  alignedRange,
+  type DiagnosticState,
+} from "./responses.ts";
+import { RpcFailure, StdioLanguageServer } from "./transport.ts";
+
+const MAX_CONNECTIONS = 4;
+const MAX_EDITOR_QUERIES = 8;
+const MAX_LOCATION_SOURCE_BYTES = 8 * 1024 * 1024;
+type FailureReason = Extract<ConnectionStatus, { state: "failed" }>["reason"];
+type Document = Snapshot & {
+  uri: string;
+  lspVersion: number;
+  saved?: boolean;
+  lines: string[];
+  controller: AbortController;
+  diagnostics?: { revision: number; state: NonNullable<DiagnosticState> };
+};
+type Run = {
+  status: ConnectionStatus;
+  approval: Approval;
+  peer?: StdioLanguageServer;
+  stop?: Promise<boolean>;
+  sync?: 1 | 2;
+  save?: { includeText: boolean };
+  document?: Document;
+  view: number;
+  closedView: number;
+  lspVersion: number;
+  diagnosticRevision: number;
+  requests: Map<string, AbortController>;
+};
+
+export class LanguageServers {
+  private readonly approvals = new Map<string, Approval>();
+  private readonly preparing = new Map<string, string>();
+  private readonly runs = new Map<string, Run>();
+  private readonly stopping = new Set<Promise<void>>();
+  private closing = false;
+
+  private readonly store: Store;
+
+  constructor(store: Store) {
+    this.store = store;
+  }
+
+  readonly api = {
+    languageServerPrepare: (id: string, config: LanguageServerConfig) =>
+      this.prepare(id, config),
+    languageServerCancelPrepare: (id: string, token: string) => {
+      if (this.approvals.get(id)?.token === token) this.approvals.delete(id);
+    },
+    languageServerStart: (id: string, token: string) => this.start(id, token),
+    languageServerStatus: (id: string) => this.status(id),
+    languageServerStop: (id: string, connection: string) =>
+      this.stop(id, connection),
+    languageServerSync: (id: string, connection: string, snapshot: Snapshot) =>
+      this.sync(id, connection, snapshot),
+    languageServerSaved: (id: string, connection: string, snapshot: Snapshot) =>
+      this.saved(id, connection, snapshot),
+    languageServerClose: (id: string, connection: string, view: number) =>
+      this.closeView(id, connection, view),
+    languageServerDiagnostics: (
+      id: string,
+      connection: string,
+      view: number,
+      version: number,
+      known: number,
+    ) => this.diagnostics(id, connection, view, version, known),
+    languageServerQuery: (
+      id: string,
+      connection: string,
+      snapshot: Snapshot,
+      feature: Feature,
+      position: Position,
+      request?: string,
+    ) => this.editorQuery(id, connection, snapshot, feature, position, request),
+    languageServerCancelQuery: (
+      id: string,
+      connection: string,
+      request: string,
+    ) => {
+      this.connected(id, connection)?.run.requests.get(request)?.abort();
+    },
+  };
+
+  retire(id: string) {
+    this.approvals.delete(id);
+    this.preparing.delete(id);
+    const run = this.runs.get(id);
+    if (run) void this.stop(id, run.status.id);
+  }
+
+  reset() {
+    this.approvals.clear();
+    this.preparing.clear();
+    for (const id of this.runs.keys()) this.retire(id);
+  }
+
+  async shutdown() {
+    this.closing = true;
+    this.reset();
+    await Promise.all(this.stopping);
+  }
+
+  private async prepare(id: string, config: LanguageServerConfig) {
+    const parsed = languageServerConfiguration.parse(config);
+    const now = Date.now();
+    for (const [session, approval] of this.approvals)
+      if (approval.expires < now) this.approvals.delete(session);
+    this.approvals.delete(id);
+    if (
+      this.closing ||
+      this.preparing.size + this.approvals.size >= MAX_CONNECTIONS
+    )
+      throw Error("Language server limit");
+    if (this.running(id) || this.runs.get(id)?.status.state === "stopping")
+      throw Error("Stop the current language server first");
+    const ticket = randomUUID();
+    this.preparing.set(id, ticket);
+    try {
+      const { cwd } = this.store.get(id);
+      const approval = await withWorktreeLock(cwd, () => {
+        if (this.preparing.get(id) !== ticket || this.closing)
+          throw Error("Approval expired");
+        return prepareApproval(this.store.get(id), parsed);
+      });
+      if (this.preparing.get(id) !== ticket || this.closing)
+        throw Error("Approval expired");
+      this.approvals.set(id, approval);
+      return {
+        token: approval.token,
+        cwd: approval.cwd,
+        config: approval.config,
+      };
+    } finally {
+      if (this.preparing.get(id) === ticket) this.preparing.delete(id);
+    }
+  }
+
+  private status(id: string) {
+    const run = this.runs.get(id);
+    if (run?.status.state === "connected") {
+      try {
+        if (checkoutIdentity(run.approval.cwd) !== run.approval.checkout)
+          throw Error("Worktree changed");
+        verifyExecutable(run.approval);
+      } catch {
+        this.fail(id, run, "changed");
+      }
+    }
+    return run?.status;
+  }
+
+  private running(id: string) {
+    const run = this.runs.get(id);
+    return run?.status.state === "starting" || run?.status.state === "connected"
+      ? run
+      : undefined;
+  }
+
+  private async start(id: string, token: string) {
+    const approval = this.approvals.get(id);
+    if (!approval || approval.token !== token || this.closing)
+      throw Error("Approval expired");
+    this.approvals.delete(id);
+    if (
+      this.running(id) ||
+      this.runs.get(id)?.status.state === "stopping" ||
+      [...this.runs.values()].filter(
+        (run) =>
+          run.status.state === "starting" || run.status.state === "connected",
+      ).length +
+        this.stopping.size >=
+        MAX_CONNECTIONS
+    )
+      throw Error("Language server limit");
+    const run: Run = {
+      status: {
+        id: randomUUID(),
+        cwd: approval.cwd,
+        config: approval.config,
+        state: "starting",
+      },
+      approval,
+      view: 0,
+      closedView: 0,
+      lspVersion: 0,
+      diagnosticRevision: 0,
+      requests: new Map(),
+    };
+    this.runs.set(id, run);
+    try {
+      await withWorktreeLock(approval.cwd, async () => {
+        if (this.running(id) !== run) throw Error("Stopped");
+        await verifyApproval(this.store.get(id), approval);
+        if (this.running(id) !== run) throw Error("Stopped");
+        run.peer = new StdioLanguageServer(
+          approval.cwd,
+          approval.config,
+          (method, params) => {
+            const doc = run.document;
+            if (
+              !doc ||
+              this.running(id) !== run ||
+              method !== "textDocument/publishDiagnostics"
+            )
+              return;
+            const state = published(
+              params,
+              approval.cwd,
+              doc.path,
+              doc.lspVersion,
+              doc.lines,
+            );
+            if (
+              state &&
+              !(
+                state.kind === "unversioned" &&
+                doc.diagnostics?.state.kind === "results"
+              )
+            )
+              doc.diagnostics = { revision: ++run.diagnosticRevision, state };
+          },
+          (reason) => this.fail(id, run, reason),
+        );
+      });
+      const peer = run.peer;
+      if (!peer || this.running(id) !== run) return run.status;
+      const uri = pathToFileURL(approval.cwd).href;
+      const reply = await peer.request("initialize", {
+        processId: process.pid,
+        clientInfo: { name: "Grove" },
+        rootUri: uri,
+        workspaceFolders: [{ uri, name: basename(approval.cwd) }],
+        capabilities: {
+          general: { positionEncodings: ["utf-16"] },
+          textDocument: {
+            publishDiagnostics: { versionSupport: true },
+            completion: { completionItem: { snippetSupport: false } },
+            hover: { contentFormat: ["plaintext"] },
+          },
+        },
+        ...(approval.config.language === "go" && {
+          initializationOptions: {
+            vulncheck: "Off",
+            linksInHover: false,
+            fileWatcher: "fsnotify",
+          },
+        }),
+      });
+      if (this.running(id) !== run) return run.status;
+      let support;
+      try {
+        support = capabilities(reply);
+      } catch {
+        this.fail(id, run, "protocol");
+        return run.status;
+      }
+      if (!support) this.fail(id, run, "unsupported");
+      else {
+        try {
+          await this.confirmOwnership(id, run);
+        } catch {
+          this.fail(id, run, "changed");
+          return run.status;
+        }
+        if (this.running(id) !== run) return run.status;
+        peer.notify("initialized", {});
+        run.sync = support.sync;
+        run.save = support.save;
+        run.status = {
+          ...run.status,
+          state: "connected",
+          features: support.features,
+        };
+      }
+    } catch (error) {
+      this.fail(
+        id,
+        run,
+        error instanceof RpcFailure
+          ? error.reason === "request"
+            ? "protocol"
+            : error.reason
+          : run.peer
+            ? "protocol"
+            : "changed",
+      );
+    }
+    return run.status;
+  }
+
+  private fail(id: string, run: Run, reason: FailureReason) {
+    if (this.running(id) !== run) return;
+    run.document?.controller.abort();
+    run.document = undefined;
+    run.status = { ...run.status, state: "failed", reason };
+    if (run.peer) void this.drain(run.peer, false);
+  }
+
+  private async stop(id: string, connection: string) {
+    const run = this.runs.get(id);
+    if (!run || run.status.id !== connection) return false;
+    if (run.stop) return run.stop;
+    this.approvals.delete(id);
+    this.preparing.delete(id);
+    run.document?.controller.abort();
+    const graceful = run.status.state === "connected";
+    run.status = { ...run.status, state: "stopping" };
+    run.stop = (async () => {
+      if (run.peer) await this.drain(run.peer, graceful);
+      if (this.runs.get(id) === run) this.runs.delete(id);
+      return true;
+    })();
+    return run.stop;
+  }
+
+  private drain(peer: StdioLanguageServer, graceful: boolean) {
+    const closed = peer.stop(graceful);
+    this.stopping.add(closed);
+    void closed.then(() => this.stopping.delete(closed));
+    return closed;
+  }
+
+  private connected(id: string, connection: string) {
+    const run = this.runs.get(id);
+    if (
+      run?.status.id === connection &&
+      run.status.state === "connected" &&
+      run.peer
+    )
+      return { run, peer: run.peer, status: run.status };
+  }
+
+  private async confirmOwnership(id: string, run: Run) {
+    const session = this.store.get(id);
+    if (
+      session.cwd !== run.approval.cwd ||
+      (await verifyCheckout(session)) !== run.approval.checkout
+    ) {
+      throw Error("Worktree changed");
+    }
+    verifyExecutable(run.approval);
+  }
+
+  private closeView(id: string, connection: string, view: number) {
+    const active = this.connected(id, connection);
+    if (!active) return;
+    const { run, peer } = active;
+    run.closedView = Math.max(run.closedView, view);
+    if (run.document && run.document.view <= view) {
+      const { uri, controller } = run.document;
+      run.document = undefined;
+      controller.abort();
+      try {
+        peer.notify("textDocument/didClose", { textDocument: { uri } });
+      } catch {
+        this.fail(id, run, "protocol");
+      }
+    }
+  }
+
+  private async sync(id: string, connection: string, snapshot: Snapshot) {
+    const active = this.connected(id, connection);
+    if (!active) return "stale";
+    const { run, peer, status } = active;
+    const { path, view, version, text } =
+      languageServerSnapshot.parse(snapshot);
+    if (!path.endsWith(status.config.suffix)) return "unsupported";
+    if (
+      /\p{Surrogate}/u.test(text) ||
+      text.includes("\0") ||
+      Buffer.byteLength(text) > LANGUAGE_SERVER_BUFFER_BYTES
+    ) {
+      this.closeView(id, connection, view);
+      return "limit";
+    }
+    return withWorktreeLock(status.cwd, async () => {
+      const previous = run.document;
+      if (
+        this.running(id) !== run ||
+        view <= run.closedView ||
+        view < run.view ||
+        (previous?.view === view &&
+          (previous.path !== path || previous.version > version))
+      )
+        return "stale";
+      try {
+        await this.confirmOwnership(id, run);
+      } catch {
+        this.fail(id, run, "changed");
+        return "failed";
+      }
+      let uri: string;
+      try {
+        const file = await checked(status.cwd, path);
+        uri = pathToFileURL(file.file).href;
+      } catch {
+        return "failed";
+      }
+      if (this.running(id) !== run || view <= run.closedView || view < run.view)
+        return "stale";
+      if (previous?.view === view && previous.version === version)
+        return previous.text === text ? "synced" : "stale";
+      if (previous && previous.view !== view)
+        this.closeView(id, connection, previous.view);
+      if (this.running(id) !== run) return "failed";
+      const document: Document = {
+        ...snapshot,
+        uri,
+        lspVersion: ++run.lspVersion,
+        lines: text.split(/\r\n|\n|\r/),
+        controller: new AbortController(),
+      };
+      run.document = document;
+      run.view = view;
+      previous?.controller.abort();
+      const textDocument = { uri, version: document.lspVersion };
+      try {
+        if (previous?.view !== view) {
+          peer.notify("textDocument/didOpen", {
+            textDocument: {
+              ...textDocument,
+              languageId: status.config.language,
+              text,
+            },
+          });
+        } else {
+          const fullRange = {
+            start: { line: 0, character: 0 },
+            end: {
+              line: previous.lines.length - 1,
+              character: previous.lines.at(-1)?.length ?? 0,
+            },
+          };
+          peer.notify("textDocument/didChange", {
+            textDocument,
+            contentChanges: [
+              run.sync === 2 ? { range: fullRange, text } : { text },
+            ],
+          });
+        }
+      } catch {
+        this.fail(id, run, "protocol");
+        return "failed";
+      }
+      return "synced";
+    });
+  }
+
+  private async saved(id: string, connection: string, snapshot: Snapshot) {
+    const active = this.connected(id, connection);
+    const save = active?.run.save;
+    if (!active || !save) return false;
+    if ((await this.sync(id, connection, snapshot)) !== "synced") return false;
+    const { run, peer, status } = active;
+    const doc = run.document;
+    const current = () => this.running(id) === run && run.document === doc;
+    if (!doc || doc.view !== snapshot.view || doc.version !== snapshot.version)
+      return false;
+    return withWorktreeLock(status.cwd, async () => {
+      if (!current() || doc.saved) return false;
+      try {
+        await this.confirmOwnership(id, run);
+        const file = await checked(status.cwd, doc.path);
+        if (file.stat.size > LANGUAGE_SERVER_BUFFER_BYTES + 3) return false;
+        const disk = editorText(await readCheckedBytes(file)).replace(
+          /^\uFEFF/,
+          "",
+        );
+        if (!current() || disk !== doc.text) return false;
+        peer.notify("textDocument/didSave", {
+          textDocument: { uri: doc.uri },
+          ...(save.includeText && { text: doc.text }),
+        });
+        doc.saved = true;
+        return true;
+      } catch {
+        this.fail(id, run, "changed");
+        return false;
+      }
+    });
+  }
+
+  private async diagnostics(
+    id: string,
+    connection: string,
+    view: number,
+    version: number,
+    known: number,
+  ) {
+    const active = this.connected(id, connection);
+    const doc = active?.run.document;
+    const diagnostics = doc?.diagnostics;
+    if (
+      !active ||
+      !doc ||
+      !diagnostics ||
+      doc.view !== view ||
+      doc.version !== version ||
+      diagnostics.revision === known
+    )
+      return;
+    try {
+      await this.confirmOwnership(id, active.run);
+      await checked(active.status.cwd, doc.path);
+    } catch {
+      this.fail(id, active.run, "changed");
+      return;
+    }
+    if (this.running(id) === active.run && active.run.document === doc)
+      return doc.diagnostics;
+  }
+
+  private async editorQuery(
+    id: string,
+    connection: string,
+    snapshot: Snapshot,
+    feature: Feature,
+    position: Position,
+    request?: string,
+  ): Promise<LanguageResult> {
+    if (request === undefined)
+      return this.query(id, connection, snapshot, feature, position);
+    const run = this.connected(id, connection)?.run;
+    if (!run) return { kind: "stale" };
+    if (run.requests.has(request) || run.requests.size >= MAX_EDITOR_QUERIES)
+      return { kind: "failed" };
+    const cancel = new AbortController();
+    run.requests.set(request, cancel);
+    try {
+      return await this.query(
+        id,
+        connection,
+        snapshot,
+        feature,
+        position,
+        cancel.signal,
+      );
+    } finally {
+      run.requests.delete(request);
+    }
+  }
+
+  private async query(
+    id: string,
+    connection: string,
+    snapshot: Snapshot,
+    feature: Feature,
+    position: Position,
+    cancellation?: AbortSignal,
+  ): Promise<LanguageResult> {
+    const active = this.connected(id, connection);
+    if (!active) return { kind: "stale" };
+    const { run, peer, status } = active;
+    if (!status.features.includes(feature)) return { kind: "unsupported" };
+    const synced = await this.sync(id, connection, snapshot);
+    if (synced !== "synced") return { kind: synced };
+    const doc = run.document;
+    const current = () =>
+      !cancellation?.aborted &&
+      this.running(id) === run &&
+      run.document === doc &&
+      doc?.view === snapshot.view &&
+      doc.version === snapshot.version;
+    if (!doc || !current() || !validPosition(doc.lines, position))
+      return { kind: "stale" };
+    let reply: unknown;
+    const requestedAt = Date.now();
+    try {
+      reply = await peer.request(
+        `textDocument/${feature}`,
+        {
+          textDocument: { uri: doc.uri },
+          position,
+          ...(feature === "references" && {
+            context: { includeDeclaration: true },
+          }),
+        },
+        cancellation
+          ? AbortSignal.any([doc.controller.signal, cancellation])
+          : doc.controller.signal,
+      );
+    } catch {
+      return { kind: current() ? "failed" : "stale" };
+    }
+    if (!current()) return { kind: "stale" };
+    try {
+      await this.confirmOwnership(id, run);
+      await checked(status.cwd, doc.path);
+    } catch {
+      this.fail(id, run, "changed");
+      return { kind: "stale" };
+    }
+    if (!current()) return { kind: "stale" };
+    if (feature === "completion")
+      return { kind: feature, items: completions(reply, doc.lines, position) };
+    if (feature === "hover") return { kind: feature, text: hoverText(reply) };
+    const parsed = locations(reply, status.cwd);
+    const targets = [];
+    const files = new Map<
+      string,
+      { lines: string[]; version: string } | undefined
+    >();
+    let remainingBytes = MAX_LOCATION_SOURCE_BYTES;
+    let changed = false;
+    for (const target of parsed.targets) {
+      if (!current()) return { kind: "stale" };
+      if (target.path === doc.path) {
+        const range = alignedRange(doc.lines, target.range);
+        if (range) targets.push({ ...target, range });
+        continue;
+      }
+      if (!files.has(target.path)) {
+        files.set(target.path, undefined);
+        try {
+          const file = await checked(status.cwd, target.path);
+          // A server location in a closed document has no version. A file
+          // modified during the request cannot be verified against that reply.
+          if (file.stat.ctimeMs >= requestedAt || Date.now() < requestedAt) {
+            changed = true;
+          } else if (file.stat.size <= remainingBytes) {
+            remainingBytes -= file.stat.size;
+            const source = editorText(await readCheckedBytes(file));
+            files.set(target.path, {
+              lines: source.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/),
+              version: fileTextVersion(source),
+            });
+          }
+        } catch {
+          // A result can refer to a file removed while the server was answering.
+        }
+      }
+      const file = files.get(target.path);
+      const range = file && alignedRange(file.lines, target.range);
+      if (file && range)
+        targets.push({ ...target, range, version: file.version });
+    }
+    if (!current()) return { kind: "stale" };
+    try {
+      await this.confirmOwnership(id, run);
+    } catch {
+      this.fail(id, run, "changed");
+      return { kind: "stale" };
+    }
+    if (!current()) return { kind: "stale" };
+    return {
+      kind: feature,
+      targets,
+      excluded: parsed.excluded || targets.length !== parsed.targets.length,
+      ...(changed && { changed }),
+    };
+  }
+}

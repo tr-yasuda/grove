@@ -36,12 +36,14 @@ import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
+import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   FileHistory,
@@ -76,6 +78,7 @@ export type OpenEditorLocation = (
   location: WorktreeLocation,
   excerpt: EditorLocation["excerpt"],
   signal: AbortSignal,
+  reportFailure?: (message: string) => void,
 ) => Promise<boolean>;
 
 export type FileEditorProps = {
@@ -165,11 +168,28 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
+  const formatting = usePrettierFormat(
+    props.session,
+    path,
+    editing,
+    endings === "mixed" || endings === "CR",
+  );
+  const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
+  const languageServer = useLanguageServer(
+    props.session,
+    path,
+    lang,
+    editable && !checkingDraft,
+    editing,
+    props.openLocation,
+  );
 
+  const notifyLanguageServerSaved = useRef(languageServer.saved);
   useLayoutEffect(() => {
+    notifyLanguageServerSaved.current = languageServer.saved;
     latest.current = props;
     callbacks.current = tools;
   });
@@ -319,6 +339,7 @@ export function FileEditor(props: FileEditorProps) {
           }
         }
         callbacks.current.clearEslint();
+        clearFormatting();
         callbacks.current.clearInspection();
         if (!normalized) setEndings(modelEndings(model));
         update();
@@ -349,6 +370,7 @@ export function FileEditor(props: FileEditorProps) {
       model.pushStackElement();
       const text = model.getValue(undefined, true);
       const version = model.getAlternativeVersionId();
+      const savedBufferVersion = model.getVersionId();
       pendingSaveText = text;
       setBusy(true);
       setError("");
@@ -375,6 +397,7 @@ export function FileEditor(props: FileEditorProps) {
         expected = text;
         if (model.isDisposed()) return;
         cleanVersion = version;
+        notifyLanguageServerSaved.current(model, savedBufferVersion);
         update();
         checkpoint();
       } catch (err) {
@@ -467,7 +490,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path, clearSymbols]);
+  }, [lang, path, clearSymbols, clearFormatting]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !location) return;
@@ -662,7 +685,12 @@ export function FileEditor(props: FileEditorProps) {
           <>
             {symbols.toolbar}
             {tools.toolbar}
-            {!checkingDraft && <FileSnippets editorRef={editing} />}
+            {!checkingDraft && (
+              <>
+                {formatting.toolbar}
+                <FileSnippets editorRef={editing} />
+              </>
+            )}
             {http.toolbar}
             {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
               <NodeRunLaunch
@@ -677,6 +705,7 @@ export function FileEditor(props: FileEditorProps) {
               />
             )}
             {openApi.toolbar}
+            {languageServer.toolbar}
           </>
         )}
         {onSave && (
@@ -782,6 +811,7 @@ export function FileEditor(props: FileEditorProps) {
         onWheelCapture={markViewed}
         onPointerDownCapture={markViewed}
       />
+      {formatting.panel}
       {history && (
         <FileHistory
           session={props.session}
@@ -815,6 +845,8 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
+      {languageServer.panel}
+      {languageServer.dialog}
       {error && (
         <div role="alert" className={editorError}>
           {error}
