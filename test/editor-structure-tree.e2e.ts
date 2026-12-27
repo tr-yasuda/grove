@@ -275,7 +275,9 @@ try {
       "6",
       "後から選んだ宣言にとどまる",
     );
-    assert(await code.evaluate((host) => host.contains(document.activeElement)));
+    assert(
+      await code.evaluate((host) => host.contains(document.activeElement)),
+    );
   } finally {
     await page.evaluate(() => Reflect.get(window, "restoreBookmarkDigest")());
   }
