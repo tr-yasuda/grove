@@ -18,6 +18,7 @@ import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
   activityPane,
@@ -28,6 +29,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
@@ -361,7 +363,7 @@ function App() {
             </button>
           )}
         </div>
-        <div className="bar min-[800px]:flex-1 flex-wrap justify-end max-[800px]:w-full max-[800px]:gap-1 [&>button:not(.search)]:shrink-0">
+        <div className="bar min-[800px]:flex-1 flex-wrap justify-end max-[800px]:w-full max-[900px]:gap-1 max-[900px]:[&>button]:px-1 [&>button:not(.search)]:shrink-0">
           <button
             type="button"
             className="search"
@@ -394,6 +396,15 @@ function App() {
           </button>
           <button
             type="button"
+            title={ja("Open JFR recording")}
+            aria-label={ja("Open JFR recording")}
+            disabled={!selectedSession}
+            onClick={() => action("Open JFR recording")}
+          >
+            JFR
+          </button>
+          <button
+            type="button"
             title={ja("Commands")}
             onClick={() => showModal("Commands")}
           >
@@ -414,7 +425,7 @@ function App() {
             onClick={() => action(scratchNotes)}
           >
             <ScratchIcon />
-            <span className="max-[800px]:hidden">{ja(scratchNotes)}</span>
+            <span className="max-[1100px]:hidden">{ja(scratchNotes)}</span>
           </button>
           <button
             type="button"
@@ -471,31 +482,33 @@ function App() {
             >
               {tr("ファイル", "Files")}
             </button>
-            <button
-              type="button"
-              title={ja("Recent files")}
-              aria-label={ja("Recent files")}
-              disabled={!selectedSession}
-              onClick={() => showModal("Recent files")}
-            >
-              <History aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={ja(compareGitCommits)}
-              title={ja(compareGitCommits)}
-              disabled={!selectedSession}
-              onClick={() => action(compareGitCommits)}
-            >
-              <SquareStack aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              title={ja("Refresh changes")}
-              onClick={() => action("Refresh changes")}
-            >
-              <RefreshCw />
-            </button>
+            <div className="ml-auto flex flex-wrap gap-[3px]">
+              <button
+                type="button"
+                title={ja("Recent files")}
+                aria-label={ja("Recent files")}
+                disabled={!selectedSession}
+                onClick={() => showModal("Recent files")}
+              >
+                <History aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={ja(compareGitCommits)}
+                title={ja(compareGitCommits)}
+                disabled={!selectedSession}
+                onClick={() => action(compareGitCommits)}
+              >
+                <SquareStack aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title={ja("Refresh changes")}
+                onClick={() => action("Refresh changes")}
+              >
+                <RefreshCw />
+              </button>
+            </div>
           </div>
           <Tree
             review={{
@@ -699,6 +712,27 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "Open JFR recording" ? (
+            <section className="dialog w-[min(960px,94vw)] p-0">
+              <div className="flex max-h-[70vh] flex-col overflow-hidden">
+                {selectedSession ? (
+                  <JfrView key={id} session={id} />
+                ) : (
+                  <p className="px-4">
+                    {tr("セッションを選んでください", "Choose a session")}
+                  </p>
+                )}
+              </div>
+              <div className="flex justify-end border-t border-grove-line px-4 py-2">
+                <button
+                  type="button"
+                  aria-label={tr("JFR を閉じる", "Close JFR")}
+                  onClick={closeModal}
+                >
+                  {tr("閉じる", "Close")}
+                </button>
+              </div>
+            </section>
           ) : modal === "Docker Compose services" ? (
             selectedSession && !selectedSession.archived ? (
               <ComposeServices
@@ -715,6 +749,8 @@ function App() {
                 )}
               </section>
             )
+          ) : modal === "Spring cron preview" ? (
+            <SpringCronPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks

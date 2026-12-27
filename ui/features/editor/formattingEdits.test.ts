@@ -92,3 +92,24 @@ it.each([
     formatted.dispose();
   }
 });
+
+it("差分の一部しか対応付けられないときは編集操作を返さない", () => {
+  const original = editor.createModel("a=1\nb=2");
+  const replacement = editor.createModel("a = 1\nb = 2");
+  try {
+    expect(
+      formattingEdits(original, replacement, [
+        {
+          originalStartLineNumber: 1,
+          originalEndLineNumber: 1,
+          modifiedStartLineNumber: 1,
+          modifiedEndLineNumber: 1,
+          charChanges: undefined,
+        },
+      ]),
+    ).toBeUndefined();
+  } finally {
+    original.dispose();
+    replacement.dispose();
+  }
+});

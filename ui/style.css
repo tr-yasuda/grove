@@ -243,8 +243,19 @@
     box-shadow: inset 0 -2px #4cb182;
     color: #ecf6f1;
   }
-  aside .tabs button:last-child {
-    margin-left: auto;
+  aside .tabs {
+    flex-wrap: wrap;
+    min-height: 40px;
+    height: auto;
+    padding-block: 3px;
+  }
+  aside .tabs > button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  aside .tabs button.active {
+    height: auto;
   }
   .tree button {
     font: 12px / 1.6 monospace;
@@ -417,6 +428,9 @@
   .dialog {
     width: 470px;
     padding: 22px;
+  }
+  .run-tasks:has([data-task-screenshots]) {
+    width: 1024px;
   }
   .dialog h3 {
     margin: 0 0 16px;

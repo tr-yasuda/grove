@@ -5,6 +5,7 @@ import { CoverageReport } from "./CoverageReport.tsx";
 import { GradleDependencies } from "./GradleDependencies.tsx";
 import { PnpmAuditReport } from "./PnpmAuditReport.tsx";
 import { JavaTracePaste } from "./JavaTracePaste.tsx";
+import { SarifReport } from "./SarifReport.tsx";
 import { XmlTestReport } from "./XmlTestReport.tsx";
 import { SetupTemplate } from "./SetupTemplate.tsx";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
@@ -68,6 +69,7 @@ export function RunTasks({
       <XmlTestReport key={`xml-report-${id}`} id={id} />
       <JavaTracePaste key={`java-trace-${id}`} session={id} />
       <PnpmAuditReport key={`pnpm-audit-${id}`} id={id} />
+      <SarifReport key={`sarif-${id}`} id={id} points={points} />
       {quint && (
         <QuintTools {...quint} id={id} repo={repo} busy={busy} done={done} />
       )}

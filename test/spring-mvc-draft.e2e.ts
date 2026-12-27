@@ -136,6 +136,10 @@ test(
             .locator('.gc-file-host[aria-busy="false"] .view-line')
             .getByText(currentPath)
             .click();
+          await replaceMappingLine(page, mapping);
+        }
+
+        async function replaceMappingLine(page: Page, mapping: string) {
           await page.keyboard.press("Home");
           await page.keyboard.press("Home");
           await page.keyboard.press("Shift+End");
@@ -269,14 +273,32 @@ test(
           ),
         );
 
+        await english.waitForFunction(() => {
+          const host = document.querySelector(".gc-file-host");
+          const line = host?.querySelector(".line-numbers.active-line-number");
+          if (!host || line?.textContent !== "9") return false;
+          const declaration = Array.from(
+            host.querySelectorAll(".view-line"),
+          ).find((row) => row.textContent?.includes("find()"));
+          if (!declaration) return false;
+          const bounds = declaration.getBoundingClientRect();
+          const viewport = host.getBoundingClientRect();
+          return (
+            bounds.top >= viewport.top &&
+            bounds.bottom <= viewport.bottom &&
+            declaration.contains(
+              document.elementFromPoint(
+                bounds.left + 1,
+                bounds.top + bounds.height / 2,
+              ),
+            )
+          );
+        });
         if (screenshots)
           await english.screenshot({ path: `${screenshots}-en.png` });
 
-        await changeMapping(
-          english,
-          "/products/{id}",
-          '  @GetMapping("/before-stale")',
-        );
+        await english.keyboard.press("ArrowUp");
+        await replaceMappingLine(english, '  @GetMapping("/before-stale")');
         await englishPanel.waitFor({ state: "detached" });
         delayRefresh = true;
         await englishOpener.press("Enter");
@@ -304,6 +326,7 @@ test(
         );
         assert.equal(await serverUrl.inputValue(), "");
         assert.equal(cancellations.length, 1);
+        assert.equal(await service.api.read(session.id, javaFile), source);
         assert.deepEqual(received, [["GET", "/store/from-buffer"]]);
         assert.deepEqual(errors, []);
       } finally {

@@ -2,13 +2,8 @@ import { spawn } from "node:child_process";
 import { delimiter } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { ownsLocalInspector } from "../../platform/inspectorOwner.ts";
-import {
-  type NodeBreakpoint,
-  type NodeDebugMove,
-  type NodeDebugPause,
-  type NodeRunFailure,
-} from "./contract.ts";
-import { NodeDebugger } from "./debugger.ts";
+import type { NodeDebugMove, NodeRunFailure } from "./contract.ts";
+import { NodeDebugger, type NodeDebugSettings } from "./debugger.ts";
 import { nodeSearchPath } from "./target.ts";
 
 const PIPE_DRAIN_MS = 2_000;
@@ -20,14 +15,7 @@ const INSPECTOR_STARTUP_LOG =
 const LISTENING =
   /^Debugger listening on (ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 
-type DebugProcess = {
-  session: string;
-  path: string;
-  version: string;
-  breakpoints: number[];
-  paused: (pause: NodeDebugPause, breakpoints: NodeBreakpoint[]) => void;
-  resumed: () => void;
-};
+type DebugProcess = Omit<NodeDebugSettings, "cwd" | "failed">;
 
 export function appendNodeOutput(previous: string, chunk: string) {
   const combined = previous + stripVTControlCharacters(chunk);
@@ -93,7 +81,7 @@ export function spawnNodeScript({
     env: nodeEnvironment(cwd),
   });
   let groupSignalled = false;
-  let reachedEntryPause = false;
+  let reportedFirstPause = false;
   let debugSession: NodeDebugger | undefined;
   let drain: NodeJS.Timeout | undefined;
   const startup = debug
@@ -137,7 +125,7 @@ export function spawnNodeScript({
       cwd,
       failed: fail,
       paused: (pause, breakpoints) => {
-        reachedEntryPause = true;
+        reportedFirstPause = true;
         clearTimeout(startup);
         settings.paused(pause, breakpoints);
       },
@@ -146,7 +134,7 @@ export function spawnNodeScript({
 
   function stderr(chunk: string) {
     const visible =
-      debug && !reachedEntryPause
+      debug && !reportedFirstPause
         ? chunk.replace(INSPECTOR_STARTUP_LOG, "")
         : chunk;
     if (visible) output("stderr", visible);
