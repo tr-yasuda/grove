@@ -149,6 +149,31 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
     if (busy(id) || store.get(id).archived)
       throw Error("実行中またはアーカイブ済みのセッションは操作できません。");
   }
+  function recordUndoIntent(id: string, saved: Recovery, identity: string) {
+    ensureAvailable(id);
+    if (saved.undoBefore !== undefined) return;
+    // 同じ内容が外部から復元後に書き戻されても、古い復元記録で上書きしない。
+    const update = store.db
+      .prepare(
+        "UPDATE partial_recovery SET body=? WHERE sid=? AND json_extract(body, '$.key')=?",
+      )
+      .run(JSON.stringify({ ...saved, undoBefore: identity }), id, saved.key);
+    if (update.changes !== 1) throw stale();
+  }
+  function clearRestoredRecovery(id: string, key: string) {
+    try {
+      store.db
+        .prepare(
+          "DELETE FROM partial_recovery WHERE sid=? AND json_extract(body, '$.key')=?",
+        )
+        .run(id, key);
+    } catch (cause) {
+      throw Error(
+        "変更を元に戻しましたが、復旧記録を削除できませんでした。「部分操作」を開き直し、「元に戻す」を再試行してください。",
+        { cause },
+      );
+    }
+  }
   async function locked<T>(
     id: string,
     operation: (cwd: string, ready: () => Promise<void>) => Promise<T>,
@@ -306,25 +331,10 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
                 throw stale();
               return currentIdentity;
             };
-            function recordIntent(identity: string) {
-              ensureAvailable(id);
-              if (undoBefore !== undefined) return;
-              // 同じ内容が外部から復元後に書き戻されても、古い復元記録で上書きしない。
-              const update = store.db
-                .prepare(
-                  "UPDATE partial_recovery SET body=? WHERE sid=? AND json_extract(body, '$.key')=?",
-                )
-                .run(
-                  JSON.stringify({ ...saved, undoBefore: identity }),
-                  id,
-                  key,
-                );
-              if (update.changes !== 1) throw stale();
-            }
             if (disposition === "restore") {
               if (action === "stage")
                 await lock.stage(mode, index, path, async () => {
-                  recordIntent(await verify());
+                  recordUndoIntent(id, saved, await verify());
                 });
               else
                 await saveUnderLock(cwd, path, working, await blob(cwd, work), {
@@ -332,25 +342,14 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
                   verify: async () => {
                     await verify();
                   },
-                  beforeRename: () => recordIntent(identity),
+                  beforeRename: () => recordUndoIntent(id, saved, identity),
                 });
             } else {
               await ready();
               if (action === "stage") await lock.confirmDurability();
               else await confirmRenameDurability(join(cwd, path));
             }
-            try {
-              store.db
-                .prepare(
-                  "DELETE FROM partial_recovery WHERE sid=? AND json_extract(body, '$.key')=?",
-                )
-                .run(id, key);
-            } catch (cause) {
-              throw Error(
-                "変更を元に戻しましたが、復旧記録を削除できませんでした。「部分操作」を開き直し、「元に戻す」を再試行してください。",
-                { cause },
-              );
-            }
+            clearRestoredRecovery(id, key);
           },
           () => ensureAvailable(id),
         ),

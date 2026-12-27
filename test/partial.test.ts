@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
 import {
@@ -83,7 +84,7 @@ test(
     const indexFile = git(cwd, "rev-parse", "--git-path", "index").trim();
     const indexLock = indexFile + ".lock";
     writeFileSync(indexLock, "foreign");
-    await expect(apply("stage", 0)).rejects.toThrow("EEXIST");
+    await expect(apply("stage", 0)).rejects.toThrow(errorWithMessage("EEXIST"));
     expect(readFileSync(indexLock, "utf8")).toBe("foreign");
     rmSync(indexLock);
     async function verifyDirectorySyncFailure() {
@@ -107,7 +108,7 @@ test(
         });
       try {
         await expect(apply("stage", 0)).rejects.toThrow(
-          /書き込み済み.*永続化.*ENOSPC/,
+          errorWithMessage(/書き込み済み.*永続化.*ENOSPC/),
         );
       } finally {
         fault.mockRestore();
@@ -124,14 +125,18 @@ test(
     expect(git(cwd, "show", ":" + path)).toBe("編集\r\n" + middle + "\r\nlast");
     expect(git(cwd, "show", ":other")).toBe("staged");
     expect(readFileSync(file, "utf8")).toBe(working);
-    await expect(apply("discard", 1)).rejects.toThrow("変わりました");
+    await expect(apply("discard", 1)).rejects.toThrow(
+      errorWithMessage("変わりました"),
+    );
     const staged = app.api.partialLast(id);
     expect(staged?.action).toBe("stage");
     await app.api.partialUndo(id, staged!.key);
     expect(git(cwd, "show", ":" + path)).toBe(original);
     expect(app.api.partialLast(id)).toBeUndefined();
     writeFileSync(file, "human");
-    await expect(apply("discard", 1)).rejects.toThrow("変わりました");
+    await expect(apply("discard", 1)).rejects.toThrow(
+      errorWithMessage("変わりました"),
+    );
     expect(readFileSync(file, "utf8")).toBe("human");
     writeFileSync(file, working);
     const discarded = "編集\r\n" + middle + "\r\nlast";
@@ -143,7 +148,9 @@ test(
     const retained = "refs/ade/partial/" + replacement;
     // Force a ref namespace collision; the new blob cannot be pinned.
     git(cwd, "update-ref", retained + "/reserved", "HEAD");
-    await expect(apply("discard", 1)).rejects.toThrow("update-ref");
+    await expect(apply("discard", 1)).rejects.toThrow(
+      errorWithMessage("update-ref"),
+    );
     expect(readFileSync(file, "utf8")).toBe(working);
     expect(app.api.partialLast(id)).toBeUndefined();
     expect(existsSync(indexLock)).toBe(false);
@@ -159,7 +166,7 @@ test(
     expect(recovery?.action).toBe("discard");
     const restore = () => app.api.partialUndo(id, recovery!.key);
     chmodSync(file, 0o755);
-    await expect(restore()).rejects.toThrow("実行権");
+    await expect(restore()).rejects.toThrow(errorWithMessage("実行権"));
     chmodSync(file, 0o644);
     await restore();
     expect(readFileSync(file, "utf8")).toBe(working);
@@ -245,7 +252,7 @@ test.for(["stage", "discard"] as const)(
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      /元に戻しました.*記録/,
+      errorWithMessage(/元に戻しました.*記録/),
     );
     expect(git(cwd, "show", ":" + path)).toBe(original);
     expect(readFileSync(file, "utf8")).toBe(work);
@@ -287,13 +294,13 @@ test.for(["stage", "discard"] as const)(
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      /元に戻しました.*記録/,
+      errorWithMessage(/元に戻しました.*記録/),
     );
     app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
     writeFileSync(file, "外部で追加した本文\n");
     git(cwd, "add", "--", path);
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      "変わりました",
+      errorWithMessage("変わりました"),
     );
     expect(readFileSync(file, "utf8")).toBe("外部で追加した本文\n");
     expect(git(cwd, "show", ":" + path)).toBe("外部で追加した本文\n");
@@ -317,7 +324,7 @@ test.for(["stage", "discard"] as const)(
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      /元に戻しました.*記録/,
+      errorWithMessage(/元に戻しました.*記録/),
     );
     expect(git(cwd, "show", ":" + path)).toBe(original);
     expect(readFileSync(file, "utf8")).toBe(changed);
@@ -327,7 +334,7 @@ test.for(["stage", "discard"] as const)(
     const indexBeforeRetry = git(cwd, "show", ":" + path);
     const workBeforeRetry = readFileSync(file, "utf8");
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      "変わりました",
+      errorWithMessage("変わりました"),
     );
     expect(git(cwd, "show", ":" + path)).toBe(indexBeforeRetry);
     expect(readFileSync(file, "utf8")).toBe(workBeforeRetry);
@@ -348,7 +355,7 @@ test("復元の意図を保存できない間は index を変更せず、保存�
     .exec(`CREATE TRIGGER fail_undo_intent BEFORE UPDATE ON partial_recovery
     BEGIN SELECT RAISE(ABORT, '復元の意図を書き込めない'); END;`);
   await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-    "復元の意図を書き込めない",
+    errorWithMessage("復元の意図を書き込めない"),
   );
   expect(git(cwd, "show", ":" + path)).toBe(changed);
   expect(readFileSync(file, "utf8")).toBe(changed);
@@ -386,7 +393,7 @@ test("復元の意図を保存した直後に index の置き換えが失敗し�
   syncBuiltinESMExports();
   try {
     await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      "index の置き換えに失敗",
+      errorWithMessage("index の置き換えに失敗"),
     );
   } finally {
     fault.mockRestore();
@@ -440,12 +447,12 @@ test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
       });
     try {
       await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-        /永続化.*EIO/,
+        errorWithMessage(/永続化.*EIO/),
       );
       expect(git(cwd, "show", ":" + path)).toBe("base\n");
       expect(readFileSync(file, "utf8")).toBe(changed);
       await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-        /永続化.*EIO/,
+        errorWithMessage(/永続化.*EIO/),
       );
       expect(app.api.partialLast(id)).toEqual(record);
       expect(failed).toBe(2);
