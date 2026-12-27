@@ -1,3 +1,4 @@
+import { Fragment, useId, useRef } from "react";
 import type { GradleDependencyOutput } from "../../../src/modules/build/gradleDependencyOutput.ts";
 import { tr } from "../../shared/ja.ts";
 
@@ -6,6 +7,8 @@ export function GradleDependencyReport({
 }: {
   report: GradleDependencyOutput;
 }) {
+  const outputViewport = useRef<HTMLElement>(null);
+  const reportId = useId();
   const insight = !!report.query.dependency;
   const task = insight ? "dependencyInsight" : "dependencies";
   const taskHeading = new RegExp(
@@ -17,6 +20,53 @@ export function GradleDependencyReport({
     : 0;
   const startupOutput = report.stdout.slice(0, reportStart);
   const reportOutput = report.stdout.slice(reportStart);
+  const destinations = [
+    {
+      line: /^[ \t]*Selection reasons:[ \t]*\r?$/mu.exec(reportOutput),
+      id: `${reportId}-reasons`,
+      label: tr("採用理由へ移動", "Go to selection reasons"),
+    },
+    {
+      line: /^(?:[ |]*[+\\]--- |project |[^\s:]+:[^\s:]+)[^\r\n]* FAILED(?: \([c*]\))?[ \t]*\r?$/mu.exec(
+        reportOutput,
+      ),
+      id: `${reportId}-failed`,
+      keyword: "FAILED",
+      label: tr("解決失敗へ移動", "Go to failed dependency"),
+    },
+  ]
+    .flatMap(({ line, id, keyword, label }) =>
+      line
+        ? [
+            {
+              text: line[0],
+              keywordStart: keyword ? line[0].lastIndexOf(keyword) : 0,
+              start: line.index,
+              end: line.index + line[0].length,
+              id,
+              label,
+            },
+          ]
+        : [],
+    )
+    .sort((first, second) => first.start - second.start);
+
+  function jumpToLine(id: string) {
+    const viewport = outputViewport.current;
+    const line = document.getElementById(id);
+    if (!line || !viewport) return;
+    viewport.scrollTop +=
+      line.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    viewport.scrollLeft = 0;
+    viewport.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // A dependency row can be wider than the viewport even after focusing it.
+    line.querySelector("[data-gradle-report-keyword]")?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+    line.focus({ preventScroll: true });
+  }
+
   const title = insight
     ? tr("Gradle の依存関係の調査", "Gradle dependency insight")
     : tr("Gradle の依存関係ツリー", "Gradle dependency tree");
@@ -43,12 +93,39 @@ export function GradleDependencyReport({
                 "An arrow points to the selected version or replacement. (*) marks a repeated branch, (c) a constraint, (n) an item that cannot be resolved, and FAILED a dependency resolution failure.",
               )}
         </small>
+        {destinations.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {destinations.map(({ label, id }) => (
+              <button key={label} type="button" onClick={() => jumpToLine(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {reportOutput && (
           <section
+            ref={outputViewport}
             aria-label={tr("標準出力", "Standard output")}
             className="max-h-60 max-w-full overflow-auto"
           >
-            <pre className="whitespace-pre">{reportOutput}</pre>
+            <pre className="whitespace-pre">
+              {destinations.map(({ start, text, id, keywordStart }, index) => (
+                <Fragment key={start}>
+                  {reportOutput.slice(destinations[index - 1]?.end ?? 0, start)}
+                  <span
+                    id={id}
+                    tabIndex={-1}
+                    className="focus:bg-grove-sel focus:outline-none"
+                  >
+                    {text.slice(0, keywordStart)}
+                    <span data-gradle-report-keyword>
+                      {text.slice(keywordStart)}
+                    </span>
+                  </span>
+                </Fragment>
+              ))}
+              {reportOutput.slice(destinations.at(-1)?.end ?? 0)}
+            </pre>
           </section>
         )}
         {report.stdoutTruncated && (

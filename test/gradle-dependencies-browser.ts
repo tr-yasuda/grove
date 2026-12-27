@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import type { Browser } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
@@ -30,6 +30,61 @@ const screenshots = process.env.GROVE_GRADLE_SCREENSHOTS;
 let browser: Browser | undefined;
 let service: Service | undefined;
 
+async function followReportJump(
+  page: Page,
+  report: Locator,
+  buttonName: string,
+  expectedLine: RegExp,
+  options?: { startAtHistoryBottom: boolean },
+) {
+  const button = report.getByRole("button", { name: buttonName, exact: true });
+  await button.focus();
+  if (options?.startAtHistoryBottom) {
+    assert(
+      await button.evaluate((element) => {
+        const history = element.closest<HTMLElement>('[role="log"]');
+        const keyword = element
+          .closest("details")
+          ?.querySelector("[data-gradle-report-keyword]");
+        if (!history || !keyword) return false;
+        const edge = history.getBoundingClientRect().bottom;
+        history.scrollTop += element.getBoundingClientRect().bottom - edge + 2;
+        const buttonBottom = element.getBoundingClientRect().bottom;
+        return (
+          buttonBottom >= edge - 4 &&
+          buttonBottom <= edge &&
+          keyword.getBoundingClientRect().top >= edge
+        );
+      }),
+      "履歴の下端にボタンを置き、移動先を表示範囲外にできませんでした。",
+    );
+  }
+  await page.keyboard.press("Enter");
+  const line = report.locator(":focus");
+  assert.match((await line.textContent()) ?? "", expectedLine);
+  assert(
+    await line.evaluate((element) => {
+      const output = element.closest("pre")?.parentElement;
+      const history = element.closest('[role="log"]');
+      const keyword = element.querySelector("[data-gradle-report-keyword]");
+      if (!output || !history || !keyword) return false;
+      const target = keyword.getBoundingClientRect();
+      const reportBox = output.getBoundingClientRect();
+      const historyBox = history.getBoundingClientRect();
+      return (
+        target.top >= Math.max(0, reportBox.top, historyBox.top) - 1 &&
+        target.bottom <=
+          Math.min(window.innerHeight, reportBox.bottom, historyBox.bottom) +
+            1 &&
+        target.left >= Math.max(0, reportBox.left, historyBox.left) - 1 &&
+        target.right <=
+          Math.min(window.innerWidth, reportBox.right, historyBox.right) + 1
+      );
+    }),
+    "フォーカスした語が Gradle レポートと履歴の両方の表示範囲に収まりませんでした。",
+  );
+}
+
 try {
   mkdirSync(join(repo, "app"), { recursive: true });
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
@@ -43,6 +98,8 @@ try {
     join(repo, "gradle.properties"),
     "org.gradle.jvmargs=-Xmx256m\n",
   );
+  const missingArtifact =
+    "missing-dependency-with-a-name-longer-than-the-visible-width-of-the-activity-report";
   writeFileSync(
     join(repo, "app", "build.gradle"),
     `
@@ -51,7 +108,7 @@ repositories { maven { url = uri(rootProject.file('maven-fixture')) } }
 dependencies {
   implementation 'demo:parent:1'
   implementation 'demo:common:1'
-  implementation 'demo:missing:1'
+  implementation 'demo:${missingArtifact}:1'
   compileOnly 'demo:compile-only:1'
 }
 if (file('hold-gradle').exists()) {
@@ -171,7 +228,8 @@ if (file('hold-gradle').exists()) {
     await launchTasks.evaluate((button) => button === document.activeElement),
   );
   const report = page.getByLabel("Gradle の依存関係ツリー");
-  await report.getByText(/demo:missing:1 FAILED/u).waitFor({ timeout: 90000 });
+  const failedDependency = new RegExp(`demo:${missingArtifact}:1 FAILED`, "u");
+  await report.getByText(failedDependency).waitFor({ timeout: 90000 });
   const graph = await report
     .getByRole("region", { name: "標準出力" })
     .textContent();
@@ -188,6 +246,13 @@ if (file('hold-gradle').exists()) {
     await report.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(screenshots, "gradle-tree-ja.png") });
   }
+  await page.setViewportSize({ width: 1280, height: 575 });
+  await followReportJump(page, report, "解決失敗へ移動", failedDependency, {
+    startAtHistoryBottom: true,
+  });
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "gradle-failed-ja.png") });
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.keyboard.press("Control+Alt+k");
   await page
@@ -234,8 +299,15 @@ if (file('hold-gradle').exists()) {
   assert.match(selected ?? "", /^demo:common:2/u);
   assert.match(selected ?? "", /demo:common:1 -> 2/u);
   assert.match(selected ?? "", /\\--- demo:parent:1/u);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByLabel("Activity width", { exact: true }).press("End");
+  await followReportJump(
+    page,
+    insight,
+    "Go to selection reasons",
+    /^ *Selection reasons:/u,
+  );
   if (screenshots) {
-    await page.setViewportSize({ width: 980, height: 820 });
     await insight.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(screenshots, "gradle-insight-en.png") });
   }
