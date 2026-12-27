@@ -14,6 +14,7 @@ import {
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { stashApi } from "./stash.ts";
+import { stagedReviewApi } from "./stagedReview.ts";
 import {
   compareGitRevisions,
   gitRevisionFile,
@@ -125,6 +126,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     impact: impactApi(store),
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
+    ...stagedReviewApi(queuedRead),
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),

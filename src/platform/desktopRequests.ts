@@ -251,6 +251,12 @@ const requestSchemas = {
     languageServerPosition,
     z.uuid().optional(),
   ]),
+  languageServerDocumentSymbols: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    z.uuid().optional(),
+  ]),
   prepareEslint: z.tuple([
     sessionId,
     checkoutPath,
@@ -396,6 +402,9 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  gitStagedChanges: z.tuple([sessionId, z.uuid()]),
+  gitStagedFile: z.tuple([sessionId, z.uuid(), checkoutPath]),
+  gitStagedCancel: z.tuple([sessionId, z.uuid()]),
   gitStashList: sessionRequest,
   gitStashChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitStashCancel: z.tuple([sessionId, z.uuid()]),
