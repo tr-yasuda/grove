@@ -919,6 +919,14 @@ export function useWorkspace() {
           : undefined,
       rev,
       worktreeHead: !target && meta?.rev === rev ? meta?.originHead : undefined,
+      reviewCoverageTarget:
+        known &&
+        !editing &&
+        !selectedSession?.archived &&
+        !target &&
+        meta?.rev === rev
+          ? rev
+          : undefined,
       compiled,
       dirty,
       editing,
