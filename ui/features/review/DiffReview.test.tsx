@@ -55,6 +55,7 @@ const monaco = vi.hoisted(() => {
           }),
         };
       }),
+      onDidChangeCursorSelection: vi.fn(() => ({ dispose: vi.fn() })),
       focus: vi.fn(() => focused?.()),
       createDecorationsCollection: vi.fn(() => ({
         set: vi.fn(),
@@ -209,6 +210,9 @@ it("セッション間でMonacoを再利用しても選択範囲、送信待ち�
   for (const listener of view.onDidUpdateDiff.mock.results.slice(0, 2)) {
     expect(listener.value.dispose).toHaveBeenCalledOnce();
   }
+  expect(
+    modifiedPane.onDidChangeCursorSelection.mock.results[0].value.dispose,
+  ).toHaveBeenCalledOnce();
   rerender(
     <DiffReview
       {...common}

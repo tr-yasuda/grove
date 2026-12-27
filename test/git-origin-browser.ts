@@ -76,6 +76,9 @@ try {
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   const inspect = page.getByRole("button", { name: "行の由来", exact: true });
   const panel = page.getByRole("region", { name: "行の由来" });
+  const uncommitted = panel.getByText(
+    "この行には未コミットの変更が含まれています。",
+  );
   await page.getByTitle("統合表示", { exact: true }).click();
   const deletedLine = page
     .locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
@@ -99,17 +102,27 @@ try {
   await nextChange.click();
   await inspect.click();
   await panel.getByText(`${file}:3`, { exact: true }).waitFor();
-  await panel
-    .getByText("この行には未コミットの変更が含まれています。")
-    .waitFor();
+  await uncommitted.waitFor();
   assert.equal(await deletedLineNotice.count(), 0);
   await panel.getByRole("button", { name: "閉じる", exact: true }).click();
 
   const previousChange = page.getByRole("button", { name: "前の変更箇所" });
   await previousChange.click();
-  await inspect.click();
-  assert.equal(await panel.count(), 0);
   await deletedLineNotice.waitFor();
+  await inspect.click();
+  assert.equal(await deletedLineNotice.count(), 1);
+  assert.equal(await panel.count(), 0);
+
+  await previousChange.click();
+  await previousChange.click();
+  await page.keyboard.press("Shift");
+  assert.equal(await deletedLineNotice.count(), 1);
+  await page.keyboard.press("ArrowDown");
+  await inspect.click();
+  await panel.getByText(`${file}:3`, { exact: true }).waitFor();
+  await uncommitted.waitFor();
+  assert.equal(await deletedLineNotice.count(), 0);
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
 
   await page.getByTitle("左右に並べる", { exact: true }).click();
   await deletedLineNotice.waitFor({ state: "hidden" });
@@ -145,9 +158,7 @@ try {
   const newSide = page.locator(".modified .view-lines .view-line");
   await newSide.filter({ hasText: "local discount" }).click();
   await inspect.press("Enter");
-  await panel
-    .getByText("この行には未コミットの変更が含まれています。")
-    .waitFor();
+  await uncommitted.waitFor();
   if (screenshotDir)
     await page.screenshot({
       path: join(screenshotDir, "git-origin-ja-uncommitted.png"),
@@ -170,7 +181,7 @@ try {
   await panel.waitFor({ state: "hidden" });
   releaseLookup.resolve();
   await page.waitForFunction(
-    () => document.documentElement.dataset.originReplies === "5",
+    () => document.documentElement.dataset.originReplies === "6",
   );
   assert.equal(await panel.count(), 0);
 
