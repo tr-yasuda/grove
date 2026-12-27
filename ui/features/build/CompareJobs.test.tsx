@@ -151,3 +151,29 @@ it("チェックポイント追加時に明示した版を保ち、未選択の�
     ),
   );
 });
+
+it("指定された比較の初回実行だけに PNG パスを渡す", async () => {
+  const invoke = vi.fn().mockResolvedValue([]);
+  vi.stubGlobal("grove", { invoke });
+  render(<CompareJobs {...comparisonProps} points={[newer, older]} />);
+  fireEvent.click(screen.getByRole("button", { name: "2つの版で挙動を比較" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "PNG の出力パス（任意）" }),
+    {
+      target: { value: "test-output/checkout.png" },
+    },
+  );
+  const run = screen.getByRole("button", { name: "2つの版で実行" });
+  await waitFor(() => expect(run.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(run);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "compareJobs",
+      "source",
+      "older",
+      "newer",
+      "key",
+      "test-output/checkout.png",
+    ),
+  );
+});

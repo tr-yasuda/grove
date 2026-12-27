@@ -1,4 +1,6 @@
 import type { JobEvidence } from "./modules/build/jobResult.ts";
+import type { ScreenshotOutcome } from "./modules/build/comparisonScreenshot.ts";
+import { saveComparisonScreenshot } from "./persistence/comparisonScreenshots.ts";
 import { DatabaseSync } from "node:sqlite";
 import { atomic, migrateAndRecover } from "./persistence/migrations.ts";
 import { advance, type SessionEvent } from "./modules/sessions/lifecycle.ts";
@@ -175,6 +177,7 @@ export class Store {
     error?: TurnError,
     bufferedOutput?: BufferedOutput,
     jobEvidence?: JobEvidence,
+    screenshot?: ScreenshotOutcome,
   ) {
     this.atomic(() => {
       const phase = this.get(id).state;
@@ -187,6 +190,8 @@ export class Store {
       if (typeof error === "object") this.log(id, error.kind, error.text);
       if (jobEvidence)
         this.log(id, "jobResult", JSON.stringify({ ...jobEvidence, state }));
+      if (screenshot)
+        saveComparisonScreenshot(this.db, id, state, screenshot, jobEvidence);
       const terminalEvent = {
         completed: "complete",
         failed: "fail",

@@ -77,6 +77,7 @@ export function usePreview({
   const key = keyAt(generation);
   const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
   const compiled = editing && /\.class$/i.test(current || "");
+  const isJfr = editing && /\.jfr$/i.test(current || "");
   function cancelReload() {
     reloadRequest.current++;
   }
@@ -147,6 +148,10 @@ export function usePreview({
     return { after: await call(method, id, path) };
   }
   function reloadPreview() {
+    if (isJfr) {
+      setGeneration((previousGeneration) => previousGeneration + 1);
+      return;
+    }
     if (!editing || warning || !current) {
       retryPreview();
       return;
@@ -195,7 +200,7 @@ export function usePreview({
   }
   const loadPreview = useEffectEvent(() => {
     const request = ++reloadRequest.current;
-    if (!current || preview?.key === key) return;
+    if (!current || isJfr || preview?.key === key) return;
     const cached = previousDiff.current;
     if (!editing && cached?.key === key) {
       replacePreview(cached);
@@ -240,6 +245,7 @@ export function usePreview({
     key,
     compiled,
     isImage,
+    isJfr,
     readingSnapshot: snapshotReadKey === key,
     warning,
     setWarning,

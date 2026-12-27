@@ -5,6 +5,7 @@ export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Spring cron preview": "",
   "Docker Compose services": "",
+  "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
   "Recent locations": "",

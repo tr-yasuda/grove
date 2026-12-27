@@ -42,7 +42,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
 | com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
-| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの定義比較・外部キー・行抽出  |
+| com.intellij.database                         | 中核・部分対応 | 一時 SQLite、静止コピーの定義比較・抽出・親行の参照  |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -78,7 +78,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.micronaut                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.jvm                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.ui                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.modules.asyncProfiler            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.modules.asyncProfiler            | 中核・部分対応 | JFR の実行サンプルと呼び出し経路の分析               |
 | com.intellij.modules.compose                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.modules.jcef                     | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.modules.jna                      | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
@@ -100,7 +100,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.plugins.visualstudiokeymap       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.plugins.webcomponents            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.problemsView                     | 中核・部分対応 | 開いているファイルの問題と位置への移動               |
-| com.intellij.properties                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.properties                       | 中核・部分対応 | Java 翻訳ファイルのキーと継承元を比較                |
 | com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.react                            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
@@ -139,7 +139,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.git.commit.modal                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.indexing.shared.core                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | intellij.java.aetherDependencyResolver.plugin | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.javascript.eslint                    | 中核・部分対応 | 作業ツリーの ESLint で未保存の JS・TS を検査         |
+| intellij.javascript.eslint                    | 中核・部分対応 | 未保存の JS・TS の ESLint 検査と修正差分の適用       |
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |

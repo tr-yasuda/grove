@@ -11,7 +11,8 @@ import { call } from "../../shared/bridge.ts";
 import { Square, SquareStack } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
-import { PrettierPreview } from "./PrettierPreview.tsx";
+import { EditPreview } from "./EditPreview.tsx";
+import { applyPreviewEdits } from "./formattingEdits.ts";
 import { editorAction, editorError } from "./editorStyles.ts";
 
 type FormatRun = { model: editor.ITextModel; version: number; token?: string };
@@ -30,8 +31,8 @@ type View =
   | { kind: "confirm"; target: Confirmation }
   | {
       kind: "preview";
-      source: string;
-      formatted: string;
+      editableSource: string;
+      editableReplacement: string;
       language: string;
       config?: string;
     }
@@ -212,12 +213,16 @@ export function usePrettierFormat(
     ).catch((): PrettierFailure => ({ kind: "failed" }));
     if (!current(format)) return;
     if (result.kind === "formatted") {
-      const formatted = result.text.replace(/\r\n?|\n/g, format.model.getEOL());
-      if (formatted !== source) {
+      const editableSource = format.model.getValue();
+      const bomLength = source.length - editableSource.length;
+      const editableReplacement = result.text
+        .slice(bomLength)
+        .replace(/\r\n?|\n/g, format.model.getEOL());
+      if (editableReplacement !== editableSource) {
         setView({
           kind: "preview",
-          source,
-          formatted,
+          editableSource,
+          editableReplacement,
           language: format.model.getLanguageId(),
           config: result.config,
         });
@@ -233,19 +238,14 @@ export function usePrettierFormat(
     const pane = paneRef.current;
     if (view?.kind !== "preview" || !format || !pane || !current(format))
       return;
-    const { model } = format;
-    pane.pushUndoStop();
-    const applied = pane.executeEdits(
+    const applied = applyPreviewEdits(
+      paneRef,
       "grove.prettier",
       edits,
-      pane.getSelections() ?? undefined,
+      view.editableReplacement,
     );
-    pane.pushUndoStop();
     clear();
     setView({ kind: applied ? "applied" : "failed" });
-    requestAnimationFrame(() => {
-      if (paneRef.current === pane && pane.getModel() === model) pane.focus();
-    });
   }
 
   const preparingOrRunning =
@@ -344,11 +344,14 @@ export function usePrettierFormat(
         </section>
       </Modal>
     ) : view?.kind === "preview" ? (
-      <PrettierPreview
+      <EditPreview
+        title={tr("整形の差分", "Formatting preview")}
+        beforeLabel={tr("整形前", "Before formatting")}
+        afterLabel={tr("整形後", "After formatting")}
         path={path}
         language={view.language}
-        source={view.source}
-        formatted={view.formatted}
+        editableSource={view.editableSource}
+        editableReplacement={view.editableReplacement}
         config={view.config}
         close={clear}
         apply={apply}

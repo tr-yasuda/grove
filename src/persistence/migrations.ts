@@ -1,5 +1,6 @@
 import { ensureUsage } from "./usage.ts";
 import { ensureCandidateTables } from "./candidateTables.ts";
+import { ensureComparisonScreenshots } from "./comparisonScreenshots.ts";
 import { ensureJobComparisons } from "./jobComparisons.ts";
 import type { DatabaseSync } from "node:sqlite";
 const WRITE_LOCK_TIMEOUT_MS = 3000;
@@ -52,6 +53,7 @@ export function migrateAndRecover(database: DatabaseSync) {
       database.exec(`CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,sid TEXT REFERENCES sessions,kind TEXT,text TEXT,time INTEGER);
         CREATE INDEX IF NOT EXISTS log ON events(sid,seq);`);
     ensureJobComparisons(database);
+    ensureComparisonScreenshots(database);
     if (schemaVersion < 4)
       database.exec(`ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
  ALTER TABLE pending_sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex' CHECK(provider IN ('codex','claude'));
