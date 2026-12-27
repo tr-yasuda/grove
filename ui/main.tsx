@@ -48,6 +48,7 @@ import {
   Run,
   Search,
   Settings2,
+  ScratchIcon,
   SquareStack,
   TerminalSquare,
 } from "./shared/icons.ts";
@@ -59,6 +60,7 @@ import {
   type Action,
   compareGitCommits,
   restoreBindings,
+  scratchNotes,
   shortcuts,
 } from "./features/settings/keyboard.ts";
 import type { Result } from "./features/search/search.ts";
@@ -69,6 +71,10 @@ import { pruneReviews } from "./shared/reviewStorage.ts";
 pruneReviews();
 document.documentElement.lang = english ? "en" : "ja";
 const Shell = lazy(() => import("./features/terminal/Terminal.tsx"));
+const ScratchNotes = lazy(async () => {
+  if (!english) await import("monaco-editor/nls/lang/ja.js");
+  return import("./features/scratch/ScratchNotes.tsx");
+});
 
 const STATUS_HASH_LENGTH = 8;
 
@@ -139,6 +145,7 @@ function App() {
     setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
   const [showRepoPath, setShowRepoPath] = useState(false);
+  const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(
@@ -160,6 +167,9 @@ function App() {
   function action(command: Action) {
     showModal("");
     switch (command) {
+      case scratchNotes:
+        setScratchOpen(true);
+        break;
       case "Find in worktree":
       case "Run tasks":
         showModal(command);
@@ -193,11 +203,12 @@ function App() {
   }
 
   useWorkspaceKeys({
-    modal,
+    modal: scratchOpen ? scratchNotes : modal,
     bindings,
     action,
     cycleSession,
     dismiss: () => {
+      if (scratchOpen) return;
       closeModal();
       reportError("");
     },
@@ -357,6 +368,15 @@ function App() {
             onClick={() => toggleTerminal(!terminal)}
           >
             <TerminalSquare />
+          </button>
+          <button
+            type="button"
+            aria-label={ja(scratchNotes)}
+            title={ja(scratchNotes)}
+            onClick={() => action(scratchNotes)}
+          >
+            <ScratchIcon />
+            <span className="max-[800px]:hidden">{ja(scratchNotes)}</span>
           </button>
           <button
             type="button"
@@ -592,7 +612,25 @@ function App() {
         {updating && <output>{tr("更新中…", "Refreshing…")}</output>}
         <span className="push ellipsis">{selectedSession?.cwd}</span>
       </footer>
-      {modal && (
+      {scratchOpen && (
+        <Suspense
+          fallback={
+            <Modal title={ja(scratchNotes)} close={() => setScratchOpen(false)}>
+              <section className="dialog grid w-[min(470px,calc(100vw-1rem))]! gap-3">
+                <output>
+                  {tr("スクラッチを読み込み中…", "Loading scratch notes…")}
+                </output>
+                <button type="button" onClick={() => setScratchOpen(false)}>
+                  {tr("閉じる", "Close")}
+                </button>
+              </section>
+            </Modal>
+          }
+        >
+          <ScratchNotes close={() => setScratchOpen(false)} />
+        </Suspense>
+      )}
+      {!scratchOpen && modal && (
         <Modal key={modal} title={ja(modal)} close={closeModal}>
           {error &&
             modal !== "Find in worktree" &&
