@@ -8,6 +8,8 @@ const ESLINT_TIMEOUT_MS = 15_000;
 const ESLINT_ISSUE_LIMIT = 100;
 const ESLINT_MESSAGE_LIMIT = 1_000;
 
+export type EslintMode = "check" | "fix";
+
 export type EslintFailure = {
   kind:
     | "unavailable"
@@ -18,6 +20,7 @@ export type EslintFailure = {
     | "timeout"
     | "outputLimit"
     | "configuration"
+    | "fatal"
     | "invalidOutput"
     | "failed"
     | "cancelled";
@@ -29,23 +32,36 @@ const messageSchema = z.object({
   message: z.string(),
   line: z.int().nonnegative().optional(),
   column: z.int().nonnegative().optional(),
+  fatal: z.boolean().optional(),
 });
 const reportSchema = z.tuple([
   z.object({
     filePath: z.string(),
     messages: z.custom<unknown[]>(Array.isArray),
+    output: z.string().optional(),
+    fatalErrorCount: z.int().nonnegative().optional(),
   }),
 ]);
-export type EslintIssue = z.infer<typeof messageSchema>;
+export type EslintIssue = Omit<z.infer<typeof messageSchema>, "fatal">;
+type EslintDiagnostics = { total: number; issues: EslintIssue[] };
+
 export type EslintResult =
   | EslintFailure
   | { kind: "ignored" }
-  | { kind: "checked"; total: number; issues: EslintIssue[] };
+  | (EslintDiagnostics &
+      ({ kind: "checked" } | { kind: "fixed"; text: string }));
 
-function diagnostics(json: string, filename: string): EslintResult {
+function diagnostics(
+  stdout: Buffer,
+  filename: string,
+  mode: EslintMode,
+  text: string,
+): EslintResult {
   let value: unknown;
   try {
-    value = JSON.parse(json);
+    value = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(stdout),
+    );
   } catch {
     return { kind: "invalidOutput" };
   }
@@ -53,12 +69,30 @@ function diagnostics(json: string, filename: string): EslintResult {
   const report = reportSchema.safeParse(value);
   if (!report.success || report.data[0].filePath !== filename)
     return { kind: "invalidOutput" };
-  const { messages } = report.data[0];
-  const parsed = z
-    .array(messageSchema)
-    .safeParse(messages.slice(0, ESLINT_ISSUE_LIMIT));
-  if (!parsed.success) return { kind: "invalidOutput" };
-  const [first] = parsed.data;
+  const { messages, output, fatalErrorCount } = report.data[0];
+  const fix = mode === "fix";
+  if (fix) {
+    if (fatalErrorCount === undefined || /[\uD800-\uDFFF]/u.test(output ?? ""))
+      return { kind: "invalidOutput" };
+    if (fatalErrorCount) return { kind: "fatal" };
+  }
+  const issues: EslintIssue[] = [];
+  const inspectionLimit = fix
+    ? messages.length
+    : Math.min(messages.length, ESLINT_ISSUE_LIMIT);
+  for (let index = 0; index < inspectionLimit; index++) {
+    const parsed = messageSchema.safeParse(messages[index]);
+    if (!parsed.success) return { kind: "invalidOutput" };
+    const { fatal, ...issue } = parsed.data;
+    if (fix && fatal) return { kind: "fatal" };
+    if (index < ESLINT_ISSUE_LIMIT)
+      issues.push({
+        ...issue,
+        ruleId: issue.ruleId?.slice(0, ESLINT_MESSAGE_LIMIT) ?? null,
+        message: issue.message.slice(0, ESLINT_MESSAGE_LIMIT),
+      });
+  }
+  const [first] = issues;
   // ESLint reports ignored and unconfigured paths as warnings without
   // a rule or position.
   if (
@@ -69,15 +103,9 @@ function diagnostics(json: string, filename: string): EslintResult {
     first.message.startsWith("File ignored ")
   )
     return { kind: "ignored" };
-  return {
-    kind: "checked",
-    total: messages.length,
-    issues: parsed.data.map((issue) => ({
-      ...issue,
-      ruleId: issue.ruleId?.slice(0, ESLINT_MESSAGE_LIMIT) ?? null,
-      message: issue.message.slice(0, ESLINT_MESSAGE_LIMIT),
-    })),
-  };
+  return fix && output !== undefined && output !== text
+    ? { kind: "fixed", text: output, total: messages.length, issues }
+    : { kind: "checked", total: messages.length, issues };
 }
 
 export function runEslintProcess(
@@ -87,6 +115,7 @@ export function runEslintProcess(
   config: string,
   text: string,
   signal: AbortSignal,
+  mode: EslintMode,
 ): Promise<EslintResult> {
   if (signal.aborted) return Promise.resolve({ kind: "cancelled" });
   return new Promise((resolve) => {
@@ -102,6 +131,7 @@ export function runEslintProcess(
         "--no-config-lookup",
         "--config",
         config,
+        ...(mode === "fix" ? ["--fix-dry-run"] : []),
       ],
       {
         cwd,
@@ -161,7 +191,7 @@ export function runEslintProcess(
       if (failure) resolve({ kind: failure });
       else if (code === 2) resolve({ kind: "configuration" });
       else if (code === 0 || code === 1)
-        resolve(diagnostics(Buffer.concat(stdout).toString("utf8"), filename));
+        resolve(diagnostics(Buffer.concat(stdout), filename, mode, text));
       else resolve({ kind: "failed" });
     });
     child.stdin.end(text);

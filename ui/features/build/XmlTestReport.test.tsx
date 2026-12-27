@@ -74,7 +74,9 @@ it("失敗とエラーに絞り、例外を文字列で表示して同じパス�
   fireEvent.click(screen.getByText("negative amount"));
   expect(screen.getByText('expected <img src="./target">')).toBeTruthy();
   expect(screen.queryByRole("img")).toBeNull();
-  expect(screen.getByText("at InvoiceTest.java:24").closest("a")).toBeNull();
+  expect(
+    (await screen.findByText("at InvoiceTest.java:24")).closest("a"),
+  ).toBeNull();
 
   xml = '<testsuite><testcase name="fixed amount"/></testsuite>';
   fireEvent.click(screen.getByRole("button", { name: "XML を再読み込み" }));
@@ -184,7 +186,7 @@ it("TODOと未実行を区別し、失敗への絞り込みから除外する", 
   expect(screen.getByText("未実行 1")).toBeTruthy();
   expect(screen.getByText("失敗 1")).toBeTruthy();
   fireEvent.click(screen.getByText("planned"));
-  expect(screen.getByText("at todo.test.mjs:2:60")).toBeTruthy();
+  expect(await screen.findByText("at todo.test.mjs:2:60")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "失敗とエラーのみ" }));
   expect(screen.getByText("failed")).toBeTruthy();
   expect(screen.queryByText("planned")).toBeNull();
@@ -214,9 +216,9 @@ it("ビルド・テストからTestNG XMLの失敗を開いて例外を確認で
   expect(screen.getByText("失敗 1")).toBeTruthy();
   expect(screen.getByText("java.lang.AssertionError")).toBeTruthy();
   expect(screen.getByText("amount must be non-negative")).toBeTruthy();
-  expect(screen.getByLabelText("スタックトレース").textContent).toContain(
-    "InvoiceTest.java:24",
-  );
+  expect(
+    (await screen.findByLabelText("スタックトレース")).textContent,
+  ).toContain("InvoiceTest.java:24");
   expect(invoke.mock.calls.filter(([key]) => key === "read")).toEqual([
     ["read", "session-a", "test-output/testng-results.xml"],
   ]);

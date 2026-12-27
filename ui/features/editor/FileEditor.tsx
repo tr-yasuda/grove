@@ -18,8 +18,10 @@ import {
   KeyCode,
   KeyMod,
   Uri,
+  type IPosition,
 } from "monaco-editor/editor/editor.api.js";
 import {
+  useCallback,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -32,7 +34,13 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { Bookmark, ChevronDown, History, Save } from "../../shared/icons.ts";
+import {
+  AccountTree,
+  Bookmark,
+  ChevronDown,
+  History,
+  Save,
+} from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
@@ -41,6 +49,7 @@ import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import { FileOutline } from "./FileOutline.tsx";
+import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
@@ -75,12 +84,20 @@ import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
+let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
 export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
   column?: number;
   excerpt?: Pick<TextMatch, "before" | "match" | "after">;
+};
+
+type VisibleLocationExcerpt = {
+  requestedLocation?: EditorLocation;
+  position: IPosition;
+  text: NonNullable<EditorLocation["excerpt"]>;
+  caption: string;
 };
 
 export type OpenEditorLocation = (
@@ -104,6 +121,8 @@ export type FileEditorProps = {
   location?: EditorLocation;
   lineBookmarks?: EditorLineBookmarkActions;
   openLocation: OpenEditorLocation;
+  structureTreeOpen: boolean;
+  setStructureTreeOpen: (open: boolean) => void;
   onSave?: (
     text: string,
     position?: EditorPoint,
@@ -117,6 +136,10 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const hasStructureTree = lang === "typescript" || lang === "javascript";
+  const structureTreeId = useId();
+  const structureTreeTrigger = useRef<HTMLButtonElement>(null);
+  const structureOpen = hasStructureTree && props.structureTreeOpen;
   const [history, setHistory] = useState<{
     current: string;
     points: readonly Point[];
@@ -136,7 +159,13 @@ export function FileEditor(props: FileEditorProps) {
   const [bookmarkError, setBookmarkError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
-  const [visibleExcerpt, showExcerpt] = useState<EditorLocation["excerpt"]>();
+  const [locationExcerpt, showExcerpt] = useState<VisibleLocationExcerpt>();
+  const visibleExcerpt =
+    locationExcerpt?.requestedLocation &&
+    locationExcerpt.requestedLocation !== location
+      ? undefined
+      : locationExcerpt;
+  const cancelLocationReveal = useRef<(() => void) | undefined>(undefined);
   const [multiCursorOpen, setMultiCursorOpen] = useState(false);
   const [cursorCount, setCursorCount] = useState(1);
   const multiCursorPanel = useId();
@@ -174,6 +203,10 @@ export function FileEditor(props: FileEditorProps) {
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
   >(undefined);
+  function closeStructure() {
+    props.setStructureTreeOpen(false);
+    editing.current?.focus();
+  }
   const viewed = useRef(false);
   function markViewed() {
     viewed.current = true;
@@ -196,7 +229,11 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const tools = useInspection(props.session, path, editing);
+  const mixedOrCr = endings === "mixed" || endings === "CR";
+  const tools = useInspection(props.session, path, editing, {
+    mixedOrCr,
+    allowFix: editable && !checkingDraft,
+  });
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -205,12 +242,7 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
-  const formatting = usePrettierFormat(
-    props.session,
-    path,
-    editing,
-    endings === "mixed" || endings === "CR",
-  );
+  const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
@@ -240,10 +272,15 @@ export function FileEditor(props: FileEditorProps) {
     if (!host.current) return;
     const container = host.current;
     const bufferKey = JSON.stringify([latest.current.session, path]);
+    // Monaco reserves root file:///lib.*.d.ts URIs and the TS Worker caches syntax
+    // by URI and model version. New models restart their version at 1.
+    const modelPath = hasStructureTree
+      ? `/grove-worktree/${latest.current.session}/${++nextTypeScriptModel}/${path.replace(/\.[^/.]+$/, (extension) => extension.toLowerCase())}`
+      : `/${path}`;
     const model = editor.createModel(
       latest.current.after,
       lang,
-      Uri.from({ scheme: "file", path: `/${path}` }),
+      Uri.from({ scheme: "file", path: modelPath }),
     );
     const pane = editor.create(host.current, {
       ...options,
@@ -349,6 +386,7 @@ export function FileEditor(props: FileEditorProps) {
     function update() {
       callbacks.current.closePreview();
       clearSymbols();
+      cancelLocationReveal.current?.();
       showExcerpt(undefined);
       mark(false);
       sequence++;
@@ -579,7 +617,7 @@ export function FileEditor(props: FileEditorProps) {
       pane.dispose();
       model.dispose();
     };
-  }, [lang, path, clearSymbols, clearFormatting]);
+  }, [lang, path, hasStructureTree, clearSymbols, clearFormatting]);
   useLayoutEffect(() => {
     const model = editing.current?.getModel();
     if (!model || (lang !== "typescript" && lang !== "javascript")) return;
@@ -590,49 +628,93 @@ export function FileEditor(props: FileEditorProps) {
       props.projectFiles,
     );
   }, [lang, path, props.session, props.projectFiles, props.projectRevision]);
-  useLayoutEffect(() => {
-    const pane = editing.current;
-    if (!pane || !location) return;
-    clearSymbols();
-    const position = {
-      lineNumber: location.line,
-      column: location.column ?? 1,
-    };
-    const renderLimit = pane.getOption(
-      editor.EditorOption.stopRenderingLineAfter,
-    );
-    const hidden =
-      renderLimit >= 0 &&
-      position.column - 1 + (location.excerpt?.match.length ?? 1) > renderLimit;
-    let excerpt = location.excerpt;
-    if (hidden && !excerpt) {
-      const text = pane.getModel()?.getLineContent(position.lineNumber) ?? "";
+  const jumpToLocation = useCallback(
+    (destination: EditorLocation, definitionNameLength?: number) => {
+      const pane = editing.current;
+      const model = pane?.getModel();
+      if (!pane || !model) return;
+      cancelLocationReveal.current?.();
+      const position = model.validatePosition({
+        lineNumber: destination.line,
+        column: destination.column ?? 1,
+      });
       const offset = position.column - 1;
-      const character = text.codePointAt(offset) ?? 0;
-      excerpt = matchExcerpt(text, offset, character > 0xffff ? 2 : 1);
+      const renderLimit = pane.getOption(
+        editor.EditorOption.stopRenderingLineAfter,
+      );
+      const matchLength =
+        destination.excerpt?.match.length ?? definitionNameLength ?? 1;
+      const hidden =
+        renderLimit >= 0 && offset + Math.max(1, matchLength) > renderLimit;
+      if (hidden) {
+        let text = destination.excerpt;
+        if (!text) {
+          const line = model.getLineContent(position.lineNumber);
+          const characterLength =
+            (line.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1;
+          text = matchExcerpt(
+            line,
+            offset,
+            definitionNameLength || characterLength,
+          );
+        }
+        const isDefinition = definitionNameLength !== undefined;
+        const caption = isDefinition
+          ? tr(
+              "エディターの表示範囲外の定義",
+              "Definition beyond the editor’s rendered text",
+            )
+          : destination.excerpt
+            ? tr(
+                "エディターの表示範囲外の一致",
+                "Match beyond the editor’s rendered text",
+              )
+            : tr(
+                "エディターの表示範囲外の位置",
+                "Location beyond the editor’s rendered text",
+              );
+        showExcerpt({
+          requestedLocation: isDefinition ? undefined : destination,
+          position,
+          text,
+          caption,
+        });
+      } else {
+        showExcerpt(undefined);
+      }
+      pane.setPosition(position);
+      if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
+      else pane.focus();
+      const frame = requestAnimationFrame(() => {
+        if (editing.current !== pane || !pane.getPosition()?.equals(position))
+          return;
+        if (hidden)
+          pane.revealLineInCenterIfOutsideViewport(position.lineNumber);
+        else pane.revealPositionInCenterIfOutsideViewport(position);
+      });
+      const moved = hidden
+        ? pane.onDidChangeCursorPosition(({ position: next }) => {
+            if (!next.equals(position)) {
+              showExcerpt(undefined);
+              cancelLocationReveal.current?.();
+            }
+          })
+        : undefined;
+      cancelLocationReveal.current = () => {
+        moved?.dispose();
+        cancelAnimationFrame(frame);
+        cancelLocationReveal.current = undefined;
+      };
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (location) {
+      clearSymbols();
+      jumpToLocation(location);
     }
-    showExcerpt(hidden ? excerpt : undefined);
-    pane.setPosition(position);
-    if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
-    else pane.focus();
-    const frame = requestAnimationFrame(() => {
-      if (hidden) pane.revealLineInCenterIfOutsideViewport(location.line);
-      else pane.revealPositionInCenterIfOutsideViewport(position);
-    });
-    const moved = hidden
-      ? pane.onDidChangeCursorPosition(({ position: next }) => {
-          if (
-            next.lineNumber !== position.lineNumber ||
-            next.column !== position.column
-          )
-            showExcerpt(undefined);
-        })
-      : undefined;
-    return () => {
-      moved?.dispose();
-      cancelAnimationFrame(frame);
-    };
-  }, [location, clearSymbols]);
+    return () => cancelLocationReveal.current?.();
+  }, [location, clearSymbols, jumpToLocation]);
   const waitingForDraft = checkingDraft || !!backup;
   const addLineBookmark = useEditorLineBookmarks(
     path,
@@ -780,6 +862,26 @@ export function FileEditor(props: FileEditorProps) {
           ))}
         <span className="gc-spacer flex-1" />
         <FileOutline language={lang} editorRef={editing} />
+        {hasStructureTree && (
+          <button
+            className={editorAction}
+            type="button"
+            ref={structureTreeTrigger}
+            title={structureTreeLabel}
+            aria-expanded={structureOpen}
+            aria-controls={structureOpen ? structureTreeId : undefined}
+            onClick={(event) => {
+              if (structureOpen) closeStructure();
+              else {
+                event.currentTarget.focus();
+                props.setStructureTreeOpen(true);
+              }
+            }}
+          >
+            <AccountTree size={14} aria-hidden="true" />
+            <span className="@max-[560px]:sr-only">{structureTreeLabel}</span>
+          </button>
+        )}
         {isPnpmLockfile && (
           <button
             className={editorAction}
@@ -957,42 +1059,54 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
-      {visibleExcerpt && location && (
+      {visibleExcerpt && (
         <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
           <span className="mb-1 block">
             <strong>
               {tr(
-                `${location.line} 行・${location.column ?? 1} 列`,
-                `Line ${location.line}, column ${location.column ?? 1}`,
+                `${visibleExcerpt.position.lineNumber} 行・${visibleExcerpt.position.column} 列`,
+                `Line ${visibleExcerpt.position.lineNumber}, column ${visibleExcerpt.position.column}`,
               )}
             </strong>
             {" · "}
-            {location.excerpt
-              ? tr(
-                  "エディターの表示範囲外の一致",
-                  "Match beyond the editor’s rendered text",
-                )
-              : tr(
-                  "エディターの表示範囲外の位置",
-                  "Location beyond the editor’s rendered text",
-                )}
+            {visibleExcerpt.caption}
           </span>
           <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
-            {visibleExcerpt.before}
+            {visibleExcerpt.text.before}
             <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
-              {visibleExcerpt.match}
+              {visibleExcerpt.text.match}
             </mark>
-            {visibleExcerpt.after}
+            {visibleExcerpt.text.after}
           </code>
         </output>
       )}
-      <div
-        className={`${editorHost} gc-file-host`}
-        ref={host}
-        aria-busy={checkingDraft || checkingBookmarks}
-        onWheelCapture={markViewed}
-        onPointerDownCapture={markViewed}
-      />
+      <div className="@container/buffer flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col @min-[640px]/buffer:flex-row-reverse">
+          {structureOpen && (
+            <FileStructureTree
+              id={structureTreeId}
+              editorRef={editing}
+              triggerRef={structureTreeTrigger}
+              openDefinition={(position, nameLength) => {
+                const bookmarks = props.lineBookmarks;
+                if (bookmarks?.jump) bookmarks.finishJump(bookmarks.jump);
+                jumpToLocation(
+                  { line: position.lineNumber, column: position.column },
+                  nameLength,
+                );
+              }}
+              close={closeStructure}
+            />
+          )}
+          <div
+            className={`${editorHost} gc-file-host`}
+            ref={host}
+            aria-busy={checkingDraft || checkingBookmarks}
+            onWheelCapture={markViewed}
+            onPointerDownCapture={markViewed}
+          />
+        </div>
+      </div>
       {formatting.panel}
       {history && (
         <FileHistory

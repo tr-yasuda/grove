@@ -3,11 +3,21 @@ import { z } from "zod";
 import type { Store, Session } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import { revision } from "../git/validation.ts";
+import {
+  expireSourceScreenshots,
+  MAX_RECENT_COMPARISON_PAIRS,
+  readComparisonScreenshots,
+  removeComparisonScreenshots,
+  screenshotStatus,
+} from "../../persistence/comparisonScreenshots.ts";
+import {
+  comparisonPngPath,
+  type ScreenshotRequest,
+} from "./comparisonScreenshot.ts";
 import { findWorktreeJob } from "./jobs.ts";
 
 // Bound output transferred per dialog. Full logs remain in the two sessions.
 const OUTPUT_CHARS = 4096;
-const MAX_RECENT_PAIRS = 10;
 const rowSchema = z.object({
   child: z.uuid(),
   batch: z.uuid(),
@@ -17,11 +27,19 @@ const rowSchema = z.object({
   created: z.int(),
   state: z.enum(["running", "completed", "failed", "interrupted"]),
   ceiling: z.int().nonnegative().nullable(),
+  screenshotPath: z.string().nullable(),
+  screenshotStatus: screenshotStatus.nullable(),
 });
 type ComparisonRow = z.infer<typeof rowSchema>;
 type Actions = {
   fork: (source: string, tree: string, name: string) => Promise<Session>;
-  run: (id: string, key: string, tree: string, moduleVersion?: string) => void;
+  run: (
+    id: string,
+    key: string,
+    tree: string,
+    moduleVersion?: string,
+    screenshot?: ScreenshotRequest,
+  ) => void;
   blocked: (id: string) => boolean;
   notify: (id: string) => void;
 };
@@ -84,18 +102,27 @@ export function comparisonApi(store: Store, actions: Actions) {
     jobComparisons: (source: string) => {
       const rows = store.db
         .prepare(
-          "SELECT * FROM job_comparisons WHERE source=? ORDER BY created DESC, batch, side LIMIT ?",
+          `SELECT comparison.*,capture.path AS screenshotPath,capture.status AS screenshotStatus
+           FROM job_comparisons AS comparison LEFT JOIN job_comparison_screenshots AS capture ON capture.child=comparison.child
+           WHERE comparison.source=? ORDER BY comparison.created DESC,comparison.batch,comparison.side LIMIT ?`,
         )
-        .all(source, MAX_RECENT_PAIRS * 2)
+        .all(source, MAX_RECENT_COMPARISON_PAIRS * 2)
         .map((row) => rowSchema.parse(row));
       return rows.map((row) => readResult(store, row));
     },
+    jobComparisonScreenshots: (source: string, batch: string) =>
+      readComparisonScreenshots(store.db, source, batch),
+    removeJobComparisonScreenshots: (source: string, batch: string) =>
+      removeComparisonScreenshots(store.db, source, batch),
     compareJobs: async (
       source: string,
       before: string,
       after: string,
       key: string,
+      pngPath?: string,
     ) => {
+      const path =
+        pngPath === undefined ? undefined : comparisonPngPath.parse(pngPath);
       if (
         preparing.has(source) ||
         !available(source) ||
@@ -148,7 +175,10 @@ export function comparisonApi(store: Store, actions: Actions) {
           const save = store.db.prepare(
             "INSERT INTO job_comparisons(child,source,batch,side,target,command,created) VALUES(?,?,?,?,?,?,?)",
           );
-          sides.forEach((session, index) =>
+          const requestScreenshot = store.db.prepare(
+            "INSERT INTO job_comparison_screenshots(child,path) VALUES(?,?)",
+          );
+          sides.forEach((session, index) => {
             save.run(
               session.id,
               source,
@@ -157,8 +187,10 @@ export function comparisonApi(store: Store, actions: Actions) {
               trees[index],
               task.command,
               created,
-            ),
-          );
+            );
+            if (path) requestScreenshot.run(session.id, path);
+          });
+          expireSourceScreenshots(store.db, source);
         });
         const approvedJobs = [leftJob, rightJob];
         for (const [index, session] of sides.entries()) {
@@ -168,6 +200,7 @@ export function comparisonApi(store: Store, actions: Actions) {
               key,
               trees[index],
               approvedJobs[index].moduleVersion,
+              path ? { batch, path } : undefined,
             );
           } catch (error) {
             store.db

@@ -24,6 +24,7 @@ import { JavaRuns } from "./modules/java/runApi.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
@@ -41,13 +42,18 @@ export class Service {
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
   private readonly kotlin: KotlinChecks;
+  private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
   private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
-  constructor(path: string, notify: (id: string) => void) {
+  constructor(
+    path: string,
+    notify: (id: string) => void,
+    chooseJfr?: () => Promise<string | undefined>,
+  ) {
     this.store = new Store(path);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
@@ -82,6 +88,7 @@ export class Service {
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
+    this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
   }
   get tasks() {
@@ -114,6 +121,9 @@ export class Service {
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
+  cancelJfrAnalysis() {
+    this.jfr.cancel();
+  }
   resetLanguageServers() {
     this.languageServers.reset();
   }
@@ -137,6 +147,7 @@ export class Service {
       this.turns.shutdown(),
       this.eslint.shutdown(),
       this.kotlin.shutdown(),
+      this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
@@ -219,6 +230,7 @@ export class Service {
       ...this.javaRuns.api,
       ...this.springMvc.api,
       ...this.kotlin.api,
+      ...this.jfr.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
       ...this.languageServers.api,
@@ -226,8 +238,16 @@ export class Service {
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
-        run: (id, key, tree, moduleVersion) =>
-          run(id, "", [], key, [], tree, moduleVersion),
+        run: (id, key, tree, moduleVersion, screenshot) =>
+          run(
+            id,
+            "",
+            [],
+            key,
+            [],
+            screenshot ? { comparisonTree: tree, screenshot } : tree,
+            moduleVersion,
+          ),
         blocked: (id) =>
           this.turns.isClosing ||
           this.tasks.has(id) ||

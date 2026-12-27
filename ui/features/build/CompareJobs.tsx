@@ -4,6 +4,7 @@ import type { Job } from "../../../src/modules/build/jobs.ts";
 import { call } from "../../shared/bridge.ts";
 import { clock } from "../../shared/common.tsx";
 import { ja, tr } from "../../shared/ja.ts";
+import { ComparisonScreenshots } from "./ComparisonScreenshots.tsx";
 import { JobResultView } from "./JobResultView.tsx";
 import {
   taskDefinitionChangedMessage,
@@ -20,11 +21,20 @@ type Props = {
 const SHORT_REVISION_LENGTH = 8;
 // One read per second only while at least one side is running.
 const RUNNING_REFRESH_MS = 1000;
-function Results({ rows }: { rows: Rows }) {
+function Results({
+  source,
+  rows,
+  reload,
+}: {
+  source: string;
+  rows: Rows;
+  reload: () => void;
+}) {
   const [selected, setSelected] = useState("");
   const pairs = rows.filter((row) => row.side === 0);
   const active = pairs.find((row) => row.batch === selected) ?? pairs[0];
   if (!active) return null;
+  const activeRows = rows.filter((row) => row.batch === active.batch);
   return (
     <>
       <label>
@@ -43,36 +53,41 @@ function Results({ rows }: { rows: Rows }) {
           ))}
         </select>
       </label>
+      <ComparisonScreenshots
+        key={active.batch}
+        source={source}
+        batch={active.batch}
+        rows={activeRows}
+        reload={reload}
+      />
       <div className="grid grid-cols-2 gap-2 text-xs">
-        {rows
-          .filter((row) => row.batch === active.batch)
-          .map((row) => (
-            <section
-              key={row.child}
-              className="min-w-0 bg-[#111713] p-2 wrap-anywhere"
-              aria-label={row.name}
-            >
-              <strong title={row.target}>{row.name}</strong>
-              {row.result ? (
-                <JobResultView result={row.result} session={row.child} />
-              ) : (
-                <output className="block">
-                  {row.state === "completed"
-                    ? tr("対象版を確認できません", "Can't verify this snapshot")
-                    : ja(row.state)}
-                </output>
-              )}
-              {row.output && (
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
-                  {row.taskFailure === "taskModuleChanged"
-                    ? taskDefinitionChangedMessage()
-                    : row.taskFailure === "taskModuleTreeChanged"
-                      ? taskModuleTreeChangedMessage()
-                      : row.output}
-                </pre>
-              )}
-            </section>
-          ))}
+        {activeRows.map((row) => (
+          <section
+            key={row.child}
+            className="min-w-0 bg-[#111713] p-2 wrap-anywhere"
+            aria-label={row.name}
+          >
+            <strong title={row.target}>{row.name}</strong>
+            {row.result ? (
+              <JobResultView result={row.result} session={row.child} />
+            ) : (
+              <output className="block">
+                {row.state === "completed"
+                  ? tr("対象版を確認できません", "Can't verify this snapshot")
+                  : ja(row.state)}
+              </output>
+            )}
+            {row.output && (
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
+                {row.taskFailure === "taskModuleChanged"
+                  ? taskDefinitionChangedMessage()
+                  : row.taskFailure === "taskModuleTreeChanged"
+                    ? taskModuleTreeChangedMessage()
+                    : row.output}
+              </pre>
+            )}
+          </section>
+        ))}
       </div>
     </>
   );
@@ -92,6 +107,7 @@ function Comparison({ source, points, selected, disabled }: Props) {
   const after = seen.has(chosenAfter) ? chosenAfter : (options[0]?.rev ?? "");
   const [rows, setRows] = useState<Rows>();
   const [pending, setPending] = useState(false);
+  const [pngPath, setPngPath] = useState("");
   const [failure, setFailure] = useState("");
   const [readError, setReadError] = useState(false);
   const [version, refresh] = useState(0);
@@ -124,8 +140,8 @@ function Comparison({ source, points, selected, disabled }: Props) {
     rows.some((row) => row.state === "running");
   const list = options.map((point) => (
     <option key={point.rev} value={point.rev}>
-      {ja(point.label)} · {clock(point.time)} ·{" "}
-      {point.rev.slice(0, SHORT_REVISION_LENGTH)}
+      {point.rev.slice(0, SHORT_REVISION_LENGTH)} · {ja(point.label)} ·{" "}
+      {clock(point.time)}
     </option>
   ));
   async function start() {
@@ -133,7 +149,9 @@ function Comparison({ source, points, selected, disabled }: Props) {
     setPending(true);
     setFailure("");
     try {
-      await call("compareJobs", source, before, after, selected.key);
+      if (pngPath)
+        await call("compareJobs", source, before, after, selected.key, pngPath);
+      else await call("compareJobs", source, before, after, selected.key);
     } catch (error) {
       setFailure(String(error));
     } finally {
@@ -160,22 +178,22 @@ function Comparison({ source, points, selected, disabled }: Props) {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <label>
+            <label className="min-w-0">
               A
               <select
                 disabled={pending}
-                className="block w-full"
+                className="block w-full max-w-full"
                 value={before}
                 onChange={(event) => setBefore(event.target.value)}
               >
                 {list}
               </select>
             </label>
-            <label>
+            <label className="min-w-0">
               B
               <select
                 disabled={pending}
-                className="block w-full"
+                className="block w-full max-w-full"
                 value={after}
                 onChange={(event) => setAfter(event.target.value)}
               >
@@ -194,6 +212,23 @@ function Comparison({ source, points, selected, disabled }: Props) {
             {tr(
               "未追跡ファイルを含む記録からローカルコミットと専用セッションを2つ作り、同じタスクをユーザー権限で各1回実行します。両方の版のフックとビルド定義を信頼できる場合だけ実行してください。無視された依存ファイルは複製されません。",
               "Creates two local commits and sessions from saved snapshots, including captured untracked files. Runs the same task once in each with your permissions. Trust both versions and their hooks before running. Ignored dependencies aren't copied.",
+            )}
+          </p>
+          <label>
+            {tr("PNG の出力パス（任意）", "PNG output path (optional)")}
+            <input
+              className="block"
+              value={pngPath}
+              disabled={pending}
+              maxLength={1024}
+              placeholder="test-output/checkout.png"
+              onChange={(event) => setPngPath(event.target.value)}
+            />
+          </label>
+          <p>
+            {tr(
+              "両方のタスクが新しく作る PNG を、作業ツリーのルートからのパスで指定します。画像は各セッションの最近10組の比較から、全体で新しい20組までローカルに保存します。",
+              "Enter the worktree-relative path to the PNG each task will create. Grove keeps images from each session’s recent 10 comparisons, up to the newest 20 pairs across sessions.",
             )}
           </p>
           <button
@@ -224,7 +259,14 @@ function Comparison({ source, points, selected, disabled }: Props) {
           </button>
         </div>
       )}
-      {rows && <Results key={rows[0]?.batch} rows={rows} />}
+      {rows && (
+        <Results
+          key={rows[0]?.batch}
+          rows={rows}
+          source={source}
+          reload={() => refresh((value) => value + 1)}
+        />
+      )}
     </div>
   );
 }

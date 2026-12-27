@@ -10,7 +10,7 @@ import { fileTextVersion } from "../editor/location.ts";
 import { checked, readCheckedBytes, sameVersion } from "../git/files.ts";
 import { text } from "../git/validation.ts";
 
-export const inspectorLineSeparators = /[\u2028\u2029]/;
+import { inspectorLineSeparators, isNodeScriptPath } from "./source.ts";
 export class AmbiguousNodeLines extends Error {}
 
 export function nodeSearchPath(inherited = process.env) {
@@ -64,7 +64,7 @@ export async function verifiedNodeSource(
   version: string,
   debug: boolean,
 ) {
-  if (!/\.[cm]?js$/i.test(path))
+  if (!isNodeScriptPath(path))
     throw Error("JavaScript ファイルを指定してください。");
   const target = await checked(cwd, path);
   const content = text(await readCheckedBytes(target));

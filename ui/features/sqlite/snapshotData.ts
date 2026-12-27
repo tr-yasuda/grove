@@ -5,7 +5,7 @@ import {
 } from "./snapshotFilter.ts";
 
 const MAX_TABLES = 128;
-const MAX_TABLE_ROWS = 100;
+export const MAX_TABLE_ROWS = 100;
 const MAX_TABLE_COLUMNS = 24;
 const MAX_TEXT_BYTES = 512;
 const MAX_DEFINITION_CHARS = 8_000;
@@ -154,28 +154,64 @@ function readCell(
   throw Error("Invalid SQLite cell");
 }
 
-export function readTable(
+export function readPrimaryKeyIndex(database: Database, table: string) {
+  const indexes =
+    database.exec(`PRAGMA main.index_list(${identifier(table)})`)[0]?.values ??
+    [];
+  const primaryKey = indexes.find(([, , , origin]) => origin === "pk");
+  if (!primaryKey) return undefined;
+  const [, name] = primaryKey;
+  if (typeof name !== "string") throw Error("Invalid SQLite primary key index");
+  const columns =
+    database.exec(`PRAGMA main.index_xinfo(${identifier(name)})`)[0]?.values ??
+    [];
+  return columns
+    .filter(([, , , , , key]) => key === 1)
+    .map(([, , column, descending, collation]) => {
+      if (
+        typeof column !== "string" ||
+        typeof collation !== "string" ||
+        (descending !== 0 && descending !== 1)
+      )
+        throw Error("Invalid SQLite primary key column");
+      return { column, collation, descending: descending === 1 };
+    });
+}
+
+type SnapshotColumns = ReturnType<typeof readSnapshotColumns>;
+
+export function primaryKeyColumnNames(columns: SnapshotColumns) {
+  return columns
+    .filter(({ primaryKeyOrder }) => primaryKeyOrder > 0)
+    .sort((left, right) => left.primaryKeyOrder - right.primaryKeyOrder)
+    .map(({ name }) => name);
+}
+
+function displayedColumns(columns: SnapshotColumns) {
+  // Virtual generated columns can execute schema expressions when selected.
+  return columns
+    .filter(({ visibleInRows }) => visibleInRows)
+    .slice(0, MAX_TABLE_COLUMNS);
+}
+
+export function readSnapshotTableInfo(database: Database, table: string) {
+  const [, name, type, , withoutRowid] =
+    database.exec(`PRAGMA main.table_list(${identifier(table)})`)[0]
+      ?.values[0] ?? [];
+  return typeof name === "string" && typeof type === "string"
+    ? { name, type, withoutRowid: withoutRowid === 1 }
+    : undefined;
+}
+
+type RowSource = { sql: string; parameters: SqlValue[] };
+
+export function snapshotRowSource(
   database: Database,
   table: string,
   filter?: SnapshotFilter,
-): SnapshotTable {
-  const definition = database.exec(
-    "SELECT substr(sql, 1, ?) FROM main.sqlite_schema WHERE type = 'table' AND name = ?",
-    [MAX_DEFINITION_CHARS + 1, table],
-  )[0]?.values[0]?.[0];
-  if (typeof definition !== "string")
-    throw Error("Missing SQLite table definition");
-
-  const tableColumns = readSnapshotColumns(database, table);
-  // Virtual generated columns can execute schema expressions when selected.
-  const columns = tableColumns
-    .filter(({ visibleInRows }) => visibleInRows)
-    .slice(0, MAX_TABLE_COLUMNS);
-  if (columns.length === 0) throw Error("Missing SQLite table columns");
-
-  const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
-  if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
-  const decoder = new TextDecoder(encoding, textDecoderOptions);
+  tableColumns = readSnapshotColumns(database, table),
+): RowSource {
+  const columns = displayedColumns(tableColumns);
   let condition = "";
   const parameters: SqlValue[] = [];
   if (filter !== undefined) {
@@ -194,15 +230,75 @@ export function readTable(
       parameters.push(parsed.type, parsed.value);
     }
   }
+  let order: string | undefined;
+  if (readSnapshotTableInfo(database, table)?.withoutRowid) {
+    const primaryKey = readPrimaryKeyIndex(database, table);
+    if (!primaryKey?.length) throw Error("Missing SQLite primary key index");
+    // The declared column collations can tie values that are distinct in the PK.
+    order = primaryKey
+      .map(
+        ({ column, collation, descending }) =>
+          `snapshot_row.${identifier(column)} COLLATE ${identifier(collation)}${descending ? " DESC" : ""}`,
+      )
+      .join(", ");
+  } else {
+    const rowid = ["rowid", "_rowid_", "oid"].find(
+      (alias) =>
+        !tableColumns.some(({ name }) => foldSqliteIdentifier(name) === alias),
+    );
+    if (rowid) order = `snapshot_row.${identifier(rowid)}`;
+  }
+  // Without a visible rowid alias, an index scan could change which row an
+  // offset denotes between the preview and the parent lookup.
+  const from = `FROM main.${identifier(table)} AS snapshot_row`;
+  const where = condition ? ` ${condition}` : "";
+  return {
+    sql: order
+      ? `${from}${where} ORDER BY ${order}`
+      : `${from} NOT INDEXED${where}`,
+    parameters,
+  };
+}
+
+export function readTable(
+  database: Database,
+  table: string,
+  filter?: SnapshotFilter,
+): SnapshotTable {
+  const columns = readSnapshotColumns(database, table);
+  const source = snapshotRowSource(database, table, filter, columns);
+  return readTableSelection(database, table, source, MAX_TABLE_ROWS, columns);
+}
+
+export function readTableSelection(
+  database: Database,
+  table: string,
+  source: RowSource,
+  limit: number,
+  tableColumns = readSnapshotColumns(database, table),
+): SnapshotTable {
+  const definition = database.exec(
+    "SELECT substr(sql, 1, ?) FROM main.sqlite_schema WHERE type = 'table' AND name = ?",
+    [MAX_DEFINITION_CHARS + 1, table],
+  )[0]?.values[0]?.[0];
+  if (typeof definition !== "string")
+    throw Error("Missing SQLite table definition");
+
+  const columns = displayedColumns(tableColumns);
+  if (columns.length === 0) throw Error("Missing SQLite table columns");
+
+  const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
+  if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
+  const decoder = new TextDecoder(encoding, textDecoderOptions);
   const statement = database.prepare(
-    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} FROM main.${identifier(table)} AS snapshot_row ${condition} LIMIT ?`,
-    [...parameters, MAX_TABLE_ROWS + 1],
+    `SELECT ${columns.map(({ name }) => selectCell(name)).join(", ")} ${source.sql} LIMIT ?`,
+    [...source.parameters, limit + 1],
   );
   const rows: SnapshotCell[][] = [];
   let moreRows = false;
   try {
     while (statement.step()) {
-      if (rows.length === MAX_TABLE_ROWS) {
+      if (rows.length === limit) {
         moreRows = true;
         break;
       }

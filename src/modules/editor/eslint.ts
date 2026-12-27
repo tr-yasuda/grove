@@ -17,6 +17,7 @@ import {
   ESLINT_INPUT_MAX_BYTES,
   runEslintProcess,
   type EslintFailure,
+  type EslintMode,
   type EslintResult,
 } from "./eslintProcess.ts";
 
@@ -33,6 +34,7 @@ const FLAT_CONFIG_NAMES = [
 ];
 type Approval = {
   path: string;
+  mode: EslintMode;
   target: Target;
   config: Configuration;
   token: string;
@@ -130,6 +132,7 @@ export class EslintChecks {
     prepareEslint: async (
       id: string,
       path: string,
+      mode: EslintMode = "check",
     ): Promise<
       | {
           cwd: string;
@@ -175,7 +178,7 @@ export class EslintChecks {
         if (this.hasTurn(id) || this.running.has(cwd)) return { kind: "busy" };
         if (!config) return { kind: "noConfig" };
         const token = randomUUID();
-        this.approvals.set(id, { path, target, config, token });
+        this.approvals.set(id, { path, mode, target, config, token });
         return {
           cwd,
           executable: target.executable,
@@ -191,6 +194,7 @@ export class EslintChecks {
       path: string,
       token: string,
       text: string,
+      mode: EslintMode = "check",
     ): Promise<EslintResult> => {
       const approval = this.approvals.get(id);
       const session = this.store.get(id);
@@ -200,6 +204,7 @@ export class EslintChecks {
         session.archived ||
         approval?.token !== token ||
         approval.path !== path ||
+        approval.mode !== mode ||
         approval.target.cwd !== cwd
       )
         return Promise.resolve({ kind: "changed" });
@@ -250,6 +255,7 @@ export class EslintChecks {
                 config.file,
                 text,
                 signal,
+                mode,
               ),
             };
           } catch {

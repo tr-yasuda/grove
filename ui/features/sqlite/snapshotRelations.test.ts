@@ -216,3 +216,40 @@ it("テーブル一覧の上限で外れた参照先を欠落と区別する", a
     "omitted",
   ]);
 });
+
+it("一覧外にある長い参照先名は、省略で隠れる相違を識別できる", async ({
+  onTestFinished,
+}) => {
+  const sqlite = await init();
+  const database = new sqlite.Database();
+  onTestFinished(() => database.close());
+  const names = [
+    ["east", "blue"],
+    ["west", "blue"],
+    ["west", "green"],
+  ].map(
+    ([area, color]) =>
+      `${"a".repeat(120)}${area}${"r".repeat(100)}${color}${"z".repeat(120)}`,
+  );
+  database.exec(`
+    ${names.map((name) => `CREATE TABLE "${name}" (id INTEGER PRIMARY KEY);`).join("\n")}
+    CREATE TABLE child (
+      parent_id INTEGER ${names.map((name) => `REFERENCES "${name}"(id)`).join(" ")}
+    );
+  `);
+
+  const { outgoing } = readForeignKeys(database, ["child", names[0]], 0);
+  expect(outgoing.keys.map(({ table }) => table.kind)).toEqual([
+    "omitted",
+    "omitted",
+    "listed",
+  ]);
+  const excerpts = outgoing.keys.map(
+    ({ parentNameExcerpt }) => parentNameExcerpt,
+  );
+  expect(excerpts).toEqual([
+    expect.stringMatching(/west.*green/u),
+    expect.stringMatching(/west.*blue/u),
+    expect.stringMatching(/east.*blue/u),
+  ]);
+});
