@@ -93,6 +93,7 @@ export async function start() {
     },
   );
   function resetRendererRequests() {
+    service.cancelGitHistoryReads();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();

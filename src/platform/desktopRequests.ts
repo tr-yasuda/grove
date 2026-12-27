@@ -446,6 +446,23 @@ const requestSchemas = {
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   gitRevisionRefs: sessionRequest,
+  gitCommitHistoryRefs: z.tuple([sessionId, z.uuid()]),
+  gitCommitHistory: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
+  gitCommitHistoryFile: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    checkoutPath.nullable(),
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryCancel: z.tuple([sessionId, z.uuid()]),
   gitRevisionComparison: z.tuple([
     sessionId,
     gitRevisionChoice,

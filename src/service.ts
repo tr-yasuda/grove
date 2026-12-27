@@ -31,6 +31,7 @@ import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
+import { GitHistoryReads } from "./modules/workspace/gitHistory.ts";
 import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
@@ -51,6 +52,7 @@ export class Service {
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
+  private readonly gitHistory: GitHistoryReads;
   private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
   constructor(
@@ -59,6 +61,7 @@ export class Service {
     chooseJfr?: () => Promise<string | undefined>,
   ) {
     this.store = new Store(path);
+    this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
     this.httpMocks = new HttpMocks(this.store);
@@ -173,12 +176,16 @@ export class Service {
   resetGradleConfirmation() {
     this.gradleConfirmations.reset();
   }
+  cancelGitHistoryReads() {
+    this.gitHistory.cancelAll();
+  }
   async shutdown() {
     this.resetGradleConfirmation();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     await Promise.all([
       this.turns.shutdown(),
+      this.gitHistory.shutdown(),
       this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
       this.stylelint.shutdown(),
@@ -264,6 +271,7 @@ export class Service {
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
       ),
+      ...this.gitHistory.api,
       ...this.replacements.api,
       ...this.eslint.api,
       ...this.stylelint.api,
