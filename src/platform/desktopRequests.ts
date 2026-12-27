@@ -305,6 +305,24 @@ const requestSchemas = {
   cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
   readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
   restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  resourceBundle: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      root: checkoutPath.optional(),
+      locale: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]+$/)
+        .optional(),
+      review: z
+        .strictObject({
+          base: gitRevision,
+          target: gitRevision,
+          oldPath: checkoutPath.optional(),
+        })
+        .optional(),
+    }),
+  ]),
   readWorktreeLocation: z.tuple([
     z
       .object({
