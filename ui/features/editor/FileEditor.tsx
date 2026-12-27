@@ -229,10 +229,16 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const mixedOrCr = endings === "mixed" || endings === "CR";
-  const tools = useInspection(props.session, path, editing, {
-    mixedOrCr,
-    allowFix: editable && !checkingDraft,
-  });
+  const tools = useInspection(
+    props.session,
+    path,
+    editing,
+    {
+      mixedOrCr,
+      allowFix: editable && !checkingDraft,
+    },
+    props.projectFiles,
+  );
   const symbols = useFileSymbols(
     props.session,
     path,

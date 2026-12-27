@@ -17,6 +17,7 @@ import { call } from "../../shared/bridge.ts";
 import { Preview, Run, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
+import { HttpMockPanel } from "./HttpMockPanel.tsx";
 
 type Status = HttpResult | { kind: "sending" };
 
@@ -224,6 +225,16 @@ export function useHttpRequest(
     [session, path, enabled],
   );
   const [state, setState] = useState<{ context: typeof context; view: View }>();
+  const [mockPanel, setMockPanel] = useState<{
+    session: string;
+    context?: typeof context;
+  }>();
+  const mockOpen = mockPanel?.context === context;
+  const mockOpener = useRef<HTMLButtonElement>(null);
+  function closeMock(focus: boolean) {
+    if (mockOpen) setMockPanel({ session });
+    if (focus) mockOpener.current?.focus();
+  }
   const view = state?.context === context ? state.view : undefined;
   function showView(view: View) {
     setState({ context, view });
@@ -336,60 +347,99 @@ export function useHttpRequest(
   if (!offered) return {};
 
   const label = tr("HTTP リクエスト", "HTTP request");
+  const mockLabel = tr("ローカル API モック", "Local API mock");
   return {
     toolbar: (
-      <button
-        ref={opener}
-        type="button"
-        className={editorAction}
-        aria-expanded={!!view}
-        onClick={() => (view ? dismiss(true) : void preview())}
-      >
-        <Preview size={14} aria-hidden="true" />
-        {label}
-      </button>
+      <>
+        <button
+          ref={opener}
+          type="button"
+          className={editorAction}
+          aria-expanded={!!view}
+          onClick={() => {
+            closeMock(false);
+            if (view) dismiss(true);
+            else void preview();
+          }}
+        >
+          <Preview size={14} aria-hidden="true" />
+          {label}
+        </button>
+        <button
+          ref={mockOpener}
+          type="button"
+          className={editorAction}
+          aria-expanded={mockOpen}
+          onClick={() => {
+            if (mockOpen) closeMock(true);
+            else {
+              dismiss(false);
+              setMockPanel({ session, context });
+            }
+          }}
+        >
+          <Run size={14} aria-hidden="true" />
+          {mockLabel}
+        </button>
+      </>
     ),
-    panel: view && (
-      <section
-        ref={panel}
-        tabIndex={-1}
-        aria-label={label}
-        className={`${editorPanel} focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#84ba96]`}
-      >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-          <h2 className="m-0 text-[13px] font-semibold text-[#dceae2]">
-            {label}
-            {view.kind === "request" && (
-              <span className="ml-2 font-normal text-[#a8b6ae]">
-                {tr(`${view.request.line} 行目`, `Line ${view.request.line}`)}
-              </span>
-            )}
-          </h2>
-          <button
-            type="button"
-            className={editorAction}
-            onClick={() => dismiss(true)}
-          >
-            {tr("閉じる", "Close")}
-          </button>
-        </div>
-        {view.kind === "loading" && (
-          <output>{tr("確認中…", "Preparing preview…")}</output>
-        )}
-        {view.kind === "invalid" && (
-          <p role="alert" className="text-[#ffaaa2]">
-            {view.message}
-          </p>
-        )}
-        {view.kind === "request" && (
-          <RequestDetails
-            request={view.request}
-            result={view.result}
-            onSend={() => void send(view.request)}
-            onCancel={cancelSend}
+    panel: (
+      <>
+        {mockPanel?.session === session && (
+          <HttpMockPanel
+            key={session}
+            session={session}
+            label={mockLabel}
+            open={mockOpen}
+            close={() => closeMock(true)}
           />
         )}
-      </section>
+        {view && (
+          <section
+            ref={panel}
+            tabIndex={-1}
+            aria-label={label}
+            className={`${editorPanel} focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#84ba96]`}
+          >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <h2 className="m-0 text-[13px] font-semibold text-[#dceae2]">
+                {label}
+                {view.kind === "request" && (
+                  <span className="ml-2 font-normal text-[#a8b6ae]">
+                    {tr(
+                      `${view.request.line} 行目`,
+                      `Line ${view.request.line}`,
+                    )}
+                  </span>
+                )}
+              </h2>
+              <button
+                type="button"
+                className={editorAction}
+                onClick={() => dismiss(true)}
+              >
+                {tr("閉じる", "Close")}
+              </button>
+            </div>
+            {view.kind === "loading" && (
+              <output>{tr("確認中…", "Preparing preview…")}</output>
+            )}
+            {view.kind === "invalid" && (
+              <p role="alert" className="text-[#ffaaa2]">
+                {view.message}
+              </p>
+            )}
+            {view.kind === "request" && (
+              <RequestDetails
+                request={view.request}
+                result={view.result}
+                onSend={() => void send(view.request)}
+                onCancel={cancelSend}
+              />
+            )}
+          </section>
+        )}
+      </>
     ),
   };
 }

@@ -93,7 +93,7 @@ export async function start() {
     },
   );
   function resetRendererRequests() {
-    service.cancelEslintChecks();
+    service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
     service.cancelKotlinChecks();
@@ -101,6 +101,7 @@ export async function start() {
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
+    void service.resetHttpMocks();
     service.resetReplacementPreview();
     service.resetCherryPickPreview();
     service.resetGradleConfirmation();

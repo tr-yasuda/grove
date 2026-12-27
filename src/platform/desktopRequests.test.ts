@@ -128,6 +128,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     httpPreview: ["session", "api.http", "invalid", "", 1],
+    httpMockStart: [
+      sessionId,
+      { method: "CONNECT", path: "/", status: 200, body: "null" },
+    ],
+    httpMockUpdate: [
+      sessionId,
+      crypto.randomUUID(),
+      { status: "503", body: "null" },
+    ],
+    httpMockStatus: [false],
+    httpMockStop: [sessionId, "invalid"],
     httpSend: ["session", "api.http", "invalid"],
     httpCancel: ["session", "api.http", "invalid"],
     gitlabProjects: [],
@@ -198,6 +209,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     prepareEslint: [sessionId, false],
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
+    prepareStylelint: [sessionId, "../outside.css"],
+    runStylelint: [sessionId, "src/app.css", "invalid", "private source"],
+    cancelStylelint: [sessionId, "invalid"],
     preparePrettier: [sessionId, false],
     runPrettier: [sessionId, "src/app.js", "invalid", "private source"],
     cancelPrettier: [sessionId, "invalid"],
@@ -366,6 +380,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     input: [sessionId, 0],
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
+    prepareStylelint: invalidPath,
     read: invalidPath,
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
