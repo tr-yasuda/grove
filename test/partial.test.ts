@@ -251,9 +251,9 @@ test.for(["stage", "discard"] as const)(
     app.store.db
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
-    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      errorWithMessage(/元に戻しました.*記録/),
-    );
+    await expect(app.api.partialUndo(id, record.key)).resolves.toEqual({
+      status: "recovery-pending",
+    });
     expect(git(cwd, "show", ":" + path)).toBe(original);
     expect(readFileSync(file, "utf8")).toBe(work);
     expect(app.api.partialLast(id)).toEqual(record);
@@ -293,9 +293,9 @@ test.for(["stage", "discard"] as const)(
     app.store.db
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
-    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      errorWithMessage(/元に戻しました.*記録/),
-    );
+    await expect(app.api.partialUndo(id, record.key)).resolves.toEqual({
+      status: "recovery-pending",
+    });
     app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
     writeFileSync(file, "外部で追加した本文\n");
     git(cwd, "add", "--", path);
@@ -323,9 +323,9 @@ test.for(["stage", "discard"] as const)(
     app.store.db
       .exec(`CREATE TRIGGER fail_undo_cleanup BEFORE DELETE ON partial_recovery
       BEGIN SELECT RAISE(ABORT, '復旧記録を削除できない'); END;`);
-    await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
-      errorWithMessage(/元に戻しました.*記録/),
-    );
+    await expect(app.api.partialUndo(id, record.key)).resolves.toEqual({
+      status: "recovery-pending",
+    });
     expect(git(cwd, "show", ":" + path)).toBe(original);
     expect(readFileSync(file, "utf8")).toBe(changed);
     app.store.db.exec("DROP TRIGGER fail_undo_cleanup");
@@ -408,7 +408,7 @@ test("復元の意図を保存した直後に index の置き換えが失敗し�
 });
 
 test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
-  "%s の置き換え後にディレクトリを同期できなければ、同期できるまで復旧記録を残す",
+  "%s の復元後に同期が失敗し、再試行中にアーカイブしても、再開まで復旧記録を残す",
   async (action, context) => {
     const { app, id, cwd, file, path, git } = await fixture(context);
     const changed = "編集した本文\n";
@@ -431,7 +431,7 @@ test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
     const prototype: FileHandle = Object.getPrototypeOf(handle);
     await handle.close();
     const sync = prototype.sync;
-    let failed = 0;
+    let archiveDuringSync = false;
     const fault = vi
       .spyOn(prototype, "sync")
       .mockImplementation(async function (this: FileHandle) {
@@ -440,8 +440,9 @@ test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
           stat.dev === directoryIdentity.dev &&
           stat.ino === directoryIdentity.ino
         ) {
-          failed++;
-          throw Object.assign(Error("同期の障害注入"), { code: "EIO" });
+          if (!archiveDuringSync)
+            throw Object.assign(Error("同期の障害注入"), { code: "EIO" });
+          app.api.archive(id, true);
         }
         await sync.call(this);
       });
@@ -455,10 +456,15 @@ test.skipIf(process.platform !== "linux").for(["stage", "discard"] as const)(
         errorWithMessage(/永続化.*EIO/),
       );
       expect(app.api.partialLast(id)).toEqual(record);
-      expect(failed).toBe(2);
+      archiveDuringSync = true;
+      await expect(app.api.partialUndo(id, record.key)).rejects.toThrow(
+        errorWithMessage(/アーカイブ/),
+      );
+      expect(app.api.partialLast(id)).toEqual(record);
     } finally {
       fault.mockRestore();
     }
+    app.api.archive(id, false);
     await app.api.partialUndo(id, record.key);
     expect(app.api.partialLast(id)).toBeUndefined();
     expect(git(cwd, "show", ":" + path)).toBe("base\n");

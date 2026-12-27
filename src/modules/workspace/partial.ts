@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
+import { logger } from "../../platform/logger.ts";
 import type { Store } from "../../store.ts";
 import { git, gitText } from "../git/cli.ts";
 import {
@@ -161,17 +162,16 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
     if (update.changes !== 1) throw stale();
   }
   function clearRestoredRecovery(id: string, key: string) {
+    ensureAvailable(id);
     try {
       store.db
         .prepare(
           "DELETE FROM partial_recovery WHERE sid=? AND json_extract(body, '$.key')=?",
         )
         .run(id, key);
-    } catch (cause) {
-      throw Error(
-        "変更を元に戻しましたが、復旧記録を削除できませんでした。「部分操作」を開き直し、「元に戻す」を再試行してください。",
-        { cause },
-      );
+    } catch {
+      logger.warn("部分操作の復元後に復旧記録を削除できませんでした。");
+      return { status: "recovery-pending" } as const;
     }
   }
   async function locked<T>(
@@ -349,7 +349,7 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
               if (action === "stage") await lock.confirmDurability();
               else await confirmRenameDurability(join(cwd, path));
             }
-            clearRestoredRecovery(id, key);
+            return clearRestoredRecovery(id, key);
           },
           () => ensureAvailable(id),
         ),

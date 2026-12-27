@@ -248,7 +248,7 @@ test.for(["stage", "undo"] as const)(
       indexPath,
     } = await checkout(context);
     const stage = await select(path);
-    let operation = () => stage("stage");
+    let operation: () => Promise<unknown> = () => stage("stage");
     if (action === "undo") {
       await stage("stage");
       const { key } = lastOperation();

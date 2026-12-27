@@ -20,6 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("grove.locale");
   vi.unstubAllGlobals();
 });
 it("表示中の変更箇所だけを確定し、キャンセル時は作業先を変更しない", async () => {
@@ -64,29 +65,149 @@ it("表示中の変更箇所だけを確定し、キャンセル時は作業先�
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   expect(document.activeElement).toBe(trigger);
 });
-it("差分一覧が空でも直前の破棄を明示的に復旧でき、失敗後は古い確認を再利用しない", async () => {
-  const user = userEvent.setup();
-  const refresh = vi.fn();
-  const invoke = vi
-    .fn()
-    .mockResolvedValueOnce({
-      action: "discard",
-      key: "record",
-      path: "gone.ts",
-    })
-    .mockResolvedValueOnce([])
-    .mockRejectedValueOnce(Error("stale"));
-  vi.stubGlobal("grove", { invoke });
-  render(<PartialChanges session="A" target="tree" refresh={refresh} />);
-  await user.click(screen.getByRole("button", { name: "部分操作" }));
-  await user.click(await screen.findByRole("button", { name: "元に戻す" }));
-  expect(invoke).toHaveBeenCalledTimes(2);
-  await user.click(screen.getByRole("button", { name: "確定" }));
-  expect(invoke).toHaveBeenLastCalledWith("partialUndo", "A", "record");
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "確定" })).toBeNull();
-  expect(refresh).not.toHaveBeenCalled();
-});
+it.for([
+  {
+    locale: "ja",
+    hunks: "部分操作",
+    undo: "元に戻す",
+    confirm: "確定",
+    check:
+      "元に戻せたか確認できません。閉じて「変更を再読み込み」を押し、ステージ済みの差分と対象ファイルを確認してください。",
+    retry:
+      "原因を解消し、HEAD、対象ファイル、ステージに別の変更がないことを確認できた場合に限り、「部分操作」を開き直して同じ操作を再試行してください。",
+  },
+  {
+    locale: "en",
+    hunks: "Hunks",
+    undo: "Undo",
+    confirm: "Confirm",
+    check:
+      "Couldn't verify the Undo result. Close this dialog, use Refresh changes, and check the staged changes and the file.",
+    retry:
+      "Retry the same operation in Hunks only after resolving the error and confirming that HEAD, the file, and the index have no other changes.",
+  },
+])(
+  "$locale の画面で差分一覧が空でも Undo でき、失敗の詳細と安全に再試行できる条件を示す",
+  async (labels) => {
+    localStorage.setItem("grove.locale", labels.locale);
+    vi.resetModules();
+    const { PartialChanges: LocalizedPartialChanges } =
+      await import("./PartialChanges.tsx");
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    const reason = "対象のファイルかステージが変わりました。";
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        action: "discard",
+        key: "record",
+        path: "gone.ts",
+      })
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(Error(reason));
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <LocalizedPartialChanges session="A" target="tree" refresh={refresh} />,
+    );
+    await user.click(screen.getByRole("button", { name: labels.hunks }));
+    await user.click(await screen.findByRole("button", { name: labels.undo }));
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: labels.confirm }));
+    expect(invoke).toHaveBeenLastCalledWith("partialUndo", "A", "record");
+    const alert = await screen.findByRole("alert");
+    for (const message of [labels.check, reason, labels.retry])
+      expect(alert.textContent).toContain(message);
+    expect(screen.queryByRole("button", { name: labels.undo })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.confirm })).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+
+it.for([
+  {
+    locale: "ja",
+    hunks: "部分操作",
+    undo: "元に戻す",
+    confirm: "確定",
+    close: "閉じる",
+    restored: "直前の操作を元に戻しましたが、復旧記録を削除できませんでした。",
+    check:
+      "閉じて「変更を再読み込み」を押し、ステージ済みの差分と対象ファイルを確認してください。",
+    retry:
+      "「部分操作」を開き直し、同じ操作が表示されていれば「元に戻す」を選んでください。",
+  },
+  {
+    locale: "en",
+    hunks: "Hunks",
+    undo: "Undo",
+    confirm: "Confirm",
+    close: "Close",
+    restored:
+      "Grove undid the previous hunk operation but couldn't remove the undo record.",
+    check:
+      "Close this dialog, use Refresh changes, and check the staged changes and the file.",
+    retry:
+      "Reopen Hunks and choose Undo if the same operation is still listed.",
+  },
+])(
+  "$locale の画面で復元済みであることと復旧記録の削除を再試行する手順を示す",
+  async (labels) => {
+    localStorage.setItem("grove.locale", labels.locale);
+    vi.resetModules();
+    const { PartialChanges: LocalizedPartialChanges } =
+      await import("./PartialChanges.tsx");
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    const undo = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "recovery-pending" })
+      .mockResolvedValueOnce(undefined);
+    const invoke = vi.fn(async (method: string, ...args: unknown[]) => {
+      if (method === "partialUndo") return undo(...args);
+      if (method === "partialLast")
+        return { action: "stage", key: "record", path: "a.txt" };
+      if (method === "partialPaths") return ["a.txt", "b.txt"];
+      if (method === "partialPreview")
+        return { token: "snapshot", hunks: [{ patch: "change" }] };
+      throw Error(`Unexpected call ${method}`);
+    });
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <LocalizedPartialChanges session="A" target="tree" refresh={refresh} />,
+    );
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    await user.click(button(labels.hunks));
+    await screen.findByText("change");
+    await user.click(await screen.findByRole("button", { name: labels.undo }));
+    await user.click(button(labels.confirm));
+
+    const alert = await screen.findByRole("alert");
+    for (const message of [labels.restored, labels.check, labels.retry])
+      expect(alert.textContent).toContain(message);
+    expect(screen.queryByRole("button", { name: labels.undo })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.confirm })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("change")).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText(labels.close, { selector: "button" }));
+    await user.click(button(labels.hunks));
+    await user.click(await screen.findByRole("button", { name: labels.undo }));
+    await user.click(button(labels.confirm));
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "partialUndo"),
+    ).toEqual([
+      ["partialUndo", "A", "record"],
+      ["partialUndo", "A", "record"],
+    ]);
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "partialLast"),
+    ).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(refresh).toHaveBeenCalledOnce();
+  },
+);
 
 it("レビュー一覧が空でもステージとの差分から対象を切り替えて選んだファイルだけを操作できる", async () => {
   const user = userEvent.setup();
