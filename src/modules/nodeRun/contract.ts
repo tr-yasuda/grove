@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { WorktreeLocation } from "../editor/location.ts";
 
+const nodeExceptionPauseMode = z.enum(["none", "uncaught", "all"]);
+export type NodeExceptionPauseMode = z.infer<typeof nodeExceptionPauseMode>;
+
 export const nodeRunOptions = z
   .strictObject({
     version: z.string().regex(/^[a-f0-9]{64}$/),
@@ -14,23 +17,27 @@ export const nodeRunOptions = z
       )
       .max(64),
     breakpoints: z.array(z.int().positive()).max(32),
+    pauseOnExceptions: nodeExceptionPauseMode.default("none"),
   })
   .refine(
-    ({ mode, breakpoints }) => mode === "debug" || breakpoints.length === 0,
+    ({ mode, breakpoints, pauseOnExceptions }) =>
+      mode === "debug" ||
+      (breakpoints.length === 0 && pauseOnExceptions === "none"),
   );
 
-export type NodeRunOptions = z.infer<typeof nodeRunOptions>;
+export type NodeRunOptions = z.input<typeof nodeRunOptions>;
 export type NodeRunFailure =
   | "unavailable"
   | "changed"
   | "busy"
   | "failed"
   | "inspector"
+  | "exceptionSettings"
   | "sourceChanged"
   | "lineSeparators";
 export type NodeRunPreview = Pick<
-  NodeRunOptions,
-  "mode" | "args" | "breakpoints"
+  z.output<typeof nodeRunOptions>,
+  "mode" | "args" | "breakpoints" | "pauseOnExceptions"
 > & {
   kind: "ready";
   token: string;
@@ -67,6 +74,7 @@ export type NodeBreakpoint = { line: number; bound: boolean };
 export type NodeFrameValuesUnavailable = "otherContext" | "readerUnavailable";
 export type NodeDebugPause = {
   id: string;
+  reason?: "exception" | "promiseRejection";
   frames: {
     functionName: string;
     label: string;
