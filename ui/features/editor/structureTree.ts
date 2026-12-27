@@ -1,4 +1,9 @@
 import { z } from "zod";
+import type {
+  DocumentSymbol,
+  Position,
+  Range,
+} from "../../../src/modules/lsp/contracts.ts";
 
 const offset = z.number().int().nonnegative();
 const span = z.object({ start: offset, length: offset });
@@ -22,10 +27,24 @@ export type StructureSymbol = {
   kind: string;
   isStatic: boolean;
   offset: number;
+  previewLength: number;
   spans: readonly z.infer<typeof span>[];
   nameSpan?: z.infer<typeof span>;
+  selectionSpan?: z.infer<typeof span>;
   children: readonly StructureSymbol[];
 };
+
+function identify(
+  ancestors: readonly Identity[],
+  occurrences: Map<string, number>,
+  kind: string,
+  name: string,
+): Identity[] {
+  const key = JSON.stringify([kind, name]);
+  const occurrence = occurrences.get(key) ?? 0;
+  occurrences.set(key, occurrence + 1);
+  return [...ancestors, [kind, name, occurrence]];
+}
 
 export function parseStructureTree(tree: unknown, textLength: number) {
   const source = navigation.parse(tree);
@@ -52,13 +71,7 @@ export function parseStructureTree(tree: unknown, textLength: number) {
           node.nameSpan.start + node.nameSpan.length > textLength)
       )
         throw Error("Navigation span exceeds the current buffer");
-      const nameAndKind = JSON.stringify([node.kind, node.text]);
-      const occurrence = occurrences.get(nameAndKind) ?? 0;
-      occurrences.set(nameAndKind, occurrence + 1);
-      const identity = [
-        ...ancestors,
-        [node.kind, node.text, occurrence] as const,
-      ];
+      const identity = identify(ancestors, occurrences, node.kind, node.text);
       return {
         id: JSON.stringify(identity),
         name: node.text,
@@ -67,12 +80,54 @@ export function parseStructureTree(tree: unknown, textLength: number) {
         spans: node.spans,
         nameSpan: node.nameSpan,
         offset: node.nameSpan?.start ?? start,
+        previewLength: node.nameSpan?.length ?? 0,
         children: convert(node.childItems ?? [], identity),
       };
     });
   }
 
   return convert(source.childItems ?? [], []);
+}
+
+export function structureFromDocumentSymbols(
+  symbols: readonly DocumentSymbol[],
+  getOffset: (position: Position) => number,
+) {
+  function spanOf(range: Range) {
+    const start = getOffset(range.start);
+    return { start, length: getOffset(range.end) - start };
+  }
+
+  function convert(
+    nodes: readonly DocumentSymbol[],
+    ancestors: readonly Identity[],
+  ): StructureSymbol[] {
+    const occurrences = new Map<string, number>();
+    return nodes.map((node) => {
+      const kind = String(node.kind);
+      const identity = identify(ancestors, occurrences, kind, node.name);
+      const span = spanOf(node.range);
+      const selection = node.selectionRange;
+      return {
+        id: JSON.stringify(identity),
+        name: node.name,
+        kind,
+        isStatic: false,
+        spans: [span],
+        selectionSpan: selection && spanOf(selection),
+        offset: selection ? getOffset(selection.start) : span.start,
+        previewLength:
+          selection && selection.start.line === selection.end.line
+            ? Math.min(
+                node.name.length,
+                selection.end.character - selection.start.character,
+              )
+            : 0,
+        children: convert(node.children, identity),
+      };
+    });
+  }
+  return convert(symbols, []);
 }
 
 export function currentStructurePath(
@@ -92,9 +147,18 @@ export function currentStructurePath(
       path.push(named);
       break;
     }
+    let selected: StructureSymbol | undefined;
     let current: StructureSymbol | undefined;
     let shortest = Infinity;
     for (const symbol of siblings) {
+      const selection = symbol.selectionSpan;
+      if (
+        selection &&
+        cursor >= selection.start &&
+        cursor < selection.start + selection.length &&
+        selection.length < (selected?.selectionSpan?.length ?? Infinity)
+      )
+        selected = symbol;
       for (const { start, length } of symbol.spans) {
         if (cursor >= start && cursor < start + length && length < shortest) {
           current = symbol;
@@ -102,9 +166,10 @@ export function currentStructurePath(
         }
       }
     }
-    if (!current) break;
-    path.push(current);
-    siblings = current.children;
+    const match = selected ?? current;
+    if (!match) break;
+    path.push(match);
+    siblings = match.children;
   }
   return path;
 }

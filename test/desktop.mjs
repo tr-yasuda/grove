@@ -71,7 +71,7 @@ void app.whenReady().then(async () => {
         js("document.querySelector('[title=\"変更を再読み込み\"]').click()");
       await refresh();
       await wait(`document.querySelector('.work > output')?.getClientRects().length
-        && document.querySelector('.work > output code')?.textContent === 'git diff --cached --ignore-submodules=none'
+        && document.querySelector('.work > output')?.textContent?.includes('ステージ済みの差分')
         && document.querySelector('.canvas .blank')?.textContent.includes('選択した2つの版に差分はありません')`);
       assert.match(git("diff", "--cached"), /\+\/\/ old staged content/);
       assert.equal((await rpc("inspect", s.id)).rev, beforeStaging);

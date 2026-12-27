@@ -175,6 +175,7 @@ export function EditorCanvas({
           ) : (
             <Code
               revisionKey={key}
+              coverageTarget={canvas.reviewCoverageTarget}
               modeChange={canvas.modeChange}
               anchor={anchor}
               session={id}

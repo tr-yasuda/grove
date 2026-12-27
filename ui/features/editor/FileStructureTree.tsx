@@ -13,7 +13,10 @@ import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { editorAction } from "./editorStyles.ts";
 import { filterStructureTree, type StructureSymbol } from "./structureTree.ts";
-import { useStructureTree } from "./useStructureTree.ts";
+import {
+  useStructureTree,
+  type DocumentSymbolReader,
+} from "./useStructureTree.ts";
 import {
   STRUCTURE_ROW_HEIGHT_PX,
   useStructureViewport,
@@ -92,19 +95,26 @@ export function FileStructureTree({
   editorRef,
   triggerRef,
   openDefinition,
+  readDocumentSymbols,
   close,
 }: {
   id: string;
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
   triggerRef: RefObject<HTMLButtonElement | null>;
   openDefinition: (position: IPosition, nameLength: number) => void;
+  readDocumentSymbols?: DocumentSymbolReader;
   close: () => void;
 }) {
   const labelId = useId();
+  const panel = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   const [retry, setRetry] = useState(0);
-  const { state, cursorPath } = useStructureTree(editorRef, retry);
+  const { state, cursorPath } = useStructureTree(
+    editorRef,
+    retry,
+    readDocumentSymbols,
+  );
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [filteredCollapsed, setFilteredCollapsed] = useState<
@@ -144,8 +154,14 @@ export function FileStructureTree({
   );
 
   useLayoutEffect(() => {
+    const region = panel.current;
+    const pane = editorRef.current;
     if (document.activeElement === triggerRef.current) field.current?.focus();
-  }, [triggerRef]);
+    return () => {
+      if (pane?.getModel() && region?.contains(document.activeElement))
+        pane.focus();
+    };
+  }, [editorRef, triggerRef]);
 
   function updateQuery(value: string) {
     setQuery(value);
@@ -174,7 +190,7 @@ export function FileStructureTree({
     )
       return;
     const position = state.model.getPositionAt(symbol.offset);
-    openDefinition(position, symbol.nameSpan?.length ?? 0);
+    openDefinition(position, symbol.previewLength);
   }
 
   function closeOnEscape(event: KeyboardEvent<HTMLElement>) {
@@ -234,6 +250,7 @@ export function FileStructureTree({
   return (
     <section
       id={id}
+      ref={panel}
       aria-labelledby={labelId}
       className="flex h-[44%] max-h-[216px] min-w-0 shrink-0 flex-col overflow-auto border-b border-grove-line bg-grove-panel @min-[640px]/buffer:h-full @min-[640px]/buffer:max-h-none @min-[640px]/buffer:w-[220px] @min-[640px]/buffer:border-b-0 @min-[640px]/buffer:border-l"
     >
