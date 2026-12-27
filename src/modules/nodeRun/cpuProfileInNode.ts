@@ -27,13 +27,20 @@ function scriptPath(url: string) {
   }
 }
 
-function topFrames(profile: Profiler.Profile) {
+export function topFrames(profile: Profiler.Profile) {
+  // V8 can record samples without incrementing hitCount. Count the same
+  // samples used for the denominator shown in the run result.
+  const samplesByNode = new Map<number, number>();
+  for (const id of profile.samples ?? [])
+    samplesByNode.set(id, (samplesByNode.get(id) ?? 0) + 1);
+
   const byFunction = new Map<
     string,
     { callFrame: Profiler.ProfileNode["callFrame"]; samples: number }
   >();
-  for (const { callFrame, hitCount } of profile.nodes) {
-    if (!hitCount) continue;
+  for (const { id, callFrame } of profile.nodes) {
+    const samples = samplesByNode.get(id);
+    if (samples === undefined) continue;
     const { scriptId, url, lineNumber, columnNumber, functionName } = callFrame;
     const key = JSON.stringify([
       scriptId,
@@ -43,8 +50,8 @@ function topFrames(profile: Profiler.Profile) {
       functionName,
     ]);
     const previous = byFunction.get(key);
-    if (previous) previous.samples += hitCount;
-    else byFunction.set(key, { callFrame, samples: hitCount });
+    if (previous) previous.samples += samples;
+    else byFunction.set(key, { callFrame, samples });
   }
   return [...byFunction.values()]
     .sort((a, b) => b.samples - a.samples)

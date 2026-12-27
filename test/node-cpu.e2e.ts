@@ -134,10 +134,31 @@ test(
           .getByRole("status")
           .getByText(text("終了コード 0", "Exit code 0"))
           .waitFor();
+        const measured = service.api.nodeRunState(session.id)?.cpuProfile;
+        assert.equal(measured?.kind, "ready", "終了後の CPU 計測結果");
+        const idle = measured.frames.find(
+          (frame) => frame.functionName === "(idle)",
+        );
+        assert.ok(
+          idle,
+          `待機フレームなし（全${measured.totalSamples}サンプル、上位${measured.frames.length}件）`,
+        );
         const profile = run.getByRole("region", {
           name: text("CPU 計測結果", "CPU profile"),
         });
-        await profile.getByRole("row", { name: /待機|Idle/ }).waitFor();
+        await profile
+          .getByRole("row")
+          .filter({
+            has: page.getByRole("cell", {
+              name: text("待機", "Idle"),
+              exact: true,
+            }),
+          })
+          .getByRole("cell", {
+            name: new Intl.NumberFormat(locale).format(idle.samples),
+            exact: true,
+          })
+          .waitFor();
         const hot = profile.getByRole("row", { name: new RegExp(name) });
         assert.match(await hot.innerText(), /\d+(?:\.\d+)?\s*%/);
         const wrongName = ja ? "calculateInvoice" : "calculateReport";
