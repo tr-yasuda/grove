@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type {
+  NodeExceptionPauseMode,
   NodeRunOptions,
   NodeRunPreview,
   NodeRunState,
@@ -19,6 +20,11 @@ type LaunchFile = {
   line: number;
 };
 type Mode = NodeRunOptions["mode"];
+const exceptionModes = {
+  none: ["停止しない", "Do not pause"],
+  uncaught: ["未捕捉の例外のみ", "Uncaught exceptions only"],
+  all: ["すべての例外", "All exceptions"],
+} satisfies Record<NodeExceptionPauseMode, [string, string]>;
 
 function parseArgs(input: string) {
   let value: unknown;
@@ -126,6 +132,8 @@ function LaunchDialog({
   onRunChange: (started?: NodeRunState) => void;
 }) {
   const [mode, setMode] = useState<Mode>("run");
+  const [pauseOnExceptions, setPauseOnExceptions] =
+    useState<NodeExceptionPauseMode>("none");
   const [argumentText, setArgumentText] = useState("[]");
   const [pointText, setPointText] = useState(String(file.line));
   const [preview, setPreview] = useState<NodeRunPreview>();
@@ -177,6 +185,7 @@ function LaunchDialog({
         mode,
         args,
         breakpoints,
+        pauseOnExceptions: mode === "debug" ? pauseOnExceptions : "none",
       });
       if (!active.current) {
         if (prepared.kind === "ready")
@@ -256,16 +265,38 @@ function LaunchDialog({
                 label={tr("引数", "Arguments")}
                 value={JSON.stringify(preview.args)}
               />
-              {mode === "debug" && (
-                <LaunchDetail
-                  label={tr("停止点の行番号", "Breakpoint lines")}
-                  value={
-                    preview.breakpoints.join(", ") ||
-                    tr("起動時の停止", "Stop on entry")
-                  }
-                />
+              {preview.mode === "debug" && (
+                <>
+                  <LaunchDetail
+                    label={tr("停止点の行番号", "Breakpoint lines")}
+                    value={
+                      preview.breakpoints.join(", ") ||
+                      tr("起動時の停止", "Stop on entry")
+                    }
+                  />
+                  <LaunchDetail
+                    label={tr("例外で停止", "Pause on exceptions")}
+                    value={tr(...exceptionModes[preview.pauseOnExceptions])}
+                  />
+                </>
               )}
             </dl>
+            {preview.pauseOnExceptions === "uncaught" && (
+              <p className="text-grove-dim">
+                {tr(
+                  "ES Modules の読み込み中の例外で止まらない場合は「すべての例外」を選んでください。",
+                  'If an exception while loading an ES module does not pause execution, choose "All exceptions".',
+                )}
+              </p>
+            )}
+            {preview.pauseOnExceptions !== "none" && (
+              <p className="text-grove-dim">
+                {tr(
+                  "例外の情報を組み立てる際に V8 が Error の getter を呼ぶことがあります。",
+                  "V8 may call Error getters while building exception details.",
+                )}
+              </p>
+            )}
           </>
         ) : (
           <fieldset
@@ -314,6 +345,26 @@ function LaunchDialog({
                     "Separate line numbers with commas.",
                   )}
                 </span>
+              </label>
+            )}
+            {mode === "debug" && (
+              <label className="flex flex-wrap items-center gap-2">
+                {tr("例外で停止", "Pause on exceptions")}
+                <select
+                  value={pauseOnExceptions}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setPauseOnExceptions(
+                      value === "uncaught" || value === "all" ? value : "none",
+                    );
+                  }}
+                >
+                  {Object.entries(exceptionModes).map(([value, [ja, en]]) => (
+                    <option key={value} value={value}>
+                      {tr(ja, en)}
+                    </option>
+                  ))}
+                </select>
               </label>
             )}
           </fieldset>

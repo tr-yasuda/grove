@@ -18,6 +18,10 @@ function phaseLabel(state: NodeRunState) {
     case "starting":
       return tr("起動中", "Starting");
     case "paused":
+      if (state.pause?.reason === "exception")
+        return tr("例外で停止", "Paused on an exception");
+      if (state.pause?.reason === "promiseRejection")
+        return tr("Promise の拒否で停止", "Paused on a Promise rejection");
       return tr("一時停止中", "Paused");
     case "moving":
     case "running":
@@ -284,7 +288,13 @@ function PausedRun({
   pause: NonNullable<NodeRunState["pause"]>;
   openLocation: OpenLocation;
 }) {
-  const [frame, selectFrame] = useState(0);
+  const [frame, selectFrame] = useState(() => {
+    if (!pause.reason) return 0;
+    const verifiedFrame = pause.frames.findIndex(
+      ({ location }) => location !== undefined,
+    );
+    return verifiedFrame === -1 ? 0 : verifiedFrame;
+  });
   const [error, setError] = useState("");
   const location = pause.frames[frame]?.location;
   const navigation = useRef<AbortController | undefined>(undefined);
