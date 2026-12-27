@@ -10,6 +10,20 @@ function visibleName(label: string) {
   return label.trim() ? label : JSON.stringify(label);
 }
 
+export function relatedTableLabel(
+  table: SnapshotForeignKey["table"],
+  catalog: TableCatalog,
+  selected: number,
+) {
+  return visibleName(
+    table.kind === "listed"
+      ? catalog.names[table.index].label
+      : table.kind === "self"
+        ? catalog.names[selected].label
+        : table.label,
+  );
+}
+
 function ForeignKey({
   relation,
   catalog,
@@ -24,13 +38,7 @@ function ForeignKey({
   onNavigate: (index: number) => void;
 }) {
   const { table, columns, moreColumns, referencesPrimaryKey } = relation;
-  const label = visibleName(
-    table.kind === "listed"
-      ? catalog.names[table.index].label
-      : table.kind === "self"
-        ? catalog.names[selected].label
-        : table.label,
-  );
+  const label = relatedTableLabel(table, catalog, selected);
   return (
     <li className="min-w-0 border-t border-[#2a4033] px-2 py-1">
       {table.kind === "listed" ? (
