@@ -4,6 +4,7 @@ export type Draft = {
   base: string;
   pendingBase?: string;
   text: string;
+  bookmarkPositions?: [string, number | null][];
   time: number;
 };
 const RECOVERY_SCHEMA_VERSION = 1;
@@ -51,6 +52,7 @@ export async function putDraft(
   base: string,
   text: string,
   pendingBase?: string,
+  bookmarkPositions?: [string, number | null][],
 ) {
   const recoveryDatabase = await database();
   return new Promise<boolean>((resolve, reject) => {
@@ -68,6 +70,7 @@ export async function putDraft(
         base,
         pendingBase,
         text,
+        bookmarkPositions,
         time: Date.now(),
       } satisfies Draft);
     else draftStore.delete(key);

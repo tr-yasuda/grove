@@ -125,6 +125,7 @@ export function EditorCanvas({
               before={preview.before}
               after={preview.after}
               location={canvas.fileLocation}
+              lineBookmarks={canvas.lineBookmarks}
               openLocation={canvas.openWorktreeLocation}
               split={split}
               onDirty={(isDirty) => {

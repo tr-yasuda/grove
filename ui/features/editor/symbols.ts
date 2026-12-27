@@ -1,3 +1,4 @@
+import { textVersion } from "./textVersion.ts";
 import { editor, Uri } from "monaco-editor/editor/editor.api.js";
 import {
   JsxEmit,
@@ -193,16 +194,6 @@ function matchExcerpt(text: string, position: number, length: number) {
   };
 }
 
-async function diskTextVersion(text: string) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
 function untilAbort<T>(operation: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
@@ -341,7 +332,7 @@ export async function findSymbols(
       if (path === request.path || text === null || fileVersions.has(path))
         continue;
       // Hash the disk text before Monaco normalizes line endings and removes a BOM.
-      fileVersions.set(path, diskTextVersion(text));
+      fileVersions.set(path, textVersion(text));
     }
     const matches = await Promise.all(
       visible.map(async ({ source, line, column, length }) => {

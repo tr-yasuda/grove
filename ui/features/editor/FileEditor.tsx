@@ -23,7 +23,7 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
-import { ChevronDown, History, Save } from "../../shared/icons.ts";
+import { Bookmark, ChevronDown, History, Save } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
@@ -54,6 +54,11 @@ import {
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
+import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
+import {
+  useEditorLineBookmarks,
+  type EditorLineBookmarkActions,
+} from "./useEditorLineBookmarks.ts";
 import "./fileEditor.css";
 
 const DRAFT_DEBOUNCE_MS = 180;
@@ -71,6 +76,10 @@ export type OpenEditorLocation = (
   reportFailure?: (message: string) => void,
 ) => Promise<boolean>;
 
+export type BookmarkSavePreparation = () => Promise<
+  (() => Promise<void>) | undefined
+>;
+
 export type FileEditorProps = {
   session: string;
   path: string;
@@ -78,8 +87,12 @@ export type FileEditorProps = {
   projectFiles?: readonly string[];
   historyPoints?: readonly Point[];
   location?: EditorLocation;
+  lineBookmarks?: EditorLineBookmarkActions;
   openLocation: OpenEditorLocation;
-  onSave?: (text: string) => Promise<void>;
+  onSave?: (
+    text: string,
+    prepareBookmarks?: BookmarkSavePreparation,
+  ) => Promise<void>;
   onDirty?: (dirty: boolean) => void;
   onNodeRunChange?: (started?: NodeRunState) => void;
 };
@@ -99,6 +112,7 @@ export function FileEditor(props: FileEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [bookmarkError, setBookmarkError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [excerptVisible, showExcerpt] = useState(false);
@@ -126,6 +140,9 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const trackedBookmarks = useRef<
+    ReturnType<typeof trackLineBookmarks> | undefined
+  >(undefined);
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const tools = useInspection(props.session, path, editing);
   const symbols = useFileSymbols(
@@ -178,6 +195,8 @@ export function FileEditor(props: FileEditorProps) {
       multiCursorLimit: MAX_EDITOR_CURSORS,
     });
     editing.current = pane;
+    const bookmarks = trackLineBookmarks(model);
+    trackedBookmarks.current = bookmarks;
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
     function endComposition() {
       delete container.dataset.editorComposing;
@@ -218,11 +237,13 @@ export function FileEditor(props: FileEditorProps) {
           : model.getValue(undefined, true);
       // A write may already have committed when the renderer loses the
       // acknowledgement. Both versions are valid recovery bases until then.
+      const positions = bookmarks.snapshot();
       void putDraft(
         bufferKey,
         expected,
         value,
         pendingSaveText ?? uncertainSaveText,
+        positions.size ? [...positions] : undefined,
       )
         .then((stored) => {
           if (seq === sequence && !model.isDisposed()) mark(stored);
@@ -318,11 +339,50 @@ export function FileEditor(props: FileEditorProps) {
       const text = model.getValue(undefined, true);
       const version = model.getAlternativeVersionId();
       const savedBufferVersion = model.getVersionId();
+      const bookmarkStorage = latest.current.lineBookmarks?.store;
+      const bookmarkPositions = bookmarks.snapshot();
       pendingSaveText = text;
       setBusy(true);
       setError("");
+      const reportBookmarkSaveFailure = (prepared: boolean) => {
+        if (model.isDisposed()) return;
+        setBookmarkError(
+          prepared
+            ? tr(
+                "ファイルは保存しましたが、行ブックマークの位置を確定できませんでした。開き直すと保存予定の位置を照合します。",
+                "The file was saved, but line bookmark positions weren't confirmed. Reopening the file checks the positions recorded before saving.",
+              )
+            : tr(
+                "ファイルは保存しましたが、行ブックマークの位置を記録できませんでした。目的の行を確認して登録し直してください。",
+                "The file was saved, but line bookmark positions couldn't be recorded. Find the intended lines and bookmark them again.",
+              ),
+        );
+      };
+      const prepareBookmarks =
+        bookmarkStorage &&
+        (bookmarkPositions.size ||
+          bookmarkStorage.entries?.some((bookmark) => bookmark.path === path))
+          ? async () => {
+              try {
+                const complete = await bookmarkStorage.prepareSave(
+                  path,
+                  text,
+                  bookmarkPositions,
+                );
+                return async () => {
+                  try {
+                    await complete();
+                  } catch {
+                    reportBookmarkSaveFailure(true);
+                  }
+                };
+              } catch {
+                return async () => reportBookmarkSaveFailure(false);
+              }
+            }
+          : undefined;
       try {
-        await write(text);
+        await write(text, prepareBookmarks);
         uncertainSaveText = undefined;
         pendingSaveText = undefined;
         expected = text;
@@ -417,6 +477,8 @@ export function FileEditor(props: FileEditorProps) {
       compositionBlur.dispose();
       endComposition();
       saveAction?.dispose();
+      bookmarks.dispose();
+      trackedBookmarks.current = undefined;
       pane.dispose();
       model.dispose();
     };
@@ -458,6 +520,16 @@ export function FileEditor(props: FileEditorProps) {
       cancelAnimationFrame(frame);
     };
   }, [location, clearSymbols]);
+  const waitingForDraft = checkingDraft || !!backup;
+  const addLineBookmark = useEditorLineBookmarks(
+    path,
+    editing,
+    trackedBookmarks,
+    props.lineBookmarks,
+    waitingForDraft,
+    setBookmarkError,
+  );
+
   useLayoutEffect(() => {
     const status = draftStatus.current;
     if (!status || checkingDraft) return;
@@ -498,6 +570,17 @@ export function FileEditor(props: FileEditorProps) {
                 ? tr("保存済み", "Saved")
                 : tr("読み取り専用", "Read only")}
         </span>
+        {props.lineBookmarks && (
+          <button
+            className={editorAction}
+            type="button"
+            disabled={!props.lineBookmarks.store.entries || waitingForDraft}
+            onClick={addLineBookmark}
+          >
+            <Bookmark aria-hidden="true" />
+            {tr("現在行をブックマーク", "Bookmark current line")}
+          </button>
+        )}
         {editable && (
           <button
             className={editorAction}
@@ -688,6 +771,14 @@ export function FileEditor(props: FileEditorProps) {
                 setError(tr("復元に失敗しました。", "Restore failed."));
                 return;
               }
+              if (model.getValue(undefined, true) === backup.text) {
+                const store = latest.current.lineBookmarks?.store;
+                if (store)
+                  trackedBookmarks.current?.restore(
+                    backup.bookmarkPositions,
+                    store.isAvailable,
+                  );
+              }
               recover(undefined);
               cursor.current?.restore();
               pane.focus();
@@ -761,6 +852,11 @@ export function FileEditor(props: FileEditorProps) {
       {openApi.panel}
       {languageServer.panel}
       {languageServer.dialog}
+      {bookmarkError && (
+        <p role="alert" className={editorError}>
+          {bookmarkError}
+        </p>
+      )}
       {error && (
         <div role="alert" className={editorError}>
           {error}

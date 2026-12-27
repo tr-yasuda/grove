@@ -1,4 +1,7 @@
-import type { EditorLocation } from "../editor/FileEditor.tsx";
+import type {
+  BookmarkSavePreparation,
+  EditorLocation,
+} from "../editor/FileEditor.tsx";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
@@ -19,6 +22,11 @@ import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
+import {
+  useLineBookmarks,
+  type LineBookmark,
+  type LineBookmarkJump,
+} from "./lineBookmarks.ts";
 import { useRecentFiles } from "./recentFiles.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
@@ -72,6 +80,7 @@ export function useWorkspace() {
     [dir, setDirectory] = useState(() =>
       editing ? parentDirectory(file) : "",
     );
+  const lineBookmarks = useLineBookmarks(editing ? id : "");
   const [inspectionFailure, setInspectionFailure] = useState("");
   const [gitVersion, invalidateGit] = useState(0),
     [sessionVersion, invalidateSession] = useState(0);
@@ -369,6 +378,25 @@ export function useWorkspace() {
     EditorLocation & { key: string }
   >();
   if (fileLocation && fileLocation.key !== key) setFileLocation(undefined);
+  const [bookmarkJump, setBookmarkJump] = useState<LineBookmarkJump>();
+  if (bookmarkJump) {
+    if (
+      bookmarkJump.session !== id ||
+      !editing ||
+      bookmarkJump.bookmark.path !== current ||
+      warning
+    )
+      setBookmarkJump(undefined);
+    else if (preview?.key === key && (preview.sqlite || isImage || compiled)) {
+      setBookmarkJump(undefined);
+      reportError(
+        tr(
+          "このファイルで行ブックマークを開けません。テキストファイルを確認してください。",
+          "Couldn't open a line bookmark in this file. Check that the file contains text.",
+        ),
+      );
+    }
+  }
   const pendingLocation = useRef(0);
   const editedFileKey = editing ? key : undefined;
   useLayoutEffect(
@@ -399,6 +427,7 @@ export function useWorkspace() {
       return false;
     };
     if (!canJump()) return false;
+    setBookmarkJump(undefined);
     const request = ++pendingLocation.current;
     const isCurrent = () =>
       request === pendingLocation.current && !signal?.aborted;
@@ -428,6 +457,7 @@ export function useWorkspace() {
     if (!canJump()) return false;
 
     dirty.current = false;
+    setBookmarkJump(undefined);
     requestedFileOpen.current = undefined;
     setDirectory(parentDirectory(location.path));
     setEditing(true);
@@ -459,7 +489,10 @@ export function useWorkspace() {
       retryPreview();
     }
   }
-  async function saveFile(text: string) {
+  async function saveFile(
+    text: string,
+    prepareBookmarks?: BookmarkSavePreparation,
+  ) {
     if (
       saving.current ||
       !editing ||
@@ -474,6 +507,9 @@ export function useWorkspace() {
     pendingLocation.current++;
     saving.current = true;
     try {
+      const finishBookmarks = prepareBookmarks
+        ? await prepareBookmarks()
+        : undefined;
       const warning = await saveBuffer(id, current, preview.after, text);
       if (warning) reportError(warning);
       setPreview((currentPreview) =>
@@ -482,11 +518,13 @@ export function useWorkspace() {
           : currentPreview,
       );
       invalidateGit((version) => version + 1);
+      if (finishBookmarks) await finishBookmarks();
     } finally {
       saving.current = false;
     }
   }
   function openView(isFile: boolean, path = "") {
+    setBookmarkJump(undefined);
     if (
       editing === isFile &&
       (path === file || (warning && path === current))
@@ -498,9 +536,9 @@ export function useWorkspace() {
       }
       reloadPreview();
       showModal("");
-      return;
+      return true;
     }
-    if (!canLeaveFile()) return;
+    if (!canLeaveFile()) return false;
     dirty.current = false;
     requestedFileOpen.current = isFile && path ? path : undefined;
     // Never reuse a mutable buffer across A → B → A while B is loading.
@@ -509,6 +547,17 @@ export function useWorkspace() {
     setEditing(isFile);
     selectFile(path);
     showModal("");
+    return true;
+  }
+  function openLineBookmark(bookmark: LineBookmark) {
+    if (!lineBookmarks.isAvailable(bookmark.id)) return;
+    if (
+      (!editing || current !== bookmark.path || warning) &&
+      !openView(true, bookmark.path)
+    )
+      return;
+    pendingLocation.current++;
+    setBookmarkJump({ session: id, bookmark });
   }
   const files = useMemo(() => {
     const files = new Set<string>();
@@ -610,6 +659,7 @@ export function useWorkspace() {
     active,
     current,
     openView,
+    lineBookmarks: { ...lineBookmarks, open: openLineBookmark },
     openWorktreeLocation,
     files,
     recentFiles,
@@ -665,6 +715,22 @@ export function useWorkspace() {
         recordOpenedFile(current);
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
+      lineBookmarks:
+        editing && !compiled
+          ? {
+              store: lineBookmarks,
+              jump:
+                bookmarkJump?.session === id &&
+                bookmarkJump.bookmark.path === current
+                  ? bookmarkJump
+                  : undefined,
+              finishJump: (request: LineBookmarkJump) => {
+                setBookmarkJump((pending) =>
+                  pending === request ? undefined : pending,
+                );
+              },
+            }
+          : undefined,
       openWorktreeLocation,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
