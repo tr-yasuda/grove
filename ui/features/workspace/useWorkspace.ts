@@ -39,6 +39,11 @@ function parentDirectory(path: string) {
   return path.slice(0, path.lastIndexOf("/") + 1);
 }
 const emptyDetail = { events: [], notes: [], points: [], asks: [] };
+const waitForSave = () =>
+  tr(
+    "保存が完了してから移動してください。",
+    "Wait for the save to finish before switching.",
+  );
 export function useWorkspace() {
   const [sessions, setSessions] = useState<Session[]>([]),
     [id, selectSession] = usePref("current", "");
@@ -94,12 +99,7 @@ export function useWorkspace() {
   const saving = useRef(false);
   function canLeaveFile() {
     if (saving.current) {
-      reportError(
-        tr(
-          "保存が完了してから移動してください。",
-          "Wait for the save to finish before switching.",
-        ),
-      );
+      reportError(waitForSave());
       return false;
     }
     return (
@@ -382,17 +382,19 @@ export function useWorkspace() {
     location: WorktreeLocation,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
+    reportLocationFailure: (message: string) => void = reportError,
   ) {
     if (!selectedSession || location.session !== id || signal?.aborted)
       return false;
     const canJump = () => {
-      if (saving.current) return canLeaveFile();
-      if (!dirty.current) return true;
-      reportError(
-        tr(
-          "編集中のファイルを保存してから、もう一度検索してください。",
-          "Save the current file, then search again.",
-        ),
+      if (!saving.current && !dirty.current) return true;
+      reportLocationFailure(
+        saving.current
+          ? waitForSave()
+          : tr(
+              "編集中のファイルを保存してから、もう一度検索してください。",
+              "Save the current file, then search again.",
+            ),
       );
       return false;
     };
@@ -405,7 +407,7 @@ export function useWorkspace() {
       opened = await call("readWorktreeLocation", location);
     } catch {
       if (isCurrent())
-        reportError(
+        reportLocationFailure(
           tr(
             "ファイルを読み込めませんでした。作業ツリーを確認して再検索してください。",
             "Could not read the file. Check the worktree and search again.",
@@ -415,7 +417,7 @@ export function useWorkspace() {
     }
     if (!isCurrent()) return false;
     if (!opened) {
-      reportError(
+      reportLocationFailure(
         tr(
           "ファイルが変更されたか、行が存在しません。再検索してください。",
           "The file changed or the line is missing. Search again.",

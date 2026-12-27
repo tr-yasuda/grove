@@ -4,9 +4,11 @@ import { tr } from "../../shared/ja.ts";
 import type {
   SnapshotReply,
   SnapshotRequest,
+  SnapshotTablePreview,
   TableCatalog,
 } from "./snapshot.worker.ts";
 import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
+import { SqliteRelations } from "./SqliteRelations.tsx";
 
 const SQLITE_TIMEOUT_MS = 8_000;
 const snapshotName = () => tr("SQLite スナップショット", "SQLite snapshot");
@@ -17,7 +19,7 @@ type View =
       kind: "ready";
       catalog: TableCatalog;
       selected: number;
-      table: SnapshotTable | null | undefined;
+      table: SnapshotTablePreview | null | undefined;
       reloadingCatalog: boolean;
     };
 
@@ -120,6 +122,7 @@ export default function SqliteSnapshot({
   >(undefined);
   const opened = useEffectEvent(onOpened);
   const preferredTable = useRef<string | undefined>(undefined);
+  const tablePicker = useRef<HTMLSelectElement>(null);
 
   useEffect(() => {
     async function connect() {
@@ -314,6 +317,7 @@ export default function SqliteSnapshot({
             <label className="flex shrink-0 flex-wrap items-center gap-2">
               {tr("テーブル", "Table")}
               <select
+                ref={tablePicker}
                 className="min-w-0 max-w-full grow rounded border border-[#344a3b] bg-[#1d2b23] p-1 aria-disabled:opacity-60"
                 aria-disabled={renewing}
                 value={view.selected}
@@ -344,6 +348,18 @@ export default function SqliteSnapshot({
                   "Could not read this table.",
                 )}
               </p>
+            )}
+            {view.table !== null && (
+              <SqliteRelations
+                foreignKeys={view.table?.foreignKeys}
+                catalog={view.catalog}
+                selected={view.selected}
+                reloading={renewing}
+                onNavigate={(index) => {
+                  connection.current?.select(index);
+                  tablePicker.current?.focus();
+                }}
+              />
             )}
             {view.table && <TablePreview table={view.table} />}
           </>
