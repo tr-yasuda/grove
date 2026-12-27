@@ -251,6 +251,12 @@ const requestSchemas = {
     languageServerPosition,
     z.uuid().optional(),
   ]),
+  languageServerDocumentSymbols: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    z.uuid().optional(),
+  ]),
   prepareEslint: z.tuple([
     sessionId,
     checkoutPath,

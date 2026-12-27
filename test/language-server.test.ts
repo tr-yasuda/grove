@@ -153,10 +153,14 @@ process.stdin.on("data", (bytes) => {
     const { id, method, params, result } = JSON.parse(pending.subarray(boundary + 4, boundary + 4 + size));
     pending = pending.subarray(boundary + 4 + size);
     if (method === "initialize") {
+      const documentSymbols = process.argv[3] === "document-symbols";
+      if (documentSymbols)
+        fs.writeFileSync(marker, JSON.stringify(params.capabilities.textDocument.documentSymbol ?? {}));
       answer(id, { capabilities: {
         textDocumentSync: { openClose: true, change: 2, save: { includeText: true } },
         hoverProvider: true, definitionProvider: true, referencesProvider: true,
         completionProvider: {},
+        ...(documentSymbols && { documentSymbolProvider: { label: "Declarations" } }),
       } });
     } else if (method === "shutdown") {
       if (process.argv[3] === "slow-shutdown")
@@ -196,6 +200,88 @@ async function connect(
   assert.equal(connection.state, "connected", JSON.stringify(connection));
   return connection.id;
 }
+
+test.skipIf(process.platform === "win32")(
+  "未保存の本文を同期し、カーソル位置を送らずにファイル構造を取得する",
+  async (context) => {
+    const { root, service, session, request } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `if (method === "textDocument/didOpen") document = params.textDocument;
+       if (method === "textDocument/documentSymbol") {
+         if (Object.keys(params).join() !== "textDocument" ||
+             params.textDocument.uri !== document.uri ||
+             !document.text.includes("type Wallet")) {
+           send({ id, error: { code: -32602, message: "Unexpected document" } });
+           return;
+         }
+         answer(id, [{
+           name: "Wallet", kind: 23,
+           range: { start: { line: 1, character: 0 }, end: { line: 3, character: 1 } },
+           selectionRange: { start: { line: 1, character: 5 }, end: { line: 1, character: 11 } },
+           children: [{
+             name: "Total", kind: 8,
+             range: { start: { line: 2, character: 1 }, end: { line: 2, character: 10 } },
+             selectionRange: { start: { line: 2, character: 1 }, end: { line: 2, character: 6 } },
+           }],
+         }]);
+       }`,
+    );
+    const connection = await connect(service, session.id, {
+      ...config,
+      args: [...config.args, "document-symbols"],
+    });
+    const response = await request(
+      "languageServerDocumentSymbols",
+      session.id,
+      connection,
+      {
+        path,
+        view: 1,
+        version: 1,
+        text: saved + "type Wallet struct {\n Total int\n}\n",
+      },
+    );
+    assert.deepEqual(response, {
+      kind: "documentSymbol",
+      symbols: [
+        {
+          name: "Wallet",
+          kind: 23,
+          range: {
+            start: { line: 1, character: 0 },
+            end: { line: 3, character: 1 },
+          },
+          selectionRange: {
+            start: { line: 1, character: 5 },
+            end: { line: 1, character: 11 },
+          },
+          children: [
+            {
+              name: "Total",
+              kind: 8,
+              range: {
+                start: { line: 2, character: 1 },
+                end: { line: 2, character: 10 },
+              },
+              selectionRange: {
+                start: { line: 2, character: 1 },
+                end: { line: 2, character: 6 },
+              },
+              children: [],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(
+      JSON.parse(await readFile(config.args[0], "utf8"))
+        .hierarchicalDocumentSymbolSupport,
+      true,
+    );
+    assert.equal(await readFile(join(session.cwd, path), "utf8"), saved);
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "期限付きの確認はセッションに結び付き、取り消し・実行ファイル変更・接続の再利用を拒否する",
@@ -439,9 +525,10 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない",
-  async (context) => {
+test.for(["hover", "documentSymbol"] as const)(
+  "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない（%s）",
+  { skip: process.platform === "win32", timeout: 20_000 },
+  async (feature, context) => {
     const rows = z
       .array(
         z.tuple([
@@ -462,28 +549,29 @@ test.skipIf(process.platform === "win32")(
     const { config } = await installServer(
       root,
       `
-      if (method === "textDocument/hover") {
+      if (method === "textDocument/${feature}") {
         fs.writeFileSync(marker, "received");
         const wait = setInterval(() => {
           if (!fs.existsSync(marker + "-reply")) return;
           clearInterval(wait);
-          answer(id, { contents: "answer" });
+          answer(id, method === "textDocument/hover" ? { contents: "answer" } : []);
         }, 10);
       }
     `,
     );
+    if (feature === "documentSymbol") config.args.push("document-symbols");
     const { api } = service;
     for (const [operation, expected] of rows) {
       const session = await api.create(repo, operation);
       const connection = await connect(service, session.id, config);
       const snapshot = { path, version: 1, view: 1, text: saved };
-      const receipt = api.languageServerQuery(
-        session.id,
-        connection,
-        snapshot,
-        "hover",
-        { line: 0, character: 0 },
-      );
+      const receipt =
+        feature === "hover"
+          ? api.languageServerQuery(session.id, connection, snapshot, feature, {
+              line: 0,
+              character: 0,
+            })
+          : api.languageServerDocumentSymbols(session.id, connection, snapshot);
       await vi.waitFor(async () =>
         assert.equal(await readFile(config.args[0], "utf8"), "received"),
       );
@@ -510,7 +598,7 @@ test.skipIf(process.platform === "win32")(
         await writeFile(config.args[0] + "-reply", "");
         const response = await receipt;
         assert.equal(
-          response.kind === "hover" ? "displayed" : "ignored",
+          response.kind === feature ? "displayed" : "ignored",
           expected,
           operation,
         );
@@ -530,7 +618,6 @@ test.skipIf(process.platform === "win32")(
       }
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform === "win32")(
