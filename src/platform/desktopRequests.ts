@@ -187,6 +187,7 @@ const requestSchemas = {
     z.tuple([z.string()]),
     z.tuple([z.string(), javaInspection]),
   ]),
+  readSpringConfiguration: fileRequest,
   checkKotlin: z.tuple([
     sessionId,
     checkoutPath,
@@ -204,6 +205,13 @@ const requestSchemas = {
     z.uuid(),
     z.uuid(),
     z.int().nonnegative(),
+  ]),
+  inspectNodeValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.int().nonnegative(),
+    z.uuid(),
   ]),
   stopNodeRun: z.tuple([sessionId, z.uuid()]),
   languageServerPrepare: z.tuple([sessionId, languageServerConfiguration]),
