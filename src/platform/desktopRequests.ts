@@ -3,6 +3,7 @@ import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.t
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection } from "../modules/java/java.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
@@ -247,6 +248,12 @@ const requestSchemas = {
   image: fileRequest,
   sqliteSnapshot: fileRequest,
   bytecode: fileRequest,
+  prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
+  startJavaRun: z.tuple([sessionId, z.uuid()]),
+  javaRunState: sessionRequest,
+  moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
+  stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
   read: fileRequest,
   readSymbolConfig: fileRequest,
