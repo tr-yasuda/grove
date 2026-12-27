@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
+  JavaExceptionStop,
   JavaRunFailure,
   JavaRunOptions,
   JavaRunPreview,
@@ -64,6 +65,21 @@ export function javaRunMessage(kind: JavaRunFailure) {
 const title = () => tr("Java を実行またはデバッグ", "Run or debug Java");
 const control =
   "min-w-0 w-full rounded border border-grove-line bg-grove-dark px-2 py-1";
+const exceptionStops = {
+  off: ["無効", "Off"],
+  uncaught: ["未捕捉のみ", "Uncaught only"],
+  caught: ["捕捉ありのみ", "Caught only"],
+  all: ["捕捉ありと未捕捉", "Caught and uncaught"],
+} as const satisfies Record<JavaExceptionStop, readonly [string, string]>;
+
+function isExceptionStop(value: string): value is JavaExceptionStop {
+  return Object.hasOwn(exceptionStops, value);
+}
+
+function exceptionStopLabel(mode: JavaExceptionStop) {
+  const [ja, en] = exceptionStops[mode];
+  return tr(ja, en);
+}
 
 export function JavaRunLaunch({
   session,
@@ -170,6 +186,7 @@ function JavaLaunchDialog({
   const [mode, setMode] = useState<JavaRunOptions["mode"]>("run");
   const [args, setArgs] = useState("[]");
   const [lines, setLines] = useState(String(selectedLine));
+  const [exceptionStop, setExceptionStop] = useState<JavaExceptionStop>("off");
   const [preview, setPreview] = useState<JavaRunPreview>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -177,6 +194,8 @@ function JavaLaunchDialog({
   const back = useRef<HTMLButtonElement>(null);
   const modeSelect = useRef<HTMLSelectElement>(null);
   const active = useDialogLifetime();
+  const breakpointId = useId();
+  const breakpointHintId = useId();
 
   useLayoutEffect(
     () => () => {
@@ -224,6 +243,7 @@ function JavaLaunchDialog({
         mode,
         args: argumentsList,
         breakpoints,
+        exceptionStop: mode === "debug" ? exceptionStop : "off",
         version,
       });
       if (!active.current) {
@@ -311,13 +331,17 @@ function JavaLaunchDialog({
               </dd>
               {preview.mode === "debug" && (
                 <>
+                  <dt>{tr("例外で停止", "Stop on exceptions")}</dt>
+                  <dd>{exceptionStopLabel(preview.exceptionStop ?? "off")}</dd>
                   <dt>{tr("停止点", "Breakpoints")}</dt>
                   <dd>
                     {preview.breakpoints.join(", ") ||
-                      tr(
-                        "main の最初の実行行",
-                        "First executable line in main",
-                      )}
+                      (preview.exceptionStop && preview.exceptionStop !== "off"
+                        ? tr("なし", "None")
+                        : tr(
+                            "main の最初の実行行",
+                            "First executable line in main",
+                          ))}
                   </dd>
                 </>
               )}
@@ -361,23 +385,51 @@ function JavaLaunchDialog({
               />
             </label>
             {mode === "debug" && (
-              <label className="grid gap-1">
-                {tr("停止点の行番号", "Breakpoint lines")}
-                <input
-                  className={control}
-                  value={lines}
-                  maxLength={500}
-                  disabled={pending}
-                  onChange={(event) => setLines(event.currentTarget.value)}
-                  placeholder="12, 18"
-                />
-                <small>
-                  {tr(
-                    "空欄にすると main の最初の実行行で停止します。",
-                    "Leave empty to stop on the first executable line in main.",
-                  )}
-                </small>
-              </label>
+              <>
+                <label className="grid gap-1">
+                  {tr("例外で停止", "Stop on exceptions")}
+                  <select
+                    className={control}
+                    value={exceptionStop}
+                    disabled={pending}
+                    onChange={({ currentTarget: { value } }) => {
+                      if (isExceptionStop(value)) setExceptionStop(value);
+                    }}
+                  >
+                    {Object.entries(exceptionStops).map(([kind, [ja, en]]) => (
+                      <option key={kind} value={kind}>
+                        {tr(ja, en)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid gap-1">
+                  <label htmlFor={breakpointId}>
+                    {tr("停止点の行番号", "Breakpoint lines")}
+                  </label>
+                  <input
+                    id={breakpointId}
+                    aria-describedby={breakpointHintId}
+                    className={control}
+                    value={lines}
+                    maxLength={500}
+                    disabled={pending}
+                    onChange={(event) => setLines(event.currentTarget.value)}
+                    placeholder="12, 18"
+                  />
+                  <small id={breakpointHintId}>
+                    {exceptionStop === "off"
+                      ? tr(
+                          "空欄にすると main の最初の実行行で停止します。",
+                          "Leave empty to stop on the first executable line in main.",
+                        )
+                      : tr(
+                          "空欄にすると例外だけで停止します。",
+                          "Leave empty to stop only on exceptions.",
+                        )}
+                  </small>
+                </div>
+              </>
             )}
           </>
         )}

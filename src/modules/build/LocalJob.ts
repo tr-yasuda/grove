@@ -1,3 +1,4 @@
+import { GradleWorkers } from "../../platform/gradleWorkers.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { isQuintJob, resolveQuintJob } from "./quint.ts";
@@ -10,6 +11,11 @@ import {
 import { findModuleJob, jobs, type Job } from "./jobs.ts";
 import { buildModuleVersion } from "./moduleTarget.ts";
 import { VitestFailures } from "./vitestFailures.ts";
+import {
+  findGradleDependencyJob,
+  type GradleDependencyQuery,
+} from "./gradleDependencies.ts";
+import { GradleDependencyCapture } from "./gradleDependencyOutput.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
 const OUTPUT_FLUSH_MS = 300;
@@ -28,6 +34,7 @@ export class LocalJob {
   private modulePath?: string;
   private readonly moduleVersion?: string;
   private quint?: JobResult["quint"];
+  private readonly gradleDependencies?: GradleDependencyCapture;
   evidence(revision: string) {
     if (!this.command) return;
     const testFailures = this.vitestFailures.evidence();
@@ -37,9 +44,13 @@ export class LocalJob {
       ...(this.modulePath && { modulePath: this.modulePath }),
       ...(testFailures && { testFailures }),
       ...(this.quint && { quint: { ...this.quint } }),
+      ...(this.gradleDependencies && {
+        gradleDependencies: { ...this.gradleDependencies.result },
+      }),
     };
   }
   private child?: ChildProcess;
+  private gradleWorkers?: GradleWorkers;
   private stopped = false;
   private grace?: NodeJS.Timeout;
   private escalated = false;
@@ -52,6 +63,7 @@ export class LocalJob {
     key: string,
     log: (kind: string, text: string) => void,
     moduleVersion?: string,
+    gradleDependency?: GradleDependencyQuery,
   ) {
     this.cwd = cwd;
     this.diagnostics = new JobDiagnostics(cwd);
@@ -59,6 +71,8 @@ export class LocalJob {
     this.key = key;
     this.log = log;
     this.moduleVersion = moduleVersion;
+    if (gradleDependency)
+      this.gradleDependencies = new GradleDependencyCapture(gradleDependency);
   }
   get isQuint() {
     return isQuintJob(this.key);
@@ -71,12 +85,21 @@ export class LocalJob {
     };
   }
   async findSelectedTask() {
-    const job = this.moduleVersion
-      ? await findModuleJob(this.cwd, this.key)
-      : (await jobs(this.cwd)).find(
-          (definition) => definition.key === this.key,
-        );
-    if (!job || job.moduleVersion !== this.moduleVersion)
+    const job = this.gradleDependencies
+      ? await findGradleDependencyJob(
+          this.cwd,
+          this.gradleDependencies.result.query,
+        )
+      : this.moduleVersion
+        ? await findModuleJob(this.cwd, this.key)
+        : (await jobs(this.cwd)).find(
+            (definition) => definition.key === this.key,
+          );
+    if (
+      !job ||
+      job.key !== this.key ||
+      job.moduleVersion !== this.moduleVersion
+    )
       throw new TaskDefinitionChanged();
     return job;
   }
@@ -152,6 +175,8 @@ export class LocalJob {
         env: { ...environment, NO_COLOR: "1" },
       });
       this.child = child;
+      if (this.gradleDependencies)
+        this.gradleWorkers = GradleWorkers.track(child.pid);
       this.command = job.command;
       this.modulePath = job.modulePath;
       let buffer = "",
@@ -175,10 +200,13 @@ export class LocalJob {
       };
       for (const pipe of [child.stdout, child.stderr]) {
         const collect = this.diagnostics.stream();
-        const readsVitest = pipe === child.stdout && !this.quint;
+        const stream = pipe === child.stdout ? "stdout" : "stderr";
+        const readsVitest =
+          stream === "stdout" && !this.quint && !this.gradleDependencies;
         const appendOutput = (chunk: string) => {
           if (!chunk) return;
           collect(chunk);
+          this.gradleDependencies?.write(stream, chunk);
           if (this.quint) {
             const tail = (
               this.quint.output + stripVTControlCharacters(chunk)
@@ -195,6 +223,7 @@ export class LocalJob {
         // can trigger child.close and publish the job's evidence.
         pipe.prependOnceListener("close", () => {
           if (readsVitest) appendOutput(this.vitestFailures.finish());
+          if (stream === "stdout") this.gradleDependencies?.finishStdout();
           collect("\n");
         });
         pipe.once("error", failed);
@@ -219,13 +248,13 @@ export class LocalJob {
           child.stderr.destroy();
         }, PIPE_DRAIN_GRACE_MS).unref();
       });
-      child.once("close", (code, signal) => {
-        clearTimeout(inheritedPipes);
+      const finish = (code: number | null, signal: NodeJS.Signals | null) => {
         clearTimeout(this.grace);
         flush();
         // A group leader can exit on TERM while silent workers ignore it.
         // Escalate before clearing the group ID and handing back the turn.
         if (this.stopped) this.escalate();
+        this.gradleWorkers = undefined;
         this.child = undefined;
         if (failure) reject(failure);
         else if (this.stopped)
@@ -238,6 +267,14 @@ export class LocalJob {
             reject(e);
           }
         } else reject(Error(`タスクが失敗しました（${signal ?? code}）`));
+      };
+      child.once("close", (code, signal) => {
+        clearTimeout(inheritedPipes);
+        if (this.gradleWorkers)
+          void this.gradleWorkers
+            .drain()
+            .then(() => finish(code, signal), reject);
+        else finish(code, signal);
       });
     });
   }
@@ -265,6 +302,7 @@ export class LocalJob {
   private escalate() {
     if (!this.child || this.escalated) return;
     this.escalated = true;
+    this.gradleWorkers?.signal("SIGKILL");
     this.kill("SIGKILL");
     this.releaseCancelledPipes();
   }
@@ -272,6 +310,7 @@ export class LocalJob {
     if (this.stopped) return;
     this.stopped = true;
     if (!this.child) return;
+    this.gradleWorkers?.signal("SIGTERM");
     this.kill("SIGTERM");
     this.grace = setTimeout(
       () => this.escalate(),

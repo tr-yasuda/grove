@@ -263,3 +263,54 @@ it("作業先を切り替えると選択を解除し、手順から元の作業�
     "current",
   );
 });
+
+it("Gradle の依存関係は入力後の確認を経て選んだ作業先で実行する", async () => {
+  const job = {
+    key: "gradle-key",
+    group: "Gradle",
+    command:
+      "../gradlew --offline dependencyInsight --configuration=runtimeClasspath --dependency=demo:common",
+    modulePath: "app",
+    moduleVersion: "app-version",
+  };
+  const preview = {
+    job,
+    cwd: "/worktrees/current",
+    tree: "approved-tree",
+    confirmation: "confirmation-id",
+  };
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+    if (key === "jobs") return [job];
+    if (key === "previewGradleDependencies") return preview;
+  });
+  vi.stubGlobal("grove", { invoke });
+  const done = vi.fn();
+  render(<RunTasks {...props} done={done} />);
+  const directory = await screen.findByRole("combobox", { name: "作業先" });
+  fireEvent.change(directory, { target: { value: "app" } });
+  fireEvent.click(screen.getByRole("button", { name: "Gradle の依存関係" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Configuration" }), {
+    target: { value: "runtimeClasspath" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "依存関係" }), {
+    target: { value: "demo:common" },
+  });
+  const query = {
+    modulePath: "app",
+    configuration: "runtimeClasspath",
+    dependency: "demo:common",
+  };
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  expect(await screen.findByText("/worktrees/current")).toBeTruthy();
+  expect(invoke.mock.calls).toEqual([
+    ["jobs", "first"],
+    ["previewGradleDependencies", "first", query],
+  ]);
+  const run = screen.getByRole("button", { name: "Gradle を実行する" });
+  fireEvent.click(run);
+  expect(invoke).toHaveBeenLastCalledWith(
+    "runGradleDependencies",
+    "first",
+    "confirmation-id",
+  );
+});
