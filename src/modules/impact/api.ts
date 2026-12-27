@@ -5,6 +5,8 @@ import { revision, text } from "../git/validation.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import { analyze } from "./graph.ts";
 import { supported } from "./references.ts";
+import { compareSourceCycles } from "./sourceCycles.ts";
+import { scanStaticReferences, scriptSource } from "./staticReferences.ts";
 
 // Bound both tokenization and the batch response for a monorepo. Count every
 // skipped source so a partial scan can never be presented as exhaustive.
@@ -14,6 +16,7 @@ const MAX_FILES = 1024;
 type Blob = { path: string; id: string; size: number };
 export function selectSources(listing: Buffer) {
   const files = new Set<string>();
+  const scriptFiles = new Set<string>();
   const selected: Blob[] = [];
   let sourceCount = 0;
   let bytes = 0;
@@ -29,6 +32,7 @@ export function selectSources(listing: Buffer) {
     )
       continue;
     sourceCount++;
+    if (scriptSource.test(path)) scriptFiles.add(path);
     const size = Number(match[3]);
     if (
       size > MAX_FILE_BYTES ||
@@ -39,12 +43,12 @@ export function selectSources(listing: Buffer) {
     selected.push({ path, size, id: revision(match[2]) });
     bytes += size;
   }
-  return { files, selected, sourceCount };
+  return { files, scriptFiles, selected, sourceCount };
 }
 
 async function scan(cwd: string, tree: string, changed: Set<string>) {
   const listing = await git(cwd, ["ls-tree", "-rlz", revision(tree)]);
-  const { files, selected, sourceCount } = selectSources(listing);
+  const { files, scriptFiles, selected, sourceCount } = selectSources(listing);
   const sources = new Map<string, string>();
   if (selected.length) {
     const batch = await git(
@@ -72,7 +76,10 @@ async function scan(cwd: string, tree: string, changed: Set<string>) {
     }
     if (offset !== batch.length) throw Error("Git の応答が不正です。");
   }
-  return analyze(files, sources, changed, sourceCount - sources.size);
+  return {
+    impact: await analyze(files, sources, changed, sourceCount - sources.size),
+    staticReferences: await scanStaticReferences(files, scriptFiles, sources),
+  };
 }
 export function impactApi(store: Store) {
   const active = new Set<string>();
@@ -96,8 +103,27 @@ export function impactApi(store: Store) {
       );
       const previous = await scan(cwd, base, before);
       const current = await scan(cwd, target, after);
+      const renamedPaths = new Map(
+        diff
+          .filter(
+            (change) => change.status === "R" && change.oldPath && change.path,
+          )
+          .map((change) => [change.oldPath, change.path]),
+      );
+      const cycles = compareSourceCycles(
+        previous.staticReferences,
+        current.staticReferences,
+        renamedPaths,
+      );
       await owner();
-      return { base, target, changed: diff.length, previous, current };
+      return {
+        base,
+        target,
+        changed: diff.length,
+        previous: previous.impact,
+        current: current.impact,
+        cycles,
+      };
     } finally {
       active.delete(id);
     }
