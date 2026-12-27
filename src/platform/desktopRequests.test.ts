@@ -283,6 +283,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    gitStagedChanges: [sessionId, "not-a-request"],
+    gitStagedFile: [
+      sessionId,
+      "1c194bd2-b964-4007-a524-1d3c84cae611",
+      "../file",
+    ],
+    gitStagedCancel: [sessionId, "not-a-request"],
     gitStashList: [""],
     gitStashChanges: [
       sessionId,
@@ -378,6 +385,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     changes: invalidRevision,
+    gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,
     gitStashFile: invalidPath,
     conflictFile: invalidPath,
