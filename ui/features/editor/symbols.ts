@@ -268,8 +268,8 @@ export async function findSymbols(
         ),
       );
     if (
-      configured.status === "analysisFailed" ||
-      configured.status === "diagnostics"
+      configured.status !== "unconfigured" &&
+      configured.status !== "complete"
     )
       throw new Error(
         tr(

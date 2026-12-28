@@ -8,6 +8,7 @@ import {
   completeJsxAttributes,
   jsxComponentNameOffset,
 } from "./jsxAttributeCompletion.ts";
+import { symbolRename } from "./symbolRename.ts";
 import { isSymbolSource } from "./symbolSourcePath.ts";
 import {
   InvalidSymbolConfig,
@@ -49,6 +50,7 @@ async function searchConfiguredSources(
   versions: SymbolConfigVersions,
   read: ReadSymbolFile,
   retain?: (project: RetainedDiagnosticProject) => void,
+  selectedRename?: Extract<SymbolProjectResult, { status: "rename" }>,
 ): Promise<SymbolProjectResult | undefined> {
   const sourceName = `${root}/${request.path}`;
   const listedRoot = fileNames.includes(sourceName);
@@ -71,8 +73,14 @@ async function searchConfiguredSources(
         ? [...missingSources]
         : undefined,
   });
-  if (fileNames.length === 0 || (!listedRoot && options.noResolve))
-    return undefined;
+  if (fileNames.length === 0) return undefined;
+  if (!listedRoot && options.noResolve) {
+    return selectedRename?.files.some(({ path }) =>
+      fileNames.includes(`${root}/${path}`),
+    )
+      ? { status: "renameOutsideProject" }
+      : undefined;
+  }
   if (fileNames.length > PROJECT_FILE_LIMIT) return limited(false);
 
   const relative = (path: string) => path.slice(root.length + 1);
@@ -90,7 +98,9 @@ async function searchConfiguredSources(
     return existing?.status === "file" ? existing.content : undefined;
   };
   const useStandardLibraries =
-    request.lookup === "diagnostics" || request.lookup === "jsxAttributes";
+    request.lookup === "diagnostics" ||
+    request.lookup === "jsxAttributes" ||
+    request.lookup === "rename";
   const libraryDirectory = `${root}-stdlib/`;
   const readLibrary = (path: string) =>
     useStandardLibraries && path.startsWith(libraryDirectory)
@@ -161,11 +171,20 @@ async function searchConfiguredSources(
     if (text.length + dependencyCharacters > PROJECT_UTF16_LIMIT)
       return limited(true);
     while (true) {
-      const included = Boolean(service.getProgram()?.getSourceFile(sourceName));
+      const program = service.getProgram();
+      const included = Boolean(program?.getSourceFile(sourceName));
       if (missingSources.size > PROJECT_FILE_LIMIT)
         return limited(included, true);
       if (!pendingPackages.size && !pendingSources.size) {
-        if (!included) return undefined;
+        if (!included) {
+          if (
+            selectedRename?.files.some(({ path }) =>
+              program?.getSourceFile(`${root}/${path}`),
+            )
+          )
+            return { status: "renameOutsideProject" };
+          return undefined;
+        }
         if (
           request.lookup === "diagnostics" ||
           request.lookup === "jsxAttributes"
@@ -220,6 +239,46 @@ async function searchConfiguredSources(
               deprecated: Boolean(diagnostic.reportsDeprecated),
             })),
           };
+        }
+        if (request.lookup === "rename") {
+          if (
+            unreadable ||
+            caseConflicts ||
+            request.conflictingPaths.has(request.path)
+          )
+            return { status: "renameUnavailable" };
+          const rename = symbolRename(
+            service,
+            (edited) =>
+              ts.createLanguageService({
+                ...host,
+                getScriptSnapshot: (path) => {
+                  const replacement = edited.get(path);
+                  return replacement === undefined
+                    ? host.getScriptSnapshot(path)
+                    : ts.ScriptSnapshot.fromString(replacement);
+                },
+              }),
+            root,
+            sourceName,
+            sources,
+            request,
+          );
+          if (missingSources.size > PROJECT_FILE_LIMIT)
+            return limited(included, true);
+          if (pendingSources.size || pendingPackages.size) continue;
+          if (rename.status === "renameTooManyLocations")
+            return limited(included);
+          return rename.status === "rename"
+            ? {
+                ...rename,
+                configPath,
+                versions: configVersions(),
+                sources: dependencyVersions().filter(({ path }) =>
+                  program?.getSourceFile(`${root}/${path}`),
+                ),
+              }
+            : rename;
         }
         const found =
           service.getDefinitionAtPosition(sourceName, request.offset) ?? [];
@@ -352,6 +411,25 @@ async function lookupConfiguredProject(
   );
   files.add(sourceName);
   const versions: SymbolConfigVersions = new Map();
+  const renameSources = new Map<string, SymbolReadReply>();
+  let renameUnits = request.text.length;
+  const readProjectFile: ReadSymbolFile =
+    request.lookup !== "rename"
+      ? read
+      : async (file) => {
+          if (file.kind !== "source") return read(file);
+          const cached = renameSources.get(file.path);
+          if (cached) return cached;
+          if (renameSources.size >= PROJECT_FILE_LIMIT - 1)
+            return { status: "tooLarge" };
+          const result = await read(file);
+          if (result.status === "file") renameUnits += result.content.length;
+          if (renameUnits > PROJECT_UTF16_LIMIT) return { status: "tooLarge" };
+          renameSources.set(file.path, result);
+          return result;
+        };
+  let primary: Extract<SymbolProjectResult, { status: "rename" }> | undefined;
+  let primaryOptions: CompilerOptions | undefined;
   try {
     for await (const { configPath, parsed } of symbolProjectConfigurations(
       sourceName,
@@ -359,7 +437,13 @@ async function lookupConfiguredProject(
       files,
       read,
       versions,
+      request.lookup === "rename" ? request.configPaths : [],
     )) {
+      if (
+        request.lookup === "rename" &&
+        parsed.fileNames.some((file) => !files.has(file))
+      )
+        return { status: "renameUnavailable" };
       const result = await searchConfiguredSources(
         request,
         configPath,
@@ -374,20 +458,94 @@ async function lookupConfiguredProject(
               : parsed.options.noLib,
         },
         versions,
-        read,
+        readProjectFile,
         retain,
+        primary,
       );
-      if (result) return result;
+      if (!result) continue;
+      if (
+        request.lookup !== "rename" ||
+        (!primary && result.status !== "rename")
+      )
+        return result;
+      if (result.status === "rename" && !primary) {
+        primary = result;
+        primaryOptions = parsed.options;
+        continue;
+      }
+      if (
+        result.status !== "rename" ||
+        !primary ||
+        !sameEditsInSharedSources(request.path, primary, result)
+      )
+        return { status: "renameOutsideProject" };
     }
   } catch (error) {
     if (error instanceof InvalidSymbolConfig)
       return { status: "invalidConfig", path: error.path };
     throw error;
   }
-  return {
-    status: "unconfigured",
-    versions: [...versions].map(([path, version]) => ({ path, version })),
-  };
+  const configVersions = () =>
+    [...versions].map(([path, version]) => ({ path, version }));
+  if (request.lookup === "rename" && primary && primaryOptions) {
+    const unexamined = [...files].some(
+      (file) =>
+        file !== sourceName && !renameSources.has(file.slice(root.length + 1)),
+    );
+    if (unexamined) {
+      // An excluded script can still import an exported name without its own tsconfig.
+      const result = await searchConfiguredSources(
+        request,
+        primary.configPath,
+        root,
+        files,
+        [...files],
+        { ...primaryOptions, allowJs: true },
+        versions,
+        readProjectFile,
+      );
+      if (
+        result?.status !== "rename" ||
+        !sameEditsInSharedSources(request.path, primary, result)
+      )
+        return { status: "renameOutsideProject" };
+    }
+    const sources = [{ path: request.path, version: request.sourceVersion }];
+    for (const [path, file] of renameSources) {
+      if (file.status !== "file" || !file.version)
+        return { status: "renameUnavailable" };
+      sources.push({ path, version: file.version });
+    }
+    return { ...primary, versions: configVersions(), sources };
+  }
+  return { status: "unconfigured", versions: configVersions() };
+}
+
+function sameEditsInSharedSources(
+  sourcePath: string,
+  selected: Extract<SymbolProjectResult, { status: "rename" }>,
+  other: Extract<SymbolProjectResult, { status: "rename" }>,
+) {
+  const checked = new Set([
+    sourcePath,
+    ...other.sources.map(({ path }) => path),
+  ]);
+  const expected = new Set(
+    selected.files
+      .filter(({ path }) => checked.has(path))
+      .flatMap(({ path, edits }) =>
+        edits.map(({ start, before, after }) =>
+          JSON.stringify([path, start, before, after]),
+        ),
+      ),
+  );
+  return (
+    other.files.every(({ path, edits }) =>
+      edits.every(({ start, before, after }) =>
+        expected.delete(JSON.stringify([path, start, before, after])),
+      ),
+    ) && expected.size === 0
+  );
 }
 
 export async function lookupSymbolProject(

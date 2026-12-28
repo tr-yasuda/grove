@@ -175,6 +175,8 @@ export async function start() {
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "previewTextReplacement" ||
+        key === "previewSymbolRename" ||
+        key === "applySymbolRename" ||
         key === "applyTextReplacement" ||
         key === "textReplacementStatus" ||
         key === "readTextReplacementBackup" ||
