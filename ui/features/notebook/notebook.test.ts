@@ -190,6 +190,12 @@ describe("ノートブックのプレビュー", () => {
     expect(embeddedPng(png, { bytes: 0, pixels: 1 })).toBeUndefined();
   });
 
+  test("累積上限に余裕があっても 1 枚あたり 400 万画素を超えれば拒否する", () => {
+    expect(
+      embeddedPng(pngWithSize(2000, 2001), NOTEBOOK_IMAGE_BUDGET),
+    ).toBeUndefined();
+  });
+
   test("署名、先頭と終端のチャンク、アニメーション制御を個別に検査する", () => {
     const bytes = Buffer.from(png, "base64");
     const signature = bytes.subarray(0, 8);
@@ -199,7 +205,7 @@ describe("ノートブックのプレビュー", () => {
     const wrongSignature = Buffer.from(bytes);
     wrongSignature[0] = 0;
     const oversizedChunk = Buffer.from(bytes);
-    oversizedChunk.writeUInt32BE(0xffffffff, 33);
+    oversizedChunk.writeUInt32BE(bytes.length + 1, 33);
     for (const invalid of [
       "a",
       png + "\f",
@@ -207,6 +213,7 @@ describe("ノートブックのプレビュー", () => {
       wrongSignature.toString("base64"),
       oversizedChunk.toString("base64"),
       signature.toString("base64"),
+      bytes.subarray(0, 16).toString("base64"),
       bytes.subarray(0, -1).toString("base64"),
       pngWithChunks(chunk("tEXt", header), data),
       pngWithChunks(
