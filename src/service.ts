@@ -21,6 +21,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -40,6 +41,7 @@ export class Service {
   private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
   private readonly javaRuns: JavaRuns;
+  private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
@@ -55,6 +57,7 @@ export class Service {
     chooseJfr?: () => Promise<string | undefined>,
   ) {
     this.store = new Store(path);
+    this.jpa = new JpaInspections(this.store);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
     this.composeServices = dockerComposeServices(this.store);
@@ -129,6 +132,9 @@ export class Service {
   resetJavaRunRequests() {
     this.javaRuns.resetRequests();
   }
+  cancelJpaInspections() {
+    this.jpa.cancelAll();
+  }
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
   }
@@ -173,6 +179,7 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
+      this.jpa.shutdown(),
       this.languageServers.shutdown(),
     ]);
   }
@@ -248,6 +255,7 @@ export class Service {
       ...this.eslint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
+      ...this.jpa.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,
