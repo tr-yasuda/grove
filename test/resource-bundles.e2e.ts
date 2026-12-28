@@ -14,8 +14,11 @@ import { join } from "node:path";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+const operationTimeoutMs = 8_000;
 
 const scratch = mkdtempSync(join(tmpdir(), "grove-bundles-"));
 process.env.ADE_WORKTREES = join(scratch, "trees");
@@ -52,6 +55,25 @@ try {
   writeFileSync(join(west.cwd, targetPath), "welcome=Session west\n");
   const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
     ...service.api,
+    resourceBundle: async (id, request) => {
+      if (id !== east.id || !waitForFirstReport)
+        return service.api.resourceBundle(id, request);
+      waitForFirstReport = false;
+      firstReportStarted.resolve();
+      await resumeFirstReport.promise;
+      try {
+        const result = await service.api.resourceBundle(id, request);
+        assert("rows" in result);
+        assert.equal(
+          result.rows.find((row) => row.key === "welcome")?.base?.value,
+          "Welcome after review",
+        );
+        firstReportReturned.resolve();
+        return result;
+      } catch (error) {
+        return firstReportReturned.fail(error);
+      }
+    },
     choose: async () => undefined,
     terminal: async () => {},
     input: () => {},
@@ -63,7 +85,14 @@ try {
   };
   const errors: string[] = [];
   let waitForFirstReport = false;
-  const firstReportStarted = deferred<void>();
+  const firstReportStarted = browserSignal(
+    "東の作業の翻訳比較要求",
+    operationTimeoutMs,
+  );
+  const firstReportReturned = browserSignal(
+    "東の作業の翻訳比較の応答",
+    operationTimeoutMs,
+  );
   const resumeFirstReport = deferred<void>();
   let changeLiveFileDuringReview: string | undefined;
   async function openPage(
@@ -74,20 +103,11 @@ try {
     const page = await browser.newPage({
       viewport: { width: locale === "ja" ? 1360 : 700, height: 820 },
     });
-    page.setDefaultTimeout(8_000);
+    page.setDefaultTimeout(operationTimeoutMs);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.exposeFunction(
       "invoke",
       async (method: string, ...args: unknown[]) => {
-        if (
-          method === "resourceBundle" &&
-          args[0] === east.id &&
-          waitForFirstReport
-        ) {
-          waitForFirstReport = false;
-          firstReportStarted.resolve();
-          await resumeFirstReport.promise;
-        }
         if (method === "resourceBundle" && changeLiveFileDuringReview) {
           const changedFile = changeLiveFileDuringReview;
           changeLiveFileDuringReview = undefined;
@@ -96,7 +116,13 @@ try {
             "welcome=Live file was edited afterward\n",
           );
         }
-        return dispatchDesktopRequest(handlers, method, args);
+        try {
+          return await dispatchDesktopRequest(handlers, method, args);
+        } catch (error) {
+          if (method === "resourceBundle" && waitForFirstReport)
+            firstReportStarted.fail(error);
+          throw error;
+        }
       },
     );
     await page.addInitScript(
@@ -217,27 +243,28 @@ try {
   writeFileSync(join(east.cwd, targetPath), french);
   await page.keyboard.press("Escape");
 
-  waitForFirstReport = true;
-  await launcher.click();
-  await firstReportStarted.promise;
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: /西の作業/ }).click();
-  await page.getByRole("button", { name: "ファイル", exact: true }).click();
-  const folder = page.getByRole("button", {
-    name: "フォルダー src/",
-    exact: true,
-  });
-  await folder.click();
-  await page.getByRole("button", { name: targetPath, exact: true }).click();
-  await editor.getByText("welcome=Session west", { exact: true }).waitFor();
-  await launcher.click();
-  await welcome.getByText("Session west", { exact: true }).waitFor();
-  resumeFirstReport.resolve();
+  try {
+    waitForFirstReport = true;
+    await launcher.click();
+    await firstReportStarted.wait();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /西の作業/ }).click();
+    await page.getByRole("button", { name: "ファイル", exact: true }).click();
+    const folder = page.getByRole("button", {
+      name: "フォルダー src/",
+      exact: true,
+    });
+    await folder.click();
+    await page.getByRole("button", { name: targetPath, exact: true }).click();
+    await editor.getByText("welcome=Session west", { exact: true }).waitFor();
+    await launcher.click();
+    await welcome.getByText("Session west", { exact: true }).waitFor();
+  } finally {
+    resumeFirstReport.resolve();
+  }
+  await firstReportReturned.wait();
   await page.locator(`body[data-bundle-reply="${east.id}"]`).waitFor();
-  await page.evaluate(
-    () => new Promise<void>((ready) => requestAnimationFrame(() => ready())),
-  );
   await welcome.getByText("Session west", { exact: true }).waitFor();
   assert.equal(await welcome.getByText("Gruß", { exact: true }).count(), 0);
   await page.close();

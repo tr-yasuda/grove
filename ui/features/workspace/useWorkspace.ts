@@ -688,14 +688,19 @@ export function useWorkspace(scratchOpen = false) {
     }
     if (!canContinue()) return false;
     if (!opened || !location) {
-      report(
-        location?.javaSnapshot
-          ? tr(
-              "対象範囲の Java ファイルが変わりました。派生クエリのプロパティを調べ直してください。",
-              "Java files in the search scope changed. Find derived query properties again.",
-            )
-          : errors.stale,
-      );
+      let message = errors.stale;
+      if (location?.fxmlScope) {
+        message = tr(
+          "参照を確認できませんでした。再検索してください。FXML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
+          "Could not verify this reference. Search again. If you changed the FXML outside Grove, use Refresh changes first.",
+        );
+      } else if (location?.javaSnapshot) {
+        message = tr(
+          "対象範囲の Java ファイルが変わりました。派生クエリのプロパティを調べ直してください。",
+          "Java files in the search scope changed. Find derived query properties again.",
+        );
+      }
+      report(message);
       return false;
     }
     if ("webpackAliasChanged" in opened) {
