@@ -1,19 +1,21 @@
 import type { DesktopOpenTarget } from "../../src/platform/desktopOpen.ts";
 import type { Api } from "../../src/service.ts";
-type Calls = Api & {
-  takeDesktopOpen: () => Promise<DesktopOpenTarget | undefined>;
-  pluginCatalog: (location: string) => Promise<string>;
-  choose: () => string | undefined;
-  terminal: (
-    id: string,
-    x: number,
-    y: number,
-    resizeOnly?: boolean,
-    consumer?: string,
-  ) => void;
-  input: (id: string, text: string) => void;
-  terminalDrained: (id: string, token: string) => void;
-};
+import type { VitePreviewApi } from "../../src/modules/vitePreview/contract.ts";
+type Calls = Api &
+  VitePreviewApi & {
+    takeDesktopOpen: () => Promise<DesktopOpenTarget | undefined>;
+    pluginCatalog: (location: string) => Promise<string>;
+    choose: () => string | undefined;
+    terminal: (
+      id: string,
+      x: number,
+      y: number,
+      resizeOnly?: boolean,
+      consumer?: string,
+    ) => void;
+    input: (id: string, text: string) => void;
+    terminalDrained: (id: string, token: string) => void;
+  };
 declare global {
   interface Window {
     grove: {
