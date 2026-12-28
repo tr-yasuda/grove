@@ -12,18 +12,22 @@ import {
 import { Plus } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
+import { SnippetExport } from "./SnippetExport.tsx";
+import { SnippetImport } from "./SnippetImport.tsx";
 import {
-  MAX_SNIPPET_BODY_LENGTH,
   MAX_SNIPPETS,
   profileSnippets,
   type Snippet,
   type SnippetChange,
 } from "./snippetStorage.ts";
 import {
+  hasAllowedSnippetBodyLength,
+  MAX_SNIPPET_BODY_LENGTH,
   MAX_SNIPPET_NAME_LENGTH,
   SNIPPET_NAME_PATTERN,
   toMonacoSnippet,
 } from "./snippetText.ts";
+import { useSnippetUnloadWarning } from "./useSnippetUnloadWarning.ts";
 
 export const snippetsTitle = tr("定型コード", "Snippets");
 
@@ -124,6 +128,7 @@ function SnippetManager({
   retry: () => void;
   close: () => void;
 }) {
+  const [transfer, setTransfer] = useState<"share" | "import">();
   const [draft, setDraft] = useState<SnippetDraft>();
   const [deleteTarget, setDeleteTarget] = useState<Snippet>();
   const [saving, setSaving] = useState(false);
@@ -137,16 +142,7 @@ function SnippetManager({
     draft !== undefined &&
     (draft.name !== (draft.previous?.name ?? "") ||
       draft.body !== (draft.previous?.body ?? ""));
-  const preventUnload = unsaved || saving;
-
-  useLayoutEffect(() => {
-    if (!preventUnload) return;
-    function preventLoss(event: BeforeUnloadEvent) {
-      event.preventDefault();
-    }
-    window.addEventListener("beforeunload", preventLoss);
-    return () => window.removeEventListener("beforeunload", preventLoss);
-  }, [preventUnload]);
+  useSnippetUnloadWarning(unsaved || saving);
 
   function confirmDiscard() {
     return (
@@ -236,7 +232,7 @@ function SnippetManager({
       editorName.current?.focus();
       return;
     }
-    if (!body || body.length > MAX_SNIPPET_BODY_LENGTH) {
+    if (!hasAllowedSnippetBodyLength(body)) {
       setError(
         tr(
           `本文を1〜${MAX_SNIPPET_BODY_LENGTH} UTF-16コード単位で入力してください。`,
@@ -423,15 +419,32 @@ function SnippetManager({
             ) : (
               <p>{tr("定型コードはまだありません。", "No snippets yet.")}</p>
             )}
-            <button
-              type="button"
-              className="primary justify-self-end"
-              ref={listAction}
-              onClick={() => startDraft()}
-            >
-              <Plus size={14} aria-hidden="true" />
-              {tr("新規登録", "New snippet")}
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button type="button" onClick={() => setTransfer("share")}>
+                {tr("共有する", "Share")}
+              </button>
+              <button type="button" onClick={() => setTransfer("import")}>
+                {tr("取り込む", "Import")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                ref={listAction}
+                onClick={() => startDraft()}
+              >
+                <Plus size={14} aria-hidden="true" />
+                {tr("新規登録", "New snippet")}
+              </button>
+            </div>
+            {transfer === "share" && (
+              <SnippetExport close={() => setTransfer(undefined)} />
+            )}
+            {transfer === "import" && (
+              <SnippetImport
+                updateSnippets={updateSnippets}
+                close={() => setTransfer(undefined)}
+              />
+            )}
           </div>
         )}
       </section>
