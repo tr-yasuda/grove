@@ -51,6 +51,7 @@ import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
   takeDesktopOpen?: () => Promise<DesktopOpenTarget | undefined>;
+  discardDesktopOpen?: () => void;
   flushDraftStorage: () => void;
   reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
@@ -388,6 +389,7 @@ const requestSchemas = {
   ]),
   cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
   takeDesktopOpen: z.tuple([]),
+  discardDesktopOpen: z.tuple([]),
   readWorktreeLocation: z.tuple([
     z
       .object({

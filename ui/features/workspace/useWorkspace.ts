@@ -26,6 +26,7 @@ import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
 import { useDesktopOpen } from "./useDesktopOpen.ts";
+import { observeDomComposition } from "./domComposition.ts";
 import {
   useLineBookmarks,
   type LineBookmark,
@@ -83,6 +84,26 @@ const recentLocationErrors = {
     "Could not verify the saved location. The file changed or the line is missing. Open the current file or search again.",
   ),
 };
+function desktopOpenPauseReason(
+  dialogPending: boolean,
+  composingTarget?: HTMLElement,
+) {
+  if (dialogPending || document.querySelector("dialog[open]"))
+    return tr(
+      "開いている画面を閉じてから、端末で同じコマンドを実行してください。",
+      "Close the open dialog, then run the same command again.",
+    );
+  if (
+    composingTarget?.isConnected ||
+    document.querySelector("[data-editor-composing]")
+  )
+    return tr(
+      "文字の変換を完了してから、端末で同じコマンドを実行してください。",
+      "Finish composing text, then run the same command again.",
+    );
+  return undefined;
+}
+
 const desktopOpenErrors = {
   cancelled: tr(
     "画面または編集状態が変わったため移動しませんでした。端末で同じコマンドを実行してください。",
@@ -111,6 +132,23 @@ export function useWorkspace(scratchOpen = false) {
     useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
+  const [desktopOpenNotice, setDesktopOpenNotice] = useState("");
+  const composingTarget = useRef<HTMLElement | undefined>(undefined);
+  useEffect(() => {
+    function clearComposition({ target }: Event) {
+      if (composingTarget.current === target)
+        composingTarget.current = undefined;
+    }
+    const stop = observeDomComposition(({ target }) => {
+      composingTarget.current =
+        target instanceof HTMLElement ? target : undefined;
+    }, clearComposition);
+    window.addEventListener("focusout", clearComposition, true);
+    return () => {
+      stop();
+      window.removeEventListener("focusout", clearComposition, true);
+    };
+  }, []);
   const lastSaveWarning = useRef<
     { session: string; path: string; message: string } | undefined
   >(undefined);
@@ -551,8 +589,9 @@ export function useWorkspace(scratchOpen = false) {
     signal?: AbortSignal,
     report: (message: string) => void = reportError,
     errors = searchLocationErrors,
-    fromDesktop = false,
+    interruptDesktopOpen?: (message: string) => void,
   ) {
+    const fromDesktop = interruptDesktopOpen !== undefined;
     const destination = fromDesktop
       ? sessions.find((session) => session.id === location.session)
       : selectedSession;
@@ -561,13 +600,14 @@ export function useWorkspace(scratchOpen = false) {
       if (fromDesktop) report(errors.unreadable);
       return false;
     }
+    const refuseJump = interruptDesktopOpen ?? report;
     const canJump = () => {
       if (saving.current) {
-        report(saveInProgress);
+        refuseJump(saveInProgress);
         return false;
       }
       if (!dirty.current) return true;
-      report(errors.unsaved);
+      refuseJump(errors.unsaved);
       return false;
     };
     if (!canJump()) return false;
@@ -575,9 +615,18 @@ export function useWorkspace(scratchOpen = false) {
     const request = ++pendingLocation.current;
     function canContinue() {
       if (signal?.aborted) return false;
-      if (request === pendingLocation.current) return true;
-      if (fromDesktop) report(desktopOpenErrors.cancelled);
-      return false;
+      if (request !== pendingLocation.current) {
+        interruptDesktopOpen?.(desktopOpenErrors.cancelled);
+        return false;
+      }
+      if (interruptDesktopOpen) {
+        const reason = desktopOpenPauseReason(false, composingTarget.current);
+        if (reason) {
+          interruptDesktopOpen(reason);
+          return false;
+        }
+      }
+      return true;
     }
     let opened;
     try {
@@ -654,30 +703,29 @@ export function useWorkspace(scratchOpen = false) {
     const request = pendingLocation.current;
     const target = await call("takeDesktopOpen");
     if (!target || signal.aborted) return false;
+    setDesktopOpenNotice("");
+    let interrupted: string | undefined;
     if (request !== pendingLocation.current) {
-      reportError(desktopOpenErrors.cancelled);
-      return true;
-    }
-    if (target.kind === "location" && (modal || scratchOpen)) {
-      reportError(
-        tr(
-          "開いている画面を閉じてから、端末で同じコマンドを実行してください。",
-          "Close the open dialog, then run the same command again.",
-        ),
+      interrupted = desktopOpenErrors.cancelled;
+    } else if (target.kind === "location") {
+      interrupted = desktopOpenPauseReason(
+        !!modal || scratchOpen,
+        composingTarget.current,
       );
-      return true;
-    }
-    if (target.kind === "location")
-      await openWorktreeLocation(
-        target.location,
-        undefined,
-        signal,
-        reportError,
-        desktopOpenErrors,
-        true,
-      );
-    else
-      reportError(
+      if (!interrupted) {
+        await openWorktreeLocation(
+          target.location,
+          undefined,
+          signal,
+          setDesktopOpenNotice,
+          desktopOpenErrors,
+          (message) => {
+            interrupted = message;
+          },
+        );
+      }
+    } else {
+      setDesktopOpenNotice(
         target.kind === "queue-full"
           ? tr(
               "端末からの要求が多すぎます。必要なコマンドを再実行してください。",
@@ -688,10 +736,17 @@ export function useWorkspace(scratchOpen = false) {
               "Could not open the file from the terminal. Specify a file in a Grove session worktree.",
             ),
       );
+    }
+    if (interrupted && !signal.aborted) {
+      // Only the current queue is cleared. A request sent after seeing the
+      // notice can therefore be processed even if this drain is still active.
+      await call("discardDesktopOpen");
+      if (!signal.aborted) setDesktopOpenNotice(interrupted);
+    }
     return true;
   }
   useDesktopOpen(loadedSessions !== undefined, takeDesktopOpen, () =>
-    reportError(desktopOpenErrors.unreadable),
+    setDesktopOpenNotice(desktopOpenErrors.unreadable),
   );
   function openRecentLocation(
     { path, line, column, version }: RecentLocation,
@@ -894,6 +949,8 @@ export function useWorkspace(scratchOpen = false) {
     showModal,
     error,
     reportError,
+    desktopOpenNotice,
+    clearDesktopOpenNotice: () => setDesktopOpenNotice(""),
     archive,
     inbox,
     setInbox,

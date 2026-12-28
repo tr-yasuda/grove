@@ -136,6 +136,38 @@ try {
       .filter({ hasText: "CLI_MARKnext" })
       .waitFor({ state: "hidden" });
 
+    writeFileSync(
+      join(first.cwd, "run.js"),
+      "const argument = process.argv[2];\n",
+    );
+    await open(first.cwd, ["open", "--", "run.js"]);
+    const runNode = page.getByRole("button", {
+      name: "Node.js を実行またはデバッグ",
+    });
+    await runNode.click();
+    const runDialog = page.getByRole("dialog", {
+      name: "Node.js を実行またはデバッグ",
+    });
+    const runArguments = runDialog.getByRole("textbox", {
+      name: "引数（JSON 配列）",
+    });
+    await runArguments.fill('["keep this argument"]');
+    await open(second.cwd, ["open", "--", filename]);
+    await runDialog
+      .getByRole("alert")
+      .filter({ hasText: /開いている画面を閉じてから、端末で/ })
+      .waitFor();
+    assert.equal(await runArguments.inputValue(), '["keep this argument"]');
+    assert(
+      await runArguments.evaluate((input) => document.activeElement === input),
+    );
+    await capture(page, "cli-open-ja-dialog.png");
+    await page.keyboard.press("Escape");
+    await runDialog.waitFor({ state: "hidden" });
+    await page.getByText(/開いている画面を閉じてから、端末で/).waitFor();
+    await open(first.cwd, [...command, filename]);
+    await lines.filter({ hasText: "端末の対象" }).waitFor();
+
     await page.getByRole("button", { name: "スクラッチ", exact: true }).click();
     const scratchDialog = page.getByRole("dialog", {
       name: "スクラッチ",
@@ -148,7 +180,10 @@ try {
     });
     await scratchName.fill("端末要求の途中で残すスクラッチ");
     await open(second.cwd, ["open", "--", filename]);
-    await page.getByText(/開いている画面を閉じてから、端末で/).waitFor();
+    await scratchDialog
+      .getByRole("alert")
+      .filter({ hasText: /開いている画面を閉じてから、端末で/ })
+      .waitFor();
     assert.equal(
       await scratchName.inputValue(),
       "端末要求の途中で残すスクラッチ",
@@ -161,6 +196,56 @@ try {
       .last()
       .click();
     await lines.filter({ hasText: "端末の対象" }).waitFor();
+
+    await page.getByRole("button", { name: "Codex の利用量" }).click();
+    const usageDialog = page.getByRole("dialog", { name: "Codex の利用量" });
+    assert(
+      await usageDialog.evaluate(
+        (dialog) => dialog.parentElement === document.body,
+      ),
+    );
+    await open(second.cwd, ["open", "--", filename]);
+    const portalNotice = /開いている画面を閉じてから、端末で/;
+    await usageDialog
+      .getByRole("alert")
+      .filter({ hasText: portalNotice })
+      .waitFor();
+    assert.equal(
+      await page.getByText(portalNotice).filter({ visible: true }).count(),
+      1,
+    );
+    await capture(page, "cli-open-ja-portal.png");
+    await page.keyboard.press("Escape");
+    await usageDialog.waitFor({ state: "hidden" });
+
+    const prompt = page.getByTestId("prompt");
+    await prompt.fill("端末からの要求を受け取る前の依頼");
+    await prompt.evaluate((input) => {
+      input.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+    });
+    await open(second.cwd, ["open", "--", filename]);
+    await page
+      .getByRole("alert")
+      .filter({
+        hasText: /文字の変換を完了してから、端末で/,
+      })
+      .waitFor();
+    assert.equal(await prompt.inputValue(), "端末からの要求を受け取る前の依頼");
+    assert(await prompt.evaluate((input) => document.activeElement === input));
+    await lines.filter({ hasText: "端末の対象" }).waitFor();
+    await capture(page, "cli-open-ja-composing.png");
+    await prompt.evaluate((input) => {
+      input.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+    });
+    await open(second.cwd, ["open", "--", filename]);
+    await lines.filter({ hasText: "別の作業ツリー" }).waitFor();
+    await open(first.cwd, [...command, filename]);
+    await lines.filter({ hasText: "端末の対象" }).waitFor();
+    assert.equal(await prompt.inputValue(), "端末からの要求を受け取る前の依頼");
 
     const alias = join(second.cwd, "別ツリーへのリンク.ts");
     symlinkSync(join(first.cwd, filename), alias);
@@ -203,6 +288,82 @@ try {
     ]);
     await page.locator("html[lang=en]").waitFor({ state: "attached" });
     await page.setViewportSize({ width: 920, height: 690 });
+
+    await open(first.cwd, ["open", "--", "run.js"]);
+    await page.getByRole("button", { name: "Run or debug Node.js" }).click();
+    const englishRun = page.getByRole("dialog", {
+      name: "Run or debug Node.js",
+    });
+    const englishArguments = englishRun.getByRole("textbox", {
+      name: "Arguments (JSON array)",
+    });
+    await englishArguments.fill('["preserve this input"]');
+    await open(second.cwd, ["open", "--", filename]);
+    await englishRun
+      .getByRole("alert")
+      .filter({
+        hasText: /Close the open dialog, then run the same command again/,
+      })
+      .waitFor();
+    assert.equal(
+      await englishArguments.inputValue(),
+      '["preserve this input"]',
+    );
+    assert(
+      await englishArguments.evaluate(
+        (input) => document.activeElement === input,
+      ),
+    );
+    await capture(page, "cli-open-en-dialog.png");
+    const operationError = page.getByRole("button", {
+      name: /Could not save session changes/,
+    });
+    const desktopAlert = page.getByRole("alert").filter({
+      hasText: /Close the open dialog, then run the same command again/,
+    });
+    async function checkStackedNotices(screenshot: string) {
+      await page.evaluate(() => {
+        window.dispatchEvent(
+          new PromiseRejectionEvent("unhandledrejection", {
+            promise: Promise.resolve(),
+            reason: Error("Could not save session changes"),
+          }),
+        );
+      });
+      await operationError.waitFor();
+      const desktopNotice = desktopAlert.locator("..");
+      const [operationBounds, desktopBounds, stackBounds] = await Promise.all([
+        operationError.boundingBox(),
+        desktopNotice.boundingBox(),
+        desktopNotice.locator("..").boundingBox(),
+      ]);
+      await capture(page, screenshot);
+      assert(operationBounds && desktopBounds && stackBounds);
+      assert(
+        operationBounds.y + operationBounds.height < desktopBounds.y,
+        JSON.stringify({ operationBounds, desktopBounds }),
+      );
+      const viewport = page.viewportSize();
+      assert(viewport && operationBounds.y >= 0);
+      assert(desktopBounds.y + desktopBounds.height <= viewport.height);
+      assert(operationBounds.y >= stackBounds.y);
+      assert(
+        desktopBounds.y + desktopBounds.height <=
+          stackBounds.y + stackBounds.height,
+      );
+    }
+    await checkStackedNotices("cli-open-en-dialog-notices.png");
+    await operationError.click();
+    await desktopAlert.waitFor();
+    await englishArguments.focus();
+    await page.keyboard.press("Escape");
+    await englishRun.waitFor({ state: "hidden" });
+    await desktopAlert.waitFor();
+    await checkStackedNotices("cli-open-en-notices.png");
+    await operationError.click();
+    await desktopAlert.waitFor();
+    await open(second.cwd, ["open", "--", "診断.db"]);
+    await lines.filter({ hasText: "保存されたテキスト" }).waitFor();
 
     await open(repository, ["open", "--", filename]);
     await page

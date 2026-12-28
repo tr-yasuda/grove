@@ -191,3 +191,18 @@ it("2つ目のプロセスから受け取った要求を再検証し、到着順
   expect(await queue.take(sessions)).toEqual({ kind: "queue-full" });
   expect(await queue.take(sessions)).toBeUndefined();
 });
+
+it("棄却は受信済みの要求と上限超過だけを消し、その後に届いた要求を開く", async () => {
+  const queue = new DesktopOpenQueue();
+  const file = join(firstTree, fileName);
+  for (let line = 1; line <= 17; line++)
+    queue.accept({ file, line, column: 1 });
+  queue.discardPending();
+  queue.accept({ file, line: 18, column: 3 });
+  const sessions = () => [{ id: "first", cwd: firstTree }];
+  expect(await queue.take(sessions)).toEqual({
+    kind: "location",
+    location: { session: "first", path: fileName, line: 18, column: 3 },
+  });
+  expect(await queue.take(sessions)).toBeUndefined();
+});

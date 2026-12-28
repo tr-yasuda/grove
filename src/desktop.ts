@@ -122,6 +122,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   const handlers = {
     ...service.api,
     takeDesktopOpen: () => desktopOpen.take(() => service.store.list()),
+    discardDesktopOpen: () => desktopOpen.discardPending(),
     ...vitePreviews.api,
     archive: (id: string, archived: boolean) => {
       if (archived && vitePreviews.busy(id))

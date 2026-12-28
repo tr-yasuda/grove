@@ -1,3 +1,4 @@
+import { observeDomComposition } from "./domComposition.ts";
 import { useEffect, useEffectEvent } from "react";
 import {
   type Action,
@@ -231,15 +232,16 @@ export function useWorkspaceKeys({
         shiftOnly = false;
       }
     }
-    window.addEventListener("compositionstart", beginComposition, true);
-    window.addEventListener("compositionend", endComposition, true);
+    const stopComposition = observeDomComposition(
+      beginComposition,
+      endComposition,
+    );
     window.addEventListener("blur", endComposition, true);
     window.addEventListener("keydown", captureNavigation, true);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp, true);
     return () => {
-      window.removeEventListener("compositionstart", beginComposition, true);
-      window.removeEventListener("compositionend", endComposition, true);
+      stopComposition();
       window.removeEventListener("blur", endComposition, true);
       window.removeEventListener("keydown", captureNavigation, true);
       window.removeEventListener("keydown", handleKeyDown);

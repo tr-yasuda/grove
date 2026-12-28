@@ -57,7 +57,7 @@ import {
   TerminalSquare,
 } from "./shared/icons.ts";
 import { english, ja, tr } from "./shared/ja.ts";
-import { Modal } from "./shared/Modal.tsx";
+import { Modal, ModalNoticeContext } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
@@ -126,6 +126,8 @@ function App() {
     showModal,
     error,
     reportError,
+    desktopOpenNotice,
+    clearDesktopOpenNotice,
     archive,
     inbox,
     setInbox,
@@ -321,7 +323,27 @@ function App() {
       }
     }
   }
-  return (
+  const desktopNotice = desktopOpenNotice ? (
+    <div className="toast flex items-start gap-2">
+      <span role="alert" className="min-w-0">
+        {desktopOpenNotice}
+      </span>
+      <button
+        type="button"
+        className="shrink-0"
+        aria-label={tr("端末の案内を閉じる", "Dismiss terminal notice")}
+        onClick={clearDesktopOpenNotice}
+      >
+        ×
+      </button>
+    </div>
+  ) : null;
+  const operationNotice = error ? (
+    <button type="button" className="toast" onClick={() => reportError("")}>
+      {error} ×
+    </button>
+  ) : null;
+  const workspace = (
     <main className="grid h-screen grid-rows-[auto_minmax(0,1fr)_26px] overflow-hidden">
       <header className="bar relative min-h-[47px] flex-wrap gap-y-1 border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px] max-[800px]:px-2 max-[800px]:py-1">
         <div className="bar max-w-[max(32%,350px)] max-[800px]:w-full max-[800px]:max-w-none">
@@ -705,18 +727,14 @@ function App() {
         </Suspense>
       )}
       {!scratchOpen && modal && (
-        <Modal key={modal} title={ja(modal)} close={closeModal}>
-          {error &&
-            modal !== "Find in worktree" &&
-            modal !== "TODO & FIXME" && (
-              <button
-                type="button"
-                className="toast"
-                onClick={() => reportError("")}
-              >
-                {error} ×
-              </button>
-            )}
+        <Modal
+          key={modal}
+          title={ja(modal)}
+          close={closeModal}
+          showOperationNotice={
+            modal !== "Find in worktree" && modal !== "TODO & FIXME"
+          }
+        >
           {modal === "Plugins" ? (
             <Manager {...plugins} repo={selectedSession?.repo} />
           ) : modal === "Plugin" ? (
@@ -944,12 +962,20 @@ function App() {
           )}
         </Modal>
       )}
-      {error && !modal && (
-        <button type="button" className="toast" onClick={() => reportError("")}>
-          {error} ×
-        </button>
+      {(desktopNotice || (!modal && operationNotice)) && (
+        <div className="toast-stack">
+          {!modal && operationNotice}
+          {desktopNotice}
+        </div>
       )}
     </main>
+  );
+  return (
+    <ModalNoticeContext
+      value={{ operation: operationNotice, desktop: desktopNotice }}
+    >
+      {workspace}
+    </ModalNoticeContext>
   );
 }
 const host = document.getElementById("root");

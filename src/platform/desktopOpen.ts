@@ -109,6 +109,11 @@ export class DesktopOpenQueue {
     return true;
   }
 
+  discardPending() {
+    this.requests.length = 0;
+    this.overflow = false;
+  }
+
   async take(
     sessions: () => readonly Pick<Session, "id" | "cwd">[],
   ): Promise<DesktopOpenTarget | undefined> {
