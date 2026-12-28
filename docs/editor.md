@@ -63,6 +63,16 @@ Grove は `@angular/core` から直接読み込んだ `Component` デコレー�
 
 一覧や本文を読み込めない場合は **再試行** を押します。保存に失敗した場合は、画面に残った入力を確認して **保存** を押します。別の画面で先に保存されていた場合は、**別名で編集** で入力を保ったまま新しい名前を付けて保存できます。手元の編集を破棄して再開する場合は **最新の版を開く** を選びます。
 
+## 依存の型宣言を調べる
+
+1. 「ファイル」から JavaScript または TypeScript を開き、調べたい import の引用符内にカーソルを置きます。`import { value } from "example/subpath"` では `example/subpath` に置きます。動的 import、JavaScript の `require`、TypeScript の `import = require` でも、文字列で指定したモジュール名を調べられます。
+2. エディターの **型宣言** を選びます。未保存の本文を使って、Grove 内蔵 TypeScript の版、適用した設定、型を提供するパッケージの版、解決された宣言ファイルと本文を表示します。`@types` が提供する型では、提供元に `@types` の版を表示します。宣言が別ファイルからの再エクスポートを含む場合は、解決された入口ファイルを表示します。
+3. **閉じる** または Esc でエディターに戻ります。本文を編集した場合や、依存を入れ替えた場合はもう一度 **型宣言** を選びます。宣言本文は調べた時点の読み取り専用の内容です。
+
+作業ツリーで、`files` や `include` に対象ファイルを含む最寄りの `tsconfig.json` または `jsconfig.json` を探します。設定から参照される `tsconfig` も対象です。該当する設定がなければ画面に **推定 (NodeNext)** と表示します。宣言の選択には設定の `paths`、`typeRoots`、`customConditions`、`preserveSymlinks` が反映されます。TypeScript の版を指定する `types@...` は表示された内蔵版で評価されるため、作業ツリーに導入した別の版の `tsc` と解決先が異なる場合があります。[TypeScript のモジュール解決](https://www.typescriptlang.org/docs/handbook/modules/reference.html)
+
+依存が見つからないときは、そのセッションの作業ツリーに導入されているか、import したパスが公開されているかを確認してください。pnpm のシンボリックリンクは、作業ツリー内の実体だけをたどります。ハードリンクと報告された場合は、作業ツリーの依存を `packageImportMethod: copy` または `clone-or-copy` で導入すると確認できます。Grove はこの操作で依存の入れ替え、ファイルの編集、依存コードの実行を行いません。[pnpm のパッケージ配置方法](https://pnpm.io/settings/node-modules#packageimportmethod)
+
 ## ESLint で未保存の本文を調べる
 
 1. 「ファイル」から JavaScript または TypeScript のファイルを開き、エディターの **ESLint で検査** を選びます。

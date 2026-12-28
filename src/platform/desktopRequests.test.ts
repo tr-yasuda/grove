@@ -269,6 +269,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     runPrettier: [sessionId, "src/app.js", "invalid", "private source"],
     cancelPrettier: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
+    dependencyType: [sessionId, "../source.ts", { source: "", offset: 0 }],
     readSymbolConfig: [sessionId, "../tsconfig.json"],
     readSymbolSource: [sessionId, "../source.ts"],
     verifySymbolProject: [
@@ -482,6 +483,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     angularRelatedFiles: invalidPath,
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
+    dependencyType: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,
     verifySymbolProject: invalidPath,

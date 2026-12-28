@@ -60,5 +60,6 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 ## Vitest の計測で分からないこと
 
 - [エディター](../ui/features/editor/FileEditor.test.tsx)の保存・競合の試験では実際の Monaco に入力する。jsdom では Worker を必要とする言語機能を止めている。型診断の復旧は[応答を制御する試験](../ui/features/editor/typescriptDiagnostics.test.ts)と[ブラウザーでの操作](../test/editor-symbols.ts)を併せて確認する。
+- [依存の型宣言](../test/dependency-types.e2e.ts)はビルド後の Chromium で、未保存の import、実 Git の作業ツリー、IPC 検証、pnpm 配置の読み取りを通す。[解決の試験](../src/modules/editor/dependencyTypes.test.ts)は外部リンクや優先順位を検査し、[画面の試験](../ui/features/editor/DependencyTypes.test.tsx)は編集やセッション変更後に遅い応答が表示されないことを確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
