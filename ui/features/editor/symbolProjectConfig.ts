@@ -45,6 +45,7 @@ export async function* symbolProjectConfigurations(
   fileNames: ReadonlySet<string>,
   read: ReadSymbolFile,
   versions: SymbolConfigVersions,
+  additionalConfigs: readonly string[] = [],
 ) {
   const withinWorktree = (path: string) =>
     path === root || path.startsWith(`${root}/`);
@@ -189,5 +190,10 @@ export async function* symbolProjectConfigurations(
   ) {
     const path = `${directory}/tsconfig.json`;
     if ((await probe(path)).status === "file") yield* configuredProject(path);
+  }
+  for (const path of additionalConfigs) {
+    const configFile = `${root}/${path}`;
+    if ((await probe(configFile)).status === "file")
+      yield* configuredProject(configFile);
   }
 }

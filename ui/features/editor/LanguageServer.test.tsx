@@ -118,12 +118,14 @@ function openEditor({
   editable = true,
   initialStatus,
   replies = {},
+  useServer = useLanguageServer,
 }: {
   session: string;
   path?: string;
   editable?: boolean;
   initialStatus?: ConnectionStatus;
   replies?: Record<string, (...args: unknown[]) => unknown>;
+  useServer?: typeof useLanguageServer;
 }) {
   let status = initialStatus;
   const invoke = vi.fn(async (name: string, ...args: unknown[]) => {
@@ -180,14 +182,7 @@ function openEditor({
   const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(true);
   let save: ((model: editor.ITextModel, version: number) => void) | undefined;
   function EditorHarness() {
-    const tools = useLanguageServer(
-      session,
-      path,
-      "go",
-      editable,
-      pane,
-      openLocation,
-    );
+    const tools = useServer(session, path, "go", editable, pane, openLocation);
     save = tools.saved;
     return (
       <>
@@ -828,6 +823,10 @@ it("サーバーの機能に合わせて操作を有効にし、定義の要求�
     screen.getByRole<HTMLButtonElement>("button", { name: "補完を表示" })
       .disabled,
   ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "実装関係を検索" })
+      .disabled,
+  ).toBe(true);
   expect(screen.getByText(/サーバーが未対応 · 参照を検索/)).toBeTruthy();
   await click("定義を検索");
   expect(screen.getByText("応答を待っています…")).toBeTruthy();
@@ -923,6 +922,92 @@ it("検索中に編集すると古い結果を表示せず、新しい版で検�
   expect(
     screen.getByText("作業ツリー内に移動先が見つかりませんでした。"),
   ).toBeTruthy();
+});
+
+it("実装関係を新しい本文で検索し直し、候補とその保存版を移動に渡す", async () => {
+  const previous = deferred<LanguageResult>();
+  const nextText = source.replace("package demo", "package newdemo");
+  const query = vi
+    .fn()
+    .mockReturnValueOnce(previous.promise)
+    .mockResolvedValueOnce({
+      kind: "implementation",
+      targets: [
+        { path: "implementation.go", range, version: "confirmed-revision" },
+      ],
+      excluded: true,
+    });
+  const state = openEditor({
+    session: "implementations",
+    initialStatus: { ...connected, features: ["implementation"] },
+    replies: { languageServerQuery: query },
+  });
+  await click("言語サーバー");
+  await click("実装関係を検索");
+  expect(screen.getByText("応答を待っています…")).toBeTruthy();
+  state.edit(nextText);
+  await click("実装関係を検索");
+  expect(query).toHaveBeenLastCalledWith(
+    "implementations",
+    connected.id,
+    expect.objectContaining({ path: "main.go", text: nextText, version: 2 }),
+    "implementation",
+    { line: 2, character: 9 },
+    expect.any(String),
+  );
+  await act(() =>
+    previous.resolve({
+      kind: "implementation",
+      targets: [{ path: "old.go", range }],
+      excluded: false,
+    }),
+  );
+  expect(screen.queryByRole("button", { name: /old\.go/ })).toBeNull();
+  expect(screen.getByText("一部の移動先を表示できません。")).toBeTruthy();
+  await click("implementation.go:3:5");
+  expect(state.openLocation).toHaveBeenCalledWith(
+    {
+      session: "implementations",
+      path: "implementation.go",
+      line: 3,
+      column: 5,
+      version: "confirmed-revision",
+    },
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+});
+
+it("英語の操作名で実装関係を検索して候補を確認できる", async () => {
+  localStorage.setItem("grove.locale", "en");
+  vi.resetModules();
+  try {
+    const { useLanguageServer: useEnglishServer } =
+      await import("./LanguageServer.tsx");
+    openEditor({
+      session: "implementations-en",
+      useServer: useEnglishServer,
+      initialStatus: { ...connected, features: ["implementation"] },
+      replies: {
+        languageServerQuery: () => ({
+          kind: "implementation",
+          targets: [{ path: "implementation.go", range }],
+          excluded: false,
+        }),
+      },
+    });
+    await click("Language server");
+    await click("Find implementations");
+    expect(
+      within(
+        screen.getByRole("region", { name: "Find implementations" }),
+      ).getByRole("button", { name: "implementation.go:3:5" }),
+    ).toBeTruthy();
+  } finally {
+    localStorage.removeItem("grove.locale");
+    vi.resetModules();
+  }
 });
 
 it.each([

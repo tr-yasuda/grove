@@ -443,6 +443,7 @@ export function useWorkspace() {
   );
 
   const pendingLocationRecords = useRef(new Map<string, Promise<void>>());
+  const focusEditor = useRef<(() => void) | null>(null);
   const readEditorPosition = useRef<(() => EditorPoint | undefined) | null>(
     null,
   );
@@ -777,10 +778,14 @@ export function useWorkspace() {
     )
       return current;
   }
-  function worktreeFilesChanged(paths: string[]) {
-    if (editing && current && paths.includes(current)) reloadPreview();
+  function worktreeFilesChanged(paths: string[], onReloaded?: () => void) {
+    const reloading =
+      editing && current && paths.includes(current)
+        ? reloadPreview(onReloaded)
+        : undefined;
     requestedInspection.current = { sessionId: id };
     invalidateGit((version) => version + 1);
+    return reloading;
   }
   function refreshChanges() {
     reloadPreview();
@@ -844,6 +849,18 @@ export function useWorkspace() {
       projectFiles: editing ? meta?.files : undefined,
       projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
+      renameWorkspace:
+        editing && selectedSession && !selectedSession.archived
+          ? {
+              worktree: selectedSession.cwd,
+              editedPath,
+              filesChanged: (paths: string[]) =>
+                worktreeFilesChanged(paths, () => {
+                  if (document.activeElement === document.body)
+                    focusEditor.current?.();
+                }),
+            }
+          : undefined,
       preview,
       previewReady,
       key,
@@ -906,6 +923,7 @@ export function useWorkspace() {
           : undefined,
       openWorktreeLocation,
       readEditorPosition,
+      focusEditor,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

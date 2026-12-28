@@ -66,6 +66,17 @@ test("UTF-16 の文書同期とサーバーが明示した機能だけを利用�
     expect(capabilities({ capabilities: server })).toBeUndefined();
 });
 
+test.each([true, {}, false, undefined])(
+  "実装検索の機能通知 %j を確認する",
+  (implementationProvider) => {
+    expect(
+      capabilities({
+        capabilities: { textDocumentSync: 1, implementationProvider },
+      })?.features,
+    ).toEqual(implementationProvider ? ["implementation"] : []);
+  },
+);
+
 test("現在の文書と版に対応する診断だけを読み、存在しない行と絵文字の途中を省く", () => {
   expect(validPosition(lines, point(5))).toBe(true);
   expect(validPosition(lines, point(6))).toBe(false);

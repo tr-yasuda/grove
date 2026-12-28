@@ -40,6 +40,7 @@ import {
   Bookmark,
   ChevronDown,
   History,
+  Pencil,
   Save,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -50,6 +51,11 @@ import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
+import {
+  SymbolRenameDialog,
+  symbolRenameLabel,
+  type SymbolRenameWorkspace,
+} from "./SymbolRenameDialog.tsx";
 import { javaStructureReader } from "./javaStructure.ts";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
@@ -133,6 +139,8 @@ export type FileEditorProps = {
     position?: EditorPoint,
     prepareBookmarks?: BookmarkSavePreparation,
   ) => Promise<void>;
+  renameWorkspace?: SymbolRenameWorkspace;
+  focusEditor?: Ref<() => void>;
   viewPosition?: Ref<() => EditorPoint | undefined>;
   onDirty?: (dirty: boolean) => void;
   onJavaRunChange?: () => void;
@@ -228,10 +236,46 @@ export function FileEditor(props: FileEditorProps) {
     setStructureTreeOpen(false);
     editing.current?.focus();
   }
+  const [rename, setRename] = useState<{ offset: number; version: number }>();
+  const canRename = useRef(false);
+  const requestRename = useRef<() => void>(() => {});
+  const renameAvailable =
+    lang === "typescript" && !!props.renameWorkspace && editable;
+  useLayoutEffect(() => {
+    canRename.current = renameAvailable && !checkingDraft && !dirty && !busy;
+    requestRename.current = () => {
+      const pane = editing.current;
+      const model = pane?.getModel();
+      const position = pane?.getPosition();
+      if (
+        !pane ||
+        !model ||
+        !position ||
+        pane.getSelections()?.length !== 1 ||
+        pane.getDomNode()?.closest("[data-editor-composing]")
+      )
+        return;
+      const lines = after.split(/(\r\n|\r|\n)/);
+      const lineStart = lines
+        .slice(0, (position.lineNumber - 1) * 2)
+        .join("").length;
+      const bom =
+        position.lineNumber === 1 && after.startsWith("\uFEFF") ? 1 : 0;
+      setRename({
+        offset: lineStart + bom + position.column - 1,
+        version: model.getVersionId(),
+      });
+    };
+  });
   const viewed = useRef(false);
   function markViewed() {
     viewed.current = true;
   }
+  useImperativeHandle(
+    props.focusEditor,
+    () => () => editing.current?.focus(),
+    [],
+  );
   useImperativeHandle(
     props.viewPosition,
     () => () => {
@@ -349,6 +393,15 @@ export function FileEditor(props: FileEditorProps) {
     const postfixExpansion =
       builtInStructure && latest.current.onSave
         ? registerPostfixExpansion(pane, model, setPostfixFeedback)
+        : undefined;
+    const renameAction =
+      lang === "typescript" && latest.current.renameWorkspace
+        ? pane.addAction({
+            id: "grove.typescript.rename",
+            label: symbolRenameLabel,
+            keybindings: [KeyCode.F2],
+            run: () => requestRename.current(),
+          })
         : undefined;
     function endComposition() {
       delete container.dataset.editorComposing;
@@ -669,6 +722,7 @@ export function FileEditor(props: FileEditorProps) {
       compositionBlur.dispose();
       endComposition();
       saveAction?.dispose();
+      renameAction?.dispose();
       bookmarks.dispose();
       trackedBookmarks.current = undefined;
       pane.dispose();
@@ -1018,6 +1072,20 @@ export function FileEditor(props: FileEditorProps) {
         {editable && (
           <>
             {symbols.toolbar}
+            {renameAvailable && (
+              <button
+                type="button"
+                className={editorAction}
+                title={`${symbolRenameLabel} (F2)`}
+                aria-label={symbolRenameLabel}
+                onClick={() => requestRename.current()}
+              >
+                <Pencil size={14} aria-hidden="true" />
+                <span className="hidden @min-[700px]:inline">
+                  {tr("名前を変更", "Rename")}
+                </span>
+              </button>
+            )}
             {tools.toolbar}
             {!checkingDraft && (
               <>
@@ -1089,6 +1157,23 @@ export function FileEditor(props: FileEditorProps) {
         >
           {postfixFeedback}
         </output>
+      )}
+      {rename && props.renameWorkspace && (
+        <SymbolRenameDialog
+          session={props.session}
+          path={path}
+          offset={rename.offset}
+          source={after}
+          usable={() =>
+            canRename.current &&
+            editing.current?.getModel()?.getVersionId() === rename.version
+          }
+          close={() => {
+            setRename(undefined);
+            requestAnimationFrame(() => editing.current?.focus());
+          }}
+          workspace={props.renameWorkspace}
+        />
       )}
       {editable && multiCursorOpen && (
         <MultiCursorActions
