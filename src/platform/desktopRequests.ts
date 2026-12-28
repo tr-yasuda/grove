@@ -1,3 +1,4 @@
+import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
@@ -353,6 +354,14 @@ const requestSchemas = {
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
   read: fileRequest,
+  dependencyType: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.strictObject({
+      source: z.string().max(DEPENDENCY_SOURCE_MAX_BYTES),
+      offset: z.int().nonnegative().max(DEPENDENCY_SOURCE_MAX_BYTES),
+    }),
+  ]),
   readSymbolConfig: fileRequest,
   readSymbolSource: fileRequest,
   verifySymbolProject: z.tuple([

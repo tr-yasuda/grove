@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { editor, Selection } from "monaco-editor/editor/editor.api.js";
+import { StickyScrollController } from "monaco-editor/editor/contrib/stickyScroll/browser/stickyScrollController.js";
 import { createRef } from "react";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { deferred } from "../../../test/deferred.ts";
@@ -147,6 +148,125 @@ function type(text: string) {
 function clickSave() {
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
 }
+
+it("固定行を切り替えてもエディターと未保存の本文を保ち、次に開くファイルへ引き継ぐ", async () => {
+  localStorage.setItem("grove.editor.stickyLines", JSON.stringify("true"));
+  const view = renderEditor();
+  await screen.findByText("保存済み");
+  const active = pane();
+  const model = active.getModel();
+  type("下書き");
+  const show = active.getAction("grove.editor.showStickyLines");
+  const hide = active.getAction("grove.editor.hideStickyLines");
+  expect(show?.isSupported()).toBe(true);
+  expect(hide?.isSupported()).toBe(false);
+  expect(active.getOption(editor.EditorOption.stickyScroll).enabled).toBe(
+    false,
+  );
+
+  await act(async () => show?.run());
+  expect(show?.isSupported()).toBe(false);
+  expect(hide?.isSupported()).toBe(true);
+  expect(active.getOption(editor.EditorOption.stickyScroll).enabled).toBe(true);
+  expect(pane().getModel()).toBe(model);
+  expect(model?.getValue()).toBe(`下書き${initial}`);
+
+  view.update({ path: "second.txt" });
+  await screen.findByText("保存済み");
+  const reopened = pane();
+  expect(reopened.getOption(editor.EditorOption.stickyScroll).enabled).toBe(
+    true,
+  );
+  await act(async () =>
+    reopened.getAction("grove.editor.hideStickyLines")?.run(),
+  );
+
+  view.update({ path: "third.txt" });
+  await screen.findByText("保存済み");
+  expect(pane().getOption(editor.EditorOption.stickyScroll).enabled).toBe(
+    false,
+  );
+});
+
+it("固定行への移動は現在の編集画面に固定行があるときだけ選べる", async () => {
+  const view = renderEditor();
+  await screen.findByText("保存済み");
+  const active = pane();
+  const focus = active.getAction("grove.editor.focusStickyLines");
+  expect(focus?.isSupported()).toBe(false);
+  if (
+    !("createContextKey" in active) ||
+    typeof active.createContextKey !== "function"
+  )
+    throw Error("スタンドアロンのエディターがありません。");
+  const visible: editor.IContextKey<boolean> = active.createContextKey(
+    "stickyScrollVisible",
+    false,
+  );
+  visible.set(true);
+  expect(focus?.isSupported()).toBe(true);
+  await act(async () => focus?.run());
+  visible.reset();
+
+  const stickyScroll = active.getContribution<StickyScrollController>(
+    StickyScrollController.ID,
+  );
+  if (!stickyScroll) throw Error("固定行のコントローラーがありません。");
+  const stickyFocus: editor.IContextKey<boolean> = active.createContextKey(
+    "stickyScrollFocused",
+    false,
+  );
+  const navigation = [
+    {
+      id: "grove.editor.previousStickyLine",
+      run: vi.spyOn(stickyScroll, "focusPrevious"),
+    },
+    {
+      id: "grove.editor.nextStickyLine",
+      run: vi.spyOn(stickyScroll, "focusNext"),
+    },
+    {
+      id: "grove.editor.goToStickyLine",
+      run: vi.spyOn(stickyScroll, "goToFocused").mockImplementation(() => {}),
+    },
+    {
+      id: "grove.editor.returnFromStickyLines",
+      run: vi.spyOn(active, "focus"),
+    },
+  ];
+  for (const { id } of navigation)
+    expect(active.getAction(id)?.isSupported()).toBe(false);
+  stickyFocus.set(true);
+  for (const { id, run } of navigation) {
+    expect(active.getAction(id)?.isSupported()).toBe(true);
+    await act(async () => active.getAction(id)?.run());
+    expect(run).toHaveBeenCalledOnce();
+  }
+  stickyFocus.reset();
+
+  const container = active.getContainerDomNode();
+  const body = document.createElement("div");
+  const stickyWidget = document.createElement("div");
+  stickyWidget.className = "sticky-widget";
+  container.append(body, stickyWidget);
+  const openMenu = vi.fn();
+  body.addEventListener("contextmenu", openMenu);
+  stickyWidget.addEventListener("contextmenu", openMenu);
+  const rightClick = () =>
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  body.dispatchEvent(rightClick());
+  expect(stickyWidget.dispatchEvent(rightClick())).toBe(false);
+  expect(openMenu).toHaveBeenCalledTimes(1);
+  const mouseDown = (button: number) =>
+    new MouseEvent("mousedown", { button, bubbles: true, cancelable: true });
+  expect(stickyWidget.dispatchEvent(mouseDown(0))).toBe(true);
+  expect(stickyWidget.dispatchEvent(mouseDown(2))).toBe(false);
+
+  view.update({ path: "preview.txt", onSave: undefined });
+  await screen.findByText("読み取り専用");
+  expect(pane().getAction("grove.editor.focusStickyLines")).toBe(null);
+  expect(pane().getAction("grove.editor.showStickyLines")).toBe(null);
+});
 
 it("保存中の追記を残し、次の保存でその追記を反映する", async () => {
   const committed = deferred<void>();
