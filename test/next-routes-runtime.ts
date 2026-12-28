@@ -36,6 +36,8 @@ const fixtures = [
     url: "/orders",
     kind: "page",
     marker: "shop-orders",
+    source:
+      "export default function Page() { return <main>shop-orders</main>; }",
   },
   {
     file: "app/orders/[id]/page.jsx",
@@ -43,6 +45,7 @@ const fixtures = [
     url: "/orders/17",
     kind: "page",
     marker: "one-order",
+    source: "export default function Page() { return <main>one-order</main>; }",
   },
   {
     file: "app/docs/[[...slug]]/page.jsx",
@@ -50,6 +53,8 @@ const fixtures = [
     url: "/docs",
     kind: "page",
     marker: "docs-optional",
+    source:
+      "export default function Page() { return <main>docs-optional</main>; }",
   },
   {
     file: "app/assets/[...path]/page.jsx",
@@ -57,6 +62,8 @@ const fixtures = [
     url: "/assets/images/logo",
     kind: "page",
     marker: "asset-catch-all",
+    source:
+      "export default function Page() { return <main>asset-catch-all</main>; }",
   },
   {
     file: "app/api/health/route.js",
@@ -64,6 +71,7 @@ const fixtures = [
     url: "/api/health",
     kind: "route",
     marker: "health-handler",
+    source: "export function GET() { return new Response('health-handler'); }",
   },
   {
     file: "app/%5Finvoices/page.jsx",
@@ -71,6 +79,8 @@ const fixtures = [
     url: "/_invoices",
     kind: "page",
     marker: "escaped-invoices",
+    source:
+      "export default function Page() { return <main>escaped-invoices</main>; }",
   },
   {
     file: "app/chapter%5Fone%5Ftwo/page.jsx",
@@ -78,6 +88,8 @@ const fixtures = [
     url: "/chapter_one_two",
     kind: "page",
     marker: "escaped-middle",
+    source:
+      "export default function Page() { return <main>escaped-middle</main>; }",
   },
   {
     file: "app/%5farchive/page.jsx",
@@ -85,6 +97,8 @@ const fixtures = [
     url: "/%5farchive",
     kind: "page",
     marker: "literal-lowercase-escape",
+    source:
+      "export default function Page() { return <main>literal-lowercase-escape</main>; }",
   },
 ] as const;
 let processHandle: ChildProcess | undefined;
@@ -110,12 +124,7 @@ try {
       "src/app/shadowed/page.jsx",
       "export default function Shadowed() { return 'shadowed'; }",
     ],
-    ...fixtures.map(({ file, kind, marker }) => [
-      file,
-      kind === "route"
-        ? `export function GET() { return new Response(${JSON.stringify(marker)}); }`
-        : `export default function Page() { return <main>${marker}</main>; }`,
-    ]),
+    ...fixtures.map(({ file, source }) => [file, source]),
   ];
   for (const [path, source] of files) {
     const file = join(repository, path);
