@@ -13,7 +13,8 @@ import {
   languages,
   MarkerSeverity,
 } from "monaco-editor/editor/editor.api.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { jsonDefaults } from "monaco-editor/languages/features/json/register.js";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { KotlinResult } from "../../../src/modules/kotlin/compiler.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
@@ -65,6 +66,13 @@ const kotlinResponse = {
 const kotlinButton = "Kotlin で検査";
 const javaPath = "src/Report.java";
 const javaSource = "class Report {\n  Unknown value;\n}\n";
+
+beforeAll(() => {
+  // JSON 診断は他言語のモデルを破棄するときにも jsdom にない Worker を起動する。
+  const mode = jsonDefaults.modeConfiguration;
+  jsonDefaults.setModeConfiguration({ ...mode, diagnostics: false });
+  return () => jsonDefaults.setModeConfiguration(mode);
+});
 
 beforeEach(() => {
   stubMonacoEnvironment();
@@ -134,7 +142,10 @@ function kotlinRequest() {
 
 it("Java の未保存の本文を構文と型で別々に検査し、指摘された行へ移動する", async () => {
   const { pane, model, save } = await openFile(javaPath, javaSource);
-  act(() => pane.trigger("keyboard", "type", { text: "// 下書き\n" }));
+  act(() => {
+    pane.setPosition({ lineNumber: 1, column: 1 });
+    pane.trigger("keyboard", "type", { text: "// 下書き\n" });
+  });
   const draft = model.getValue();
   const pending = deferred<unknown>();
   invoke.mockImplementation(async (method) =>
@@ -276,7 +287,10 @@ it.each([false, true])(
 it("Kotlin の未保存の本文を検査し、指摘へ移動でき、本文を直して検査し直すと指摘が消える", async () => {
   const { pane, model, save } = await openFile(kotlinPath, kotlinSource);
   const pending = deferred<KotlinResult>();
-  act(() => pane.trigger("keyboard", "type", { text: "// 下書き\n" }));
+  act(() => {
+    pane.setPosition({ lineNumber: 1, column: 1 });
+    pane.trigger("keyboard", "type", { text: "// 下書き\n" });
+  });
   invoke.mockReturnValueOnce(pending.promise);
   fireEvent.click(button(kotlinButton));
   expect(kotlinRequest().text).toBe("// 下書き\n" + kotlinSource);
