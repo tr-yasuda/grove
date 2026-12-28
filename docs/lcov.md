@@ -21,10 +21,10 @@ Vitest が失敗した場合は、作業ツリーのルートで次のコマン�
 
 ### 実 Vitest を使うレビューのブラウザー試験
 
-Grove をビルドし、Vitest と同じ版の `@vitest/coverage-v8` を導入したテスト用プロジェクトを用意します。導入先の絶対パスを指定して試験を実行します。試験は一時作業ツリーにテストデータを作り、指定した依存を作業ツリーへコピーします。変数を指定しない場合も、作業ツリーの版の照合と LCOV から行への反映を試験します。
+Grove をビルドし、リポジトリの直下で次のコマンドを実行します。CI でも Grove に導入した Vitest と同じ版の `@vitest/coverage-v8` を使います。試験は一時作業ツリーにテストデータを作り、指定した依存を作業ツリーへコピーします。変数を指定しない場合も、作業ツリーの版の照合と LCOV から行への反映を試験します。
 
 ```sh
-GROVE_LCOV_VITEST_PROJECT=/absolute/path/to/test-project node --test test/lcov-changes.e2e.ts
+GROVE_LCOV_VITEST_PROJECT="$PWD" node --test test/lcov-changes.e2e.ts
 ```
 
 ## LCOV レポートを読み込む

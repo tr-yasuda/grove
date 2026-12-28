@@ -67,3 +67,35 @@ it("戻り経路が複数ある循環には最短の経路を表示する", () =
     ],
   });
 });
+
+it("自己参照と行き止まりが途中にあっても、追加した参照から戻る経路を保持する", () => {
+  const previous = graph(
+    new Map([
+      [
+        "b.ts",
+        new Map([
+          ["unused.ts", 1],
+          ["b.ts", 2],
+          ["c.ts", 3],
+        ]),
+      ],
+      ["c.ts", new Map([["a.ts", 1]])],
+    ]),
+  );
+  const current = graph(
+    new Map([...previous.edges, ["a.ts", new Map([["b.ts", 5]])]]),
+  );
+  expect(compareSourceCycles(previous, current).introduced).toEqual({
+    total: 1,
+    paths: [
+      {
+        steps: [
+          { from: "a.ts", to: "b.ts", line: 5 },
+          { from: "b.ts", to: "c.ts", line: 3 },
+          { from: "c.ts", to: "a.ts", line: 1 },
+        ],
+        omittedSteps: 0,
+      },
+    ],
+  });
+});

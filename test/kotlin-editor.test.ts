@@ -14,9 +14,11 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { compileBuffer } from "../src/modules/kotlin/compiler.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { test, vi, type TestContext } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const sourcePath = "src/例.kt";
@@ -190,6 +192,42 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "起動から30秒経っても終了しないコンパイラを停止し、一時コピーを削除する",
+  { timeout: 10_000 },
+  async (context) => {
+    const { root, compiler } = await fixture(context);
+    const marker = join(root, "compiler-started");
+    await compiler(`
+require("node:fs").writeFileSync(${JSON.stringify(marker)}, process.cwd());
+setInterval(() => {}, 1000);
+`);
+    const cancellation = new AbortController();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const result = compileBuffer("Demo.kt", savedSource, cancellation.signal);
+    try {
+      let directory: string | undefined;
+      for (let attempt = 0; attempt < 100 && !directory; attempt++) {
+        directory = await readFile(marker, "utf8").catch(() => undefined);
+        if (!directory) await pause(20);
+      }
+      assert(directory, "一時ソースを渡されたコンパイラが起動していません");
+      await vi.advanceTimersByTimeAsync(29_999);
+      assert.equal(
+        await readFile(join(directory, "Demo.kt"), "utf8"),
+        savedSource,
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      assert.deepEqual(await result, { kind: "timeout" });
+      await assert.rejects(readdir(directory), { code: "ENOENT" });
+    } finally {
+      cancellation.abort();
+      await result;
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "終了すると起動済みのコンパイラと子プロセスを止め、一時ファイルを削除する",
   async (context) => {
     const { root, service, session, request, compiler } =
@@ -235,6 +273,203 @@ setInterval(() => {}, 100);
         draftSource,
       ),
       { kind: "changed" },
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "取り消された検査の結果を待つ間も別の要求IDを取り消せず、最新の本文だけを検査する",
+  async (context) => {
+    const { session, request, compiler } = await fixture(context);
+    await compiler(`
+import { readFileSync } from "node:fs";
+const source = process.argv.at(-1);
+if (readFileSync(source, "utf8") !== ${JSON.stringify(draftSource)}) process.exit(2);
+console.error('<MESSAGES><warning path="' + source + '" line="1" column="1">最新\u001Aの警告</warning></MESSAGES>');
+`);
+    const locked = deferred<void>();
+    const release = deferred<void>();
+    const gate = withWorktreeLock(session.cwd, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    await locked.promise;
+    const first = request(
+      "checkKotlin",
+      session.id,
+      sourcePath,
+      firstId,
+      savedSource,
+    );
+    const second = request(
+      "checkKotlin",
+      session.id,
+      sourcePath,
+      secondId,
+      draftSource,
+    );
+    try {
+      await request("cancelKotlinCheck", session.id, firstId);
+    } finally {
+      release.resolve();
+      await gate;
+    }
+    assert.deepEqual(await first, { kind: "cancelled" });
+    assert.deepEqual(await second, {
+      kind: "checked",
+      issues: [
+        { line: 1, column: 1, severity: "warning", message: "最新�の警告" },
+      ],
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "一時領域が作業ツリーへのリンクか存在しない場合は拒否し、似た名前の外部ディレクトリでは検査できる",
+  async (context) => {
+    const { root, repo, session, request, compiler } = await fixture(context);
+    await compiler('console.error("<MESSAGES/>");');
+    const linked = join(root, "linked-temporary");
+    await symlink(session.cwd, linked);
+    for (const path of [linked, repo, join(root, "missing")]) {
+      vi.stubEnv("TMPDIR", path);
+      assert.deepEqual(
+        await request(
+          "checkKotlin",
+          session.id,
+          sourcePath,
+          randomUUID(),
+          draftSource,
+        ),
+        { kind: "temporaryDirectory" },
+      );
+    }
+    const sibling = `${repo}-temporary`;
+    await mkdir(sibling);
+    vi.stubEnv("TMPDIR", sibling);
+    assert.deepEqual(
+      await request(
+        "checkKotlin",
+        session.id,
+        sourcePath,
+        randomUUID(),
+        draftSource,
+      ),
+      { kind: "checked", issues: [] },
+    );
+    assert.deepEqual(await readdir(sibling), []);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "不完全なXML、対象外の行・列、エラーと終了コードの食い違いは診断として返さない",
+  async (context) => {
+    const { compiler } = await fixture(context);
+    const text = "abc\ndef";
+    const signal = new AbortController().signal;
+    for (const [output, code, kind] of [
+      ["<!DOCTYPE MESSAGES><MESSAGES/>", 0, "invalidOutput"],
+      ["<MESSAGES>", 0, "invalidOutput"],
+      ["<OTHER/>", 0, "invalidOutput"],
+      [
+        "<MESSAGES><exception>internal error</exception></MESSAGES>",
+        0,
+        "failed",
+      ],
+      ["<MESSAGES><error>missing JDK</error></MESSAGES>", 1, "failed"],
+      [
+        '<MESSAGES><warning path="SOURCE" line="NaN" column="1">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="1" column="1.5">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="0" column="1">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="1" column="0">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="3" column="1">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="1" column="5">bad</warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><warning path="SOURCE" line="1" column="1"><hidden/></warning></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      [
+        '<MESSAGES><error path="SOURCE" line="1" column="1">bad</error></MESSAGES>',
+        0,
+        "invalidOutput",
+      ],
+      ["<MESSAGES/>", 1, "invalidOutput"],
+    ] as const) {
+      await compiler(
+        `console.error(${JSON.stringify(output)}.replaceAll("SOURCE", process.argv.at(-1))); process.exitCode = ${code};`,
+      );
+      assert.deepEqual(
+        await compileBuffer("Demo.kt", text, signal),
+        { kind },
+        output,
+      );
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "同じ診断をまとめ、位置や重要度、本文の異なる指摘を区別して100件まで返す",
+  async (context) => {
+    const { compiler } = await fixture(context);
+    await compiler(`
+const source = process.argv.at(-1);
+const warning = (line, column, text) => '<warning path="' + source + '" line="' + line + '" column="' + column + '">' + text + '</warning>';
+console.error('<MESSAGES><info>compiler info</info><warning>global warning</warning>' +
+  warning(1, 1, "同じ") + warning(1, 1, "同じ") + warning(2, 1, "同じ") + warning(1, 2, "同じ") +
+  '<error path="' + source + '" line="1" column="1">同じ</error>' +
+  warning(1, 1, "字".repeat(1001)) +
+  Array.from({ length: 110 }, (_, n) => warning(2, 4, 'warning ' + n)).join('') + '</MESSAGES>');
+process.exitCode = 1;
+`);
+    assert.deepEqual(
+      await compileBuffer("Demo.kt", "abc\rdef", new AbortController().signal),
+      {
+        kind: "checked",
+        issues: [
+          { line: 1, column: 1, severity: "warning", message: "同じ" },
+          { line: 2, column: 1, severity: "warning", message: "同じ" },
+          { line: 1, column: 2, severity: "warning", message: "同じ" },
+          { line: 1, column: 1, severity: "error", message: "同じ" },
+          {
+            line: 1,
+            column: 1,
+            severity: "warning",
+            message: "字".repeat(1_000),
+          },
+          ...Array.from({ length: 95 }, (_value, id) => ({
+            line: 2,
+            column: 4,
+            severity: "warning",
+            message: `warning ${id}`,
+          })),
+        ],
+      },
     );
   },
 );

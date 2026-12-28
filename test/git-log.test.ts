@@ -1,0 +1,447 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
+import { execFileSync } from "node:child_process";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
+import { Service } from "../src/service.ts";
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+describe("Git のコミット履歴", () => {
+  let directory: string;
+  let repo: string;
+  let service: Service;
+  let previousWorktrees: string | undefined;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "grove-git-log-"));
+    repo = join(directory, "repo");
+    previousWorktrees = process.env.ADE_WORKTREES;
+    process.env.ADE_WORKTREES = join(directory, "trees");
+    execFileSync("git", ["init", "-qb", "main", "--template=", repo]);
+    service = new Service(join(directory, "sessions.sqlite"), () => {});
+  });
+
+  afterEach(async () => {
+    if (previousWorktrees === undefined) delete process.env.ADE_WORKTREES;
+    else process.env.ADE_WORKTREES = previousWorktrees;
+    await service.shutdown();
+    service.store.db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  function git(...args: string[]) {
+    return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  }
+
+  async function commit(subject: string, text: string) {
+    await writeFile(join(repo, "rates.txt"), text + "\n");
+    git("add", "rates.txt");
+    git(...testGitIdentity, "commit", "-qm", subject);
+    return git("rev-parse", "HEAD");
+  }
+
+  function call(method: string, ...args: unknown[]) {
+    return dispatchDesktopRequest(
+      {
+        ...service.api,
+        flushDraftStorage: () => {},
+        reloadRenderer: async () => {},
+        setDialogLanguage: () => {},
+        pluginCatalog: async () => "",
+        choose: async () => repo,
+        terminal: async () => {},
+        input: () => {},
+        terminalDrained: () => {},
+      },
+      method,
+      args,
+    );
+  }
+
+  it("指定したタグの版から到達できる履歴を表示し、作業ツリーに触れない", async () => {
+    const root = await commit("最初の料金", "100");
+    const release = await commit("料金を変更", "200");
+    git(...testGitIdentity, "tag", "-a", "release", "-m", "Release");
+    git("branch", "incoming");
+    const head = await commit("次回の料金", "300");
+    const session = await service.api.create(repo, "料金の調査");
+    await writeFile(join(repo, "rates.txt"), "元の作業内容\n");
+    git("add", "rates.txt");
+    await writeFile(join(session.cwd, "rates.txt"), "セッションの作業内容\n");
+    const indexPath = (cwd: string) =>
+      execFileSync(
+        "git",
+        ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        {
+          cwd,
+          encoding: "utf8",
+        },
+      ).trim();
+    const originalIndex = await readFile(indexPath(repo));
+    const sessionIndex = await readFile(indexPath(session.cwd));
+
+    await expect(
+      call(
+        "gitCommitHistory",
+        session.id,
+        "refs/tags/release",
+        null,
+        "00000000-0000-4000-8000-000000000001",
+      ),
+    ).resolves.toMatchObject({
+      tip: release,
+      commits: [
+        { id: release, subject: "料金を変更" },
+        { id: root, subject: "最初の料金" },
+      ],
+    });
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(await readFile(indexPath(repo))).toEqual(originalIndex);
+    expect(await readFile(indexPath(session.cwd))).toEqual(sessionIndex);
+    expect(await readFile(join(repo, "rates.txt"), "utf8")).toBe(
+      "元の作業内容\n",
+    );
+    expect(await readFile(join(session.cwd, "rates.txt"), "utf8")).toBe(
+      "セッションの作業内容\n",
+    );
+  });
+  it("参照が移動しても選んだコミットを実際の親と比較し、ルートは空のツリーと比較する", async () => {
+    const root = await commit("最初の料金", "100");
+    const release = await commit("料金を変更", "200");
+    git("branch", "incoming");
+    const head = await commit("次回の料金", "300");
+    const session = await service.api.create(repo, "料金の調査");
+    const request = "00000000-0000-4000-8000-000000000001";
+    await expect(
+      call(
+        "gitCommitHistory",
+        session.id,
+        "refs/heads/incoming",
+        null,
+        request,
+      ),
+    ).resolves.toMatchObject({ tip: release });
+    git("update-ref", "refs/heads/incoming", head);
+
+    await expect(
+      call("gitCommitHistoryChanges", session.id, release, request),
+    ).resolves.toMatchObject({
+      before: root,
+      after: release,
+      files: [{ status: "M", path: "rates.txt" }],
+    });
+    await expect(
+      call(
+        "gitCommitHistoryFile",
+        session.id,
+        root,
+        release,
+        "rates.txt",
+        "rates.txt",
+        request,
+      ),
+    ).resolves.toEqual({ before: "100\n", after: "200\n" });
+    await expect(
+      call("gitCommitHistoryChanges", session.id, root, request),
+    ).resolves.toMatchObject({
+      root: true,
+      after: root,
+      files: [{ status: "A", path: "rates.txt" }],
+    });
+  });
+  it("同じパスの削除と再追加を表示し、似たパスや未変更のコミットを除く", async () => {
+    const added = await commit("元の追加", "100");
+    git("rm", "rates.txt");
+    git(...testGitIdentity, "commit", "-qm", "削除");
+    const removed = git("rev-parse", "HEAD");
+    await writeFile(join(repo, "rates1.txt"), "似た名前の別ファイル\n");
+    git("add", "rates1.txt");
+    git(...testGitIdentity, "commit", "-qm", "別ファイル");
+    const addedAgain = await commit("再追加", "300");
+    const session = await service.api.create(repo, "料金の調査");
+    const result = await service.api.gitCommitHistory(
+      session.id,
+      "HEAD",
+      "rates.txt",
+      crypto.randomUUID(),
+    );
+    expect(result.commits.map(({ id }) => id)).toEqual([
+      addedAgain,
+      removed,
+      added,
+    ]);
+  });
+
+  it("マージの第一親を比較元にし、浅い境界では親がローカルにないと返す", async () => {
+    const root = await commit("元の料金", "100");
+    git("switch", "-qc", "topic");
+    const topic = await commit("トピックの料金", "200");
+    git("switch", "-q", "main");
+    await writeFile(join(repo, "memo.txt"), "main の控え\n");
+    git("add", "memo.txt");
+    git(...testGitIdentity, "commit", "-qm", "控えを追加");
+    const main = git("rev-parse", "HEAD");
+    git(
+      ...testGitIdentity,
+      "merge",
+      "-q",
+      "--no-ff",
+      "topic",
+      "-m",
+      "料金を統合",
+    );
+    const merge = git("rev-parse", "HEAD");
+    git("config", "diff.external", "/invalid-test-diff");
+    git("config", "diff.fixture.textconv", "/invalid-test-textconv");
+    const session = await service.api.create(repo, "統合結果");
+    await writeFile(join(repo, "diff-order"), "rates.txt\n");
+    git("config", "diff.orderFile", "diff-order");
+    const history = await service.api.gitCommitHistory(
+      session.id,
+      "HEAD",
+      null,
+      crypto.randomUUID(),
+    );
+    expect(history.commits).toHaveLength(4);
+    expect(history.commits[0].id).toBe(merge);
+    expect(history.commits[3].id).toBe(root);
+    expect(
+      history.commits
+        .slice(1, 3)
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([main, topic].sort());
+    await expect(
+      service.api.gitCommitHistoryChanges(
+        session.id,
+        merge,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({
+      before: main,
+      after: merge,
+      root: false,
+      files: [{ path: "rates.txt", status: "M" }],
+    });
+
+    const shallowRepo = join(directory, "shallow");
+    git(
+      "-c",
+      "protocol.file.allow=always",
+      "clone",
+      "-q",
+      "--depth=1",
+      `file://${repo}`,
+      shallowRepo,
+    );
+    const shallow = await service.api.create(shallowRepo, "浅い履歴");
+    await expect(
+      service.api.gitCommitHistory(
+        shallow.id,
+        "HEAD",
+        null,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({ shallow: true, commits: [{ id: merge }] });
+    await expect(
+      service.api.gitCommitHistoryChanges(
+        shallow.id,
+        merge,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toEqual({ kind: "missing-parent", parent: main });
+  });
+
+  it("部分クローンの不足オブジェクトを取得せず、ローカルにあるファイルだけを開く", async () => {
+    git("config", "uploadpack.allowFilter", "true");
+    git("config", "uploadpack.allowAnySHA1InWant", "true");
+    const before = await commit("過去の料金", "100");
+    const missing = git("rev-parse", "HEAD:rates.txt");
+    await writeFile(join(repo, "new.txt"), "追加の確認事項\n");
+    git("add", "new.txt");
+    const after = await commit("現在の料金", "200");
+    const partial = join(directory, "partial");
+    git(
+      "-c",
+      "protocol.file.allow=always",
+      "clone",
+      "-q",
+      "--filter=blob:none",
+      `file://${repo}`,
+      partial,
+    );
+    const session = await service.api.create(partial, "部分クローン");
+    const missingObjects = () =>
+      execFileSync(
+        "git",
+        ["rev-list", "--objects", "--missing=print", "HEAD"],
+        {
+          cwd: partial,
+          encoding: "utf8",
+        },
+      );
+    expect(missingObjects()).toContain("?" + missing);
+    await expect(
+      service.api.gitCommitHistory(
+        session.id,
+        "HEAD",
+        "rates.txt",
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({ commits: [{ id: after }, { id: before }] });
+    await expect(
+      service.api.gitCommitHistoryChanges(
+        session.id,
+        after,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({ before, after });
+    await expect(
+      service.api.gitCommitHistoryFile(
+        session.id,
+        before,
+        after,
+        "rates.txt",
+        "rates.txt",
+        crypto.randomUUID(),
+      ),
+    ).rejects.toThrow(errorWithMessage(/Git|git/));
+    await expect(
+      service.api.gitCommitHistoryFile(
+        session.id,
+        before,
+        after,
+        null,
+        "new.txt",
+        crypto.randomUUID(),
+      ),
+    ).resolves.toEqual({ before: "", after: "追加の確認事項\n" });
+    expect(missingObjects()).toContain("?" + missing);
+  });
+  it("別セッションの取り消しでは中断せず、終了時は履歴の Git プロセスを止める", async () => {
+    await commit("料金", "100");
+    const session = await service.api.create(repo, "履歴を調査");
+    const other = await service.api.create(repo, "別の作業");
+    const bin = join(directory, "bin");
+    const pidFile = join(directory, "history-git-pid");
+    const realGit = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    await mkdir(bin);
+    await writeFile(
+      join(bin, "git"),
+      `#!${process.execPath}
+const { spawnSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+if (args[2] === "log") {
+  writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+  setInterval(() => {}, 1000);
+} else {
+  const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
+`,
+    );
+    await chmod(join(bin, "git"), 0o755);
+    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+    try {
+      const request = crypto.randomUUID();
+      const read = service.api.gitCommitHistory(
+        session.id,
+        "HEAD",
+        null,
+        request,
+      );
+      const outcome = read.catch((error: unknown) => error);
+      const pid = await vi.waitFor(async () =>
+        Number(await readFile(pidFile, "utf8")),
+      );
+      const abort = vi.spyOn(AbortController.prototype, "abort");
+      try {
+        service.api.gitCommitHistoryCancel(other.id, request);
+        expect(abort).not.toHaveBeenCalled();
+      } finally {
+        abort.mockRestore();
+      }
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      await service.shutdown();
+      expect(await outcome).toMatchObject({ name: "AbortError" });
+      expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it("直近150件を返し、それ以前にたどれるコミットがあれば知らせる", async () => {
+    const root = await commit("最初の料金", "100");
+    const tree = git("rev-parse", "HEAD^{tree}");
+    let head = root;
+    for (let index = 1; index <= 150; index++)
+      head = git(
+        ...testGitIdentity,
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-m",
+        `料金の確認 ${index}`,
+      );
+    git("update-ref", "refs/heads/main", head, root);
+    const session = await service.api.create(repo, "長い履歴の調査");
+    const history = await service.api.gitCommitHistory(
+      session.id,
+      "HEAD",
+      null,
+      crypto.randomUUID(),
+    );
+    expect(history.limited).toBe(true);
+    expect(history.commits).toHaveLength(150);
+    expect(history.commits[0]).toMatchObject({
+      id: head,
+      subject: "料金の確認 150",
+    });
+    expect(history.commits[149].subject).toBe("料金の確認 1");
+    await expect(
+      service.api.gitCommitHistory(session.id, root, null, crypto.randomUUID()),
+    ).resolves.toMatchObject({ limited: false, commits: [{ id: root }] });
+  });
+  it("手動のコミット比較では指定したファイル順を使い、履歴の差分は Git の既定順で表示する", async () => {
+    const before = await commit("最初の料金", "100");
+    await writeFile(join(repo, "charges.txt"), "追加の料金\n");
+    git("add", "charges.txt");
+    const after = await commit("現在の料金", "200");
+    const session = await service.api.create(repo, "料金の比較");
+    await writeFile(
+      join(session.cwd, "diff-order"),
+      "rates.txt\ncharges.txt\n",
+    );
+    git("config", "diff.orderFile", "diff-order");
+
+    const manual = await service.api.gitRevisionComparison(
+      session.id,
+      before,
+      after,
+    );
+    expect(manual.files.map(({ path }) => path)).toEqual([
+      "rates.txt",
+      "charges.txt",
+    ]);
+    const history = await service.api.gitCommitHistoryChanges(
+      session.id,
+      after,
+      crypto.randomUUID(),
+    );
+    expect(history).toMatchObject({
+      kind: "comparison",
+      files: [{ path: "charges.txt" }, { path: "rates.txt" }],
+    });
+  });
+});

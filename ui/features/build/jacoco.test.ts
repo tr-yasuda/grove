@@ -182,14 +182,70 @@ it("深いグループや長過ぎるラベルを持つレポートを拒否す�
 });
 
 it.each([
+  "<report/>",
+  '<report xmlns="urn:unrelated" name="Coverage"/>',
   "<testsuite/>",
   '<report name="Incomplete"><package name="shop">',
+  '<report name="Incomplete"><!-- incomplete comment',
   report("&undeclared;"),
   report("<testsuite/>"),
+  report("<package/>"),
+  report("<group/>"),
+  report('<package xmlns="urn:unrelated" name="shop"/>'),
+  report(
+    '<package name="shop"><sourcefile xmlns="urn:unrelated" name="Totals.java"/></package>',
+  ),
+  report('<package name="shop"><sourcefile/></package>'),
+  report('<package name="shop"><sourcefile name="../Totals.java"/></package>'),
+  report('<package name="shop"><unknown/></package>'),
+  report(source("", "shop/../other")),
+  report(source('<line xmlns="urn:unrelated" nr="5" mi="1"/>')),
+  report(source('<line nr="5" mi="1"><unknown/></line>')),
+  report(source("<unknown/>")),
+  report(source('<counter type="LINE" missed="0"/>')),
+  report(source('<counter type="LINE" covered="0"/>')),
+  report(source('<counter type="LINE" missed="0" covered="0"/>'.repeat(2))),
+  report(source('<line mi="1"/>')),
   report(source('<line nr="5" mi="-1"/>')),
+  report(source('<line nr="5" ci="9007199254740992"/>')),
+  report(source('<line nr="5" mb="-1"/>')),
+  report(source('<line nr="5" cb="-1"/>')),
   report(source('<line nr="5" cb="9007199254740991" mb="1"/>')),
   report(source('<line nr="5" mi="1"/><line nr="5" ci="1"/>')),
   report(source('<line nr="5" mi="1"/>') + source('<line nr="6" ci="1"/>')),
 ])("不正なファイル識別子や行の記録 %s は読み込まない", (input) => {
   expect(parseJaCoCo(input)).toEqual({ error: "invalid" });
+});
+
+it("クラスや命令の集計をソースの行数に加えず、分岐だけを計測した行を残す", () => {
+  const text = report(`
+    <sessioninfo id="test" start="0" dump="1"/>
+    <package name="shop">
+      <class name="shop/Totals" sourcefilename="Totals.java"/>
+      <sourcefile name="Totals.java">
+        <line nr="7" cb="1"/>
+        <line nr="8" mb="1"/>
+        <counter type="INSTRUCTION" covered="0" missed="0"/>
+        <counter type="LINE" covered="0" missed="0"/>
+      </sourcefile>
+      <counter type="BRANCH" covered="1" missed="1"/>
+    </package>
+  `);
+  expect(parseJaCoCo(text)).toEqual({
+    files: [
+      {
+        path: "shop/Totals.java",
+        groupPath: [],
+        lineCount: 2,
+        missedCount: 1,
+        missedRanges: ["8"],
+        partialCount: 0,
+        partialRanges: [],
+        branches: [
+          { line: 7, covered: 1, total: 1 },
+          { line: 8, covered: 0, total: 1 },
+        ],
+      },
+    ],
+  });
 });

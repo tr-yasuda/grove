@@ -1,9 +1,11 @@
+import { errorWithMessage } from "../test/errorWithMessage.ts";
 import { deferred } from "../test/deferred.ts";
 import type { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { beforeEach, expect, it, vi } from "vitest";
 import { start } from "./desktop.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 
@@ -21,6 +23,14 @@ const desktop = vi.hoisted(() => ({
     >(),
   choose: vi.fn<() => number>(),
   handle: vi.fn(),
+  exit: vi.fn(),
+  startupError: vi.fn(),
+  openDialog: vi.fn<() => { canceled: boolean; filePaths: string[] }>(),
+  flush: vi.fn(),
+  menu: vi.fn(),
+  popup: vi.fn(),
+  send: vi.fn(),
+  maximize: vi.fn(),
   userData: vi.fn<() => string>(),
   load: vi.fn(),
   close: vi.fn(),
@@ -31,6 +41,8 @@ vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
   const display = { workArea: { x: 0, y: 0, width: 1440, height: 900 } };
   const app = Object.assign(new EventEmitter(), {
+    whenReady: async () => {},
+    exit: desktop.exit,
     getPath: desktop.userData,
     quit() {
       app.emit("quit");
@@ -44,8 +56,17 @@ vi.mock("electron", async () => {
       getAllDisplays: () => [display],
     }),
     ipcMain: { handle: desktop.handle },
-    dialog: { showMessageBoxSync: desktop.choose },
-    Menu: {},
+    dialog: {
+      showMessageBoxSync: desktop.choose,
+      showErrorBox: desktop.startupError,
+      showOpenDialog: desktop.openDialog,
+    },
+    Menu: {
+      buildFromTemplate(template: unknown) {
+        desktop.menu(template);
+        return { popup: desktop.popup };
+      },
+    },
     BrowserWindow: class extends EventEmitter {
       getNormalBounds = () => ({ x: -1250, y: 40, width: 1200, height: 700 });
       isMaximized = () => false;
@@ -53,24 +74,35 @@ vi.mock("electron", async () => {
       isFullScreen = () => false;
       setBounds = vi.fn();
       setMinimumSize = vi.fn();
+      maximize = desktop.maximize;
+      private destroyed = false;
       webContents = Object.assign(new EventEmitter(), {
         session: {
           setPermissionRequestHandler: desktop.permissionRequest,
           setPermissionCheckHandler: desktop.permissionCheck,
+          flushStorageData: desktop.flush,
         },
         setWindowOpenHandler: vi.fn(),
+        send: desktop.send,
       });
       isDestroyed() {
-        return false;
+        return this.destroyed;
       }
       loadURL = desktop.load;
       close() {
+        this.destroyed = true;
         desktop.close();
         this.emit("closed");
       }
     },
   };
 });
+
+beforeEach(async () => {
+  const { app } = await import("electron");
+  app.removeAllListeners();
+});
+
 it("クラッシュ後に同じ画面を再読み込みし、閉じる場合は処理の終了を待ってプロファイルを解放する", async () => {
   const directory = mkdtempSync(join(tmpdir(), "grove-renderer-"));
   desktop.userData.mockReturnValue(directory);
@@ -211,6 +243,271 @@ it("レンダラーからのブラウザー権限の照会と要求をどちら�
   }
 });
 
+it("確定前の入力がある画面を離れる際に戻る選択を尊重し、明示的に選んだ場合だけ画面を離れる", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-before-unload-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockReset().mockReturnValueOnce(0).mockReturnValueOnce(1);
+  const window = await start();
+  try {
+    const renderer: EventEmitter = window.webContents;
+    const continueUnloading = vi.fn();
+    renderer.emit("will-prevent-unload", { preventDefault: continueUnloading });
+    expect(continueUnloading).not.toHaveBeenCalled();
+    expect(desktop.choose).toHaveBeenLastCalledWith(
+      window,
+      expect.objectContaining({
+        buttons: ["作業に戻る", "保存せずに離れる"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    renderer.emit("will-prevent-unload", { preventDefault: continueUnloading });
+    expect(continueUnloading).toHaveBeenCalledOnce();
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("右クリックでは選択中のテキストをコピーでき、編集可能な欄では編集操作を表示する", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-context-menu-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.menu.mockClear();
+  desktop.popup.mockClear();
+  const window = await start();
+  try {
+    const renderer: EventEmitter = window.webContents;
+    renderer.emit("context-menu", {}, { isEditable: false, selectionText: "" });
+    expect(desktop.menu).not.toHaveBeenCalled();
+    renderer.emit(
+      "context-menu",
+      {},
+      { isEditable: false, selectionText: "注文" },
+    );
+    expect(desktop.menu).toHaveBeenLastCalledWith([{ role: "copy" }]);
+    renderer.emit("context-menu", {}, { isEditable: true, selectionText: "" });
+    expect(desktop.menu).toHaveBeenLastCalledWith([
+      { role: "undo" },
+      { role: "redo" },
+      { type: "separator" },
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "selectAll" },
+    ]);
+    expect(desktop.popup.mock.calls).toEqual([[{ window }], [{ window }]]);
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Git リポジトリを選ぶダイアログはウィンドウから開き、取り消したらパスを返さない", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-native-choose-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.openDialog
+    .mockReset()
+    .mockReturnValueOnce({ canceled: true, filePaths: [] })
+    .mockReturnValueOnce({ canceled: false, filePaths: [directory] });
+  const window = await start();
+  try {
+    const frame = { url: desktop.load.mock.lastCall?.[0] };
+    Object.assign(window.webContents, { mainFrame: frame });
+    const dispatch = desktop.handle.mock.lastCall?.[1];
+    expect(() => dispatch({ senderFrame: { ...frame } }, "choose")).toThrow(
+      errorWithMessage("無効なリクエストです。"),
+    );
+    expect(desktop.openDialog).not.toHaveBeenCalled();
+    expect(await dispatch({ senderFrame: frame }, "choose")).toBeUndefined();
+    expect(await dispatch({ senderFrame: frame }, "choose")).toBe(directory);
+    expect(desktop.openDialog).toHaveBeenLastCalledWith(
+      window,
+      expect.objectContaining({
+        title: "Git リポジトリを選択",
+        properties: ["openDirectory"],
+      }),
+    );
+    desktop.flush.mockClear();
+    dispatch({ senderFrame: frame }, "flushDraftStorage");
+    expect(desktop.flush).toHaveBeenCalledOnce();
+    desktop.load.mockClear();
+    await dispatch({ senderFrame: frame }, "reloadRenderer");
+    expect(desktop.load).toHaveBeenCalledExactlyOnceWith(frame.url);
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("JFR の記録選択を取り消しても作業を維持し、別形式のファイルでは分析を開始しない", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-jfr-picker-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  const { Store } = await import("./store.ts");
+  const profile = join(directory, "grove.sqlite");
+  const initial = new Store(profile);
+  const id = crypto.randomUUID();
+  try {
+    initial.add({
+      id,
+      name: "注文",
+      repo: "/repo",
+      cwd: "/worktree",
+      base: "base",
+      state: "ready",
+      archived: 0,
+    });
+  } finally {
+    initial.db.close();
+  }
+  desktop.openDialog
+    .mockReset()
+    .mockReturnValueOnce({ canceled: true, filePaths: [] })
+    .mockReturnValueOnce({
+      canceled: false,
+      filePaths: [join(directory, "not-jfr.txt")],
+    });
+  const window = await start();
+  try {
+    const frame = { url: desktop.load.mock.lastCall?.[0] };
+    Object.assign(window.webContents, { mainFrame: frame });
+    const dispatch = desktop.handle.mock.lastCall?.[1];
+    dispatch({ senderFrame: frame }, "rename", id, "注文履歴");
+    expect(desktop.send).toHaveBeenLastCalledWith(
+      "event",
+      id,
+      undefined,
+      undefined,
+    );
+    expect(
+      await dispatch(
+        { senderFrame: frame },
+        "chooseJfr",
+        id,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "cancelled" });
+    expect(
+      await dispatch(
+        { senderFrame: frame },
+        "chooseJfr",
+        id,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "changed" });
+    expect(desktop.openDialog).toHaveBeenLastCalledWith(
+      window,
+      expect.objectContaining({
+        title: "JFR 記録を選択",
+        properties: ["openFile"],
+        filters: [{ name: "JFR", extensions: ["jfr"] }],
+      }),
+    );
+    using read = new DatabaseSync(profile, { readOnly: true });
+    expect(
+      read.prepare("SELECT name,state FROM sessions WHERE id=?").get(id),
+    ).toEqual({
+      name: "注文履歴",
+      state: "ready",
+    });
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("保存した最大化状態で起動し、終了処理を終えるまで二度目の終了要求を待たせる", async () => {
+  const { app } = await import("electron");
+  const { Service } = await import("./service.ts");
+  const directory = mkdtempSync(join(tmpdir(), "grove-window-quit-"));
+  writeFileSync(
+    join(directory, "window.json"),
+    JSON.stringify({ x: 10, y: 20, width: 1250, height: 750, maximized: true }),
+  );
+  desktop.userData.mockReturnValue(directory);
+  desktop.close.mockClear();
+  desktop.quit.mockClear();
+  desktop.maximize.mockClear();
+  const window = await start();
+  const saving = deferred<void>();
+  const shutdown = vi
+    .spyOn(Service.prototype, "shutdown")
+    .mockImplementationOnce(() => saving.promise);
+  try {
+    expect(desktop.maximize).toHaveBeenCalledOnce();
+    const duringWindow = vi.fn();
+    app.emit("before-quit", { preventDefault: duringWindow });
+    expect(duringWindow).toHaveBeenCalledOnce();
+    expect(desktop.close).toHaveBeenCalledOnce();
+    const duringSave = vi.fn();
+    app.emit("before-quit", { preventDefault: duringSave });
+    expect(duringSave).toHaveBeenCalledOnce();
+    expect(desktop.close).toHaveBeenCalledOnce();
+    expect(desktop.quit).not.toHaveBeenCalled();
+    saving.resolve();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    const finished = vi.fn();
+    app.emit("before-quit", { preventDefault: finished });
+    expect(finished).not.toHaveBeenCalled();
+  } finally {
+    saving.resolve();
+    shutdown.mockRestore();
+    if (!window.isDestroyed()) window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Java 終了を再確認して結果が出なければ利用者が終了を選ぶまでプロファイルを保持する", async () => {
+  const { Service } = await import("./service.ts");
+  const directory = mkdtempSync(join(tmpdir(), "grove-quit-java-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockReset().mockReturnValueOnce(0).mockReturnValueOnce(1);
+  const serviceExit = vi
+    .spyOn(Service.prototype, "hasUnconfirmedJavaExit", "get")
+    .mockReturnValue(true);
+  const checking = deferred<void>();
+  const retry = vi
+    .spyOn(Service.prototype, "retryJavaRunCleanup")
+    .mockReturnValue(checking.promise);
+  const window = await start();
+  try {
+    window.close();
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        buttons: ["終了を再確認", "確認せずに終了"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    const profile = join(directory, "grove.lock.sqlite");
+    expect(acquireProfile(profile)).toBeUndefined();
+    expect(desktop.quit).not.toHaveBeenCalled();
+    checking.resolve();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveBeenCalledOnce();
+    const release = acquireProfile(profile);
+    expect(release).toBeDefined();
+    release?.();
+  } finally {
+    checking.resolve();
+    serviceExit.mockRestore();
+    retry.mockRestore();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it("作業ツリーの競合比較が完了するまで終了とプロファイルの解放を待つ", async () => {
   const directory = mkdtempSync(join(tmpdir(), "grove-compare-"));
   desktop.userData.mockReturnValue(directory);
@@ -245,6 +542,28 @@ it("作業ツリーの競合比較が完了するまで終了とプロファイ�
     handler.mockRestore();
     comparison.resolve();
     await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("同じプロファイルの二重起動では先に開いた作業を保持し、理由を示して後発だけが終了する", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-second-window-"));
+  const lock = join(directory, "grove.lock.sqlite");
+  const release = acquireProfile(lock);
+  try {
+    expect(release).toBeDefined();
+    desktop.userData.mockReturnValue(directory);
+    desktop.load.mockClear();
+    await import("./main.ts");
+    await vi.waitFor(() => expect(desktop.exit).toHaveBeenCalledWith(1));
+    expect(desktop.startupError).toHaveBeenCalledWith(
+      "Grove を起動できませんでした",
+      expect.stringContaining("別の Grove ウィンドウ"),
+    );
+    expect(desktop.load).not.toHaveBeenCalled();
+    expect(acquireProfile(lock)).toBeUndefined();
+  } finally {
+    release?.();
     rmSync(directory, { recursive: true, force: true });
   }
 });

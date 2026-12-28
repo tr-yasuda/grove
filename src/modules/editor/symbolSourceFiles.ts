@@ -25,11 +25,12 @@ function sourceVersion(stat: Stats) {
 export async function readSymbolSource(cwd: string, path: string) {
   try {
     const file = await checked(cwd, path);
+    const bytes = await readCheckedBytes(file);
     const version = sourceVersion(file.stat);
     try {
       return {
         status: "file" as const,
-        content: text(await readCheckedBytes(file)),
+        content: text(bytes),
         version,
       };
     } catch {

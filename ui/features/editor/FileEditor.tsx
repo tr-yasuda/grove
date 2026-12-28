@@ -146,6 +146,7 @@ export function FileEditor(props: FileEditorProps) {
     apply?: ApplyCheckpoint;
   }>();
   const [backup, recover] = useState<Draft>();
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [skipBookmarkWait, setSkipBookmarkWait] = useState(false);
   const [bookmarkListChecked, setBookmarkListChecked] = useState(false);
@@ -230,10 +231,16 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const mixedOrCr = endings === "mixed" || endings === "CR";
-  const tools = useInspection(props.session, path, editing, {
-    mixedOrCr,
-    allowFix: editable && !checkingDraft,
-  });
+  const tools = useInspection(
+    props.session,
+    path,
+    editing,
+    {
+      mixedOrCr,
+      allowFix: editable && !checkingDraft,
+    },
+    props.projectFiles,
+  );
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -1053,7 +1060,7 @@ export function FileEditor(props: FileEditorProps) {
               const restored = restoreEditorText(pane, model, backup.text);
               if (!restored) {
                 pane.updateOptions({ readOnly: true });
-                setError(tr("復元に失敗しました。", "Restore failed."));
+                setRestoreFailed(true);
                 return;
               }
               if (model.getValue(undefined, true) === backup.text) {
@@ -1064,6 +1071,7 @@ export function FileEditor(props: FileEditorProps) {
                 );
               }
               setRestoredDraft(!backup.unverifiedBookmarkPositions?.length);
+              setRestoreFailed(false);
               recover(undefined);
               cursor.current?.restore();
               pane.focus();
@@ -1071,6 +1079,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
           onDiscard={async () => {
             await putDraft(backup.key, after, after);
+            setRestoreFailed(false);
             recover(undefined);
           }}
         />
@@ -1166,6 +1175,11 @@ export function FileEditor(props: FileEditorProps) {
         <p role="alert" className={editorError}>
           {bookmarkError}
         </p>
+      )}
+      {restoreFailed && (
+        <div role="alert" className={editorError}>
+          {tr("復元に失敗しました。", "Restore failed.")}
+        </div>
       )}
       {error && (
         <div role="alert" className={editorError}>

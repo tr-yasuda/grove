@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WebContents } from "electron";
+import { recoveryObservations } from "../specs/recovery.ts";
 import type { call } from "../ui/shared/bridge.ts";
 
 type Desktop = {
@@ -182,6 +183,58 @@ finally {window.confirm=confirm;}})()`);
     JSON.parse(readFileSync(marker, "utf8"));
   const sessions = await rpc("list");
   assert.equal(sessions.length, 2);
+  const {
+    restored: modelRestore,
+    retried: modelRetry,
+    switched: modelSwitch,
+  } = recoveryObservations();
+  const owners = [previous, active] as const;
+  const pending = () =>
+    Promise.all(
+      owners.map(async ({ id }) => (await rpc("detail", id)).asks.length !== 0),
+    );
+  const sent = () =>
+    Promise.all(
+      owners.map(async ({ id }) =>
+        (await rpc("detail", id)).notes.some((note) => note.sent > 0),
+      ),
+    );
+  assert.deepEqual(
+    owners.map(
+      ({ id }) =>
+        sessions.find((session) => session.id === id)?.state === "interrupted",
+    ),
+    modelRestore.interrupted,
+  );
+  assert.deepEqual(await pending(), modelRestore.pending);
+  assert.deepEqual(await sent(), modelRestore.sent);
+  const selected = () =>
+    js("document.querySelector('.sessions .selected')?.title");
+  const selectedPath = sessions.find(
+    (session) => session.id === owners[modelRestore.active].id,
+  )?.cwd;
+  assert(selectedPath);
+  await wait(
+    `document.querySelector('.sessions .selected')?.title === ${JSON.stringify(selectedPath)}`,
+  );
+  const answered = [];
+  for (const { id, request } of owners)
+    answered.push(
+      await rpc("answer", id, request, "accept").then(
+        () => true,
+        (error: unknown) => {
+          assert.match(String(error), /期限が切れ/);
+          return false;
+        },
+      ),
+    );
+  assert.deepEqual(answered, modelRetry.accepted);
+  assert.deepEqual(await pending(), modelRetry.pending);
+  assert.equal(
+    await selected(),
+    sessions.find((session) => session.id === owners[modelRetry.active].id)
+      ?.cwd,
+  );
   async function recover(
     witness: Witness,
     { prompt, comment, edit }: typeof first,
@@ -198,10 +251,6 @@ finally {window.confirm=confirm;}})()`);
         .filter((event) => event.kind === "user")
         .map((event) => event.text),
       ["Create a greeting", "approval"],
-    );
-    await assert.rejects(
-      rpc("answer", restored.id, witness.request, "accept"),
-      /期限が切れ/,
     );
     assert.ok(
       !(await rpc("detail", restored.id)).events.some(
@@ -232,6 +281,20 @@ finally {window.confirm=confirm;}})()`);
         JSON.stringify(edit + original) +
         ")",
     );
+    const model = initial ? modelRestore : modelSwitch;
+    assert.equal(witness.id, owners[model.active].id);
+    const visible = await Promise.all([
+      js(`${focusPrompt}?.value === ${JSON.stringify(prompt)}`),
+      js(
+        `document.querySelector('[data-testid=note]')?.textContent.includes(${JSON.stringify(comment)})`,
+      ),
+      js(
+        `document.querySelector('.recovery textarea')?.value === ${JSON.stringify(edit + original)}`,
+      ),
+    ]);
+    assert.deepEqual(visible, model.visible);
+    if (initial) assert.deepEqual(visible, modelRetry.visible);
+    assert.deepEqual(await sent(), model.sent);
     assert.equal(readFileSync(join(restored.cwd, "main.ts"), "utf8"), original);
     if (initial && process.env.GROVE_CRASH_RECOVERY_SCREENSHOT)
       writeFileSync(
