@@ -53,9 +53,24 @@ function connectionLabel(status?: ConnectionStatus) {
     case "failed":
       switch (status.reason) {
         case "changed":
+          if (status.config.tailwindStylesheet !== undefined)
+            return tr(
+              "作業ツリー、実行ファイル、または指定した CSS が変わりました。起動内容を確認し直してください。",
+              "The worktree, executable, or selected CSS changed. Review the launch again.",
+            );
           return tr(
             "作業ツリーまたは実行ファイルが変わりました。設定を確認して起動し直してください。",
             "The worktree or executable changed. Review the configuration and launch again.",
+          );
+        case "tailwindResponseTooLarge":
+          return tr(
+            "Tailwind CSS の応答が 7 MiB を超えたため停止しました。別の CSS エントリーを選ぶか、このクラス名を手動で入力してください。",
+            "Tailwind CSS stopped because a response exceeded 7 MiB. Select another stylesheet entry point or type the class name manually.",
+          );
+        case "tailwindProjectUnavailable":
+          return tr(
+            "Tailwind CSS を初期化できませんでした。指定した CSS の import と作業ツリーの Tailwind CSS v4 を確認し、起動し直してください。",
+            "Could not initialize Tailwind CSS. Check the imports in the selected CSS and the worktree's Tailwind CSS v4 installation, then launch again.",
           );
         case "vueTypeScriptRequired":
           return tr(
@@ -93,6 +108,28 @@ function connectionLabel(status?: ConnectionStatus) {
   }
 }
 
+function launchVerificationError(config: LanguageServerConfig) {
+  if (config.vueTypeScript)
+    return tr(
+      "起動内容を確認できません。両サーバーの実行ファイルと引数、tsserver.js の絶対パス、Vue TypeScript プラグインの検索先を確認してください。",
+      "Could not verify the launch. Check both server executables and arguments, the tsserver.js absolute path, and the Vue TypeScript plugin location.",
+    );
+  if (config.tailwindStylesheet !== undefined)
+    return tr(
+      "起動内容を確認できません。実行可能なファイルの絶対パス、引数、作業ツリー内の Tailwind CSS の相対パスを確認してください。",
+      "Could not verify the launch. Check the executable absolute path, arguments, and the Tailwind CSS path relative to the worktree.",
+    );
+  if (config.angularProject !== undefined)
+    return tr(
+      "起動内容を確認できません。実行可能なファイルの絶対パス、引数、Angular プロジェクトの相対パスを確認してください。",
+      "Could not verify the launch. Check the executable absolute path, arguments, and Angular project relative path.",
+    );
+  return tr(
+    "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
+    "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
+  );
+}
+
 function featureLabel(feature: Feature) {
   switch (feature) {
     case "definition":
@@ -106,6 +143,7 @@ function featureLabel(feature: Feature) {
   }
 }
 const features: Feature[] = ["definition", "references", "completion", "hover"];
+const tailwindFeatures: Feature[] = ["completion", "hover"];
 
 function exceedsBufferLimit(source: string) {
   return (
@@ -261,10 +299,13 @@ export function useLanguageServer(
     };
   }, [session, shown, editable]);
 
+  const tailwind = status?.config.tailwindStylesheet !== undefined;
   const angularProject = status?.config.angularProject;
   const matchingDocument =
     angularProject === undefined
-      ? status && path.endsWith(status.config.suffix)
+      ? status &&
+        (path.endsWith(status.config.suffix) ||
+          (tailwind && path.endsWith(".html")))
       : (angularProject === "." || path.startsWith(angularProject + "/")) &&
         (path.endsWith(".ts") || path.endsWith(".html"));
   const connected =
@@ -420,7 +461,7 @@ export function useLanguageServer(
       },
     );
     timer = setTimeout(() => void sync(), 0);
-    void readProblems();
+    if (connected.config.tailwindStylesheet === undefined) void readProblems();
     return () => {
       live = false;
       clearTimeout(timer);
@@ -579,22 +620,7 @@ export function useLanguageServer(
         );
     } catch {
       if (mounted.current && requestState.current.setup === request)
-        setConfigError(
-          config.vueTypeScript
-            ? tr(
-                "起動内容を確認できません。両サーバーの実行ファイルと引数、tsserver.js の絶対パス、Vue TypeScript プラグインの検索先を確認してください。",
-                "Could not verify the launch. Check both server executables and arguments, the tsserver.js absolute path, and the Vue TypeScript plugin location.",
-              )
-            : config.angularProject === undefined
-              ? tr(
-                  "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
-                  "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
-                )
-              : tr(
-                  "起動内容を確認できません。実行可能なファイルの絶対パス、引数、Angular プロジェクトの相対パスを確認してください。",
-                  "Could not verify the launch. Check the executable absolute path, arguments, and Angular project relative path.",
-                ),
-        );
+        setConfigError(launchVerificationError(config));
     } finally {
       if (mounted.current && requestState.current.setup === request)
         setPreparing(false);
@@ -673,7 +699,8 @@ export function useLanguageServer(
     (statusUnavailable
       ? tr("接続状態を確認できません。", "Could not read connection status.")
       : "");
-  const unsupported = features.filter(
+  const actions = tailwind ? tailwindFeatures : features;
+  const unsupported = actions.filter(
     (feature) => !connected?.features.includes(feature),
   );
   return {
@@ -754,10 +781,15 @@ export function useLanguageServer(
           angularProject === undefined &&
           !connected && (
             <p>
-              {tr(
-                `対象は ${status.config.suffix} ファイルです。`,
-                `This server handles ${status.config.suffix} files.`,
-              )}
+              {tailwind
+                ? tr(
+                    "対象は TSX と HTML ファイルです。",
+                    "This server handles TSX and HTML files.",
+                  )
+                : tr(
+                    `対象は ${status.config.suffix} ファイルです。`,
+                    `This server handles ${status.config.suffix} files.`,
+                  )}
             </p>
           )}
         {connected && buffer === "checking" && (
@@ -771,7 +803,7 @@ export function useLanguageServer(
         {supportsDocument && (
           <div>
             <div className="flex flex-wrap gap-x-1">
-              {features.map((feature) => (
+              {actions.map((feature) => (
                 <button
                   key={feature}
                   className={editorAction}
@@ -831,7 +863,7 @@ export function useLanguageServer(
             navigate={(target) => void navigate(target)}
           />
         )}
-        {supportsDocument && (
+        {supportsDocument && !tailwind && (
           <section
             aria-label={tr("言語サーバーの診断", "Language server diagnostics")}
           >

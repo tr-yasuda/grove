@@ -266,7 +266,103 @@ test("Vue の補完はタブ位置と既定値を展開し、変数や追加編�
       ],
       lines,
       point(3),
-      true,
+      { snippets: true },
     ),
   ).toEqual([{ label: "title", text, range: span(1, 3), snippet: true }]);
+});
+
+test("Tailwind の全候補から入力中の接頭辞で絞ってから上限を適用する", () => {
+  const replacement = { start: point(12), end: point(16) };
+  const candidate = (label: string) => ({
+    label,
+    textEdit: { newText: label, range: replacement },
+  });
+  const theme = "bg-sage";
+  const catalog = [
+    ...Array.from({ length: 101 }, (_, index) => candidate(`flex-${index}`)),
+    { label: "bg-extra", insertText: "bg-extra" },
+    candidate(theme),
+    ...Array.from({ length: 100 }, (_, index) => candidate(`bg-sage-${index}`)),
+  ];
+  const matches = completions(
+    { items: catalog },
+    ['<div class="bg-s"></div>'],
+    point(16),
+    { tailwind: true },
+  );
+  expect(matches.map(({ label }) => label)).toEqual([
+    theme,
+    ...Array.from({ length: 99 }, (_, index) => `bg-sage-${index}`),
+  ]);
+  expect(matches[0].range).toEqual(replacement);
+});
+
+test("Tailwind の共有範囲は候補ごとの明示的な編集がない場合だけ使う", () => {
+  const replace = { start: point(12), end: point(20) };
+  const insert = { start: point(12), end: point(16) };
+  const list = {
+    itemDefaults: { data: { project: 0 }, editRange: { replace, insert } },
+    items: [
+      { label: "bg-sage", insertText: "must-not-override-label" },
+      { label: "sage preview", textEditText: "bg-sage-light" },
+      {
+        label: "sage dark preview",
+        textEditText: "must-not-override-text-edit",
+        textEdit: { range: insert, newText: "bg-sage-dark" },
+      },
+      { label: "bg-symbol", command: { command: "other.action" } },
+    ],
+  };
+  const lines = ['<div class="bg-stale" />'];
+  expect(completions(list, lines, point(16), { tailwind: true })).toEqual([
+    { label: "bg-sage", text: "bg-sage", range: replace },
+    { label: "sage preview", text: "bg-sage-light", range: replace },
+    { label: "sage dark preview", text: "bg-sage-dark", range: insert },
+  ]);
+  expect(
+    completions(
+      {
+        ...list,
+        itemDefaults: { editRange: { start: point(15, 1), end: point(17, 1) } },
+      },
+      lines,
+      point(16),
+      { tailwind: true },
+    ).map(({ label }) => label),
+  ).toEqual(["sage dark preview"]);
+  expect(
+    completions({ ...list, items: [list.items[0]] }, lines, point(16)),
+  ).toEqual([{ label: "bg-sage", text: "must-not-override-label" }]);
+});
+
+test("Tailwind の既知の再補完だけを許可し、他のコマンドや引数を使わない", () => {
+  const position = point(9);
+  const edit = { start: point(4), end: position };
+  const list = {
+    itemDefaults: { editRange: edit },
+    items: [
+      {
+        label: "hover:",
+        command: { title: "", command: "editor.action.triggerSuggest" },
+      },
+      {
+        label: "hover:fake",
+        command: {
+          title: "",
+          command: "editor.action.triggerSuggest",
+          arguments: ["file:///other/worktree"],
+        },
+      },
+      {
+        label: "hover:other",
+        command: { title: "", command: "editor.action.formatDocument" },
+      },
+    ],
+  };
+  expect(
+    completions(list, ["    hover"], position, { tailwind: true }),
+  ).toEqual([
+    { label: "hover:", text: "hover:", range: edit, suggestAgain: true },
+  ]);
+  expect(completions(list, ["    hover"], position)).toEqual([]);
 });

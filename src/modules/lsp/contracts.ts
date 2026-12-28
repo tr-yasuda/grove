@@ -22,7 +22,7 @@ const serverLaunch = {
   args: z.array(z.string().max(4096).refine(printable)).max(32),
 };
 
-const angularProjectPath = z
+const projectRelativePath = z
   .string()
   .min(1)
   .max(4096)
@@ -50,13 +50,31 @@ export const languageServerConfiguration = z
       })
       .strict()
       .optional(),
-    angularProject: angularProjectPath.optional(),
+    angularProject: projectRelativePath.optional(),
+    tailwindStylesheet: projectRelativePath
+      .refine((path) => path.endsWith(".css"))
+      .optional(),
   })
   .strict()
-  .refine(({ angularProject, language, suffix, vueTypeScript }) =>
-    angularProject === undefined
-      ? !vueTypeScript || (language === "vue" && suffix === ".vue")
-      : !vueTypeScript && language === "typescript" && suffix === ".ts",
+  .refine(
+    ({
+      angularProject,
+      language,
+      suffix,
+      tailwindStylesheet,
+      vueTypeScript,
+    }) => {
+      if (tailwindStylesheet !== undefined)
+        return (
+          angularProject === undefined &&
+          !vueTypeScript &&
+          language === "typescriptreact" &&
+          suffix === ".tsx"
+        );
+      if (angularProject !== undefined)
+        return !vueTypeScript && language === "typescript" && suffix === ".ts";
+      return !vueTypeScript || (language === "vue" && suffix === ".vue");
+    },
   );
 
 export const languageServerPosition = z.object({
@@ -99,6 +117,7 @@ export type Completion = {
   text: string;
   range?: Range;
   snippet?: boolean;
+  suggestAgain?: true;
 };
 export type ConnectionStatus = {
   id: string;
@@ -115,6 +134,8 @@ export type ConnectionStatus = {
         | "ended"
         | "timeout"
         | "unsupported"
+        | "tailwindProjectUnavailable"
+        | "tailwindResponseTooLarge"
         | "vueTypeScriptRequired"
         | "vueTypeScriptUnsupported";
     }

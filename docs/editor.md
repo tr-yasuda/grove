@@ -452,6 +452,17 @@ TypeScript サーバーが起動しない場合は実行ファイルと引数を
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
 
+## Tailwind CSS v4 のクラスを補完する
+
+1. 作業ツリーにプロジェクトの Tailwind CSS v4 を導入し、別途 `@tailwindcss/language-server` を用意します。Tailwind CSS 4.3.5 と Language Server 0.16.0 で確認しています。
+2. `.tsx` または `.html` ファイルを開き、**言語サーバー** → **言語サーバーを設定** → **Tailwind CSS v4** を選びます。`tailwindcss-language-server` の絶対パスと引数 `["--stdio"]` を入力します。**Tailwind CSS の相対パス** には、`@import "tailwindcss"` を含む保存済みのエントリー CSS を作業ツリーからの相対パスで指定します。複数のエントリーがある場合は、今回使う CSS を1つ選びます。
+3. **実行内容を確認** を押すと、作業ツリー、実行ファイル、引数、CSS が表示されます。対象の TSX と HTML の未保存の本文も、ローカルユーザーの権限で動くサーバーに送信されます。プログラムと作業ツリーを信頼できる場合は **標準入出力で起動** を押します。
+4. TSX の `className` または HTML の `class` の文字列でクラス名を入力し、**補完を表示** を押します。候補を選ぶと編集中の本文だけを更新します。Undo で挿入前に戻せます。クラス名にカーソルを置き **クイックドキュメント** を押すと、そのクラスが生成する CSS を確認できます。`bg-red-500/` では透明度を補完し、クラス名の末尾に付けた `!` は補完後も保持します。`hover:` などのバリアントを選ぶと、後ろに続くクラスの補完を開きます。
+
+初期化できない場合は、確認画面で選んだ CSS の import と作業ツリーに導入した Tailwind CSS v4 を確認し、起動し直してください。選んだ CSS を保存して変更した場合も起動内容を確認し直してください。サーバーの応答が 7 MiB を超えて停止した場合は、別の CSS エントリーを選んで起動するか、クラス名をエディターに入力してください。同じセッションですでに Vue や Angular などの言語サーバーに接続している場合は、停止してから Tailwind を選びます。別セッションはそれぞれの作業ツリーと CSS を使います。[Tailwind CSS のテーマ変数](https://tailwindcss.com/docs/theme) · [Tailwind Language Server の設定](https://github.com/tailwindlabs/tailwindcss-intellisense#tailwindcssexperimentalconfigfile)
+
+実サーバーを使う試験では、Tailwind CSS と Language Server を導入した `node_modules` の絶対パスを `GROVE_TAILWIND_NODE_MODULES` に指定します。Grove をビルドして `node --test test/tailwind-language-server.e2e.ts` を実行すると Chromium で起動確認、補完、CSS の表示と Undo を検査できます。`GROVE_TAILWIND_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
+
 ## Angular テンプレートを補完して定義・参照を調べる
 
 Angular と TypeScript を導入済みのプロジェクトで、対応する [Angular Language Service](https://angular.dev/tools/language-service) の `@angular/language-server` を用意します。Grove を起動する環境の PATH に Node.js を入れてください。[Angular の対応バージョン](https://angular.dev/reference/versions)

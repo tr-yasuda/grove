@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { Store } from "../../store.ts";
 import { checked, readCheckedBytes } from "../git/files.ts";
 import { text as editorText } from "../git/validation.ts";
@@ -23,7 +23,7 @@ import {
   verifyApproval,
   verifyCheckout,
   verifyExecutable,
-  verifyAngularProject,
+  verifyLanguageServerProject,
   type Approval,
 } from "./ownership.ts";
 import {
@@ -41,17 +41,23 @@ import {
   parseDocumentSymbols,
 } from "./documentSymbols.ts";
 import { RpcFailure, StdioLanguageServer } from "./transport.ts";
+import { tailwindClientReply } from "./tailwindClientReply.ts";
+import {
+  activeTailwindV4Project,
+  TailwindReadiness,
+} from "./tailwindReadiness.ts";
 import { requiresVueTypeScript, VueTypeScript } from "./vueTypeScript.ts";
 import {
   angularTemplateOwner,
   angularDocumentInScope,
   inAngularProject,
-  languageForDocument,
   type AngularTemplateOwner,
 } from "./angularProject.ts";
+import { languageForDocument } from "./documentLanguage.ts";
 
 const MAX_CONNECTIONS = 4;
 const MAX_EDITOR_QUERIES = 8;
+const COMPLETION_INVOKED = 1;
 const MAX_LOCATION_SOURCE_BYTES = 8 * 1024 * 1024;
 type EditorQuery =
   | { feature: Feature; position: Position }
@@ -78,6 +84,7 @@ type Run = {
   approval: Approval;
   peer?: StdioLanguageServer;
   vue?: VueTypeScript;
+  tailwind?: TailwindReadiness;
   draining?: Promise<void>;
   stop?: Promise<boolean>;
   sync?: 1 | 2;
@@ -226,7 +233,7 @@ export class LanguageServers {
         if (checkoutIdentity(run.approval.cwd) !== run.approval.checkout)
           throw Error("Worktree changed");
         verifyExecutable(run.approval);
-        verifyAngularProject(run.approval);
+        verifyLanguageServerProject(run.approval);
       } catch {
         this.fail(id, run, "changed");
       }
@@ -257,6 +264,7 @@ export class LanguageServers {
         MAX_CONNECTIONS
     )
       throw Error("Language server limit");
+    const stylesheet = approval.config.tailwindStylesheet;
     const run: Run = {
       status: {
         id: randomUUID(),
@@ -265,6 +273,9 @@ export class LanguageServers {
         state: "starting",
       },
       approval,
+      ...(stylesheet !== undefined && {
+        tailwind: new TailwindReadiness(join(approval.cwd, stylesheet)),
+      }),
       view: 0,
       closedView: 0,
       lspVersion: 0,
@@ -273,6 +284,7 @@ export class LanguageServers {
     };
     this.runs.set(id, run);
     const serverCwd = approval.angularProject?.cwd ?? approval.cwd;
+    const uri = pathToFileURL(serverCwd).href;
     try {
       await withWorktreeLock(approval.cwd, async () => {
         if (this.running(id) !== run) throw Error("Stopped");
@@ -290,6 +302,7 @@ export class LanguageServers {
           approval.config,
           (method, params) => {
             if (this.running(id) !== run) return;
+            run.tailwind?.notification(method, params);
             const doc = run.document;
             if (method === "tsserver/request" && run.vue) {
               void run.vue
@@ -316,12 +329,22 @@ export class LanguageServers {
             )
               doc.diagnostics = { revision: ++run.diagnosticRevision, state };
           },
-          (reason) => this.fail(id, run, reason),
+          (reason, frameTooLarge) =>
+            this.fail(
+              id,
+              run,
+              run.tailwind && frameTooLarge
+                ? "tailwindResponseTooLarge"
+                : reason,
+            ),
+          stylesheet === undefined
+            ? undefined
+            : (method, params) =>
+                tailwindClientReply(uri, stylesheet, method, params),
         );
       });
       const peer = run.peer;
       if (!peer || this.running(id) !== run) return run.status;
-      const uri = pathToFileURL(serverCwd).href;
       const workspaceFolders = [{ uri, name: basename(serverCwd) }];
       if (run.vue) {
         const support = await run.vue.initialize({
@@ -341,9 +364,19 @@ export class LanguageServers {
         workspaceFolders,
         capabilities: {
           general: { positionEncodings: ["utf-16"] },
+          ...(stylesheet !== undefined && {
+            workspace: { configuration: true },
+            experimental: { tailwind: { projectDetails: true } },
+          }),
           textDocument: {
             publishDiagnostics: { versionSupport: true },
-            completion: { completionItem: { snippetSupport: !!run.vue } },
+            completion: {
+              completionItem: { snippetSupport: !!run.vue },
+              ...(stylesheet !== undefined && {
+                contextSupport: true,
+                completionList: { itemDefaults: ["data", "editRange"] },
+              }),
+            },
             hover: { contentFormat: ["plaintext"] },
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
@@ -463,7 +496,7 @@ export class LanguageServers {
       throw Error("Worktree changed");
     }
     verifyExecutable(run.approval);
-    verifyAngularProject(run.approval);
+    verifyLanguageServerProject(run.approval);
   }
 
   private closeView(id: string, connection: string, view: number) {
@@ -848,8 +881,10 @@ export class LanguageServers {
     const synced = await this.sync(id, connection, snapshot);
     if (synced !== "synced") return { kind: synced };
     const doc = run.document;
+    let projectSignal: AbortSignal | undefined;
     const current = () =>
       !cancellation?.aborted &&
+      !projectSignal?.aborted &&
       this.running(id) === run &&
       run.document === doc &&
       doc?.view === snapshot.view &&
@@ -867,17 +902,41 @@ export class LanguageServers {
       ...(feature === "references" && {
         context: { includeDeclaration: true },
       }),
+      ...(feature === "completion" &&
+        run.tailwind && {
+          context: { triggerKind: COMPLETION_INVOKED },
+        }),
     };
-    const signal = cancellation
+    let signal = cancellation
       ? AbortSignal.any([doc.controller.signal, cancellation])
       : doc.controller.signal;
+    if (run.tailwind) {
+      // Tailwind can announce initialization even when building the CSS failed.
+      projectSignal = await run.tailwind.wait(signal);
+      if (!current()) return { kind: "stale" };
+      if (projectSignal) signal = AbortSignal.any([signal, projectSignal]);
+      const project =
+        projectSignal === undefined
+          ? undefined
+          : await peer
+              .request("@/tailwindCSS/getProject", params.textDocument, signal)
+              .catch(() => undefined);
+      if (!current()) return { kind: "stale" };
+      if (!activeTailwindV4Project(project)) {
+        this.fail(id, run, "tailwindProjectUnavailable");
+        return { kind: "failed" };
+      }
+    }
     const primaryReply = peer
       .request(`textDocument/${feature}`, params, signal)
       .then((reply) => ({
         reply,
         items:
           feature === "completion"
-            ? completions(reply, doc.lines, query.position, !!run.vue)
+            ? completions(reply, doc.lines, query.position, {
+                snippets: !!run.vue,
+                tailwind: run.tailwind !== undefined,
+              })
             : undefined,
       }));
     const hasVueCompletion =
@@ -934,12 +993,9 @@ export class LanguageServers {
       const items = response?.items ?? [];
       if (semantic !== undefined) {
         const known = new Set(items.map(({ label }) => label));
-        const other = completions(
-          semantic,
-          doc.lines,
-          query.position,
-          true,
-        ).filter(({ label }) => !known.has(label));
+        const other = completions(semantic, doc.lines, query.position, {
+          snippets: true,
+        }).filter(({ label }) => !known.has(label));
         items.unshift(...other);
       }
       return { kind: feature, items };

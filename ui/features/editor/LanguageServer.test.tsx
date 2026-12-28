@@ -229,6 +229,106 @@ async function reviewLaunch() {
   await click("実行内容を確認");
 }
 
+it("Tailwind の CSS と作業ツリーを確認してから起動する", async () => {
+  const tailwind = {
+    executable: "/test/bin/tailwindcss-language-server",
+    args: ["--stdio"],
+    language: "typescriptreact",
+    suffix: ".tsx",
+    tailwindStylesheet: "styles/main.css",
+  };
+  const { invoke } = openEditor({
+    session: "tailwind",
+    path: "Card.tsx",
+    replies: {
+      languageServerPrepare: () => ({ ...preview, config: tailwind }),
+    },
+  });
+
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  fireEvent.click(form.getByRole("checkbox", { name: "Tailwind CSS v4" }));
+  fireEvent.change(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: tailwind.executable },
+    },
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "Tailwind CSS の相対パス" }),
+    {
+      target: { value: tailwind.tailwindStylesheet },
+    },
+  );
+  await click("実行内容を確認", form);
+
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText(tailwind.tailwindStylesheet)).toBeTruthy();
+  expect(confirmation.getByText(preview.cwd)).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "tailwind",
+    tailwind,
+  );
+  expect(invoke.mock.calls.map(([method]) => method)).not.toContain(
+    "languageServerStart",
+  );
+  await click("標準入出力で起動", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "tailwind",
+    preview.token,
+  );
+});
+
+it.each([
+  ["tailwindProjectUnavailable", "Tailwind CSS を初期化できませんでした。"],
+  [
+    "tailwindResponseTooLarge",
+    "Tailwind CSS の応答が 7 MiB を超えたため停止しました。",
+  ],
+  ["changed", "作業ツリー、実行ファイル、または指定した CSS が変わりました。"],
+] as const)(
+  "Tailwind の停止理由 %s を示し、設定から起動し直せる",
+  async (reason, message) => {
+    openEditor({
+      session: "tailwind-failed",
+      path: "index.html",
+      initialStatus: {
+        ...connected,
+        config: {
+          ...config,
+          language: "typescriptreact",
+          suffix: ".tsx",
+          tailwindStylesheet: "styles/main.css",
+        },
+        state: "failed",
+        reason,
+      },
+    });
+    await click("言語サーバー");
+    expect(screen.getByText(message, { exact: false })).toBeTruthy();
+    await click("言語サーバーを設定");
+    const form = within(
+      screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+    );
+    expect(
+      form.getByRole<HTMLInputElement>("checkbox", { name: "Tailwind CSS v4" })
+        .checked,
+    ).toBe(true);
+    expect(
+      form.getByRole<HTMLInputElement>("textbox", {
+        name: "Tailwind CSS の相対パス",
+      }).value,
+    ).toBe("styles/main.css");
+  },
+);
+
 it("Angular の作業範囲を確認画面で示し、許可後にだけ接続する", async () => {
   const angular = {
     executable: "/test/bin/ngserver",
