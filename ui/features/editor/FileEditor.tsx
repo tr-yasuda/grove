@@ -21,6 +21,8 @@ import {
   type IPosition,
 } from "monaco-editor/editor/editor.api.js";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useId,
   useImperativeHandle,
@@ -88,6 +90,8 @@ const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
 let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
+const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
+
 export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
@@ -186,6 +190,8 @@ export function FileEditor(props: FileEditorProps) {
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
   const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const [notebookOpen, setNotebookOpen] = useState(false);
+  const isNotebook = /\.ipynb$/i.test(path);
   const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
@@ -963,6 +969,17 @@ export function FileEditor(props: FileEditorProps) {
             </span>
           </button>
         )}
+        {isNotebook && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={notebookOpen}
+            disabled={waitingForDraft}
+            onClick={() => setNotebookOpen((open) => !open)}
+          >
+            {tr("ノートブックを表示", "Show notebook")}
+          </button>
+        )}
         {isJsonFile && (
           <button
             className={editorAction}
@@ -1188,6 +1205,18 @@ export function FileEditor(props: FileEditorProps) {
             editing.current?.focus();
           }}
         />
+      )}
+      {isNotebook && notebookOpen && !waitingForDraft && (
+        <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
+          <NotebookPanel
+            editorRef={editing}
+            dirty={dirty}
+            close={() => {
+              setNotebookOpen(false);
+              editing.current?.focus();
+            }}
+          />
+        </Suspense>
       )}
       {isJsonFile && jsonPathOpen && !waitingForDraft && (
         <JsonPathPanel
