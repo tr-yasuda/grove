@@ -276,6 +276,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    lombokSource: [
+      sessionId,
+      "../Product.java",
+      crypto.randomUUID(),
+      "",
+      "a".repeat(64),
+    ],
+    cancelLombokSource: ["invalid"],
     javaFileStructure: [
       crypto.randomUUID(),
       "class Example {}",
@@ -297,6 +305,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       sessionId,
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       { path: "Order.java", source: "", directory: "../other" },
+    ],
+    searchJpaRepositoryProperties: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../CustomerRepository.java", source: "" },
     ],
     cancelJpaInspection: ["invalid"],
     checkKotlin: [
@@ -536,6 +549,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     input: [sessionId, 0],
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
+    lombokSource: invalidPath,
     prepareStylelint: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,
@@ -568,6 +582,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
+    searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
@@ -698,6 +713,26 @@ it("Vite の起動確認を対象のセッションに渡す", async () => {
     dispatchDesktopRequest(handlers, "prepareVitePreview", [sessionId]),
   ).resolves.toEqual({ kind: "unavailable" });
   expect(handlers.prepareVitePreview).toHaveBeenCalledWith(sessionId);
+});
+
+it("Lombok は小文字の .java 拡張子を持つ通常のソースパスだけを受け付ける", () => {
+  const preview = vi.spyOn(handlers, "lombokSource");
+  for (const path of [
+    "src/Product.JAVA",
+    "module-info.java",
+    "src/package-info.java",
+    "Product.class",
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "lombokSource", [
+        sessionId,
+        path,
+        crypto.randomUUID(),
+        "",
+        "a".repeat(64),
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（lombokSource）。"));
+  expect(preview).not.toHaveBeenCalled();
 });
 
 it("文字コードを指定する読み込みは対応する文字コードと作業ツリー内のパスを渡す", async () => {

@@ -307,6 +307,8 @@ Linux x64、Node.js 24.24.0、Electron 45.8.2。1万ファイルと履歴1万件
 BENCH_BUSY=1 BENCH_VARIED=1 BENCH_SOAK=1 pnpm --silent run perf:search --ozone-platform=headless --disable-gpu
 ```
 
+`BENCH_BUSY=1` では、4並列中の各操作を `busyTiming` としてCIログに出す。時刻は Electron メインプロセスの起動からのミリ秒で、Shift を押す前、Shift からメインが結果表示を確認するまで、確認した後に分けて記録する。各区間の `mainDelay`、`frameGap`、`longTask` は、それぞれ重なりが最も長いメインのタイマー遅延、レンダラーの `requestAnimationFrame` 呼び出し間隔、レンダラーの長時間タスクを示す。`0` は重なる記録がなかったことを表す。観測できなかった項目や到達しなかった区間は `null` になる。レンダラーの観測は `rendererObservationStartMs` から始まる。`frameGap.partial` が `1` の場合、観測開始から最初の呼び出しまで、または最後の呼び出しから観測終了までの長さを示す。試験が例外を受け取れた場合はそこまでの記録も出す。プロセスが記録の回収前に強制終了するとログは残らない。
+
 単位は ms。各列は3回の中央値と範囲。再表示だけは各回2回、計6回を集計した。p95 の行は各試験の p95 を比較した。
 
 | 操作                                   |                変更前 |                変更後 |
