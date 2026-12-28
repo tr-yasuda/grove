@@ -56,6 +56,7 @@ import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
+import { useCustomElementSearch } from "./CustomElementSearch.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -372,6 +373,18 @@ export function FileEditor(props: FileEditorProps) {
     path,
     after,
     lang === "html" && editable && !checkingDraft && !busy,
+    editing,
+    props.openLocation,
+  );
+  const customElements = useCustomElementSearch(
+    props.session,
+    path,
+    after,
+    lang === "html" &&
+      /\.html?$/i.test(path) &&
+      editable &&
+      !checkingDraft &&
+      !busy,
     editing,
     props.openLocation,
   );
@@ -1270,6 +1283,7 @@ export function FileEditor(props: FileEditorProps) {
             {jpa.toolbar}
             {angularRelated.toolbar}
             {htmlStyle.toolbar}
+            {customElements.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1494,6 +1508,7 @@ export function FileEditor(props: FileEditorProps) {
       {jpa.panel}
       {angularRelated.panel}
       {htmlStyle.panel}
+      {customElements.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (

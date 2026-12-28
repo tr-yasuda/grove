@@ -1,5 +1,6 @@
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
+import { MAX_CUSTOM_ELEMENT_SOURCE_BYTES } from "../modules/editor/customElementContract.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
@@ -356,6 +357,17 @@ const requestSchemas = {
     }),
   ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
+  findCustomElementRegistrations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      source: z.string().max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+      cursor: z.int().min(0).max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+    }),
+  ]),
+  cancelCustomElementSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),

@@ -69,6 +69,8 @@ import { resourceBundleReport } from "../resourceBundles/report.ts";
 import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
+import { findCustomElementRegistrations } from "../editor/customElementSearch.ts";
+import type { CustomElementQuery } from "../editor/customElementContract.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
@@ -97,6 +99,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const activeScans = {
     text: new Map<string, ReadScan>(),
     angular: new Map<string, ReadScan>(),
+    customElement: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
   };
   async function ownedCwd(id: string, signal?: AbortSignal) {
@@ -159,7 +162,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       active.controller.abort();
   }
   async function editorScan<T>(
-    kind: "angular" | "next",
+    kind: Exclude<keyof typeof activeScans, "text">,
     id: string,
     requestId: string | undefined,
     read: (cwd: string, signal: AbortSignal) => Promise<T>,
@@ -175,6 +178,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     for (const active of activeScans.angular.values())
+      active.controller.abort();
+    for (const active of activeScans.customElement.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
   }
@@ -373,6 +378,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelAngularRelatedFiles: (id: string, requestId: string) =>
       cancelScan("angular", id, requestId),
+    findCustomElementRegistrations: (
+      id: string,
+      requestId: string,
+      query: CustomElementQuery,
+    ) =>
+      editorScan("customElement", id, requestId, (cwd, signal) =>
+        findCustomElementRegistrations(cwd, id, query, signal),
+      ),
+    cancelCustomElementSearch: (id: string, requestId: string) =>
+      cancelScan("customElement", id, requestId),
     nextRoutes: (id: string, requestId?: string) =>
       editorScan("next", id, requestId, (cwd, signal) =>
         nextRoutes(cwd, id, signal),
