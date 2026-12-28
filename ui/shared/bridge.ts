@@ -1,3 +1,4 @@
+import type { SpringProjectChoice } from "../../src/modules/springInitializr/requests.ts";
 import type { DesktopOpenTarget } from "../../src/platform/desktopOpen.ts";
 import type { Api } from "../../src/service.ts";
 import type { VitePreviewApi } from "../../src/modules/vitePreview/contract.ts";
@@ -7,6 +8,7 @@ type Calls = Api &
     discardDesktopOpen: () => void;
     pluginCatalog: (location: string) => Promise<string>;
     choose: () => string | undefined;
+    chooseSpringProjectParent: () => SpringProjectChoice | undefined;
     terminal: (
       id: string,
       x: number,

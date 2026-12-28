@@ -14,6 +14,7 @@ import { join } from "node:path";
 import {
   bytecode,
   diagnose,
+  findJavaFxmlDeclarations,
   javaFileStructure,
   springMvcEndpoints,
 } from "../src/modules/java/java.ts";
@@ -364,7 +365,9 @@ test.skipIf(process.platform === "win32")(
     }
     await install('console.error("JVM failed"); process.exitCode = 2;');
     await assert.rejects(diagnose(source), /Java の解析に失敗しました/);
-    await install('process.stdout.write("x".repeat(8 * 1024 * 1024 + 1));');
+    // 出力超過で強制終了する子を Node で動かすと、終了時の V8 計測ファイルが途中で切れる。
+    const oversizedBytes = 8 * 1024 * 1024 + 1;
+    await writeFile(java, `#!/bin/sh\nprintf '%${oversizedBytes}s' x\n`);
     await assert.rejects(diagnose(source), /解析結果が 8 MiB を超えました/);
     for (const body of [
       'console.log("no separator");',
@@ -422,5 +425,44 @@ if (process.argv.includes("--describe-module") && ${version !== undefined}) {
       javaFileStructure(source, "Demo.java"),
       /Java の解析に失敗/,
     );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Java の解析出力が途中で切れたり、クラス宣言が欠けたりすると FXML の位置を返さない",
+  async (context) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "grove-java-fxml-launcher-"),
+    );
+    context.onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    });
+    vi.stubEnv("PATH", directory);
+    const sources = [{ fileName: "Order.java", content: "class Order {}" }];
+    for (const [output, error] of [
+      [
+        "class\t1\t1\tdirect\n",
+        /Java の作業ツリー解析結果を読み取れませんでした/,
+      ],
+      [
+        "method\t2\t1\tsave\tparameterless\n--end-source--\n",
+        /FXML コントローラーの解析結果を読み取れませんでした/,
+      ],
+    ] as const) {
+      await writeFile(
+        join(directory, "java"),
+        `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(output)});\n`,
+        { mode: 0o700 },
+      );
+      await assert.rejects(
+        findJavaFxmlDeclarations(
+          sources,
+          "Order",
+          new AbortController().signal,
+        ),
+        error,
+      );
+    }
   },
 );

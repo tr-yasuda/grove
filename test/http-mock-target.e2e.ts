@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -11,7 +10,10 @@ import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { listenLoopback } from "./fixtures/loopbackServer.ts";
+import { waitWithin } from "./fixtures/waitWithin.ts";
 
+const HTTP_WAIT_TIMEOUT_MS = 5_000;
 const requestPath = "orders.http";
 const route = "/orders?page=2";
 const authorization = "Bearer test-order";
@@ -48,14 +50,18 @@ test("モックに POST を1件届け、使い回されたポートには古い�
   }
   httpReceive.subscribe(record);
   try {
-    await using source = createServer((_, response) => {
-      response.end("元の送信先");
-    });
-    source.listen(0, "127.0.0.1");
-    await once(source, "listening");
-    const address = source.address();
-    assert(address && typeof address !== "string");
-    const fileUrl = `http://127.0.0.1:${address.port}${route}`;
+    await using source = await listenLoopback(
+      createServer((_, response) => {
+        response.end("元の送信先");
+      }),
+      {
+        host: "127.0.0.1",
+        port: 0,
+        timeoutMs: HTTP_WAIT_TIMEOUT_MS,
+        description: "元の HTTP 送信先",
+      },
+    );
+    const fileUrl = `http://127.0.0.1:${source.port}${route}`;
     const requestSource = `POST ${fileUrl}\nAuthorization: ${authorization}\nContent-Type: application/json\n\n${payload}\n`;
 
     await mkdir(repository);
@@ -93,7 +99,7 @@ test("モックに POST を1件届け、使い回されたポートには古い�
         const page = await browser.newPage({
           viewport: { width, height: 810 },
         });
-        page.setDefaultTimeout(5_000);
+        page.setDefaultTimeout(HTTP_WAIT_TIMEOUT_MS);
         page.on("pageerror", (error) => errors.push(error.message));
         await page.exposeFunction(
           "invoke",
@@ -170,7 +176,14 @@ test("モックに POST を1件届け、使い回されたポートには古い�
       assert.equal(order.request.method, "POST");
       assert.equal(order.request.url, route);
       assert.equal(order.request.headers.authorization, authorization);
-      assert.equal(await order.body, payload + "\n");
+      assert.equal(
+        await waitWithin(
+          order.body,
+          HTTP_WAIT_TIMEOUT_MS,
+          "モックに届いた POST の本文を最後まで受信できませんでした。",
+        ),
+        payload + "\n",
+      );
       assert.equal(
         await readFile(join(orders.cwd, requestPath), "utf8"),
         requestSource,
@@ -200,11 +213,18 @@ test("モックに POST を1件届け、使い回されたポートには古い�
       await mockPanel.getByRole("button", { name: "停止する" }).click();
       await mockPanel.getByText("停止中", { exact: true }).waitFor();
 
-      await using replacement = createServer((_, response) => {
-        response.end("モック停止後にポートを使う別のサービス");
-      });
-      replacement.listen(mockPort, "127.0.0.1");
-      await once(replacement, "listening");
+      await using replacement = await listenLoopback(
+        createServer((_, response) => {
+          response.end("モック停止後にポートを使う別のサービス");
+        }),
+        {
+          host: "127.0.0.1",
+          port: mockPort,
+          timeoutMs: HTTP_WAIT_TIMEOUT_MS,
+          description: "モック停止後にポートを使う HTTP サーバー",
+        },
+      );
+      assert.equal(replacement.port, mockPort);
       await englishPanel
         .getByRole("button", { name: "Send one request" })
         .click();
