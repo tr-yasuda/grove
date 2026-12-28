@@ -91,7 +91,7 @@ const dependency = "src/value.ts";
 const savedSource =
   'import { amount } from "@/value";\nconst remaining: number = amount;\nexport { remaining };\n';
 const config =
-  '{"compilerOptions":{"paths":{"@/*":["./src/*"]}},"include":["src/**/*.ts"]}';
+  '{"compilerOptions":{"lib":["es5"],"paths":{"@/*":["./src/*"]}},"include":["src/**/*.ts"]}';
 
 function openDocument({
   path = mainPath,
