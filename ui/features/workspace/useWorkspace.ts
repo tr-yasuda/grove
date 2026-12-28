@@ -694,7 +694,14 @@ export function useWorkspace(scratchOpen = false) {
     }
     if (!canContinue()) return false;
     if (!opened || !location) {
-      report(errors.stale);
+      report(
+        location?.javaSnapshot
+          ? tr(
+              "対象範囲の Java ファイルが変わりました。派生クエリのプロパティを調べ直してください。",
+              "Java files in the search scope changed. Find derived query properties again.",
+            )
+          : errors.stale,
+      );
       return false;
     }
     if ("symbolConfigChanged" in opened) {

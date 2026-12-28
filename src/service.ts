@@ -22,6 +22,7 @@ import { CherryPick } from "./modules/provisioning/cherryPick.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
+import { LombokSources } from "./modules/java/lombokSources.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
@@ -49,6 +50,7 @@ export class Service {
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
+  private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -69,6 +71,7 @@ export class Service {
   ) {
     this.store = new Store(path);
     this.jpa = new JpaInspections(this.store);
+    this.lombok = new LombokSources(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
     this.httpMocks = new HttpMocks(this.store);
@@ -156,6 +159,9 @@ export class Service {
   resetJavaRunRequests() {
     this.javaRuns.resetRequests();
   }
+  cancelLombokSources() {
+    this.lombok.cancelAll();
+  }
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
@@ -221,6 +227,7 @@ export class Service {
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
+      this.lombok.shutdown(),
       this.springMvc.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
@@ -304,6 +311,7 @@ export class Service {
       ...this.eslint.api,
       ...this.stylelint.api,
       ...this.javaRuns.api,
+      ...this.lombok.api,
       ...this.springMvc.api,
       ...this.jpa.api,
       ...this.javaStructure.api,

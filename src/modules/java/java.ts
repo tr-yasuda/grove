@@ -17,6 +17,10 @@ import {
   readJavaStructure,
   type JavaStructureResult,
 } from "./javaStructureParser.ts";
+import {
+  readSpringRepositoryUnit,
+  springRepositoryParser,
+} from "./springRepositoryParser.ts";
 import { beanValidationParser } from "./beanValidationParser.ts";
 
 import {
@@ -33,7 +37,12 @@ const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
 const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してください。";
 
 // Only this constant source is launched. Input.java is passed to javac as data.
-type JavaParseMode = JavaInspectionMode | "spring-mvc" | "structure" | "jpa";
+type JavaParseMode =
+  | JavaInspectionMode
+  | "spring-mvc"
+  | "structure"
+  | "jpa"
+  | "spring-repository";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -51,6 +60,10 @@ const inspectSpringMvc = String.raw`
 const inspectJpa = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new JpaParser(unit, Trees.instance(task).getSourcePositions()).printDeclarations(args.length == 3);
+`;
+const inspectSpringRepository = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) new SpringRepositoryParser(unit, Trees.instance(task).getSourcePositions(), source).printUnit();
 `;
 const inspectStructure = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -86,6 +99,7 @@ const inspectJava = {
   "bean-validation": inspectBeanValidation,
   "spring-mvc": inspectSpringMvc,
   jpa: inspectJpa,
+  "spring-repository": inspectSpringRepository,
   structure: inspectStructure,
 };
 
@@ -142,6 +156,7 @@ ${mode === "spring-mvc" ? springMvcParser : ""}
 ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
+${mode === "spring-repository" ? springRepositoryParser : ""}
 `;
 }
 
@@ -296,9 +311,28 @@ export async function javaJpaProjectDeclarations(
   sources: readonly { content: string; fileName: string }[],
   signal?: AbortSignal,
 ): Promise<JpaResult[]> {
+  return (await parseJavaSources(sources, "jpa", signal)).map(
+    readJpaDeclarations,
+  );
+}
+
+export async function javaSpringRepositorySources(
+  sources: readonly { content: string; fileName: string }[],
+  signal?: AbortSignal,
+) {
+  return (await parseJavaSources(sources, "spring-repository", signal)).map(
+    readSpringRepositoryUnit,
+  );
+}
+
+async function parseJavaSources(
+  sources: readonly { content: string; fileName: string }[],
+  mode: "jpa" | "spring-repository",
+  signal?: AbortSignal,
+) {
   if (!sources.length) return [];
   return inJavaScratchDirectory(async (directory) => {
-    await writeFile(join(directory, "GroveParser.java"), parser("jpa"));
+    await writeFile(join(directory, "GroveParser.java"), parser(mode));
     for (const [index, { content, fileName }] of sources.entries()) {
       signal?.throwIfAborted();
       const sourceDirectory = join(directory, String(index));
@@ -312,13 +346,13 @@ export async function javaJpaProjectDeclarations(
     signal?.throwIfAborted();
     const output = await runJavaAnalysis(
       directory,
-      ["GroveParser.java", "en", "jpa", String(sources.length)],
+      ["GroveParser.java", "en", mode, String(sources.length)],
       signal,
     );
     const results = output.split(/^--end-source--\r?\n/gm);
     if (results.pop() !== "" || results.length !== sources.length)
-      throw Error("JPA の作業ツリー解析結果を読み取れませんでした。");
-    return results.map(readJpaDeclarations);
+      throw Error("作業ツリーの Java 解析結果を読み取れませんでした。");
+    return results;
   });
 }
 
