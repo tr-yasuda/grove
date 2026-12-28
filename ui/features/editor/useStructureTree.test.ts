@@ -7,26 +7,32 @@ import { jsxStructure } from "./jsxStructure.ts";
 import { MAX_JSX_STRUCTURE_DEPTH } from "./jsxStructureLimits.ts";
 import { useStructureTree } from "./useStructureTree.ts";
 
-const { load, loadJsx } = vi.hoisted(() => ({
+const { load, loadJsx, workerRegistration } = vi.hoisted(() => ({
   load: vi.fn<(uri: string) => Promise<unknown>>(),
   loadJsx: vi.fn<(uri: string) => Promise<unknown>>(),
+  workerRegistration: vi.fn<(language: string) => Promise<void>>(),
 }));
 vi.mock("monaco-editor/languages/features/typescript/register.js", () => {
-  const getWorker = async () => async () => ({
-    getNavigationTree: load,
-    getJsxStructure: loadJsx,
-  });
-  return { getTypeScriptWorker: getWorker, getJavaScriptWorker: getWorker };
+  const getWorker = async (language: string) => {
+    await workerRegistration(language);
+    return async () => ({ getNavigationTree: load, getJsxStructure: loadJsx });
+  };
+  return {
+    getTypeScriptWorker: () => getWorker("typescript"),
+    getJavaScriptWorker: () => getWorker("javascript"),
+  };
 });
 
 beforeEach(() => {
   loadJsx.mockResolvedValue([]);
+  workerRegistration.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   cleanup();
   load.mockReset();
   loadJsx.mockReset();
+  workerRegistration.mockReset();
   vi.useRealTimers();
 });
 
@@ -245,3 +251,42 @@ it.each([
     expect(result.current.cursorPath.map(({ name }) => name)).toEqual(["View"]);
   },
 );
+
+it.each([
+  ["typescript", "TypeScript", "Wallet.tsx"],
+  ["javascript", "JavaScript", "Wallet.jsx"],
+] as const)(
+  "%s の初回表示で言語サービスが起動中なら登録を待って JSX を表示する",
+  async (language, workerName, path) => {
+    const source = "function Wallet() { return <strong />; }";
+    workerRegistration.mockRejectedValueOnce(`${workerName} not registered!`);
+    load.mockResolvedValue(declarations("Wallet", source.length, "function"));
+    loadJsx.mockResolvedValue(jsxStructure(path, source));
+    const openedEditor = editorStub(language, path, source.length);
+    const editorRef = { current: openedEditor.pane };
+    const { result } = renderHook(() => useStructureTree(editorRef, 0));
+
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({
+        status: "ready",
+        symbols: [{ name: "Wallet", children: [{ name: "<strong>" }] }],
+      }),
+    );
+    expect(workerRegistration.mock.calls).toEqual([[language], [language]]);
+  },
+);
+
+it("言語サービスが登録されない場合は待ち時間の上限で停止する", async () => {
+  vi.useFakeTimers();
+  workerRegistration.mockRejectedValue("TypeScript not registered!");
+  const openedEditor = editorStub("typescript", "Wallet.tsx");
+  const editorRef = { current: openedEditor.pane };
+  const { result } = renderHook(() => useStructureTree(editorRef, 0));
+
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(result.current.state.status).toBe("failed");
+  const attempts = workerRegistration.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(workerRegistration).toHaveBeenCalledTimes(attempts);
+  expect(load).not.toHaveBeenCalled();
+});

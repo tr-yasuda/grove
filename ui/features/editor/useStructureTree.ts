@@ -21,6 +21,7 @@ declare module "monaco-editor/languages/features/typescript/register.js" {
 
 const REFRESH_DEBOUNCE_MS = 150;
 const WORKER_DEADLINE_MS = 5_000;
+const WORKER_REGISTRATION_RETRY_MS = 50;
 const noPath: readonly StructureSymbol[] = [];
 
 export type DocumentSymbolReader = (
@@ -37,6 +38,27 @@ type StructureSnapshot = {
   readDocumentSymbols?: DocumentSymbolReader;
 };
 type StructureState = { status: "loading" | "failed" } | StructureSnapshot;
+
+async function waitForStructureWorker(
+  isTypeScript: boolean,
+  isCurrent: () => boolean,
+) {
+  const getWorker = isTypeScript ? getTypeScriptWorker : getJavaScriptWorker;
+  const notRegistered = isTypeScript
+    ? "TypeScript not registered!"
+    : "JavaScript not registered!";
+  while (isCurrent()) {
+    try {
+      return await getWorker();
+    } catch (error) {
+      // Monaco 0.58 can reject before it finishes registering the first model's language service.
+      if (error !== notRegistered) throw error;
+      await new Promise((resolve) =>
+        setTimeout(resolve, WORKER_REGISTRATION_RETRY_MS),
+      );
+    }
+  }
+}
 
 export function useStructureTree(
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>,
@@ -125,10 +147,8 @@ export function useStructureTree(
           );
         } else {
           const isTypeScript = model.getLanguageId() === "typescript";
-          const worker = isTypeScript
-            ? await getTypeScriptWorker()
-            : await getJavaScriptWorker();
-          if (!isCurrent()) return;
+          const worker = await waitForStructureWorker(isTypeScript, isCurrent);
+          if (!worker || !isCurrent()) return;
           const client = await worker(model.uri);
           if (!isCurrent()) return;
           const path = model.uri.toString();
