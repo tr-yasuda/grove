@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { _electron as electron, type Page } from "playwright";
 import type { Session } from "../src/store.ts";
+import { acquireProfile } from "../src/persistence/lease.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -123,6 +124,14 @@ try {
     await capture(page, "cli-open-ja.png");
     await page.keyboard.insertText("CLI_MARK");
     await lines.filter({ hasText: "CLI_MARKnext" }).waitFor();
+
+    const existingWindow = await app.firstWindow();
+    await open(second.cwd, []);
+    assert.deepEqual(app.windows(), [existingWindow]);
+    await lines.filter({ hasText: "CLI_MARKnext" }).waitFor();
+    const unexpectedLease = acquireProfile(join(profile, "grove.lock.sqlite"));
+    unexpectedLease?.();
+    assert.equal(unexpectedLease, undefined);
 
     await open(second.cwd, ["open", "--", filename]);
     await page.getByText(/編集中のファイルを保存してから、端末で/).waitFor();

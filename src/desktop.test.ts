@@ -30,6 +30,7 @@ const desktop = vi.hoisted(() => ({
   handle: vi.fn(),
   exit: vi.fn(),
   startupError: vi.fn(),
+  requestSingleInstanceLock: vi.fn(() => true),
   openDialog: vi.fn<() => { canceled: boolean; filePaths: string[] }>(),
   flush: vi.fn(),
   menu: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("electron", async () => {
   const app = Object.assign(new EventEmitter(), {
     whenReady: async () => {},
     exit: desktop.exit,
+    requestSingleInstanceLock: desktop.requestSingleInstanceLock,
     getPath: desktop.userData,
     quit() {
       app.emit("quit");
@@ -713,7 +715,7 @@ it("Vite の終了が未確認でも利用者が選んだ場合に終了する",
   }
 });
 
-it("同じプロファイルの二重起動では先に開いた作業を保持し、理由を示して後発だけが終了する", async () => {
+it("Electron の単一インスタンスを取得しても、同じプロファイルを開いているプロセスがあれば後発だけが理由を示して終了する", async () => {
   const directory = mkdtempSync(join(tmpdir(), "grove-second-window-"));
   const lock = join(directory, "grove.lock.sqlite");
   const release = acquireProfile(lock);
@@ -721,8 +723,15 @@ it("同じプロファイルの二重起動では先に開いた作業を保持�
     expect(release).toBeDefined();
     desktop.userData.mockReturnValue(directory);
     desktop.load.mockClear();
+    desktop.exit.mockClear();
+    desktop.startupError.mockClear();
     await import("./main.ts");
-    await vi.waitFor(() => expect(desktop.exit).toHaveBeenCalledWith(1));
+    await vi.waitFor(() =>
+      expect(desktop.exit).toHaveBeenCalledExactlyOnceWith(1),
+    );
+    expect(desktop.requestSingleInstanceLock).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+    );
     expect(desktop.startupError).toHaveBeenCalledWith(
       "Grove を起動できませんでした",
       expect.stringContaining("別の Grove ウィンドウ"),
