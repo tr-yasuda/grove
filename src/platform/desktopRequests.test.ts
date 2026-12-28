@@ -35,6 +35,7 @@ const handlers = {
   setDialogLanguage: vi.fn(),
   pluginCatalog: vi.fn(async () => "[]"),
   choose: vi.fn(async () => undefined),
+  chooseSpringProjectParent: vi.fn(async () => undefined),
   terminalDrained: vi.fn(),
   input: vi.fn(),
   terminal: vi.fn(async () => {}),
@@ -169,6 +170,20 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reloadRenderer: ["https://example.invalid/"],
     setDialogLanguage: ["unknown"],
     choose: [false],
+    chooseSpringProjectParent: ["/existing"],
+    springProjectStatus: [false],
+    dismissSpringProjectResult: [false],
+    springInitializrOptions: ["https://example.invalid"],
+    createSpringProject: [
+      {
+        parentId: crypto.randomUUID(),
+        artifactId: "../existing",
+        groupId: "com.example",
+        bootVersion: "4.2.1",
+        javaVersion: "21",
+        dependencies: ["web"],
+      },
+    ],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
     composeConfig: [

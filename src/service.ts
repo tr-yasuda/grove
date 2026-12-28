@@ -1,3 +1,6 @@
+import { SpringProjects } from "./modules/springInitializr/requests.ts";
+import type { SpringProjectRequest } from "./modules/springInitializr/request.ts";
+import { springInitializrOptions } from "./modules/springInitializr/client.ts";
 import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
@@ -40,6 +43,7 @@ import { GitHistoryReads } from "./modules/workspace/gitHistory.ts";
 import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
+  readonly springProjects = new SpringProjects();
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
   private readonly httpMocks: HttpMocks;
@@ -434,6 +438,13 @@ export class Service {
       },
       forkHistory: (id: string, cursor?: number) =>
         forkHistory(this.store, id, cursor),
+      springInitializrOptions,
+      springProjectStatus: () => this.springProjects.view(),
+      dismissSpringProjectResult: () => this.springProjects.dismiss(),
+      createSpringProject: (request: SpringProjectRequest) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        return this.springProjects.create(request);
+      },
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),
