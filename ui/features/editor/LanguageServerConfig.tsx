@@ -29,6 +29,10 @@ export function ConfigureLanguageServer({
   const [args, setArgs] = useState(JSON.stringify(defaults.args));
   const [language, setLanguage] = useState(defaults.language);
   const [suffix, setSuffix] = useState(defaults.suffix);
+  const [angular, setAngular] = useState(defaults.angularProject !== undefined);
+  const [angularProject, setAngularProject] = useState(
+    defaults.angularProject ?? ".",
+  );
   const [invalidArgs, setInvalidArgs] = useState(false);
   const confirmation = tr(
     "言語サーバーの起動を確認",
@@ -45,6 +49,10 @@ export function ConfigureLanguageServer({
   );
   const languageLabel = tr("LSP 言語 ID", "LSP language ID");
   const suffixLabel = tr("ファイル名の末尾", "File suffix");
+  const angularProjectLabel = tr(
+    "Angular プロジェクトの相対パス",
+    "Angular project relative path",
+  );
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,13 +64,20 @@ export function ConfigureLanguageServer({
       )
         throw Error("Invalid arguments");
       setInvalidArgs(false);
-      prepare({ executable, args: parsed, language, suffix });
+      prepare({
+        executable,
+        args: parsed,
+        ...(angular
+          ? { language: "typescript", suffix: ".ts", angularProject }
+          : { language, suffix }),
+      });
     } catch {
       setInvalidArgs(true);
     }
   }
 
-  if (preview)
+  if (preview) {
+    const scope = preview.config.angularProject;
     return (
       <Modal key="confirm" title={confirmation} close={close}>
         <section className="dialog max-w-[calc(100vw-1.5rem)]">
@@ -78,8 +93,18 @@ export function ConfigureLanguageServer({
               [tr("作業ツリー", "Worktree"), preview.cwd],
               [executableLabel, preview.config.executable],
               [argumentsLabel, JSON.stringify(preview.config.args)],
-              [languageLabel, preview.config.language],
-              [suffixLabel, preview.config.suffix],
+              ...(scope === undefined
+                ? [
+                    [languageLabel, preview.config.language],
+                    [suffixLabel, preview.config.suffix],
+                  ]
+                : [
+                    [angularProjectLabel, scope],
+                    [
+                      tr("対象ファイル", "Files"),
+                      "TypeScript (.ts) / HTML (.html)",
+                    ],
+                  ]),
             ].map(([label, value]) => (
               <div key={label}>
                 <dt className="text-xs text-[#a8b6ae]">{label}</dt>
@@ -104,6 +129,7 @@ export function ConfigureLanguageServer({
         </section>
       </Modal>
     );
+  }
 
   return (
     <Modal title={configurationTitle()} close={close}>
@@ -129,24 +155,47 @@ export function ConfigureLanguageServer({
               onChange={(event) => setArgs(event.target.value)}
             />
           </label>
-          <label className="grid min-w-0 gap-1">
-            {languageLabel}
+          <label className="flex items-center gap-2">
             <input
-              required
+              type="checkbox"
+              checked={angular}
               disabled={busy}
-              value={language}
-              onChange={(event) => setLanguage(event.target.value)}
+              onChange={(event) => setAngular(event.target.checked)}
             />
+            Angular Language Service
           </label>
-          <label className="grid min-w-0 gap-1">
-            {suffixLabel}
-            <input
-              required
-              disabled={busy}
-              value={suffix}
-              onChange={(event) => setSuffix(event.target.value)}
-            />
-          </label>
+          {angular ? (
+            <label className="grid min-w-0 gap-1">
+              {angularProjectLabel}
+              <input
+                required
+                disabled={busy}
+                value={angularProject}
+                onChange={(event) => setAngularProject(event.target.value)}
+              />
+            </label>
+          ) : (
+            <>
+              <label className="grid min-w-0 gap-1">
+                {languageLabel}
+                <input
+                  required
+                  disabled={busy}
+                  value={language}
+                  onChange={(event) => setLanguage(event.target.value)}
+                />
+              </label>
+              <label className="grid min-w-0 gap-1">
+                {suffixLabel}
+                <input
+                  required
+                  disabled={busy}
+                  value={suffix}
+                  onChange={(event) => setSuffix(event.target.value)}
+                />
+              </label>
+            </>
+          )}
         </div>
         {(invalidArgs || error) && (
           <p role="alert">

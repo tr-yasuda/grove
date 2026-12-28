@@ -43,6 +43,7 @@ export type Approval = {
   checkout: string;
   requestedExecutable: string;
   executableVersion: string;
+  angularProject?: { cwd: string; identity: string };
   config: LanguageServerConfig;
   expires: number;
 };
@@ -55,7 +56,12 @@ export async function prepareApproval(
 ): Promise<Approval> {
   const checkout = await verifyCheckout(session);
   const executable = executableIdentity(config.executable);
+  const project =
+    config.angularProject && resolve(session.cwd, config.angularProject);
   return {
+    ...(project && {
+      angularProject: { cwd: project, identity: checkoutIdentity(project) },
+    }),
     token: randomUUID(),
     cwd: session.cwd,
     checkout,
@@ -74,6 +80,7 @@ export async function verifyApproval(session: Session, approval: Approval) {
   )
     throw Error("Worktree changed");
   verifyExecutable(approval);
+  verifyAngularProject(approval);
 }
 
 export function verifyExecutable(approval: Approval) {
@@ -83,4 +90,12 @@ export function verifyExecutable(approval: Approval) {
     executable.identity !== approval.executableVersion
   )
     throw Error("Executable changed");
+}
+
+export function verifyAngularProject({ angularProject }: Approval) {
+  if (
+    angularProject &&
+    checkoutIdentity(angularProject.cwd) !== angularProject.identity
+  )
+    throw Error("Angular project changed");
 }

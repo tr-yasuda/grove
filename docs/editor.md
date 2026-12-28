@@ -429,6 +429,20 @@ Linux で同じ経路を確認するには、Go と gopls を導入し、Grove �
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
 
+## Angular テンプレートを補完して定義・参照を調べる
+
+Angular と TypeScript を導入済みのプロジェクトで、対応する [Angular Language Service](https://angular.dev/tools/language-service) の `@angular/language-server` を用意します。Grove を起動する環境の PATH に Node.js を入れてください。[Angular の対応バージョン](https://angular.dev/reference/versions)
+
+1. 作業ツリーの外部テンプレート `.html` またはインラインテンプレートを含む `.ts` を開き、**言語サーバー** → **言語サーバーを設定** → **Angular Language Service** を選びます。
+2. **Angular プロジェクトの相対パス** に、作業ツリーから見たプロジェクトのディレクトリーを入力します。作業ツリーのルートを使う場合は `.` を入力します。
+3. `ngserver` の絶対パスを入力します。**引数（JSON 文字列の配列）** には、たとえば `["--stdio", "--tsProbeLocations", "/work/project/node_modules", "--ngProbeLocations", "/work/project/node_modules"]` を入力します。2つの場所には、導入した TypeScript と `@angular/language-service` をそれぞれ解決できるディレクトリーの絶対パスを指定します。[Angular Language Service の起動オプション](https://github.com/angular/angular/blob/main/vscode-ng-language-service/server/src/cmdline_utils.ts)
+4. **実行内容を確認** を選びます。作業ツリー、Angular プロジェクト、実行ファイルと引数を確認し、対象とプログラムを信頼できる場合は **標準入出力で起動** を選びます。
+5. テンプレート内の式にカーソルを置いて **補完を表示**、**定義を検索**、**参照を検索** を選びます。移動先が別ファイルの場合は現在の本文を保存してから結果を選びます。
+
+外部 HTML では、選択したプロジェクト内のコンポーネントが `templateUrl` で使っているとサーバーが回答したファイルの本文を同期します。選択したディレクトリーの外と、配下にある別の `package.json` で始まるパッケージは、同期と移動先の対象外です。HTML を開いている間に使用元の TypeScript ファイルが変更された場合は、Grove が本文の同期を止めます。対象を確認できないと表示された場合は、選んだプロジェクトと `tsconfig.json` を確認し、テンプレートを開き直してください。文書の版が含まれない診断では、版が付いていない旨を表示し、診断の位置は表示しません。
+
+実サーバーで画面を検証するには、Grove をビルドした後、`GROVE_NGSERVER=/absolute/path/to/ngserver GROVE_ANGULAR_NODE_MODULES=/absolute/path/to/node_modules node --test test/angular-language-server.e2e.ts` を実行します。ディレクトリーには Angular Core、Angular Language Service と TypeScript が必要です。22.3.4 の `ngserver` と Angular Core、6.0.3 の TypeScript で検証しています。環境変数 `GROVE_ANGULAR_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
+
 ## Spring Boot の設定を補完する
 
 1. 作業ツリーで `application.properties` または `application-dev.properties` などを開きます。
