@@ -83,19 +83,33 @@ export async function start() {
   const service = new Service(
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
+    async () => {
+      const choice = await dialog.showOpenDialog(win, {
+        title: dialogText("JFR 記録を選択"),
+        defaultPath: app.getPath("downloads"),
+        buttonLabel: dialogText("選択"),
+        properties: ["openFile"],
+        filters: [{ name: "JFR", extensions: ["jfr"] }],
+      });
+      return choice.canceled ? undefined : choice.filePaths[0];
+    },
   );
   const vitePreviews = new VitePreviews(service.store, createVitePreviewWindow);
   function resetRendererRequests() {
     vitePreviews.cancelAll();
-    service.cancelEslintChecks();
+    service.cancelGitHistoryReads();
+    service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
     service.cancelKotlinChecks();
+    service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
+    void service.resetHttpMocks();
     service.resetReplacementPreview();
     service.resetGradleConfirmation();
+    service.cancelReviewCoverage();
     service.cancelComposeRequests();
     service.resetLanguageServers();
   }
@@ -114,6 +128,7 @@ export async function start() {
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
       service.resetGradleConfirmation();
+      service.cancelReviewCoverage();
       return win.loadURL(url);
     },
     setDialogLanguage: (locale: "en" | "ja") => {
@@ -181,7 +196,8 @@ export async function start() {
     service.tasks.size > 0 ||
     service.hasJavaRuns ||
     service.hasActiveNodeRuns ||
-    vitePreviews.active;
+    vitePreviews.active ||
+    service.hasActiveReviewCoverage;
   win.on("close", (e) => {
     const running = hasRunningTasks();
     discardKnownOutcomes = !running && service.hasPendingOutcomes;

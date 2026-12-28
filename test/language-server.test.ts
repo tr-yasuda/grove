@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -12,11 +13,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi, type TestContext } from "vitest";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { quintLines } from "../specs/quintCli.ts";
 import { z } from "zod";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { deferred } from "./deferred.ts";
 
 const path = "example.go";
 const saved = "package example\n";
@@ -120,7 +123,20 @@ test("選んだ作業ツリーで確認後にだけ言語サーバーを起動�
   assert.equal(await request("languageServerStatus", session.id), undefined);
 });
 
-async function installServer(root: string, body: string) {
+const usualCapabilities = {
+  textDocumentSync: { openClose: true, change: 2, save: { includeText: true } },
+  hoverProvider: true,
+  definitionProvider: true,
+  referencesProvider: true,
+  completionProvider: {},
+};
+
+async function installServer(
+  root: string,
+  body: string,
+  initialization: unknown = { capabilities: usualCapabilities },
+  waitForInitializeRelease = false,
+) {
   const executable = join(root, "language-server");
   await writeFile(
     executable,
@@ -153,11 +169,19 @@ process.stdin.on("data", (bytes) => {
     const { id, method, params, result } = JSON.parse(pending.subarray(boundary + 4, boundary + 4 + size));
     pending = pending.subarray(boundary + 4 + size);
     if (method === "initialize") {
-      answer(id, { capabilities: {
-        textDocumentSync: { openClose: true, change: 2, save: { includeText: true } },
-        hoverProvider: true, definitionProvider: true, referencesProvider: true,
-        completionProvider: {},
-      } });
+      const documentSymbols = process.argv[3] === "document-symbols";
+      if (documentSymbols)
+        fs.writeFileSync(marker, JSON.stringify(params.capabilities.textDocument.documentSymbol ?? {}));
+      const capabilities = ${JSON.stringify(initialization)};
+      if (documentSymbols) capabilities.capabilities.documentSymbolProvider = { label: "Declarations" };
+      if (${waitForInitializeRelease}) {
+        fs.writeFileSync(marker + "-initializing", "waiting");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(marker + "-release")) return;
+          clearInterval(timer);
+          answer(id, capabilities);
+        }, 10);
+      } else answer(id, capabilities);
     } else if (method === "shutdown") {
       if (process.argv[3] === "slow-shutdown")
         setTimeout(() => answer(id, null), 200);
@@ -196,6 +220,558 @@ async function connect(
   assert.equal(connection.state, "connected", JSON.stringify(connection));
   return connection.id;
 }
+
+test.skipIf(process.platform === "win32")(
+  "接続は4件までに制限し、期限切れの確認を片付けてから再試行できる",
+  async (context) => {
+    const { root, repo, service, session } = await fixture(context);
+    const { config } = await installServer(root, "");
+    const api = service.api;
+    const sessions = [session];
+    for (const name of ["二件目", "三件目", "四件目", "五件目"]) {
+      sessions.push(await api.create(repo, name));
+    }
+    const [first, second, third, fourth, fifth] = sessions.map(({ id }) => id);
+    const ids = [first, second, third, fourth];
+    const expired = await Promise.all(
+      ids.map((id) => api.languageServerPrepare(id, config)),
+    );
+    await assert.rejects(
+      api.languageServerPrepare(fifth, config),
+      /Language server limit/,
+    );
+    try {
+      vi.setSystemTime(Date.now() + 120_001);
+      const gained = await api.languageServerPrepare(fifth, config);
+      await assert.rejects(
+        api.languageServerStart(first, expired[0].token),
+        /Approval expired/,
+      );
+      const connected: string[] = [];
+      for (const id of ids) connected.push(await connect(service, id, config));
+      await assert.rejects(
+        api.languageServerStart(fifth, gained.token),
+        /Language server limit/,
+      );
+      assert.equal(api.languageServerStatus(fifth), undefined);
+      assert.equal(await api.languageServerStop(first, connected[0]), true);
+      await assert.rejects(
+        api.languageServerStart(fifth, gained.token),
+        /Approval expired/,
+      );
+      const fresh = await connect(service, fifth, config);
+      assert.equal(api.languageServerStatus(fifth)?.id, fresh);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+  15_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "画面を再読込すると作業ツリーの読み取りを待つ接続確認を取り消す",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(root, "");
+    const release = deferred<void>();
+    const queued = withWorktreeLock(session.cwd, () => release.promise);
+    const pending = service.api.languageServerPrepare(session.id, config);
+    try {
+      service.resetLanguageServers();
+      release.resolve();
+      await assert.rejects(pending, /Approval expired/);
+    } finally {
+      release.resolve();
+      await queued;
+    }
+    const connection = await connect(service, session.id, config);
+    assert.equal(service.api.languageServerStatus(session.id)?.id, connection);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "初期化中に実行ファイルが差し替わった場合は接続を公開しない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config, executable } = await installServer(
+      root,
+      'if (method === "initialized") fs.writeFileSync(marker, "initialized");',
+      { capabilities: usualCapabilities },
+      true,
+    );
+    const api = service.api;
+    const review = await api.languageServerPrepare(session.id, config);
+    const pending = api.languageServerStart(session.id, review.token);
+    await vi.waitFor(async () =>
+      assert.equal(
+        await readFile(config.args[0] + "-initializing", "utf8"),
+        "waiting",
+      ),
+    );
+    await writeFile(executable, "\n// updated executable", { flag: "a" });
+    await writeFile(config.args[0] + "-release", "");
+    const result = await pending;
+    assert.equal(result.state, "failed");
+    assert.equal(result.reason, "changed");
+    await assert.rejects(readFile(config.args[0]), { code: "ENOENT" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "接続後の作業ツリーと実行ファイルを照合し、差し替え後は本文と診断を扱わない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const api = service.api;
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/didOpen") send({
+        method: "textDocument/publishDiagnostics",
+        params: { uri: params.textDocument.uri, version: params.textDocument.version, diagnostics: [{ range, message: "確認済みの診断" }] },
+      });
+    `,
+    );
+    const snapshot = { path, view: 1, version: 1, text: saved };
+    const checked = await connect(service, session.id, config);
+    const original = await mkdtemp(join(root, "original-"));
+    await rename(session.cwd, join(original, "checkout"));
+    try {
+      await mkdir(session.cwd);
+      const stale = api.languageServerStatus(session.id);
+      assert.equal(stale?.state, "failed");
+      assert.equal(stale.reason, "changed");
+    } finally {
+      await rm(session.cwd, { recursive: true, force: true });
+      await rename(join(original, "checkout"), session.cwd);
+      await api.languageServerStop(session.id, checked);
+    }
+
+    for (const action of ["sync", "diagnostics"] as const) {
+      const connection = await connect(service, session.id, config);
+      assert.equal(
+        await api.languageServerSync(session.id, connection, snapshot),
+        "synced",
+      );
+      await vi.waitFor(async () => {
+        assert.equal(
+          (await api.languageServerDiagnostics(session.id, connection, 1, 1, 0))
+            ?.state.kind,
+          "results",
+        );
+      });
+      await writeFile(config.executable, "\n// updated executable", {
+        flag: "a",
+      });
+      if (action === "sync") {
+        assert.equal(
+          await api.languageServerSync(session.id, connection, {
+            ...snapshot,
+            version: 2,
+            text: "package draft\n",
+          }),
+          "failed",
+        );
+      } else {
+        assert.equal(
+          await api.languageServerDiagnostics(session.id, connection, 1, 1, 0),
+          undefined,
+        );
+      }
+      const stale = api.languageServerStatus(session.id);
+      assert.equal(stale?.state, "failed");
+      assert.equal(stale.reason, "changed");
+      assert.equal(await api.languageServerStop(session.id, connection), true);
+    }
+  },
+  15_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "開くファイルを切り替えると以前の文書を閉じ、補完を現在の文書だけに返す",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/didOpen") {
+        fs.appendFileSync(marker, "open " + path.basename(new URL(params.textDocument.uri).pathname) + "\\n");
+        send({method: "window/logMessage", params: {type: 3, message: "ready"}});
+      }
+      if (method === "textDocument/didClose") fs.appendFileSync(marker, "close " + path.basename(new URL(params.textDocument.uri).pathname) + "\\n");
+      if (method === "textDocument/completion") answer(id, [{ label: "visible", insertText: "variable" }, { label: "snippet", insertTextFormat: 2 }]);
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, config);
+    const second = "next.go";
+    await writeFile(join(session.cwd, second), "package next\n");
+    const first = { path, view: 1, version: 2, text: saved };
+    const next = { path: second, view: 2, version: 1, text: "package dirty\n" };
+    assert.equal(
+      await api.languageServerSync(session.id, connection, first),
+      "synced",
+    );
+    assert.deepEqual(
+      await api.languageServerQuery(
+        session.id,
+        connection,
+        next,
+        "completion",
+        { line: 0, character: 0 },
+        crypto.randomUUID(),
+      ),
+      {
+        kind: "completion",
+        items: [
+          {
+            label: "visible",
+            text: "variable",
+            detail: undefined,
+            range: undefined,
+          },
+        ],
+      },
+    );
+    assert.equal(
+      await readFile(config.args[0], "utf8"),
+      "open example.go\nclose example.go\nopen next.go\n",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, connection, first),
+      "stale",
+    );
+    assert.equal(
+      await api.languageServerDiagnostics(session.id, connection, 2, 1, 0),
+      undefined,
+    );
+    assert.deepEqual(
+      await api.languageServerQuery(
+        session.id,
+        crypto.randomUUID(),
+        next,
+        "completion",
+        { line: 0, character: 0 },
+        crypto.randomUUID(),
+      ),
+      { kind: "stale" },
+    );
+    assert.equal(
+      await readFile(join(session.cwd, second), "utf8"),
+      "package next\n",
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "閉じたファイルの移動先には保存版と行列を付け、本文上限を超える移動先を除く",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const closed = "closed.go";
+    const omitted = "omitted.go";
+    const source = "\uFEFF🌱abc\r\n" + " ".repeat(8 * 1024 * 1024 - 12);
+    await writeFile(join(session.cwd, closed), source);
+    await writeFile(join(session.cwd, omitted), "package big\n");
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/definition") answer(id, [
+        { uri: pathToFileURL(path.join(process.cwd(), ${JSON.stringify(closed)})).href, range },
+        { uri: pathToFileURL(path.join(process.cwd(), ${JSON.stringify(omitted)})).href, range },
+        { uri: pathToFileURL(path.join(process.cwd(), ${JSON.stringify(closed)})).href,
+          range: {start: {line: 0, character: 1}, end: {line: 0, character: 2}} },
+      ]);
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, config);
+    const result = await api.languageServerQuery(
+      session.id,
+      connection,
+      { path, view: 1, version: 1, text: saved },
+      "definition",
+      { line: 0, character: 0 },
+    );
+    assert.deepEqual(result, {
+      kind: "definition",
+      excluded: true,
+      targets: [
+        {
+          path: closed,
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 5 },
+          },
+          version: createHash("sha256").update(source).digest("hex"),
+        },
+      ],
+    });
+  },
+  15_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "保存通知は大きすぎる本文を送らず、同期後に実行ファイルが変わったときも送らない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/didSave") fs.writeFileSync(marker, "saved");
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, config);
+    const snapshot = { path, view: 1, version: 1, text: saved };
+    await writeFile(join(session.cwd, path), "a".repeat(1024 * 1024 + 4));
+    assert.equal(
+      await api.languageServerSaved(session.id, connection, snapshot),
+      false,
+    );
+    assert.equal(api.languageServerStatus(session.id)?.state, "connected");
+    await writeFile(join(session.cwd, path), saved);
+    const saving = api.languageServerSaved(session.id, connection, snapshot);
+    const replacement = withWorktreeLock(session.cwd, () =>
+      writeFile(config.executable, "\n// updated executable", { flag: "a" }),
+    );
+    await replacement;
+    assert.equal(await saving, false);
+    const stale = api.languageServerStatus(session.id);
+    assert.equal(stale?.state, "failed");
+    assert.equal(stale.reason, "changed");
+    await assert.rejects(readFile(config.args[0]), { code: "ENOENT" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "言語サーバーが対応しない位置形式と初期化応答の不正を区別し、次の接続を妨げない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    for (const [initialization, reason] of [
+      [
+        { capabilities: { textDocumentSync: 1, positionEncoding: "utf-8" } },
+        "unsupported",
+      ],
+      [{ capabilities: { textDocumentSync: "full" } }, "protocol"],
+    ] as const) {
+      const { config } = await installServer(root, "", initialization);
+      const approval = await service.api.languageServerPrepare(
+        session.id,
+        config,
+      );
+      const status = await service.api.languageServerStart(
+        session.id,
+        approval.token,
+      );
+      assert.equal(status.state, "failed");
+      assert.equal(status.reason, reason);
+      assert.deepEqual(service.api.languageServerStatus(session.id), status);
+    }
+    const { config } = await installServer(root, "");
+    const id = await connect(service, session.id, config);
+    assert.equal(service.api.languageServerStatus(session.id)?.id, id);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "同じ作業ツリーの確認は2分で失効し、新しい確認でだけ接続できる",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(root, "");
+    const { languageServerPrepare, languageServerStart } = service.api;
+    const approval = await languageServerPrepare(session.id, config);
+    try {
+      vi.setSystemTime(Date.now() + 120_001);
+      const expired = await languageServerStart(session.id, approval.token);
+      assert.equal(expired.state, "failed");
+      assert.equal(expired.reason, "changed");
+      const another = await languageServerPrepare(session.id, config);
+      assert.notEqual(another.token, approval.token);
+      assert.equal(
+        (await languageServerStart(session.id, another.token)).state,
+        "connected",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "全体同期のサーバーには未保存の全文だけを渡し、通知設定と対象拡張子を守る",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `
+      fs.appendFileSync(marker, JSON.stringify({method, params}) + "\\n");
+      if (method === "textDocument/hover") answer(id, {contents: "新しい説明"});
+    `,
+      { capabilities: { textDocumentSync: 1, hoverProvider: true } },
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, config);
+    const snapshot = { path, view: 1, version: 1, text: "package 未保存\n" };
+    assert.equal(
+      await api.languageServerSync(session.id, connection, snapshot),
+      "synced",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, connection, {
+        ...snapshot,
+        text: "同じ版の別本文",
+      }),
+      "stale",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, connection, {
+        ...snapshot,
+        path: "example.java",
+        view: 2,
+      }),
+      "unsupported",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, connection, {
+        ...snapshot,
+        path: "absent.go",
+        view: 2,
+      }),
+      "failed",
+    );
+    const edited = { ...snapshot, version: 2, text: "package 次の版\n" };
+    assert.equal(
+      await api.languageServerSync(session.id, connection, edited),
+      "synced",
+    );
+    assert.equal(
+      await api.languageServerSaved(session.id, connection, edited),
+      false,
+    );
+    assert.deepEqual(
+      await api.languageServerQuery(
+        session.id,
+        connection,
+        edited,
+        "definition",
+        { line: 0, character: 0 },
+      ),
+      { kind: "unsupported" },
+    );
+    assert.deepEqual(
+      await api.languageServerQuery(session.id, connection, edited, "hover", {
+        line: 2,
+        character: 0,
+      }),
+      { kind: "stale" },
+    );
+    assert.deepEqual(
+      await api.languageServerQuery(session.id, connection, edited, "hover", {
+        line: 0,
+        character: 0,
+      }),
+      { kind: "hover", text: "新しい説明" },
+    );
+    const received = (await readFile(config.args[0], "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((entry) => JSON.parse(entry));
+    assert.deepEqual(
+      received.map((entry) => entry.method),
+      [
+        "initialized",
+        "textDocument/didOpen",
+        "textDocument/didChange",
+        "textDocument/hover",
+      ],
+    );
+    assert.deepEqual(received[2].params.contentChanges, [
+      { text: edited.text },
+    ]);
+    assert.equal(await readFile(join(session.cwd, path), "utf8"), saved);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "未保存の本文を同期し、カーソル位置を送らずにファイル構造を取得する",
+  async (context) => {
+    const { root, service, session, request } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `if (method === "textDocument/didOpen") document = params.textDocument;
+       if (method === "textDocument/documentSymbol") {
+         if (Object.keys(params).join() !== "textDocument" ||
+             params.textDocument.uri !== document.uri ||
+             !document.text.includes("type Wallet")) {
+           send({ id, error: { code: -32602, message: "Unexpected document" } });
+           return;
+         }
+         answer(id, [{
+           name: "Wallet", kind: 23,
+           range: { start: { line: 1, character: 0 }, end: { line: 3, character: 1 } },
+           selectionRange: { start: { line: 1, character: 5 }, end: { line: 1, character: 11 } },
+           children: [{
+             name: "Total", kind: 8,
+             range: { start: { line: 2, character: 1 }, end: { line: 2, character: 10 } },
+             selectionRange: { start: { line: 2, character: 1 }, end: { line: 2, character: 6 } },
+           }],
+         }]);
+       }`,
+    );
+    const connection = await connect(service, session.id, {
+      ...config,
+      args: [...config.args, "document-symbols"],
+    });
+    const response = await request(
+      "languageServerDocumentSymbols",
+      session.id,
+      connection,
+      {
+        path,
+        view: 1,
+        version: 1,
+        text: saved + "type Wallet struct {\n Total int\n}\n",
+      },
+    );
+    assert.deepEqual(response, {
+      kind: "documentSymbol",
+      symbols: [
+        {
+          name: "Wallet",
+          kind: 23,
+          range: {
+            start: { line: 1, character: 0 },
+            end: { line: 3, character: 1 },
+          },
+          selectionRange: {
+            start: { line: 1, character: 5 },
+            end: { line: 1, character: 11 },
+          },
+          children: [
+            {
+              name: "Total",
+              kind: 8,
+              range: {
+                start: { line: 2, character: 1 },
+                end: { line: 2, character: 10 },
+              },
+              selectionRange: {
+                start: { line: 2, character: 1 },
+                end: { line: 2, character: 6 },
+              },
+              children: [],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(
+      JSON.parse(await readFile(config.args[0], "utf8"))
+        .hierarchicalDocumentSymbolSupport,
+      true,
+    );
+    assert.equal(await readFile(join(session.cwd, path), "utf8"), saved);
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "期限付きの確認はセッションに結び付き、取り消し・実行ファイル変更・接続の再利用を拒否する",
@@ -439,9 +1015,10 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない",
-  async (context) => {
+test.for(["hover", "documentSymbol"] as const)(
+  "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない（%s）",
+  { skip: process.platform === "win32", timeout: 20_000 },
+  async (feature, context) => {
     const rows = z
       .array(
         z.tuple([
@@ -462,28 +1039,29 @@ test.skipIf(process.platform === "win32")(
     const { config } = await installServer(
       root,
       `
-      if (method === "textDocument/hover") {
+      if (method === "textDocument/${feature}") {
         fs.writeFileSync(marker, "received");
         const wait = setInterval(() => {
           if (!fs.existsSync(marker + "-reply")) return;
           clearInterval(wait);
-          answer(id, { contents: "answer" });
+          answer(id, method === "textDocument/hover" ? { contents: "answer" } : []);
         }, 10);
       }
     `,
     );
+    if (feature === "documentSymbol") config.args.push("document-symbols");
     const { api } = service;
     for (const [operation, expected] of rows) {
       const session = await api.create(repo, operation);
       const connection = await connect(service, session.id, config);
       const snapshot = { path, version: 1, view: 1, text: saved };
-      const receipt = api.languageServerQuery(
-        session.id,
-        connection,
-        snapshot,
-        "hover",
-        { line: 0, character: 0 },
-      );
+      const receipt =
+        feature === "hover"
+          ? api.languageServerQuery(session.id, connection, snapshot, feature, {
+              line: 0,
+              character: 0,
+            })
+          : api.languageServerDocumentSymbols(session.id, connection, snapshot);
       await vi.waitFor(async () =>
         assert.equal(await readFile(config.args[0], "utf8"), "received"),
       );
@@ -510,7 +1088,7 @@ test.skipIf(process.platform === "win32")(
         await writeFile(config.args[0] + "-reply", "");
         const response = await receipt;
         assert.equal(
-          response.kind === "hover" ? "displayed" : "ignored",
+          response.kind === feature ? "displayed" : "ignored",
           expected,
           operation,
         );
@@ -530,7 +1108,6 @@ test.skipIf(process.platform === "win32")(
       }
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform === "win32")(
@@ -698,6 +1275,19 @@ test.skipIf(process.platform === "win32")(
     await vi.waitFor(async () =>
       assert.equal(await readFile(config.args[0], "utf8"), "H".repeat(8)),
     );
+    for (const rejected of [requests[0], crypto.randomUUID()]) {
+      assert.deepEqual(
+        await api.languageServerQuery(
+          session.id,
+          connection,
+          snapshot,
+          "hover",
+          { line: 0, character: 0 },
+          rejected,
+        ),
+        { kind: "failed" },
+      );
+    }
     requests.forEach((request) =>
       api.languageServerCancelQuery(session.id, connection, request),
     );

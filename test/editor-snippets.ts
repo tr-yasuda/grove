@@ -378,6 +378,11 @@ try {
   await englishSnippets
     .getByRole("button", { name: "Delete", exact: true })
     .click();
+  await newName.press("Enter");
+  await englishSnippets
+    .getByRole("button", { name: "Delete snippet", exact: true })
+    .waitFor();
+  assert.equal(await newName.inputValue(), "wrap_line");
   await englishSnippets
     .getByRole("button", { name: "Cancel", exact: true })
     .click();

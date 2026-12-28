@@ -21,9 +21,10 @@ afterEach(() => {
   localStorage.clear();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-it("GitLab の差分に対応した会話を依頼欄へ追加し、既存の下書きを保って編集できる", async () => {
+it("GitLab の指摘から下書きを作るとき保存に失敗しても、既存の依頼と選択を保って再試行できる", async () => {
   const open = vi.fn();
   const invoke = vi.fn(async (key: string) => {
     if (key === "gitlabProjects") return ["group/subgroup/project"];
@@ -91,9 +92,26 @@ it("GitLab の差分に対応した会話を依頼欄へ追加し、既存の下
   await user.click(
     screen.getByRole("checkbox", { name: /設定の参照先も更新/ }),
   );
-  await user.click(
-    screen.getByRole("button", { name: "修正依頼の下書きに追加" }),
+  const storage = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+  const append = screen.getByRole("button", { name: "修正依頼の下書きに追加" });
+  await user.click(append);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "下書きを保存できません",
   );
+  expect(localStorage.getItem("draft" + session.id)).toBe(
+    JSON.stringify("既存の依頼文"),
+  );
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /設定の参照先も更新/,
+    }).checked,
+  ).toBe(true);
+  storage.mockRestore();
+  await user.click(append);
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Codex への依頼",
   });
@@ -104,6 +122,7 @@ it("GitLab の差分に対応した会話を依頼欄へ追加し、既存の下
   expect(invoke.mock.calls.map(([key]) => key)).toEqual([
     "gitlabProjects",
     "gitlabReview",
+    "gitlabDraft",
     "gitlabDraft",
   ]);
 });

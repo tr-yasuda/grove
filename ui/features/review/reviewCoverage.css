@@ -1,0 +1,25 @@
+.grove-coverage-covered {
+  --coverage-color: #7ed9a8;
+}
+
+.grove-coverage-uncovered {
+  --coverage-color: #ffb488;
+}
+
+.grove-coverage-unrecorded {
+  --coverage-color: #a3a6b8;
+}
+
+.monaco-editor .margin-view-overlays [class*="grove-coverage-"]::before {
+  display: block;
+  width: 3px;
+  height: 100%;
+  content: "";
+  background: var(--coverage-color);
+}
+
+.grove-coverage-swatch {
+  width: 3px;
+  flex: none;
+  background: var(--coverage-color);
+}

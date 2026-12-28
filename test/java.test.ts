@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -11,7 +11,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bytecode, diagnose } from "../src/modules/java/java.ts";
+import {
+  bytecode,
+  diagnose,
+  springMvcEndpoints,
+} from "../src/modules/java/java.ts";
 function available(module: string) {
   try {
     execFileSync("java", ["--describe-module", module], { stdio: "ignore" });
@@ -138,5 +142,61 @@ test(
     );
     assert.equal(issues.length, 1);
     assert.match(issues[0].message, /absent.example/);
+  },
+);
+
+test("診断と逆アセンブルは入力が8 MiBを超える場合とクラスのヘッダーが途中の場合を拒否する", async (context) => {
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), "grove-class-boundaries-")),
+  );
+  context.onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await assert.rejects(diagnose("字".repeat(2_796_203)), /8 MiB/);
+  await writeFile(
+    join(directory, "Short.class"),
+    Buffer.from([0xca, 0xfe, 0xba]),
+  );
+  await writeFile(
+    join(directory, "Large.class"),
+    Buffer.alloc(8 * 1024 * 1024 + 1),
+  );
+  await assert.rejects(bytecode(directory, "Short.class"), /無効/);
+  await assert.rejects(bytecode(directory, "Large.class"), /8 MiB/);
+});
+
+test.skipIf(process.platform === "win32")(
+  "JDKの起動失敗、出力上限、壊れた診断を区別して表示する",
+  async (context) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "grove-java-diagnostic-launcher-"),
+    );
+    context.onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    });
+    vi.stubEnv("PATH", directory);
+    const source = "class Demo {\n}\n";
+    await assert.rejects(diagnose(source), /Java が見つかりません/);
+    const java = join(directory, "java");
+    async function install(body: string) {
+      await writeFile(java, `#!${process.execPath}\n${body}\n`, {
+        mode: 0o700,
+      });
+    }
+    await install('console.error("JVM failed"); process.exitCode = 2;');
+    await assert.rejects(diagnose(source), /Java の解析に失敗しました/);
+    await install('process.stdout.write("x".repeat(8 * 1024 * 1024 + 1));');
+    await assert.rejects(diagnose(source), /解析結果が 8 MiB を超えました/);
+    for (const body of [
+      'console.log("no separator");',
+      'console.log("2.5\\tinvalid offset");',
+    ]) {
+      await install(body);
+      await assert.rejects(diagnose(source), /診断結果を読み取れません/);
+    }
+    await install('console.log("invalid status");');
+    await assert.rejects(
+      springMvcEndpoints(source, "Demo.java"),
+      /解析結果を読み取れません/,
+    );
   },
 );

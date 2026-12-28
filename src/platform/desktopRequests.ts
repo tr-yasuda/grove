@@ -2,7 +2,7 @@ import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
-import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
@@ -25,9 +25,14 @@ import {
 } from "../modules/gitlab/project.ts";
 import { providerSchema } from "../modules/sessions/session.ts";
 import { invariantName } from "../modules/build/quint.ts";
+import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import {
+  httpMockResponseSchema,
+  httpMockRouteSchema,
+} from "../modules/http/mockDefinition.ts";
 import {
   languageServerConfiguration,
   languageServerFeature,
@@ -103,6 +108,10 @@ const requestSchemas = {
     z.string().max(MAX_HTTP_FILE_BYTES),
     z.int().positive(),
   ]),
+  httpMockStart: z.tuple([sessionId, httpMockRouteSchema]),
+  httpMockUpdate: z.tuple([sessionId, z.uuid(), httpMockResponseSchema]),
+  httpMockStatus: sessionRequest,
+  httpMockStop: z.tuple([sessionId, z.uuid()]),
   httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
   httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
@@ -157,7 +166,15 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
-  compareJobs: z.tuple([sessionId, gitRevision, gitRevision, taskKeySchema]),
+  compareJobs: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    taskKeySchema,
+    comparisonPngPath.optional(),
+  ]),
+  jobComparisonScreenshots: z.tuple([sessionId, z.uuid()]),
+  removeJobComparisonScreenshots: z.tuple([sessionId, z.uuid()]),
   jobComparisons: sessionRequest,
   forkSession: z.tuple([sessionId, gitRevision, z.string()]),
   forkHistory: z.tuple([sessionId, cursor]),
@@ -205,6 +222,9 @@ const requestSchemas = {
   vitePreviewStatus: sessionRequest,
   reloadVitePreview: z.tuple([sessionId, z.uuid()]),
   stopVitePreview: z.tuple([sessionId, z.uuid()]),
+  analyzeJfr: z.tuple([sessionId, checkoutPath, z.uuid()]),
+  chooseJfr: z.tuple([sessionId, z.uuid()]),
+  cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
   prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
@@ -248,14 +268,33 @@ const requestSchemas = {
     languageServerPosition,
     z.uuid().optional(),
   ]),
-  prepareEslint: fileRequest,
+  languageServerDocumentSymbols: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    z.uuid().optional(),
+  ]),
+  prepareEslint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["check", "fix"]).optional(),
+  ]),
   runEslint: z.tuple([
     sessionId,
     checkoutPath,
     z.uuid(),
-    z.string().max(ESLINT_INPUT_MAX_BYTES),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+    z.enum(["check", "fix"]).optional(),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
+  prepareStylelint: fileRequest,
+  runStylelint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelStylelint: z.tuple([sessionId, z.uuid()]),
   preparePrettier: fileRequest,
   runPrettier: z.tuple([
     sessionId,
@@ -348,6 +387,14 @@ const requestSchemas = {
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
+  measureReviewCoverage: z.tuple([
+    sessionId,
+    checkoutPath,
+    gitRevision,
+    fileVersion,
+    z.uuid(),
+  ]),
+  cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
   cancelGradleConfirmation: z.tuple([sessionId, z.uuid()]),
@@ -372,6 +419,9 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  gitStagedChanges: z.tuple([sessionId, z.uuid()]),
+  gitStagedFile: z.tuple([sessionId, z.uuid(), checkoutPath]),
+  gitStagedCancel: z.tuple([sessionId, z.uuid()]),
   gitStashList: sessionRequest,
   gitStashChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitStashCancel: z.tuple([sessionId, z.uuid()]),
@@ -405,10 +455,37 @@ const requestSchemas = {
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   gitRevisionRefs: sessionRequest,
+  gitCommitHistoryRefs: z.tuple([sessionId, z.uuid()]),
+  gitCommitHistory: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
+  gitCommitHistoryFile: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    checkoutPath.nullable(),
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryCancel: z.tuple([sessionId, z.uuid()]),
   gitRevisionComparison: z.tuple([
     sessionId,
     gitRevisionChoice,
     gitRevisionChoice,
+  ]),
+  cancelJavaTraceRead: z.tuple([sessionId, z.uuid()]),
+  javaTraceSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),
+  javaTraceSources: z.tuple([
+    sessionId,
+    z.uuid(),
+    gitRevision.optional(),
+    checkoutPath,
+    z.string().min(1).optional(),
+    checkoutPath.optional(),
   ]),
   gitRevisionFile: z.tuple([
     sessionId,
@@ -438,6 +515,18 @@ const requestSchemas = {
   ]),
   commitOriginPatch: z.tuple([sessionId, gitRevision]),
   snapshotFile: z.tuple([sessionId, gitRevision, checkoutPath]),
+  sarifSource: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("supplied"), revision: gitRevision }),
+      z.strictObject({
+        kind: z.literal("recorded"),
+        revision: gitRevision,
+        repositoryUri: z.string().min(1).max(4096),
+      }),
+    ]),
+  ]),
   checkpointFile: z.tuple([sessionId, gitRevision, checkoutPath]),
   checkCheckpointReplacement: z.tuple([sessionId, gitRevision, checkoutPath]),
   testSource: z.tuple([sessionId, z.uuid(), gitRevision, checkoutPath]),

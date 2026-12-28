@@ -162,7 +162,7 @@ async function startedPreview(owner: ReturnType<typeof fork>) {
       "browserKey" in endpoint &&
       typeof endpoint.browserKey === "string",
   );
-  return endpoint;
+  return { origin: endpoint.origin, browserKey: endpoint.browserKey };
 }
 
 test(

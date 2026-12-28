@@ -14,6 +14,7 @@ import {
 import { compareWorktrees } from "./conflicts.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { stashApi } from "./stash.ts";
+import { stagedReviewApi } from "./stagedReview.ts";
 import {
   compareGitRevisions,
   gitRevisionFile,
@@ -40,8 +41,13 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
+import {
+  verifySarifRevision,
+  type SarifSourceRevision,
+} from "../build/sarifSource.ts";
 import { indentation } from "../editor/indentation.ts";
 import { readSpringConfiguration } from "../editor/springMetadata.ts";
 import {
@@ -120,6 +126,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     impact: impactApi(store),
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
+    ...stagedReviewApi(queuedRead),
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
@@ -298,6 +305,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       listGitRevisionRefs(await ownedCwd(id)),
     gitRevisionComparison: async (id: string, before: string, after: string) =>
       compareGitRevisions(await ownedCwd(id), before, after),
+    ...javaTraceApi(ownedCwd),
     gitRevisionFile: async (
       id: string,
       before: string,
@@ -330,6 +338,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       commitOriginPatch(await ownedCwd(id), commit),
     snapshotFile: async (id: string, rev: string, path: string) =>
       snapshotFile(await ownedCwd(id), rev, path),
+    sarifSource: async (
+      id: string,
+      path: string,
+      selection: SarifSourceRevision,
+    ) =>
+      queuedRead(id, async (cwd) => {
+        const issue = await verifySarifRevision(
+          cwd,
+          store.get(id).repo,
+          selection,
+          selection.kind === "supplied" &&
+            store.points(id).some((point) => point.rev === selection.revision),
+        );
+        if (issue) return { unavailable: issue };
+        const file = await readCheckpointFile(cwd, selection.revision, path, {
+          recordedOnly: true,
+        });
+        if (file.symlink) return { unavailable: "symlink" as const };
+        if (!file.exists) return { unavailable: "missing" as const };
+        if (file.blocked) return { unavailable: file.blocked };
+        return { text: file.text };
+      }),
     checkpointFile: async (id: string, rev: string, path: string) => {
       const cwd = await ownedCwd(id);
       assertCheckpoint(id, rev);

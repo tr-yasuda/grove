@@ -2,6 +2,7 @@ import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
 import { comparisonApi } from "./modules/build/comparisons.ts";
+import { ReviewCoverage } from "./modules/build/reviewCoverage.ts";
 import {
   confirmedTaskApi,
   GradleConfirmations,
@@ -11,6 +12,7 @@ import { GitHubDelivery } from "./modules/github/delivery.ts";
 import { githubApi } from "./modules/github/api.ts";
 import { links } from "./modules/github/links.ts";
 import { LocalHttp } from "./modules/http/api.ts";
+import { HttpMocks } from "./modules/http/mock.ts";
 import { gitLabApi } from "./modules/gitlab/api.ts";
 
 import { reanchorDraft } from "./modules/review/reanchor.ts";
@@ -23,32 +25,46 @@ import { JavaRuns } from "./modules/java/runApi.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { StylelintChecks } from "./modules/editor/stylelint.ts";
+import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
+import { GitHistoryReads } from "./modules/workspace/gitHistory.ts";
 import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
+  private readonly httpMocks: HttpMocks;
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
+  private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
+  private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
   private readonly kotlin: KotlinChecks;
+  private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
+  private readonly gitHistory: GitHistoryReads;
   private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
-  constructor(path: string, notify: (id: string) => void) {
+  constructor(
+    path: string,
+    notify: (id: string) => void,
+    chooseJfr?: () => Promise<string | undefined>,
+  ) {
     this.store = new Store(path);
+    this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
     this.http = new LocalHttp(this.store);
+    this.httpMocks = new HttpMocks(this.store);
     this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
@@ -58,16 +74,29 @@ export class Service {
       this.tasks.has(id) ||
       this.turns.hasPendingOutcome(id);
     const runningCode = (id: string) =>
-      turnBusy(id) || this.javaRuns.busy(id) || this.nodeRuns.busy(id);
+      turnBusy(id) ||
+      this.reviewCoverage.busy(id) ||
+      this.javaRuns.busy(id) ||
+      this.nodeRuns.busy(id);
     const runningTools = (id: string) =>
-      turnBusy(id) || this.eslint.busy(id) || this.prettier.busy(id);
+      turnBusy(id) ||
+      this.reviewCoverage.busy(id) ||
+      this.eslint.busy(id) ||
+      this.stylelint.busy(id) ||
+      this.prettier.busy(id);
     this.eslint = new EslintChecks(
       this.store,
-      (id) => runningCode(id) || this.prettier.busy(id),
+      (id) =>
+        runningCode(id) || this.stylelint.busy(id) || this.prettier.busy(id),
+    );
+    this.stylelint = new StylelintChecks(
+      this.store,
+      (id) => runningCode(id) || this.eslint.busy(id) || this.prettier.busy(id),
     );
     this.prettier = new PrettierFormats(
       this.store,
-      (id) => runningCode(id) || this.eslint.busy(id),
+      (id) =>
+        runningCode(id) || this.eslint.busy(id) || this.stylelint.busy(id),
     );
     this.nodeRuns = new NodeRuns(
       this.store,
@@ -77,8 +106,19 @@ export class Service {
       this.store,
       (id) => runningTools(id) || this.nodeRuns.busy(id),
     );
+    this.reviewCoverage = new ReviewCoverage(
+      this.store,
+      (id) =>
+        turnBusy(id) ||
+        this.eslint.busy(id) ||
+        this.stylelint.busy(id) ||
+        this.prettier.busy(id) ||
+        this.nodeRuns.busy(id) ||
+        this.javaRuns.busy(id),
+    );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
+    this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
   }
   get tasks() {
@@ -90,8 +130,9 @@ export class Service {
   retryAfterShutdown() {
     this.turns.retryAfterShutdown();
   }
-  cancelEslintChecks() {
+  cancelEditorLintChecks() {
     this.eslint.cancelAll();
+    this.stylelint.cancelAll();
   }
   get hasJavaRuns() {
     return this.javaRuns.active;
@@ -111,6 +152,9 @@ export class Service {
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
+  cancelJfrAnalysis() {
+    this.jfr.cancel();
+  }
   resetLanguageServers() {
     this.languageServers.reset();
   }
@@ -123,8 +167,17 @@ export class Service {
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
   }
+  get hasActiveReviewCoverage() {
+    return this.reviewCoverage.active;
+  }
+  cancelReviewCoverage() {
+    this.reviewCoverage.cancelAll();
+  }
   resetGradleConfirmation() {
     this.gradleConfirmations.reset();
+  }
+  cancelGitHistoryReads() {
+    this.gitHistory.cancelAll();
   }
   async shutdown() {
     this.resetGradleConfirmation();
@@ -132,13 +185,18 @@ export class Service {
     this.cancelComposeRequests();
     await Promise.all([
       this.turns.shutdown(),
+      this.gitHistory.shutdown(),
+      this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
+      this.stylelint.shutdown(),
       this.kotlin.shutdown(),
+      this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
       this.languageServers.shutdown(),
+      this.httpMocks.shutdown(),
     ]);
   }
   resetReplacementPreview() {
@@ -150,6 +208,9 @@ export class Service {
   }
   resetHttpRequests() {
     this.http.cancelAll();
+  }
+  resetHttpMocks() {
+    return this.httpMocks.stopAll();
   }
   async create(path: string, name: string, provider?: Provider) {
     if (this.turns.isClosing) throw Error("終了中です");
@@ -168,8 +229,11 @@ export class Service {
       delivery.assertIdle(args[0]);
       if (this.javaRuns.busy(args[0])) throw Error("Java を実行中です。");
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
+      if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
       if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
+      if (this.reviewCoverage.busy(args[0]))
+        throw Error("カバレッジを計測中です。");
       return this.turns.api.run(...args);
     };
     return {
@@ -207,20 +271,32 @@ export class Service {
           this.tasks.has(id) ||
           this.turns.hasPendingOutcome(id),
       ),
+      ...this.gitHistory.api,
       ...this.replacements.api,
       ...this.eslint.api,
+      ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
       ...this.kotlin.api,
+      ...this.jfr.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
       ...this.languageServers.api,
       ...this.turns.api,
+      ...this.reviewCoverage.api,
       ...comparisonApi(this.store, {
         fork: (source, tree, name) =>
           this.registration.fork(source, tree, name),
-        run: (id, key, tree, moduleVersion) =>
-          run(id, "", [], key, [], tree, moduleVersion),
+        run: (id, key, tree, moduleVersion, screenshot) =>
+          run(
+            id,
+            "",
+            [],
+            key,
+            [],
+            screenshot ? { comparisonTree: tree, screenshot } : tree,
+            moduleVersion,
+          ),
         blocked: (id) =>
           this.turns.isClosing ||
           this.tasks.has(id) ||
@@ -249,6 +325,7 @@ export class Service {
       },
       forgetPendingSession: (id: string) => this.registration.forget(id),
       ...this.http.api,
+      ...this.httpMocks.api,
       ...gitLabApi(this.store),
       ...githubApi(
         this.store,
@@ -312,17 +389,23 @@ export class Service {
         if (
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
+          this.stylelint.busy(id) ||
           this.javaRuns.busy(id) ||
           this.prettier.busy(id) ||
-          this.nodeRuns.busy(id)
+          this.nodeRuns.busy(id) ||
+          this.reviewCoverage.busy(id)
         )
           throw Error("先に実行を停止してください");
         if (value && this.turns.hasPendingOutcome(id))
           throw Error("先に実行結果の保存を再試行してください。");
         this.nodeRuns.forgetApproval(id);
         this.javaRuns.forgetApproval(id);
+        this.stylelint.forgetApproval(id);
         this.store.archive(id, value);
-        if (value) this.languageServers.retire(id);
+        if (value) {
+          this.languageServers.retire(id);
+          void this.httpMocks.stopSession(id);
+        }
         this.notify(id);
       },
       note: (id: string, note: Comment) => {

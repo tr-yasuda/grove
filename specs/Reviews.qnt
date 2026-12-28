@@ -6,11 +6,11 @@ module Reviews {
     epoch: int, consent: int, online: bool, error: str
   }
   pure def rows(status: str): List[str] = [status, status]
-  pure val initialStates: Set[State] =
-    Set(true, false).map(valid => {
-      revision: 1, valid: valid, delivery: rows("draft"), stage: "idle",
-      epoch: 0, consent: 0, online: true, error: ""
-    })
+  pure def initial(valid: bool): State = {
+    revision: 1, valid: valid, delivery: rows("draft"), stage: "idle",
+    epoch: 0, consent: 0, online: true, error: ""
+  }
+  pure val initialStates: Set[State] = Set(true, false).map(initial)
 
   // 再送では古い確認も候補に含め、送信直前に現在の試行番号と照合する。
   pure def begin(s: State): Set[State] =
@@ -89,6 +89,52 @@ module Reviews {
 
   pure def check(fault: str): ExplorationResult[State] =
     explore(initialStates, s => successors(s, fault), violations, explorationLimit)
+
+  pure def only(states: Set[State], fallback: State): State =
+    if (states.size() == 1) states.fold(fallback, (_, state) => state)
+    else { ...fallback, error: "missingTransition" }
+
+  pure def dispatchResult(s: State): State =
+    if (dispatch(s, "none") == Set()) only(abort(s), s)
+    else only(dispatch(s, "none"), s)
+
+  pure def restart(s: State): State = {
+    val offline = only(successors(s, "none").filter(following => not(following.online)), s)
+    only(successors(offline, "none"), offline)
+  }
+
+  type ReplayObservation = List[str]
+  pure def recorded(scenario: str, before: State, after: State): ReplayObservation =
+    List(scenario, after.delivery.nth(0), after.delivery.nth(1),
+      if (after.epoch > before.epoch) "dispatched" else "notDispatched", after.error)
+
+  pure val replayCases = {
+    val draft = initial(true)
+    val invalid = initial(false)
+    val checked = only(begin(draft), draft)
+    val edited = only(successors(checked, "none").filter(s => s.stage == "checking" and s.revision != checked.revision), checked)
+    val cancelled = only(cancel(checked), checked)
+    val sending = dispatchResult(checked)
+    val interrupted = only(cancel(sending), sending)
+    val uncertain = only(abort(sending), sending)
+    val stale = only(begin(uncertain).filter(s => s.consent < uncertain.epoch), uncertain)
+    val confirmed = only(begin(uncertain).filter(s => s.consent == uncertain.epoch), uncertain)
+    val repeated = dispatchResult(confirmed)
+    val completed = only(complete(repeated, "none"), repeated)
+    List(
+      recorded("invalidAnchor", invalid, if (begin(invalid) == Set()) invalid else { ...invalid, error: "invalidAnchorAllowed" }),
+      recorded("changedTarget", draft, dispatchResult(edited)),
+      recorded("cancelledBeforeSend", draft, dispatchResult(cancelled)),
+      recorded("lost", draft, uncertain),
+      recorded("reopenedUncertain", uncertain, restart(uncertain)),
+      recorded("staleConsent", uncertain, dispatchResult(stale)),
+      recorded("cancelledAfterSend", draft, only(abort(interrupted), interrupted)),
+      recorded("completedBeforeExit", uncertain, completed),
+      recorded("completedAfterExit", completed, only(complete(completed, "none"), completed)),
+      recorded("crashBeforeCommit", sending, restart(sending)),
+      recorded("crashAfterCommit", completed, restart(completed))
+    )
+  }
 
   var batch: State
   action init = {

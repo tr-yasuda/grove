@@ -50,6 +50,7 @@ test(
     const { service, git, repo, restart } = fixture(context);
     const parent = await service.api.create(repo, "親", "claude");
     service.store.setThread(parent.id, "private-thread");
+    service.store.log(parent.id, "user", "first request");
     service.store.log(parent.id, "approval", "confirm");
     writeFileSync(join(parent.cwd, "feature.txt"), "checkpoint");
     const { rev } = await service.api.inspect(parent.id);
@@ -98,11 +99,16 @@ test(
     assert.deepEqual(detail.events, []);
     assert.equal(detail.origin?.source, parent.id);
     assert.equal(detail.origin?.tree, rev);
+    const text = (cursor?: number) =>
+      reopened.api.forkHistory(child.id, cursor).map((entry) => entry.text);
+    assert.deepEqual(text(), ["first request", "confirm"]);
+    const [first] = reopened.api.detail(parent.id).events;
+    assert.deepEqual(text(first.seq), ["first request"]);
     assert.deepEqual(
       reopened.api
         .forkHistory(child.id, Number.MAX_SAFE_INTEGER)
         .map((entry) => entry.text),
-      ["confirm"],
+      ["first request", "confirm"],
     );
     assert.throws(() => reopened.api.forkHistory(parent.id));
   },

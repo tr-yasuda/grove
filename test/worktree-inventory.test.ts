@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { settleTogether } from "../src/modules/git/settle.ts";
 import { deferred } from "./deferred.ts";
@@ -80,7 +81,9 @@ test("作業ツリーの再計測は未追跡・無視・未統合の変更や�
   expect(api.detail(id).points).toHaveLength(0);
   const admin = git(cwd, "rev-parse", "--absolute-git-dir");
   rmSync(join(admin, "grove-owner"));
-  await expect(api.worktreeUsage(id)).rejects.toThrow(/所有情報/);
+  await expect(api.worktreeUsage(id)).rejects.toThrow(
+    errorWithMessage(/所有情報/),
+  );
 });
 
 test("並行計測の一部が失敗しても他の処理が終わるまで枠を解放しない", async () => {

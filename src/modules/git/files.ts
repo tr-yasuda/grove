@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { withWorktreeLock } from "./serialize.ts";
 import { validatePath, text, assertEditorSize } from "./validation.ts";
 
-export async function checked(cwd: string, path: string) {
+export async function checkedRegularFile(cwd: string, path: string) {
   validatePath(path);
   if ((await realpath(cwd)) !== resolve(cwd))
     throw new Error("作業ツリーのルートが移動しました。");
@@ -25,8 +25,13 @@ export async function checked(cwd: string, path: string) {
       "作業ツリー内の通常ファイルのみ編集できます。リンクは編集できません。",
     );
   }
-  assertEditorSize(stat.size);
   return { file, stat };
+}
+
+export async function checked(cwd: string, path: string) {
+  const target = await checkedRegularFile(cwd, path);
+  assertEditorSize(target.stat.size);
+  return target;
 }
 
 function sameInode(current: Stats, original: Stats) {
@@ -240,6 +245,19 @@ async function syncDirectory(parent: FileHandle) {
       `書き込み済みですが、保存先の永続化を確認できませんでした（${code ?? String(cause)}）。ファイルを開き直して内容を確認してください。`,
       { cause },
     );
+  }
+}
+
+export async function confirmRenameDurability(file: string) {
+  if (process.platform !== "linux") return;
+  const parent = await open(
+    dirname(file),
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    await syncDirectory(parent);
+  } finally {
+    await parent.close();
   }
 }
 

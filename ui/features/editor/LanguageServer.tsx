@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -164,6 +165,7 @@ export function useLanguageServer(
   const [stopping, setStopping] = useState(false);
   const stopInProgress = useRef(false);
   const [status, setStatus] = useState<ConnectionStatus>();
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [problems, setProblems] = useState<Problems>();
   const [result, showResult] = useState<LanguageResult>();
   const [waiting, setWaiting] = useState<Feature>();
@@ -214,6 +216,7 @@ export function useLanguageServer(
           !stopInProgress.current &&
           statusPoll.current === pollingGeneration
         ) {
+          setStatusUnavailable(false);
           setStatus((current) =>
             current?.id === next?.id && current?.state === next?.state
               ? current
@@ -226,12 +229,7 @@ export function useLanguageServer(
           !stopInProgress.current &&
           statusPoll.current === pollingGeneration
         )
-          setActionError(
-            tr(
-              "接続状態を確認できません。",
-              "Could not read connection status.",
-            ),
-          );
+          setStatusUnavailable(true);
       }
       if (live) timer = setTimeout(() => void update(), STATUS_INTERVAL_MS);
     }
@@ -249,7 +247,8 @@ export function useLanguageServer(
       ? status
       : undefined;
 
-  useEffect(() => {
+  // An already-open structure tree can request symbols from its first effect. Assign its view before then.
+  useLayoutEffect(() => {
     const activePane = pane.current;
     const activeModel = activePane?.getModel();
     if (!connected || !activePane || !activeModel) return;
@@ -384,6 +383,40 @@ export function useLanguageServer(
       );
     };
   }, [session, path, view, connected, pane]);
+
+  const readDocumentSymbols = useCallback(
+    async (model: editor.ITextModel, signal: AbortSignal) => {
+      if (!connected || signal.aborted)
+        throw Error("Language server unavailable");
+      const snapshot = documentSnapshot(model, path, view.current);
+      if (!snapshot) throw Error("Language server buffer limit");
+      const request = crypto.randomUUID();
+      const cancel = () => {
+        void call(
+          "languageServerCancelQuery",
+          session,
+          connected.id,
+          request,
+        ).catch(() => {});
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const result = await call(
+          "languageServerDocumentSymbols",
+          session,
+          connected.id,
+          snapshot,
+          request,
+        );
+        if (result.kind !== "documentSymbol")
+          throw Error("Document symbols unavailable");
+        return result.symbols;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    [connected, path, session],
+  );
 
   async function run(feature: Feature) {
     const active = pane.current;
@@ -521,7 +554,10 @@ export function useLanguageServer(
     knownSessions.add(session);
     try {
       const next = await call("languageServerStart", session, approved.token);
-      if (mounted.current && statusPoll.current === generation) setStatus(next);
+      if (mounted.current && statusPoll.current === generation) {
+        setStatusUnavailable(false);
+        setStatus(next);
+      }
     } catch {
       if (mounted.current && statusPoll.current === generation)
         setActionError(
@@ -550,8 +586,10 @@ export function useLanguageServer(
     try {
       if (await call("languageServerStop", session, status.id)) {
         knownSessions.delete(session);
-        if (mounted.current && statusPoll.current === generation)
+        if (mounted.current && statusPoll.current === generation) {
+          setStatusUnavailable(false);
           setStatus(undefined);
+        }
       }
     } catch {
       if (mounted.current)
@@ -568,7 +606,19 @@ export function useLanguageServer(
   }
 
   const title = tr("言語サーバー", "Language server");
+  const error =
+    actionError ||
+    (statusUnavailable
+      ? tr("接続状態を確認できません。", "Could not read connection status.")
+      : "");
+  const unsupported = features.filter(
+    (feature) => !connected?.features.includes(feature),
+  );
   return {
+    documentSymbols:
+      connected?.features.includes("documentSymbol") && !stopping
+        ? readDocumentSymbols
+        : undefined,
     saved(model: editor.ITextModel, version: number) {
       if (!connected || model.getVersionId() !== version) return;
       setNavigationError("");
@@ -654,14 +704,11 @@ export function useLanguageServer(
                 </button>
               ))}
             </div>
-            {connected.features.length < features.length && (
+            {unsupported.length > 0 && (
               <p>
                 {tr("サーバーが未対応", "Unsupported by server")}
                 {" · "}
-                {features
-                  .filter((feature) => !connected.features.includes(feature))
-                  .map(featureLabel)
-                  .join(" / ")}
+                {unsupported.map(featureLabel).join(" / ")}
               </p>
             )}
           </div>
@@ -687,7 +734,7 @@ export function useLanguageServer(
             {tr("応答を待っています…", "Waiting for the server…")}
           </output>
         )}
-        {actionError && <p role="alert">{actionError}</p>}
+        {error && <p role="alert">{error}</p>}
         {connected && result && (
           <LanguageResultView
             result={result}

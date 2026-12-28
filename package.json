@@ -28,7 +28,10 @@
     "perf:search-scale": "node test/search-scale.ts",
     "test:ui": "vitest run ui",
     "format": "oxfmt --write .",
-    "format:check": "oxfmt --check ."
+    "format:check": "oxfmt --check .",
+    "test:coverage": "vitest run --maxWorkers=4 --coverage && node scripts/check-coverage.ts",
+    "test:coverage:strict": "vitest run --maxWorkers=4 --coverage --coverage.thresholds.100 && node scripts/check-coverage.ts",
+    "test:mutation": "stryker run"
   },
   "keywords": [],
   "author": "",
@@ -58,6 +61,8 @@
     "@electron-types/node": "npm:@types/node@24.19.5",
     "@fast-check/vitest": "0.6.2",
     "@informalsystems/quint": "0.35.0",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
@@ -66,6 +71,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/sql.js": "1.16.1",
+    "@vitest/coverage-v8": "5.1.2",
     "electron": "45.8.2",
     "fast-check": "5.0.1",
     "jsdom": "31.3.0",

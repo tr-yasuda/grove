@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,12 +157,12 @@ it("列値の照合で格納型と隣り合う64ビット整数を区別する",
     ]);
     expect(() =>
       rowsFor({ column: 1, type: "integer", value: "9223372036854775808" }),
-    ).toThrow("Unsupported SQLite filter");
+    ).toThrow(errorWithMessage("Unsupported SQLite filter"));
     expect(() => rowsFor({ column: 1, type: "text", value: "\uD800" })).toThrow(
-      "Unsupported SQLite filter",
+      errorWithMessage("Unsupported SQLite filter"),
     );
     expect(() => rowsFor({ column: 2, type: "text", value: "NULL" })).toThrow(
-      "Unsupported SQLite filter",
+      errorWithMessage("Unsupported SQLite filter"),
     );
   } finally {
     database.close();
@@ -193,5 +194,92 @@ it("不正な符号化の文字列を正規の置換文字と区別し、後者�
     } finally {
       database.close();
     }
+  }
+});
+
+it("降順の主キーに従って行を並べ、長い定義を切り詰めても値を表示する", async ({
+  onTestFinished,
+}) => {
+  const sqlite = await init();
+  const database = new sqlite.Database();
+  onTestFinished(() => database.close());
+  database.run(`
+    CREATE TABLE samples (
+      first INTEGER, second INTEGER, description TEXT DEFAULT '${"長".repeat(17_000)}',
+      PRIMARY KEY (first DESC, second)
+    ) WITHOUT ROWID;
+    INSERT INTO samples VALUES (1, 2, ''), (2, 2, '後'), (2, 1, '先');
+  `);
+  const table = readTable(database, "samples");
+  expect(table.rows).toEqual([
+    ["2", "1", "先"],
+    ["2", "2", "後"],
+    ["1", "2", ""],
+  ]);
+  expect(table.definition).toMatch(/^CREATE TABLE samples \(/);
+  expect(table.definition).toMatch(/…$/);
+  expect(table.definition).not.toContain("WITHOUT ROWID");
+});
+
+it.each([
+  { column: 0, type: "integer", value: "1.0" },
+  { column: 0, type: "integer", value: "0x1" },
+  { column: 0, type: "integer", value: "-9223372036854775809" },
+  { column: 0, type: "real", value: "1e999" },
+  { column: 0, type: "real", value: "NaN" },
+  { column: 0.5, type: "null" },
+] satisfies SnapshotFilter[])(
+  "不正な絞り込み %j で別の値を選ばない",
+  async (filter) => {
+    const sqlite = await init();
+    const database = new sqlite.Database();
+    try {
+      database.run(
+        "CREATE TABLE samples (value); INSERT INTO samples VALUES (1), (1.0), (1e999), (NULL)",
+      );
+      expect(() => readTable(database, "samples", filter)).toThrow(
+        errorWithMessage("Unsupported SQLite filter"),
+      );
+    } finally {
+      database.close();
+    }
+  },
+);
+it("静止コピーで適用した条件と同じ実行計画を返し、解除後は索引検索を残さない", async () => {
+  const sql = await init();
+  const db = new sql.Database();
+  try {
+    db.run(`CREATE TABLE events (notes TEXT);
+      CREATE INDEX "missing notes" ON events(notes);
+      INSERT INTO events VALUES ('done'), (NULL);`);
+    const filtered = readTable(db, "events", { column: 0, type: "null" });
+    expect(filtered.rows).toEqual([[null]]);
+    expect(filtered.plan).toEqual([
+      {
+        id: expect.any(Number),
+        parent: 0,
+        detail: expect.stringMatching(/SEARCH .*missing notes/),
+      },
+    ]);
+    expect(readTable(db, "events").plan?.map((step) => step.detail)).toEqual([
+      "SCAN snapshot_row",
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("索引名だけで計画の表示上限を超えても、絞り込んだ行を読める", async () => {
+  const sql = await init();
+  const db = new sql.Database();
+  try {
+    db.run(`CREATE TABLE events (notes TEXT);
+      CREATE INDEX "${"x".repeat(17000)}" ON events(notes);
+      INSERT INTO events VALUES ('done'), (NULL);`);
+    const filtered = readTable(db, "events", { column: 0, type: "null" });
+    expect(filtered.rows).toEqual([[null]]);
+    expect(filtered.plan).toBeNull();
+  } finally {
+    db.close();
   }
 });

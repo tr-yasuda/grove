@@ -377,3 +377,133 @@ ${snapshots.join("\n")}
   expect(result?.limited).toBe(true);
   expect(result?.unresolved).toBe(0);
 });
+
+test("ワークスペースは1,000プロジェクトまで読み込み、超えた場合は件数上限を返す", () => {
+  const full =
+    "lockfileVersion: '9.0'\nimporters:\n" +
+    Array.from(
+      { length: 1_000 },
+      (_, index) => `  apps/app-${index}: {}\n`,
+    ).join("");
+  expect(graph(full).importers.size).toBe(1_000);
+  expect(readPnpmLockfile(full + "  apps/extra: {}\n")).toEqual({
+    error: "project-limit",
+  });
+});
+
+test.each([
+  "importers: []",
+  "importers: {}",
+  "importers:\n  42: {}",
+  "importers:\n  .: 42",
+  "importers:\n  .: {}\nsnapshots: []",
+  "importers:\n  .:\n    configDependencies: {}",
+  "importers:\n  .:\n    packageManagerDependencies: {}",
+])("v9 でもプロジェクト用の構造を欠く %s は形式エラーにする", (body) => {
+  expect(readPnpmLockfile(`lockfileVersion: '9.0'\n${body}\n`)).toEqual({
+    error: "format",
+  });
+});
+
+test("旧形式の packages の variant 情報と、パス名に variants を含む通常ファイルを区別する", () => {
+  const common = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      renderer:
+        version: 1.0.0
+      regular:
+        version: file:vendors/variants/package.tgz
+snapshots:
+  renderer@1.0.0: {}
+  regular@file:vendors/variants/package.tgz: {}
+`;
+  expect(pnpmPaths(graph(common), ".", "regular")).toMatchObject({
+    paths: [
+      [
+        {
+          resolved: "regular@file:vendors/variants/package.tgz",
+          kind: "runtime",
+        },
+      ],
+    ],
+    legacyPlatformVariants: false,
+  });
+  const variants =
+    common +
+    "packages:\n  renderer@1.0.0:\n    resolution:\n      variants: {}\n";
+  expect(pnpmPaths(graph(variants), ".", "regular")).toMatchObject({
+    legacyPlatformVariants: true,
+  });
+});
+
+test("解決できない依存グループを数え、解析できた任意依存の経路を残す", () => {
+  const lockfile = graph(`lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies: []
+    devDependencies:
+      emptyLink:
+        version: 'link:'
+    optionalDependencies:
+      types:
+        version: 1.0.0
+snapshots:
+  types@1.0.0: {}
+`);
+  expect(pnpmPaths(lockfile, ".", "types")).toMatchObject({
+    paths: [[{ resolved: "types@1.0.0", kind: "optional" }]],
+    unresolved: 2,
+    limited: false,
+  });
+});
+
+test("長い依存チェーンを上限で打ち切っても、それ以前に確認できた経路を残す", () => {
+  const lockfile = graph(`lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      target:
+        version: 1.0.0
+      node1:
+        version: 1.0.0
+snapshots:
+  target@1.0.0: {}
+${Array.from({ length: 65 }, (_, index) => {
+  const node = index + 1;
+  const child = node === 65 ? "target" : `node${node + 1}`;
+  return `  node${node}@1.0.0:\n    dependencies:\n      ${child}: 1.0.0\n`;
+}).join("")}`);
+  expect(pnpmPaths(lockfile, ".", "target")).toMatchObject({
+    paths: [[{ resolved: "target@1.0.0", kind: "runtime" }]],
+    unresolved: 0,
+    limited: true,
+  });
+});
+
+test("共有依存を経由して起点へ循環する多数の経路は、探索上限に達したことを返す", () => {
+  const declarations = Array.from(
+    { length: 17 },
+    (_, index) => `node${index + 1}`,
+  );
+  const snapshots = declarations.map((name, index) => {
+    const downstream = declarations[index + 1];
+    const reference = downstream ? `${downstream}@1.0.0` : "link:.";
+    return `  ${name}@1.0.0:\n    dependencies:\n      first: ${reference}\n      second: ${reference}\n`;
+  });
+  const lockfile = graph(`lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      target:
+        version: 1.0.0
+      node1:
+        version: 1.0.0
+snapshots:
+  target@1.0.0: {}
+${snapshots.join("")}`);
+  expect(pnpmPaths(lockfile, ".", "target")).toMatchObject({
+    paths: [[{ resolved: "target@1.0.0", kind: "runtime" }]],
+    limited: true,
+  });
+});

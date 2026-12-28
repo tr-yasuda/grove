@@ -1,10 +1,11 @@
 import { useEslintCheck } from "./EslintCheck.tsx";
+import { useStylelintCheck } from "./StylelintCheck.tsx";
 import { useKotlinCheck } from "./KotlinCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
 import { editor, MarkerSeverity } from "monaco-editor/editor/editor.api.js";
-import { lazy, Suspense, useState, useContext } from "react";
+import { lazy, Suspense, useState, useContext, useRef } from "react";
 import { call } from "../../shared/bridge.ts";
 import { showIssues } from "./editorTools.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
@@ -12,7 +13,8 @@ import { Format, Preview, Problem, Run } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
 
 const DocumentPreview = lazy(() => import("../preview/Preview.tsx"));
-type PreviewProvider = "sql" | Installed;
+const SqliteMigration = lazy(() => import("../sqlite/SqliteMigration.tsx"));
+type PreviewProvider = "sql" | "migration" | Installed;
 type JavaMode = "syntax" | "types";
 type PreviewState = { provider: PreviewProvider; text: string };
 
@@ -20,10 +22,19 @@ export function useInspection(
   sessionId: string,
   path: string,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
+  eslintFix: { mixedOrCr: boolean; allowFix: boolean },
+  projectFiles?: readonly string[],
 ) {
   const [issues, report] = useState<editor.IMarker[]>([]);
   const [visible, setIssuesVisible] = useState(false);
-  const eslint = useEslintCheck(sessionId, path, pane, () =>
+  const eslint = useEslintCheck(
+    sessionId,
+    path,
+    pane,
+    () => setIssuesVisible(true),
+    eslintFix,
+  );
+  const stylelint = useStylelintCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),
   );
   const kotlin = useKotlinCheck(sessionId, path, pane, () =>
@@ -34,8 +45,12 @@ export function useInspection(
   const providers: PreviewProvider[] = plugins.filter(({ plugin }) =>
     plugin.preview.some((extension) => lowerPath.endsWith("." + extension)),
   );
-  if (lowerPath.endsWith(".sql")) providers.unshift("sql");
+  if (lowerPath.endsWith(".sql")) {
+    if (projectFiles) providers.unshift("migration");
+    providers.unshift("sql");
+  }
   const [preview, setPreview] = useState<PreviewState>();
+  const migrationOpener = useRef<HTMLButtonElement>(null);
   const [waiting, setWaiting] = useState<JavaMode>();
   const [inspection, setInspection] = useState<
     JavaMode | "failed" | "changed"
@@ -123,17 +138,29 @@ export function useInspection(
   const toolbar = (
     <>
       {eslint.toolbar}
+      {stylelint.toolbar}
       {kotlin.toolbar}
       {providers.map((provider) => {
-        const plugin = provider === "sql" ? undefined : provider.plugin;
+        const plugin =
+          typeof provider === "string" ? undefined : provider.plugin;
         let label = tr("プレビュー", "Preview");
         if (visiblePreview?.provider === provider)
           label = tr("閉じる", "Close");
-        else if (!plugin) label = tr("一時DBで実行", "Run in memory");
-        else if (plugin.id !== markdown.id) label = plugin.name;
+        else if (provider === "sql")
+          label = tr("一時DBで実行", "Run in memory");
+        else if (provider === "migration")
+          label = tr("移行を試す", "Try migration");
+        else if (provider.plugin.id !== markdown.id)
+          label = provider.plugin.name;
         return (
           <button
-            key={plugin?.id ?? "sql"}
+            key={typeof provider === "string" ? provider : provider.plugin.id}
+            ref={provider === "migration" ? migrationOpener : undefined}
+            aria-expanded={
+              provider === "migration"
+                ? visiblePreview?.provider === provider
+                : undefined
+            }
             type="button"
             className={editorAction}
             title={plugin?.name}
@@ -186,19 +213,21 @@ export function useInspection(
         <span className="@max-[430px]:sr-only">
           {tr("問題", "Problems")}
         </span>{" "}
-        {issues.length + eslint.count}
+        {issues.length + eslint.count + stylelint.count}
       </button>
     </>
   );
   const panel = (
     <>
       {eslint.confirmation}
+      {stylelint.confirmation}
       {visible && (
         <section
           aria-label={tr("問題", "Problems")}
           className={`issues ${editorPanel}`}
         >
           {eslint.results}
+          {stylelint.results}
           {kotlin.result}
           {inspection === "changed" && (
             <output>
@@ -232,6 +261,7 @@ export function useInspection(
             inspection !== "changed" &&
             issues.length === 0 &&
             !eslint.results &&
+            !stylelint.results &&
             !kotlin.result &&
             tr("現在の診断結果はありません", "No diagnostics")}
           {issues.map((issue) => (
@@ -276,6 +306,15 @@ export function useInspection(
           <Suspense>
             <DocumentPreview text={visiblePreview.text} sql />
           </Suspense>
+        ) : visiblePreview.provider === "migration" ? (
+          <Suspense>
+            <SqliteMigration
+              session={sessionId}
+              opener={migrationOpener}
+              source={visiblePreview.text}
+              files={projectFiles ?? []}
+            />
+          </Suspense>
         ) : (
           <PluginPreview
             key={visiblePreview.provider.plugin.id}
@@ -293,6 +332,7 @@ export function useInspection(
     closePreview: () => setPreview(undefined),
     clearInspection: () => {
       kotlin.clear();
+      stylelint.clear();
       setInspection(undefined);
       setExcerpt(undefined);
     },

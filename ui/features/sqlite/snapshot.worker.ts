@@ -4,9 +4,20 @@ import {
   displayNames,
   readTable,
   readTables,
+  snapshotTableId,
   type SnapshotTable,
 } from "./snapshotData.ts";
+import {
+  compareSnapshotRowBytes,
+  type RowComparisonReply,
+  type RowComparisonRequest,
+} from "./snapshotRowComparison.ts";
 import type { SnapshotFilter } from "./snapshotFilter.ts";
+import {
+  readParentRow,
+  type ParentRowReply,
+  type ParentRowRequest,
+} from "./snapshotParentRow.ts";
 import {
   readForeignKeys,
   type SnapshotRelations,
@@ -44,7 +55,9 @@ export type SnapshotReply =
 
 export type SnapshotWorkerReply =
   | SnapshotReply
-  | { kind: "schemaCompared"; comparison: SchemaReply };
+  | { kind: "schemaCompared"; comparison: SchemaReply }
+  | { kind: "rowsCompared"; comparison: RowComparisonReply }
+  | { kind: "parentRow"; result: ParentRowReply };
 
 const sqliteOptions = { useOldExtensionFunctions: false };
 let database: Database | undefined;
@@ -72,23 +85,29 @@ function tryReadTable(
   }
 }
 
-async function tableId(name: string) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(name),
-  );
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
 function reply(message: SnapshotWorkerReply) {
   self.postMessage(message);
 }
 
 self.onmessage = async ({
   data,
-}: MessageEvent<SnapshotRequest | SchemaRequest>) => {
+}: MessageEvent<
+  SnapshotRequest | SchemaRequest | RowComparisonRequest | ParentRowRequest
+>) => {
+  if (data.kind === "findParentRow") {
+    let snapshot: Database | undefined;
+    try {
+      const sqlite = await init(sqliteOptions);
+      snapshot = new sqlite.Database(new Uint8Array(data.bytes));
+      snapshot.run("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON");
+      reply({ kind: "parentRow", result: readParentRow(snapshot, data) });
+    } catch {
+      reply({ kind: "parentRow", result: { kind: "failed" } });
+    } finally {
+      snapshot?.close();
+    }
+    return;
+  }
   if (data.kind === "compareSchema") {
     try {
       const sqlite = await init(sqliteOptions);
@@ -98,6 +117,18 @@ self.onmessage = async ({
       });
     } catch {
       reply({ kind: "schemaCompared", comparison: { kind: "failed" } });
+    }
+    return;
+  }
+  if (data.kind === "compareRows") {
+    try {
+      const sqlite = await init(sqliteOptions);
+      reply({
+        kind: "rowsCompared",
+        comparison: await compareSnapshotRowBytes(sqlite, data),
+      });
+    } catch {
+      reply({ kind: "rowsCompared", comparison: { kind: "failed" } });
     }
     return;
   }
@@ -112,7 +143,7 @@ self.onmessage = async ({
       const choices = await Promise.all(
         names.map(async (name, index) => ({
           label: labels[index],
-          id: await tableId(name),
+          id: await snapshotTableId(name),
         })),
       );
       const selected = Math.max(

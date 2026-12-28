@@ -16,6 +16,10 @@
 
 ## テストと実行環境
 
+[Vitest の V8 カバレッジ](https://vitest.dev/config/coverage)には本体と同じ版の `@vitest/coverage-v8` を使う。変異試験には [StrykerJS core 10.2.0](https://github.com/stryker-mutator/stryker-js/blob/v10.2.0/CHANGELOG.md) と[公式 Vitest runner](https://stryker-mutator.io/docs/stryker-js/vitest-runner/)を使う。TypeScript 7 の tsconfig 前処理は core が担う。別機能の typescript-checker は TypeScript 7.1.2 で通常設定と `experimentalNativePreview` の両方で初期化に失敗するため、型検査は `pnpm run check` で実行する。型エラーになる変異も実行対象に含まれる。
+
+依存監査の指摘を解消するため、core 経由の minimatch と typed-rest-client 経由の qs を [overrides](../pnpm-workspace.yaml) で固定する。上流の更新時は固定を外して署名と監査を再確認し、[変異試験](test-quality.md)の対象と判定を同じ seed で比較する。
+
 [Vitest](https://vitest.dev/api/test.html) 5.1.2 と [@fast-check/vitest](https://fast-check.dev/docs/get-started/setting-up-your-test-environment/property-based-testing-with-vitest/) 0.6.2 を利用。fast-check 5.0.1 の生成器と縮小処理を公式の `test.prop` で実行する。[反例の再実行](properties.md)を参照。ファジングの [pure-rand](https://github.com/dubzzz/pure-rand) 8.4.2 は公開された生成器・整数分布のサブパスを使い、シードを固定して入力変異を再現する。
 
 | パッケージ                                                                                                                                                                                                                                        | 採用した方法と理由                                                                                                                                                                                                                                                                                                                                 |

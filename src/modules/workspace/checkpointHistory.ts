@@ -1,4 +1,4 @@
-import { git } from "../git/cli.ts";
+import { git, gitReadLocal } from "../git/cli.ts";
 import { snapshotFile } from "../git/diff.ts";
 import { read } from "../git/files.ts";
 import { revision, validatePath } from "../git/validation.ts";
@@ -19,11 +19,17 @@ export async function readCheckpointFile(
   cwd: string,
   rev: string,
   path: string,
+  options?: { recordedOnly: true },
 ) {
-  const file = await snapshotFile(cwd, rev, path);
+  const file = await snapshotFile(
+    cwd,
+    rev,
+    path,
+    options ? { localOnly: true } : undefined,
+  );
   if (isLfsPointer(file.text)) return { ...file, blocked: "lfs" as const };
   if (!file.exists || file.symlink) return { ...file, blocked: undefined };
-  const transformed = await usesTextConversion(cwd, rev, path).catch(
+  const transformed = await usesTextConversion(cwd, rev, path, options).catch(
     () => undefined,
   );
   const blocked =
@@ -46,20 +52,22 @@ export async function checkCheckpointReplacement(
   return { transformed, disk: await read(cwd, path) };
 }
 
-async function usesTextConversion(cwd: string, rev: string, path: string) {
+async function usesTextConversion(
+  cwd: string,
+  rev: string,
+  path: string,
+  options?: { recordedOnly: true },
+) {
   validatePath(path);
+  const recordedSource = [`--source=${revision(rev)}`];
+  const sources = options ? [recordedSource] : [[], recordedSource];
   const attributes = await Promise.all(
-    [[], [`--source=${revision(rev)}`]].map((source) =>
-      git(cwd, [
-        "--no-replace-objects",
-        "check-attr",
-        ...source,
-        "-z",
-        "--all",
-        "--",
-        path,
-      ]),
-    ),
+    sources.map((source) => {
+      const args = ["check-attr", ...source, "-z", "--all", "--", path];
+      return options
+        ? gitReadLocal(cwd, args)
+        : git(cwd, ["--no-replace-objects", ...args]);
+    }),
   );
   // A custom driver can be named "unspecified" or "unset". Check whether
   // the attribute is present instead of interpreting those string values.

@@ -381,6 +381,7 @@ export function useWorkspace() {
     key,
     compiled,
     isImage,
+    isJfr,
     readingSnapshot,
     warning,
     setWarning,
@@ -400,9 +401,10 @@ export function useWorkspace() {
     reportError,
   });
   const previewReady =
-    preview?.key === key &&
-    (!isImage || !!preview.imageDecoded) &&
-    (!preview.sqlite || !!preview.sqliteOpened);
+    isJfr ||
+    (preview?.key === key &&
+      (!isImage || !!preview.imageDecoded) &&
+      (!preview.sqlite || !!preview.sqliteOpened));
   function recordOpenedFile(path: string) {
     const explicit = requestedFileOpen.current === path;
     if (explicit) requestedFileOpen.current = undefined;
@@ -846,6 +848,10 @@ export function useWorkspace() {
       previewReady,
       key,
       isImage,
+      isJfr,
+      jfrOpened: () => {
+        if (current) recordOpenedFile(current);
+      },
       readingSnapshot,
       sqliteOpened: () => {
         if (
@@ -913,6 +919,14 @@ export function useWorkspace() {
           : undefined,
       rev,
       worktreeHead: !target && meta?.rev === rev ? meta?.originHead : undefined,
+      reviewCoverageTarget:
+        known &&
+        !editing &&
+        !selectedSession?.archived &&
+        !target &&
+        meta?.rev === rev
+          ? rev
+          : undefined,
       compiled,
       dirty,
       editing,

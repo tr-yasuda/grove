@@ -1,5 +1,5 @@
 import { editor, KeyCode, KeyMod } from "monaco-editor/editor/editor.api.js";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -18,6 +18,7 @@ import {
 } from "../editor/editorStyles.ts";
 import { language, options } from "../editor/monaco.ts";
 import { CommentForm, readNote } from "./CommentForm.tsx";
+import { coverageTitle, ReviewCoverage } from "./ReviewCoverage.tsx";
 import { LineOrigin, originLabel } from "./LineOrigin.tsx";
 import type { LineOriginSelection } from "../../../src/modules/review/lineOrigin.ts";
 import {
@@ -33,12 +34,19 @@ import {
   type ReviewText,
 } from "./comparison.ts";
 const DIFF_CONTEXT_LINES = 5;
+const deletedLineHint = tr(
+  "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
+  "Select deleted lines on the original side in split view.",
+);
+const clearDeletedLineHint = (message: string) =>
+  message === deletedLineHint ? "" : message;
 export type DiffReviewProps = ReviewText & {
   path: string;
   split: boolean;
   modeChange?: Change["modeChange"];
   anchor?: Omit<Anchor, "code">;
   onComment?: AddComment;
+  coverageTarget?: string;
   originContext?: Pick<
     LineOriginSelection,
     "base" | "target" | "oldPath" | "head"
@@ -181,6 +189,26 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   if (origin && origin.request.head !== props.originContext?.head)
     setOrigin(undefined);
   const [count, setCount] = useState<number>();
+  const [coverageComparison, setCoverageComparison] = useState<{
+    before: string;
+    after: string;
+  }>();
+  if (
+    coverageComparison &&
+    (coverageComparison.before !== before || coverageComparison.after !== after)
+  )
+    setCoverageComparison(undefined);
+  const coverageOpen = !!coverageComparison;
+  const coverageId = useId();
+  const coverageTarget =
+    session &&
+    props.coverageTarget &&
+    /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(path) &&
+    view
+      .getLineChanges()
+      ?.some(({ modifiedEndLineNumber }) => modifiedEndLineNumber > 0)
+      ? props.coverageTarget
+      : undefined;
   const [previousSplit, setPreviousSplit] = useState(split);
   if (previousSplit !== split) {
     setPreviousSplit(split);
@@ -197,12 +225,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   const readSelection = useCallback(
     (reportError: (message: string) => void) => {
       if (!latest.current.split && deletedZone.current) {
-        reportError(
-          tr(
-            "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
-            "Select deleted lines on the original side in split view.",
-          ),
-        );
+        reportError(deletedLineHint);
         return;
       }
       const side = active.current;
@@ -272,12 +295,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       setOriginError("");
       const { onComment, originContext, session } = latest.current;
       if (deletedZone.current && (onComment || (session && originContext)))
-        setError(
-          tr(
-            "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
-            "Select deleted lines on the original side in split view.",
-          ),
-        );
+        setError(deletedLineHint);
       else setError("");
     };
     node.addEventListener("pointerdown", track, true);
@@ -287,9 +305,30 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
     const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
       active.current = "old";
     });
-    const modifiedFocus = view.getModifiedEditor().onDidFocusEditorText(() => {
+    const modifiedEditor = view.getModifiedEditor();
+    const modifiedFocus = modifiedEditor.onDidFocusEditorText(() => {
       active.current = "new";
     });
+    const modifiedSelection = modifiedEditor.onDidChangeCursorSelection(
+      ({ reason, source, selection, oldSelections }) => {
+        if (
+          !deletedZone.current ||
+          source === "mouse" ||
+          source === "api" ||
+          reason !== editor.CursorChangeReason.Explicit
+        )
+          return;
+        const previousPosition = oldSelections?.[0]?.getPosition();
+        if (
+          !previousPosition ||
+          selection.getPosition().equals(previousPosition)
+        )
+          return;
+        deletedZone.current = false;
+        setError(clearDeletedLineHint);
+        setOriginError(clearDeletedLineHint);
+      },
+    );
     view.setModel(comparison.viewModel);
     let firstUpdate = true;
     const updateChanges = () => {
@@ -311,6 +350,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       changesListener.dispose();
       originalFocus.dispose();
       modifiedFocus.dispose();
+      modifiedSelection.dispose();
       diffHost.detach(comparison, !firstUpdate);
     };
   }, [path, before, after, comment, node, view, diffHost]);
@@ -344,8 +384,29 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   }, [props.anchor, view]);
   function step(direction: "previous" | "next") {
     active.current = "new";
+    const modified = view.getModifiedEditor();
     view.goToDiff(direction);
-    view.getModifiedEditor().focus();
+    // Monaco reports deletions at the preceding modified line but navigates
+    // to the following line, clamped to the end of the modified model.
+    const selectedDeletion =
+      !split &&
+      (view
+        .getLineChanges()
+        ?.some(({ modifiedStartLineNumber, modifiedEndLineNumber }) => {
+          if (modifiedEndLineNumber !== 0) return false;
+          const lastLine = modified.getModel()?.getLineCount() ?? 0;
+          return (
+            Math.min(modifiedStartLineNumber + 1, lastLine) ===
+            modified.getPosition()?.lineNumber
+          );
+        }) ??
+        false);
+    deletedZone.current = selectedDeletion;
+    if (selectedDeletion && (onComment || (session && props.originContext)))
+      setError(deletedLineHint);
+    else setError(clearDeletedLineHint);
+    setOriginError(clearDeletedLineHint);
+    modified.focus();
   }
   return (
     <>
@@ -397,6 +458,21 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
             {originLabel}
           </button>
         )}
+        {coverageTarget && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={coverageOpen}
+            aria-controls={coverageOpen ? coverageId : undefined}
+            onClick={() =>
+              setCoverageComparison(
+                coverageOpen ? undefined : { before, after },
+              )
+            }
+          >
+            {coverageTitle}
+          </button>
+        )}
         {onComment && (
           <button
             className={editorAction}
@@ -410,6 +486,16 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           </button>
         )}
       </div>
+      {session && coverageTarget && coverageOpen && (
+        <ReviewCoverage
+          panelId={coverageId}
+          session={session}
+          path={path}
+          target={coverageTarget}
+          displayedSource={after}
+          view={view}
+        />
+      )}
       {session && origin && (
         <LineOrigin
           key={origin.serial}
@@ -425,7 +511,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       )}
       {(error || originError || (draft && onComment)) && (
         <div className="order-last">
-          {originError && (
+          {originError && originError !== error && (
             <div role="alert" className={editorError}>
               {originError}
             </div>

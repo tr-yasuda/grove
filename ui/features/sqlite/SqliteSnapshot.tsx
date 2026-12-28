@@ -1,3 +1,4 @@
+import { SqliteQueryPlan } from "./SqliteQueryPlan.tsx";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { RefreshCw, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -9,9 +10,12 @@ import type {
 } from "./snapshot.worker.ts";
 import type { SnapshotFilter } from "./snapshotFilter.ts";
 import { SqliteFilter } from "./SqliteFilter.tsx";
-import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
+import type { SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
 import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
+import { SqliteRowCompare } from "./SqliteRowCompare.tsx";
+import { SqliteParentRow } from "./SqliteParentRow.tsx";
+import { SqliteTableRows } from "./SqliteTableRows.tsx";
 
 type TableRequest = Exclude<SnapshotRequest, { kind: "open" }>;
 
@@ -31,18 +35,6 @@ type View =
       filterStatus: "idle" | "loading" | "failed";
     };
 
-function formatCell(cell: SnapshotCell) {
-  if (cell === null) return <span className="text-[#a4b4aa]">NULL</span>;
-  if (typeof cell === "string") return cell.replaceAll("\0", "\\0");
-  return (
-    <span className="text-[#a4b4aa]">
-      {"bytes" in cell
-        ? `BLOB (${cell.bytes} B)`
-        : tr("不正な符号化の文字列", "Invalid text encoding")}
-    </span>
-  );
-}
-
 function TableDefinition({ table }: { table: SnapshotTable }) {
   return (
     <>
@@ -59,79 +51,6 @@ function TableDefinition({ table }: { table: SnapshotTable }) {
           {tr("一部の列を省略しています。", "Some columns are omitted.")}
         </p>
       )}
-    </>
-  );
-}
-
-function TableRows({
-  table,
-  filtered,
-}: {
-  table: SnapshotTable;
-  filtered: boolean;
-}) {
-  const rowCount = table.rows.length;
-  let rowStatus: string;
-  if (filtered && rowCount === 0) {
-    rowStatus = tr("一致する行がありません。", "No matching rows.");
-  } else if (table.moreRows) {
-    rowStatus = filtered
-      ? tr(
-          `${rowCount} 行を表示中。続く一致行は省略しています。`,
-          `Showing ${rowCount} matching rows. More matches are omitted.`,
-        )
-      : tr(
-          `${rowCount} 行を表示中。続く行は省略しています。`,
-          `Showing ${rowCount} rows. More rows are omitted.`,
-        );
-  } else if (filtered) {
-    rowStatus = tr(
-      `${rowCount} 行が一致しました。`,
-      rowCount === 1 ? "1 matching row" : `${rowCount} matching rows`,
-    );
-  } else {
-    rowStatus = tr(
-      `${rowCount} 行`,
-      rowCount === 1 ? "1 row" : `${rowCount} rows`,
-    );
-  }
-  return (
-    <>
-      <output className="text-[#a4b4aa]">{rowStatus}</output>
-      <section
-        aria-label={tr("テーブルの行", "Table rows")}
-        className="min-h-24 overflow-auto rounded border border-[#2a4033]"
-      >
-        <table className="w-full border-collapse text-left text-xs">
-          <thead className="sticky top-0 bg-[#1d2b23]">
-            <tr>
-              {table.columns.map((column, index) => (
-                <th
-                  key={index}
-                  scope="col"
-                  className="min-w-18 max-w-[16rem] border-b border-[#2a4033] px-2 py-1.5 wrap-anywhere"
-                >
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map((row, index) => (
-              <tr key={index} className="even:bg-[#1b231e]">
-                {row.map((cell, position) => (
-                  <td
-                    key={position}
-                    className="max-w-[16rem] border-b border-[#29362d] px-2 py-1 whitespace-pre-wrap wrap-anywhere select-text"
-                  >
-                    {formatCell(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
     </>
   );
 }
@@ -154,6 +73,9 @@ export default function SqliteSnapshot({
   onReload: () => void;
 }) {
   const [comparingSchema, setComparingSchema] = useState(false);
+  const [comparingRows, setComparingRows] =
+    useState<TableCatalog["names"][number]>();
+  const [parentRowSource, setParentRowSource] = useState<number>();
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
   const [workerVersion, setWorkerVersion] = useState(0);
@@ -356,6 +278,10 @@ export default function SqliteSnapshot({
       (view.table === undefined || view.filterStatus === "loading"));
   const renewing =
     readingSource || (view.kind === "ready" && view.reloadingCatalog);
+  const selectedTable =
+    view.kind === "ready" ? view.catalog.names[view.selected] : undefined;
+  if (parentRowSource !== undefined && (loading || renewing))
+    setParentRowSource(undefined);
   return (
     <section
       aria-label={snapshotName()}
@@ -369,6 +295,13 @@ export default function SqliteSnapshot({
           onClick={() => setComparingSchema(true)}
         >
           {tr("スキーマを比較", "Compare schemas")}
+        </button>
+        <button
+          type="button"
+          disabled={!projectFiles || !selectedTable || renewing}
+          onClick={() => setComparingRows(selectedTable)}
+        >
+          {tr("行を比較", "Compare rows")}
         </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
@@ -499,6 +432,9 @@ export default function SqliteSnapshot({
                   onChange={(filter) => connection.current?.filter(filter)}
                 />
                 <TableDefinition table={view.table} />
+                {!loading && !renewing && view.filterStatus === "idle" && (
+                  <SqliteQueryPlan plan={view.table.plan} />
+                )}
               </>
             )}
             {view.filterStatus === "failed" && (
@@ -513,13 +449,42 @@ export default function SqliteSnapshot({
               !loading &&
               view.filterStatus !== "failed" &&
               (!readingSource || view.filter === undefined) && (
-                <TableRows
+                <SqliteTableRows
                   table={view.table}
                   filtered={view.filter !== undefined}
+                  onOpenParent={
+                    !renewing && view.table.foreignKeys?.outgoing.keys.length
+                      ? setParentRowSource
+                      : undefined
+                  }
                 />
               )}
           </>
         ))}
+      {parentRowSource !== undefined &&
+        !loading &&
+        !renewing &&
+        view.kind === "ready" &&
+        view.table?.foreignKeys && (
+          <SqliteParentRow
+            bytes={bytes}
+            tableIndex={view.selected}
+            rowIndex={parentRowSource}
+            filter={view.filter}
+            catalog={view.catalog}
+            outgoing={view.table.foreignKeys.outgoing}
+            close={() => setParentRowSource(undefined)}
+          />
+        )}
+      {comparingRows && (
+        <SqliteRowCompare
+          session={session}
+          path={path}
+          files={projectFiles ?? []}
+          table={comparingRows}
+          close={() => setComparingRows(undefined)}
+        />
+      )}
       {comparingSchema && (
         <SqliteSchemaCompare
           session={session}

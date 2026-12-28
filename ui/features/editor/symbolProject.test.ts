@@ -158,6 +158,12 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
       "ツリー外の別名",
       '{"compilerOptions":{"paths":{"@/*":["../../external/*","./local/*"]}}}',
     ],
+    ["不正なコンパイラー設定", '{"compilerOptions":{"module":7}}'],
+    ["ツリー外の基準ディレクトリー", '{"compilerOptions":{"baseUrl":"../.."}}'],
+    [
+      "ルートを委ねる設定からツリー外の関連プロジェクト",
+      '{"files":[],"references":[{"path":"../../outside"}]}',
+    ],
   ])("%s を含む設定から移動先を返さない", async (_, config) => {
     const { result, reads } = projectLookup(
       {
@@ -225,6 +231,45 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
     });
   });
 
+  test.each([
+    [
+      "読み取りに失敗した",
+      '{"types":"labels.d.ts"}',
+      new Set(["app/labels/package.json"]),
+    ],
+    ["書式が壊れた", '{"types":', new Set<string>()],
+  ])(
+    "%s package.json を飛ばして同名の予備候補に移動しない",
+    async (_, manifest, unreadable) => {
+      const { result, reads } = projectLookup(
+        {
+          "app/tsconfig.json":
+            '{"compilerOptions":{"paths":{"@/labels":["./labels","./fallback.ts"]}}}',
+          [mainPath]: titleUse,
+          "app/labels/package.json": manifest,
+          "app/labels/labels.d.ts": "export declare const title: () => string;",
+          "app/fallback.ts": titleDeclaration,
+        },
+        mainPath,
+        "definition",
+        "title",
+        unreadable,
+      );
+      expect(await result).toEqual({
+        status: "invalidConfig",
+        path: "app/labels/package.json",
+      });
+      expect(reads).toContainEqual({
+        kind: "package",
+        path: "app/labels/package.json",
+      });
+      expect(reads).not.toContainEqual({
+        kind: "source",
+        path: "app/fallback.ts",
+      });
+    },
+  );
+
   test("パッケージがツリー外を指定すると別名の次候補へ移動しない", async () => {
     const { result } = projectLookup(
       {
@@ -284,6 +329,136 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
       status: "complete",
       locations: [{ fileName: "app/src/globals.ts" }],
     });
+  });
+
+  test("設定のない作業ツリーを検索し、後から追加された設定を見つけるため調べた場所を返す", async () => {
+    const { result, reads } = projectLookup(
+      { [mainPath]: titleUse },
+      mainPath,
+      "definition",
+    );
+    expect(await result).toEqual({
+      status: "unconfigured",
+      versions: [
+        { path: "app/src/tsconfig.json", version: null },
+        { path: "app/tsconfig.json", version: null },
+        { path: "tsconfig.json", version: null },
+      ],
+    });
+    expect(reads).toEqual([
+      { kind: "config", path: "app/src/tsconfig.json" },
+      { kind: "config", path: "app/tsconfig.json" },
+      { kind: "config", path: "tsconfig.json" },
+    ]);
+  });
+
+  test("設定の継承先が多すぎると未確認の設定に従って移動先を選ばない", async () => {
+    const bases = Array.from(
+      { length: 63 },
+      (_, index) => `config/base-${index}.json`,
+    );
+    const { result, reads } = projectLookup(
+      {
+        ...Object.fromEntries(bases.map((path) => [path, "{}"])),
+        "app/tsconfig.json": JSON.stringify({
+          extends: bases.map((path) => `../${path}`),
+          files: ["./src/main.ts"],
+        }),
+        [mainPath]: titleUse,
+      },
+      mainPath,
+      "definition",
+    );
+    expect(await result).toEqual({
+      status: "invalidConfig",
+      path: "config/base-62.json",
+    });
+    expect(reads.map(({ path }) => path)).toEqual([
+      "app/src/tsconfig.json",
+      "app/tsconfig.json",
+      ...bases.slice(0, 62),
+    ]);
+  });
+
+  test("参照が多く作業ツリーにない候補を追い切れない場合は、一部の結果を完全な検索として返さない", async () => {
+    const imports = Array.from(
+      { length: 257 },
+      (_, index) => `import "./unwritten-${index}";`,
+    ).join("\n");
+    const { result } = projectLookup(
+      {
+        "app/tsconfig.json": '{"files":["./src/main.ts"]}',
+        [mainPath]: imports + "\nexport const title = 0;",
+      },
+      mainPath,
+      "references",
+    );
+    expect(await result).toMatchObject({
+      status: "tooLarge",
+      path: "app/tsconfig.json",
+      sources: undefined,
+      missingSources: undefined,
+    });
+  });
+
+  test("ルートファイルが1件でも、そこから読み込む依存ファイルに件数の上限を適用する", async () => {
+    const imports = Array.from(
+      { length: 256 },
+      (_, index) => `./service-${index}`,
+    );
+    const { result, reads } = projectLookup(
+      {
+        "app/tsconfig.json": '{"files":["./src/main.ts"]}',
+        [mainPath]:
+          imports.map((path) => `import "${path}";`).join("\n") +
+          "\nexport const title = 0;",
+        ...Object.fromEntries(
+          imports.map((path) => [`app/src/${path.slice(2)}.ts`, "export {};"]),
+        ),
+      },
+      mainPath,
+      "definition",
+    );
+    expect(await result).toMatchObject({
+      status: "tooLarge",
+      path: "app/tsconfig.json",
+      sources: [],
+    });
+    expect(reads.some(({ kind }) => kind === "source")).toBe(false);
+  });
+
+  test("読み取れない依存先を型がない参照として誤診せず、再確認に必要な版を返す", async () => {
+    const file = "app/src/labels.ts";
+    const read = vi.fn(async ({ kind, path }: SymbolRead) => {
+      if (kind === "config" && path === "app/tsconfig.json")
+        return {
+          status: "file" as const,
+          content: '{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}',
+          version: "config-1",
+        };
+      if (kind === "source" && path === file)
+        return { status: "unreadable" as const, version: "labels-4" };
+      return { status: "missing" as const };
+    });
+    expect(
+      await lookupSymbolProject(
+        {
+          lookup: "diagnostics",
+          path: mainPath,
+          text: titleUse,
+          files: [mainPath, file],
+          conflictingPaths: new Set(),
+        },
+        read,
+      ),
+    ).toMatchObject({
+      status: "analysisFailed",
+      versions: expect.arrayContaining([
+        { path: "app/tsconfig.json", version: "config-1" },
+      ]),
+      sources: [{ path: file, version: "labels-4" }],
+    });
+    expect(read).toHaveBeenCalledWith({ kind: "source", path: file });
   });
 
   test("別名から得た型で引数を検査し、標準ライブラリーと周辺の型エラーも扱う", async () => {
@@ -362,6 +537,18 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
           readAgain,
         ),
       ).toMatchObject({ status: "diagnostics", diagnostics: [{ code: 2322 }] });
+      expect(
+        await retained?.analyze(text.padEnd(2 * 1024 * 1024), readAgain),
+      ).toMatchObject({
+        status: "tooLarge",
+        path: "app/tsconfig.json",
+        sources: [
+          {
+            path: "app/types/env/index.d.ts",
+            version: "app/types/env/index.d.ts",
+          },
+        ],
+      });
       expect(readAgain).not.toHaveBeenCalled();
     } finally {
       retained?.dispose();

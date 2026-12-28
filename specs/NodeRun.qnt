@@ -13,13 +13,21 @@ module NodeRun {
   pure def canLocate(confirmed: bool, loaded: bool, sameLine: bool): bool =
     confirmed and loaded and sameLine
 
+  pure def profileOnClose(mode: str, current: bool, cancelled: bool, signalled: bool, captured: bool): str =
+    if (mode != "cpu" or not(current)) "none"
+    else if (cancelled or signalled) "discarded"
+    else if (captured) "ready"
+    else "unavailable"
+
   type State = { phase: str, generation: int, pauseId: int, group: bool,
-                 owner: int, target: int, stamp: int, event: str, previous: str }
+                 owner: int, target: int, stamp: int, event: str, previous: str,
+                 mode: str, cancelled: bool, captured: bool, profile: str, profileOwner: int }
   var state: State
 
   action init = state' = {
     phase: "idle", generation: 0, pauseId: 0, group: false,
-    owner: 0, target: 0, stamp: 0, event: "", previous: "idle"
+    owner: 0, target: 0, stamp: 0, event: "", previous: "idle",
+    mode: "run", cancelled: false, captured: false, profile: "none", profileOwner: 0
   }
 
   action applyEvent(event: str, oldRun: bool, oldPause: bool): bool = {
@@ -27,22 +35,35 @@ module NodeRun {
     val stamp = if (oldPause) state.pauseId - 1 else state.pauseId
     val requiresGroup = event.in(Set("ready", "pause", "resume"))
     val current = target == state.generation and (not(requiresGroup) or state.group)
-    val nextPhase = advance(state.phase, current, stamp == state.pauseId, event)
+    val transition =
+      if (event == "startCpu") "start"
+      else if (event.in(Set("stop", "exit", "kill"))) "stop"
+      else event
+    val nextPhase = advance(state.phase, current, stamp == state.pauseId, transition)
     val acceptedStart = nextPhase == "starting" and state.phase != "starting"
     val spawned = event == "spawn" and state.phase == "starting" and not(oldRun)
     val closed = nextPhase == "finished" and state.phase == "stopping"
+    val mode = if (acceptedStart) (if (event == "startCpu") "cpu" else "run") else state.mode
+    val cancelled = (state.cancelled or (current and event.in(Set("stop", "kill")) and nextPhase == "stopping")) and not(acceptedStart)
+    val captured = (state.captured or (current and event == "capture" and state.group and state.mode == "cpu")) and not(acceptedStart)
+    val profile =
+      if (acceptedStart) "none"
+      else if (closed) profileOnClose(mode, current, cancelled, false, captured)
+      else state.profile
     state' = {
       phase: nextPhase,
       generation: if (acceptedStart) state.generation + 1 else state.generation,
       pauseId: if (nextPhase == "paused" and state.phase != "paused") state.pauseId + 1 else state.pauseId,
       group: (state.group or spawned) and not(closed),
       owner: if (spawned) state.generation else state.owner,
-      target: target, stamp: stamp, event: event, previous: state.phase
+      target: target, stamp: stamp, event: event, previous: state.phase,
+      mode: mode, cancelled: cancelled, captured: captured, profile: profile,
+      profileOwner: if (closed and profile == "ready") state.generation else state.profileOwner
     }
   }
 
   action step = {
-    nondet event = Set("start", "spawn", "ready", "pause", "move", "resume", "stop", "close").oneOf()
+    nondet event = Set("start", "startCpu", "spawn", "ready", "pause", "move", "resume", "stop", "exit", "kill", "capture", "close").oneOf()
     nondet oldRun = Set(false, true).oneOf()
     nondet oldPause = Set(false, true).oneOf()
     applyEvent(event, oldRun, oldPause)
@@ -55,6 +76,10 @@ module NodeRun {
     state.event == "move" and state.stamp != state.pauseId implies state.phase == state.previous,
     state.event == "close" and state.target != state.generation implies state.phase == state.previous,
     state.event == "resume" and state.previous == "stopping" implies state.phase == "stopping",
+    state.profile == "ready" implies
+      (state.phase == "finished" and state.mode == "cpu" and not(state.cancelled)
+        and state.captured and state.profileOwner == state.generation),
+    state.phase != "finished" implies state.profile == "none",
     not(canLocate(true, false, true)),
     not(canLocate(false, true, true)),
     not(canLocate(true, true, false))
@@ -83,4 +108,39 @@ module NodeRun {
     .then(applyEvent("resume", false, false))
     .then(applyEvent("close", false, false))
     .expect(state.phase == "finished" and not(state.group))
+
+  run profileCloseTest = init
+    .then(applyEvent("startCpu", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("ready", false, false))
+    .then(applyEvent("capture", false, false))
+    .expect(state.profile == "none")
+    .then(applyEvent("exit", false, false))
+    .then(applyEvent("close", false, false))
+    .expect(state.profile == "ready")
+    .then(applyEvent("startCpu", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("capture", true, false))
+    .then(applyEvent("exit", false, false))
+    .then(applyEvent("close", false, false))
+    .expect(state.profile == "unavailable")
+
+  run cancelledProfileTest = init
+    .then(applyEvent("startCpu", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("ready", false, false))
+    .then(applyEvent("stop", false, false))
+    .then(applyEvent("capture", false, false))
+    .then(applyEvent("close", false, false))
+    .expect(state.profile == "discarded" and not(state.group))
+
+  run cancelledAfterExitTest = init
+    .then(applyEvent("startCpu", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("ready", false, false))
+    .then(applyEvent("exit", false, false))
+    .then(applyEvent("capture", false, false))
+    .then(applyEvent("stop", false, false))
+    .then(applyEvent("close", false, false))
+    .expect(state.profile == "discarded" and not(state.group))
 }

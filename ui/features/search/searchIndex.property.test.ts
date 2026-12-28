@@ -2,11 +2,11 @@ import { fc, test } from "@fast-check/vitest";
 import { expect } from "vitest";
 import { propertySettings } from "../../../test/properties/settings.ts";
 import { FileSlots } from "./fileSlots.ts";
-import { rank, type Result } from "./search.ts";
+import type { Result } from "./search.ts";
 import { createSearchIndex } from "./searchIndex.ts";
 
 const phrase = fc
-  .array(fc.constantFrom(...Array.from("AaB_/. 　名💡😁🌀🜀İ")), {
+  .array(fc.constantFrom(...Array.from("AaB_/. 　名💡😁🌀🜀İe\u0301")), {
     maxLength: 10,
   })
   .map((symbols) => symbols.join(""));
@@ -41,60 +41,150 @@ test.prop(
   },
 );
 
-const snapshotId = fc.integer({ min: 0, max: 2 });
+test.prop(
+  [
+    fc.constantFrom("ab", "名簿", "🌱緑", "e\u0301", "ŋŋ"),
+    fc.integer({ min: 1, max: 3 }),
+    fc.integer({ min: 1, max: 10 }),
+    fc.boolean(),
+  ],
+  propertySettings(100),
+)(
+  "一致文字が隣接する候補、語頭にある候補、間隔や表記が短い候補をそれぞれ優先する",
+  (query, gapLength, suffixLength, reverse) => {
+    const [first, last] = Array.from(query);
+    const gap = "x".repeat(gapLength);
+    const suffix = "x".repeat(suffixLength);
+    const preferences = [
+      ["隣接", `x${gap}${query}${suffix}`, `x${first}${gap}${last}${suffix}`],
+      ["語頭", `x/${query}${suffix}`, `xx${query}${suffix}`],
+      [
+        "一致までの間隔",
+        `x${query}${gap}${suffix}`,
+        `x${gap}${query}${suffix}`,
+      ],
+      [
+        "一致した文字の間隔",
+        `xx${first}${gap}${last}x${suffix}`,
+        `x${first}xx${gap}${last}${suffix}`,
+      ],
+      ["表記の長さ", `${query}${suffix}`, `${query}${suffix}${gap}`],
+      ["長いパスでの連続一致", `${query}${suffix}xxxxx`, `${first}x${last}`],
+    ];
+
+    for (const [criterion, preferred, other] of preferences) {
+      const response = createSearchIndex()({
+        id: 1,
+        slot: 0,
+        files: reverse ? [other, preferred] : [preferred, other],
+        query,
+      });
+      expect(
+        response.results.map((result) => result.label),
+        criterion,
+      ).toEqual([preferred, other]);
+    }
+  },
+);
+
+test.prop(
+  [fc.integer({ min: 61, max: 90 }), fc.boolean()],
+  propertySettings(60),
+)("同じ評価の候補は入力順に並べ、先頭の60件を返す", (count, reverse) => {
+  const paths = Array.from(
+    { length: count },
+    (_, index) => `src/file-${String(index).padStart(2, "0")}.ts`,
+  );
+  if (reverse) paths.reverse();
+  const response = createSearchIndex()({
+    id: 1,
+    slot: 0,
+    files: paths,
+    query: "src",
+  });
+  expect(response.results.map((result) => result.label)).toEqual(
+    paths.slice(0, 60),
+  );
+});
+
 const searchStep = fc.record({
-  snapshot: snapshotId,
+  snapshot: fc.integer({ min: 0, max: 2 }),
   replace: fc.boolean(),
-  history: fc.option(phrase),
-  query: fc.oneof(phrase, fc.constantFrom("", "ts", "名", "a", "SRC", "🌀")),
+  appendHistory: fc.boolean(),
 });
 
 test.prop(
-  [fc.array(searchStep, { minLength: 2, maxLength: 20 })],
+  [fc.array(searchStep, { maxLength: 15 }), fc.integer({ min: 1, max: 75 })],
   propertySettings(60),
 )(
-  "キャッシュの削除・置換や履歴の差分更新後もキャッシュを使わない場合と同じ上位候補を返す",
-  (steps) => {
+  "作業ツリーの切替と索引の入替後もその作業先の候補と追加済みの履歴を返す",
+  (additionalSteps, fileCount) => {
     const search = createSearchIndex();
     const slots = new FileSlots();
-    // More files than visible results, including ties across the cutoff.
+    const serial = (number: number) => String(number).padStart(2, "0");
     const listing = (generation: number) =>
       Array.from(
-        { length: 70 },
-        (_, index) => `src/名${generation}/a${index}.ts`,
+        { length: fileCount },
+        (_, index) => `文/${serial(generation)}/${serial(index)}.ts`,
       );
     const snapshots = [listing(0), listing(1), listing(2)];
+    const initialSnapshots = [0, 1, 0, 2, 0];
+    const steps = [
+      ...initialSnapshots.map((snapshot, index) => ({
+        snapshot,
+        replace: index === initialSnapshots.length - 1,
+        appendHistory: index % 2 === 0,
+      })),
+      ...additionalSteps,
+    ];
     const history: Result[] = [];
-    for (const [id, step] of steps.entries()) {
-      if (step.replace)
-        snapshots[step.snapshot] = listing(snapshots.length + id);
+    let id = 0;
+    for (const [position, step] of steps.entries()) {
+      if (step.replace) snapshots[step.snapshot] = listing(3 + position);
       const files = snapshots[step.snapshot];
-      const workspaceEntries = [
-        { type: "Session", id: String(step.snapshot), label: files[0] },
-        { type: "Command", label: "Search", alias: "名前" },
-      ];
-      const historyEntries =
-        step.history === null
-          ? undefined
-          : [{ type: "History", label: step.history, seq: id }];
+      const session = {
+        type: "Session",
+        id: String(step.snapshot),
+        label: `会 ${position}`,
+      };
+      const command = { type: "Command", label: "Search", alias: "令" };
+      const sameAlias = { type: "Command", label: "扱", alias: "扱" };
+      const historyEntries = step.appendHistory
+        ? [{ type: "History", label: `履 ${serial(position)}`, seq: position }]
+        : undefined;
       if (historyEntries) history.unshift(...historyEntries);
-      const response = search({
-        id,
-        query: step.query,
-        ...slots.select(files),
-        workspaceEntries,
-        historyEntries,
-      });
-      const allCandidates = [
-        ...workspaceEntries,
-        ...files.map((label) => ({ type: "File", label })),
-        ...history,
-      ];
-      expect(response).toEqual({
-        id,
-        query: step.query,
-        results: rank(allCandidates, step.query),
-      });
+      const fileResults = files.map((label) => ({ type: "File", label }));
+
+      // These query symbols belong to one group each. All files tie with
+      // one another, as do all history entries, regardless of score weights.
+      const view = slots.select(files);
+      const workspaceEntries = [session, command, sameAlias];
+      const allResults = [...workspaceEntries, ...fileResults, ...history];
+      const queries = {
+        "": allResults,
+        " \t　": allResults,
+        文: fileResults,
+        会: [session],
+        履: history,
+        令: [command],
+        令Search: [command],
+        扱: [sameAlias],
+        扱扱: [],
+        外: [],
+        undefined: [],
+      };
+      for (const [query, results] of Object.entries(queries)) {
+        const update =
+          query === ""
+            ? { ...view, workspaceEntries, historyEntries }
+            : { slot: view.slot };
+        expect(search({ id, query, ...update })).toEqual({
+          id,
+          query,
+          results: results.slice(0, 60),
+        });
+        id++;
+      }
     }
   },
 );
