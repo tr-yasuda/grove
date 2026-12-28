@@ -78,6 +78,7 @@ export class VueTypeScript {
         general: { positionEncodings: ["utf-16"] },
         textDocument: {
           completion: { completionItem: { snippetSupport: true } },
+          implementation: { linkSupport: true },
         },
       },
       initializationOptions: {

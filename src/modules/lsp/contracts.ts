@@ -66,6 +66,7 @@ export const languageServerPosition = z.object({
 export const languageServerFeature = z.enum([
   "definition",
   "references",
+  "implementation",
   "completion",
   "hover",
 ]);
@@ -122,7 +123,7 @@ export type ConnectionStatus = {
 export type LanguageResult =
   | { kind: "stale" | "unsupported" | "limit" | "failed" }
   | {
-      kind: "definition" | "references";
+      kind: "definition" | "references" | "implementation";
       targets: Target[];
       excluded: boolean;
       changed?: boolean;

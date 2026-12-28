@@ -276,3 +276,50 @@ it("最近開いたファイルのディスク書き込みに失敗しても、�
   );
   expect(warn).not.toHaveBeenCalled();
 });
+
+it.each([0, 1])(
+  "別セッションの復旧コピーが容量を使っても、確認一覧とファイル履歴を残す（確定 %s）",
+  (confirmed) => {
+    const viewed = 'grove.viewed.["o","b"]';
+    const recent = "grove.recentFiles";
+    const copy = "grove.prompt.copy.draftb";
+    const prompt = "drafto";
+    const previous = [["a.ts", "v"]];
+    const recentFiles = JSON.stringify([{ sessionId: "r", paths: ["v"] }]);
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      let size = key.length + value.length;
+      for (const name of Object.keys(this)) {
+        if (name !== key)
+          size += name.length + (this.getItem(name)?.length ?? 0);
+      }
+      if (size > 1000)
+        throw new DOMException("fixture quota", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    expect(writeReview(viewed, previous)).toBe(true);
+    localStorage.setItem(recent, recentFiles);
+    localStorage.setItem(prompt, JSON.stringify("旧版"));
+    const backup = JSON.stringify({
+      text: "a".repeat(770),
+      revision: 1,
+      legacyHash: null,
+      confirmed,
+    });
+    localStorage.setItem(copy, backup);
+
+    const updated = [
+      ...previous,
+      ["a-new-long-name-for-another-reviewed-file.ts", "another-version"],
+    ];
+    expect(writeReview(viewed, updated)).toBe(confirmed === 1);
+    expect(readReview(viewed)).toEqual(confirmed === 1 ? updated : previous);
+    expect(localStorage.getItem(recent)).toBe(recentFiles);
+    expect(localStorage.getItem(prompt)).toBe(JSON.stringify("旧版"));
+    expect(localStorage.getItem(copy)).toBe(confirmed === 1 ? null : backup);
+  },
+);
