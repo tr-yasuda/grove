@@ -9,8 +9,8 @@ export const mutationTargets: Record<
     reviewed: [
       "Timeout 23:12 offset <= chunk.length",
       "Timeout 23:35 {}",
-      "Timeout 74:11 false",
-      "Timeout 74:47 {}",
+      "Timeout 71:11 false",
+      "Timeout 71:47 {}",
     ],
   },
   "src/modules/git/pathFields.ts": {
@@ -41,6 +41,17 @@ export const mutationTargets: Record<
       "Survived 74:9 required >= this.pending.length",
       "Survived 76:24 Math.max(this.maxBytes + 1, Math.max(required, INITIAL_CAPACITY, this.pending.length * 2))",
       "Survived 78:46 this.pending.length / 2",
+    ],
+  },
+  "ui/features/notebook/notebookPng.ts": {
+    killed: 191,
+    reviewed: [
+      "Timeout 19:30 bit--",
+      "Timeout 26:42 offset--",
+      "Timeout 86:5 {}",
+      "Survived 56:5 bytes.length <= signatureBytes + IHDR_PAYLOAD_BYTES + CHUNK_OVERHEAD_BYTES",
+      'Survived 81:51 ""',
+      "Survived 111:7 dataBytes -= length",
     ],
   },
   "ui/features/search/fileIndex.ts": { killed: 5, reviewed: [] },

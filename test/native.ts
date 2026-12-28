@@ -5,7 +5,13 @@ import {
   spawnSync,
   type SpawnSyncReturns,
 } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { createRequire } from "node:module";
@@ -30,6 +36,43 @@ for (const journey of [
 const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");
 try {
+  const probe = join(scratch, "test", "desktop.mjs");
+  mkdirSync(join(scratch, "test"));
+  copyFileSync(join(import.meta.dirname, "desktop.mjs"), probe);
+  const checkStartupFailure = (expected: RegExp) => {
+    const run = spawnSync(
+      electron,
+      [
+        probe,
+        "--user-data-dir=" + join(scratch, "probe-profile"),
+        ...process.argv.slice(2),
+      ],
+      {
+        timeout: PHASE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+        encoding: "utf8",
+        env: { ...process.env, GROVE_TEST_DIR: scratch, GROVE_FAKE: "1" },
+      },
+    );
+    if (run.error) throw run.error;
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /試験アプリの読み込みに失敗しました。/);
+    assert.match(run.stderr, expected);
+  };
+  const desktop = join(scratch, "out", "desktop.js");
+  const logger = join(scratch, "out", "platform", "logger.js");
+  mkdirSync(join(scratch, "out", "platform"), { recursive: true });
+  writeFileSync(join(scratch, "package.json"), '{"type":"module"}');
+  writeFileSync(desktop, 'import "./grove-missing-package.js";');
+  checkStartupFailure(/ERR_MODULE_NOT_FOUND.*grove-missing-package/);
+  writeFileSync(desktop, "export function start() {}");
+  checkStartupFailure(/ERR_MODULE_NOT_FOUND.*logger\.js/);
+  writeFileSync(logger, "export {};");
+  checkStartupFailure(/logger\.js の logger を使用できません/);
+  writeFileSync(logger, "export const logger = console;");
+  writeFileSync(desktop, "export {};");
+  checkStartupFailure(/desktop\.js に start がありません/);
+
   mkdirSync(cwd);
   const git = (...args: string[]) => execFileSync("git", args, { cwd });
   git("init", "-q");

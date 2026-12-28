@@ -1,21 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { checked, fileIdentity } from "../git/files.ts";
-import type { LanguageServerConfig } from "./contracts.ts";
 import { locations } from "./responses.ts";
-
-export function languageForDocument(
-  config: LanguageServerConfig,
-  path: string,
-) {
-  const project = config.angularProject;
-  if (project === undefined) {
-    if (path.endsWith(config.suffix)) return config.language;
-  } else if (project === "." || path.startsWith(project + "/")) {
-    if (path.endsWith(".ts")) return "typescript";
-    if (path.endsWith(".html")) return "html";
-  }
-}
 
 export async function inAngularProject(
   cwd: string,

@@ -84,13 +84,14 @@ const models = {
     },
   },
   LanguageServer: {
-    distinct: 328,
-    generated: 919,
-    depth: 15,
+    distinct: 1424,
+    generated: 4047,
+    depth: 19,
     faults: {
       auto: "ExplicitOwnedStart",
       ownership: "ExplicitOwnedStart",
       stale: "CurrentDraftOnly",
+      staleProject: "CurrentDraftOnly",
       premature: "ExitedBeforeReconnect",
     },
   },

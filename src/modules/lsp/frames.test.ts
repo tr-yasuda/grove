@@ -1,6 +1,11 @@
 import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, test } from "vitest";
-import { encodeLspFrame, LspFrames, MAX_LSP_FRAME_BYTES } from "./frames.ts";
+import {
+  encodeLspFrame,
+  LspFrames,
+  LspFrameTooLarge,
+  MAX_LSP_FRAME_BYTES,
+} from "./frames.ts";
 
 test("UTF-8の文字とヘッダーの境界が分割された複数のLSPメッセージを読む", () => {
   const payload = '{"jsonrpc":"2.0","id":1,"result":"日😺"}';
@@ -20,11 +25,10 @@ test("UTF-8の文字とヘッダーの境界が分割された複数のLSPメッ
   expect(results).toEqual([{ jsonrpc: "2.0", id: 1, result: "日😺" }, null]);
 });
 
-test("必須ヘッダーの重複と受信上限超過を本文の割り当て前に拒否する", () => {
+test("必須ヘッダーの重複や不正な値を本文の割り当て前に拒否する", () => {
   for (const header of [
     "Content-Length: 1\r\nContent-Length: 1",
     "Content-Length: Content-Length: 2",
-    `Content-Length: ${MAX_LSP_FRAME_BYTES + 1}`,
     "Content-Type: application/vscode-jsonrpc",
     "Content-Length: 5\r\nContent-Type: application/vscode-jsonrpc; charset=utf-16",
   ]) {
@@ -37,6 +41,18 @@ test("必須ヘッダーの重複と受信上限超過を本文の割り当て�
       errorWithMessage(/Invalid LSP content length|Unsupported LSP encoding/),
     );
   }
+});
+
+test("受信上限を超えた本文を割り当てる前にフレーム長の超過を返す", () => {
+  const frames = new LspFrames();
+  expect(() =>
+    frames.push(
+      Buffer.from(`Content-Length: ${MAX_LSP_FRAME_BYTES + 1}\r\n\r\n`),
+      () => {
+        throw Error("不正なフレームを読み出しました");
+      },
+    ),
+  ).toThrow(LspFrameTooLarge);
 });
 
 test("ヘッダーの上限で終端を受け取れない場合は本文を待たずに停止する", () => {
