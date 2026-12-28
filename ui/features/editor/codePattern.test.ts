@@ -75,6 +75,10 @@ it("式・文・宣言の形を区別し、コード例と本文の構文エラ�
     matches: [{ offset: 15, preview: "{ a: 1, b: 2 }" }],
     limited: false,
   });
+  expect(search("let pending; let ready = 1;", "let $name$;")).toEqual({
+    matches: [{ offset: 0, preview: "let pending;" }],
+    limited: false,
+  });
   expect(search("let value = 1;", "const $name$ = 1;")).toEqual({
     matches: [],
     limited: false,
@@ -183,31 +187,37 @@ it("文字列の式と同じ値のディレクティブをそれぞれ表示す�
 });
 
 it("型宣言ファイルと ES モジュールを拡張子に沿って解析する", () => {
+  const declaration = "const version: number;";
+  for (const path of ["config.D.TS", "config.d.mts", "config.d.cts"]) {
+    expect(
+      search(declaration, "const $name$: number;", { path }),
+      path,
+    ).toEqual({
+      matches: [{ offset: 0, preview: declaration }],
+      limited: false,
+    });
+  }
   expect(
-    search("const version: number;", "const $name$: number;", {
-      path: "config.D.TS",
-    }),
-  ).toEqual({
-    matches: [{ offset: 0, preview: "const version: number;" }],
-    limited: false,
-  });
-  expect(
-    search("const legacy = 010;", "legacy", {
-      language: "javascript",
-      path: "main.mjs",
-    }),
+    search(declaration, "version", { path: "config.d.ts.backup.ts" }),
   ).toEqual({
     error: "source",
   });
+
+  const script = "const legacy = 010;";
   expect(
-    search("const legacy = 010;", "legacy", {
-      language: "javascript",
-      path: "main.js",
-    }),
+    search(script, "legacy", { language: "javascript", path: "main.mjs" }),
   ).toEqual({
-    matches: [{ offset: 6, preview: "legacy" }],
-    limited: false,
+    error: "source",
   });
+  for (const path of ["main.js", "main.mjs.compat.js"]) {
+    expect(
+      search(script, "legacy", { language: "javascript", path }),
+      path,
+    ).toEqual({
+      matches: [{ offset: 6, preview: "legacy" }],
+      limited: false,
+    });
+  }
 });
 
 it("演算子、引数の順番と個数、文字列の中身を区別する", () => {
@@ -303,9 +313,13 @@ it("型名の位置に置いた可変部分は型全体を照合し、同じ型�
       .map((preview) => ({ offset: source.indexOf(preview), preview })),
     limited: false,
   });
-  const generic = "const f = (x: Result<Item[]>) => x;";
-  expect(search(generic, "(x: $汎用型$<Item[]>) => x")).toEqual({
-    matches: [{ offset: 10, preview: "(x: Result<Item[]>) => x" }],
+  const generic = "(x: Result<Item[]>, y: Result<number>) => x";
+  const otherGeneric = "(x: Result<Item[]>, y: Option<number>) => x";
+  const declarations = `const first = ${generic};\nconst second = ${otherGeneric};`;
+  expect(
+    search(declarations, "(x: $型名$<Item[]>, y: $型名$<number>) => x"),
+  ).toEqual({
+    matches: [{ offset: declarations.indexOf(generic), preview: generic }],
     limited: false,
   });
 });
@@ -379,6 +393,73 @@ it("コード例に書かれていない外側の宣言を補わず export 一�
     matches: [
       { offset: source.indexOf("export"), preview: "export { order };" },
     ],
+    limited: false,
+  });
+});
+
+it("型付きの引数の宣言で識別子と配列の分割代入を区別する", () => {
+  const named = "function read(row: [number]) { return 1; }";
+  const destructured = "function read([row]: [number]) { return 1; }";
+  expect(
+    search(
+      `${named}\n${destructured}`,
+      "function read($row$: [number]) { return 1; }",
+    ),
+  ).toEqual({
+    matches: [{ offset: 0, preview: named }],
+    limited: false,
+  });
+});
+
+it("同名の可変部分に入る関数の型注釈を区別する", () => {
+  const different = "verify((item: Item) => item, (item) => item)";
+  const same = "verify((item) => item, (item) => item)";
+  const source = `${different};\n${same};`;
+  expect(search(source, "verify($callback$, $callback$)")).toEqual({
+    matches: [{ offset: source.indexOf(same), preview: same }],
+    limited: false,
+  });
+});
+
+it("型パラメーター宣言に書かれた名前を照合する", () => {
+  const withOutput = "type Request<$Output$> = string;";
+  const withResult = "type Response<Result> = string;";
+  expect(
+    search(`${withOutput}\n${withResult}`, "type $Name$<$Output$> = string;"),
+  ).toEqual({
+    matches: [{ offset: 0, preview: withOutput }],
+    limited: false,
+  });
+});
+
+it("非同期関数内のオブジェクト式を await を含むコード例で探す", () => {
+  const object = "{ draft: await request(), ready: true }";
+  const source = `async function build() { return ${object}; }`;
+  expect(
+    search(source, object, { language: "javascript", path: "drafts.js" }),
+  ).toEqual({
+    matches: [{ offset: source.indexOf(object), preview: object }],
+    limited: false,
+  });
+});
+
+it("TSX の属性で同じ JSX と異なる JSX を Unicode の可変名で区別する", () => {
+  const same = "<Panel left={<Icons.Check />} right={<Icons.Check />} />";
+  const different = "<Panel left={<Icons.Check />} right={<Icons.Close />} />";
+  const source = `const other = ${different};\nconst matching = ${same};`;
+  expect(
+    search(source, "<Panel left={$𐐀$} right={$𐐀$} />", { path: "view.tsx" }),
+  ).toEqual({
+    matches: [{ offset: source.indexOf(same), preview: same }],
+    limited: false,
+  });
+});
+
+it("文字列の抜粋を短くしても途中にある UTF-16コード単位を保つ", () => {
+  const start = 'mark("prefix\uD800';
+  const source = start + "x".repeat(160) + '");';
+  expect(search(source, "mark($_$)")).toEqual({
+    matches: [{ offset: 0, preview: start + "x".repeat(147) + "…" }],
     limited: false,
   });
 });
