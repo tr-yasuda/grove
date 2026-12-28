@@ -116,8 +116,11 @@ export async function readExactBytes(
   return bytes;
 }
 
-export async function readBytes(cwd: string, path: string) {
-  return readCheckedBytes(await checked(cwd, path));
+export async function readBytes(cwd: string, path: string, maxBytes?: number) {
+  const target = await checked(cwd, path);
+  if (maxBytes !== undefined && target.stat.size > maxBytes)
+    throw new Error("ファイルが読み込み上限を超えています。");
+  return readCheckedBytes(target);
 }
 
 export async function readCheckedBytes({
@@ -140,8 +143,8 @@ export async function readCheckedBytes({
   }
 }
 
-export async function read(cwd: string, path: string) {
-  return text(await readBytes(cwd, path));
+export async function read(cwd: string, path: string, maxBytes?: number) {
+  return text(await readBytes(cwd, path, maxBytes));
 }
 
 export async function write(
