@@ -13,7 +13,15 @@ import type {
   VitePreviewStatus,
 } from "../../../src/modules/vitePreview/contract.ts";
 import { deferred } from "../../../test/deferred.ts";
-import { VitePreviewControls } from "./VitePreviewControls.tsx";
+import { VitePreviewControls as Controls } from "./VitePreviewControls.tsx";
+
+function VitePreviewControls({
+  openException = vi.fn(),
+  ...props
+}: Omit<React.ComponentProps<typeof Controls>, "openException"> &
+  Partial<Pick<React.ComponentProps<typeof Controls>, "openException">>) {
+  return <Controls {...props} openException={openException} />;
+}
 
 const approval: VitePreviewApproval = {
   kind: "ready",
@@ -30,6 +38,54 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
+});
+
+it("表示中のプレビューと最新の例外番号をソースを開く操作へ渡す", async () => {
+  vi.stubGlobal("grove", {
+    invoke: vi.fn(async () => ({
+      id: "visible-run",
+      phase: "ready",
+      exceptions: 3,
+      exceptionSource: "available",
+      httpErrors: 1,
+    })),
+  });
+  const openException = vi.fn();
+  render(
+    <VitePreviewControls session="selected" openException={openException} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "例外のソースを開く" }),
+  );
+  expect(openException).toHaveBeenCalledExactlyOnceWith({
+    session: "selected",
+    previewRun: "visible-run",
+    exception: 3,
+  });
+});
+
+it("接続の受領期限で停止したら、起動を確認し直せる", async () => {
+  const invoke = vi.fn(async (method: string) =>
+    method === "prepareVitePreview"
+      ? approval
+      : {
+          id: "expired-preview",
+          phase: "finished",
+          failure: "socketTimeout",
+          exceptions: 0,
+          httpErrors: 0,
+        },
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<VitePreviewControls session="session" />);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Vite への接続を引き渡せませんでした。停止後に起動を確認し直してください。",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "起動を確認" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Vite の起動を確認" }),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("prepareVitePreview", "session");
 });
 
 afterEach(() => {

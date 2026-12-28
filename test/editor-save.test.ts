@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test, type TestContext, vi } from "vitest";
-import { readExactBytes, write } from "../src/modules/git/files.ts";
+import { read, readExactBytes, write } from "../src/modules/git/files.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -36,6 +36,17 @@ async function documentFixture(context: TestContext) {
   const save = () => write(directory, name, initialContents, editedContents);
   return { path, name, directory, prototype, save };
 }
+
+test("指定した上限を超えるテキストはファイル本文を読み込まずに拒否する", async (context) => {
+  const { directory, name, path, prototype } = await documentFixture(context);
+  const css = "/* 色 */";
+  await writeFile(path, css);
+  const readHandle = vi.spyOn(prototype, "read");
+  await assert.rejects(read(directory, name, css.length), /読み込み上限/);
+  assert.equal(readHandle.mock.calls.length, 0);
+  assert.equal(await read(directory, name, Buffer.byteLength(css)), css);
+  assert.equal(await read(directory, name), css);
+});
 
 function diskFull() {
   return Object.assign(new Error("No space left on device"), {
