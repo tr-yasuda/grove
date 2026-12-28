@@ -35,25 +35,32 @@ export function ConfigureLanguageServer({
   prepare: (config: LanguageServerConfig) => void;
   connect: (preview: Preview) => void;
 }) {
-  const angularByDefault = defaults.angularProject !== undefined;
-  const defaultLaunch = {
-    executable: defaults.executable,
-    args: JSON.stringify(defaults.args),
-  };
-  const emptyLaunch = { executable: "", args: "[]" };
-  const [regularLaunch, setRegularLaunch] = useState(
-    angularByDefault ? emptyLaunch : defaultLaunch,
-  );
-  const [angularLaunch, setAngularLaunch] = useState(
-    angularByDefault ? defaultLaunch : emptyLaunch,
-  );
+  const initialMode =
+    defaults.tailwindStylesheet !== undefined
+      ? "tailwind"
+      : defaults.angularProject !== undefined
+        ? "angular"
+        : "standard";
+  const [mode, setMode] = useState(initialMode);
+  const [launches, setLaunches] = useState(() => ({
+    standard: { executable: "", args: "[]" },
+    angular: { executable: "", args: "[]" },
+    tailwind: { executable: "", args: '["--stdio"]' },
+    [initialMode]: {
+      executable: defaults.executable,
+      args: JSON.stringify(defaults.args),
+    },
+  }));
+  const launch = launches[mode];
+  const angular = mode === "angular";
+  const tailwind = mode === "tailwind";
   const [language, setLanguage] = useState(defaults.language);
   const [suffix, setSuffix] = useState(defaults.suffix);
-  const [angular, setAngular] = useState(angularByDefault);
-  const launch = angular ? angularLaunch : regularLaunch;
-  const setLaunch = angular ? setAngularLaunch : setRegularLaunch;
   const [angularProject, setAngularProject] = useState(
     defaults.angularProject ?? ".",
+  );
+  const [tailwindStylesheet, setTailwindStylesheet] = useState(
+    defaults.tailwindStylesheet ?? "",
   );
   const [tsExecutable, setTsExecutable] = useState(
     defaults.vueTypeScript?.executable ?? "",
@@ -67,7 +74,7 @@ export function ConfigureLanguageServer({
   const [pluginLocation, setPluginLocation] = useState(
     defaults.vueTypeScript?.pluginLocation ?? "",
   );
-  const vue = !angular && language === "vue" && suffix === ".vue";
+  const vue = mode === "standard" && language === "vue" && suffix === ".vue";
   const vueTypeScript =
     vue && Boolean(tsExecutable || tsserver || pluginLocation);
   const [invalidArgs, setInvalidArgs] = useState(false);
@@ -89,6 +96,11 @@ export function ConfigureLanguageServer({
   const angularProjectLabel = tr(
     "Angular プロジェクトの相対パス",
     "Angular project relative path",
+  );
+
+  const tailwindStylesheetLabel = tr(
+    "Tailwind CSS の相対パス",
+    "Tailwind CSS relative path",
   );
 
   const tsExecutableLabel = tr(
@@ -115,26 +127,36 @@ export function ConfigureLanguageServer({
         executable: launch.executable,
         args: parseArguments(launch.args),
       };
-      const configuration = angular
-        ? {
-            ...checkedLaunch,
-            language: "typescript",
-            suffix: ".ts",
-            angularProject,
-          }
-        : {
-            ...checkedLaunch,
-            language,
-            suffix,
-            ...(vueTypeScript && {
-              vueTypeScript: {
-                executable: tsExecutable,
-                args: parseArguments(tsArgs),
-                pluginLocation,
-                tsserver,
-              },
-            }),
-          };
+      let configuration: LanguageServerConfig;
+      if (angular) {
+        configuration = {
+          ...checkedLaunch,
+          language: "typescript",
+          suffix: ".ts",
+          angularProject,
+        };
+      } else if (tailwind) {
+        configuration = {
+          ...checkedLaunch,
+          language: "typescriptreact",
+          suffix: ".tsx",
+          tailwindStylesheet,
+        };
+      } else {
+        configuration = {
+          ...checkedLaunch,
+          language,
+          suffix,
+          ...(vueTypeScript && {
+            vueTypeScript: {
+              executable: tsExecutable,
+              args: parseArguments(tsArgs),
+              pluginLocation,
+              tsserver,
+            },
+          }),
+        };
+      }
       setInvalidArgs(false);
       prepare(configuration);
     } catch {
@@ -145,6 +167,23 @@ export function ConfigureLanguageServer({
   if (preview) {
     const companion = preview.config.vueTypeScript;
     const scope = preview.config.angularProject;
+    const stylesheet = preview.config.tailwindStylesheet;
+    const filesLabel = tr("対象ファイル", "Files");
+    let targetFields = [
+      [languageLabel, preview.config.language],
+      [suffixLabel, preview.config.suffix],
+    ];
+    if (scope !== undefined) {
+      targetFields = [
+        [angularProjectLabel, scope],
+        [filesLabel, "TypeScript (.ts) / HTML (.html)"],
+      ];
+    } else if (stylesheet !== undefined) {
+      targetFields = [
+        [tailwindStylesheetLabel, stylesheet],
+        [filesLabel, "TSX (.tsx) / HTML (.html)"],
+      ];
+    }
     return (
       <Modal key="confirm" title={confirmation} close={close}>
         <section
@@ -168,18 +207,7 @@ export function ConfigureLanguageServer({
                 [tr("作業ツリー", "Worktree"), preview.cwd],
                 [executableLabel, preview.config.executable],
                 [argumentsLabel, JSON.stringify(preview.config.args)],
-                ...(scope === undefined
-                  ? [
-                      [languageLabel, preview.config.language],
-                      [suffixLabel, preview.config.suffix],
-                    ]
-                  : [
-                      [angularProjectLabel, scope],
-                      [
-                        tr("対象ファイル", "Files"),
-                        "TypeScript (.ts) / HTML (.html)",
-                      ],
-                    ]),
+                ...targetFields,
                 ...(companion
                   ? [
                       [tsExecutableLabel, companion.executable],
@@ -227,7 +255,10 @@ export function ConfigureLanguageServer({
               disabled={busy}
               value={launch.executable}
               onChange={(event) =>
-                setLaunch({ ...launch, executable: event.target.value })
+                setLaunches({
+                  ...launches,
+                  [mode]: { ...launch, executable: event.target.value },
+                })
               }
               placeholder={tr("例 /usr/bin/gopls", "Example /usr/bin/gopls")}
             />
@@ -239,7 +270,10 @@ export function ConfigureLanguageServer({
               disabled={busy}
               value={launch.args}
               onChange={(event) =>
-                setLaunch({ ...launch, args: event.target.value })
+                setLaunches({
+                  ...launches,
+                  [mode]: { ...launch, args: event.target.value },
+                })
               }
             />
           </label>
@@ -248,9 +282,22 @@ export function ConfigureLanguageServer({
               type="checkbox"
               checked={angular}
               disabled={busy}
-              onChange={(event) => setAngular(event.target.checked)}
+              onChange={(event) =>
+                setMode(event.target.checked ? "angular" : "standard")
+              }
             />
             Angular Language Service
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={tailwind}
+              disabled={busy}
+              onChange={(event) =>
+                setMode(event.target.checked ? "tailwind" : "standard")
+              }
+            />
+            Tailwind CSS v4
           </label>
           {angular ? (
             <label className="grid min-w-0 gap-1">
@@ -260,6 +307,17 @@ export function ConfigureLanguageServer({
                 disabled={busy}
                 value={angularProject}
                 onChange={(event) => setAngularProject(event.target.value)}
+              />
+            </label>
+          ) : tailwind ? (
+            <label className="grid min-w-0 gap-1">
+              {tailwindStylesheetLabel}
+              <input
+                required
+                disabled={busy}
+                value={tailwindStylesheet}
+                onChange={(event) => setTailwindStylesheet(event.target.value)}
+                placeholder="src/app.css"
               />
             </label>
           ) : (

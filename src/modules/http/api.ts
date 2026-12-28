@@ -1,15 +1,27 @@
 import type { Store } from "../../store.ts";
 import { validatePath } from "../git/validation.ts";
+import type { HttpMocks } from "./mock.ts";
+import {
+  rejectedMockHeader,
+  type RejectedMockHeader,
+} from "./mockDefinition.ts";
 import {
   requestAtLine,
   type HttpRequest,
   type HttpPreview,
 } from "./request.ts";
-import { sendHttp, type HttpResult } from "./transport.ts";
+import { loopbackEndpoint, sendHttp, type HttpResult } from "./transport.ts";
 
 const PREVIEW_LIFETIME_MS = 60_000;
 
 type Selection = { session: string; path: string; confirmation: string };
+export type HttpEditorPreview =
+  | (Extract<HttpPreview, { kind: "preview" }> & {
+      mockUrl?: string;
+      mockRejectedHeader?: RejectedMockHeader;
+      fileRejectedHeader?: RejectedMockHeader | "Host";
+    })
+  | Extract<HttpPreview, { kind: "invalid" }>;
 
 function matches(
   selection: Selection,
@@ -27,15 +39,18 @@ function matches(
 export class LocalHttp {
   private preview?: Selection & {
     request: HttpRequest;
+    mock?: { id: string; url: string; fileTargetsMock: boolean };
     expiresAt: number;
     expiration: NodeJS.Timeout;
   };
   private sending?: Selection & { controller: AbortController };
 
   private readonly store: Store;
+  private readonly mocks: HttpMocks;
 
-  constructor(store: Store) {
+  constructor(store: Store, mocks: HttpMocks) {
     this.store = store;
+    this.mocks = mocks;
   }
 
   private assertFile(session: string, path: string) {
@@ -61,7 +76,7 @@ export class LocalHttp {
       confirmation: string,
       source: string,
       line: number,
-    ): HttpPreview => {
+    ): HttpEditorPreview => {
       this.assertFile(session, path);
       this.clearPreview();
       const result = requestAtLine(source, line);
@@ -71,13 +86,44 @@ export class LocalHttp {
           () => this.clearPreview(),
           PREVIEW_LIFETIME_MS,
         ).unref();
+        const destination = this.mocks.previewDestination(session);
+        const fileUrl = new URL(result.request.url);
+        const fileEndpoint = loopbackEndpoint(fileUrl);
+        const mock = destination && {
+          id: destination.id,
+          url: destination.origin + fileUrl.href.slice(fileUrl.origin.length),
+          fileTargetsMock:
+            fileEndpoint.hostname === destination.hostname &&
+            fileEndpoint.port === destination.port,
+        };
         this.preview = {
           session,
           path,
           confirmation,
           request: structuredClone(result.request),
+          mock,
           expiresAt,
           expiration,
+        };
+        if (!destination?.available || !mock) return result;
+        const headerValue = (key: string) =>
+          result.request.headers.find(
+            ([name]) => name.toLowerCase() === key,
+          )?.[1];
+        const mockRejectedHeader = rejectedMockHeader(
+          destination.origin,
+          headerValue("origin"),
+          headerValue("sec-fetch-site"),
+        );
+        let fileRejectedHeader: RejectedMockHeader | "Host" | undefined;
+        if (mock.fileTargetsMock)
+          fileRejectedHeader =
+            fileUrl.origin === destination.origin ? mockRejectedHeader : "Host";
+        return {
+          ...result,
+          mockUrl: mock.url,
+          mockRejectedHeader,
+          fileRejectedHeader,
         };
       }
       return result;
@@ -86,6 +132,7 @@ export class LocalHttp {
       session: string,
       path: string,
       confirmation: string,
+      destination?: "mock",
     ): Promise<HttpResult> => {
       this.assertFile(session, path);
       const preview = this.preview;
@@ -94,9 +141,20 @@ export class LocalHttp {
       this.clearPreview();
       if (preview.expiresAt <= performance.now()) return { kind: "expired" };
       if (this.sending) return { kind: "busy" };
+      const mock = preview.mock;
+      if (destination === "mock" && !mock) return { kind: "mockChanged" };
       const controller = new AbortController();
       this.sending = { session, path, confirmation, controller };
       try {
+        if (mock && (destination === "mock" || mock.fileTargetsMock))
+          return await this.mocks.send(
+            session,
+            mock.id,
+            destination === "mock"
+              ? { ...preview.request, url: mock.url }
+              : preview.request,
+            controller.signal,
+          );
         return await sendHttp(preview.request, controller.signal);
       } finally {
         this.sending = undefined;

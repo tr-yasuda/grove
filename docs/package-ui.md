@@ -19,12 +19,14 @@
 
 メインプロセスの [prettierTarget.ts](../src/modules/editor/prettierTarget.ts) で `package.yaml` の `prettier` キーを調べるため、配布版に `yaml` を同梱する。 同じく [Kotlin の診断](../src/modules/kotlin/compiler.ts) ではコンパイラが出力する XML を `parseXmlDocument` で解析するため、`slimdom` を同梱する。
 
+- [parse5](https://parse5.js.org/)、[entities](https://github.com/fb55/entities)、[CSS Tree](https://github.com/csstree/csstree) は、HTML のクラスから CSS セレクターへ移動するときに読み込む。HTML の属性位置、文字参照の位置と値、CSS セレクターの位置とエスケープを公開 API から取得する。更新時は `ui/features/editor/htmlStyleMatches.test.ts` と `test/html-style.e2e.ts` を実行する。
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
 
 - [JSON P3](https://jg-rp.github.io/json-p3/) と [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) を JSONPath の Worker に同梱する。JSON P3 の `findIter` から結果を必要な件数まで読み、`location` と `findNodeAtLocation` から編集中の JSON の値の位置を求める。既存の JSON 診断 API はその位置を返さないため、`parseTree` で位置を持つ構文木を作る。更新時は JSONPath Compliance Test Suite と、未保存の JSON への移動、重複キー・数値精度・時間切れの回帰を確認する。
 
 ## 更新時に注意する箇所
 
+- **Monaco の固定行** は 0.58.0 が配布する ESM エントリー `features/stickyScroll/register` から登録する。このエントリーと内部コントローラーは、`monaco.d.ts` に限られる互換性保証の対象外である。0.58.0 の組み込みメニューは共有設定を変更するため、開いているエディターのオプションと Grove の保存済み設定を揃える切り替えは本文メニューと F1 から提供する。固定行上では組み込みメニューを開かない。固定行にフォーカスしている間も表示中のエディターにキー操作を渡せるよう、エディターごとのアクションから内部のコントローラーを呼ぶ。固定行のフォーカスと移動を個々のエディターに渡せて、組み込みメニューを制御できる公開 API が提供されたら移行する。更新時は[ブラウザー試験](../test/editor-sticky-scroll.e2e.ts)でクリックとキーによる移動、本文と固定行のメニュー、設定の復元、差分画面を確かめる。
 - **EditorConfig 4.0.3** は [parseFromFilesSync](https://github.com/editorconfig/editorconfig-core-js#parsefromfilessyncfilepath-configs-options) を非推奨としている。`parse(path, {root})` は探索の上限を指定できるが、ファイルを直接開くのでリンクやファイルの差し替えを検査する [Groveの読み込み処理](../src/modules/git/files.ts) を経由できない。`parseBuffer` は単一ファイルの構文解析だけで、階層の継承とパス照合は行わない。現時点では互換APIを1か所に限定する。検査済みのバッファ群を受け取れる公開APIに移行する際は [親設定とリンクの拒否](../src/modules/editor/indentation.test.ts) と [下位設定の継承](../test/tools.test.ts) を再確認する。
 - 型宣言の確認は Monaco に含まれる TypeScript resolver を Electron のワーカーで使う。配布時は resolver とパッケージ情報を main 側にも含める。Monaco の更新時は [型宣言の E2E](../test/dependency-types.e2e.ts)、`tsc --traceResolution` との比較、配布版での読み込みを確認する。
 - **Monaco 0.58.0** では `languages.ts` が表示に必要な機能を選んで読み込み、レビュー専用のTypeScript・JavaScript字句定義も登録する。これらの内部パスは[公式の互換性保証](https://github.com/microsoft/monaco-editor#installing)の範囲外。バージョンを更新する際はビルドに加え、言語診断と左右・統合差分の操作を `pnpm run e2e` で確認する。

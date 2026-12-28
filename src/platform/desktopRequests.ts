@@ -120,7 +120,12 @@ const requestSchemas = {
   httpMockUpdate: z.tuple([sessionId, z.uuid(), httpMockResponseSchema]),
   httpMockStatus: sessionRequest,
   httpMockStop: z.tuple([sessionId, z.uuid()]),
-  httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
+  httpSend: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.literal("mock").optional(),
+  ]),
   httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
   gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),
@@ -363,7 +368,7 @@ const requestSchemas = {
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
-  read: fileRequest,
+  read: z.tuple([sessionId, checkoutPath, z.int().positive().optional()]),
   dependencyType: z.tuple([
     sessionId,
     checkoutPath,
