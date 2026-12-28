@@ -152,7 +152,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     httpMockStatus: [false],
     httpMockStop: [sessionId, "invalid"],
-    httpSend: ["session", "api.http", "invalid"],
+    httpSend: [
+      sessionId,
+      "api.http",
+      crypto.randomUUID(),
+      "http://127.0.0.1:3000/",
+    ],
     httpCancel: ["session", "api.http", "invalid"],
     gitlabProjects: [],
     gitlabReview: [sessionId, "https://gitlab.com/group/project", 7],

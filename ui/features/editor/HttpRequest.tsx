@@ -7,9 +7,10 @@ import {
   useState,
   type RefObject,
 } from "react";
+import type { HttpEditorPreview } from "../../../src/modules/http/api.ts";
+import type { RejectedMockHeader } from "../../../src/modules/http/mockDefinition.ts";
 import type {
   Header,
-  HttpRequest,
   RequestProblem,
 } from "../../../src/modules/http/request.ts";
 import type { HttpResult } from "../../../src/modules/http/transport.ts";
@@ -21,14 +22,19 @@ import { HttpMockPanel } from "./HttpMockPanel.tsx";
 
 type Status = HttpResult | { kind: "sending" };
 
+type RequestView = Omit<
+  Extract<HttpEditorPreview, { kind: "preview" }>,
+  "kind"
+> & {
+  kind: "request";
+  toMock: boolean;
+  result?: Status;
+};
+
 type View =
   | { kind: "loading" }
   | { kind: "invalid"; message: string }
-  | {
-      kind: "request";
-      request: HttpRequest;
-      result?: Status;
-    };
+  | RequestView;
 
 function problemMessage(problem: RequestProblem) {
   switch (problem) {
@@ -87,6 +93,11 @@ function sendMessage(kind: Exclude<HttpResult["kind"], "response">) {
         "もう一度プレビューを開いてください。",
         "Open a new preview to confirm the request.",
       );
+    case "mockChanged":
+      return tr(
+        "モックが停止または再起動したため送信しませんでした。もう一度プレビューを開いてください。",
+        "The mock stopped or restarted. No request was sent. Open a new preview.",
+      );
     case "busy":
       return tr(
         "別のリクエストを送信中です。送信が終わったらもう一度プレビューを開いてください。",
@@ -96,6 +107,26 @@ function sendMessage(kind: Exclude<HttpResult["kind"], "response">) {
       return tr(
         "応答を受信できませんでした。再送する前に、サーバーで処理されたか確認してください。",
         "Could not receive the response. Check whether the server processed the request before sending again.",
+      );
+  }
+}
+
+function rejectedHeaderMessage(header: RejectedMockHeader | "Host") {
+  switch (header) {
+    case "Host":
+      return tr(
+        "ファイルのホスト名ではモックが HTTP 403 を返します。送信先でローカル API モックを選んでください。",
+        "The mock returns HTTP 403 for the hostname in the file. Select the local API mock as the destination.",
+      );
+    case "Origin":
+      return tr(
+        "この Origin ではモックが HTTP 403 を返します。Origin を削除するか、モック URL のオリジンに合わせてください。",
+        "The mock returns HTTP 403 for this Origin. Remove Origin or match the mock URL's origin.",
+      );
+    case "Sec-Fetch-Site":
+      return tr(
+        "この Sec-Fetch-Site ではモックが HTTP 403 を返します。Sec-Fetch-Site を削除してください。",
+        "The mock returns HTTP 403 for this Sec-Fetch-Site. Remove Sec-Fetch-Site.",
       );
   }
 }
@@ -152,16 +183,20 @@ function ResponseView({
 }
 
 function RequestDetails({
-  request,
-  result,
+  view,
+  onDestination,
   onSend,
   onCancel,
 }: {
-  request: HttpRequest;
-  result?: Status;
+  view: RequestView;
+  onDestination: (toMock: boolean) => void;
   onSend: () => void;
   onCancel: () => void;
 }) {
+  const { request, mockUrl, toMock, result } = view;
+  const rejectedHeader = toMock
+    ? view.mockRejectedHeader
+    : view.fileRejectedHeader;
   const fields = (
     <>
       {request.headers.length > 0 && <HeaderText headers={request.headers} />}
@@ -172,9 +207,44 @@ function RequestDetails({
   );
   return (
     <>
-      <p className="m-0 font-mono font-semibold text-[#dceae2]">
-        {request.method} {request.url}
+      {mockUrl && !result && (
+        <fieldset className="m-0 mb-2 border-0 p-0">
+          <legend>{tr("送信先", "Destination")}</legend>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="http-destination"
+                checked={!toMock}
+                className="accent-[#84ba96]"
+                onChange={() => onDestination(false)}
+              />
+              {tr("ファイルの URL", "URL in file")}
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="http-destination"
+                checked={toMock}
+                className="accent-[#84ba96]"
+                onChange={() => onDestination(true)}
+              />
+              {tr(
+                "このセッションのローカル API モック",
+                "Local API mock in this session",
+              )}
+            </label>
+          </div>
+        </fieldset>
+      )}
+      <p className={`${textPreview} font-mono font-semibold text-[#dceae2]`}>
+        {request.method} {toMock ? mockUrl : request.url}
       </p>
+      {!result && rejectedHeader && (
+        <p className="m-0 mt-1 text-[#f0cd9a]">
+          {rejectedHeaderMessage(rejectedHeader)}
+        </p>
+      )}
       {result
         ? (request.headers.length > 0 || request.body !== "") && (
             <details className="mt-1">
@@ -306,7 +376,7 @@ export function useHttpRequest(
       if (attempt.current?.id !== id) return;
       showView(
         result.kind === "preview"
-          ? { kind: "request", request: result.request }
+          ? { ...result, kind: "request", toMock: false }
           : { kind: "invalid", message: problemMessage(result.problem) },
       );
     } catch {
@@ -321,21 +391,22 @@ export function useHttpRequest(
     }
   }
 
-  async function send(request: HttpRequest) {
+  async function send(view: RequestView) {
     const current = attempt.current;
     if (!current || current.sent) return;
     current.sent = true;
     const { id } = current;
     panel.current?.focus();
-    showView({ kind: "request", request, result: { kind: "sending" } });
+    showView({ ...view, result: { kind: "sending" } });
     let result: HttpResult;
     try {
-      result = await call("httpSend", session, path, id);
+      result = view.toMock
+        ? await call("httpSend", session, path, id, "mock")
+        : await call("httpSend", session, path, id);
     } catch {
       result = { kind: "failed" };
     }
-    if (attempt.current?.id === id)
-      showView({ kind: "request", request, result });
+    if (attempt.current?.id === id) showView({ ...view, result });
   }
 
   function cancelSend() {
@@ -431,9 +502,9 @@ export function useHttpRequest(
             )}
             {view.kind === "request" && (
               <RequestDetails
-                request={view.request}
-                result={view.result}
-                onSend={() => void send(view.request)}
+                view={view}
+                onDestination={(toMock) => showView({ ...view, toMock })}
+                onSend={() => void send(view)}
                 onCancel={cancelSend}
               />
             )}
