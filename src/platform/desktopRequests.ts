@@ -40,6 +40,7 @@ import {
   languageServerSnapshot,
 } from "../modules/lsp/contracts.ts";
 import { z } from "zod";
+import type { VitePreviewApi } from "../modules/vitePreview/contract.ts";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
@@ -56,6 +57,8 @@ type DesktopHandlers = Api & {
   input: Shells["input"];
   terminalDrained: Shells["acknowledge"];
 };
+
+type DesktopOperations = DesktopHandlers & VitePreviewApi;
 
 const sessionId = z.string().min(1);
 const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
@@ -213,6 +216,12 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  prepareVitePreview: sessionRequest,
+  cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
+  startVitePreview: z.tuple([sessionId, z.uuid()]),
+  vitePreviewStatus: sessionRequest,
+  reloadVitePreview: z.tuple([sessionId, z.uuid()]),
+  stopVitePreview: z.tuple([sessionId, z.uuid()]),
   analyzeJfr: z.tuple([sessionId, checkoutPath, z.uuid()]),
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
@@ -552,24 +561,26 @@ const requestSchemas = {
   terminalDrained: z.tuple([sessionId, z.uuid()]),
   input: z.tuple([sessionId, z.string()]),
 } satisfies {
-  [operation in keyof DesktopHandlers]: z.ZodType<
-    Parameters<DesktopHandlers[operation]>
+  [operation in keyof DesktopOperations]: z.ZodType<
+    Parameters<DesktopOperations[operation]>
   >;
 };
 
-function isOperation(key: unknown): key is keyof DesktopHandlers {
+function isOperation(key: unknown): key is keyof DesktopOperations {
   return typeof key === "string" && Object.hasOwn(requestSchemas, key);
 }
 
 export function dispatchDesktopRequest(
-  handlers: DesktopHandlers,
+  handlers: DesktopHandlers & Partial<VitePreviewApi>,
   key: unknown,
   args: unknown[],
 ) {
   if (!isOperation(key) || !Object.hasOwn(handlers, key))
     throw Error("無効なリクエストです。");
+  const handler = handlers[key];
+  if (!handler) throw Error("無効なリクエストです。");
   const parsed = requestSchemas[key].safeParse(args);
   // Do not include rejected prompt text, code or terminal input in IPC errors.
   if (!parsed.success) throw Error(`引数が不正です（${key}）。`);
-  return Reflect.apply(handlers[key], handlers, parsed.data);
+  return Reflect.apply(handler, handlers, parsed.data);
 }
