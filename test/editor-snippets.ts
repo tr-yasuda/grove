@@ -43,7 +43,11 @@ try {
   await page.exposeFunction(
     "invoke",
     async (method: string, ...args: unknown[]) => {
-      if (method === "read" && args[0] === session.id && args[1] === path) {
+      if (
+        method === "readEditorText" &&
+        args[0] === session.id &&
+        args[1] === path
+      ) {
         const hold = holdFileRead;
         holdFileRead = undefined;
         if (hold) await hold();
