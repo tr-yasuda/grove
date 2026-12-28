@@ -5,6 +5,7 @@ export function applyPreviewEdits(
   source: string,
   edits: editor.IIdentifiedSingleEditOperation[],
   replacement: string,
+  options: { trackSelections?: boolean } = {},
 ) {
   const pane = paneRef.current;
   const model = pane?.getModel();
@@ -19,7 +20,7 @@ export function applyPreviewEdits(
     applied = pane.executeEdits(
       source,
       edits,
-      pane.getSelections() ?? undefined,
+      options.trackSelections ? undefined : (pane.getSelections() ?? undefined),
     );
   } finally {
     model.updateOptions({ trimAutoWhitespace });
