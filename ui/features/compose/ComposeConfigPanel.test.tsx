@@ -21,12 +21,12 @@ const loadButton = () => screen.getByRole("button", { name: "構成を取得" })
 const configurationFiles = () =>
   screen.getByRole("textbox", { name: "設定ファイル（上から適用）" });
 
-function openPanel() {
+function openPanel(files = ["docker-compose.yml"]) {
   return render(
     <ComposeConfigPanel
       session="orders"
       worktree="/worktrees/orders"
-      files={["docker-compose.yml"]}
+      files={files}
       close={() => {}}
     />,
   );
@@ -44,6 +44,12 @@ test("ファイルとプロファイルを指定して取得し、結果の依�
         ports: [
           { target: 80, published: "8400", host_ip: "::1", protocol: "tcp" },
           { target: 90, protocol: "udp" },
+          {
+            target: 443,
+            host_ip: "127.0.0.1",
+            published: "8443",
+            protocol: "tcp",
+          },
         ],
       },
     ],
@@ -76,6 +82,7 @@ test("ファイルとプロファイルを指定して取得し、結果の依�
   );
   expect(screen.getByText("db", { exact: true })).toBeDefined();
   expect(screen.getByText("[::1]:8400 → 80/tcp")).toBeDefined();
+  expect(screen.getByText("127.0.0.1:8443 → 443/tcp")).toBeDefined();
   expect(screen.getByText("自動割り当て → 90/udp")).toBeDefined();
   fireEvent.change(profiles, { target: { value: "frontend" } });
   expect(
@@ -175,4 +182,9 @@ test("通信が途切れたあと再試行し、有効なサービスがなけ�
   );
   await user.click(loadButton());
   expect(screen.getByText("有効なサービスはありません。")).toBeDefined();
+});
+
+test("検出された設定ファイルがなければ compose.yaml を入力候補にする", () => {
+  openPanel(["README.md"]);
+  expect(configurationFiles()).toHaveProperty("value", "compose.yaml");
 });

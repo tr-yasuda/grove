@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test, expect, vi } from "vitest";
 import * as gitFiles from "../src/modules/git/files.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
@@ -562,6 +562,7 @@ test("状態取得と同じ作業ツリーから明示した順序で実効構�
 
 test.each([
   ["include を使う", "include: ../outside.yaml\n", "externalConfig"],
+  ["YAML の配列を最上位に置く", "- api\n", "invalidConfig"],
   ["未定義のアンカーを参照する", "services: *missing\n", "invalidConfig"],
   [
     "extends をアンカー経由で使う",
@@ -848,6 +849,18 @@ test.each([
     "型が異なる",
     "console.log(JSON.stringify({name:'orders',services:{api:{ports:[{target:0, protocol:'tcp'}]}}}))",
   ],
+  [
+    "null のサービスを含む",
+    "console.log(JSON.stringify({name:'orders', services:null}))",
+  ],
+  [
+    "サービス一覧を真偽値で返す",
+    "console.log(JSON.stringify({name:'orders', services:true}))",
+  ],
+  [
+    "サービスを配列で返す",
+    "console.log(JSON.stringify({name:'orders', services:[]}))",
+  ],
 ])("Compose の出力が%s場合は失敗として扱う", async (_condition, program) => {
   await using testApp = await fixture();
   const session = await testApp.service.create(testApp.repo, "注文 API");
@@ -922,4 +935,51 @@ test("設定を読み込んでいる間に編集すると再取得を案内し D
   } finally {
     reading.mockRestore();
   }
+});
+
+test("コメントだけの上書きを省き、イメージ指定なしのサービスも表示する", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {api: {build: ., secrets: [token]}}\nsecrets: {token: {external: true}}\n",
+  );
+  await writeFile(
+    join(session.cwd, "compose.override.yaml"),
+    "# 開発用の上書きはありません\n",
+  );
+  const unrelatedBin = join(testApp.scratch, "unrelated-bin");
+  await mkdir(join(unrelatedBin, "docker"), { recursive: true });
+  const relativeBin = join(testApp.scratch, "relative-bin");
+  await mkdir(relativeBin);
+  await writeFile(join(relativeBin, "docker"), "#!/bin/sh\nexit 92\n", {
+    mode: 0o700,
+  });
+  vi.stubEnv(
+    "PATH",
+    `${relative(process.cwd(), relativeBin)}:${unrelatedBin}:${process.env.PATH}`,
+  );
+  await testApp.docker(`
+    const input = require('node:fs').readFileSync(0, 'utf8');
+    if (!input.includes('build: .') || !input.includes('external: true') ||
+        input.includes('---') || input.includes('上書きはありません')) process.exit(91);
+    console.log(JSON.stringify({name:'orders',services:{api:{build:{context:'.'}}}}));
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml", "compose.override.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({
+    kind: "config",
+    project: "orders",
+    services: [{ name: "api", dependencies: [], ports: [] }],
+  });
+  await testApp.service.shutdown();
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "cancelled" });
 });
