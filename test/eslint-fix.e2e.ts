@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import type { Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
@@ -23,6 +24,50 @@ import {
 } from "./fixtures/editorEslint.ts";
 import { installPrettierFixture } from "./fixtures/editorPrettier.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+// Holding the request past teardown requires Monaco 0.58's worker protocol.
+// Use a public API if Monaco adds a way to suspend an individual diff request.
+function holdNextPreviewDiff(page: Page) {
+  return page.evaluateHandle(() => {
+    const post = Worker.prototype.postMessage;
+    let deliver: (() => void) | undefined;
+    let missingModels = false;
+    Worker.prototype.postMessage = function (
+      this: Worker,
+      message: unknown,
+      ...options: unknown[]
+    ) {
+      if (
+        deliver ||
+        !message ||
+        typeof message !== "object" ||
+        !("method" in message) ||
+        message.method !== "$computeDiff" ||
+        !("req" in message)
+      ) {
+        Reflect.apply(post, this, [message, ...options]);
+        return;
+      }
+      const receive = (
+        event: MessageEvent<{ seq?: string; res?: unknown }>,
+      ) => {
+        if (event.data.seq !== message.req) return;
+        this.removeEventListener("message", receive);
+        missingModels = event.data.res === null;
+      };
+      this.addEventListener("message", receive);
+      deliver = () => Reflect.apply(post, this, [message, ...options]);
+    };
+    return {
+      pending: () => deliver !== undefined,
+      release: () => {
+        Worker.prototype.postMessage = post;
+        deliver?.();
+      },
+      missingModels: () => missingModels,
+    };
+  });
+}
 
 const scratch = await mkdtemp(join(tmpdir(), "grove-eslint-fix-browser-"));
 process.env.ADE_WORKTREES = join(scratch, "trees");
@@ -145,6 +190,11 @@ try {
       name: ja ? "適用" : "Apply",
       exact: true,
     });
+    const enabledApply = preview.getByRole("button", {
+      name: ja ? "適用" : "Apply",
+      exact: true,
+      disabled: false,
+    });
     const disk = join(session.cwd, lintPath);
     await action.press("Enter");
     await confirmation.getByText(lintPath, { exact: true }).waitFor();
@@ -179,7 +229,7 @@ try {
     await currentLine.filter({ hasText: /var\s+draftOnly/ }).waitFor();
     assert.equal(await readFile(disk, "utf8"), savedLintSource);
     if (screenshot) {
-      await preview.locator("button.primary:enabled").waitFor();
+      await enabledApply.waitFor();
       await page.screenshot({ path: `${screenshot}-${locale}-preview.png` });
     }
     await page.keyboard.press("Escape");
@@ -332,6 +382,34 @@ try {
       await page.getByRole("button", { name: "保存", exact: true }).click();
       await page.getByText("保存済み", { exact: true }).waitFor();
       assert.equal(await readFile(disk, "utf8"), lintBookmarkFixed);
+
+      await currentLine.first().click();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.insertText(lintFixDraft);
+      await action.click();
+      const diffRequest = await holdNextPreviewDiff(page);
+      try {
+        await run();
+        await page.waitForFunction((request) => request.pending(), diffRequest);
+        assert.equal(await apply.isDisabled(), true);
+        await page.keyboard.press("Escape");
+        await preview.waitFor({ state: "hidden" });
+      } finally {
+        await diffRequest.evaluate((request) => request.release());
+      }
+      await page.waitForFunction(
+        (request) => request.missingModels(),
+        diffRequest,
+      );
+      await diffRequest.dispose();
+      await currentLine.filter({ hasText: /var\s+draftOnly/ }).waitFor();
+      assert.equal(await readFile(disk, "utf8"), lintBookmarkFixed);
+
+      await action.click();
+      await run();
+      await enabledApply.waitFor();
+      await page.keyboard.press("Escape");
+      await preview.waitFor({ state: "hidden" });
     }
     await page.close();
   }

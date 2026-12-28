@@ -334,6 +334,16 @@ Grove は移動前に、検索時に読んだ設定や現在のファイルか�
 
 設定付き検索では Monaco 0.58 同梱の TypeScript 5.9 の設定パーサーと言語サービスを専用 Worker から使う。設定やソースは Grove が所有権を確認した作業ツリーから読み、Worker には渡された本文だけを参照する仮想ファイルシステムを持たせる。設定が適用されない検索は、従来の Monaco Worker を検索ごとに作り、未エンコードのパスを `extraLibs` に渡す。Grove は現在のモデルと設定・依存ファイルの版を照合してから診断マーカーを表示する。ファイルを開いている間は解析済みのプロジェクトを使い、設定や依存ファイルが変わったときは読み直す。 import の候補が後から作られた場合も、作業ツリーの検索対象に入ったことを確認して解決し直す。Monaco を更新するときは、JSONC と別ディレクトリの継承元、別名と相対 import、日本語のパス、ファイルへの移動、別名経由の型診断を Chromium で確認する。保存形式の変更はないため、以前のビルドに戻す際のデータ移行は不要になる。[Monaco の Worker API](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.MonacoWebWorker.html) · [TypeScript Language Service API](https://github.com/microsoft/TypeScript/wiki/Using-the-Language-Service-API) · [Monaco の診断マーカー](https://microsoft.github.io/monaco-editor/typedoc/functions/editor_editor_api.editor.setModelMarkers.html)
 
+## 編集中の JSON を JSONPath で調べる
+
+1. **ファイル** から `.json` ファイルを開き、エディターの **JSONPath** を選びます。Grove は未保存の変更を含む現在の本文を評価します。
+2. **JSONPath の式**に `$.orders[?@.state == 'pending'].id` などを入力し、**実行** または **Enter** を押します。[RFC 9535](https://www.rfc-editor.org/rfc/rfc9535.html) の式を使えます。結果の正規化パスと JSON の値を照合できます。
+3. 結果の行・列を選ぶと、値の先頭に移動して編集を続けられます。隠れている列はエディターの上に抜粋を表示します。式を変えると以前の結果が消えます。JSON を編集したら同じ式をもう一度実行します。パネルにフォーカスがあるときは **Esc** で閉じられます。
+
+構文エラー、同じオブジェクト内の重複キー、対になっていない Unicode サロゲートがある場合は、該当する条件を表示します。数値の比較には倍精度を使います。整数は ±9,007,199,254,740,991 の範囲で扱い、倍精度から十進表記に戻すと値が変わる数値がある場合は評価を止めます。精度を維持する必要がある ID などは JSON 文字列として扱います。
+
+本文は524,288 UTF-16コード単位、式は4,096 UTF-16コード単位かつ入れ子30段、JSON のオブジェクトと配列の入れ子は100階層まで評価します。結果は先頭100件まで表示し、長いパスと値は「…」で省略します。本文の読み取りが10万回、または評価時間が2秒を超えると停止します。時間切れの場合は式や対象の JSON を絞って再実行します。
+
 ## XML に XPath を実行する
 
 XML ファイルをエディターで開き、ツールバーの **XPath** を押す。**XPath 3.1 の式**に `//item/@id` などを入力し、**実行** または **Enter** を押す。Grove は未保存の編集を含む現在の本文を文書ノードから評価する。
@@ -418,6 +428,20 @@ Grove の接続はセッションごとに1件で、同時に4件までです。
 Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
+
+## Angular テンプレートを補完して定義・参照を調べる
+
+Angular と TypeScript を導入済みのプロジェクトで、対応する [Angular Language Service](https://angular.dev/tools/language-service) の `@angular/language-server` を用意します。Grove を起動する環境の PATH に Node.js を入れてください。[Angular の対応バージョン](https://angular.dev/reference/versions)
+
+1. 作業ツリーの外部テンプレート `.html` またはインラインテンプレートを含む `.ts` を開き、**言語サーバー** → **言語サーバーを設定** → **Angular Language Service** を選びます。
+2. **Angular プロジェクトの相対パス** に、作業ツリーから見たプロジェクトのディレクトリーを入力します。作業ツリーのルートを使う場合は `.` を入力します。
+3. `ngserver` の絶対パスを入力します。**引数（JSON 文字列の配列）** には、たとえば `["--stdio", "--tsProbeLocations", "/work/project/node_modules", "--ngProbeLocations", "/work/project/node_modules"]` を入力します。2つの場所には、導入した TypeScript と `@angular/language-service` をそれぞれ解決できるディレクトリーの絶対パスを指定します。[Angular Language Service の起動オプション](https://github.com/angular/angular/blob/main/vscode-ng-language-service/server/src/cmdline_utils.ts)
+4. **実行内容を確認** を選びます。作業ツリー、Angular プロジェクト、実行ファイルと引数を確認し、対象とプログラムを信頼できる場合は **標準入出力で起動** を選びます。
+5. テンプレート内の式にカーソルを置いて **補完を表示**、**定義を検索**、**参照を検索** を選びます。移動先が別ファイルの場合は現在の本文を保存してから結果を選びます。
+
+外部 HTML では、選択したプロジェクト内のコンポーネントが `templateUrl` で使っているとサーバーが回答したファイルの本文を同期します。選択したディレクトリーの外と、配下にある別の `package.json` で始まるパッケージは、同期と移動先の対象外です。HTML を開いている間に使用元の TypeScript ファイルが変更された場合は、Grove が本文の同期を止めます。対象を確認できないと表示された場合は、選んだプロジェクトと `tsconfig.json` を確認し、テンプレートを開き直してください。文書の版が含まれない診断では、版が付いていない旨を表示し、診断の位置は表示しません。
+
+実サーバーで画面を検証するには、Grove をビルドした後、`GROVE_NGSERVER=/absolute/path/to/ngserver GROVE_ANGULAR_NODE_MODULES=/absolute/path/to/node_modules node --test test/angular-language-server.e2e.ts` を実行します。ディレクトリーには Angular Core、Angular Language Service と TypeScript が必要です。22.3.4 の `ngserver` と Angular Core、6.0.3 の TypeScript で検証しています。環境変数 `GROVE_ANGULAR_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 ## Spring Boot の設定を補完する
 
