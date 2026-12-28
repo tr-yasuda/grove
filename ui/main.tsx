@@ -18,6 +18,7 @@ import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
   activityPane,
@@ -616,6 +617,9 @@ function App() {
             points={detail.points}
             open={(path) => openView(true, path)}
           />
+          {selectedSession && !selectedSession.archived && (
+            <VitePreviewControls key={id} session={id} />
+          )}
           <ActivePlugins value={plugins.extensions}>
             <SnippetLibrary>
               <EditorCanvas split={split} canvas={canvas} />

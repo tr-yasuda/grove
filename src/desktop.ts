@@ -9,6 +9,8 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, screen } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { VitePreviews } from "./modules/vitePreview/api.ts";
+import { createVitePreviewWindow } from "./platform/vitePreviewWindow.ts";
 import { Service } from "./service.ts";
 
 export async function start() {
@@ -82,7 +84,9 @@ export async function start() {
     join(app.getPath("userData"), "grove.sqlite"),
     (id) => send(id),
   );
+  const vitePreviews = new VitePreviews(service.store, createVitePreviewWindow);
   function resetRendererRequests() {
+    vitePreviews.cancelAll();
     service.cancelEslintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
@@ -99,6 +103,13 @@ export async function start() {
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
+    ...vitePreviews.api,
+    archive: (id: string, archived: boolean) => {
+      if (archived && vitePreviews.busy(id))
+        throw Error(dialogText("先に Vite プレビューを停止してください。"));
+      vitePreviews.forgetApproval(id);
+      service.api.archive(id, archived);
+    },
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
@@ -167,7 +178,10 @@ export async function start() {
   let confirmedCrashClose = false;
   let discardKnownOutcomes = false;
   const hasRunningTasks = () =>
-    service.tasks.size > 0 || service.hasJavaRuns || service.hasActiveNodeRuns;
+    service.tasks.size > 0 ||
+    service.hasJavaRuns ||
+    service.hasActiveNodeRuns ||
+    vitePreviews.active;
   win.on("close", (e) => {
     const running = hasRunningTasks();
     discardKnownOutcomes = !running && service.hasPendingOutcomes;
@@ -230,21 +244,34 @@ export async function start() {
     draining = true;
     void Promise.allSettled([
       terminals.close(),
+      vitePreviews.shutdown(),
       service.shutdown(),
       ...pendingMutations,
     ]).then(async () => {
-      while (service.hasUnconfirmedJavaExit) {
-        const answer = dialog.showMessageBoxSync({
-          type: "warning",
-          message: dialogText(
-            "Java のプロセスグループが終了したか確認できませんでした。",
-          ),
-          buttons: [dialogText("終了を再確認"), dialogText("確認せずに終了")],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (answer === 1) break;
-        await service.retryJavaRunCleanup();
+      const processExitChecks = [
+        {
+          pending: () => service.hasUnconfirmedJavaExit,
+          message: "Java のプロセスグループが終了したか確認できませんでした。",
+          retry: () => service.retryJavaRunCleanup(),
+        },
+        {
+          pending: () => vitePreviews.hasUnconfirmedExit,
+          message: "Vite のプロセスグループが終了したか確認できませんでした。",
+          retry: () => vitePreviews.retryUnconfirmedExit(),
+        },
+      ] as const;
+      for (const check of processExitChecks) {
+        while (check.pending()) {
+          const answer = dialog.showMessageBoxSync({
+            type: "warning",
+            message: dialogText(check.message),
+            buttons: [dialogText("終了を再確認"), dialogText("確認せずに終了")],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (answer === 1) break;
+          await check.retry();
+        }
       }
       // A cancellation may fail to commit only after the window has gone.
       // Keep the database and profile lease alive while recovery is possible.
