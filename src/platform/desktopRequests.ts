@@ -362,6 +362,13 @@ const requestSchemas = {
         .optional(),
     }),
   ]),
+  angularRelatedFiles: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.uuid(),
+  ]),
+  cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -370,6 +377,10 @@ const requestSchemas = {
         line: z.int().positive(),
         column: z.int().positive().optional(),
         version: fileVersion.optional(),
+        sourceFile: z
+          .object({ path: checkoutPath, version: fileVersion })
+          .strict()
+          .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })

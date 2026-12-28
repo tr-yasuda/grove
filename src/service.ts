@@ -53,6 +53,7 @@ export class Service {
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
   private readonly gitHistory: GitHistoryReads;
+  private readonly workspace: ReturnType<typeof workspaceApi>;
   private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
   constructor(
@@ -84,6 +85,7 @@ export class Service {
       this.eslint.busy(id) ||
       this.stylelint.busy(id) ||
       this.prettier.busy(id);
+    this.workspace = workspaceApi(this.store, turnBusy);
     this.eslint = new EslintChecks(
       this.store,
       (id) =>
@@ -179,10 +181,14 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
+  cancelAngularScans() {
+    this.workspace.cancelAngularScans();
+  }
   async shutdown() {
     this.resetGradleConfirmation();
     this.resetHttpRequests();
     this.cancelComposeRequests();
+    const angularShutdown = this.workspace.shutdownAngularScans();
     await Promise.all([
       this.turns.shutdown(),
       this.gitHistory.shutdown(),
@@ -197,7 +203,7 @@ export class Service {
       this.springMvc.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
-    ]);
+    ]).finally(() => angularShutdown);
   }
   resetReplacementPreview() {
     this.replacements.resetPreview();
@@ -264,13 +270,7 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         notify: this.notify,
       }),
-      ...workspaceApi(
-        this.store,
-        (id) =>
-          this.turns.isClosing ||
-          this.tasks.has(id) ||
-          this.turns.hasPendingOutcome(id),
-      ),
+      ...this.workspace.api,
       ...this.gitHistory.api,
       ...this.replacements.api,
       ...this.eslint.api,

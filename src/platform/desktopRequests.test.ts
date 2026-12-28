@@ -261,6 +261,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       sessionId,
       { path: "messages.properties", root: "../messages.properties" },
     ],
+    angularRelatedFiles: [
+      sessionId,
+      "../component.ts",
+      comment.target,
+      "e0dc23b4-e815-42de-863b-2bb2d11fb029",
+    ],
+    cancelAngularRelatedFiles: [sessionId, "bad-token"],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
     indentation: [sessionId, ".git/index"],
@@ -392,6 +399,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     prepareStylelint: invalidPath,
     read: invalidPath,
+    angularRelatedFiles: invalidPath,
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
     readSymbolConfig: invalidPath,
