@@ -65,7 +65,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.el                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.extensions                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.jakarta.data              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.javaee.jpa                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.jpa                       | 中核・部分対応 | Java と XML の JPA 宣言を一覧から開く                |
 | com.intellij.javaee.reverseEngineering        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
@@ -86,7 +86,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.modules.pty4j                    | 中核・部分対応 | node-pty による作業ツリー別端末                      |
 | com.intellij.modules.ultimate                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.navbar                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.persistence                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.persistence                      | 中核・部分対応 | JPA の明示的なマッピングと宣言位置を確認             |
 | com.intellij.platform.charts                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.daemon                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.images                  | 中核・部分対応 | ローカル画像の表示                                   |
