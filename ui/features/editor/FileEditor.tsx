@@ -36,6 +36,7 @@ import {
 import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import {
@@ -322,6 +323,12 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
+  const dependencyTypes = useDependencyTypes(
+    props.session,
+    path,
+    editing,
+    !editable || !builtInStructure || checkingDraft || busy,
+  );
   const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
@@ -1126,6 +1133,7 @@ export function FileEditor(props: FileEditorProps) {
         {editable && (
           <>
             {symbols.toolbar}
+            {builtInStructure && dependencyTypes.toolbar}
             {renameAvailable && (
               <button
                 type="button"
@@ -1369,6 +1377,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {tools.panel}
       {symbols.panel}
+      {dependencyTypes.panel}
       {isPnpmLockfile && pnpmPathsOpen && (
         <PnpmPathsPanel
           editorRef={editing}

@@ -16,7 +16,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
-| JavaScript                                    | 中核・部分対応 | [移動・改名・文の変換](editor.md)・[循環](impact.md) |
+| JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js の例外停止と変数展開](node-run.md)          |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -31,7 +31,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.LineProfiler                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.air                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.aop                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.beanValidation                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.beanValidation                   | 中核・部分対応 | Java の標準制約の引数を検査                          |
 | com.intellij.bookmarks                        | 中核・部分対応 | ファイルと行の登録、名前付きの行への移動             |
 | com.intellij.browserControl                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.builtInBrowser                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
