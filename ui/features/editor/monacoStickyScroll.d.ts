@@ -5,6 +5,7 @@ declare module "monaco-editor/editor/contrib/stickyScroll/browser/stickyScrollCo
     focusPrevious(): void;
     focusNext(): void;
     goToFocused(): void;
+    _disposeFocusStickyScrollStore(): void;
     dispose(): void;
   }
 }
