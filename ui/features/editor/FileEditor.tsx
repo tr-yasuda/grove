@@ -71,8 +71,10 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
@@ -252,6 +254,7 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const editMacros = useEditMacros(editing, editable && !checkingDraft);
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
   >(undefined);
@@ -1227,7 +1230,17 @@ export function FileEditor(props: FileEditorProps) {
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
+                {(lang === "javascript" || lang === "typescript") && (
+                  <SurroundStatements
+                    path={path}
+                    language={lang}
+                    available={!busy && !mixedOrCr}
+                    diskText={after}
+                    editorRef={editing}
+                  />
+                )}
                 <FileSnippets editorRef={editing} />
+                {editMacros.toolbar}
                 {/^application[^/]*\.properties$/.test(
                   path.split("/").at(-1) ?? "",
                 ) && (
@@ -1301,6 +1314,7 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editMacros.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>
           {props.encodingError}
