@@ -382,9 +382,9 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelNextRoutes: (id: string, requestId: string) =>
       cancelScan("next", id, requestId),
-    readWorktreeLocation: (location: WorktreeLocation) =>
+    readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) =>
       queuedRead(location.session, async (cwd) => {
-        const result = await readWorktreeLocation(cwd, location);
+        const result = await readWorktreeLocation(cwd, location, exactColumn);
         if (result && location.symbolConfigs) {
           if (!(await matchSymbolConfigVersions(cwd, location.symbolConfigs)))
             return { symbolConfigChanged: true as const };

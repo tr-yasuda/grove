@@ -2,6 +2,7 @@ import { macPath } from "./platform/macPath.ts";
 import { pluginCatalog } from "./platform/pluginCatalog.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
+import { DesktopOpenQueue } from "./platform/desktopOpen.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 import { Shells } from "./modules/terminal/shell.ts";
 import { restoreWindow, trackWindow } from "./platform/windowBounds.ts";
@@ -13,7 +14,7 @@ import { VitePreviews } from "./modules/vitePreview/api.ts";
 import { createVitePreviewWindow } from "./platform/vitePreviewWindow.ts";
 import { Service } from "./service.ts";
 
-export async function start() {
+export async function start(desktopOpen = new DesktopOpenQueue()) {
   if (process.platform === "darwin")
     process.env.PATH = macPath(process.env.PATH, process.arch);
   const unlock = acquireProfile(
@@ -123,6 +124,8 @@ export async function start() {
   const terminals = new Shells(service.store, send);
   const handlers = {
     ...service.api,
+    takeDesktopOpen: () => desktopOpen.take(() => service.store.list()),
+    discardDesktopOpen: () => desktopOpen.discardPending(),
     ...vitePreviews.api,
     archive: (id: string, archived: boolean) => {
       if (archived && vitePreviews.busy(id))

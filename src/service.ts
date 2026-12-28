@@ -209,7 +209,6 @@ export class Service {
     this.resetGradleConfirmation();
     this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
-    this.cancelComposeRequests();
     const editorScansShutdown = this.workspace.shutdownEditorScans();
     await Promise.all([
       this.turns.shutdown(),
@@ -228,6 +227,7 @@ export class Service {
       this.workspace.shutdownJavaBinaryViews(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
+      this.composeServices.shutdown(),
     ]).finally(() => editorScansShutdown);
   }
   resetCherryPickPreview() {
