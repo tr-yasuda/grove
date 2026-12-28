@@ -49,6 +49,7 @@ editor.defineTheme("grove", {
 });
 export function language(path: string) {
   const name = path.split("/").pop()?.toLowerCase() ?? "";
+  if (name.endsWith(".fxml")) return "xml";
   if (/\.jsonc?$/.test(name)) return "json";
   if (/\.(tsx|mts|cts)$/.test(name)) return "typescript";
   if (/\.(jsx|mjs|cjs)$/.test(name)) return "javascript";
