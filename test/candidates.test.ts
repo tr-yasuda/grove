@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -64,7 +65,7 @@ test(
     const pending = api.createCandidates(parent.id, rev, "verify checkout", 2);
     await expect(
       api.createCandidates(parent.id, rev, "duplicate", 2),
-    ).rejects.toThrow(/準備中/);
+    ).rejects.toThrow(errorWithMessage(/準備中/));
     const id = await pending;
     await idle();
     const board = await api.candidateBoard(id);
@@ -86,20 +87,20 @@ test(
     writeFileSync(join(candidate.cwd, "code.ts"), "solution");
     const { rev: target } = await api.inspect(candidate.id);
     expect((await api.candidateBoard(id)).candidates[0].changedFiles).toBe(1);
-    await expect(api.reviewCandidate(id, parent.id, rev)).rejects.toThrow(
-      /候補/,
+    await expect(api.reviewCandidate(id, parent.id, rev)).rejects.toMatchObject(
+      { message: expect.stringMatching(/候補/) },
     );
     await expect(api.reviewCandidate(id, candidate.id, rev)).rejects.toThrow(
-      /候補/,
+      errorWithMessage(/候補/),
     );
     const review = api.reviewCandidate(id, candidate.id, target);
     await expect(api.reviewCandidate(id, candidate.id, target)).rejects.toThrow(
-      /準備中/,
+      errorWithMessage(/準備中/),
     );
     const reviewer = await review;
     await idle();
     await expect(api.reviewCandidate(id, candidate.id, target)).rejects.toThrow(
-      /候補/,
+      errorWithMessage(/候補/),
     );
     expect(api.detail(reviewer).origin?.source).toBe(candidate.id);
     expect(
@@ -238,7 +239,7 @@ test(
     store.db.exec(`CREATE TRIGGER fail_review BEFORE INSERT ON events
  WHEN NEW.kind='user' BEGIN SELECT RAISE(ABORT,'injected'); END;`);
     await expect(api.reviewCandidate(id, candidate, target)).rejects.toThrow(
-      /injected/,
+      errorWithMessage(/injected/),
     );
     store.db.exec("DROP TRIGGER fail_review");
     expect((await api.candidateBoard(id)).candidates[0]).toMatchObject({

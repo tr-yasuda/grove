@@ -34,6 +34,7 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1360, height: 840 },
   });
+  const screenshotDir = process.env.GROVE_GIT_ORIGIN_SCREENSHOTS;
   page.setDefaultTimeout(7_000);
   const pageErrors: string[] = [];
   const lookupHeld = deferred<void>();
@@ -73,15 +74,66 @@ try {
   }, session.id);
 
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  const inspect = page.getByRole("button", { name: "行の由来", exact: true });
+  const panel = page.getByRole("region", { name: "行の由来" });
+  const uncommitted = panel.getByText(
+    "この行には未コミットの変更が含まれています。",
+  );
+  await page.getByTitle("統合表示", { exact: true }).click();
+  const deletedLine = page
+    .locator(".monaco-diff-editor:not(.side-by-side) .view-lines.line-delete")
+    .filter({ hasText: "old surcharge" });
+  await deletedLine.click();
+  const deletedLineNotice = page.getByRole("alert").filter({
+    hasText:
+      "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
+  });
+  await deletedLineNotice.waitFor();
+  await inspect.click();
+  assert.equal(await deletedLineNotice.count(), 1);
+  assert.equal(await panel.count(), 0);
+  if (screenshotDir)
+    await page.screenshot({
+      path: join(screenshotDir, "git-origin-ja-deleted-line.png"),
+    });
+
+  const nextChange = page.getByRole("button", { name: "次の変更箇所" });
+  await nextChange.click();
+  await nextChange.click();
+  await inspect.click();
+  await panel.getByText(`${file}:3`, { exact: true }).waitFor();
+  await uncommitted.waitFor();
+  assert.equal(await deletedLineNotice.count(), 0);
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  const previousChange = page.getByRole("button", { name: "前の変更箇所" });
+  await previousChange.click();
+  await deletedLineNotice.waitFor();
+  await inspect.click();
+  assert.equal(await deletedLineNotice.count(), 1);
+  assert.equal(await panel.count(), 0);
+
+  await previousChange.click();
+  await previousChange.click();
+  await page.keyboard.press("Shift");
+  assert.equal(await deletedLineNotice.count(), 1);
+  await page.keyboard.press("ArrowDown");
+  await inspect.click();
+  await panel.getByText(`${file}:3`, { exact: true }).waitFor();
+  await uncommitted.waitFor();
+  assert.equal(await deletedLineNotice.count(), 0);
+  await panel.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  await page.getByTitle("左右に並べる", { exact: true }).click();
+  await deletedLineNotice.waitFor({ state: "hidden" });
+
   const oldSide = page.locator(".original .view-lines .view-line");
   await oldSide.filter({ hasText: "old surcharge" }).click();
   await page.keyboard.press("Alt+c");
   const draft = page.locator("#gc-comment");
   const draftText = "割増料金の根拠を確認する";
   await draft.fill(draftText);
-  const inspect = page.getByRole("button", { name: "行の由来", exact: true });
   await inspect.click();
-  const panel = page.getByRole("region", { name: "行の由来" });
   await panel.getByText("Add billing rules", { exact: true }).waitFor();
   await panel.getByText(initialCommit, { exact: true }).waitFor();
   await panel.getByRole("button", { name: "コミットの差分を表示" }).click();
@@ -93,7 +145,6 @@ try {
   await patch.waitFor();
   assert.equal(patchRequests, 1);
   assert.equal(await oldSide.filter({ hasText: "old surcharge" }).count(), 1);
-  const screenshotDir = process.env.GROVE_GIT_ORIGIN_SCREENSHOTS;
   if (screenshotDir)
     await page.screenshot({ path: join(screenshotDir, "git-origin-ja.png") });
 
@@ -107,9 +158,7 @@ try {
   const newSide = page.locator(".modified .view-lines .view-line");
   await newSide.filter({ hasText: "local discount" }).click();
   await inspect.press("Enter");
-  await panel
-    .getByText("この行には未コミットの変更が含まれています。")
-    .waitFor();
+  await uncommitted.waitFor();
   if (screenshotDir)
     await page.screenshot({
       path: join(screenshotDir, "git-origin-ja-uncommitted.png"),
@@ -132,7 +181,7 @@ try {
   await panel.waitFor({ state: "hidden" });
   releaseLookup.resolve();
   await page.waitForFunction(
-    () => document.documentElement.dataset.originReplies === "4",
+    () => document.documentElement.dataset.originReplies === "6",
   );
   assert.equal(await panel.count(), 0);
 

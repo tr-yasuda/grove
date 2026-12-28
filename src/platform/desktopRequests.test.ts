@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { Service } from "../service.ts";
 import { dispatchDesktopRequest } from "./desktopRequests.ts";
@@ -47,7 +48,7 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
     undefined,
   ])
     expect(() => dispatchDesktopRequest(handlers, operation, [])).toThrow(
-      "無効なリクエスト",
+      errorWithMessage("無効なリクエスト"),
     );
   expect(list).not.toHaveBeenCalled();
 });
@@ -128,6 +129,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     httpPreview: ["session", "api.http", "invalid", "", 1],
+    httpMockStart: [
+      sessionId,
+      { method: "CONNECT", path: "/", status: 200, body: "null" },
+    ],
+    httpMockUpdate: [
+      sessionId,
+      crypto.randomUUID(),
+      { status: "503", body: "null" },
+    ],
+    httpMockStatus: [false],
+    httpMockStop: [sessionId, "invalid"],
     httpSend: ["session", "api.http", "invalid"],
     httpCancel: ["session", "api.http", "invalid"],
     gitlabProjects: [],
@@ -198,6 +210,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     prepareEslint: [sessionId, false],
     runEslint: [sessionId, "src/app.js", "invalid", "private source"],
     cancelEslint: [sessionId, "invalid"],
+    prepareStylelint: [sessionId, "../outside.css"],
+    runStylelint: [sessionId, "src/app.css", "invalid", "private source"],
+    cancelStylelint: [sessionId, "invalid"],
     preparePrettier: [sessionId, false],
     runPrettier: [sessionId, "src/app.js", "invalid", "private source"],
     cancelPrettier: [sessionId, "invalid"],
@@ -333,6 +348,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     branch: [sessionId, undefined],
     readSpringConfiguration: [sessionId, "../application.properties"],
     gitRevisionRefs: [],
+    gitCommitHistoryRefs: [sessionId, "invalid"],
+    gitCommitHistory: [sessionId, "HEAD", "../file", sessionId],
+    gitCommitHistoryChanges: [sessionId, "HEAD", sessionId],
+    gitCommitHistoryFile: [
+      sessionId,
+      comment.base,
+      comment.target,
+      "../file",
+      null,
+      sessionId,
+    ],
+    gitCommitHistoryCancel: [sessionId, "invalid"],
     gitRevisionComparison: [sessionId, false, comment.target],
     gitRevisionFile: [sessionId, comment.base, comment.target, "../file", null],
     cancelJavaTraceRead: [sessionId, "invalid request ID"],
@@ -379,6 +406,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     input: [sessionId, 0],
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
+    prepareStylelint: invalidPath,
     read: invalidPath,
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
@@ -399,6 +427,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     testSource: invalidPath,
     indentation: invalidPath,
     gitRevisionFile: invalidPath,
+    gitCommitHistory: invalidPath,
+    gitCommitHistoryFile: invalidPath,
+    gitCommitHistoryChanges: invalidRevision,
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     changes: invalidRevision,
@@ -418,7 +449,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       () =>
         dispatchDesktopRequest(handlers, operation, invalidRequests[operation]),
       operation,
-    ).toThrow(specificErrors[operation] ?? `引数が不正です（${operation}）。`);
+    ).toThrow(
+      errorWithMessage(
+        specificErrors[operation] ?? `引数が不正です（${operation}）。`,
+      ),
+    );
     expect(invoke, operation).not.toHaveBeenCalled();
   }
 });
@@ -431,7 +466,7 @@ it("SARIF のソース読み込みは省略していない Git オブジェク�
       comment.path,
       { kind: "supplied", revision: "HEAD" },
     ]),
-  ).toThrow(invalidRevision);
+  ).toThrow(errorWithMessage(invalidRevision));
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -456,7 +491,7 @@ it("引数の省略と明示したundefinedを区別し、検証エラーに依�
       [],
       null,
     ]),
-  ).toThrow(/^引数が不正です（run）。$/);
+  ).toThrow(errorWithMessage(/^引数が不正です（run）。$/));
   expect(run).toHaveBeenCalledTimes(2);
   expect(dispatchDesktopRequest(handlers, "history", [])).toEqual([]);
   expect(dispatchDesktopRequest(handlers, "history", [0])).toEqual([]);
@@ -474,7 +509,7 @@ it("Gitの両オブジェクト形式を受け付け、不正なレビュー項�
   ] as const)
     expect(() =>
       dispatchDesktopRequest(handlers, "note", [sessionId, invalid]),
-    ).toThrow(expectedError);
+    ).toThrow(errorWithMessage(expectedError));
   expect(note).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "note", [sessionId, comment]);
   expect(note).toHaveBeenCalledExactlyOnceWith(sessionId, comment);
@@ -496,7 +531,7 @@ it("旧画面のコミット要求を実行前に拒否する", () => {
         message: "test",
       },
     ]),
-  ).toThrow("引数が不正");
+  ).toThrow(errorWithMessage("引数が不正"));
   expect(execute).not.toHaveBeenCalled();
 });
 
@@ -514,7 +549,7 @@ it("Java 検査ではパスや任意の JVM オプションを渡せない", () 
         "",
         { ...options, ...invalid },
       ]),
-    ).toThrow(/引数/);
+    ).toThrow(errorWithMessage(/引数/));
   }
   expect(inspect).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "diagnose", ["", options]);

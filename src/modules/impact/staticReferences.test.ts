@@ -110,3 +110,41 @@ it("明示された TypeScript 拡張子に別の拡張子を追加して循環�
   expect(result.current.unresolved).toBe(1);
   expect(result.introduced.total).toBe(0);
 });
+
+it("未解析と参照先の曖昧さを集計し、確認できない循環の解消を報告しない", async () => {
+  const previous = new Map([
+    ["a.ts", 'import "./b.js";'],
+    ["b.ts", 'import "./a.js";'],
+    ["broken.ts", "export const = ;"],
+    ["link-user.ts", 'import "./link.js";'],
+    ...Array.from({ length: 16 }, (_, index): [string, string] => [
+      `other-${index}.ts`,
+      "export const value = 1;",
+    ]),
+  ]);
+  const current = new Map(previous).set("b.js", "export {};");
+  const previousScripts = new Set([...previous.keys(), "unavailable.ts"]);
+  const currentScripts = new Set([...current.keys(), "unavailable.ts"]);
+  const earlier = await scanStaticReferences(
+    new Set([...previousScripts, "link.js"]),
+    previousScripts,
+    previous,
+  );
+  const later = await scanStaticReferences(
+    new Set([...currentScripts, "link.js"]),
+    currentScripts,
+    current,
+  );
+  expect(earlier.coverage).toEqual({
+    skipped: 1,
+    parseErrors: 1,
+    unresolved: 1,
+  });
+  expect(later.coverage).toEqual({ skipped: 1, parseErrors: 1, unresolved: 2 });
+  expect(later.ambiguous.get("a.ts")).toEqual(new Set(["b.ts", "b.js"]));
+  expect(later.unscanned).toEqual(new Set(["unavailable.ts", "broken.ts"]));
+  expect(compareSourceCycles(earlier, later).resolved).toEqual({
+    total: 0,
+    paths: [],
+  });
+});

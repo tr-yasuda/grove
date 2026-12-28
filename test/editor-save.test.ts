@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test, type TestContext, vi } from "vitest";
-import { write } from "../src/modules/git/files.ts";
+import { readExactBytes, write } from "../src/modules/git/files.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -57,6 +57,37 @@ test("書き込みの途中で空き容量が不足しても元ファイルが�
   assert.deepEqual(await readdir(directory), [name]);
   await save();
   assert.equal(await readFile(path, "utf8"), editedContents);
+});
+
+test("UTF-8 に変換できない下書きは置換文字へ変えずに保存を拒否する", async (context) => {
+  const { directory, path, name, save } = await documentFixture(context);
+  await assert.rejects(
+    write(directory, name, initialContents, "日本語\ud800"),
+    /UTF-8/,
+  );
+  assert.equal(await readFile(path, "utf8"), initialContents);
+  assert.deepEqual(await readdir(directory), [name]);
+  await save();
+  assert.equal(await readFile(path, "utf8"), editedContents);
+});
+
+test("確認したサイズより早くファイル末尾に達したら、欠けた本文を返さない", async (context) => {
+  const { path } = await documentFixture(context);
+  const handle = await open(path, "r");
+  try {
+    const size = Buffer.byteLength(initialContents);
+    const incomplete = new Error("読込中に本文が欠けました。");
+    await assert.rejects(
+      readExactBytes(handle, size + 1, () => incomplete),
+      incomplete,
+    );
+    assert.deepEqual(
+      await readExactBytes(handle, size, () => incomplete),
+      Buffer.from(initialContents),
+    );
+  } finally {
+    await handle.close();
+  }
 });
 
 test(

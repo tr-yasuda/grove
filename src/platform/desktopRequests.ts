@@ -2,7 +2,7 @@ import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
-import { ESLINT_INPUT_MAX_BYTES } from "../modules/editor/eslintProcess.ts";
+import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
@@ -30,6 +30,10 @@ import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import {
+  httpMockResponseSchema,
+  httpMockRouteSchema,
+} from "../modules/http/mockDefinition.ts";
 import {
   languageServerConfiguration,
   languageServerFeature,
@@ -102,6 +106,10 @@ const requestSchemas = {
     z.string().max(MAX_HTTP_FILE_BYTES),
     z.int().positive(),
   ]),
+  httpMockStart: z.tuple([sessionId, httpMockRouteSchema]),
+  httpMockUpdate: z.tuple([sessionId, z.uuid(), httpMockResponseSchema]),
+  httpMockStatus: sessionRequest,
+  httpMockStop: z.tuple([sessionId, z.uuid()]),
   httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
   httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
@@ -267,10 +275,18 @@ const requestSchemas = {
     sessionId,
     checkoutPath,
     z.uuid(),
-    z.string().max(ESLINT_INPUT_MAX_BYTES),
+    z.string().max(LINT_INPUT_MAX_BYTES),
     z.enum(["check", "fix"]).optional(),
   ]),
   cancelEslint: z.tuple([sessionId, z.uuid()]),
+  prepareStylelint: fileRequest,
+  runStylelint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelStylelint: z.tuple([sessionId, z.uuid()]),
   preparePrettier: fileRequest,
   runPrettier: z.tuple([
     sessionId,
@@ -434,6 +450,23 @@ const requestSchemas = {
   compareWorktrees: z.tuple([sessionId, sessionId]),
   branch: z.tuple([sessionId, z.string().min(1)]),
   gitRevisionRefs: sessionRequest,
+  gitCommitHistoryRefs: z.tuple([sessionId, z.uuid()]),
+  gitCommitHistory: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
+  gitCommitHistoryFile: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    checkoutPath.nullable(),
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistoryCancel: z.tuple([sessionId, z.uuid()]),
   gitRevisionComparison: z.tuple([
     sessionId,
     gitRevisionChoice,

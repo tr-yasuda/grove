@@ -296,3 +296,31 @@ test("リテラル型の計算キーが指すエクスポートが失われる�
     status: "rename",
   });
 });
+
+test.each([
+  {
+    key: 'const key: string = "oldName";',
+    status: "renameConflict",
+  },
+  {
+    key: 'declare const key: "oldName" | "other";',
+    status: "renameConflict",
+  },
+  {
+    key: 'declare const key: "other" | "third";',
+    status: "rename",
+  },
+])(
+  "strict を無効にした設定で $key を使う参照を照合する",
+  async ({ key, status }) => {
+    const files = {
+      "tsconfig.json": '{"compilerOptions":{"strict":false}}',
+      "a.ts":
+        "export const oldName = 1; export const other = 2; export const third = 3;",
+      "b.ts": `import * as a from "./a"; ${key} console.log(a[key]);`,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status,
+    });
+  },
+);

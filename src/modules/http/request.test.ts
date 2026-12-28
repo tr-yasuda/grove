@@ -65,3 +65,57 @@ test("ヘッダー両端の空白のみを除き、途中の空白と NBSP は�
     request: { headers: [["X-Name", "a  b\u00a0"]] },
   });
 });
+
+test.each([
+  [-1, "範囲外の行番号"],
+  [1.5, "小数の行番号"],
+  [2, "ファイル末尾より後の行番号"],
+])("%i の %s ではリクエストを作らない", (line) => {
+  expect(requestAtLine("GET http://localhost/", line)).toEqual({
+    kind: "invalid",
+    problem: "requestLine",
+  });
+});
+
+test.each([
+  ["注釈だけのブロック", "# 次に送信する", "requestLine"],
+  ["無効なポート", "GET http://localhost:65536/", "destination"],
+  ["ポート0", "GET http://localhost:0/", "destination"],
+  ["区切りのないヘッダー", "GET http://localhost/\nX-Name", "header"],
+  ["空白を含むヘッダー名", "GET http://localhost/\nX Name: test", "header"],
+  ["HEAD の本文", "HEAD http://localhost/\n\n本文", "unsupported"],
+])("%sでは送信できるプレビューを作らない", (_, source, problem) => {
+  expect(requestAtLine(source, 1)).toEqual({ kind: "invalid", problem });
+});
+
+test("ヘッダーが空値のリクエストをプレビューに表示する", () => {
+  expect(requestAtLine("GET http://localhost/\nX-Empty:\t ", 2)).toEqual({
+    kind: "preview",
+    request: {
+      line: 1,
+      method: "GET",
+      url: "http://localhost/",
+      headers: [["X-Empty", ""]],
+      body: "",
+    },
+  });
+});
+
+test("本文の UTF-8 バイト数が上限に等しい場合は全文を表示する", () => {
+  const body = "🌱".repeat(64 * 1024);
+  const source = `POST http://localhost/\n\n${body}`;
+  expect(requestAtLine(source, 1)).toEqual({
+    kind: "preview",
+    request: {
+      line: 1,
+      method: "POST",
+      url: "http://localhost/",
+      headers: [],
+      body,
+    },
+  });
+  expect(requestAtLine(source + "a", 1)).toEqual({
+    kind: "invalid",
+    problem: "bodySize",
+  });
+});

@@ -162,6 +162,17 @@ test.each([
   ["0 0 24 * * *", "invalidExpression"],
   ["0 0 0 * * FRI-MON", "invalidExpression"],
   ["0 0 0 * * */0", "invalidExpression"],
+  ["0 0 0 *-3 * *", "invalidExpression"],
+  ["0 0 0 0 * *", "invalidExpression"],
+  ["0 0 0 L-0 * *", "invalidExpression"],
+  ["0 0 0 0W * *", "invalidExpression"],
+  ["0 0 0 32W * *", "invalidExpression"],
+  ["0 0 0 ? * 8L", "invalidExpression"],
+  ["0 0 0 ? * 8#1", "invalidExpression"],
+  ["0 0 0 ? * MON#0", "invalidExpression"],
+  ["0 0 0 ? * MON#2147483648", "invalidExpression"],
+  ["0 0 0 ? * FUNDAY", "invalidExpression"],
+  ["0 0 0 ? 3/2147483648 *", "invalidExpression"],
 ])("式 %s の状態を %s と判定する", (expression, kind) => {
   expect(preview(expression, "UTC", utcReference)).toEqual({ kind });
 });
@@ -196,6 +207,10 @@ test.each([
   ["0 0 0 L-3 * *", "2028-01-31T00:00:00Z", "2028-02-26T00:00:00Z"],
   ["0 0 0 LW * *", "2026-01-01T00:00:00Z", "2026-01-30T00:00:00Z"],
   ["0 0 0 1W * *", "2026-02-01T00:00:00Z", "2026-02-02T00:00:00Z"],
+  ["0 0 0 8W * *", "2026-08-01T00:00:00Z", "2026-08-07T00:00:00Z"],
+  ["0 0 0 LW * *", "2026-05-01T00:00:00Z", "2026-05-29T00:00:00Z"],
+  ["0 0 0 ? FEB 7-2", "2026-02-01T00:00:00Z", "2026-02-02T00:00:00Z"],
+  ["0 0 0 29 FEB *", "1999-01-01T00:00:00Z", "2000-02-29T00:00:00Z"],
   ["0 0 0 * * FRIL", "2026-01-01T00:00:00Z", "2026-01-30T00:00:00Z"],
   ["0 0 0 ? * MON#5", "2026-01-01T00:00:00Z", "2026-03-30T00:00:00Z"],
   ["0 0 0 L * FRI", "2026-01-01T00:00:00Z", "2026-07-31T00:00:00Z"],

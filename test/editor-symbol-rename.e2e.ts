@@ -32,8 +32,14 @@ const app =
   'import { Card } from "./Card";\nconst label = "Grove";\nconst props = { label };\nexport const page = <Card {...props}></Card>;\nfunction other(Card: number) { return Card; }\n';
 const renamedApp =
   'import { Panel } from "./Card";\nconst label = "Grove";\nconst props = { label };\nexport const page = <Panel {...props}></Panel>;\nfunction other(Card: number) { return Card; }\n';
+const computed =
+  'namespace Ledger { export const oldEntry = 1; }\nconst key: string = "oldEntry"; console.log(Ledger[key]);\n';
 const config = JSON.stringify({
-  compilerOptions: { jsx: "preserve", paths: { "@project/*": ["./*"] } },
+  compilerOptions: {
+    strict: false,
+    jsx: "preserve",
+    paths: { "@project/*": ["./*"] },
+  },
   include: ["*.ts", "*.tsx"],
 });
 function waitForRequest(requested: Promise<void>) {
@@ -56,6 +62,7 @@ try {
   await writeFile(join(repository, "tsconfig.json"), config);
   await writeFile(join(repository, "Card.tsx"), card);
   await writeFile(join(repository, "App.tsx"), app);
+  await writeFile(join(repository, "computed.ts"), computed);
   execFileSync("git", ["add", "."], { cwd: repository });
   execFileSync("git", [...testGitIdentity, "commit", "-qm", "base"], {
     cwd: repository,
@@ -84,6 +91,7 @@ try {
       | { arrived: () => void; release: Promise<void> }
       | undefined;
     let reloadGate: typeof inventoryGate;
+    let dropRenameReceipt = false;
     await page.exposeFunction(
       "invoke",
       async (method: string, ...args: unknown[]) => {
@@ -99,7 +107,7 @@ try {
           pending.arrived();
           await pending.release;
         }
-        return dispatchDesktopRequest(
+        const result = await dispatchDesktopRequest(
           {
             ...service.api,
             flushDraftStorage: () => {},
@@ -114,6 +122,11 @@ try {
           method,
           args,
         );
+        if (method === "applySymbolRename" && dropRenameReceipt) {
+          dropRenameReceipt = false;
+          throw Error("改名結果の応答が途切れました。");
+        }
+        return result;
       },
     );
     await page.addInitScript(
@@ -266,6 +279,19 @@ try {
       consumer,
     );
 
+    await page.getByTitle("computed.ts", { exact: true }).click();
+    await renameAt(
+      "namespace Ledger",
+      computed.indexOf("oldEntry") + 1,
+      "newEntry",
+    );
+    await dialog
+      .getByRole("alert")
+      .getByText(label(/参照先が変わる/, /change a binding/))
+      .waitFor();
+    assert.equal(await readFile(join(cwd, "computed.ts"), "utf8"), computed);
+    await cancel.click();
+
     await page.getByTitle("Card.tsx", { exact: true }).click();
     await renameAt("export function Card", card.indexOf("Card") + 1, "card");
     await dialog
@@ -292,7 +318,16 @@ try {
       .waitFor();
     if (screenshot)
       await page.screenshot({ path: `${screenshot}-jsx-${locale}.png` });
+    dropRenameReceipt = ja;
     await apply.click();
+    if (ja) {
+      await dialog
+        .getByRole("alert")
+        .getByText(/「置換対象を選ぶ」にある「前回の置換結果」/)
+        .waitFor();
+      assert.equal(await apply.count(), 0);
+      await dialog.getByText("閉じる", { exact: true }).click();
+    }
     await editor
       .locator(".view-line")
       .filter({ hasText: "export function Panel" })
@@ -302,6 +337,30 @@ try {
       await readFile(join(cwd, "Card.tsx"), "utf8"),
       card.replace("function Card", "function Panel"),
     );
+    if (ja) {
+      await page.getByTestId("prompt").focus();
+      await page.keyboard.press("Shift");
+      await page.keyboard.press("Shift");
+      await page.getByRole("button", { name: "作業ツリー内を検索" }).click();
+      const search = page.getByRole("dialog", { name: "作業ツリー内を検索" });
+      await search.getByRole("button", { name: "置換対象を選ぶ" }).click();
+      await search.getByRole("heading", { name: "前回の置換結果" }).waitFor();
+      for (const [file, original] of [
+        ["App.tsx", app],
+        ["Card.tsx", card],
+      ]) {
+        await search
+          .getByRole("button", { name: `${file} を元に戻す` })
+          .click();
+        await search.getByRole("button", { name: "復元を適用" }).click();
+        await search
+          .getByRole("listitem")
+          .filter({ has: page.getByText(file, { exact: true }) })
+          .getByText("復元済み", { exact: true })
+          .waitFor();
+        assert.equal(await readFile(join(cwd, file), "utf8"), original);
+      }
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }

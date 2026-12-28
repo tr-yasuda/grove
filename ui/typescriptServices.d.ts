@@ -16,7 +16,11 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     flags: number;
     declarations?: readonly CompilerNode[];
   }
-  type CompilerType = { flags: number; value?: string };
+  export type CompilerType = {
+    flags: number;
+    value?: string;
+    isUnion(): this is CompilerType & { types: readonly CompilerType[] };
+  };
   type TypeChecker = {
     getTypeAtLocation(node: CompilerNode): CompilerType;
     getPropertyOfType(
@@ -69,7 +73,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       argumentExpression: CompilerNode;
     };
     SymbolFlags: { Alias: number };
-    TypeFlags: { StringLiteral: number };
+    TypeFlags: { Any: number; StringLike: number; StringLiteral: number };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,

@@ -1,9 +1,18 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { pullSummary as summarizeLink } from "../src/modules/github/links.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  test,
+  vi,
+  type TestContext,
+} from "vitest";
 import { issue, logs, overview, pull } from "../src/modules/github/read.ts";
+import { Service } from "../src/service.ts";
 
 const repo = "grove-test/project";
 const repository = `repos/${repo}`;
@@ -102,7 +111,13 @@ process.exitCode = status >= 400 ? 1 : 0;
   );
 }
 
-test("GitHub から PR と Issue と Actions を取得し、PR は Issue に重複させない", async () => {
+function desktopService(context: TestContext) {
+  const service = new Service(":memory:", () => {});
+  context.onTestFinished(() => service.store.db.close());
+  return service.api;
+}
+
+test("GitHub から PR と Issue と Actions を取得し、PR は Issue に重複させない", async (context) => {
   vi.stubEnv("GH_DEBUG", "api");
   vi.stubEnv("GH_HOST", "other.invalid");
   await fakeGitHub({
@@ -114,7 +129,7 @@ test("GitHub から PR と Issue と Actions を取得し、PR は Issue に重�
       value: { total_count: 1, workflow_runs: [workflowRun] },
     },
   });
-  await expect(overview(repo)).resolves.toEqual({
+  await expect(desktopService(context).githubOverview(repo)).resolves.toEqual({
     pulls: [
       {
         number: 12,
@@ -339,12 +354,14 @@ test.each([
 
 test("取得中に PR のヘッドが変わったときは詳細を表示しない", async () => {
   await fakePull({ moved: true });
-  await expect(pull(repo, 12)).rejects.toThrow("PR の版が変わりました");
+  await expect(pull(repo, 12)).rejects.toThrow(
+    errorWithMessage("PR の版が変わりました"),
+  );
 });
 
-test("Issue を番号で開くと本文と GitHub で確認するリンクを返す", async () => {
+test("Issue を番号で開くと本文と GitHub で確認するリンクを返す", async (context) => {
   await fakeGitHub({ [`${repository}/issues/3`]: { value: issueSummary } });
-  await expect(issue(repo, 3)).resolves.toEqual({
+  await expect(desktopService(context).githubIssue(repo, 3)).resolves.toEqual({
     number: 3,
     title: "表示を確認する",
     body: "詳細",
@@ -354,7 +371,46 @@ test("Issue を番号で開くと本文と GitHub で確認するリンクを返
   });
 });
 
-test("Actions の失敗ログを開くと選択した試行の失敗ジョブだけを取得する", async () => {
+test.each([
+  ["別の番号", { number: 4 }],
+  ["PR を返す", { pull_request: {} }],
+  [
+    "別リポジトリの URL",
+    { html_url: "https://github.com/other/project/issues/3" },
+  ],
+])("Issue の照会に対する %s を採用しない", async (_reason, override) => {
+  await fakeGitHub({
+    [`${repository}/issues/3`]: { value: { ...issueSummary, ...override } },
+  });
+  await expect(issue(repo, 3)).rejects.toThrow(
+    errorWithMessage(
+      "要求した GitHub リポジトリと Issue を確認できませんでした",
+    ),
+  );
+});
+
+test.each([
+  ["中断した JSON", "{", "GitHub の応答を読み取れませんでした"],
+  [
+    "本文の型が違う応答",
+    { ...issueSummary, body: 7 },
+    "GitHub の応答形式を確認できませんでした",
+  ],
+  ["サーバーエラー", {}, "GitHub が要求を完了できませんでした (HTTP 500)"],
+])(
+  "Issue の照会で %s が起きても本文を補わない",
+  async (_reason, value, message) => {
+    await fakeGitHub({
+      [`${repository}/issues/3`]: {
+        value,
+        status: message.includes("HTTP 500") ? 500 : 200,
+      },
+    });
+    await expect(issue(repo, 3)).rejects.toThrow(errorWithMessage(message));
+  },
+);
+
+test("Actions の失敗ログを開くと選択した試行の失敗ジョブだけを取得する", async (context) => {
   const url = `${repoUrl}/actions/runs/345/job/79`;
   await fakeGitHub({
     [`${repository}/actions/runs/345/attempts/2/jobs?per_page=30`]: {
@@ -380,9 +436,60 @@ test("Actions の失敗ログを開くと選択した試行の失敗ジョブだ
     },
     [`${repository}/actions/jobs/79/logs`]: { value: "workflow failed\n" },
   });
-  await expect(logs(repo, 345, 2)).resolves.toEqual({
+  await expect(
+    desktopService(context).githubLogs(repo, 345, 2),
+  ).resolves.toEqual({
     jobs: [{ id: 79, name: "実行", url, log: "workflow failed\n" }],
     incomplete: false,
+  });
+});
+
+test("異なる実行のジョブが混ざっていれば Actions のログを取得しない", async () => {
+  const url = `${repoUrl}/actions/runs/346/job/79`;
+  await fakeGitHub({
+    [`${repository}/actions/runs/345/attempts/2/jobs?per_page=30`]: {
+      value: {
+        total_count: 1,
+        jobs: [
+          {
+            id: 79,
+            run_id: 346,
+            name: "別の実行",
+            html_url: url,
+            conclusion: "failure",
+          },
+        ],
+      },
+    },
+  });
+  await expect(logs(repo, 345, 2)).rejects.toThrow(
+    errorWithMessage("要求した GitHub Actions のジョブを確認できませんでした"),
+  );
+});
+
+test("一部のログしか取得できない場合も末尾の絵文字を途中から表示しない", async () => {
+  const url = `${repoUrl}/actions/runs/345/job/79`;
+  const tail = "処".repeat(65_535);
+  await fakeGitHub({
+    [`${repository}/actions/runs/345/attempts/2/jobs?per_page=30`]: {
+      value: {
+        total_count: 1,
+        jobs: [
+          {
+            id: 79,
+            run_id: 345,
+            name: "実行",
+            html_url: url,
+            conclusion: "failure",
+          },
+        ],
+      },
+    },
+    [`${repository}/actions/jobs/79/logs`]: { value: "🟩" + tail },
+  });
+  await expect(logs(repo, 345, 2)).resolves.toEqual({
+    jobs: [{ id: 79, name: "実行", url, log: tail }],
+    incomplete: true,
   });
 });
 
@@ -553,7 +660,9 @@ test("送信先の確認には PR 本体だけを取得し、リポジトリの�
     headRef: "fix",
     headRepo: repo,
   });
-  await expect(pullTarget(repo, 12)).rejects.toThrow("リポジトリ");
+  await expect(pullTarget(repo, 12)).rejects.toThrow(
+    errorWithMessage("リポジトリ"),
+  );
 });
 
 test("行番号がないレビュースレッドも PR の差分と一緒に取得できる", async () => {

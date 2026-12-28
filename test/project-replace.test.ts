@@ -1,7 +1,6 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -9,60 +8,27 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, it, vi, type TestContext } from "vitest";
-import { Service } from "../src/service.ts";
-import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { expect, it } from "vitest";
+import type { Service } from "../src/service.ts";
+import { replacementSession } from "./fixtures/replacement.ts";
 
-async function checkout({ onTestFinished }: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "grove-replace-"));
-  const repo = join(root, "repo");
-  mkdirSync(repo);
-  vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
-  vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
-  const database = join(root, "sessions.db");
-  let service = new Service(database, () => {});
-  async function close() {
-    await service.shutdown();
-    service.store.db.close();
-  }
-  onTestFinished(async () => {
-    await close();
-    vi.unstubAllEnvs();
-    rmSync(root, { force: true, recursive: true });
-  });
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
-  git("init", "-q");
-  writeFileSync(join(repo, "registered.txt"), "ready\n");
-  git("add", ".");
-  git(...testGitIdentity, "commit", "-qm", "base");
-  const session = await service.api.create(repo, "置換");
-  return {
-    service,
-    session,
-    root,
-    repo,
-    database,
-    restart: async () => {
-      await close();
-      service = new Service(database, () => {});
-      return service.api;
-    },
-  };
+async function searchRows(api: Service["api"], id: string, query: string) {
+  const { matches } = await api.searchText(id, query);
+  return matches.map(({ path, line, version, identity }) => ({
+    path,
+    line,
+    version,
+    identity,
+  }));
 }
 
 async function preview(service: Service, id: string) {
-  const { matches } = await service.api.searchText(id, "以前");
+  const query = "以前";
   return service.api.previewTextReplacement(id, {
-    query: "以前",
+    query,
     replacement: "以後",
-    rows: matches.map(({ path, line, version, identity }) => ({
-      path,
-      line,
-      version,
-      identity,
-    })),
+    rows: await searchRows(service.api, id, query),
   });
 }
 
@@ -70,7 +36,7 @@ it("検索で選んだ複数ファイルと行だけをプレビュー後に置�
   const {
     service: { api },
     session: { id, cwd },
-  } = await checkout(context);
+  } = await replacementSession(context);
   const fileA = "一致 [1] $台帳.txt";
   const fileB = "another.txt";
   const originalA = "\uFEFF🚀 明細.[4] 明細.[4]\r\n対象外 明細.[4]\r末尾\n";
@@ -83,15 +49,9 @@ it("検索で選んだ複数ファイルと行だけをプレビュー後に置�
 
   const query = "明細.[4]";
   const replacement = "新$&";
-  const { matches } = await api.searchText(id, query);
-  const rows = matches
-    .filter(({ path, line }) => path === fileB || line === 1)
-    .map(({ path, line, version, identity }) => ({
-      path,
-      line,
-      version,
-      identity,
-    }));
+  const rows = (await searchRows(api, id, query)).filter(
+    ({ path, line }) => path === fileB || line === 1,
+  );
   const preview = await api.previewTextReplacement(id, {
     query,
     replacement,
@@ -133,12 +93,297 @@ it("検索で選んだ複数ファイルと行だけをプレビュー後に置�
   expect(git("diff", "--cached", "--binary")).toEqual(index);
 });
 
+it("置換前後が同じなら前のプレビューを失効させて適用を拒否する", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const path = join(cwd, "same.txt");
+  writeFileSync(path, "以前");
+  const query = "以前";
+  const rows = await searchRows(api, id, query);
+  const plan = await api.previewTextReplacement(id, {
+    query,
+    rows,
+    replacement: "以後",
+  });
+  await expect(
+    api.previewTextReplacement(id, { query, rows, replacement: query }),
+  ).rejects.toThrow(errorWithMessage("置換前後の文字列が同じ"));
+  await expect(api.applyTextReplacement(id, plan.key)).rejects.toThrow(
+    errorWithMessage("失効"),
+  );
+  expect(readFileSync(path, "utf8")).toBe(query);
+});
+
+it("選択した行の本文の版やファイル識別子が食い違うと置換を止める", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const path = join(cwd, "rows.txt");
+  writeFileSync(path, "以前\n対象外\n以前\n");
+  const query = "以前";
+  const [first] = await searchRows(api, id, query);
+  const current = "以前\n追加の本文\n以前\n";
+  writeFileSync(path, current);
+  const [latest, last] = await searchRows(api, id, query);
+  const request = { query, replacement: "" };
+  for (const rows of [
+    [first, last],
+    [{ ...last, version: first.version }],
+    [latest, { ...last, version: first.version }],
+    [latest, { ...last, identity: first.identity }],
+    [latest, { ...last, line: 2 }],
+  ]) {
+    await expect(
+      api.previewTextReplacement(id, { ...request, rows }),
+    ).rejects.toThrow(errorWithMessage("検索し直してください"));
+  }
+  expect(readFileSync(path, "utf8")).toBe(current);
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+  const preview = await api.previewTextReplacement(id, {
+    ...request,
+    rows: [last],
+  });
+  expect(preview.files).toEqual([
+    {
+      path: "rows.txt",
+      changes: [{ line: 3, before: "以前", after: "", count: 1 }],
+    },
+  ]);
+  await api.applyTextReplacement(id, preview.key);
+  expect(readFileSync(path, "utf8")).toBe("以前\n追加の本文\n\n");
+});
+
+it("プレビュー後に Git の除外対象になったファイルには置換を書き込まない", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const query = "以前";
+  const earlier = join(cwd, "a.txt");
+  const excluded = join(cwd, "excluded.txt");
+  writeFileSync(earlier, "以前\n");
+  writeFileSync(excluded, "以前\n");
+  const rows = await searchRows(api, id, query);
+  const request = { query, replacement: "以後", rows };
+  const { key } = await api.previewTextReplacement(id, request);
+  writeFileSync(join(cwd, ".gitignore"), "excluded.txt\n");
+  expect((await searchRows(api, id, query)).map(({ path }) => path)).toEqual([
+    "a.txt",
+  ]);
+  await expect(api.applyTextReplacement(id, key)).rejects.toThrow(
+    errorWithMessage(/excluded\.txt/),
+  );
+  await expect(api.previewTextReplacement(id, request)).rejects.toThrow(
+    errorWithMessage(/excluded\.txt/),
+  );
+  expect(readFileSync(earlier, "utf8")).toBe("以前\n");
+  expect(readFileSync(excluded, "utf8")).toBe("以前\n");
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+});
+
+it("長い行の抜粋で両端の絵文字を保ち、省略した一致も置換する", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const name = "long.txt";
+  const path = join(cwd, name);
+  const left = "左".repeat(71);
+  const right = "右".repeat(948);
+  const nearby = "近".repeat(72);
+  const beginning = "先".repeat(1021);
+  writeFileSync(
+    path,
+    `頭🚀${left}以前${right}🧪末尾の以前\n以前${beginning}🐈末尾\n頭${nearby}以前\n`,
+  );
+  const query = "以前";
+  const plan = await api.previewTextReplacement(id, {
+    query,
+    replacement: "以後",
+    rows: await searchRows(api, id, query),
+  });
+  expect(plan.files).toEqual([
+    {
+      path: name,
+      changes: [
+        {
+          line: 1,
+          before: `…🚀${left}以前${right}🧪…`,
+          after: `…🚀${left}以後${right}🧪…`,
+          count: 2,
+          excerpt: true,
+        },
+        {
+          line: 2,
+          before: `以前${beginning}🐈…`,
+          after: `以後${beginning}🐈…`,
+          count: 1,
+          excerpt: true,
+        },
+        {
+          line: 3,
+          before: `…${nearby}以前`,
+          after: `…${nearby}以後`,
+          count: 1,
+          excerpt: true,
+        },
+      ],
+    },
+  ]);
+  await api.applyTextReplacement(id, plan.key);
+  expect(readFileSync(path, "utf8")).toBe(
+    `頭🚀${left}以後${right}🧪末尾の以後\n以後${beginning}🐈末尾\n頭${nearby}以後\n`,
+  );
+});
+
+const previewTail = `${"a".repeat(1022)}端`;
+const truncatedTail = `${"a".repeat(1022)}…`;
+
+it.for([
+  {
+    label: "置換前後とも",
+    query: "x",
+    replacement: "y",
+    before: previewTail,
+    after: previewTail,
+    excerpt: {},
+  },
+  {
+    label: "置換前だけ",
+    query: "x",
+    replacement: "y!",
+    before: previewTail,
+    after: truncatedTail,
+    excerpt: { excerpt: true },
+  },
+  {
+    label: "置換後だけ",
+    query: "x!",
+    replacement: "y",
+    before: truncatedTail,
+    after: previewTail,
+    excerpt: { excerpt: true },
+  },
+])(
+  "$label 上限に収まる行は、上限を超えた側だけを省略する",
+  async ({ query, replacement, before, after, excerpt }, context) => {
+    const {
+      service: { api },
+      session: { id, cwd },
+    } = await replacementSession(context);
+    const name = "near-limit.txt";
+    writeFileSync(join(cwd, name), `${query}${previewTail}\n`);
+    const plan = await api.previewTextReplacement(id, {
+      query,
+      replacement,
+      rows: await searchRows(api, id, query),
+    });
+    expect(plan.files).toEqual([
+      {
+        path: name,
+        changes: [
+          {
+            line: 1,
+            before: `${query}${before}`,
+            after: `${replacement}${after}`,
+            count: 1,
+            ...excerpt,
+          },
+        ],
+      },
+    ]);
+  },
+);
+
+it("置換後のファイルは UTF-8 で 8 MiB までプレビューできる", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const query = "x";
+  const name = "limit.txt";
+  const path = join(cwd, name);
+  const original = `x\n${"a".repeat(8 * 1024 * 1024 - 4)}`;
+  writeFileSync(path, original);
+  const rows = await searchRows(api, id, query);
+  await expect(
+    api.previewTextReplacement(id, { query, replacement: "界", rows }),
+  ).resolves.toMatchObject({
+    files: [
+      {
+        path: name,
+        changes: [{ line: 1, before: "x", after: "界", count: 1 }],
+      },
+    ],
+  });
+  await expect(
+    api.previewTextReplacement(id, { query, replacement: "界a", rows }),
+  ).rejects.toThrow(errorWithMessage(/8 MiB/));
+  expect(readFileSync(path, "utf8") === original).toBe(true);
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+});
+
+it("複数ファイルの置換前後の合計が 32 MiB を超えたら選択を減らす", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const query = "x";
+  const original = `x\n${"a".repeat(8 * 1024 * 1024 - 2)}`;
+  for (const name of ["a.txt", "b.txt"])
+    writeFileSync(join(cwd, name), original);
+  writeFileSync(join(cwd, "c.txt"), "x\n");
+  const rows = await searchRows(api, id, query);
+  const request = { query, replacement: "y" };
+  expect(rows.map(({ path }) => path)).toEqual(["a.txt", "b.txt", "c.txt"]);
+  await expect(
+    api.previewTextReplacement(id, { ...request, rows }),
+  ).rejects.toThrow(errorWithMessage(/32 MiB/));
+  await expect(
+    api.previewTextReplacement(id, { ...request, rows: rows.slice(0, 2) }),
+  ).resolves.toMatchObject({ files: [{ path: "a.txt" }, { path: "b.txt" }] });
+  expect(readFileSync(join(cwd, "c.txt"), "utf8")).toBe("x\n");
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+});
+
+it("復元の保存に失敗した場合は置換後の本文を保ち、障害を解除すれば同じ本文を復元できる", async (context) => {
+  const {
+    service,
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const { api, store } = service;
+  const path = join(cwd, "chapter.txt");
+  writeFileSync(path, "以前\n");
+  const { key } = await preview(service, id);
+  const applied = await api.applyTextReplacement(id, key);
+  const restoreKey = applied.files[0]?.restoreKey;
+  if (!restoreKey) throw Error("復元するファイルが見つかりません。");
+  store.db
+    .exec(`CREATE TRIGGER fail_restore BEFORE UPDATE OF restored ON replacement_files
+    BEGIN SELECT RAISE(ABORT, '復元の障害注入'); END;`);
+  expect(await api.restoreTextReplacement(id, key, restoreKey)).toMatchObject({
+    stopped: "chapter.txt",
+    files: [{ path: "chapter.txt", state: "applied", restoreKey }],
+  });
+  expect(readFileSync(path, "utf8")).toBe("以後\n");
+  store.db.exec("DROP TRIGGER fail_restore");
+  const restored = await api.restoreTextReplacement(id, key, restoreKey);
+  expect(restored.stopped).toBeUndefined();
+  expect(restored.files).toMatchObject([
+    { path: "chapter.txt", state: "restored" },
+  ]);
+  expect(readFileSync(path, "utf8")).toBe("以前\n");
+});
+
 it("途中で書き込めなくなって再起動しても反映したファイルだけを明示的に復元する", async (context) => {
   const {
     service,
     session: { id, cwd },
     restart,
-  } = await checkout(context);
+  } = await replacementSession(context);
   const first = join(cwd, "a.txt");
   const second = join(cwd, "b.txt");
   writeFileSync(first, "以前\n");
@@ -155,7 +400,9 @@ it("途中で書き込めなくなって再起動しても反映したファイ�
     ],
   });
   const api = await restart();
-  await expect(api.applyTextReplacement(id, key)).rejects.toThrow(/失効/);
+  await expect(api.applyTextReplacement(id, key)).rejects.toThrow(
+    errorWithMessage(/失効/),
+  );
   const status = await api.textReplacementStatus(id);
   const restoreKey = status?.files[0]?.restoreKey;
   expect(restoreKey).toBeTypeOf("string");
@@ -169,7 +416,7 @@ it("途中で書き込めなくなって再起動しても反映したファイ�
   expect(readFileSync(first, "utf8")).toBe("以前\n");
   expect(readFileSync(second, "utf8")).toBe("以前\n");
   await expect(api.restoreTextReplacement(id, key, restoreKey)).rejects.toThrow(
-    /変わり/,
+    errorWithMessage(/変わり/),
   );
 });
 
@@ -179,7 +426,7 @@ it("別セッションの承認、同じ本文で置き換えられたファイ�
     session: { id, cwd },
     repo,
     root,
-  } = await checkout(context);
+  } = await replacementSession(context);
   const other = await service.api.create(repo, "別セッション");
   const before = "以前\n";
   const a = join(cwd, "a.txt");
@@ -187,16 +434,24 @@ it("別セッションの承認、同じ本文で置き換えられたファイ�
   writeFileSync(a, before);
   writeFileSync(b, before);
   writeFileSync(join(other.cwd, "a.txt"), before);
-  const first = await preview(service, id);
+  const request = {
+    query: "以前",
+    replacement: "以後",
+    rows: await searchRows(service.api, id, "以前"),
+  };
+  const first = await service.api.previewTextReplacement(id, request);
   await expect(
     service.api.applyTextReplacement(other.id, first.key),
-  ).rejects.toThrow(/失効/);
+  ).rejects.toThrow(errorWithMessage(/失効/));
 
   const sameContent = join(cwd, "other-inode");
   writeFileSync(sameContent, before);
   renameSync(sameContent, b);
   await expect(service.api.applyTextReplacement(id, first.key)).rejects.toThrow(
-    /b\.txt/,
+    errorWithMessage(/b\.txt/),
+  );
+  await expect(service.api.previewTextReplacement(id, request)).rejects.toThrow(
+    errorWithMessage("b.txt"),
   );
   expect(readFileSync(a, "utf8")).toBe(before);
   expect(readFileSync(b, "utf8")).toBe(before);
@@ -210,7 +465,7 @@ it("別セッションの承認、同じ本文で置き換えられたファイ�
   symlinkSync(outside, b);
   await expect(
     service.api.applyTextReplacement(id, planned.key),
-  ).rejects.toThrow(/通常ファイル/);
+  ).rejects.toThrow(errorWithMessage(/通常ファイル/));
   expect(readFileSync(outside, "utf8")).toBe(before);
   expect(readFileSync(a, "utf8")).toBe(before);
 });
@@ -220,7 +475,7 @@ it("置換が1件も反映されなければ前のバッチを復元できる", 
     service,
     session: { id, cwd },
     restart,
-  } = await checkout(context);
+  } = await replacementSession(context);
   const earlier = join(cwd, "earlier.txt");
   writeFileSync(earlier, "以前\n");
   const first = await preview(service, id);
@@ -255,7 +510,7 @@ it.skipIf(process.platform !== "linux")(
     const {
       service,
       session: { id, cwd },
-    } = await checkout(context);
+    } = await replacementSession(context);
     const path = join(cwd, "record.txt");
     writeFileSync(path, "以前\n");
     const plan = await preview(service, id);
@@ -269,7 +524,7 @@ it.skipIf(process.platform !== "linux")(
     ]);
     await expect(
       service.api.restoreTextReplacement(id, plan.key, restoreKey),
-    ).rejects.toThrow(/変わり/);
+    ).rejects.toThrow(errorWithMessage(/変わり/));
     expect(readFileSync(path, "utf8")).toBe("以後\n");
     expect(
       execFileSync(
@@ -293,7 +548,7 @@ for (const fault of ["before", "after"] as const) {
         session: { id, cwd },
         database,
         restart,
-      } = await checkout(context);
+      } = await replacementSession(context);
       const first = join(cwd, "a.txt");
       const second = join(cwd, "b.txt");
       writeFileSync(first, "以前\n");
@@ -358,7 +613,7 @@ it.skipIf(process.platform !== "linux")(
       session: { id, cwd },
       database,
       restart,
-    } = await checkout(context);
+    } = await replacementSession(context);
     const path = join(cwd, "one.txt");
     writeFileSync(path, "以前\n");
     const child = spawnSync(
@@ -394,7 +649,7 @@ for (const fault of ["restore-mkdir", "restore-open"] as const) {
         session: { id, cwd },
         database,
         restart,
-      } = await checkout(context);
+      } = await replacementSession(context);
       const path = join(cwd, "one.txt");
       writeFileSync(path, "以前\n");
       const { key } = await preview(service, id);
@@ -426,7 +681,7 @@ it("戻る操作は指定したプレビューだけを失効させる", async (
   const {
     service,
     session: { id, cwd },
-  } = await checkout(context);
+  } = await replacementSession(context);
   writeFileSync(join(cwd, "target.txt"), "以前\n");
   const older = await preview(service, id);
   const newer = await preview(service, id);
@@ -442,43 +697,15 @@ it("戻る操作は指定したプレビューだけを失効させる", async (
   service.api.cancelTextReplacementPreview(id, cancelled.key);
   await expect(
     service.api.applyTextReplacement(id, cancelled.key),
-  ).rejects.toThrow(/失効/);
+  ).rejects.toThrow(errorWithMessage(/失効/));
   expect(readFileSync(join(cwd, "target.txt"), "utf8")).toBe("以前\n");
-});
-
-it("長い行の表示を制限しても行全体の一致箇所を置換する", async (context) => {
-  const {
-    service,
-    session: { id, cwd },
-  } = await checkout(context);
-  const name = "dense.txt";
-  const path = join(cwd, name);
-  const count = 1024 * 1024;
-  writeFileSync(path, "x".repeat(count) + "\r\n終わり");
-  const { matches } = await service.api.searchText(id, "x");
-  const plan = await service.api.previewTextReplacement(id, {
-    query: "x",
-    replacement: "y",
-    rows: matches.map(({ path, line, version, identity }) => ({
-      path,
-      line,
-      version,
-      identity,
-    })),
-  });
-  const [change] = plan.files[0].changes;
-  expect(change).toMatchObject({ line: 1, count, excerpt: true });
-  expect(change.before.length).toBeLessThan(1100);
-  expect(change.after.length).toBeLessThan(1100);
-  await service.api.applyTextReplacement(id, plan.key);
-  expect(readFileSync(path, "utf8")).toBe("y".repeat(count) + "\r\n終わり");
 });
 
 it("作業ツリーを移動したあとも退避した本文を現在のファイルを読まずに取得できる", async (context) => {
   const {
     service,
     session: { id, cwd },
-  } = await checkout(context);
+  } = await replacementSession(context);
   writeFileSync(join(cwd, "target.txt"), "以前\n");
   const plan = await preview(service, id);
   await service.api.applyTextReplacement(id, plan.key);
@@ -500,7 +727,7 @@ it("改名で離れたすべての箇所を見せ、未変更の依存先が変�
   const {
     service: { api },
     session: { id, cwd },
-  } = await checkout(context);
+  } = await replacementSession(context);
   const path = "source.ts";
   const dependency = "dependency.ts";
   const original = `\uFEFFconst oldName = 1; /* ${" ".repeat(1100)} */ oldName;\r\n`;

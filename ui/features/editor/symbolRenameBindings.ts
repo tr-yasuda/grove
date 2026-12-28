@@ -3,6 +3,7 @@ import {
   type CompilerNode,
   type CompilerSource,
   type CompilerSymbol,
+  type CompilerType,
 } from "monaco-editor/languages/features/typescript/lib/typescriptServices.js";
 
 type LanguageService = ReturnType<typeof ts.createLanguageService>;
@@ -73,30 +74,34 @@ function namedNodes(source: CompilerSource, names: ReadonlySet<string>) {
   return nodes;
 }
 
+function mayUseProperty(key: CompilerType, name: string): boolean {
+  if (key.isUnion())
+    return key.types.some((type) => mayUseProperty(type, name));
+  if (key.flags & ts.TypeFlags.StringLiteral) return key.value === name;
+  return (key.flags & (ts.TypeFlags.Any | ts.TypeFlags.StringLike)) !== 0;
+}
+
 function computedAccesses(
   source: CompilerSource,
   checker: Checker,
   names: ReadonlySet<string>,
 ) {
-  const symbols = new Map<number, CompilerSymbol | undefined>();
+  const symbols = new Map<number, Map<string, CompilerSymbol>>();
   function visit(node: CompilerNode) {
     if (
       ts.isElementAccessExpression(node) &&
       !ts.isStringLiteralLike(node.argumentExpression)
     ) {
       const key = checker.getTypeAtLocation(node.argumentExpression);
-      if (
-        key.flags & ts.TypeFlags.StringLiteral &&
-        key.value !== undefined &&
-        names.has(key.value)
-      ) {
-        symbols.set(
-          node.argumentExpression.getStart(source),
-          checker.getPropertyOfType(
-            checker.getTypeAtLocation(node.expression),
-            key.value,
-          ),
-        );
+      const receiver = checker.getTypeAtLocation(node.expression);
+      for (const name of names) {
+        if (!mayUseProperty(key, name)) continue;
+        const property = checker.getPropertyOfType(receiver, name);
+        if (!property) continue;
+        const offset = node.argumentExpression.getStart(source);
+        const properties = symbols.get(offset) ?? new Map();
+        properties.set(name, property);
+        symbols.set(offset, properties);
       }
     }
     ts.forEachChild(node, visit);
@@ -255,17 +260,23 @@ export function keepsRenameBindings(
         ),
       ]);
       for (const offset of relevantOffsets) {
-        const previous = binding(
-          before,
-          computedBefore.get(offset),
-          (_file, position) => position,
+        const previousProperties = computedBefore.get(offset);
+        const currentProperties = computedAfter.get(
+          editedOffset(offset, changes),
         );
-        const current = binding(
-          after,
-          computedAfter.get(editedOffset(offset, changes)),
-          originalPosition,
-        );
-        if (previous.key !== current.key) return false;
+        for (const name of names) {
+          const previous = binding(
+            before,
+            previousProperties?.get(name),
+            (_file, position) => position,
+          );
+          const current = binding(
+            after,
+            currentProperties?.get(name),
+            originalPosition,
+          );
+          if (previous.key !== current.key) return false;
+        }
       }
       if (introducesErrors(current, edited, file, originalPosition))
         return false;

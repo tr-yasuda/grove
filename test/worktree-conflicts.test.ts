@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -36,9 +37,13 @@ test("同一パスの未コミット変更と HEAD 間の競合を区別し、in
   const left = await service.api.create(repo, "左");
   const right = await service.api.create(repo, "右");
   const compare = service.api.compareWorktrees;
-  await expect(compare(left.id, left.id)).rejects.toThrow(/異なる/);
+  await expect(compare(left.id, left.id)).rejects.toThrow(
+    errorWithMessage(/異なる/),
+  );
   service.store.add({ ...right, id: "foreign", repo: root, cwd: root });
-  await expect(compare(left.id, "foreign")).rejects.toThrow(/同一/);
+  await expect(compare(left.id, "foreign")).rejects.toThrow(
+    errorWithMessage(/同一/),
+  );
   writeFileSync(join(left.cwd, path), "dark\n");
   writeFileSync(join(right.cwd, path), "light\n");
   const untracked = "新規";
@@ -47,7 +52,9 @@ test("同一パスの未コミット変更と HEAD 間の競合を区別し、in
   git(left.cwd, "add", path);
   const before = git(left.cwd, "write-tree");
   const pending = compare(left.id, right.id);
-  await expect(compare(right.id, left.id)).rejects.toThrow(/比較中/);
+  await expect(compare(right.id, left.id)).rejects.toThrow(
+    errorWithMessage(/比較中/),
+  );
   const uncommitted = await pending;
   expect(uncommitted.overlap.paths.sort()).toEqual([path, untracked].sort());
   expect(uncommitted.merge.status).toBe("clean");
@@ -65,5 +72,7 @@ test("同一パスの未コミット変更と HEAD 間の競合を区別し、in
   expect(readFileSync(join(right.cwd, path), "utf8")).toBe("light\n");
   expect(git(right.cwd, "ls-files", "-u")).toBe("");
   rmSync(join(git(left.cwd, "rev-parse", "--absolute-git-dir"), "grove-owner"));
-  await expect(compare(left.id, right.id)).rejects.toThrow(/所有情報/);
+  await expect(compare(left.id, right.id)).rejects.toThrow(
+    errorWithMessage(/所有情報/),
+  );
 });

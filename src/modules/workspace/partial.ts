@@ -1,8 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { z } from "zod";
+import { logger } from "../../platform/logger.ts";
 import type { Store } from "../../store.ts";
 import { git, gitText } from "../git/cli.ts";
-import { checked, read, saveUnderLock } from "../git/files.ts";
+import {
+  checked,
+  confirmRenameDurability,
+  fileIdentity,
+  read,
+  saveUnderLock,
+} from "../git/files.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
@@ -29,6 +37,10 @@ const recoverySchema = z.object({
   index: hash,
   work: hash,
   replacement: hash,
+  undoBefore: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 type Recovery = z.infer<typeof recoverySchema>;
 
@@ -45,7 +57,12 @@ async function blob(cwd: string, id: string) {
   return text(await git(cwd, ["cat-file", "blob", id]));
 }
 
-async function inspect(cwd: string, path: string, work: string) {
+async function inspect(
+  cwd: string,
+  path: string,
+  work: string,
+  restoredWork?: string,
+) {
   validatePath(path);
   const entry = await gitText(cwd, [
     "ls-files",
@@ -63,10 +80,14 @@ async function inspect(cwd: string, path: string, work: string) {
   const { stat } = await checked(cwd, path);
   if ((stat.mode & 0o111 ? "100755" : "100644") !== mode)
     throw Error("実行権の変更を先に確認してください。");
-  const working = await blob(cwd, work);
-  if (working !== (await read(cwd, path))) throw stale();
+  const working = await read(cwd, path);
+  if (working !== (await blob(cwd, work))) {
+    if (!restoredWork || working !== (await blob(cwd, restoredWork)))
+      throw stale();
+    work = restoredWork;
+  }
   const head = revision(await gitText(cwd, ["rev-parse", "--verify", "HEAD"]));
-  return { state: { path, head, mode, index, work }, working };
+  return { state: { path, head, mode, index, work }, working, stat };
 }
 
 async function comparison(cwd: string, path: string, target: string) {
@@ -90,21 +111,31 @@ async function comparison(cwd: string, path: string, target: string) {
   return { state, working, staged, hunks, token };
 }
 
-export function matchesRecovery(
+export function undoDisposition(
   recovery: Pick<
     Recovery,
-    "action" | "index" | "work" | "replacement" | "mode" | "head"
+    "action" | "index" | "work" | "replacement" | "mode" | "head" | "undoBefore"
   >,
   current: Pick<Recovery, "index" | "work" | "mode" | "head">,
+  identity: string,
 ) {
-  return (
-    current.head === recovery.head &&
-    current.mode === recovery.mode &&
+  if (current.head !== recovery.head || current.mode !== recovery.mode)
+    return "changed";
+  if (
     current.index ===
       (recovery.action === "stage" ? recovery.replacement : recovery.index) &&
     current.work ===
-      (recovery.action === "discard" ? recovery.replacement : recovery.work)
-  );
+      (recovery.action === "discard" ? recovery.replacement : recovery.work) &&
+    (recovery.undoBefore === undefined || recovery.undoBefore === identity)
+  )
+    return "restore";
+  if (
+    recovery.undoBefore !== undefined &&
+    current.index === recovery.index &&
+    current.work === recovery.work
+  )
+    return "cleanup";
+  return "changed";
 }
 
 export function partialApi(store: Store, busy: (id: string) => boolean) {
@@ -118,6 +149,30 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
   function ensureAvailable(id: string) {
     if (busy(id) || store.get(id).archived)
       throw Error("実行中またはアーカイブ済みのセッションは操作できません。");
+  }
+  function recordUndoIntent(id: string, saved: Recovery, identity: string) {
+    ensureAvailable(id);
+    if (saved.undoBefore !== undefined) return;
+    // 同じ内容が外部から復元後に書き戻されても、古い復元記録で上書きしない。
+    const update = store.db
+      .prepare(
+        "UPDATE partial_recovery SET body=? WHERE sid=? AND json_extract(body, '$.key')=?",
+      )
+      .run(JSON.stringify({ ...saved, undoBefore: identity }), id, saved.key);
+    if (update.changes !== 1) throw stale();
+  }
+  function clearRestoredRecovery(id: string, key: string) {
+    ensureAvailable(id);
+    try {
+      store.db
+        .prepare(
+          "DELETE FROM partial_recovery WHERE sid=? AND json_extract(body, '$.key')=?",
+        )
+        .run(id, key);
+    } catch {
+      logger.warn("部分操作の復元後に復旧記録を削除できませんでした。");
+      return { status: "recovery-pending" } as const;
+    }
   }
   async function locked<T>(
     id: string,
@@ -242,30 +297,62 @@ export function partialApi(store: Store, busy: (id: string) => boolean) {
       ),
     partialUndo: (id: string, key: string) =>
       locked(id, async (cwd, ready) =>
-        withIndexLock(cwd, async (lock) => {
-          const saved = latest(id);
-          if (!saved || saved.key !== key) throw stale();
-          const { action, path, mode, index, work, replacement } = saved;
-          const expectedWork = action === "stage" ? work : replacement;
-          const verify = async () => {
-            await ready();
-            const { state, working } = await inspect(cwd, path, expectedWork);
-            if (!matchesRecovery(saved, state) || latest(id)?.key !== key)
-              throw stale();
-            return working;
-          };
-          if (action === "stage")
-            await lock.stage(mode, index, path, async () => {
-              await verify();
-            });
-          else {
-            const previous = await blob(cwd, work);
-            await saveUnderLock(cwd, path, await verify(), previous, {
-              beforeRename: () => ensureAvailable(id),
-            });
-          }
-          store.db.prepare("DELETE FROM partial_recovery WHERE sid=?").run(id);
-        }),
+        withIndexLock(
+          cwd,
+          async (lock) => {
+            const saved = latest(id);
+            if (!saved || saved.key !== key) throw stale();
+            const { action, path, mode, index, work, replacement, undoBefore } =
+              saved;
+            const expectedWork = action === "stage" ? work : replacement;
+            const { state, working, stat } = await inspect(
+              cwd,
+              path,
+              expectedWork,
+              undoBefore !== undefined && action === "discard"
+                ? work
+                : undefined,
+            );
+            const identityOf = (workingStat: typeof stat) =>
+              action === "stage"
+                ? lock.indexIdentity()
+                : fileIdentity(workingStat);
+            const identity = await identityOf(stat);
+            const disposition = undoDisposition(saved, state, identity);
+            if (disposition === "changed") throw stale();
+            const verify = async () => {
+              await ready();
+              const { state, stat } = await inspect(cwd, path, expectedWork);
+              const currentIdentity = await identityOf(stat);
+              if (
+                undoDisposition(saved, state, currentIdentity) !== "restore" ||
+                latest(id)?.key !== key
+              )
+                throw stale();
+              return currentIdentity;
+            };
+            if (disposition === "restore") {
+              if (action === "stage")
+                await lock.stage(mode, index, path, async () => {
+                  recordUndoIntent(id, saved, await verify());
+                });
+              else
+                await saveUnderLock(cwd, path, working, await blob(cwd, work), {
+                  expectedStat: stat,
+                  verify: async () => {
+                    await verify();
+                  },
+                  beforeRename: () => recordUndoIntent(id, saved, identity),
+                });
+            } else {
+              await ready();
+              if (action === "stage") await lock.confirmDurability();
+              else await confirmRenameDurability(join(cwd, path));
+            }
+            return clearRestoredRecovery(id, key);
+          },
+          () => ensureAvailable(id),
+        ),
       ),
   };
 }

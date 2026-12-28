@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -208,7 +209,7 @@ test("浅いクローンで履歴が途切れる行に境界のコミットを�
     }),
   ).resolves.toEqual({ kind: "shallow" });
   await expect(service.api.commitOriginPatch(id, base)).rejects.toThrow(
-    "Git の差分を読み込めません。",
+    errorWithMessage("Git の差分を読み込めません。"),
   );
 });
 

@@ -90,10 +90,10 @@ export function ReviewToolbar({
         {!editing && session && (
           <StagedReview key={`staged:${session}`} session={session} />
         )}
-        {session && <GitStash key={session} session={session} />}
+        {session && <GitStash key={`stash:${session}`} session={session} />}
         {conflictResolution && (
           <WorkingConflicts
-            key={conflictResolution.session}
+            key={`conflicts:${conflictResolution.session}`}
             {...conflictResolution}
             current={current}
             open={open}
