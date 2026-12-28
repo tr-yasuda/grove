@@ -74,6 +74,7 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { helmReviewApi } from "../helm/review.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
@@ -140,6 +141,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -169,6 +171,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    helmReview.cancelAll();
     for (const active of activeScans.angular.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
@@ -176,7 +179,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled(pendingEditorScans);
+    await Promise.allSettled([...pendingEditorScans, helmReview.shutdown()]);
   }
   const api = {
     diagnose,
@@ -228,6 +231,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         ),
       ),
     ...flyway.api,
+    ...helmReview.api,
     jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
