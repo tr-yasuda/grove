@@ -115,6 +115,7 @@ export function vitePreviewTarget(cwd: string) {
     cwd,
     vite,
     node: runtime.executable,
+    rootIdentity,
     identity: JSON.stringify([
       rootIdentity,
       runtime.version,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   VitePreviewApproval,
+  VitePreviewExceptionRequest,
   VitePreviewFailure,
   VitePreviewStatus,
 } from "../../../src/modules/vitePreview/contract.ts";
@@ -55,6 +56,11 @@ function failureText(failure: VitePreviewFailure) {
         "Vite プレビューの実行が途中で終了しました。",
         "The Vite preview process exited.",
       );
+    case "socketTimeout":
+      return tr(
+        "Vite への接続を引き渡せませんでした。停止後に起動を確認し直してください。",
+        "Vite did not receive the connection. Review the launch after it stops.",
+      );
   }
 }
 
@@ -64,10 +70,12 @@ export function VitePreviewControls({
   session,
   expanded = true,
   onRunningSession,
+  openException,
 }: {
   session: string;
   expanded?: boolean;
   onRunningSession?: (session: string | undefined) => void;
+  openException: (request: VitePreviewExceptionRequest) => void;
 }) {
   const [status, setStatus] = useState<VitePreviewStatus>();
   const [disconnected, setDisconnected] = useState(false);
@@ -111,6 +119,7 @@ export function VitePreviewControls({
       active={active}
       disconnected={disconnected}
       started={setStatus}
+      openException={openException}
     />
   ) : null;
 }
@@ -121,12 +130,14 @@ function PreviewPanel({
   active,
   disconnected,
   started,
+  openException,
 }: {
   session: string;
   status?: VitePreviewStatus;
   active: boolean;
   disconnected: boolean;
   started: (status: VitePreviewStatus) => void;
+  openException: (request: VitePreviewExceptionRequest) => void;
 }) {
   const [approval, setApproval] = useState<VitePreviewApproval>();
   const [checking, setChecking] = useState(false);
@@ -198,6 +209,18 @@ function PreviewPanel({
 
   const failure = error ?? status?.failure;
   const approvalTitle = tr("Vite の起動を確認", "Review Vite launch");
+  const sourceMessage =
+    status?.phase === "ready" && status.exceptionSource === "changed"
+      ? tr(
+          "ソースを確認できません。再読み込み後に例外を再現してください。",
+          "Could not verify the source. Reload and reproduce the exception.",
+        )
+      : status?.phase === "ready" && status.exceptionSource === "unavailable"
+        ? tr(
+            "この例外のソースの位置を特定できません。",
+            "No source location is available for this exception.",
+          )
+        : undefined;
   return (
     <section
       aria-label={title}
@@ -271,7 +294,23 @@ function PreviewPanel({
                 ` (${status.lastHttpStatus})`}
             </>
           )}
+          {sourceMessage && <span className="block">{sourceMessage}</span>}
         </output>
+      )}
+      {status?.phase === "ready" && status.exceptionSource === "available" && (
+        <button
+          type="button"
+          className="soft"
+          onClick={() =>
+            openException({
+              session,
+              previewRun: status.id,
+              exception: status.exceptions,
+            })
+          }
+        >
+          {tr("例外のソースを開く", "Open exception source")}
+        </button>
       )}
       {disconnected ? (
         <small role="alert">

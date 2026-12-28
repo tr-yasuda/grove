@@ -3,10 +3,12 @@ import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +20,10 @@ import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
-async function checkout(context: TestContext, initial: Record<string, string>) {
+async function checkout(
+  context: TestContext,
+  initial: Record<string, string | Uint8Array>,
+) {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "grove-workspace-api-")),
   );
@@ -41,6 +46,137 @@ async function checkout(context: TestContext, initial: Record<string, string>) {
   git(...testGitIdentity, "commit", "-qm", "初期版");
   return { api: service.api, session: await service.api.create(repo, "確認") };
 }
+
+it("Shift_JIS を指定すると作業ツリーの Windows-31J を読み取り専用で開く", async (context) => {
+  const file = "manual.txt";
+  const bytes = Uint8Array.of(0xfb, 0xfc, 0x93, 0x87, 0x0d, 0x0a);
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, { [file]: bytes });
+  await expect(api.read(id, file)).rejects.toThrow(
+    "not valid for encoding utf-8",
+  );
+  expect(await api.readWithEncoding(id, file, "shift_jis")).toBe("髙島\r\n");
+  expect(readFileSync(join(cwd, file))).toEqual(Buffer.from(bytes));
+});
+
+it.for([
+  ["LE", [0xff, 0xfe, 0xe5, 0x65, 0x2c, 0x67, 0x3d, 0xd8, 0x00, 0xde]],
+  ["BE", [0xfe, 0xff, 0x65, 0xe5, 0x67, 0x2c, 0xd8, 0x3d, 0xde, 0x00]],
+] as const)(
+  "UTF-16 %s の BOM でバイト順を決めて補助平面の文字も表示する",
+  async ([_order, input], context) => {
+    const file = "manual.txt";
+    const bytes = Uint8Array.from(input);
+    const {
+      api,
+      session: { id, cwd },
+    } = await checkout(context, { [file]: bytes });
+    await expect(api.read(id, file)).rejects.toThrow(
+      "バイナリファイルは表示できません",
+    );
+    expect(await api.readWithEncoding(id, file, "utf-16")).toBe("日本😀");
+    expect(readFileSync(join(cwd, file))).toEqual(Buffer.from(bytes));
+  },
+);
+
+it("UTF-16 の BOM がなければバイト順を推測しない", async (context) => {
+  const file = "manual.txt";
+  const {
+    api,
+    session: { id },
+  } = await checkout(context, {
+    [file]: Uint8Array.of(0x41, 0, 0x42, 0),
+  });
+  await expect(
+    api.readWithEncoding(id, file, "utf-16"),
+  ).resolves.toBeUndefined();
+});
+
+it.for([
+  { encoding: "shift_jis", input: [0x41, 0x81] },
+  { encoding: "utf-16", input: [0xfe, 0xff, 0x41] },
+  { encoding: "utf-16", input: [0xff, 0xfe, 0x3d, 0xd8] },
+] as const)(
+  "壊れた $encoding のバイト列を置換文字で表示しない ($input)",
+  async ({ encoding, input }, context) => {
+    const file = "broken.txt";
+    const {
+      api,
+      session: { id },
+    } = await checkout(context, {
+      [file]: Uint8Array.from(input),
+    });
+    await expect(
+      api.readWithEncoding(id, file, encoding),
+    ).resolves.toBeUndefined();
+  },
+);
+
+it.for([
+  { encoding: "shift_jis", input: [0x41, 0, 0x42] },
+  { encoding: "utf-16", input: [0xff, 0xfe, 0x41, 0, 0, 0] },
+  { encoding: "utf-16", input: [0xfe, 0xff, 0, 0x1b, 0, 0x41] },
+] as const)(
+  "バイト列が $encoding として正しくても本文にバイナリの制御文字があれば拒否する ($input)",
+  async ({ encoding, input }, context) => {
+    const file = "bytes.txt";
+    const {
+      api,
+      session: { id },
+    } = await checkout(context, {
+      [file]: Uint8Array.from(input),
+    });
+    await expect(
+      api.readWithEncoding(id, file, encoding),
+    ).resolves.toBeUndefined();
+  },
+);
+
+it("指定した文字コードで開く対象が消えたことを作業ツリーの読み取り結果で返す", async (context) => {
+  const file = "removed.txt";
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, { [file]: Uint8Array.of(0x93, 0xfa) });
+  rmSync(join(cwd, file));
+  await expect(api.readWithEncoding(id, file, "shift_jis")).resolves.toEqual({
+    kind: "missing",
+  });
+});
+
+it("編集用の読み込みは UTF-8 の BOM を保持し、文字コードの失敗をファイルの拒否と区別する", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "utf8.txt": "\uFEFF本文\r\n",
+    "binary.txt": Uint8Array.of(0x41, 0, 0x42),
+    "invalid.txt": Uint8Array.of(0x81),
+  });
+  expect(await api.readEditorText(id, "utf8.txt")).toBe("\uFEFF本文\r\n");
+  expect(await api.readEditorText(id, "binary.txt")).toBeUndefined();
+  expect(await api.readEditorText(id, "invalid.txt")).toBeUndefined();
+
+  symlinkSync("utf8.txt", join(cwd, "link.txt"));
+  const limit = 8 * 1024 * 1024;
+  const oversized = join(cwd, "oversized.txt");
+  writeFileSync(oversized, "");
+  truncateSync(oversized, limit + 1);
+  for (const read of [
+    (path: string) => api.readEditorText(id, path),
+    (path: string) => api.readWithEncoding(id, path, "shift_jis"),
+  ]) {
+    await expect(read("link.txt")).rejects.toThrow("リンク");
+    await expect(read("oversized.txt")).rejects.toThrow("8 MiB");
+    await expect(read("../outside.txt")).rejects.toThrow("相対パス");
+    await expect(read("utf8.txt/child.txt")).rejects.toMatchObject({
+      code: "ENOTDIR",
+    });
+  }
+  expect(readFileSync(join(cwd, "utf8.txt"), "utf8")).toBe("\uFEFF本文\r\n");
+});
 
 it("未保存の import から依存の型宣言と導入版を確認できる", async (context) => {
   const {

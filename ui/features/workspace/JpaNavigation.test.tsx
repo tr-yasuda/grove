@@ -97,7 +97,7 @@ async function openFile(
             branches: [],
             trees: [],
           };
-        case "read":
+        case "readEditorText":
           if (args[0] === billingWorkspaceId && args[1] === path) return source;
           throw Error("編集中のファイルと異なるパスを読み込みました。");
         case "changes":
