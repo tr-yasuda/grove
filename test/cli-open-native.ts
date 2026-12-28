@@ -85,6 +85,10 @@ try {
   try {
     const page = await app.firstWindow();
     page.setDefaultTimeout(timeout);
+    await page
+      .getByRole("dialog", { name: "新規セッション" })
+      .getByRole("button", { name: "キャンセル", exact: true })
+      .click();
     first = await page.evaluate(
       async (repo) =>
         (await window.grove.invoke(
@@ -103,10 +107,6 @@ try {
         )) as Session,
       repository,
     );
-    await page
-      .getByRole("dialog", { name: "新規セッション" })
-      .getByRole("button", { name: "キャンセル", exact: true })
-      .click();
     await page.getByRole("button", { name: /表示中のセッション/ }).click();
     writeFileSync(join(first.cwd, filename), firstContent);
     writeFileSync(
