@@ -35,10 +35,26 @@ export function ConfigureLanguageServer({
   prepare: (config: LanguageServerConfig) => void;
   connect: (preview: Preview) => void;
 }) {
-  const [executable, setExecutable] = useState(defaults.executable);
-  const [args, setArgs] = useState(JSON.stringify(defaults.args));
+  const angularByDefault = defaults.angularProject !== undefined;
+  const defaultLaunch = {
+    executable: defaults.executable,
+    args: JSON.stringify(defaults.args),
+  };
+  const emptyLaunch = { executable: "", args: "[]" };
+  const [regularLaunch, setRegularLaunch] = useState(
+    angularByDefault ? emptyLaunch : defaultLaunch,
+  );
+  const [angularLaunch, setAngularLaunch] = useState(
+    angularByDefault ? defaultLaunch : emptyLaunch,
+  );
   const [language, setLanguage] = useState(defaults.language);
   const [suffix, setSuffix] = useState(defaults.suffix);
+  const [angular, setAngular] = useState(angularByDefault);
+  const launch = angular ? angularLaunch : regularLaunch;
+  const setLaunch = angular ? setAngularLaunch : setRegularLaunch;
+  const [angularProject, setAngularProject] = useState(
+    defaults.angularProject ?? ".",
+  );
   const [tsExecutable, setTsExecutable] = useState(
     defaults.vueTypeScript?.executable ?? "",
   );
@@ -51,7 +67,7 @@ export function ConfigureLanguageServer({
   const [pluginLocation, setPluginLocation] = useState(
     defaults.vueTypeScript?.pluginLocation ?? "",
   );
-  const vue = language === "vue" && suffix === ".vue";
+  const vue = !angular && language === "vue" && suffix === ".vue";
   const vueTypeScript =
     vue && Boolean(tsExecutable || tsserver || pluginLocation);
   const [invalidArgs, setInvalidArgs] = useState(false);
@@ -70,6 +86,10 @@ export function ConfigureLanguageServer({
   );
   const languageLabel = tr("LSP 言語 ID", "LSP language ID");
   const suffixLabel = tr("ファイル名の末尾", "File suffix");
+  const angularProjectLabel = tr(
+    "Angular プロジェクトの相対パス",
+    "Angular project relative path",
+  );
 
   const tsExecutableLabel = tr(
     "TypeScript サーバーの絶対パス",
@@ -91,20 +111,30 @@ export function ConfigureLanguageServer({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const configuration = {
-        executable,
-        args: parseArguments(args),
-        language,
-        suffix,
-        ...(vueTypeScript && {
-          vueTypeScript: {
-            executable: tsExecutable,
-            args: parseArguments(tsArgs),
-            pluginLocation,
-            tsserver,
-          },
-        }),
+      const checkedLaunch = {
+        executable: launch.executable,
+        args: parseArguments(launch.args),
       };
+      const configuration = angular
+        ? {
+            ...checkedLaunch,
+            language: "typescript",
+            suffix: ".ts",
+            angularProject,
+          }
+        : {
+            ...checkedLaunch,
+            language,
+            suffix,
+            ...(vueTypeScript && {
+              vueTypeScript: {
+                executable: tsExecutable,
+                args: parseArguments(tsArgs),
+                pluginLocation,
+                tsserver,
+              },
+            }),
+          };
       setInvalidArgs(false);
       prepare(configuration);
     } catch {
@@ -114,6 +144,7 @@ export function ConfigureLanguageServer({
 
   if (preview) {
     const companion = preview.config.vueTypeScript;
+    const scope = preview.config.angularProject;
     return (
       <Modal key="confirm" title={confirmation} close={close}>
         <section
@@ -137,8 +168,18 @@ export function ConfigureLanguageServer({
                 [tr("作業ツリー", "Worktree"), preview.cwd],
                 [executableLabel, preview.config.executable],
                 [argumentsLabel, JSON.stringify(preview.config.args)],
-                [languageLabel, preview.config.language],
-                [suffixLabel, preview.config.suffix],
+                ...(scope === undefined
+                  ? [
+                      [languageLabel, preview.config.language],
+                      [suffixLabel, preview.config.suffix],
+                    ]
+                  : [
+                      [angularProjectLabel, scope],
+                      [
+                        tr("対象ファイル", "Files"),
+                        "TypeScript (.ts) / HTML (.html)",
+                      ],
+                    ]),
                 ...(companion
                   ? [
                       [tsExecutableLabel, companion.executable],
@@ -184,8 +225,10 @@ export function ConfigureLanguageServer({
             <input
               required
               disabled={busy}
-              value={executable}
-              onChange={(event) => setExecutable(event.target.value)}
+              value={launch.executable}
+              onChange={(event) =>
+                setLaunch({ ...launch, executable: event.target.value })
+              }
               placeholder={tr("例 /usr/bin/gopls", "Example /usr/bin/gopls")}
             />
           </label>
@@ -194,73 +237,100 @@ export function ConfigureLanguageServer({
             <input
               required
               disabled={busy}
-              value={args}
-              onChange={(event) => setArgs(event.target.value)}
+              value={launch.args}
+              onChange={(event) =>
+                setLaunch({ ...launch, args: event.target.value })
+              }
             />
           </label>
-          <label className="grid min-w-0 gap-1">
-            {languageLabel}
+          <label className="flex items-center gap-2">
             <input
-              required
+              type="checkbox"
+              checked={angular}
               disabled={busy}
-              value={language}
-              onChange={(event) => setLanguage(event.target.value)}
+              onChange={(event) => setAngular(event.target.checked)}
             />
+            Angular Language Service
           </label>
-          <label className="grid min-w-0 gap-1">
-            {suffixLabel}
-            <input
-              required
-              disabled={busy}
-              value={suffix}
-              onChange={(event) => setSuffix(event.target.value)}
-            />
-          </label>
-          {vue && (
-            <fieldset className="grid min-w-0 gap-2">
-              <legend>
-                {tr(
-                  "Vue Language Server 3 の TypeScript 連携",
-                  "TypeScript integration for Vue Language Server 3",
-                )}
-              </legend>
+          {angular ? (
+            <label className="grid min-w-0 gap-1">
+              {angularProjectLabel}
+              <input
+                required
+                disabled={busy}
+                value={angularProject}
+                onChange={(event) => setAngularProject(event.target.value)}
+              />
+            </label>
+          ) : (
+            <>
               <label className="grid min-w-0 gap-1">
-                {tsExecutableLabel}
+                {languageLabel}
                 <input
-                  required={vueTypeScript}
+                  required
                   disabled={busy}
-                  value={tsExecutable}
-                  onChange={(event) => setTsExecutable(event.target.value)}
+                  value={language}
+                  onChange={(event) => setLanguage(event.target.value)}
                 />
               </label>
               <label className="grid min-w-0 gap-1">
-                {tsArgumentsLabel}
+                {suffixLabel}
                 <input
-                  required={vueTypeScript}
+                  required
                   disabled={busy}
-                  value={tsArgs}
-                  onChange={(event) => setTsArgs(event.target.value)}
+                  value={suffix}
+                  onChange={(event) => setSuffix(event.target.value)}
                 />
               </label>
-              <label className="grid min-w-0 gap-1">
-                {tsserverLabel}
-                <input
-                  required={vueTypeScript}
-                  disabled={busy}
-                  value={tsserver}
-                  onChange={(event) => setTsserver(event.target.value)}
-                />
-              </label>
-              <label className="grid min-w-0 gap-1">
-                {pluginLabel}
-                <input
-                  required={vueTypeScript}
-                  disabled={busy}
-                  value={pluginLocation}
-                  onChange={(event) => setPluginLocation(event.target.value)}
-                />
-              </label>
-            </fieldset>
+              {vue && (
+                <fieldset className="grid min-w-0 gap-2">
+                  <legend>
+                    {tr(
+                      "Vue Language Server 3 の TypeScript 連携",
+                      "TypeScript integration for Vue Language Server 3",
+                    )}
+                  </legend>
+                  <label className="grid min-w-0 gap-1">
+                    {tsExecutableLabel}
+                    <input
+                      required={vueTypeScript}
+                      disabled={busy}
+                      value={tsExecutable}
+                      onChange={(event) => setTsExecutable(event.target.value)}
+                    />
+                  </label>
+                  <label className="grid min-w-0 gap-1">
+                    {tsArgumentsLabel}
+                    <input
+                      required={vueTypeScript}
+                      disabled={busy}
+                      value={tsArgs}
+                      onChange={(event) => setTsArgs(event.target.value)}
+                    />
+                  </label>
+                  <label className="grid min-w-0 gap-1">
+                    {tsserverLabel}
+                    <input
+                      required={vueTypeScript}
+                      disabled={busy}
+                      value={tsserver}
+                      onChange={(event) => setTsserver(event.target.value)}
+                    />
+                  </label>
+                  <label className="grid min-w-0 gap-1">
+                    {pluginLabel}
+                    <input
+                      required={vueTypeScript}
+                      disabled={busy}
+                      value={pluginLocation}
+                      onChange={(event) =>
+                        setPluginLocation(event.target.value)
+                      }
+                    />
+                  </label>
+                </fieldset>
+              )}
+            </>
           )}
         </div>
         {(invalidArgs || error) && (

@@ -435,11 +435,25 @@ Linux で同じ経路を確認するには、Go と gopls を導入し、Grove �
 4. **実行内容を確認** を押し、作業ツリー、両方の実行ファイルと引数、`tsserver.js`、プラグインの検索先を確認して **標準入出力で起動** を押します。編集中の本文は両方のサーバーへ送ります。
 5. `<template>` に書いた子コンポーネントの属性や `#` に続く名前付きスロットで、**補完を表示** を押すか補完を起動するキーを押します。候補を選び、値を入力します。ハイフン区切りの属性を使うテンプレートでは、Vue Language Server がその記法に合わせて候補を返します。子コンポーネントのタグで **定義を検索** を押し、移動先を選べます。別のファイルへ移動する前には編集中の変更を保存してください。
 
-TypeScript サーバーが起動しない場合は実行ファイルと引数を、子コンポーネントの候補が出ない場合はプラグインの検索先と作業ツリーの依存を確認します。設定を修正する前に **言語サーバーを停止** を押します。この操作で両方のサーバーが停止します。`tsconfig.json` を変更した後は、停止してから接続し直してください。候補の適用は現在のファイルの補完位置に限られます。Vue Language Server が候補を先に返した場合、Grove は TypeScript 側の候補をさらに最大500ミリ秒待ち、取得できた候補を表示します。[Vue Language Tools の連携仕様](https://github.com/vuejs/language-tools/discussions/5456)
+TypeScript サーバーが起動しない場合は実行ファイルと引数を、子コンポーネントの候補が出ない場合はプラグインの検索先と作業ツリーの依存を確認します。設定を修正する前に **言語サーバーを停止** を押します。この操作で両方のサーバーが停止します。`tsconfig.json` を変更した後は、停止してから接続し直してください。候補の適用は現在のファイルの補完位置に限られます。Vue Language Server が現在の位置に挿入できる候補を先に返した場合、Grove は TypeScript 側の候補をさらに最大500ミリ秒待ち、取得できた候補を表示します。[Vue Language Tools の連携仕様](https://github.com/vuejs/language-tools/discussions/5456)
 
 実サーバーと Chromium で確認するには、Grove をビルドし、Vue、TypeScript、両方のサーバーを導入した `node_modules` の絶対パスを `GROVE_VUE_NODE_MODULES` に指定して `pnpm run e2e:lsp:vue` を実行します。`GROVE_VUE_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
+
+## Angular テンプレートを補完して定義・参照を調べる
+
+Angular と TypeScript を導入済みのプロジェクトで、対応する [Angular Language Service](https://angular.dev/tools/language-service) の `@angular/language-server` を用意します。Grove を起動する環境の PATH に Node.js を入れてください。[Angular の対応バージョン](https://angular.dev/reference/versions)
+
+1. 作業ツリーの外部テンプレート `.html` またはインラインテンプレートを含む `.ts` を開き、**言語サーバー** → **言語サーバーを設定** → **Angular Language Service** を選びます。
+2. **Angular プロジェクトの相対パス** に、作業ツリーから見たプロジェクトのディレクトリーを入力します。作業ツリーのルートを使う場合は `.` を入力します。
+3. `ngserver` の絶対パスを入力します。**引数（JSON 文字列の配列）** には、たとえば `["--stdio", "--tsProbeLocations", "/work/project/node_modules", "--ngProbeLocations", "/work/project/node_modules"]` を入力します。2つの場所には、導入した TypeScript と `@angular/language-service` をそれぞれ解決できるディレクトリーの絶対パスを指定します。[Angular Language Service の起動オプション](https://github.com/angular/angular/blob/main/vscode-ng-language-service/server/src/cmdline_utils.ts)
+4. **実行内容を確認** を選びます。作業ツリー、Angular プロジェクト、実行ファイルと引数を確認し、対象とプログラムを信頼できる場合は **標準入出力で起動** を選びます。
+5. テンプレート内の式にカーソルを置いて **補完を表示**、**定義を検索**、**参照を検索** を選びます。移動先が別ファイルの場合は現在の本文を保存してから結果を選びます。
+
+外部 HTML では、選択したプロジェクト内のコンポーネントが `templateUrl` で使っているとサーバーが回答したファイルの本文を同期します。選択したディレクトリーの外と、配下にある別の `package.json` で始まるパッケージは、同期と移動先の対象外です。HTML を開いている間に使用元の TypeScript ファイルが変更された場合は、Grove が本文の同期を止めます。対象を確認できないと表示された場合は、選んだプロジェクトと `tsconfig.json` を確認し、テンプレートを開き直してください。文書の版が含まれない診断では、版が付いていない旨を表示し、診断の位置は表示しません。
+
+実サーバーで画面を検証するには、Grove をビルドした後、`GROVE_NGSERVER=/absolute/path/to/ngserver GROVE_ANGULAR_NODE_MODULES=/absolute/path/to/node_modules node --test test/angular-language-server.e2e.ts` を実行します。ディレクトリーには Angular Core、Angular Language Service と TypeScript が必要です。22.3.4 の `ngserver` と Angular Core、6.0.3 の TypeScript で検証しています。環境変数 `GROVE_ANGULAR_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 ## Spring Boot の設定を補完する
 

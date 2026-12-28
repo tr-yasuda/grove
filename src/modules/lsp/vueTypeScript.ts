@@ -6,11 +6,11 @@ import type {
   Range,
   SupportedFeature,
 } from "./contracts.ts";
-import { capabilities, completionEntries } from "./responses.ts";
+import { capabilities } from "./responses.ts";
 import { StdioLanguageServer } from "./transport.ts";
 
 const tsServerCommand = "typescript.tsserverRequest";
-const SUPPLEMENT_WAIT_AFTER_VUE_REPLY_MS = 500;
+const SUPPLEMENT_WAIT_AFTER_VUE_COMPLETION_MS = 500;
 const vueRequest = z.tuple([
   z.tuple([z.int().positive(), z.string(), z.unknown()]),
 ]);
@@ -121,7 +121,7 @@ export class VueTypeScript {
     feature: Feature,
     params: object,
     signal: AbortSignal,
-    vueReply: Promise<unknown>,
+    hasVueCompletion?: Promise<boolean>,
   ) {
     if (!this.features.includes(feature)) return;
     const supplement = new AbortController();
@@ -132,14 +132,11 @@ export class VueTypeScript {
         AbortSignal.any([signal, supplement.signal]),
       )
       .catch(() => undefined);
-    const primary = await vueReply.catch(() => undefined);
-    const available =
-      feature === "completion" ? completionEntries(primary) : primary;
-    const canUseVue = Array.isArray(available)
-      ? available.length > 0
-      : Boolean(available);
-    const timeout = canUseVue
-      ? setTimeout(() => supplement.abort(), SUPPLEMENT_WAIT_AFTER_VUE_REPLY_MS)
+    const timeout = (await hasVueCompletion)
+      ? setTimeout(
+          () => supplement.abort(),
+          SUPPLEMENT_WAIT_AFTER_VUE_COMPLETION_MS,
+        )
       : undefined;
     try {
       return await result;

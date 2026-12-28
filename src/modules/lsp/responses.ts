@@ -226,21 +226,18 @@ export function locations(value: unknown, cwd: string) {
 const inlineSnippet =
   /^(?:[^$\\]|\\[\\$}]|\$[0-9]+(?![0-9])|\$\{[0-9]+(?::[^$\\{}]*)?\})*$/;
 
-export function completionEntries(value: unknown): unknown[] {
-  return Array.isArray(value)
-    ? value
-    : (z.object({ items: z.array(z.unknown()) }).safeParse(value).data?.items ??
-        []);
-}
-
 export function completions(
   value: unknown,
   lines: readonly string[],
   position: Position,
   snippets = false,
 ) {
+  const entries = Array.isArray(value)
+    ? value
+    : (z.object({ items: z.array(z.unknown()) }).safeParse(value).data?.items ??
+      []);
   const items: Completion[] = [];
-  for (const candidate of completionEntries(value).slice(0, MAX_RESULTS)) {
+  for (const candidate of entries.slice(0, MAX_RESULTS)) {
     const parsed = item.safeParse(candidate);
     if (
       !parsed.success ||

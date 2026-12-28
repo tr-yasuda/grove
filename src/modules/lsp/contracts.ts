@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { validatePath } from "../git/validation.ts";
 
 export const LANGUAGE_SERVER_BUFFER_BYTES = 1024 * 1024;
 
@@ -21,6 +22,21 @@ const serverLaunch = {
   args: z.array(z.string().max(4096).refine(printable)).max(32),
 };
 
+const angularProjectPath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((path) => {
+    if (!printable(path)) return false;
+    if (path === ".") return true;
+    try {
+      validatePath(path);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 export const languageServerConfiguration = z
   .object({
     ...serverLaunch,
@@ -34,11 +50,13 @@ export const languageServerConfiguration = z
       })
       .strict()
       .optional(),
+    angularProject: angularProjectPath.optional(),
   })
   .strict()
-  .refine(
-    ({ language, suffix, vueTypeScript }) =>
-      !vueTypeScript || (language === "vue" && suffix === ".vue"),
+  .refine(({ angularProject, language, suffix, vueTypeScript }) =>
+    angularProject === undefined
+      ? !vueTypeScript || (language === "vue" && suffix === ".vue")
+      : !vueTypeScript && language === "typescript" && suffix === ".ts",
   );
 
 export const languageServerPosition = z.object({

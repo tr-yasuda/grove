@@ -68,6 +68,7 @@ export type Approval = {
     executableVersion: string;
     installation: ReturnType<typeof inspectVueTypeScript>;
   };
+  angularProject?: { cwd: string; identity: string };
   config: LanguageServerConfig;
   expires: number;
 };
@@ -83,7 +84,12 @@ export async function prepareApproval(
   const vueTypeScript = config.vueTypeScript
     ? prepareVueTypeScript(config.vueTypeScript)
     : undefined;
+  const project =
+    config.angularProject && resolve(session.cwd, config.angularProject);
   return {
+    ...(project && {
+      angularProject: { cwd: project, identity: checkoutIdentity(project) },
+    }),
     token: randomUUID(),
     cwd: session.cwd,
     checkout,
@@ -107,6 +113,7 @@ export async function verifyApproval(session: Session, approval: Approval) {
   )
     throw Error("Worktree changed");
   verifyExecutable(approval);
+  verifyAngularProject(approval);
 }
 
 export function verifyExecutable(approval: Approval) {
@@ -249,4 +256,12 @@ function readPackageManifest(file: ReturnType<typeof fileIdentity>): unknown {
   } finally {
     closeSync(fd);
   }
+}
+
+export function verifyAngularProject({ angularProject }: Approval) {
+  if (
+    angularProject &&
+    checkoutIdentity(angularProject.cwd) !== angularProject.identity
+  )
+    throw Error("Angular project changed");
 }
