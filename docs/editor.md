@@ -45,6 +45,16 @@ CSS のルールをネストしている場合、解析器は `& .class` のよ�
 
 検索対象はリンク先の CSS が最大16件、候補が最大100件です。HTML は524,288 UTF-16 コード単位まで、リンク先の CSS は UTF-8 で各512 KiB、合計2 MiBまで調べます。リンク切れなどで読み取れなかったスタイルや上限を超えた範囲があると、一覧に表示します。
 
+## Thymeleaf の参照からフラグメント宣言を開く
+
+1. **ファイル**から `src/main/resources/templates` 配下の `.html` を開き、変更があれば保存します。`th:replace="~{shared/header :: siteNav('orders')}"` のような属性値にカーソルを置きます。
+2. **Thymeleaf フラグメントを探す** を選びます。この例では、同じモジュールの `src/main/resources/templates/shared/header.html` にある `th:fragment="siteNav(active)"` のパス、行、列が表示されます。`th:insert` や `data-th-` で始まる表記も使えます。
+3. **宣言を開く** を押すか、候補にフォーカスがあるときに **Enter** を押すと、宣言の属性にカーソルが移ります。移動せずに戻るには **閉じる** または **Esc** を押します。
+
+Spring Boot の既定の配置に沿って、パスとフラグメント名を直接指定した `~{パス :: 名前}` を調べます。式のパスには `.html` を付けられます。数字と `/`・`-` だけで構成されるパスは `'12/3'` のように引用符で囲みます。引数を渡さない場合は名前の後ろに括弧を付けません。テンプレートやセレクターを計算する式、省略したパス、独自のテンプレートリゾルバーと配置は対象外です。参照元と移動先はそれぞれ UTF-8 の通常ファイルで、512 KiB まで検索できます。[Thymeleaf のフラグメント式](https://www.thymeleaf.org/doc/tutorials/3.1/usingthymeleaf.html#fragment-specification-syntax) · [Spring Boot のテンプレート設定](https://docs.spring.io/spring-boot/appendix/application-properties/index.html#application-properties.templating.spring.thymeleaf.prefix)
+
+同名の宣言、タグや `th:ref` によって複数の要素が一致する場合や、Thymeleaf のコメントや HTML の構文修復によって選択される要素が変わりうる場合は、宣言の位置を確定できません。相対パス、名前、宣言の重複を確認してください。参照元を外部で編集した場合は **変更を再読み込み** を押します。移動先が検索後に変わった場合は、表示を閉じて検索し直します。検索が制限時間を超えた場合は **再試行** で元の参照を調べ直します。
+
 ## Next.js のファイルルートを開く
 
 1. Next.js を含むセッションを選び、**コマンドパレット**（Ctrl/Cmd+Shift+P）から **Next.js のファイルルートを開く** を選びます。
