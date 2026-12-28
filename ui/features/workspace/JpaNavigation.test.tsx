@@ -561,3 +561,116 @@ it("Java を解析できない場合も、検索範囲を修正して XML の宣
   });
   expectPosition(2, 1);
 });
+
+it.each([
+  ["syntax", "構文エラーを修正して開き直してください。"],
+  ["tooMany", "JPA の宣言が上限の 512 件を超えています。"],
+  ["busy", "JPA の解析が混み合っています。もう一度試してください。"],
+  ["cancelled", "JPA の解析を取り消しました。"],
+])(
+  "Java の解析が %s で止まった理由を示し、再試行時には現在の宣言を表示する",
+  async (kind, message) => {
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce({ kind })
+      .mockResolvedValueOnce({
+        kind: "declarations",
+        declarations: [
+          {
+            kind: "Entity",
+            line: 2,
+            owner: "store.Order",
+            member: "",
+            name: "",
+          },
+        ],
+      });
+    await openFile(javaPath, java, async (operation) => {
+      if (operation === "jpaDeclarations") return inspect();
+      throw Error(operation);
+    });
+    click(title);
+    await screen.findByText(message);
+    expectCurrentFile(javaPath, java);
+
+    click("このファイル");
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "@Entity · store.Order · （2 行）",
+      }),
+    );
+    expect(declarationPanel().queryByText(message)).toBeNull();
+    expectPosition(2, 3);
+  },
+);
+
+it.each([
+  ["projectTooLarge", "対象ファイルが 1,024 件か合計 16 MiB を超えています。"],
+  ["projectTooMany", "JPA の宣言または Java ソース候補が上限を超えています。"],
+])(
+  "作業ツリー検索の %s から、範囲を絞って宣言を開ける",
+  async (kind, message) => {
+    const path = "README.md";
+    const source = "# Order\n";
+    const search = vi
+      .fn()
+      .mockResolvedValueOnce({ kind })
+      .mockResolvedValueOnce(projectResult({ candidates: [] }));
+    const invoke = await openFile(path, source, async (operation, ...args) => {
+      if (operation === "searchJpaDeclarations") return search(...args);
+      if (operation === "readWorktreeLocation") return { content: xml };
+      throw Error(operation);
+    });
+    click(title);
+    click("作業ツリーを検索");
+    await screen.findByText(message + "対象ディレクトリを指定してください。");
+    expectCurrentFile(path, source);
+
+    fireEvent.change(
+      declarationPanel().getByRole("textbox", {
+        name: "対象ディレクトリ（任意）",
+      }),
+      { target: { value: "active" } },
+    );
+    click("作業ツリーを検索");
+    expect(invoke).toHaveBeenCalledWith(
+      "searchJpaDeclarations",
+      billingWorkspaceId,
+      expect.any(String),
+      { path, source: undefined, directory: "active" },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /store\.Order.*orm\.xml/ }),
+    );
+    await waitFor(() => expectCurrentFile(xmlPath, xml));
+    expectPosition(2, 1);
+  },
+);
+
+it("大きすぎる現在の本文を解析に送らず、別ファイルの宣言は検索できる", async () => {
+  const source = java + ("// " + "x".repeat(128) + "\n").repeat(4_096);
+  const invoke = await openFile(javaPath, source, async (operation) => {
+    if (operation === "searchJpaDeclarations")
+      return projectResult({ candidates: [], skipped: 1 });
+    if (operation === "readWorktreeLocation") return { content: xml };
+    throw Error(operation);
+  });
+  click(title);
+  await screen.findByText("512 KiB を超えるファイルは解析できません。");
+  expect(
+    invoke.mock.calls.some(([operation]) => operation === "jpaDeclarations"),
+  ).toBe(false);
+  expectCurrentFile(javaPath, source);
+
+  click("作業ツリーを検索");
+  expect(invoke).toHaveBeenCalledWith(
+    "searchJpaDeclarations",
+    billingWorkspaceId,
+    expect.any(String),
+    { path: javaPath, source: undefined, directory: undefined },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /store\.Order.*orm\.xml/ }),
+  );
+  await waitFor(() => expectCurrentFile(xmlPath, xml));
+});

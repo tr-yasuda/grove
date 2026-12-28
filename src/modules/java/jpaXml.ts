@@ -1,4 +1,4 @@
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, type XMLMetaData } from "fast-xml-parser";
 import {
   MAX_JPA_DECLARATIONS,
   MAX_JPA_SOURCE_BYTES,
@@ -31,7 +31,7 @@ const parser = new XMLParser({
 
 type XmlNode = {
   [name: string]: readonly XmlNode[] | string | Record<string, string>;
-  [key: symbol]: { startIndex?: number } | undefined;
+  [key: symbol]: XMLMetaData | undefined;
 };
 
 type Element = {
@@ -41,6 +41,7 @@ type Element = {
   attributes: Readonly<Record<string, string>>;
   children: readonly XmlNode[];
   offset: number;
+  endOffset?: number;
 };
 
 const predefinedEntities = new Map([
@@ -86,7 +87,7 @@ function elements(
       (key) => key !== ":@" && !key.startsWith("#"),
     );
     const content = label && node[label];
-    const offset = node[metadata]?.startIndex;
+    const { startIndex: offset, endIndex: endOffset } = node[metadata] ?? {};
     if (!label || !Array.isArray(content) || typeof offset !== "number")
       continue;
     const rawAttributes = node[":@"] as
@@ -120,6 +121,7 @@ function elements(
       attributes,
       children: content,
       offset,
+      endOffset,
     });
   }
   return children;
@@ -148,27 +150,61 @@ function elementText(element: Element) {
     .trim();
 }
 
-function hasDocumentType(source: string) {
+// XML 1.0 の NameStartChar、NameChar、Char の範囲。
+const xmlNameStartCharacters =
+  String.raw`:_A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff` +
+  String.raw`\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}`;
+const processingInstructionTarget = new RegExp(
+  String.raw`^[${xmlNameStartCharacters}][${xmlNameStartCharacters}.0-9\u00b7\u0300-\u036f\u203f-\u2040-]*(?=[ \t\r\n]|$)`,
+  "u",
+);
+const invalidXmlCharacter =
+  /[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u;
+
+function prepareXmlForParser(content: string): string | undefined {
+  if (invalidXmlCharacter.test(content)) return undefined;
   const markupStarts = /<!DOCTYPE\b|<!--|<!\[CDATA\[|<\?/g;
+  const parts: string[] = [];
+  let unchangedStart = 0;
   for (
-    let start = markupStarts.exec(source);
+    let start = markupStarts.exec(content);
     start;
-    start = markupStarts.exec(source)
+    start = markupStarts.exec(content)
   ) {
     const tag = start[0];
-    if (tag === "<!DOCTYPE") return true;
-    const close = tag === "<!--" ? "-->" : tag === "<![CDATA[" ? "]]>" : "?>";
-    const end = source.indexOf(close, markupStarts.lastIndex);
-    if (end === -1) return false;
-    markupStarts.lastIndex = end + close.length;
+    if (tag === "<!DOCTYPE") return undefined;
+    const bodyStart = markupStarts.lastIndex;
+    const closing = tag === "<!--" ? "-->" : tag === "<![CDATA[" ? "]]>" : "?>";
+    const end = content.indexOf(closing, bodyStart);
+    if (end === -1) return undefined;
+    if (tag === "<!--" && content.indexOf("--", bodyStart) !== end)
+      return undefined;
+    if (tag === "<?") {
+      const instruction = content.slice(bodyStart, end);
+      const target = processingInstructionTarget.exec(instruction)?.[0];
+      if (target === undefined) return undefined;
+      if (/^xml$/i.test(target)) {
+        if (target !== "xml" || start.index !== 0) return undefined;
+      } else if (target.length < instruction.length) {
+        // fast-xml-parser は PI データの引用符を属性として読む。オフセットと改行を保って、無視するデータだけを空白にする。
+        const dataStart = bodyStart + target.length;
+        parts.push(
+          content.slice(unchangedStart, dataStart),
+          content.slice(dataStart, end).replace(/[^\r\n]/g, " "),
+        );
+        unchangedStart = end;
+      }
+    }
+    markupStarts.lastIndex = end + closing.length;
   }
-  return false;
+  return parts.length
+    ? parts.join("") + content.slice(unchangedStart)
+    : content;
 }
 
 export function xmlJpaDeclarations(source: string): JpaResult {
   if (Buffer.byteLength(source) > MAX_JPA_SOURCE_BYTES)
     return { kind: "tooLarge" };
-  if (hasDocumentType(source)) return { kind: "syntax" };
   const content = source.replace(/^\ufeff/, "");
   try {
     return inspectXml(content);
@@ -177,17 +213,36 @@ export function xmlJpaDeclarations(source: string): JpaResult {
   }
 }
 
+function hasOnlyXmlEpilog(content: string, offset: number) {
+  const token = /[ \t\r\n]+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/y;
+  token.lastIndex = offset;
+  while (token.lastIndex < content.length) {
+    if (!token.test(content)) return false;
+  }
+  return true;
+}
+
 function inspectXml(content: string): JpaResult {
-  const nodes = parser.parse(content, true) as XmlNode[];
+  const prepared = prepareXmlForParser(content);
+  if (prepared === undefined) return { kind: "syntax" };
+  const nodes = parser.parse(prepared, true) as XmlNode[];
   const roots = elements(nodes, new Map());
   if (
     roots.length !== 1 ||
     nodes.some(
-      (node) => typeof node["#text"] === "string" && node["#text"].trim(),
+      (node) =>
+        "#cdata" in node ||
+        (typeof node["#text"] === "string" && node["#text"].trim()),
     )
   )
     return { kind: "syntax" };
   const root = roots[0];
+  // fast-xml-parser 5.12.1 は自己閉じルートの直後に文字があっても受理する。
+  if (
+    root.endOffset === undefined ||
+    !hasOnlyXmlEpilog(content, root.endOffset)
+  )
+    return { kind: "syntax" };
   const declarations: (Omit<JpaDeclaration, "line"> & { offset: number })[] =
     [];
   function add(

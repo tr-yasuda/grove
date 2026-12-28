@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { readJpaDeclarations } from "../src/modules/java/jpaDeclarations.ts";
 import { javaJpaDeclarations } from "../src/modules/java/java.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 
@@ -121,3 +122,39 @@ class Alias extends ImportedBase { @Column(name = "not_jpa") int id; }
     });
   },
 );
+
+it.skipIf(!jdkCompilerAvailable())(
+  "構文エラーと宣言数の上限を区別し、不完全な一覧を返さない",
+  { timeout: 15_000 },
+  async () => {
+    await expect(
+      javaJpaDeclarations(
+        "@jakarta.persistence.Entity class Order {",
+        "Order.java",
+      ),
+    ).resolves.toEqual({ kind: "syntax" });
+    const declarations = Array.from(
+      { length: 513 },
+      (_, index) => `@jakarta.persistence.Entity class Order${index} {}`,
+    ).join("\n");
+    await expect(
+      javaJpaDeclarations(declarations, "Orders.java"),
+    ).resolves.toEqual({ kind: "tooMany" });
+  },
+);
+
+it("未保存の Java が UTF-8 で 512 KiB を超えると容量超過を返す", async () => {
+  const source = `/*${"é".repeat(256 * 1024)}*/\n@jakarta.persistence.Entity class Order {}`;
+  await expect(javaJpaDeclarations(source, "Order.java")).resolves.toEqual({
+    kind: "tooLarge",
+  });
+});
+
+it("解析プロセスの不明な結果を空の宣言一覧として扱わない", () => {
+  expect(() => readJpaDeclarations("unexpected\n")).toThrow(
+    "JPA の解析結果を読み取れませんでした。",
+  );
+  expect(() =>
+    readJpaDeclarations("declarations\n0\tEntity\tZm9v\t\t\n"),
+  ).toThrow(/expected number to be >0/);
+});
