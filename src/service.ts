@@ -23,6 +23,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
@@ -49,6 +50,7 @@ export class Service {
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
+  private readonly fxml: FxmlInspections;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -68,6 +70,7 @@ export class Service {
     chooseJfr?: () => Promise<string | undefined>,
   ) {
     this.store = new Store(path);
+    this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
@@ -156,6 +159,9 @@ export class Service {
   resetJavaRunRequests() {
     this.javaRuns.resetRequests();
   }
+  cancelFxmlInspections() {
+    this.fxml.cancelAll();
+  }
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
@@ -220,6 +226,7 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
+      this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
@@ -301,6 +308,7 @@ export class Service {
       ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
+      ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.kotlin.api,

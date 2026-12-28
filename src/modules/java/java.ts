@@ -25,6 +25,11 @@ import {
   type JpaResult,
 } from "./jpaDeclarations.ts";
 
+import {
+  fxmlControllerParser,
+  readFxmlDeclarations,
+} from "./fxml/javaDeclarations.ts";
+
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -32,7 +37,13 @@ const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
 const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してください。";
 
 // Only this constant source is launched. Input.java is passed to javac as data.
-type JavaParseMode = "syntax" | "types" | "spring-mvc" | "structure" | "jpa";
+type JavaParseMode =
+  | "syntax"
+  | "types"
+  | "spring-mvc"
+  | "structure"
+  | "jpa"
+  | "fxml";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -50,6 +61,11 @@ const inspectSpringMvc = String.raw`
 const inspectJpa = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new JpaParser(unit, Trees.instance(task).getSourcePositions()).printDeclarations(args.length == 3);
+`;
+const inspectFxml = String.raw`
+      ${rejectSyntaxErrors}
+      var controller = Files.readString(Path.of("Controller.txt"));
+      for (var unit : units) new FxmlControllerParser(unit, Trees.instance(task).getSourcePositions(), controller).printDeclarations();
 `;
 const inspectStructure = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -75,6 +91,7 @@ const inspectJava = {
   types: inspectDiagnostics,
   "spring-mvc": inspectSpringMvc,
   jpa: inspectJpa,
+  fxml: inspectFxml,
   structure: inspectStructure,
 };
 
@@ -130,6 +147,7 @@ class GroveParser {
 ${mode === "spring-mvc" ? springMvcParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
+${mode === "fxml" ? fxmlControllerParser : ""}
 `;
 }
 
@@ -249,7 +267,7 @@ async function parseJava(
   text: string,
   fileName: string,
   locale: "ja" | "en",
-  mode: JavaParseMode,
+  mode: Exclude<JavaParseMode, "fxml">,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
@@ -273,13 +291,19 @@ async function parseJava(
   });
 }
 
-export async function javaJpaProjectDeclarations(
-  sources: readonly { content: string; fileName: string }[],
+type JavaProjectSource = { content: string; fileName: string };
+type JavaProjectCheck = { mode: "jpa" } | { mode: "fxml"; controller: string };
+
+async function parseJavaProject(
+  sources: readonly JavaProjectSource[],
+  check: JavaProjectCheck,
   signal?: AbortSignal,
-): Promise<JpaResult[]> {
+) {
   if (!sources.length) return [];
   return isolated(async (directory) => {
-    await writeFile(join(directory, "GroveParser.java"), parser("jpa"));
+    await writeFile(join(directory, "GroveParser.java"), parser(check.mode));
+    if (check.mode === "fxml")
+      await writeFile(join(directory, "Controller.txt"), check.controller);
     for (const [index, { content, fileName }] of sources.entries()) {
       signal?.throwIfAborted();
       const sourceDirectory = join(directory, String(index));
@@ -293,14 +317,33 @@ export async function javaJpaProjectDeclarations(
     signal?.throwIfAborted();
     const output = await java(
       directory,
-      ["GroveParser.java", "en", "jpa", String(sources.length)],
+      ["GroveParser.java", "en", check.mode, String(sources.length)],
       signal,
     );
     const results = output.split(/^--end-source--\r?\n/gm);
     if (results.pop() !== "" || results.length !== sources.length)
-      throw Error("JPA の作業ツリー解析結果を読み取れませんでした。");
-    return results.map(readJpaDeclarations);
+      throw Error("Java の作業ツリー解析結果を読み取れませんでした。");
+    return results;
   });
+}
+
+export async function javaJpaProjectDeclarations(
+  sources: readonly JavaProjectSource[],
+  signal?: AbortSignal,
+): Promise<JpaResult[]> {
+  return (await parseJavaProject(sources, { mode: "jpa" }, signal)).map(
+    readJpaDeclarations,
+  );
+}
+
+export async function findJavaFxmlDeclarations(
+  sources: readonly JavaProjectSource[],
+  controller: string,
+  signal: AbortSignal,
+) {
+  return (
+    await parseJavaProject(sources, { mode: "fxml", controller }, signal)
+  ).map(readFxmlDeclarations);
 }
 
 async function hasJavaStructureCompiler(dir: string, signal?: AbortSignal) {

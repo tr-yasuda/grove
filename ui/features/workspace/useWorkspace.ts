@@ -546,7 +546,14 @@ export function useWorkspace() {
     }
     if (!isCurrent()) return false;
     if (!opened) {
-      report(errors.stale);
+      report(
+        location.fxmlScope
+          ? tr(
+              "参照を確認できませんでした。再検索してください。FXML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
+              "Could not verify this reference. Search again. If you changed the FXML outside Grove, use Refresh changes first.",
+            )
+          : errors.stale,
+      );
       return false;
     }
     if ("symbolConfigChanged" in opened) {

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
+import { matchesFxmlControllerSources } from "../java/fxml/controllerSources.ts";
 import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
@@ -332,6 +333,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       cancelScan("next", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation) =>
       queuedRead(location.session, async (cwd) => {
+        if (
+          location.fxmlScope &&
+          !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
+        )
+          return undefined;
         const result = await readWorktreeLocation(cwd, location);
         if (result && location.symbolConfigs) {
           if (!(await matchSymbolConfigVersions(cwd, location.symbolConfigs)))

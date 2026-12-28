@@ -3,6 +3,10 @@ import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.t
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
+import {
+  fxmlControllerName,
+  MAX_FXML_SOURCE_BYTES,
+} from "../modules/java/fxml/document.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -342,6 +346,13 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  fxmlReferences: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => /\.fxml$/i.test(path)),
+    z.uuid(),
+    z.string().max(MAX_FXML_SOURCE_BYTES),
+  ]),
+  cancelFxmlReferences: z.tuple([sessionId, z.uuid()]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
@@ -426,10 +437,27 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        fxmlScope: z
+          .strictObject({
+            controller: z
+              .string()
+              .max(MAX_FXML_SOURCE_BYTES)
+              .regex(fxmlControllerName),
+            version: fileVersion,
+          })
+          .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (location) =>
+          !location.fxmlScope ||
+          (!!location.version &&
+            !!location.sourceFile &&
+            /\.fxml$/i.test(location.sourceFile.path) &&
+            location.path.endsWith(".java")),
+      ),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   listFlywayCallbackEvents: z.tuple([]),
