@@ -29,6 +29,7 @@ import {
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
+import { ComposeConfigPanel } from "./features/compose/ComposeConfigPanel.tsx";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
@@ -792,6 +793,23 @@ function App() {
                 </button>
               </div>
             </section>
+          ) : modal === "Inspect Docker Compose configuration" ? (
+            selectedSession && !selectedSession.archived ? (
+              <ComposeConfigPanel
+                key={id}
+                session={id}
+                worktree={selectedSession.cwd}
+                files={meta?.files ?? []}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </section>
+            )
           ) : modal === "Docker Compose services" ? (
             selectedSession && !selectedSession.archived ? (
               <ComposeServices
