@@ -1,5 +1,9 @@
 import { linkSchema, setLink } from "../github/links.ts";
 import { prepareFork } from "./fork.ts";
+import {
+  applyCommitToNewWorktree,
+  type CommitImport,
+} from "../git/cherryPick.ts";
 import { providerSchema, type Provider } from "../sessions/session.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
@@ -44,19 +48,32 @@ export class SessionRegistration {
     source?: PullRequestHead,
     initialDraft?: string,
   ) {
-    return this.provision(await root(path), label, provider, {
-      source,
-      initialDraft,
-    });
+    return (
+      await this.provision(await root(path), label, provider, {
+        source,
+        initialDraft,
+      })
+    ).session;
   }
   async fork(source: string, tree: string, label: string) {
     const fork = await prepareFork(this.store, source, tree);
-    return this.provision(
-      fork.repo,
-      label,
-      this.store.get(source).provider ?? "codex",
-      { fork },
+    return (
+      await this.provision(
+        fork.repo,
+        label,
+        this.store.get(source).provider ?? "codex",
+        { fork },
+      )
+    ).session;
+  }
+  async importCommit(source: Session, selection: CommitImport) {
+    const { session, importStatus } = await this.provision(
+      source.repo,
+      "Cherry-pick " + selection.commit.slice(0, 12),
+      source.provider ?? "codex",
+      { commitImport: selection },
     );
+    return { session, status: importStatus ?? "stopped" };
   }
   private async provision(
     repo: string,
@@ -66,10 +83,12 @@ export class SessionRegistration {
       fork,
       source,
       initialDraft,
+      commitImport,
     }: {
       fork?: Awaited<ReturnType<typeof prepareFork>>;
       source?: PullRequestHead;
       initialDraft?: string;
+      commitImport?: CommitImport;
     },
   ) {
     const id = randomUUID();
@@ -117,9 +136,18 @@ export class SessionRegistration {
             }),
           start,
         );
-      if (source) await withPullRequestHead(repo, source, create);
-      else await create(fork?.base);
-      return await this.register(id);
+      const cwd = source
+        ? await withPullRequestHead(repo, source, create)
+        : await create(fork?.base ?? commitImport?.base);
+      const importStatus = commitImport
+        ? await applyCommitToNewWorktree(
+            cwd,
+            repo,
+            id.slice(0, WORKTREE_ID_LENGTH),
+            commitImport,
+          )
+        : undefined;
+      return { session: await this.register(id), importStatus };
     } finally {
       this.active.delete(id);
     }
