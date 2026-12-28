@@ -9,7 +9,14 @@ import { app, dialog } from "electron";
 
 // 静的 import が失敗すると Electron のエラーダイアログが CI で閉じられない。
 function failStartup(error) {
-  writeSync(2, `試験アプリの読み込みに失敗しました。\n${error}\n`);
+  writeSync(2, "試験アプリの読み込みに失敗しました。\n");
+  try {
+    const detail =
+      error instanceof Error ? (error.stack ?? error.message) : String(error);
+    writeSync(2, `${detail}\n`);
+  } catch {
+    writeSync(2, "例外を文字列に変換できません。\n");
+  }
   process.exit(1);
 }
 const { start } = await import("../out/desktop.js").catch(failStartup);

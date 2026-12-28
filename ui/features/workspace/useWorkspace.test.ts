@@ -1761,7 +1761,7 @@ it("保存中に端末の要求を受け取ったときは保存と選択中の�
     .spyOn(window.grove, "invoke")
     .mockImplementation(async (method, ...args) => {
       if (method === "discardDesktopOpen") return undefined;
-      if (method === "read") return "保存前の本文";
+      if (method === "readEditorText") return "保存前の本文";
       if (method === "write") return writing.promise;
       if (method === "takeDesktopOpen") {
         if (!queued) return undefined;
