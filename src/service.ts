@@ -74,8 +74,8 @@ export class Service {
     this.jpa = new JpaInspections(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
-    this.http = new LocalHttp(this.store);
     this.httpMocks = new HttpMocks(this.store);
+    this.http = new LocalHttp(this.store, this.httpMocks);
     this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);

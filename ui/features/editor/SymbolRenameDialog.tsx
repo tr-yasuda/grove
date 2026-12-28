@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { call } from "../../shared/bridge.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
@@ -68,7 +74,7 @@ export function SymbolRenameDialog({
     [cancelPreview],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (preview) heading.current?.focus();
     else input.current?.focus();
   }, [preview]);

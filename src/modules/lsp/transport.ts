@@ -2,7 +2,12 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as pause } from "node:timers/promises";
 import { languageServerEnvironment } from "./environment.ts";
 import { z } from "zod";
-import { encodeLspFrame, LspFrames, MAX_LSP_FRAME_BYTES } from "./frames.ts";
+import {
+  encodeLspFrame,
+  LspFrames,
+  LspFrameTooLarge,
+  MAX_LSP_FRAME_BYTES,
+} from "./frames.ts";
 import type { LanguageServerConfig } from "./contracts.ts";
 
 const REQUEST_TIMEOUT_MS = 12_000;
@@ -43,7 +48,11 @@ export class StdioLanguageServer {
     cwd: string,
     config: LanguageServerConfig,
     notification: (method: string, params: unknown) => void,
-    ended: (reason: "protocol" | "ended") => void,
+    ended: (reason: "protocol" | "ended", frameTooLarge?: boolean) => void,
+    clientRequest?: (
+      method: string,
+      params: unknown,
+    ) => { result: unknown } | undefined,
   ) {
     const { env, dispose } = languageServerEnvironment(cwd, config.language);
     let child: ChildProcessWithoutNullStreams;
@@ -70,12 +79,13 @@ export class StdioLanguageServer {
         resolve();
       }),
     );
-    const fail = (reason: "protocol" | "ended") => {
+    const fail = (reason: "protocol" | "ended", frameTooLarge?: boolean) => {
       if (this.error) return;
       this.error = new RpcFailure(reason);
       this.kill();
       for (const finish of this.pending.values()) finish(this.error);
-      ended(reason);
+      if (frameTooLarge) ended(reason, true);
+      else ended(reason);
     };
     const frames = new LspFrames();
     child.stdout.on("data", (chunk: Buffer) => {
@@ -84,9 +94,9 @@ export class StdioLanguageServer {
         frames.push(chunk, (value) => {
           const message = serverMessage.parse(value);
           if (message.method !== undefined) {
-            if (message.id === undefined)
+            if (message.id === undefined) {
               notification(message.method, message.params);
-            else
+            } else {
               this.send({
                 id: message.id,
                 ...(message.method === "workspace/applyEdit"
@@ -96,13 +106,14 @@ export class StdioLanguageServer {
                         failureReason: "Client workspace edits are disabled",
                       },
                     }
-                  : {
+                  : (clientRequest?.(message.method, message.params) ?? {
                       error: {
                         code: -32601,
                         message: "Method not supported by Grove",
                       },
-                    }),
+                    })),
               });
+            }
           } else {
             const hasResult = Object.hasOwn(message, "result");
             const hasError = Object.hasOwn(message, "error");
@@ -115,8 +126,8 @@ export class StdioLanguageServer {
             );
           }
         });
-      } catch {
-        fail("protocol");
+      } catch (error) {
+        fail("protocol", error instanceof LspFrameTooLarge);
       }
     });
     child.stderr.resume();
