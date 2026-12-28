@@ -203,6 +203,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    javaFileStructure: [
+      crypto.randomUUID(),
+      "class Example {}",
+      "../Example.java",
+    ],
+    cancelJavaFileStructure: ["invalid"],
     springMvcEndpoints: [
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       "",

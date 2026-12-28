@@ -5,6 +5,7 @@ import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
@@ -307,6 +308,12 @@ const requestSchemas = {
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  javaFileStructure: z.tuple([
+    z.uuid(),
+    z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
+    javaSourceName,
+  ]),
+  cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
     z.string().max(MAX_SPRING_MVC_SOURCE_BYTES),
