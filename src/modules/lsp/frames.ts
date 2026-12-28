@@ -42,13 +42,10 @@ export class LspFrames {
           /^Content-Length:/i.test(line),
         );
         const length = lengths[0]?.match(/^Content-Length: ([0-9]+)$/i)?.[1];
-        if (
-          lengths.length !== 1 ||
-          !length ||
-          Number(length) < 1 ||
-          Number(length) > MAX_LSP_FRAME_BYTES
-        )
+        if (lengths.length !== 1 || !length || Number(length) < 1)
           throw Error("Invalid LSP content length");
+        if (Number(length) > MAX_LSP_FRAME_BYTES)
+          throw new LspFrameTooLarge("Invalid LSP content length");
         const contentTypes = headers.filter((line) =>
           /^Content-Type:/i.test(line),
         );
@@ -80,3 +77,5 @@ export class LspFrames {
     }
   }
 }
+
+export class LspFrameTooLarge extends Error {}

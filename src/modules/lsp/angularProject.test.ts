@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import { angularTemplateOwner, languageForDocument } from "./angularProject.ts";
+import { angularTemplateOwner } from "./angularProject.ts";
+import { languageForDocument } from "./documentLanguage.ts";
 import { languageServerConfiguration } from "./contracts.ts";
 
 const angular = {
