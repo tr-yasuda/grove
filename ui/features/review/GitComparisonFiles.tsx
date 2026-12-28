@@ -17,12 +17,14 @@ const fieldStyle =
 export function GitComparisonFiles({
   session,
   comparison,
+  baseLabel,
   filter,
   history,
   setFilter,
 }: {
   session: string;
   comparison: Comparison;
+  baseLabel?: string;
   filter: string;
   history?: { root: boolean };
   setFilter: (filter: string) => void;
@@ -51,9 +53,10 @@ export function GitComparisonFiles({
             tr("比較元は空のツリー", "Base is the empty tree")
           ) : (
             <>
-              {history
-                ? tr("第一親", "First parent")
-                : tr("比較元のコミット", "Base commit")}
+              {baseLabel ??
+                (history
+                  ? tr("第一親", "First parent")
+                  : tr("比較元のコミット", "Base commit"))}
               <code className="block wrap-anywhere">{comparison.before}</code>
             </>
           )}
