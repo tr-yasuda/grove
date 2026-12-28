@@ -111,7 +111,9 @@ async function openFile(
     },
   );
   vi.stubGlobal("grove", { invoke, on: () => () => {} });
-  render(<Workspace />);
+  await act(async () => {
+    render(<Workspace />);
+  });
   await screen.findByText("保存済み");
   return invoke;
 }
