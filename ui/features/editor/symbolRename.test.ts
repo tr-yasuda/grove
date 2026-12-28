@@ -34,6 +34,70 @@ function rename(
   );
 }
 
+test.each([
+  { marker: "1", name: "newName", status: "renameUnavailable" },
+  { marker: "oldName", name: "oldName", status: "renameInvalidName" },
+  { marker: "oldName", name: "new-name", status: "renameInvalidName" },
+])(
+  "カーソル位置 $marker と新しい名前 $name を検査する",
+  async ({ marker, name, status }) => {
+    const files = {
+      "tsconfig.json": es5Config,
+      "a.ts": "export const oldName = 1;",
+    };
+    expect(await rename(files, "a.ts", marker, name)).toMatchObject({ status });
+  },
+);
+
+test("変更箇所がプレビューの上限を超える場合は部分的な変更候補を返さない", async () => {
+  const files = {
+    "tsconfig.json": es5Config,
+    "a.ts":
+      "const oldName = 1; export const values = [" +
+      "oldName,".repeat(4096) +
+      "];",
+  };
+  const result = await rename(files, "a.ts", "oldName", "newName");
+  expect(result).toMatchObject({ status: "tooLarge", path: "tsconfig.json" });
+  expect(result).not.toHaveProperty("files");
+});
+
+test("モジュール内で arguments を変数名にできないため改名を拒否する", async () => {
+  const files = {
+    "tsconfig.json": es5Config,
+    "a.ts": "export function read() { const oldName = 1; return oldName; }",
+  };
+  expect(await rename(files, "a.ts", "oldName", "arguments")).toMatchObject({
+    status: "renameConflict",
+  });
+});
+
+test("改名で後続の既存診断の位置だけがずれる場合は変更候補を返す", async () => {
+  const source =
+    'export const oldName = 1; const wrongType: number = "text"; export const value = oldName;';
+  const files = { "tsconfig.json": es5Config, "a.ts": source };
+  expect(await rename(files, "a.ts", "oldName", "updatedName")).toMatchObject({
+    status: "rename",
+    files: [
+      {
+        path: "a.ts",
+        edits: [
+          {
+            start: source.indexOf("oldName"),
+            before: "oldName",
+            after: "updatedName",
+          },
+          {
+            start: source.lastIndexOf("oldName"),
+            before: "oldName",
+            after: "updatedName",
+          },
+        ],
+      },
+    ],
+  });
+});
+
 test("診断が増えなくても外側の変数への参照が内側の同名変数へ移る改名を拒否する", async () => {
   const source =
     "const oldName = 1;\nfunction example() { const newName = 2; return oldName; }\n";
@@ -347,6 +411,8 @@ test.each([
   },
   { use: "const key: string = 'oldName'; export const present = key in a;" },
   { use: "export const present = 'oldName' in a;" },
+  { use: "export const present = 'newName' in a;" },
+  { use: 'const { "oldName": value, ...rest } = a; export { value, rest };' },
   {
     use: "const key: string = 'oldName'; const copy = { ...a }; export const value = copy[key];",
   },
@@ -600,6 +666,34 @@ test.each([
     use: 'const result = import("./a"); export async function read() { return (await result).oldName; }',
     status: "rename",
   },
+  {
+    use: 'export const value = import("./a").then((namespace: typeof import("./a") | { other: number }) => "oldName" in namespace);',
+    status: "renameConflict",
+  },
+  {
+    use: 'export const value = import("./a").then(<T extends typeof import("./a")>(namespace: T) => namespace.oldName);',
+    status: "rename",
+  },
+  {
+    use: 'export async function read() { return (await import("./a")["then"]()).oldName; }',
+    status: "rename",
+  },
+  {
+    use: 'export async function read() { return (await import("./a").catch(() => { throw Error("import"); })).oldName; }',
+    status: "rename",
+  },
+  {
+    use: 'const method: string = "then"; export const value = import("./a")[method]((copy: Record<string, number>) => copy.oldName);',
+    status: "renameConflict",
+  },
+  {
+    use: 'function read(copy: Record<string, number>) { return copy.oldName; } export const value = import("./a").then(read);',
+    status: "renameConflict",
+  },
+  {
+    use: 'const result = import("./a"); const then = result.then.bind(result); export const value = then((copy: Record<string, number>) => copy.oldName);',
+    status: "renameConflict",
+  },
 ])("Promiseの名前空間型を$use で照合する", async ({ use, status }) => {
   const files = {
     "tsconfig.json":
@@ -607,7 +701,28 @@ test.each([
     "a.ts": "export const oldName = 1;",
     "b.ts": use,
   };
-  expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
-    status,
-  });
+  const result = await rename(files, "a.ts", "oldName", "newName");
+  const expected =
+    status === "rename"
+      ? {
+          status,
+          files: [
+            {
+              path: "a.ts",
+              edits: [{ start: 13, before: "oldName", after: "newName" }],
+            },
+            {
+              path: "b.ts",
+              edits: [
+                {
+                  start: use.indexOf("oldName"),
+                  before: "oldName",
+                  after: "newName",
+                },
+              ],
+            },
+          ],
+        }
+      : { status };
+  expect(result).toMatchObject(expected);
 });
