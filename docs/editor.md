@@ -25,7 +25,7 @@
 2. `/orders` や `apps/shop` を入力し、ルートの表記または作業ツリーからの相対パスで候補を絞ります。同じルートを持つパッケージが複数ある場合は、表示されるファイルのパスで見分けます。
 3. 候補を選ぶとページやルートハンドラーのソースが開きます。未保存の編集がある場合は、一覧を閉じてエディターに戻れます。候補を表示した後にファイルやパッケージ定義が変わった場合は、**再読み込み**して選び直します。
 
-Grove は `dependencies`、`devDependencies` または `optionalDependencies` に `next` を宣言するパッケージを調べます。`app`（なければ `src/app`）の `page` と `route` を探します。対象の拡張子は既定の `.js`、`.jsx`、`.ts`、`.tsx` です。Route Groups はパターンに含めず、`[id]`、`[...slug]`、`[[...slug]]` は残します。Private Folders、Parallel Routes、Intercepting Routes、Pages Router は対象外です。候補はファイル配置を表します。設定した URL の接頭辞、書き換え、独自の拡張子、配信結果は Next.js の設定と開発サーバーで確認してください。[Next.js のファイル規約](https://nextjs.org/docs/app/getting-started/project-structure) · [src フォルダー](https://nextjs.org/docs/app/api-reference/file-conventions/src-folder)
+Grove は `dependencies`、`devDependencies` または `optionalDependencies` に `next` を宣言するパッケージを調べます。`app`（なければ `src/app`）の `page` と `route` を探します。対象の拡張子は既定の `.js`、`.jsx`、`.ts`、`.tsx` です。Route Groups はパターンに含めず、`[id]`、`[...slug]`、`[[...slug]]` は残します。Private Folders、Parallel Routes、Intercepting Routes、Pages Router は対象外です。リンクされたディレクトリーは候補の対象外です。`src/app` の候補を調べる際に直下の `app` がシンボリックリンクの場合は、そのパッケージを候補から除き、一部の表示であることを示します。候補はファイル配置を表します。設定した URL の接頭辞、書き換え、独自の拡張子、配信結果は Next.js の設定と開発サーバーで確認してください。[Next.js のファイル規約](https://nextjs.org/docs/app/getting-started/project-structure) · [src フォルダー](https://nextjs.org/docs/app/api-reference/file-conventions/src-folder)
 
 ## Angular の関連ファイルを開く
 

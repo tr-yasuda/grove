@@ -94,7 +94,7 @@ export function NextRoutes({
       </div>
       <div className="flex items-center gap-2 border-b border-grove-line px-4 pb-3">
         <input
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-grove-green"
           aria-label={tr("ルートやパスを絞り込む", "Filter routes or paths")}
           placeholder={tr("例 /orders", "Example /orders")}
           value={query}

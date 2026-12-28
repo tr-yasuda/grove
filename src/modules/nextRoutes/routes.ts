@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { z } from "zod";
 import { gitReadLocalPreview } from "../git/cli.ts";
 import { pathFields } from "../git/pathFields.ts";
-import { checked, checkoutPathAbsent, readCheckedBytes } from "../git/files.ts";
+import { checked, checkoutEntryStat, readCheckedBytes } from "../git/files.ts";
 import { text } from "../git/validation.ts";
 import { fileTextVersion, type WorktreeLocation } from "../editor/location.ts";
 
@@ -96,7 +96,7 @@ export async function nextRoutes(
   async function readProject(project: string, manifestPath: string) {
     if (!projects.has(project)) {
       projects.set(project, undefined);
-      if (!(await checkoutPathAbsent(cwd, manifestPath))) {
+      if (await checkoutEntryStat(cwd, manifestPath)) {
         const manifestText = await readSource(manifestPath);
         const config = manifest.parse(
           JSON.parse(manifestText.replace(/^\uFEFF/, "")),
@@ -108,10 +108,13 @@ export async function nextRoutes(
             config.optionalDependencies,
           ].some((values) => values && Object.hasOwn(values, "next"))
         ) {
+          const app = await checkoutEntryStat(cwd, posix.join(project, "app"));
+          if (app?.isSymbolicLink()) {
+            incomplete = true;
+            return undefined;
+          }
           projects.set(project, {
-            root: (await checkoutPathAbsent(cwd, posix.join(project, "app")))
-              ? "src/app"
-              : "app",
+            root: app ? "app" : "src/app",
             version: fileTextVersion(manifestText),
           });
         }

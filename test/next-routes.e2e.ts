@@ -107,6 +107,21 @@ try {
     const routes = page.getByRole("dialog", { name });
     const filter = routes.getByRole("textbox");
     await filter.fill("/orders");
+    const filterFocus = await filter.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        focused: document.activeElement === element,
+        keyboard: element.matches(":focus-visible"),
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+      };
+    });
+    assert.deepEqual(filterFocus, {
+      focused: true,
+      keyboard: true,
+      outlineStyle: "solid",
+      outlineWidth: "2px",
+    });
     const checkout = service.store.get(session.id).cwd;
     const shopRoute = routes.getByRole("button", { name: new RegExp(shop) });
     const helpRoute = routes.getByRole("button", { name: new RegExp(help) });

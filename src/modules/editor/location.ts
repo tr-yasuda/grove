@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { checkoutPathAbsent, read } from "../git/files.ts";
+import { checkoutEntryStat, read } from "../git/files.ts";
 import type { SymbolConfigVersion } from "./symbolConfigFiles.ts";
 
 export type WorktreeLocation = {
@@ -82,7 +82,7 @@ export async function readWorktreeLocation(
     fileTextVersion(await read(cwd, sourceFile.path)) !== sourceFile.version
   )
     return undefined;
-  if (absentPath && !(await checkoutPathAbsent(cwd, absentPath)))
+  if (absentPath && (await checkoutEntryStat(cwd, absentPath)))
     return undefined;
   return { content };
 }

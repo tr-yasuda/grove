@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, it, vi, type TestContext } from "vitest";
+import { assert, expect, it, vi, type TestContext } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -300,4 +300,35 @@ it("候補の上限に達したときは、取り出せた候補と一部の表�
   expect(found.routes).toHaveLength(256);
   expect(found.routes[0].pattern).toBe("/row-000");
   expect(found.routes.at(-1)?.pattern).toBe("/row-255");
+});
+
+it("app のリンク先の有無を調べず、判断できないパッケージだけを一覧から外す", async (context) => {
+  const { api, session, root } = await checkout(context);
+  const cwd = session.cwd;
+  const manifest = JSON.stringify({ dependencies: { next: "^16.0.0" } });
+  await put(cwd, "shop/package.json", manifest);
+  await put(cwd, "shop/src/app/orders/page.js", "orders");
+  await put(cwd, "help/package.json", manifest);
+  await put(cwd, "help/app/guide/page.js", "guide");
+  const before = await api.nextRoutes(session.id);
+  const oldRoute = before.routes.find(({ pattern }) => pattern === "/orders");
+  assert.isDefined(oldRoute);
+
+  const target = join(root, "link-target");
+  await symlink(target, join(cwd, "shop/app"), "dir");
+  const unavailable = await api.nextRoutes(session.id);
+  expect(unavailable.incomplete).toBe(true);
+  expect(unavailable.routes.map(({ pattern }) => pattern)).toEqual(["/guide"]);
+  expect(await api.readWorktreeLocation(oldRoute.location)).toBeUndefined();
+
+  await put(target, "other/page.js", "outside");
+  expect(await api.nextRoutes(session.id)).toEqual(unavailable);
+  expect(await api.readWorktreeLocation(oldRoute.location)).toBeUndefined();
+
+  await rm(join(cwd, "shop/src/app/orders/page.js"));
+  await rm(join(cwd, "shop/app"));
+  await put(cwd, "shop/source/page.js", "inside");
+  await symlink("source", join(cwd, "shop/app"), "dir");
+  const linkedOnly = await api.nextRoutes(session.id);
+  expect(linkedOnly.routes.map(({ pattern }) => pattern)).toEqual(["/guide"]);
 });
