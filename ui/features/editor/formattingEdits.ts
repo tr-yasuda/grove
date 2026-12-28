@@ -1,4 +1,5 @@
 import { type editor, Range } from "monaco-editor/editor/editor.api.js";
+import { applyEditorEdits, editsProduceText } from "./applyEditorEdits.ts";
 
 export function applyPreviewEdits(
   paneRef: { current: editor.IStandaloneCodeEditor | null },
@@ -10,21 +11,13 @@ export function applyPreviewEdits(
   const model = pane?.getModel();
   if (!pane || !model || !editsProduceText(model, edits, replacement))
     return false;
-  pane.pushUndoStop();
-  const { trimAutoWhitespace } = model.getOptions();
-  // Automatic trimming can add edits the user did not see in the preview.
-  model.updateOptions({ trimAutoWhitespace: false });
-  let applied: boolean;
-  try {
-    applied = pane.executeEdits(
-      source,
-      edits,
-      pane.getSelections() ?? undefined,
-    );
-  } finally {
-    model.updateOptions({ trimAutoWhitespace });
-    pane.pushUndoStop();
-  }
+  const applied = applyEditorEdits(
+    pane,
+    model,
+    source,
+    edits,
+    pane.getSelections() ?? undefined,
+  );
   requestAnimationFrame(() => {
     if (paneRef.current === pane && pane.getModel() === model) pane.focus();
   });
@@ -122,24 +115,6 @@ function lineOffsets(
   return end === 0
     ? [offsetAtLine(start + 1), offsetAtLine(start + 1)]
     : [offsetAtLine(start), offsetAtLine(end + 1)];
-}
-
-function editsProduceText(
-  model: editor.ITextModel,
-  edits: readonly editor.IIdentifiedSingleEditOperation[],
-  replacement: string,
-) {
-  const before = model.getValue();
-  const parts: string[] = [];
-  let end = 0;
-  for (const edit of edits) {
-    const from = model.getOffsetAt(Range.getStartPosition(edit.range));
-    if (from < end) return false;
-    parts.push(before.slice(end, from), edit.text ?? "");
-    end = model.getOffsetAt(Range.getEndPosition(edit.range));
-  }
-  parts.push(before.slice(end));
-  return parts.join("") === replacement;
 }
 
 function editorEdit(
