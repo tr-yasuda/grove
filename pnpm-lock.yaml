@@ -214,6 +214,12 @@ importers:
       fontoxpath:
         specifier: 3.34.0
         version: 3.34.0
+      json-p3:
+        specifier: 3.1.0
+        version: 3.1.0
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
       loglevel:
         specifier: 1.9.2
         version: 1.9.2
@@ -1967,6 +1973,9 @@ packages:
 
   json-bigint@1.0.0:
     resolution: {integrity: sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ==}
+
+  json-p3@3.1.0:
+    resolution: {integrity: sha512-z4BWRTG2MO4s5NQUjqTE+cKEpiLU2qw+gbC2J8KhOIkO8x5HeFb9V6hKIPObtZ6MSRhm15zD6uXAqxDXq/FPyQ==}
 
   json-rpc-2.0@1.8.1:
     resolution: {integrity: sha512-BmN42JKn6FI36pcMMzHCXQhpKNEfbeqgSIcUYHKnifq0/4Ey6PDinovwUOgajT7NsgUtpWdDXaCWlpI4LHXN3g==}
@@ -4097,6 +4106,8 @@ snapshots:
   json-bigint@1.0.0:
     dependencies:
       bignumber.js: 9.3.1
+
+  json-p3@3.1.0: {}
 
   json-rpc-2.0@1.8.1: {}
 

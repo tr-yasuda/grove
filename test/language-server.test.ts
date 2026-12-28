@@ -12,6 +12,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { VueTypeScript } from "../src/modules/lsp/vueTypeScript.ts";
 import { test, vi, type TestContext } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
@@ -1428,6 +1430,41 @@ async function vuePair(
     tsRuntime,
   };
 }
+
+test.skipIf(process.platform === "win32")(
+  "Vue の解析結果を受信してから転送するまでに文書が変われば、要求番号だけを返す",
+  async (context) => {
+    const { root, session } = await fixture(context);
+    const { config } = await vuePair(root);
+    const server = new VueTypeScript(
+      session.cwd,
+      config.vueTypeScript,
+      () => {},
+    );
+    const file = join(session.cwd, "Page.vue");
+    const controller = new AbortController();
+    const reply = deferred<unknown>();
+    const request = vi
+      .spyOn(server.peer, "request")
+      .mockReturnValueOnce(reply.promise);
+    try {
+      const responses: unknown[] = [];
+      const pending = server.relay(
+        [[7, "_vue:getComponentProps", [file]]],
+        { uri: pathToFileURL(file).href, controller },
+        (response) => responses.push(response),
+      );
+      assert.equal(request.mock.calls.length, 1);
+      reply.resolve({ body: ["previousProp"] });
+      controller.abort();
+      await pending;
+      assert.deepEqual(responses, [[7, null]]);
+    } finally {
+      request.mockRestore();
+      await server.peer.stop(false);
+    }
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "Vue の補助サーバーには現在の文書の解析だけを送り、編集後の古い応答を破棄する",
