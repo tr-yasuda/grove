@@ -1,15 +1,30 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { tr } from "./ja.ts";
+export const ModalNoticeContext = createContext<{
+  operation: ReactNode;
+  desktop: ReactNode;
+}>({ operation: null, desktop: null });
+
 export function Modal({
   title,
   close,
+  showOperationNotice = true,
   children,
 }: {
   title: string;
   close: () => void;
+  showOperationNotice?: boolean;
   children: ReactNode;
 }) {
   const holder = useRef<HTMLDialogElement>(null);
+  const { operation, desktop } = useContext(ModalNoticeContext);
+  const operationNotice = showOperationNotice && operation;
   useLayoutEffect(() => {
     const dialog = holder.current;
     if (!dialog) return;
@@ -64,6 +79,12 @@ export function Modal({
         onClick={close}
       />
       {children}
+      {(operationNotice || desktop) && (
+        <div className="toast-stack">
+          {operationNotice}
+          {desktop}
+        </div>
+      )}
     </dialog>
   );
 }

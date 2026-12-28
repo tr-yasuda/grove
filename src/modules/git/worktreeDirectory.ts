@@ -39,6 +39,7 @@ export async function withWorktreeDirectory<T>(
   operation: (directory: {
     path: string;
     identity: string;
+    openRegularFile: (filename: string) => Promise<FileHandle>;
     createEmptyFile: (
       filename: string,
       writable: () => boolean,
@@ -77,6 +78,27 @@ export async function withWorktreeDirectory<T>(
     return await operation({
       path,
       identity: `${opened.dev}:${opened.ino}:${opened.birthtimeNs}`,
+      async openRegularFile(filename) {
+        validatePath(filename);
+        if (filename.includes("/") || !(await atExpectedPath()))
+          throw unavailable();
+        const noFollow = directory
+          ? constants.O_NOFOLLOW
+          : DARWIN_O_NOFOLLOW_ANY;
+        if (!directory && process.platform !== "darwin") throw unavailable();
+        const file = await open(
+          join(path, filename),
+          constants.O_RDONLY | constants.O_NONBLOCK | noFollow,
+        );
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile() || stat.nlink !== 1) throw unavailable();
+          return file;
+        } catch (error) {
+          await file.close();
+          throw error;
+        }
+      },
       async createEmptyFile(filename, writable) {
         validatePath(filename);
         if (filename.includes("/")) throw unavailable();
