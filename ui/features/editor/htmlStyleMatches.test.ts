@@ -315,6 +315,48 @@ it.each(["javascript:example", "data:text/html,ignored", "https://[invalid"])(
   },
 );
 
+it.each([
+  "vbscript:themes",
+  "custom+scheme:themes",
+  "blob:https://grove-worktree.invalid/id",
+  "https:themes/",
+])("base の指定 %s をローカルのスタイルに結び付けない", (base) => {
+  const source = `<base href="${base}">
+<link rel=stylesheet href=theme.css>
+<link rel=stylesheet href=/theme.css>
+<p class=sale>`;
+  expect(
+    htmlStyleDocument(source, "pages/order.html", source.indexOf("sale"))
+      ?.paths,
+  ).toEqual([]);
+});
+
+it("スタイルのリンクはスキーム付き URL を除外し、ローカルの相対パスを読む", async () => {
+  const source = `<link rel=stylesheet href="VbScr&#9;ipt:theme.css">
+<link rel=stylesheet href="javascript:theme.css">
+<link rel=stylesheet href="data:text/css,example">
+<link rel=stylesheet href="https:theme.css">
+<link rel=stylesheet href="//grove-worktree.invalid/theme.css">
+<link rel=stylesheet href="./theme.css">
+<p class=sale>`;
+  const read = vi.fn(async () => ".sale {}");
+  await expect(
+    findHtmlStyleMatches(
+      source,
+      "pages/order.html",
+      source.indexOf("sale"),
+      read,
+    ),
+  ).resolves.toMatchObject({
+    kind: "matches",
+    matches: [
+      { path: "pages/theme.css", line: 1, column: 1, selector: ".sale" },
+    ],
+    partial: false,
+  });
+  expect(read).toHaveBeenCalledExactlyOnceWith("pages/theme.css", 512 * 1024);
+});
+
 it.each(["class=sale", 'class="sale"'])(
   "クラス名末尾の直後でも %s を見つける",
   (attribute) => {

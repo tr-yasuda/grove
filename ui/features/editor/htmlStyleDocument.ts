@@ -67,14 +67,19 @@ function localUrl(address: string, base: URL) {
 
 function documentBase(href: string | undefined, documentUrl: URL) {
   if (href === undefined) return documentUrl;
-  const parsed = URL.parse(href, documentUrl);
-  if (
-    !parsed ||
-    parsed.protocol === "data:" ||
-    parsed.protocol === "javascript:"
-  )
-    return documentUrl;
-  return localUrl(href, documentUrl);
+  const protocol = URL.parse(href, documentUrl)?.protocol;
+  // HTML の frozen base URL は、解析失敗・data:・javascript: を文書自身の URL に戻す。
+  switch (protocol) {
+    case undefined:
+    case "data:":
+    case "javascript:":
+      return documentUrl;
+    case documentUrl.protocol:
+      return localUrl(href, documentUrl);
+    case "vbscript:":
+    default:
+      return undefined;
+  }
 }
 
 function svgStyleBody(node: Element, raw: string, offset: number) {
