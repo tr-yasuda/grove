@@ -7,14 +7,18 @@ module VitePreview {
     else if (event == "closed" and phase == "stopping") "finished"
     else phase
 
+  pure def canReadException(phase: str, runMatches: bool, exceptionMatches: bool,
+                            currentSource: bool): bool =
+    phase == "ready" and runMatches and exceptionMatches and currentSource
+
   type Preview = { phase: str, approval: bool, generation: int, port: int,
-                   window: bool, admission: bool }
+                   window: bool, admission: bool, exceptions: int, source: bool }
   var previews: int -> Preview
   var foreign: Set[int]
 
   val empty = {
     phase: "idle", approval: false, generation: 0, port: 0,
-    window: false, admission: false
+    window: false, admission: false, exceptions: 0, source: false
   }
   action init = all {
     previews' = Map(1 -> empty, 2 -> empty),
@@ -37,14 +41,17 @@ module VitePreview {
     all {
       previews' = previews.set(id,
         if (starting) { ...p, phase: "starting", approval: false,
-                        generation: p.generation + 1 }
+                        generation: p.generation + 1, exceptions: 0 }
         else if (event == "approve" and p.phase.in(Set("idle", "finished")))
           { ...p, approval: true }
         else if (event == "revoke") { ...p, approval: false }
         else if (event == "bind" and current and p.phase == "starting" and p.port == 0 and portFree)
           { ...p, port: port }
         else if (ready) { ...p, phase: "ready", window: true, admission: true }
-        else if (stopping) { ...p, phase: "stopping", admission: false }
+        else if (stopping) { ...p, phase: "stopping", admission: false, source: false }
+        else if (current and p.phase == "ready" and event.in(Set("mapped", "unmapped")))
+          { ...p, exceptions: p.exceptions + 1, source: event == "mapped" }
+        else if (current and event == "navigate") { ...p, source: false }
         else if (event == "destroy" and current and p.phase == "stopping")
           { ...p, window: false }
         else if (closing) { ...p, phase: "finished", port: 0 }
@@ -58,7 +65,7 @@ module VitePreview {
     nondet old = Set(false, true).oneOf()
     nondet port = Set(5173, 5174).oneOf()
     nondet event = Set("approve", "revoke", "start", "bind", "ready", "stop",
-                       "destroy", "closed", "reuse").oneOf()
+                       "destroy", "closed", "reuse", "mapped", "unmapped", "navigate").oneOf()
     operate(id, event, previews.get(id).generation - (if (old) 1 else 0), port)
   }
 
@@ -70,6 +77,7 @@ module VitePreview {
         p.port != 0 implies not(foreign.contains(p.port)),
         p.window implies p.port != 0,
         p.admission implies p.phase == "ready" and p.window,
+        p.source implies p.phase == "ready" and p.exceptions > 0,
         p.phase == "finished" implies p.port == 0 and not(p.window),
         p.approval implies p.phase.in(Set("idle", "finished"))
       }
@@ -114,4 +122,23 @@ module VitePreview {
     .expect(previews.get(1).phase == "starting" and not(previews.get(1).window))
     .then(operate(1, "ready", 2, 5173))
     .expect(safe and previews.get(1).window)
+
+  val firstExceptionCanOpen = {
+    val p = previews.get(1)
+    canReadException(p.phase, p.generation == 1, p.exceptions == 1, p.source)
+  }
+
+  run staleExceptionTest = init
+    .then(operate(1, "approve", 0, 5173))
+    .then(operate(1, "start", 0, 5173))
+    .then(operate(1, "bind", 1, 5173))
+    .then(operate(1, "ready", 1, 5173))
+    .then(operate(1, "mapped", 1, 5173))
+    .expect(firstExceptionCanOpen)
+    .then(operate(1, "navigate", 1, 5173))
+    .expect(not(firstExceptionCanOpen))
+    .then(operate(1, "mapped", 1, 5173))
+    .expect(safe and previews.get(1).source and not(firstExceptionCanOpen))
+    .then(operate(1, "unmapped", 1, 5173))
+    .expect(safe and previews.get(1).exceptions == 3 and not(previews.get(1).source))
 }
