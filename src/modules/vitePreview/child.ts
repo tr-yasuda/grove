@@ -13,6 +13,8 @@ import type {
 } from "vite";
 
 import { recheckViteTarget, ViteTargetChanged } from "./target.ts";
+import { javascriptPreviewSourceMap } from "./javascriptSourceMap.ts";
+import { previewConnectionReceived } from "./socketHandoff.ts";
 
 if (!process.send) process.exit(1);
 process.once("disconnect", () => process.exit());
@@ -94,7 +96,11 @@ try {
       },
     },
   };
-  const plugins = [approvalBoundary, config.plugins];
+  const plugins = [
+    approvalBoundary,
+    javascriptPreviewSourceMap(cwd),
+    config.plugins,
+  ];
   const inlineConfig: InlineConfig = {
     ...config,
     plugins,
@@ -204,8 +210,13 @@ try {
     if (message !== "preview-connection" || !(handle instanceof Socket)) return;
     http.emit("connection", handle);
     handle.resume();
+    process.send?.({ kind: previewConnectionReceived });
   });
-  process.send({ kind: "ready", base: preview.config.base });
+  process.send({
+    kind: "ready",
+    base: preview.config.base,
+    root: projectRoot(preview.config.root),
+  });
 } catch (error) {
   if (error instanceof ViteTargetChanged) process.send({ kind: "changed" });
   else
