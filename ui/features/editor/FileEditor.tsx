@@ -53,6 +53,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
@@ -354,6 +355,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const fxml = useFxmlReferences(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const jpa = useJpaDeclarations(
     props.session,
@@ -1198,6 +1207,7 @@ export function FileEditor(props: FileEditorProps) {
             JSONPath
           </button>
         )}
+        {fxml.toolbar}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -1521,6 +1531,7 @@ export function FileEditor(props: FileEditorProps) {
       {openApi.panel}
       {springMvc.panel}
       {jpa.panel}
+      {fxml.panel}
       {angularRelated.panel}
       {htmlStyle.panel}
       {languageServer.panel}
