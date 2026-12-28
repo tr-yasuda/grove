@@ -62,7 +62,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     getGlobalTypingsCacheLocation(): string;
     useCaseSensitiveFileNames: boolean;
   };
-  type DirectoryEntries = { files: string[]; directories: string[] };
   type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
