@@ -66,7 +66,12 @@ export function registerStickyLineActions(pane: editor.IStandaloneCodeEditor) {
       label: tr("本文に戻る", "Return to file"),
       precondition: FOCUSED_CONTEXT,
       keybindings: [KeyCode.Escape],
-      run: () => pane.focus(),
+      run: () => {
+        // Monaco 0.58 clears stickyScrollFocused in a deferred blur callback.
+        // A command can try to focus the sticky lines again before it runs.
+        stickyScroll()?._disposeFocusStickyScrollStore();
+        pane.focus();
+      },
     }),
   ];
 

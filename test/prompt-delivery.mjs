@@ -3,8 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { once } from "node:events";
 import { app, ipcMain } from "electron";
-import { start } from "../out/desktop.js";
-import { logger } from "../out/platform/logger.js";
+import { loadTestApp } from "./loadTestApp.mjs";
+
+const { start, logger } = await loadTestApp();
 
 const {
   GROVE_TEST_DIR: scratch,
