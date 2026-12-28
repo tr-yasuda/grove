@@ -11,11 +11,11 @@ import { showIssues } from "./editorTools.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import { Format, Preview, Problem, Run } from "../../shared/icons.ts";
 import { english, tr } from "../../shared/ja.ts";
+import type { JavaInspectionMode } from "../../../src/modules/java/java.ts";
 
 const DocumentPreview = lazy(() => import("../preview/Preview.tsx"));
 const SqliteMigration = lazy(() => import("../sqlite/SqliteMigration.tsx"));
 type PreviewProvider = "sql" | "migration" | Installed;
-type JavaMode = "syntax" | "types";
 type PreviewState = { provider: PreviewProvider; text: string };
 
 export function useInspection(
@@ -51,9 +51,9 @@ export function useInspection(
   }
   const [preview, setPreview] = useState<PreviewState>();
   const migrationOpener = useRef<HTMLButtonElement>(null);
-  const [waiting, setWaiting] = useState<JavaMode>();
+  const [waiting, setWaiting] = useState<JavaInspectionMode>();
   const [inspection, setInspection] = useState<
-    JavaMode | "failed" | "changed"
+    JavaInspectionMode | "failed" | "changed"
   >();
   const [excerpt, setExcerpt] = useState<{
     issue: editor.IMarker;
@@ -94,7 +94,22 @@ export function useInspection(
     "This file and the JDK only. External types cannot be resolved.",
   );
 
-  async function inspect(mode: JavaMode) {
+  const javaChecks: {
+    mode: JavaInspectionMode;
+    label: string;
+    compactLabel?: string;
+    title?: string;
+  }[] = [
+    { mode: "syntax", label: tr("構文検査", "Check syntax") },
+    { mode: "types", label: tr("型検査", "Check types"), title: scope },
+    {
+      mode: "bean-validation",
+      label: tr("Bean Validation 検査", "Check Bean Validation"),
+      compactLabel: "Bean Validation",
+    },
+  ];
+
+  async function inspect(mode: JavaInspectionMode) {
     const model = pane.current?.getModel();
     if (!model || waiting) return;
     const version = model.getVersionId();
@@ -172,23 +187,31 @@ export function useInspection(
         );
       })}
       {/\.java$/i.test(path) &&
-        (["syntax", "types"] as const).map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            className={editorAction}
-            disabled={!!waiting}
-            title={mode === "types" ? scope : undefined}
-            onClick={() => void inspect(mode)}
-          >
-            <Run aria-hidden="true" className="@max-[490px]:hidden" />
-            {waiting === mode
-              ? tr("検査中…", "Checking…")
-              : mode === "types"
-                ? tr("型検査", "Check types")
-                : tr("構文検査", "Check syntax")}
-          </button>
-        ))}
+        javaChecks.map(({ mode, label, compactLabel, title }) => {
+          const checking = waiting === mode;
+          const visibleLabel = checking ? tr("検査中…", "Checking…") : label;
+          return (
+            <button
+              key={mode}
+              type="button"
+              className={editorAction}
+              disabled={!!waiting}
+              aria-label={compactLabel ? visibleLabel : undefined}
+              title={title ?? (compactLabel ? label : undefined)}
+              onClick={() => void inspect(mode)}
+            >
+              <Run aria-hidden="true" className="@max-[490px]:hidden" />
+              {checking || !compactLabel ? (
+                visibleLabel
+              ) : (
+                <>
+                  <span className="@min-[700px]:hidden">{compactLabel}</span>
+                  <span className="hidden @min-[700px]:inline">{label}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
       {/\.(ts|js|mjs|cjs|mts|cts|html?|css|less|scss|json)$/i.test(path) && (
         <button
           className={editorAction}
@@ -253,6 +276,14 @@ export function useInspection(
           {inspection === "syntax" && (
             <output className="block mb-1">
               {tr("構文検査のみ", "Syntax only")}
+            </output>
+          )}
+          {inspection === "bean-validation" && (
+            <output className="block mb-1">
+              {tr(
+                "Bean Validation · 親型を明示していない型で、明示インポートした組み込み制約のリテラル引数を検査します。",
+                "Bean Validation · Checks literal arguments of explicitly imported constraints in types without explicit supertypes.",
+              )}
             </output>
           )}
           {waiting && <output>{tr("検査中…", "Checking…")}</output>}

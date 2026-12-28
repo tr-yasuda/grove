@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { crc32, deflateSync } from "node:zlib";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { embeddedPng, NOTEBOOK_IMAGE_BUDGET } from "./notebookPng.ts";
 import { MAX_NOTEBOOK_CHARS, parseNotebook } from "./notebook.ts";
 
@@ -190,6 +190,16 @@ describe("ノートブックのプレビュー", () => {
     expect(embeddedPng(png, { bytes: 0, pixels: 1 })).toBeUndefined();
   });
 
+  test("残り容量を明らかに超える画像はデコード前に拒否する", () => {
+    const decode = vi.spyOn(globalThis, "atob");
+    try {
+      expect(embeddedPng(png, { bytes: 12, pixels: 1 })).toBeUndefined();
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   test("累積上限に余裕があっても 1 枚あたり 400 万画素を超えれば拒否する", () => {
     expect(
       embeddedPng(pngWithSize(2000, 2001), NOTEBOOK_IMAGE_BUDGET),
@@ -215,6 +225,7 @@ describe("ノートブックのプレビュー", () => {
       signature.toString("base64"),
       bytes.subarray(0, 16).toString("base64"),
       bytes.subarray(0, -1).toString("base64"),
+      bytes.subarray(0, -12).toString("base64"),
       pngWithChunks(chunk("tEXt", header), data),
       pngWithChunks(
         chunk("IHDR", Buffer.concat([header, Buffer.alloc(1)])),

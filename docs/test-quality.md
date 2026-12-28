@@ -18,7 +18,7 @@ CI は全体で文94%、分岐90%、関数94%、行96%を下限にする。[個�
 
 ## 試験が誤りを検出できるか
 
-次のコマンドで、Git のパス、GitHub の送信記録、端末の受領確認、CLI の行分割、検索の索引と順位、Claude Code の認証、Codex の利用量、LSP の通信の計11ファイルを検査する。
+次のコマンドで、Git のパス、GitHub の送信記録、端末の受領確認、CLI の行分割、検索の索引と順位、Claude Code の認証、Codex の利用量、LSP の通信、ノートブックの PNG 読み込みの計12ファイルを検査する。
 
 ```sh
 pnpm run test:mutation && node scripts/check-mutation.ts
@@ -36,12 +36,13 @@ CI の test-quality は通常のカバレッジ試験と変異試験のレポー
 
 ## 変異が残る理由
 
-11ファイルの600件のうち Killed は567件、Timeout は12件、Survived は21件だった。Timeout の12件は Git パスと JSONL、LSP で走査位置が進まなくなる変異で、アサーションで検出した件数には含めない。
+12ファイルの797件のうち Killed は758件、Timeout は15件、Survived は24件だった。Timeout は Git パス、JSONL、LSP、PNG のチャンクや CRC の走査で終了条件に到達しなくなる変異で、アサーションで検出した件数には含めない。
 
 - 検索順位の11件は、全文の照合より前に不一致を判定する条件、空でない検索語の照合後には0にならない位置、同点や下位の候補を挿入前に除く条件に関わる。先に登録された同点候補を保ったまま末尾を切り捨てるため、挿入してから除いても表示順は同じになる。速度は `pnpm run perf:search-scale` で調べる。
 - 検索履歴の2件は、空の更新で索引を再構築する場合と、表示対象の行数を超えて検索キーだけを保持する場合。後者は長時間の利用でメモリー使用量が増えうる。表示結果だけでは区別できない。
 - Git パスの1件は NUL 区切りの全体を UTF-8 として読める場合も各フィールドで再検査する。NUL はマルチバイト文字の途中には現れない。端末の1件は未確認の出力がなくても受領処理を呼ぶが、受領処理自体が無効な確認を拒否する。
 - JSONL の6件は空の追加、分割しない行のコピー、領域の確保条件と増やし方に関わる。行の内容、順序、上限超過時の拒否が同じでも、確保する容量やコピー量には差が出る。全入力で同等だとは判定していない。
+- PNG の3件のうち、ヘッダーだけの画像は長さの判定を通っても終端がなく、どちらも表示できない。先頭チャンクが IHDR であることを確認済みなので、画像データの初期状態を空文字にしても最初の IDAT までの判定は変わらない。IDAT のバイト数は合計がゼロかだけを調べる。各長は非負なので、減算に変えてもゼロになる条件は同じになる。
 
 ## 変異を追加で調べる
 
@@ -60,5 +61,6 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 ## Vitest の計測で分からないこと
 
 - [エディター](../ui/features/editor/FileEditor.test.tsx)の保存・競合の試験では実際の Monaco に入力する。jsdom では Worker を必要とする言語機能を止めている。型診断の復旧は[応答を制御する試験](../ui/features/editor/typescriptDiagnostics.test.ts)と[ブラウザーでの操作](../test/editor-symbols.ts)を併せて確認する。
+- [依存の型宣言](../test/dependency-types.e2e.ts)はビルド後の Chromium で、未保存の import、実 Git の作業ツリー、IPC 検証、pnpm 配置の読み取りを通す。[解決の試験](../src/modules/editor/dependencyTypes.test.ts)は外部リンクや優先順位を検査し、[画面の試験](../ui/features/editor/DependencyTypes.test.tsx)は編集やセッション変更後に遅い応答が表示されないことを確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
