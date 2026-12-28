@@ -215,7 +215,9 @@ try {
   await page.close();
 
   const english = await openFile("en", 820);
-  await english.getByRole("button", { name: "Show notebook" }).press("Enter");
+  await english
+    .getByRole("button", { name: "Show notebook", disabled: false })
+    .press("Enter");
   const englishPanel = english.getByRole("region", { name: "Notebook" });
   await englishPanel
     .getByRole("heading", { name: "Outputs in the JSON", exact: true })
