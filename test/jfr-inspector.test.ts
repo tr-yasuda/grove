@@ -66,6 +66,12 @@ async function fixture(
   return { root, repo, session, service, request };
 }
 
+// 代替 JDK が自然終了すると、V8 の終了時書き込みと親からの SIGKILL が競合する。
+// 親が消えた場合だけ自力で終了し、ランナーの異常終了後に子を残さない。
+const waitForTermination = `setInterval(() => {
+  if (process.ppid !== ${process.pid}) process.exit(1);
+}, 1000);`;
+
 const realJfrAvailable =
   spawnSync("jfr", ["version"], { timeout: 3_000 }).status === 0;
 
@@ -188,6 +194,8 @@ test.skipIf(process.platform === "win32")(
     expect(await analyze("symbolic.jfr")).toEqual({ kind: "changed" });
     expect(await analyze("hard.jfr")).toEqual({ kind: "changed" });
     expect(await analyze("missing.jfr")).toEqual({ kind: "changed" });
+    await writeFile(join(session.cwd, "text.jfr"), "FLR");
+    expect(await analyze("text.jfr")).toEqual({ kind: "invalid" });
     await writeFile(join(session.cwd, "text.jfr"), "not a recording");
     expect(await analyze("text.jfr")).toEqual({ kind: "invalid" });
     await truncate(join(session.cwd, "text.jfr"), 64 * 1024 * 1024 + 1);
@@ -226,7 +234,7 @@ writeFileSync(${JSON.stringify(marker)}, JSON.stringify({
   recording: readFileSync(3, "utf8"),
   namedCopy: readdirSync(process.cwd()).includes("recording.jfr"),
 }));
-setInterval(() => {}, 1000);
+${waitForTermination}
 `,
       { mode: 0o700 },
     );
@@ -439,6 +447,15 @@ test.skipIf(process.platform === "win32")(
     const name = "capture.jfr";
     await writeFile(join(session.cwd, name), "FLR\0test");
 
+    await writeFile(launcher, `#!${join(root, "missing-runtime")}\n`, {
+      mode: 0o700,
+    });
+    expect(await request("analyzeJfr", session.id, name, randomUUID())).toEqual(
+      {
+        kind: "jdkUnavailable",
+      },
+    );
+
     for (const [body, kind] of [
       ["process.exitCode = 2;", "invalid"],
       ["process.exitCode = 3;", "limit"],
@@ -446,7 +463,10 @@ test.skipIf(process.platform === "win32")(
       ['console.log("GroveJfr/1\\nE\\t0"); process.exitCode = 1;', "failed"],
       ['console.log("GroveJfr/1\\nS\\t1\\t0\\t");', "failed"],
       ["process.stdout.write(Buffer.from([0xc0, 0x80]));", "failed"],
-      ['process.stderr.write("x".repeat(16 * 1024 * 1024 + 1));', "limit"],
+      [
+        `process.stderr.write("x".repeat(16 * 1024 * 1024 + 1)); ${waitForTermination}`,
+        "limit",
+      ],
       [
         'process.stdout.write("GroveJfr/1\\n" + "S\\t\\t0\\t\\n".repeat(100_001) + "E\\t0\\n");',
         "limit",
