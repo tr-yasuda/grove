@@ -42,11 +42,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     ): CompilerSymbol | undefined;
   };
   type DirectoryEntries = { files: string[]; directories: string[] };
-  type SyntaxNode = {
-    end: number;
-    getStart(source: SyntaxNode): number;
-    forEachChild(visit: (node: SyntaxNode) => void): void;
-  };
   type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
@@ -59,12 +54,40 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     failedAliasResolution?: boolean;
   };
 
+  type SyntaxNode = {
+    kind: number;
+    forEachChild(visit: (node: SyntaxNode) => void): void;
+    end: number;
+    getStart(source?: SyntaxNode): number;
+    getChildren(source?: SyntaxNode): readonly SyntaxNode[];
+  };
+  type JsxAttribute = SyntaxNode & { name: SyntaxNode };
+  type JsxOpeningTag = SyntaxNode & {
+    tagName: SyntaxNode;
+    attributes: SyntaxNode & { pos: number; properties: readonly SyntaxNode[] };
+  };
+  type CompletionEntry = {
+    name: string;
+    kind: string;
+    sortText: string;
+    source?: string;
+    replacementSpan?: { start: number; length: number };
+  };
+  type DisplayPart = { text: string };
+
   export const flattenDiagnosticMessageText: (
     message: ServiceDiagnostic["messageText"],
     newLine: string,
   ) => string;
 
   export const typescript: {
+    forEachChild<T>(
+      node: SyntaxNode,
+      visit: (child: SyntaxNode) => T | undefined,
+    ): T | undefined;
+    isJsxOpeningElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxSelfClosingElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
     isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
     isStringLiteralLike(
@@ -150,6 +173,8 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isExpressionNode(node: CompilerNode): boolean;
     isInExpressionContext(node: CompilerNode): boolean;
     SyntaxKind: {
+      SlashToken: number;
+      GreaterThanToken: number;
       InKeyword: number;
       EqualsToken: number;
       EqualsEqualsEqualsToken: number;
@@ -168,17 +193,15 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       path: string,
       text: string,
       target: number,
-      setParentNodes: boolean,
-      scriptKind: number,
+      setParentNodes?: boolean,
+      scriptKind?: number,
     ): SyntaxNode;
     isJsxElement(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingElement: JsxTag };
-    isJsxSelfClosingElement(node: SyntaxNode): node is SyntaxNode & JsxTag;
     isJsxFragment(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingFragment: SyntaxNode };
-    isJsxAttribute(node: SyntaxNode): node is SyntaxNode & { name: SyntaxNode };
     isJsxNamespacedName(
       node: SyntaxNode,
     ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
@@ -241,7 +264,9 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     }): {
       getProgram():
         | {
-            getSourceFile(path: string): CompilerSource | undefined;
+            getSourceFile(
+              path: string,
+            ): (CompilerSource & SyntaxNode) | undefined;
             getTypeChecker(): TypeChecker;
           }
         | undefined;
@@ -275,6 +300,30 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
         path: string,
         offset: number,
       ): readonly SymbolLocation[] | undefined;
+      getCompletionsAtPosition(
+        path: string,
+        offset: number,
+        options: Record<string, never>,
+      ):
+        | {
+            entries: readonly CompletionEntry[];
+            isMemberCompletion: boolean;
+            optionalReplacementSpan?: { start: number; length: number };
+          }
+        | undefined;
+      getCompletionEntryDetails(
+        path: string,
+        offset: number,
+        name: string,
+        formatOptions: undefined,
+        source: string | undefined,
+        preferences: Record<string, never>,
+      ):
+        | {
+            displayParts: readonly DisplayPart[];
+            documentation: readonly DisplayPart[];
+          }
+        | undefined;
       dispose(): void;
     };
   };

@@ -1,3 +1,4 @@
+import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import type { Point } from "../../../src/modules/activity/records.ts";
@@ -732,6 +733,33 @@ export function FileEditor(props: FileEditorProps) {
       props.projectFiles,
     );
   }, [lang, path, props.session, props.projectFiles, props.projectRevision]);
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    if (
+      !pane ||
+      !model ||
+      !editable ||
+      checkingDraft ||
+      languageServer.providesCompletion
+    )
+      return;
+    return registerReactPropsCompletion(
+      pane,
+      model,
+      props.session,
+      path,
+      props.projectFiles,
+    );
+  }, [
+    path,
+    props.session,
+    props.projectFiles,
+    props.projectRevision,
+    editable,
+    checkingDraft,
+    languageServer.providesCompletion,
+  ]);
   const jumpToLocation = useCallback(
     (destination: EditorLocation, definitionNameLength?: number) => {
       const pane = editing.current;
