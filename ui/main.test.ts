@@ -1360,3 +1360,115 @@ it("変更前のレビューコメントから記録された版へ戻り、同�
   await user.click(screen.getByRole("button", { name: "ファイル" }));
   expect(screen.getByRole("region", { name: "ファイル一覧" })).toBeTruthy();
 });
+
+it("セッションがなくても新規セッション画面から Spring Initializr の生成に進める", async () => {
+  const invoke = vi.fn(async (method: string) => {
+    if (method === "list" || method === "pendingSessions") return [];
+    if (method === "springProjectStatus")
+      return { supported: true, engineAvailable: true };
+    if (method === "springInitializrOptions")
+      return {
+        groupId: "com.example",
+        artifactId: "demo",
+        bootVersion: {
+          default: "4.2.1",
+          values: [{ id: "4.2.1", name: "4.2.1" }],
+        },
+        javaVersion: { default: "21", values: [{ id: "21", name: "21" }] },
+        dependencies: [],
+        dependencyLimit: 128,
+      };
+    return undefined;
+  });
+  const user = await start(invoke);
+  const sessionDialog = await screen.findByRole("dialog", {
+    name: "新規セッション",
+  });
+  await user.click(
+    within(sessionDialog).getByRole("button", {
+      name: "Spring Initializr で作成",
+    }),
+  );
+  const springDialog = await screen.findByRole("dialog", {
+    name: "Spring Initializr で作成",
+  });
+  const load = within(springDialog).getByRole("button", {
+    name: "作成オプションを読み込む",
+  });
+  expect(invoke).not.toHaveBeenCalledWith("springInitializrOptions");
+  await user.click(load);
+  expect(
+    invoke.mock.calls.filter(([key]) => key === "springInitializrOptions"),
+  ).toEqual([["springInitializrOptions"]]);
+  expect(
+    await within(springDialog).findByRole("combobox", { name: "Spring Boot" }),
+  ).toHaveProperty("value", "4.2.1");
+});
+
+it("Spring プロジェクトの初期コミットを作ってセッションのリポジトリに指定できる", async () => {
+  const invoke = sessionService([], async (method) => {
+    if (method === "springProjectStatus")
+      return { supported: true, engineAvailable: true };
+    if (method === "springInitializrOptions")
+      return {
+        groupId: "com.example",
+        artifactId: "demo",
+        bootVersion: {
+          default: "4.2.1",
+          values: [{ id: "4.2.1", name: "4.2.1" }],
+        },
+        javaVersion: { default: "21", values: [{ id: "21", name: "21" }] },
+        dependencies: [
+          { name: "Web", values: [{ id: "web", name: "Spring Web" }] },
+        ],
+        dependencyLimit: 128,
+      };
+    if (method === "chooseSpringProjectParent")
+      return { id: "selected-parent", path: "/projects" };
+    if (method === "createSpringProject")
+      return { kind: "created", path: "/projects/demo" };
+    throw Error(method);
+  });
+  const user = await start(invoke);
+  const initial = within(
+    await screen.findByRole("dialog", { name: "新規セッション" }),
+  );
+  await user.click(
+    initial.getByRole("button", { name: "Spring Initializr で作成" }),
+  );
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Spring Initializr で作成" }),
+  );
+  await user.click(
+    dialog.getByRole("button", { name: "作成オプションを読み込む" }),
+  );
+  await user.click(
+    await dialog.findByRole("button", { name: "親フォルダーを選択" }),
+  );
+  expect(dialog.getByText("/projects/demo", { exact: true })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "createSpringProject",
+    expect.anything(),
+  );
+  await user.click(
+    dialog.getByRole("button", { name: "作成して初期コミット" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("createSpringProject", {
+    artifactId: "demo",
+    groupId: "com.example",
+    bootVersion: "4.2.1",
+    javaVersion: "21",
+    dependencies: [],
+    parentId: "selected-parent",
+  });
+  await user.click(
+    await dialog.findByRole("button", { name: "新規セッションに使う" }),
+  );
+  const ready = within(
+    await screen.findByRole("dialog", { name: "新規セッション" }),
+  );
+  expect(ready.getByRole("textbox", { name: "Git リポジトリ" })).toHaveProperty(
+    "value",
+    "/projects/demo",
+  );
+});

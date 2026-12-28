@@ -15,6 +15,7 @@ const labels = new Map(
     "Run tasks": "ビルド・テスト",
     "Spring cron preview": "Spring cron の実行予定",
     "Create Flyway SQL": "Flyway SQL を作成",
+    "Create with Spring Initializr": "Spring Initializr で作成",
     "Inspect Docker Compose configuration": "Docker Compose の実効構成",
     "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",

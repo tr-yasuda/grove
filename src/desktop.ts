@@ -154,11 +154,22 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
           properties: ["openDirectory"],
         })
       ).filePaths[0],
+    chooseSpringProjectParent: async () => {
+      const selection = await dialog.showOpenDialog(win, {
+        title: dialogText("Spring プロジェクトの親フォルダーを選択"),
+        buttonLabel: dialogText("選択"),
+        properties: ["openDirectory"],
+      });
+      const path = selection.filePaths[0];
+      if (!selection.canceled && path)
+        return service.springProjects.choose(path);
+    },
     terminal: terminals.attach.bind(terminals),
     input: terminals.input.bind(terminals),
     terminalDrained: terminals.acknowledge.bind(terminals),
   };
   const pendingMutations = new Set<Promise<unknown>>();
+  const springProjects = new Set<Promise<unknown>>();
   ipcMain.handle("grove", (event, key: unknown, ...args: unknown[]) => {
     if (event.senderFrame !== wc.mainFrame || event.senderFrame.url !== url)
       throw Error("無効なリクエストです。");
@@ -166,6 +177,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     if (
       (key === "write" ||
         key === "createFlywaySql" ||
+        key === "createSpringProject" ||
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
@@ -196,7 +208,11 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
       result instanceof Promise
     ) {
       pendingMutations.add(result);
-      const release = () => pendingMutations.delete(result);
+      if (key === "createSpringProject") springProjects.add(result);
+      const release = () => {
+        pendingMutations.delete(result);
+        springProjects.delete(result);
+      };
       void result.then(release, release);
     }
     return result;
@@ -216,6 +232,16 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     vitePreviews.active ||
     service.hasActiveReviewCoverage;
   win.on("close", (e) => {
+    if (!confirmedCrashClose && springProjects.size) {
+      e.preventDefault();
+      dialog.showMessageBoxSync(win, {
+        type: "info",
+        message: dialogText(
+          "Spring プロジェクトの作成結果を確認してから終了してください。",
+        ),
+      });
+      return;
+    }
     const running = hasRunningTasks();
     discardKnownOutcomes = !running && service.hasPendingOutcomes;
     if (
@@ -240,6 +266,17 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   wc.on("render-process-gone", (_, details) => {
     resetRendererRequests();
     if (win.isDestroyed() || details.reason === "clean-exit") return;
+    if (springProjects.size) {
+      dialog.showMessageBoxSync(win, {
+        type: "error",
+        message: dialogText(
+          "Spring プロジェクトを作成中です。画面を再読み込みして、作成結果を確認してください。",
+        ),
+        buttons: [dialogText("画面を再読み込み")],
+      });
+      void win.loadURL(url);
+      return;
+    }
     const running = hasRunningTasks();
     const choice = dialog.showMessageBoxSync(win, {
       type: "error",
