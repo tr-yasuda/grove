@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ownsLocalInspector as ownsLoopbackListener } from "../../platform/inspectorOwner.ts";
 import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
 import { nodeSearchPath } from "../nodeRun/target.ts";
@@ -26,7 +26,7 @@ function childEnvironment(cwd: string) {
 
 export function startViteTransport(
   target: VitePreviewTarget,
-  disconnected: () => void,
+  disconnected: (failure: "exited" | "socketTimeout") => void,
 ) {
   const browserKey = randomUUID();
   const guardian = fork(
@@ -44,7 +44,9 @@ export function startViteTransport(
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     },
   );
-  const handoff = previewSocketHandoff(guardian);
+  const handoff = previewSocketHandoff(guardian, () =>
+    failTransport("socketTimeout"),
+  );
   const canceled = new AbortController();
   let closing = false;
   let readyForBrowser = false;
@@ -71,11 +73,15 @@ export function startViteTransport(
   const guardianClosed = new Promise<void>((resolve) =>
     guardian.once("close", () => resolve()),
   );
-  function lostChild() {
+  function failTransport(failure: "exited" | "socketTimeout") {
+    if (canceled.signal.aborted) return;
     handoff.close();
     canceled.abort();
     killGroup();
-    if (!closing) disconnected();
+    if (!closing) disconnected(failure);
+  }
+  function lostChild() {
+    failTransport("exited");
   }
   guardian.once("error", lostChild);
   guardian.once("exit", lostChild);
@@ -121,15 +127,26 @@ export function startViteTransport(
       if (
         message?.kind !== "ready" ||
         typeof message.base !== "string" ||
+        typeof message.root !== "string" ||
+        !isAbsolute(message.root) ||
         closing ||
         !guardian.connected
       )
         throw Error("Vite の起動を確認できません。");
       const url = new URL(message.base, origin);
-      if (url.origin !== origin || url.username || url.password)
+      const root = resolve(message.root);
+      const fromWorktree = relative(target.cwd, root);
+      if (
+        fromWorktree === ".." ||
+        fromWorktree.startsWith(`..${sep}`) ||
+        isAbsolute(fromWorktree) ||
+        url.origin !== origin ||
+        url.username ||
+        url.password
+      )
         throw Error("Vite の表示先が作業ツリーの待ち受けと一致しません。");
       readyForBrowser = true;
-      return { origin, url: url.href, browserKey };
+      return { origin, url: url.href, browserKey, cwd: target.cwd, root };
     },
   );
 
