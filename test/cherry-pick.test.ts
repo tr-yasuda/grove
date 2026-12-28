@@ -185,3 +185,24 @@ test("比較前または比較後に置換参照を見つけると新規作業�
   assert.equal(service.api.list().length, 1);
   assert.equal(git("replace", "--list"), base);
 });
+
+test("Git の履歴走査で親が1つに見えてもマージコミットを取り込めない", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createCherryPickFixture();
+  onTestFinished(fixture.close);
+  const { base, git, repo, service } = fixture;
+  git("merge", "--no-ff", "-qm", "Merge rates", "incoming");
+  const merge = git("rev-parse", "HEAD");
+  const gitInfo = join(repo, ".git", "info");
+  await mkdir(gitInfo, { recursive: true });
+  git("config", "advice.graftFileDeprecated", "false");
+  await writeFile(join(gitInfo, "grafts"), merge + " " + base + "\n");
+  assert.equal(
+    git("rev-list", "--max-count=1", "--parents", merge, "--"),
+    merge + " " + base,
+  );
+  await assert.rejects(fixture.preview(merge), /親が1つ/);
+  assert.equal(service.api.list().length, 1);
+  assert.deepEqual(service.api.pendingSessions(), []);
+});

@@ -1,19 +1,18 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { call, type Change } from "../../shared/bridge.ts";
-import { english, ja, tr } from "../../shared/ja.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { call } from "../../shared/bridge.ts";
+import { ja, tr } from "../../shared/ja.ts";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { editorError } from "../editor/editorStyles.ts";
-import { compareGitCommits, isCompositionKey } from "../settings/keyboard.ts";
+import { compareGitCommits } from "../settings/keyboard.ts";
 import { CherryPickConfirmation } from "./CherryPickConfirmation.tsx";
-import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
+import { GitCommitHistory, commitHistoryTitle } from "./GitCommitHistory.tsx";
+import { GitComparisonFiles, type Comparison } from "./GitComparisonFiles.tsx";
+import {
+  RevisionChoice,
+  revisionSelection,
+  type RefChoice,
+} from "./GitRevisionChoice.tsx";
 
-const GitRevisionDiff = lazy(async () => {
-  if (!english) await import("monaco-editor/nls/lang/ja.js");
-  return { default: (await import("./GitRevisionDiff.tsx")).GitRevisionDiff };
-});
-
-type RefChoice = { value: string; oid: string };
-type Comparison = Awaited<ReturnType<typeof call<"gitRevisionComparison">>>;
 type ComparisonState =
   | { loading: true }
   | {
@@ -21,14 +20,6 @@ type ComparisonState =
       cherryPick?: { base: string; token: string; subject: string };
     }
   | { error: "compare" | "parent" | "replacements" };
-
-const fieldStyle =
-  "w-full max-w-full min-w-0 rounded border border-grove-line bg-grove-dark p-1.5";
-const refGroups = [
-  ["refs/heads/", tr("ローカルブランチ", "Local branches")],
-  ["refs/remotes/", tr("リモート追跡ブランチ", "Remote-tracking branches")],
-  ["refs/tags/", tr("タグ", "Tags")],
-];
 
 export function GitRevisionComparison({
   session,
@@ -50,20 +41,24 @@ export function GitRevisionComparison({
   const [before, setBefore] = useState<RefChoice>({ value: "oid", oid: base });
   const [after, setAfter] = useState<RefChoice>({ value: "HEAD", oid: "" });
   const [refs, setRefs] = useState<string[] | "error">();
+  const [history, showHistory] = useState(false);
   const [filter, setFilter] = useState("");
   const [result, setResult] = useState<ComparisonState>();
   const [confirming, setConfirming] = useState(false);
   const [parentMode, showParentMode] = useState(false);
   const previewToken = useRef<string>(undefined);
+  const requestInFlight = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterHistory = useRef(false);
   const parentCompare = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
   const comparison = result && "comparison" in result ? result : undefined;
+  const cherryPick = comparison?.cherryPick;
   const active = useDialogLifetime();
   const pending = result !== undefined && "loading" in result;
   const availableRefs = refs === "error" ? undefined : refs;
-  const beforeSelection =
-    before.value === "oid" ? before.oid.trim() : before.value;
-  const afterSelection = after.value === "oid" ? after.oid.trim() : after.value;
+  const beforeSelection = revisionSelection(before);
+  const afterSelection = revisionSelection(after);
 
   useEffect(() => {
     let current = true;
@@ -77,10 +72,9 @@ export function GitRevisionComparison({
     );
     return () => {
       current = false;
-      if (previewToken.current)
-        void call("cancelCherryPick", session, previewToken.current).catch(
-          () => {},
-        );
+      const token = previewToken.current;
+      previewToken.current = undefined;
+      if (token) void call("cancelCherryPick", session, token).catch(() => {});
     };
   }, [session]);
 
@@ -91,16 +85,29 @@ export function GitRevisionComparison({
     }
   }, [confirming]);
 
+  useLayoutEffect(() => {
+    if (!history && focusAfterHistory.current) {
+      focusAfterHistory.current = false;
+      heading.current?.focus();
+    }
+  }, [history]);
+
   function clearPreview() {
-    if (!previewToken.current) return;
-    void call("cancelCherryPick", session, previewToken.current).catch(
-      () => {},
-    );
+    const token = previewToken.current;
     previewToken.current = undefined;
+    if (token) void call("cancelCherryPick", session, token).catch(() => {});
   }
 
   async function compare() {
-    if (pending || !beforeSelection || !afterSelection) return;
+    if (
+      requestInFlight.current ||
+      history ||
+      confirming ||
+      !beforeSelection ||
+      !afterSelection
+    )
+      return;
+    requestInFlight.current = true;
     clearPreview();
     setResult({ loading: true });
     try {
@@ -113,11 +120,14 @@ export function GitRevisionComparison({
       if (active.current) setResult({ comparison });
     } catch {
       if (active.current) setResult({ error: "compare" });
+    } finally {
+      requestInFlight.current = false;
     }
   }
 
-  async function compareWithParent() {
-    if (pending || !afterSelection) return;
+  async function compareWithParent(selection: string) {
+    if (requestInFlight.current || confirming || !selection) return;
+    requestInFlight.current = true;
     clearPreview();
     showParentMode(true);
     const token = crypto.randomUUID();
@@ -127,10 +137,10 @@ export function GitRevisionComparison({
       const preview = await call(
         "previewCherryPick",
         session,
-        afterSelection,
+        selection,
         token,
       );
-      if (!active.current) return;
+      if (!active.current || previewToken.current !== token) return;
       if (preview.status === "replacements")
         setResult({ error: preview.status });
       else {
@@ -140,7 +150,10 @@ export function GitRevisionComparison({
         });
       }
     } catch {
-      if (active.current) setResult({ error: "parent" });
+      if (active.current && previewToken.current === token)
+        setResult({ error: "parent" });
+    } finally {
+      requestInFlight.current = false;
     }
   }
 
@@ -154,21 +167,34 @@ export function GitRevisionComparison({
     >
       <header className="flex min-w-0 items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="m-0 text-sm font-semibold">{ja(compareGitCommits)}</h2>
+          <h2 ref={heading} tabIndex={-1} className="m-0 text-sm font-semibold">
+            {ja(compareGitCommits)}
+          </h2>
           <div className="ellipsis text-xs text-grove-dim" title={repository}>
             {repository}
           </div>
         </div>
-        <button type="button" className="shrink-0" onClick={close}>
-          {tr("閉じる", "Close")}
-        </button>
+        <div className="flex shrink-0 flex-wrap justify-end gap-1">
+          <button
+            type="button"
+            disabled={pending || confirming}
+            onClick={() => {
+              if (!requestInFlight.current) showHistory(true);
+            }}
+          >
+            {commitHistoryTitle}
+          </button>
+          <button type="button" onClick={close}>
+            {tr("閉じる", "Close")}
+          </button>
+        </div>
       </header>
-      {confirming && comparison?.cherryPick ? (
+      {confirming && comparison && cherryPick ? (
         <CherryPickConfirmation
           session={session}
           sessionName={sessionName}
           commit={comparison.comparison.after}
-          {...comparison.cherryPick}
+          {...cherryPick}
           back={() => {
             clearPreview();
             setResult({ comparison: comparison.comparison });
@@ -184,7 +210,7 @@ export function GitRevisionComparison({
             className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
             onSubmit={(event) => {
               event.preventDefault();
-              if (parentMode) void compareWithParent();
+              if (parentMode) void compareWithParent(afterSelection);
               else void compare();
             }}
           >
@@ -210,6 +236,7 @@ export function GitRevisionComparison({
               oidLabel={tr("比較先のコミット ID", "Target commit ID")}
               choice={after}
               setChoice={(choice) => {
+                if (requestInFlight.current) return;
                 if (parentMode) setResult(undefined);
                 clearPreview();
                 setAfter(choice);
@@ -223,6 +250,7 @@ export function GitRevisionComparison({
                   type="button"
                   disabled={pending}
                   onClick={() => {
+                    if (requestInFlight.current) return;
                     clearPreview();
                     setResult(undefined);
                     showParentMode(false);
@@ -245,7 +273,7 @@ export function GitRevisionComparison({
                 ref={parentCompare}
                 className="border border-grove-line"
                 disabled={pending || !afterSelection}
-                onClick={() => void compareWithParent()}
+                onClick={() => void compareWithParent(afterSelection)}
               >
                 {tr("親と比較する", "Compare with parent")}
               </button>
@@ -287,11 +315,17 @@ export function GitRevisionComparison({
           )}
           {comparison && (
             <>
-              {comparison.cherryPick && (
+              {cherryPick && (
                 <button
                   type="button"
                   className="self-end border border-grove-line text-grove-green"
-                  onClick={() => setConfirming(true)}
+                  onClick={() => {
+                    if (
+                      !requestInFlight.current &&
+                      previewToken.current === cherryPick.token
+                    )
+                      setConfirming(true);
+                  }}
                 >
                   {tr(
                     "新規セッションに取り込む",
@@ -299,10 +333,14 @@ export function GitRevisionComparison({
                   )}
                 </button>
               )}
-              <ComparisonFiles
+              <GitComparisonFiles
                 session={session}
                 comparison={comparison.comparison}
-                parentMode={parentMode}
+                baseLabel={
+                  parentMode
+                    ? tr("第1親コミット", "First parent commit")
+                    : undefined
+                }
                 filter={filter}
                 setFilter={setFilter}
               />
@@ -310,205 +348,20 @@ export function GitRevisionComparison({
           )}
         </>
       )}
-    </section>
-  );
-}
-
-function RevisionChoice({
-  label,
-  oidLabel,
-  choice,
-  setChoice,
-  refs,
-  pending,
-}: {
-  label: string;
-  oidLabel: string;
-  choice: RefChoice;
-  setChoice: (choice: RefChoice) => void;
-  refs?: string[];
-  pending: boolean;
-}) {
-  return (
-    <div className="grid min-w-0 gap-1">
-      <label className="grid min-w-0 gap-1">
-        <span>{label}</span>
-        <select
-          className={fieldStyle}
-          disabled={pending}
-          value={choice.value}
-          onChange={(event) =>
-            setChoice({ ...choice, value: event.target.value })
-          }
-        >
-          <option value="oid">{tr("コミット ID", "Commit ID")}</option>
-          <option value="HEAD">
-            {tr("セッションの HEAD", "Session HEAD")}
-          </option>
-          {refGroups.map(([prefix, groupLabel]) => {
-            const options = refs?.filter((name) => name.startsWith(prefix));
-            return options?.length ? (
-              <optgroup key={prefix} label={groupLabel}>
-                {options.map((name) => (
-                  <option key={name} value={name}>
-                    {name.slice(prefix.length)}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null;
-          })}
-        </select>
-      </label>
-      {choice.value === "oid" && (
-        <input
-          aria-label={oidLabel}
-          className="m-0 min-w-0 rounded font-mono"
-          spellCheck={false}
-          autoComplete="off"
-          disabled={pending}
-          value={choice.oid}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && isCompositionKey(event.nativeEvent))
-              event.preventDefault();
+      {history && (
+        <GitCommitHistory
+          session={session}
+          initialChoice={afterSelection ? after : undefined}
+          compareForCherryPick={(commit) => {
+            focusAfterHistory.current = true;
+            setAfter({ value: "oid", oid: commit });
+            setFilter("");
+            showHistory(false);
+            void compareWithParent(commit);
           }}
-          onChange={(event) =>
-            setChoice({ ...choice, oid: event.target.value })
-          }
+          close={() => showHistory(false)}
         />
       )}
-    </div>
+    </section>
   );
-}
-
-function ComparisonFiles({
-  session,
-  comparison,
-  parentMode,
-  filter,
-  setFilter,
-}: {
-  session: string;
-  comparison: Comparison;
-  parentMode: boolean;
-  filter: string;
-  setFilter: (filter: string) => void;
-}) {
-  const [selectedPath, selectPath] = useState("");
-  const scope = filter.replace(/^\.\//, "");
-  const directory = scope.endsWith("/") ? scope : scope + "/";
-  const unsupported = comparison.files.flatMap(({ unsupportedLabel }) =>
-    unsupportedLabel ? [unsupportedLabel] : [],
-  );
-  const files = comparison.files.filter(
-    ({ path, oldPath }) =>
-      path !== "" &&
-      (!scope ||
-        scope === "." ||
-        [path, oldPath].some(
-          (candidate) => candidate === scope || candidate.startsWith(directory),
-        )),
-  );
-  const selected = files.find((file) => file.path === selectedPath) ?? files[0];
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-2 text-xs text-grove-dim">
-        <div>
-          {parentMode
-            ? tr("第1親コミット", "First parent commit")
-            : tr("比較元のコミット", "Base commit")}
-          <code className="block wrap-anywhere">{comparison.before}</code>
-        </div>
-        <div>
-          {tr("比較先のコミット", "Target commit")}
-          <code className="block wrap-anywhere">{comparison.after}</code>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 items-start gap-2">
-        <label className="grid min-w-0 gap-1">
-          <span>{tr("ファイルまたはフォルダー", "File or folder")}</span>
-          <input
-            className="m-0 min-w-0 rounded font-mono"
-            value={filter}
-            placeholder="src/"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setFilter(event.target.value)}
-          />
-        </label>
-        {selected && (
-          <label className="grid min-w-0 gap-1">
-            <span>{tr("変更ファイル", "Changed file")}</span>
-            <select
-              className={fieldStyle}
-              value={selected.path}
-              onChange={(event) => selectPath(event.target.value)}
-            >
-              {files.map((file) => (
-                <option key={file.path} value={file.path}>
-                  {changeLabel(file)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
-      {comparison.renameDetectionUnavailable && (
-        <output className="text-grove-dim">
-          {tr(
-            "改名を判定できませんでした。改名されたファイルは追加と削除として表示します。",
-            "Renames couldn’t be detected. Renamed files appear as additions and deletions.",
-          )}
-        </output>
-      )}
-      <UnsupportedPaths paths={unsupported} />
-      {selected ? (
-        <>
-          <div className="max-h-16 overflow-auto text-xs text-grove-dim wrap-anywhere">
-            <code className="whitespace-pre-wrap">{changeLabel(selected)}</code>
-            {selected.modeChange && (
-              <code className="ml-2">
-                {selected.modeChange.before} → {selected.modeChange.after}
-              </code>
-            )}
-          </div>
-          <Suspense fallback={<output>{tr("読み込み中…", "Loading…")}</output>}>
-            <GitRevisionDiff
-              key={selected.path}
-              session={session}
-              before={comparison.before}
-              after={comparison.after}
-              file={selected}
-            />
-          </Suspense>
-        </>
-      ) : comparison.files.length === 0 ? (
-        <output>
-          {tr(
-            "コミット間に差分はありません。",
-            "The commits have no differences.",
-          )}
-        </output>
-      ) : (
-        <output>
-          {tr(
-            "表示できる変更ファイルがありません。",
-            "No displayable changed files match.",
-          )}
-        </output>
-      )}
-    </>
-  );
-}
-
-const statusLabels: Record<string, string> = {
-  A: tr("追加", "Added"),
-  D: tr("削除", "Deleted"),
-  R: tr("改名", "Renamed"),
-  C: tr("コピー", "Copied"),
-  M: tr("変更", "Modified"),
-  T: tr("種類変更", "Type changed"),
-};
-
-function changeLabel({ path, oldPath, status }: Change) {
-  return `${statusLabels[status] ?? status} · ${oldPath === path ? path : `${oldPath} → ${path}`}`;
 }

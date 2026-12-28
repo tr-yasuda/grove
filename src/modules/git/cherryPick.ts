@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { git, gitReadLocal, gitReadLocalText, nulFields } from "./cli.ts";
+import { readCommitParents } from "./commitParents.ts";
 import { withWorktreeLock } from "./serialize.ts";
 import { revision } from "./validation.ts";
 import { assertOwner } from "./worktrees.ts";
@@ -9,16 +10,21 @@ export async function commitParent(
   commit: string,
   signal?: AbortSignal,
 ) {
-  const [selected, parent, ...otherParents] = (
-    await gitReadLocalText(
+  const id = revision(commit);
+  const parents = await readCommitParents(cwd, id, signal);
+  const [parent] = parents;
+  // The sequencer must use the same parent as the approved diff, including with shallow history and grafts.
+  if (
+    parents.length !== 1 ||
+    (await gitReadLocalText(
       cwd,
-      ["rev-list", "--max-count=1", "--parents", revision(commit), "--"],
+      ["rev-list", "--max-count=1", "--parents", id, "--"],
       { signal },
-    )
-  ).split(" ");
-  if (selected !== commit || !parent || otherParents.length)
+    )) !==
+      id + " " + parent
+  )
     throw Error("親が1つあるコミットを指定してください。");
-  return revision(parent);
+  return parent;
 }
 
 export async function replacementRefsPresent(

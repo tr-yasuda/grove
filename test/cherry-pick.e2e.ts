@@ -290,3 +290,156 @@ test("登録が途中で止まった作業ツリーを画面から復旧でき�
   assert.deepEqual(service.api.pendingSessions(), []);
   assert.equal(gitAt(pending.cwd, "rev-parse", "HEAD"), head);
 });
+
+for (const locale of ["ja", "en"]) {
+  test(
+    "履歴で選んだコミットの ID から取り込み用の親比較を開く（" + locale + "）",
+    async (t) => {
+      const label = (japanese: string, english: string) =>
+        locale === "ja" ? japanese : english;
+      const fixture = await createCherryPickFixture();
+      t.after(fixture.close);
+      const { session, service, parent, incoming, base, git, gitAt } = fixture;
+      git("merge", "--no-ff", "-qm", "Merge rates", "incoming");
+      const merge = git("rev-parse", "HEAD");
+      const browser = await launchChromium();
+      t.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: locale === "ja" ? 1050 : 560, height: 780 },
+      });
+      await mountApp(page, service, session.id, locale);
+      await page
+        .getByRole("button", {
+          name: label("Git のコミットを比較", "Compare Git commits"),
+          exact: true,
+        })
+        .click();
+      const comparison = page.getByRole("dialog", {
+        name: label("Git のコミットを比較", "Compare Git commits"),
+      });
+      await comparison
+        .getByRole("combobox", { name: label("比較先", "Target"), exact: true })
+        .selectOption("refs/heads/main");
+      const openHistory = comparison.getByRole("button", {
+        name: label("コミット履歴", "Commit history"),
+      });
+      const history = page.getByRole("dialog", {
+        name: label("コミット履歴", "Commit history"),
+      });
+      const compareSelected = history.getByRole("button", {
+        name: label(
+          "取り込み用に親と比較する",
+          "Compare with parent to cherry-pick",
+        ),
+      });
+      const prepareImport = comparison.getByRole("button", {
+        name: label("新規セッションに取り込む", "Cherry-pick into new session"),
+        exact: true,
+      });
+
+      await openHistory.click();
+      await history.getByRole("button", { name: /Adjust rates/ }).click();
+      await history.getByText(incoming, { exact: true }).waitFor();
+      await history
+        .locator(".modified .view-line")
+        .getByText("Incoming")
+        .waitFor();
+      await screenshot(page, "history-cherry-pick-" + locale + "-history.png");
+      git("update-ref", "refs/heads/main", base, merge);
+      await compareSelected.press("Enter");
+      await history.waitFor({ state: "hidden" });
+      const comparisonHeading = comparison.getByRole("heading", {
+        name: label("Git のコミットを比較", "Compare Git commits"),
+      });
+      assert.equal(
+        await comparisonHeading.evaluate(
+          (heading) => document.activeElement === heading,
+        ),
+        true,
+      );
+      assert.equal(
+        await comparison
+          .getByRole("textbox", {
+            name: label("比較先のコミット ID", "Target commit ID"),
+          })
+          .inputValue(),
+        incoming,
+      );
+      await comparison.getByText(parent, { exact: true }).waitFor();
+      await comparison.getByText(incoming, { exact: true }).waitFor();
+      await comparison
+        .locator(".modified .view-line")
+        .getByText("Incoming")
+        .waitFor();
+      await screenshot(
+        page,
+        "history-cherry-pick-" + locale + "-comparison.png",
+      );
+      await prepareImport.click();
+      await comparison.getByText(base, { exact: true }).waitFor();
+      assert.equal(service.api.list().length, 1);
+      await screenshot(
+        page,
+        "history-cherry-pick-" + locale + "-confirmation.png",
+      );
+      await comparison
+        .getByRole("button", {
+          name: label("取り込みを確定する", "Confirm cherry-pick"),
+          exact: true,
+        })
+        .click();
+      await comparison
+        .getByText(
+          label("コミットを取り込みました。", "Commit cherry-picked."),
+          { exact: true },
+        )
+        .waitFor();
+      const created = service.api.list().find(({ id }) => id !== session.id);
+      assert.ok(created);
+      assert.equal(gitAt(created.cwd, "rev-parse", "HEAD^"), base);
+      assert.match(
+        gitAt(created.cwd, "log", "-1", "--format=%B"),
+        new RegExp(incoming),
+      );
+      assert.equal(
+        await readFile(join(created.cwd, "rates.txt"), "utf8"),
+        "Incoming\n",
+      );
+    },
+  );
+}
+
+test("最初のコミットとマージコミットには履歴からの取り込み操作を表示しない", async (t) => {
+  const fixture = await createCherryPickFixture();
+  t.after(fixture.close);
+  const { session, service, parent, git } = fixture;
+  git("merge", "--no-ff", "-qm", "Merge rates", "incoming");
+  const merge = git("rev-parse", "HEAD");
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await mountApp(page, service, session.id);
+  await page
+    .getByRole("button", { name: "Git のコミットを比較", exact: true })
+    .click();
+  const comparison = page.getByRole("dialog", { name: "Git のコミットを比較" });
+  await comparison
+    .getByRole("combobox", { name: "比較先", exact: true })
+    .selectOption("refs/heads/main");
+  await comparison.getByRole("button", { name: "コミット履歴" }).click();
+  const history = page.getByRole("dialog", { name: "コミット履歴" });
+  const compareSelected = history.getByRole("button", {
+    name: "取り込み用に親と比較する",
+  });
+
+  await history.getByRole("button", { name: /Merge rates/ }).click();
+  await history.getByText(merge, { exact: true }).waitFor();
+  assert.equal(await compareSelected.count(), 0);
+
+  await history.getByRole("button", { name: "履歴に戻る" }).click();
+  await history.getByRole("button", { name: /^base / }).click();
+  await history.getByText(parent, { exact: true }).waitFor();
+  await history.getByText("比較元は空のツリー", { exact: true }).waitFor();
+  assert.equal(await compareSelected.count(), 0);
+  assert.equal(service.api.list().length, 1);
+});

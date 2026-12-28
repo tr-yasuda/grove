@@ -4,7 +4,7 @@ import {
   type CommitImport,
 } from "../git/cherryPick.ts";
 import {
-  compareFixedCommits,
+  compareFixedGitRevisions,
   resolveCommit,
 } from "../git/revisionComparison.ts";
 import { gitReadLocalText } from "../git/cli.ts";
@@ -61,7 +61,7 @@ export class CherryPick {
     ]);
     const parent = await commitParent(source.cwd, commit, signal);
     const [comparison, subject] = await Promise.all([
-      compareFixedCommits(source.cwd, parent, commit, signal),
+      compareFixedGitRevisions(source.cwd, parent, commit, { signal }),
       gitReadLocalText(
         source.cwd,
         ["log", "-1", "--format=%s", "--no-show-signature", commit, "--"],
