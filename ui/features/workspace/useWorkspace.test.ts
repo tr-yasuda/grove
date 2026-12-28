@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as submission from "../activity/useSubmission.ts";
 
 import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { createHash, webcrypto } from "node:crypto";
@@ -355,6 +356,22 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
   expect(canUnload()).toBe(true);
   await navigate("alpha");
   expect(result.current.id).toBe("alpha");
+});
+
+it("別のセッションに未確定の依頼文がある間は終了や再読み込みを止める", async () => {
+  await openTwoReviews();
+  const unsaved = vi
+    .spyOn(submission, "hasUnsavedPromptDrafts")
+    .mockReturnValue(true);
+  const canUnload = () =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  try {
+    expect(canUnload()).toBe(false);
+    unsaved.mockReturnValue(false);
+    expect(canUnload()).toBe(true);
+  } finally {
+    unsaved.mockRestore();
+  }
 });
 
 it("SHAを指定した比較は、未保存の編集を破棄する許可を得た後だけ選択する", async () => {

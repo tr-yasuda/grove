@@ -115,6 +115,15 @@ export function useWorkspaceKeys({
       const pressedChord = chord(event);
       const multiCursorKey =
         editorHost && multiCursorBindings.has(pressedChord);
+      const fileShortcut =
+        event.metaKey === mac &&
+        event.ctrlKey !== mac &&
+        editorHost?.classList.contains("gc-file-host");
+      const postfixShortcut =
+        fileShortcut &&
+        event.altKey &&
+        !event.shiftKey &&
+        event.key === "Enter";
       if (
         composing ||
         editorHost?.hasAttribute("data-editor-composing") ||
@@ -123,7 +132,7 @@ export function useWorkspaceKeys({
         clearShiftPair();
         // A composing key can reach Monaco with a regular keyCode. Leave its
         // default action to the IME so Escape can still dismiss the candidate.
-        if (multiCursorKey) event.stopPropagation();
+        if (multiCursorKey || postfixShortcut) event.stopPropagation();
         return;
       }
       if (modal || independentDialog()) {
@@ -138,10 +147,6 @@ export function useWorkspaceKeys({
         clearShiftPair();
       else if (!event.repeat) shiftOnly = true;
       if (editorHost && !event.defaultPrevented) {
-        const fileShortcut =
-          event.metaKey === mac &&
-          event.ctrlKey !== mac &&
-          editorHost.classList.contains("gc-file-host");
         const snippetShortcut =
           fileShortcut && event.altKey && !event.shiftKey && event.key === " ";
         const outlineShortcut =
@@ -155,7 +160,7 @@ export function useWorkspaceKeys({
               ?.querySelector<HTMLButtonElement>("button[data-file-outline]")
           : undefined;
         const command =
-          multiCursorKey || outline || snippetShortcut
+          multiCursorKey || outline || snippetShortcut || postfixShortcut
             ? assignedCommand(event)
             : undefined;
         if (command || outline) {

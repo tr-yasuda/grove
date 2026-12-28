@@ -1,3 +1,4 @@
+import type { SymbolRenameRequest } from "../../../src/modules/workspace/symbolRenamePlan.ts";
 import type { SymbolSourceVersion } from "../../../src/modules/editor/symbolSourceFiles.ts";
 import type { SymbolConfigVersion } from "../../../src/modules/editor/symbolConfigFiles.ts";
 
@@ -28,6 +29,14 @@ export type SymbolProjectRequest = {
 } & (
   | { lookup: "definition" | "references"; offset: number }
   | { lookup: "diagnostics" }
+  | { lookup: "jsxAttributes"; offset: number }
+  | {
+      lookup: "rename";
+      offset: number;
+      name: string;
+      sourceVersion: string;
+      configPaths: readonly string[];
+    }
 );
 
 export type ProjectDiagnostic = {
@@ -38,6 +47,14 @@ export type ProjectDiagnostic = {
   length?: number;
   unnecessary?: boolean;
   deprecated?: boolean;
+};
+
+export type JsxAttributeCompletion = {
+  name: string;
+  detail: string;
+  documentation: string;
+  sortText: string;
+  replacementSpan?: { start: number; length: number };
 };
 
 export type SymbolLocation = {
@@ -63,12 +80,34 @@ export type SymbolProjectResult =
       missingSources: readonly string[];
       diagnostics: ProjectDiagnostic[];
     }
+  | {
+      status: "jsxAttributes";
+      versions: SymbolConfigVersion[];
+      sources: SymbolSourceVersion[];
+      missingSources: readonly string[];
+      completions: JsxAttributeCompletion[];
+    }
+  | {
+      status: "rename";
+      configPath: string;
+      files: SymbolRenameRequest["files"];
+      versions: SymbolConfigVersion[];
+      sources: SymbolSourceVersion[];
+    }
   | ((
       | { status: "invalidConfig"; path: string }
       | { status: "outsideWorktree"; path: string }
       | { status: "tooLarge"; path: string }
       | { status: "membershipUnknown"; path: string }
-      | { status: "analysisFailed" }
+      | {
+          status:
+            | "analysisFailed"
+            | "renameUnavailable"
+            | "renameInvalidName"
+            | "renameConflict"
+            | "renameProperty"
+            | "renameOutsideProject";
+        }
     ) & {
       versions?: SymbolConfigVersion[];
       sources?: SymbolSourceVersion[];

@@ -70,6 +70,7 @@ import {
 import { resourceBundleReport } from "../resourceBundles/report.ts";
 import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
+import { flywaySqlApi } from "../flyway/api.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
@@ -134,6 +135,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const flyway = flywaySqlApi(
+    queuedRead,
+    (id) => !busy(id) && !store.get(id).archived,
+  );
   function cancelScan(
     kind: keyof typeof activeScans,
     id: string,
@@ -200,6 +205,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           ({ key, mode, command }) => ({ key, mode, command }),
         ),
       ),
+    ...flyway.api,
     jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
@@ -483,5 +489,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return { before, after };
     },
   };
-  return { api, cancelAngularScans, shutdownAngularScans };
+  return {
+    api,
+    resetFlywaySqlPreviews: flyway.reset,
+    cancelAngularScans,
+    shutdownAngularScans,
+  };
 }

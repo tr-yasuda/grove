@@ -23,6 +23,7 @@ import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
 import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
+import { hasUnsavedPromptDrafts } from "../activity/useSubmission.ts";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
 import { useDesktopOpen } from "./useDesktopOpen.ts";
@@ -287,7 +288,8 @@ export function useWorkspace(scratchOpen = false) {
         );
     });
     const preventLoss = (event: BeforeUnloadEvent) => {
-      if (dirty.current || saving.current) event.preventDefault();
+      if (dirty.current || saving.current || hasUnsavedPromptDrafts())
+        event.preventDefault();
     };
     window.addEventListener("beforeunload", preventLoss);
     return () => {
@@ -514,6 +516,7 @@ export function useWorkspace(scratchOpen = false) {
   );
 
   const pendingLocationRecords = useRef(new Map<string, Promise<void>>());
+  const focusEditor = useRef<(() => void) | null>(null);
   const readEditorPosition = useRef<(() => EditorPoint | undefined) | null>(
     null,
   );
@@ -928,10 +931,14 @@ export function useWorkspace(scratchOpen = false) {
     )
       return current;
   }
-  function worktreeFilesChanged(paths: string[]) {
-    if (editing && current && paths.includes(current)) reloadPreview();
+  function worktreeFilesChanged(paths: string[], onReloaded?: () => void) {
+    const reloading =
+      editing && current && paths.includes(current)
+        ? reloadPreview(onReloaded)
+        : undefined;
     requestedInspection.current = { sessionId: id };
     invalidateGit((version) => version + 1);
+    return reloading;
   }
   function refreshChanges() {
     reloadPreview();
@@ -997,6 +1004,18 @@ export function useWorkspace(scratchOpen = false) {
       projectFiles: editing ? meta?.files : undefined,
       projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
+      renameWorkspace:
+        editing && selectedSession && !selectedSession.archived
+          ? {
+              worktree: selectedSession.cwd,
+              editedPath,
+              filesChanged: (paths: string[]) =>
+                worktreeFilesChanged(paths, () => {
+                  if (document.activeElement === document.body)
+                    focusEditor.current?.();
+                }),
+            }
+          : undefined,
       preview,
       previewReady,
       key,
@@ -1059,6 +1078,7 @@ export function useWorkspace(scratchOpen = false) {
           : undefined,
       openWorktreeLocation,
       readEditorPosition,
+      focusEditor,
       hasUnsupportedChanges: unsupportedChanges.length > 0,
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,

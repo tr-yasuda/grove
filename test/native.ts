@@ -18,6 +18,8 @@ for (const journey of [
   "sqlite-snapshot-native.ts",
   "java-run-native.ts",
   "cli-open-native.ts",
+  "flyway-migrations-native.ts",
+  "prompt-delivery-native.ts",
   ...(process.platform === "linux" ? ["vite-preview-native.ts"] : []),
 ]) {
   execFileSync(

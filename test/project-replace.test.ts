@@ -722,3 +722,114 @@ it("作業ツリーを移動したあとも退避した本文を現在のファ�
     current: undefined,
   });
 });
+
+it("改名で離れたすべての箇所を見せ、未変更の依存先が変わったら一件も書き込まない", async (context) => {
+  const {
+    service: { api },
+    session: { id, cwd },
+  } = await replacementSession(context);
+  const path = "source.ts";
+  const dependency = "dependency.ts";
+  const original = `\uFEFFconst oldName = 1; /* ${" ".repeat(1100)} */ oldName;\r\n`;
+  writeFileSync(join(cwd, path), original);
+  writeFileSync(join(cwd, dependency), "export {};\n");
+  writeFileSync(join(cwd, "tsconfig.json"), "{}");
+  const [inventory, config, source, related] = await Promise.all([
+    api.symbolRenameInventory(id),
+    api.readSymbolConfig(id, "tsconfig.json"),
+    api.readSymbolSource(id, path),
+    api.readSymbolSource(id, dependency),
+  ]);
+  if (
+    config.status !== "file" ||
+    source.status !== "file" ||
+    related.status !== "file"
+  )
+    throw Error("改名の対象と設定を読み込めませんでした。");
+  const edits = [...original.matchAll(/oldName/g)].map(({ index }) => ({
+    start: index,
+    before: "oldName",
+    after: "newName",
+  }));
+  const input = {
+    inventory: inventory.version,
+    configs: [{ path: "tsconfig.json", version: config.version }],
+    sources: [
+      { path, version: source.version },
+      { path: dependency, version: related.version },
+    ],
+    files: [{ path, edits }],
+  };
+  const plan = await api.previewSymbolRename(id, input);
+  expect(plan.files).toMatchObject([
+    {
+      path,
+      changes: [
+        {
+          line: 1,
+          column: edits[0].start + 1,
+          before: expect.stringContaining("const oldName"),
+          after: expect.stringContaining("const newName"),
+          count: 1,
+        },
+        {
+          line: 1,
+          column: edits[1].start + 1,
+          before: expect.stringContaining("*/ oldName;"),
+          after: expect.stringContaining("*/ newName;"),
+          count: 1,
+        },
+      ],
+    },
+  ]);
+  writeFileSync(join(cwd, dependency), "export const later = 2;\n");
+  expect(await api.applySymbolRename(id, plan.key)).toEqual({
+    status: "stale",
+  });
+  expect(readFileSync(join(cwd, path), "utf8")).toBe(original);
+  expect(await api.textReplacementStatus(id)).toBeUndefined();
+
+  const current = await api.readSymbolSource(id, dependency);
+  if (current.status !== "file") throw Error("依存先を読み込めませんでした。");
+  const refreshed = await api.previewSymbolRename(id, {
+    ...input,
+    sources: [
+      { path, version: source.version },
+      { path: dependency, version: current.version },
+    ],
+  });
+  const receipt = await api.applySymbolRename(id, refreshed.key);
+  if (receipt.status !== "recorded" || !receipt.result.files[0].restoreKey)
+    throw Error("改名結果を復元記録で確認できません。");
+  expect(receipt.result.files[0]).toMatchObject({ path, state: "applied" });
+  expect(readFileSync(join(cwd, path), "utf8")).toBe(
+    original.replaceAll("oldName", "newName"),
+  );
+  await api.restoreTextReplacement(
+    id,
+    refreshed.key,
+    receipt.result.files[0].restoreKey,
+  );
+  expect(readFileSync(join(cwd, path), "utf8")).toBe(original);
+
+  const restored = await api.readSymbolSource(id, path);
+  if (restored.status !== "file")
+    throw Error("復元したファイルを読み込めませんでした。");
+  const beforeMove = await api.previewSymbolRename(id, {
+    ...input,
+    sources: [
+      { path, version: restored.version },
+      { path: dependency, version: current.version },
+    ],
+  });
+  renameSync(cwd, cwd + "-moved");
+  expect(await api.applySymbolRename(id, beforeMove.key)).toEqual({
+    status: "notStarted",
+  });
+  expect(readFileSync(join(cwd + "-moved", path), "utf8")).toBe(original);
+  expect((await api.textReplacementStatus(id))?.key).toBe(refreshed.key);
+  renameSync(cwd + "-moved", cwd);
+  expect(await api.applySymbolRename(id, beforeMove.key)).toEqual({
+    status: "stale",
+  });
+});

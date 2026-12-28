@@ -30,6 +30,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
@@ -63,6 +64,7 @@ import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   compareGitCommits,
+  createFlywaySql,
   restoreBindings,
   scratchNotes,
   shortcuts,
@@ -247,7 +249,10 @@ function App() {
   }
 
   const replacementInProgress = useRef(false);
+  const flywayWritingSession = useRef<string | undefined>(undefined);
   function closeModal() {
+    if (modal === createFlywaySql && flywayWritingSession.current === id)
+      return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
   }
@@ -800,6 +805,32 @@ function App() {
                   "Choose an active session.",
                 )}
               </section>
+            )
+          ) : modal === createFlywaySql ? (
+            selectedSession && !selectedSession.archived ? (
+              <FlywaySqlPanel
+                key={id}
+                session={id}
+                initialFolder={dir.replace(/\/$/, "") || "."}
+                close={closeModal}
+                onWriting={(writing) => {
+                  if (writing) flywayWritingSession.current = id;
+                  else if (flywayWritingSession.current === id)
+                    flywayWritingSession.current = undefined;
+                }}
+                created={(path, open) => {
+                  worktreeFilesChanged([path]);
+                  if (open) openView(true, path);
+                }}
+                open={(path) => openView(true, path)}
+              />
+            ) : (
+              <p className="dialog max-w-[calc(100vw-1rem)]">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </p>
             )
           ) : modal === "Spring cron preview" ? (
             <SpringCronPanel close={closeModal} />

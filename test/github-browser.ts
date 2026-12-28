@@ -142,6 +142,7 @@ try {
     async (key: string, ...args: unknown[]) => {
       if (
         key === "run" ||
+        key === "submitPrompt" ||
         (key === "githubExecute" && !allowWrites) ||
         key === "githubCreate"
       ) {
@@ -179,6 +180,9 @@ try {
   const prompt = renderer.getByRole("textbox", {
     name: /^(Codex への依頼|Request for Codex)$/,
   });
+  const restoredPrompt = prompt.and(
+    renderer.locator('[data-draft-save-state="saved"]'),
+  );
   for (const [name, draft] of [
     [secondary, otherDraft],
     [primary, initialDraft],
@@ -332,12 +336,14 @@ try {
   await sessionItem(secondary)
     .and(sessionList.locator('[aria-current="true"]'))
     .waitFor();
+  await restoredPrompt.waitFor();
   assert.equal(await prompt.inputValue(), otherDraft);
   assert.doesNotMatch(await sessionItem(secondary).innerText(), /#12\b/);
   await sessionItem(primary).click();
   await sessionItem(primary)
     .and(sessionList.locator('[aria-current="true"]'))
     .waitFor();
+  await restoredPrompt.waitFor();
   assert.equal(await prompt.inputValue(), resultingDraft);
 
   await renderer.getByTestId("settings").click();
@@ -345,7 +351,7 @@ try {
     .getByRole("combobox", { name: "言語 / Language" })
     .selectOption("en");
   await renderer.waitForFunction(() => document.documentElement.lang === "en");
-  await prompt.waitFor();
+  await restoredPrompt.waitFor();
   assert.equal(await prompt.inputValue(), resultingDraft);
   await openGitHub.click();
   await pullHeading.waitFor();

@@ -219,6 +219,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     usageHistory: [sessionId, -1],
     history: [-1],
     run: [sessionId, "private prompt", [1]],
+    submitPrompt: [sessionId, "private prompt", "invalid receipt"],
+    promptAccepted: [sessionId, "invalid receipt"],
     retryOutcome: [],
     interrupt: [sessionId, true],
     answer: [sessionId, "approval", { allow: true }],
@@ -273,6 +275,21 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshot: [sessionId, "../other.sqlite"],
     sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
+    symbolRenameInventory: [""],
+    previewSymbolRename: [
+      sessionId,
+      {
+        inventory: comment.target,
+        configs: [{ path: "tsconfig.json", version: comment.target }],
+        sources: [{ path: "main.ts", version: comment.target }],
+        files: [
+          {
+            path: "../outside.ts",
+            edits: [{ start: 0, before: "a", after: "b" }],
+          },
+        ],
+      },
+    ],
     previewTextReplacement: [
       sessionId,
       {
@@ -289,6 +306,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     applyTextReplacement: [sessionId, "bad key"],
+    applySymbolRename: [sessionId, "bad key"],
     textReplacementStatus: [""],
     cancelTextReplacementPreview: [sessionId, "bad key"],
     readTextReplacementBackup: [sessionId, "bad batch", "bad file"],
@@ -311,6 +329,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelAngularRelatedFiles: [sessionId, "bad-token"],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
+    listFlywayCallbackEvents: [sessionId],
+    previewFlywaySql: [
+      sessionId,
+      { kind: "versioned", folder: ".", version: 2, description: "orders" },
+    ],
+    createFlywaySql: [sessionId, "bad evidence"],
+    cancelFlywaySqlPreview: [sessionId, "bad evidence"],
     indentation: [sessionId, ".git/index"],
     image: [sessionId, false],
     bytecode: [sessionId, []],
@@ -454,6 +479,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     analyzeJfr: invalidPath,
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
+    previewSymbolRename: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,

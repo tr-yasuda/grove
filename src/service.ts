@@ -189,12 +189,16 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
+  }
   cancelAngularScans() {
     this.workspace.cancelAngularScans();
   }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     const angularShutdown = this.workspace.shutdownAngularScans();
@@ -328,6 +332,20 @@ export class Service {
           run(id, "", [], key, [], startTree, moduleVersion, gradleDependency),
       ),
       run,
+      submitPrompt: (id: string, prompt: string, submissionId: string) =>
+        run(
+          id,
+          prompt,
+          [],
+          undefined,
+          [],
+          undefined,
+          undefined,
+          undefined,
+          submissionId,
+        ),
+      promptAccepted: (id: string, submissionId: string) =>
+        this.store.promptAccepted(id, submissionId),
       runModuleTask: (id: string, key: string, moduleVersion: string) =>
         run(id, "", [], key, [], { pinBefore: true }, moduleVersion),
       pendingSessions: () => this.registration.pending(),

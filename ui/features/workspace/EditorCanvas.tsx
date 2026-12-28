@@ -152,7 +152,7 @@ export function EditorCanvas({
               bytes={preview.sqlite}
               readingSource={readingSnapshot}
               onOpened={sqliteOpened}
-              onReload={reloadPreview}
+              onReload={() => reloadPreview()}
             />
           ) : isImage ? (
             <div className="image-preview grid h-full place-items-center overflow-auto">
@@ -181,6 +181,7 @@ export function EditorCanvas({
               session={id}
               projectFiles={canvas.projectFiles}
               projectRevision={canvas.projectRevision}
+              renameWorkspace={canvas.renameWorkspace}
               historyPoints={canvas.historyPoints}
               path={current}
               before={preview.before}
@@ -188,6 +189,7 @@ export function EditorCanvas({
               location={canvas.fileLocation}
               lineBookmarks={canvas.lineBookmarks}
               viewPosition={canvas.readEditorPosition}
+              focusEditor={canvas.focusEditor}
               openLocation={canvas.openWorktreeLocation}
               split={split}
               structureTreeOpen={structureTreeOpen}
