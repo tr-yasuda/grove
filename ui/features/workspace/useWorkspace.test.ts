@@ -357,7 +357,7 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
   const invoke = vi
     .spyOn(window.grove, "invoke")
     .mockImplementation((method, ...args) => {
-      if (method === "read") return Promise.resolve("original");
+      if (method === "readEditorText") return Promise.resolve("original");
       if (method === "write") return writing.promise;
       return previousInvoke(method, ...args);
     });
@@ -379,13 +379,14 @@ it("元に戻す操作で未編集の状態に戻っても、保存中は画面�
   await expect(result.current.canvas.saveFile("duplicate")).rejects.toThrow(
     errorWithMessage("現在のファイルを保存できません。"),
   );
-  const reads = () => invoke.mock.calls.filter(([method]) => method === "read");
-  expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
+  const reads = () =>
+    invoke.mock.calls.filter(([method]) => method === "readEditorText");
+  expect(reads()).toEqual([["readEditorText", "bravo", "index.ts"]]);
   await act(async () => {
     result.current.openView(true, "index.ts");
     result.current.refreshChanges();
   });
-  expect(reads()).toEqual([["read", "bravo", "index.ts"]]);
+  expect(reads()).toEqual([["readEditorText", "bravo", "index.ts"]]);
   await navigate("alpha");
   act(() => result.current.openView(true, "another.ts"));
   expect(result.current.id).toBe("bravo");
@@ -430,7 +431,7 @@ it("SHAを指定した比較は、未保存の編集を破棄する許可を得�
   const invoke = vi
     .spyOn(window.grove, "invoke")
     .mockImplementation(async (method, ...args) =>
-      method === "read" ? "local" : previousInvoke(method, ...args),
+      method === "readEditorText" ? "local" : previousInvoke(method, ...args),
     );
   await act(async () => result.current.openView(true, "index.ts"));
   act(() => result.current.showModal("Search everywhere"));
@@ -472,7 +473,9 @@ it("競合解消で保存済みのファイルを更新したらエディター�
     .mockResolvedValueOnce("before stage")
     .mockResolvedValueOnce("after stage");
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? read(...args) : previousInvoke(method, ...args),
+    method === "readEditorText"
+      ? read(...args)
+      : previousInvoke(method, ...args),
   );
   await act(async () => result.current.openView(true, "index.ts"));
   expect(preview()).toBe("before stage");
@@ -527,7 +530,8 @@ it("ディレクトリの同期に失敗したらディスクの内容と照合�
     .mockResolvedValueOnce(undefined);
   vi.spyOn(window.grove, "invoke").mockImplementation(
     async (method, ...args) => {
-      if (method === "read") return read(...args);
+      if (method === "readEditorText" || method === "read")
+        return read(...args);
       if (method === "write") return write(...args);
       return previousInvoke(method, ...args);
     },
@@ -570,7 +574,8 @@ it.each(["original", "another edit", undefined])(
     else read.mockResolvedValueOnce(diskText);
     vi.spyOn(window.grove, "invoke").mockImplementation(
       async (method, ...args) => {
-        if (method === "read") return read(...args);
+        if (method === "readEditorText" || method === "read")
+          return read(...args);
         if (method === "write") throw new Error("conflict");
         return previousInvoke(method, ...args);
       },
@@ -597,7 +602,9 @@ it("別のファイルを読み込み中に元のファイルに戻っても古�
     reopened.promise,
   ];
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? reads.shift() : previousInvoke(method, ...args),
+    method === "readEditorText"
+      ? reads.shift()
+      : previousInvoke(method, ...args),
   );
   await act(async () => result.current.openView(true, "index.ts"));
   expect(preview()).toBe("original");
@@ -752,7 +759,7 @@ it("別のセッションで編集中の内容が未保存なら移動前の再�
   const invoke = vi
     .spyOn(window.grove, "invoke")
     .mockImplementation(async (method, ...args) => {
-      if (method === "read") {
+      if (method === "readEditorText") {
         if (args[0] === "alpha") return "alpha baseline";
         if (++bravoReads === 1) throw new Error("temporary read error");
         return abandoned.promise;
@@ -773,7 +780,7 @@ it("別のセッションで編集中の内容が未保存なら移動前の再�
   expect(result.current.canvas.dirty.current).toBe(true);
   expect(
     invoke.mock.calls.filter(
-      ([method, session]) => method === "read" && session === "alpha",
+      ([method, session]) => method === "readEditorText" && session === "alpha",
     ),
   ).toHaveLength(1);
 });
@@ -794,7 +801,7 @@ it("検索結果を対象のフォルダー内に表示し、移動を取り消�
   const { result } = await openTwoReviews();
   const originalInvoke = window.grove.invoke;
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? "text" : originalInvoke(method, ...args),
+    method === "readEditorText" ? "text" : originalInvoke(method, ...args),
   );
   await act(async () => result.current.openView(true, "src/core/entry.ts"));
   expect(result.current.dir).toBe("src/core/");
@@ -814,7 +821,7 @@ it("更新や再選択で外部の編集を読み直し、内容が変わらな�
   const previousInvoke = window.grove.invoke;
   let diskText = "original";
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read"
+    method === "readEditorText"
       ? diskText
       : method === "write"
         ? undefined
@@ -858,7 +865,7 @@ it("入力、保存、新たな読み込み要求があれば古い再読み込�
   ];
   vi.spyOn(window.grove, "invoke").mockImplementation(
     async (method, ...args) => {
-      if (method === "read") return reads.shift();
+      if (method === "readEditorText") return reads.shift();
       if (method === "write") return;
       return previousInvoke(method, ...args);
     },
@@ -889,7 +896,7 @@ it("手動での再読み込みに失敗してもエディタを保ち、後か�
     .mockRejectedValueOnce(new Error("file unavailable"))
     .mockResolvedValueOnce("recovered");
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? read() : previousInvoke(method, ...args),
+    method === "readEditorText" ? read() : previousInvoke(method, ...args),
   );
   await act(async () => result.current.openView(true, "index.ts"));
   const firstKey = result.current.canvas.key;
@@ -917,7 +924,7 @@ it("ファイルを開いている途中で更新したら最新の読み込み�
     .mockReturnValueOnce(intermediate.promise)
     .mockReturnValueOnce(latest.promise);
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? readFile() : previousInvoke(method, ...args),
+    method === "readEditorText" ? readFile() : previousInvoke(method, ...args),
   );
   await act(async () => result.current.openView(true, "index.ts"));
   await act(async () => result.current.refreshChanges());
@@ -1034,7 +1041,9 @@ it("読み込みに成功したファイルをセッション別に記録し、�
   const { result, navigate, unmount } = await openTwoReviews();
   const previousInvoke = window.grove.invoke;
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? args.join("/") : previousInvoke(method, ...args),
+    method === "readEditorText"
+      ? args.join("/")
+      : previousInvoke(method, ...args),
   );
   await navigate("alpha");
   await act(async () => result.current.openView(true, "index.ts"));
@@ -1077,7 +1086,7 @@ it("前に開いた画像を選び直しても、今回の画像の読み込み�
   vi.spyOn(window.grove, "invoke").mockImplementation(
     async (method, ...args) => {
       if (method === "image") return image;
-      if (method === "read") return "text";
+      if (method === "readEditorText") return "text";
       return previousInvoke(method, ...args);
     },
   );
@@ -1175,6 +1184,41 @@ it("テキストとして登録した行ブックマークはファイルがSQLi
   expect(read).not.toHaveBeenCalled();
 });
 
+it("指定した文字コードで閲覧中は保存を拒否し、行ブックマークの復帰方法を伝える", async () => {
+  const { result } = await openTwoReviews();
+  const version = createHash("sha256").update("original").digest("hex");
+  const bookmark = {
+    id: "previous-file",
+    path: "legacy.txt",
+    anchor: { line: 1, documentVersion: version, lineVersion: version },
+  };
+  vi.spyOn(bookmarkStorage, "storedBookmarks").mockImplementation(
+    async (_key, validate) => [bookmark].filter(validate),
+  );
+  const original = window.grove.invoke;
+  const invoke = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation(async (method, ...args) => {
+      if (method === "readEditorText") return "original";
+      if (method === "readWithEncoding") return "別の文字コードの本文";
+      return original(method, ...args);
+    });
+  await act(async () => result.current.openView(true, "legacy.txt"));
+  await act(async () => result.current.canvas.openWithEncoding?.("shift_jis"));
+  expect(result.current.canvas.preview?.encoding).toBe("shift_jis");
+  await expect(result.current.canvas.saveFile("更新")).rejects.toThrow(
+    "現在のファイルを保存できません",
+  );
+  act(() => result.current.lineBookmarks.open(bookmark));
+  expect(result.current.error).toBe(
+    "行ブックマークを開くには、ファイルを UTF-8 で開いてください。",
+  );
+  expect(invoke.mock.calls.some(([method]) => method === "write")).toBe(false);
+  await act(async () => result.current.canvas.retryCanvas());
+  expect(result.current.canvas.preview?.after).toBe("original");
+  expect(result.current.canvas.lineBookmarks?.jump).toBeUndefined();
+});
+
 it.each([
   {
     label: "保存済みの本文と一致する",
@@ -1212,7 +1256,7 @@ it.each([
       });
     vi.spyOn(window.grove, "invoke").mockImplementation(
       async (method, ...args) => {
-        if (method === "read") return text;
+        if (method === "readEditorText") return text;
         if (method === "readWorktreeLocation") return readLocation(...args);
         return invoke(method, ...args);
       },
@@ -1372,7 +1416,7 @@ it.each([
     vi.spyOn(window.grove, "invoke").mockImplementation(
       async (method, ...args) => {
         if (method === "readWorktreeLocation") return read();
-        if (method === "read") return "現在開いている本文";
+        if (method === "readEditorText") return "現在開いている本文";
         return invoke(method, ...args);
       },
     );
@@ -1430,7 +1474,7 @@ it.each([
     const invoke = window.grove.invoke;
     vi.spyOn(window.grove, "invoke").mockImplementation(
       async (method, ...args) => {
-        if (method === "read") return "source";
+        if (method === "readEditorText") return "source";
         if (method === "readWorktreeLocation") return readLocation.promise;
         return invoke(method, ...args);
       },
@@ -1549,7 +1593,7 @@ it("保存が失敗した位置は記録せず、成功した変更箇所を保�
     .mockResolvedValueOnce(undefined);
   vi.spyOn(window.grove, "invoke").mockImplementation(
     async (method, ...args) => {
-      if (method === "read") return "original";
+      if (method === "readEditorText" || method === "read") return "original";
       if (method === "write") return write(...args);
       return invoke(method, ...args);
     },
@@ -1591,7 +1635,7 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
   vi.stubGlobal("crypto", { subtle: { digest: () => digest.promise } });
   const invoke = window.grove.invoke;
   vi.spyOn(window.grove, "invoke").mockImplementation(async (method, ...args) =>
-    method === "read" ? args.join("/") : invoke(method, ...args),
+    method === "readEditorText" ? args.join("/") : invoke(method, ...args),
   );
   await navigate("alpha");
   await act(async () => result.current.openView(true, "index.ts"));

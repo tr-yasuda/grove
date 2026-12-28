@@ -88,6 +88,7 @@ try {
             case "input":
               return;
             case "read":
+            case "readEditorText":
               return "// " + seq;
             case "indentation":
               return { tabSize: 2, insertSpaces: true };
