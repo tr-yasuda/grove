@@ -7,6 +7,7 @@ import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { launchChromium } from "./chromium.ts";
 import {
   componentFile,
+  deliveryFile,
   pageVue,
   vueConfiguration,
   vueFile,
@@ -98,7 +99,11 @@ try {
       const pluginLabel = ja
         ? "Vue TypeScript プラグインの検索先（絶対パス）"
         : "Vue TypeScript plugin location (absolute path)";
-      await page.getByRole("button", { name: panelName, exact: true }).click();
+      const toolbar = page.getByRole("button", {
+        name: panelName,
+        exact: true,
+      });
+      await toolbar.click();
       const panel = page.getByRole("region", { name: panelName, exact: true });
       await panel.getByRole("button", { name: configure }).click();
       const dialog = page.getByRole("dialog", { name: configure });
@@ -213,6 +218,35 @@ try {
       await screenshot("definition");
       await target.click();
       await lines.filter({ hasText: "defineProps" }).waitFor();
+      await page.getByText(vueFile, { exact: true }).click();
+      const callLine = lines.filter({ hasText: "return driver.deliver()" });
+      await callLine.click();
+      await page.keyboard.press("Control+Home");
+      const methodLine = pageVue
+        .split("\n")
+        .findIndex((line) => line.includes("return driver.deliver()"));
+      for (let line = 0; line < methodLine; line++)
+        await page.keyboard.press("ArrowDown");
+      for (const _ of "  return driver.de")
+        await page.keyboard.press("ArrowRight");
+      await toolbar.click();
+      const implementation = ja ? "実装関係を検索" : "Find implementations";
+      await panel.getByRole("button", { name: implementation }).click();
+      const implementations = panel.getByRole("region", {
+        name: implementation,
+      });
+      const bike = implementations.getByRole("button", {
+        name: `${deliveryFile}:5:3`,
+      });
+      await bike.waitFor();
+      assert.deepEqual(
+        (await implementations.getByRole("button").allTextContents()).sort(),
+        [`${deliveryFile}:5:3`, `${deliveryFile}:8:3`],
+      );
+      await screenshot("implementations");
+      await bike.click();
+      await lines.filter({ hasText: 'return "bike"' }).waitFor();
+      await screenshot("implementation");
       assert.deepEqual(pageErrors, []);
       const status = service.api.languageServerStatus(session.id);
       assert.equal(status?.state, "connected");

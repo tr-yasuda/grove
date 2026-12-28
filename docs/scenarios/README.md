@@ -17,6 +17,7 @@
 | 静的解析を確認する  | 保存済みの SARIF を開き、ルール・深刻度・パスで絞り込む。解析後に作業ツリーの行が変わっても、照合した解析時の版を選び、元の行の本文を読める。版が未確認でも指摘は読める。                                                                                              | [Chromium・実 Git・Oxlint](../../test/sarif-report.e2e.ts)                                                                                                   |
 | Java のルートを試す | 保存前の Java 本文から送信先を組み立て、候補選択やコピーではサーバーに届かないことを確かめる。貼り付けた `.http` の内容を確認して送信すると、指定したパスのリクエストを1件受信する。                                                                                   | [Chromium・JDK・ループバックサーバー](../../test/spring-mvc-draft.e2e.ts)。                                                                                  |
 | API の障害を試す    | モックを起動し、同じ URL に `.http` を送って `200` と `503` を受信する。停止後は別セッションのモックが応答する。                                                                                                                                                       | [Chromium・ループバック HTTP](../../test/http-mock.e2e.ts)                                                                                                   |
+| Flyway SQL を作る   | 既存の版と重複する名前を変更して保存先を確認し、空の SQL を作成して開く。保存直前に親の場所が変わった場合は成功を表示せず、リンク先にファイルを作らない。                                                                                                              | [Chromium](../../test/flyway-migrations.e2e.ts)と[Electron](../../test/flyway-migrations-native.ts)。実際の作業ツリーと元のリポジトリを照合する。            |
 | 表示差を比べる      | 同じ操作を同じ画面寸法で撮影するタスクを2つの版で実行する。各版のタスクの出力を A・B の横並びで確認し、履歴を開き直して同じ比較を確認する。                                                                                                                            | [実 Git・実 Chromium とビルド済みの画面](../../test/compare-job-screenshots.e2e.ts)                                                                          |
 
 ## 並行開発シナリオの選抜
@@ -59,6 +60,8 @@ Cを採用。独立に始めた二つの作業が合流するところまで追�
 ## 再現
 
 Linuxでルートのセットアップ手順に従う。pnpm test、pnpm run build、pnpm run e2e、pnpm run perf:search-scale、xvfb-run -a node test/native.ts の順に実行する。Chromium実行ファイルを指定する場合は環境変数CHROMIUMを使う。配布版の確認は pnpm run package:linux の後に sh test/staged-linux.sh を使う。オフライン試験では実際のCodexによる修正精度や認証は判定できない。
+
+受付の直前と直後の強制終了を再現するには、ビルド後に `xvfb-run -a node test/prompt-delivery-native.ts --no-sandbox --disable-gpu` を実行する。どちらも画面の **送信** から操作し、試験用 IPC が応答する前に Electron を強制終了する。受付前の再起動では履歴に新しい依頼がなく、確認するまで再送できない。受付後の再起動では履歴に依頼が1件だけあり、入力欄に戻らない。`GROVE_PROMPT_RECOVERY_SCREENSHOTS` を保存先の接頭辞にすると、日本語と英語の確認画面と、本文を戻した後の画面を保存する。
 
 ## 2026-12-25 の再現と修正
 
