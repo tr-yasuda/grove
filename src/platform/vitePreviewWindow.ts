@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, session, type Session } from "electron";
+import { observeVitePreviewExceptions } from "./vitePreviewExceptions.ts";
 
 type PreviewObservation = {
   page: (status: "loading" | "shown" | "failed") => void;
@@ -11,9 +12,16 @@ type PreviewObservation = {
 
 const cleanedPreviewSessions: Session[] = [];
 const NAVIGATION_ABORTED = -3;
+const MAX_DEBUGGER_COLLECTED_SCRIPT_BYTES = 8 * 1024 * 1024;
 
 export function createVitePreviewWindow(
-  endpoint: { origin: string; url: string; browserKey: string },
+  endpoint: {
+    origin: string;
+    url: string;
+    browserKey: string;
+    cwd: string;
+    root: string;
+  },
   observation: PreviewObservation,
 ) {
   const storage =
@@ -123,6 +131,11 @@ export function createVitePreviewWindow(
   window.setMenu(null);
   window.on("page-title-updated", (event) => event.preventDefault());
   const contents = window.webContents;
+  const exceptions = observeVitePreviewExceptions(
+    contents.debugger,
+    endpoint,
+    observation.exception,
+  );
   contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -138,6 +151,9 @@ export function createVitePreviewWindow(
   }
   contents.on("will-frame-navigate", restrictNavigation);
   contents.on("will-redirect", restrictNavigation);
+  contents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) exceptions.clear();
+  });
   contents.on("did-finish-load", () => {
     groveRequestedUnload = false;
     mainLoading = false;
@@ -166,6 +182,7 @@ export function createVitePreviewWindow(
   });
   window.on("closed", () => {
     allowed = false;
+    exceptions.clear();
     observation.closed();
   });
 
@@ -182,11 +199,17 @@ export function createVitePreviewWindow(
     await window.loadURL("about:blank");
     if (window.isDestroyed()) return;
     contents.debugger.attach("1.3");
-    contents.debugger.on("message", (_event, method) => {
-      if (allowed && method === "Runtime.exceptionThrown")
-        observation.exception();
+    contents.debugger.on("detach", exceptions.clear);
+    contents.debugger.on("message", (_event, method, params, sessionId) => {
+      if (allowed && !sessionId) exceptions.message(method, params);
     });
     await contents.debugger.sendCommand("Runtime.enable");
+    await contents.debugger.sendCommand("Debugger.enable", {
+      maxScriptsCacheSize: MAX_DEBUGGER_COLLECTED_SCRIPT_BYTES,
+    });
+    await contents.debugger.sendCommand("Debugger.setSkipAllPauses", {
+      skip: true,
+    });
   }
 
   return {
@@ -201,6 +224,7 @@ export function createVitePreviewWindow(
     },
     reload() {
       if (!allowed || window.isDestroyed()) return false;
+      exceptions.clear();
       groveRequestedUnload = true;
       observation.page("loading");
       if (!mainResponseFailed && allows(contents.getURL()))
@@ -208,6 +232,12 @@ export function createVitePreviewWindow(
       else void window.loadURL(endpoint.url).catch(() => undefined);
       window.focus();
       return true;
+    },
+    get exceptionSource() {
+      return exceptions.current?.source;
+    },
+    get hasCurrentException() {
+      return exceptions.current !== undefined;
     },
     async close() {
       allowed = false;
