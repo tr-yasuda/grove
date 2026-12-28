@@ -9,15 +9,18 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect, createServer } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { listenLoopback } from "./fixtures/loopbackServer.ts";
 import { installVite } from "./fixtures/vitePreviewInstallation.ts";
+import { waitWithin } from "./fixtures/waitWithin.ts";
 
 const LINUX_ONLY = process.platform !== "linux";
 const TIMEOUT_MS = 12_000;
+const WAIT_TIMEOUT_MS = 4_000;
 type ProcessIdentity = { pid: number; group: number; started: number };
 
 function processState(pid: number) {
@@ -38,13 +41,17 @@ function fixtureStillRunning(process: ProcessIdentity) {
   );
 }
 
-async function until<T>(message: string, check: () => T | undefined) {
-  const deadline = Date.now() + 4_000;
+async function until<T>(
+  message: string,
+  check: () => T | undefined,
+  signal: AbortSignal,
+) {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
   for (;;) {
     const result = check();
     if (result !== undefined) return result;
     if (Date.now() > deadline) throw Error(message);
-    await delay(20);
+    await delay(20, undefined, { signal });
   }
 }
 
@@ -106,6 +113,7 @@ ${configuration}`,
     },
   );
   const ownerExited = once(owner, "exit");
+  void ownerExited.catch(() => undefined);
   function processes(): [ProcessIdentity, ProcessIdentity] | undefined {
     try {
       const values: unknown = JSON.parse(readFileSync(marker, "utf8"));
@@ -134,26 +142,46 @@ ${configuration}`,
     }
   }
   t.after(async () => {
-    for (const fixtureProcess of processes() ?? []) {
-      if (!fixtureStillRunning(fixtureProcess)) continue;
+    try {
+      for (const fixtureProcess of processes() ?? []) {
+        if (!fixtureStillRunning(fixtureProcess)) continue;
+        try {
+          process.kill(-fixtureProcess.group, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
+    } finally {
       try {
-        process.kill(-fixtureProcess.group, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        if (owner.exitCode === null && owner.signalCode === null) {
+          owner.kill("SIGKILL");
+          await waitWithin(
+            ownerExited,
+            WAIT_TIMEOUT_MS,
+            "Vite の試験用プロセスを終了できませんでした。",
+          );
+        }
+      } finally {
+        if (owner.connected) owner.disconnect();
+        owner.unref();
+        rmSync(cwd, { recursive: true, force: true });
       }
     }
-    if (owner.exitCode === null && owner.signalCode === null)
-      owner.kill("SIGKILL");
-    await ownerExited;
-    rmSync(cwd, { recursive: true, force: true });
   });
   return { cwd, owner, ownerExited, processes };
 }
 
-async function startedPreview(owner: ReturnType<typeof fork>) {
-  const [endpoint]: unknown[] = await once(owner, "message", {
-    signal: AbortSignal.timeout(4_000),
+function ownerMessage(owner: ReturnType<typeof fork>, signal: AbortSignal) {
+  return once(owner, "message", {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(WAIT_TIMEOUT_MS)]),
   });
+}
+
+async function startedPreview(
+  owner: ReturnType<typeof fork>,
+  signal: AbortSignal,
+) {
+  const [endpoint]: unknown[] = await ownerMessage(owner, signal);
   assert(
     endpoint &&
       typeof endpoint === "object" &&
@@ -179,17 +207,27 @@ test(
     const [vite, command] = await until(
       "設定の同期処理に到達しませんでした。",
       processes,
+      t.signal,
     );
     assert(fixtureStillRunning(vite));
     assert(fixtureStillRunning(command));
     owner.kill("SIGKILL");
-    assert.deepEqual(await ownerExited, [null, "SIGKILL"]);
+    assert.deepEqual(
+      await waitWithin(
+        ownerExited,
+        WAIT_TIMEOUT_MS,
+        "強制終了した Grove の終了通知が届きませんでした。",
+        t.signal,
+      ),
+      [null, "SIGKILL"],
+    );
     await until(
       "Grove 本体の強制終了後に Vite またはコマンドが残っています。",
       () =>
         !fixtureStillRunning(vite) && !fixtureStillRunning(command)
           ? true
           : undefined,
+      t.signal,
     );
   },
 );
@@ -211,38 +249,81 @@ test(
   }] };`,
       { nodeShim: true },
     );
-    const endpoint = await startedPreview(owner);
+    const endpoint = await startedPreview(owner, t.signal);
     const url = new URL(endpoint.origin);
-    const request = fetch(new URL("/block", url), {
-      headers: { "X-Grove-Preview-Key": endpoint.browserKey },
-    }).catch(() => undefined);
-    await until("Vite の HTTP 処理が同期処理に入りませんでした。", processes);
-    const queued = Array.from({ length: 4 }, () =>
-      connect(Number(url.port), url.hostname),
-    );
-    t.after(() => queued.forEach((socket) => socket.destroy()));
-    const connected = queued.map((socket) => once(socket, "connect"));
-    const closed = queued.map(
-      (socket) =>
-        new Promise<void>((resolve) => {
-          socket.on("error", () => undefined);
-          socket.once("close", () => resolve());
-          socket.resume();
-        }),
-    );
-    await Promise.all(connected);
-    await delay(50);
-    const stopped = once(owner, "message", {
-      signal: AbortSignal.timeout(4_000),
-    });
-    owner.send("stop");
-    const [stoppedMessage] = await stopped;
-    assert.equal(stoppedMessage, "stopped");
-    await Promise.all([request, ...closed]);
-    const replacement = createServer();
-    replacement.listen(Number(url.port), url.hostname);
-    await once(replacement, "listening");
-    await new Promise<void>((resolve) => replacement.close(() => resolve()));
+    const cancelNetwork = new AbortController();
+    const queued: Socket[] = [];
+    function stopNetwork() {
+      cancelNetwork.abort();
+      queued.forEach((socket) => socket.destroy());
+    }
+
+    t.signal.addEventListener("abort", stopNetwork, { once: true });
+    try {
+      t.signal.throwIfAborted();
+      const request = fetch(new URL("/block", url), {
+        headers: { "X-Grove-Preview-Key": endpoint.browserKey },
+        signal: cancelNetwork.signal,
+      }).catch(() => undefined);
+      await until(
+        "Vite の HTTP 処理が同期処理に入りませんでした。",
+        processes,
+        cancelNetwork.signal,
+      );
+      for (let index = 0; index < 4; index++) {
+        queued.push(connect(Number(url.port), url.hostname));
+      }
+      const connected = queued.map((socket) =>
+        once(socket, "connect", { signal: cancelNetwork.signal }),
+      );
+      const closed = queued.map(
+        (socket) =>
+          new Promise<void>((resolve) => {
+            socket.on("error", () => undefined);
+            socket.once("close", () => resolve());
+            socket.resume();
+          }),
+      );
+      await waitWithin(
+        Promise.all(connected),
+        WAIT_TIMEOUT_MS,
+        "停止前の Vite に TCP 接続できませんでした。",
+        cancelNetwork.signal,
+      );
+      await delay(50, undefined, { signal: cancelNetwork.signal });
+      const stopped = ownerMessage(owner, cancelNetwork.signal);
+      owner.send("stop");
+      const [stoppedMessage] = await stopped;
+      assert.equal(stoppedMessage, "stopped");
+      await Promise.all([
+        waitWithin(
+          request,
+          WAIT_TIMEOUT_MS,
+          "Vite 停止後に HTTP 要求が終了しませんでした。",
+          cancelNetwork.signal,
+        ),
+        waitWithin(
+          Promise.all(closed),
+          WAIT_TIMEOUT_MS,
+          "Vite 停止後に TCP 接続が閉じられませんでした。",
+          cancelNetwork.signal,
+        ),
+      ]);
+      await using replacement = await listenLoopback(
+        createServer((socket) => socket.destroy()),
+        {
+          host: url.hostname,
+          port: Number(url.port),
+          timeoutMs: WAIT_TIMEOUT_MS,
+          description: "Vite 停止後にポートを使う TCP サーバー",
+          signal: cancelNetwork.signal,
+        },
+      );
+      assert.equal(replacement.port, Number(url.port));
+    } finally {
+      t.signal.removeEventListener("abort", stopNetwork);
+      stopNetwork();
+    }
   },
 );
 
@@ -254,9 +335,7 @@ test(
   },
   async (t) => {
     const { owner } = fixture(t, "export default {};", { manifestPipe: true });
-    const [reply] = await once(owner, "message", {
-      signal: AbortSignal.timeout(4_000),
-    });
+    const [reply] = await ownerMessage(owner, t.signal);
     assert.equal(reply, "target-rejected");
   },
 );
@@ -277,9 +356,7 @@ test(
     },
   }] };`,
     );
-    const [reply] = await once(owner, "message", {
-      signal: AbortSignal.timeout(4_000),
-    });
+    const [reply] = await ownerMessage(owner, t.signal);
     assert.equal(reply, "startup-failed");
   },
 );
@@ -308,10 +385,10 @@ export default { plugins: [{
   },
 }] };`,
     );
-    const { origin, browserKey } = await startedPreview(owner);
+    const { origin, browserKey } = await startedPreview(owner, t.signal);
     const options = {
       headers: { "X-Grove-Preview-Key": browserKey },
-      signal: AbortSignal.timeout(4_000),
+      signal: AbortSignal.any([t.signal, AbortSignal.timeout(WAIT_TIMEOUT_MS)]),
     };
     const restarted = await fetch(new URL("/restart", origin), options);
     assert.equal(await restarted.text(), "ready");
@@ -321,9 +398,7 @@ export default { plugins: [{
       await (await fetch(origin, options)).text(),
       /保存したプレビュー/,
     );
-    const stopped = once(owner, "message", {
-      signal: AbortSignal.timeout(4_000),
-    });
+    const stopped = ownerMessage(owner, t.signal);
     owner.send("stop");
     assert.equal((await stopped)[0], "stopped");
   },
