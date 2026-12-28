@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import { lookupSymbolProject } from "./symbolProject.ts";
 
+const es5Config = '{"compilerOptions":{"lib":["es5"]}}';
+const nonStrictEs5Config = '{"compilerOptions":{"lib":["es5"],"strict":false}}';
+
 function rename(
   files: Record<string, string>,
   path: string,
@@ -34,7 +37,7 @@ function rename(
 test("診断が増えなくても外側の変数への参照が内側の同名変数へ移る改名を拒否する", async () => {
   const source =
     "const oldName = 1;\nfunction example() { const newName = 2; return oldName; }\n";
-  const files = { "tsconfig.json": "{}", "main.ts": source };
+  const files = { "tsconfig.json": es5Config, "main.ts": source };
   expect(await rename(files, "main.ts", "oldName", "newName")).toMatchObject({
     status: "renameConflict",
   });
@@ -61,7 +64,7 @@ const component =
 const app =
   'import { Card } from "./Card";\nconst label = "Grove";\nconst props = { label };\nexport const page = <Card {...props}></Card>;\nfunction other(Card: number) { return Card; }\n';
 const react = {
-  "tsconfig.json": '{"compilerOptions":{"jsx":"preserve"}}',
+  "tsconfig.json": '{"compilerOptions":{"lib":["es5"],"jsx":"preserve"}}',
   "Card.tsx": component,
   "app.tsx": app,
 };
@@ -103,12 +106,12 @@ test("診断が増えない場合も JSX スプレッド越しには追跡でき
 
 test("別の tsconfig で解決される参照がプレビューに入らない場合に改名を拒否する", async () => {
   const files = {
-    "lib/tsconfig.json": '{"include":["*.ts"]}',
+    "lib/tsconfig.json":
+      '{"include":["*.ts"],"compilerOptions":{"lib":["es5"]}}',
     "lib/value.ts": "export const oldName = 1;\n",
     "app/tsconfig.build.json":
-      '{"include":["*.ts"],"compilerOptions":{"paths":{"@lib/*":["../lib/*"]}}}',
-    "app/entry.ts":
-      'import { oldName } from "@lib/value";\nconsole.log(oldName);\n',
+      '{"include":["*.ts"],"compilerOptions":{"lib":["es5"],"paths":{"@lib/*":["../lib/*"]}}}',
+    "app/entry.ts": 'import { oldName } from "@lib/value";\nvoid oldName;\n',
   };
   expect(
     await rename(files, "lib/value.ts", "oldName", "newName"),
@@ -119,10 +122,10 @@ test("別の tsconfig で解決される参照がプレビューに入らない�
 
 test("tsconfig の対象外のファイルから解決できる参照が残る改名を拒否する", async () => {
   const files = {
-    "tsconfig.json": '{"include":["definition.ts"]}',
+    "tsconfig.json":
+      '{"include":["definition.ts"],"compilerOptions":{"lib":["es5"]}}',
     "definition.ts": "export const oldName = 1;",
-    "consumer.ts":
-      'import { oldName } from "./definition"; console.log(oldName);',
+    "consumer.ts": 'import { oldName } from "./definition"; void oldName;',
   };
   expect(
     await rename(files, "definition.ts", "oldName", "newName"),
@@ -133,10 +136,10 @@ test("tsconfig の対象外のファイルから解決できる参照が残る�
 
 test("設定で選ばれた標準ライブラリの宣言と衝突する名前を拒否する", async () => {
   const files = {
-    "tsconfig.json": '{"compilerOptions":{"target":"ES2022"}}',
+    "tsconfig.json": es5Config,
     "main.ts": "const oldName = 1; oldName.toString();",
   };
-  expect(await rename(files, "main.ts", "oldName", "window")).toMatchObject({
+  expect(await rename(files, "main.ts", "oldName", "Math")).toMatchObject({
     status: "renameConflict",
   });
 });
@@ -147,7 +150,7 @@ test("ローカル名の変更時に shorthand のキーとエクスポート名
   const declarations = [...source.matchAll(/oldName/g)].map(
     ({ index }) => index,
   );
-  const files = { "tsconfig.json": "{}", "main.ts": source };
+  const files = { "tsconfig.json": es5Config, "main.ts": source };
   expect(await rename(files, "main.ts", "oldName", "newName")).toMatchObject({
     status: "rename",
     files: [
@@ -173,7 +176,7 @@ test("ローカル名の変更時に shorthand のキーとエクスポート名
 
 test("既存の同名参照が改名した内側の変数に捕捉される場合は改名を拒否する", async () => {
   const files = {
-    "tsconfig.json": "{}",
+    "tsconfig.json": es5Config,
     "main.ts":
       "const newName = 1; function usage() { const oldName = 2; return newName + oldName; }",
   };
@@ -185,9 +188,9 @@ test("既存の同名参照が改名した内側の変数に捕捉される場�
 test("設定対象外の import を調べたときに見つけた package.json も版の照合に含める", async () => {
   const files = {
     "tsconfig.json":
-      '{"compilerOptions":{"module":"NodeNext"},"include":["lib/a.ts"]}',
+      '{"compilerOptions":{"lib":["es5"],"module":"NodeNext"},"include":["lib/a.ts"]}',
     "lib/a.ts": "export const oldName = 1;",
-    "sub/entry.ts": 'import { oldName } from "#alias"; console.log(oldName);',
+    "sub/entry.ts": 'import { oldName } from "#alias"; void oldName;',
     "sub/unrelated.ts": "export const oldName = 2;",
     "sub/indirect.ts": 'export * from "../lib/a.js";',
     "sub/package.json": '{"imports":{"#alias":"./unrelated.ts"}}',
@@ -223,9 +226,13 @@ test.each([
   async (includeDefinition, noResolve) => {
     const files = {
       "tsconfig.json":
-        '{"include":["*.ts"],"compilerOptions":{"paths":{"@variant":["./a"]}}}',
+        '{"include":["*.ts"],"compilerOptions":{"lib":["es5"],"paths":{"@variant":["./a"]}}}',
       "secondary/tsconfig.json": JSON.stringify({
-        compilerOptions: { noResolve, paths: { "@variant": ["../b"] } },
+        compilerOptions: {
+          lib: ["es5"],
+          noResolve,
+          paths: { "@variant": ["../b"] },
+        },
         files: [
           ...(includeDefinition ? ["../a.ts"] : []),
           "../b.ts",
@@ -234,8 +241,7 @@ test.each([
       }),
       "a.ts": "export const oldName = 1;",
       "b.ts": "export const oldName = 2;",
-      "consumer.ts":
-        'import { oldName } from "@variant"; console.log(oldName);',
+      "consumer.ts": 'import { oldName } from "@variant"; void oldName;',
     };
     expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
       status: "renameOutsideProject",
@@ -245,9 +251,10 @@ test.each([
 
 test("別設定のファイルが同名の独立した宣言だけを持つ場合は選んだ宣言だけを改名する", async () => {
   const files = {
-    "tsconfig.json": '{"include":["a.ts"]}',
+    "tsconfig.json": '{"include":["a.ts"],"compilerOptions":{"lib":["es5"]}}',
     "a.ts": "export const oldName = 1;",
-    "other/tsconfig.json": '{"include":["b.ts"]}',
+    "other/tsconfig.json":
+      '{"include":["b.ts"],"compilerOptions":{"lib":["es5"]}}',
     "other/b.ts": "export const oldName = 2;",
   };
   expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
@@ -263,7 +270,8 @@ test("別設定のファイルが同名の独立した宣言だけを持つ場�
 
 test("規定名の設定がなくても対象を含む tsconfig.build.json で解析する", async () => {
   const files = {
-    "tsconfig.build.json": '{"include":["a.ts"]}',
+    "tsconfig.build.json":
+      '{"include":["a.ts"],"compilerOptions":{"lib":["es5"]}}',
     "a.ts": "export const oldName = 1;",
   };
   expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
@@ -274,10 +282,9 @@ test("規定名の設定がなくても対象を含む tsconfig.build.json で�
 
 test("リテラル型の計算キーが指すエクスポートが失われる場合は改名を拒否する", async () => {
   const files = {
-    "tsconfig.json": "{}",
+    "tsconfig.json": es5Config,
     "a.ts": "export const oldName = 1;",
-    "b.ts":
-      'import * as a from "./a"; const key = "oldName"; console.log(a[key]);',
+    "b.ts": 'import * as a from "./a"; const key = "oldName"; void a[key];',
   };
   expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
     status: "renameConflict",
@@ -286,7 +293,7 @@ test("リテラル型の計算キーが指すエクスポートが失われる�
     await rename(
       {
         ...files,
-        "b.ts": 'import * as a from "./a"; console.log(a["oldName"]);',
+        "b.ts": 'import * as a from "./a"; void a["oldName"];',
       },
       "a.ts",
       "oldName",
@@ -314,13 +321,293 @@ test.each([
   "strict を無効にした設定で $key を使う参照を照合する",
   async ({ key, status }) => {
     const files = {
-      "tsconfig.json": '{"compilerOptions":{"strict":false}}',
+      "tsconfig.json": nonStrictEs5Config,
       "a.ts":
         "export const oldName = 1; export const other = 2; export const third = 3;",
-      "b.ts": `import * as a from "./a"; ${key} console.log(a[key]);`,
+      "b.ts": `import * as a from "./a"; ${key} void a[key];`,
     };
     expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
       status,
     });
   },
 );
+
+test.each([
+  {
+    use: "function read<K extends string>(key: K) { return a[key]; } export const value = read('oldName');",
+  },
+  {
+    use: "declare const key: string & { readonly brand: unique symbol }; export const value = a[key];",
+  },
+  {
+    use: "const key: string = 'oldName'; const { [key]: value } = a; export { value };",
+  },
+  {
+    use: "const key: string = 'oldName'; let value: number; ({ [key]: value } = a); export { value };",
+  },
+  { use: "const key: string = 'oldName'; export const present = key in a;" },
+  { use: "export const present = 'oldName' in a;" },
+  {
+    use: "const key: string = 'oldName'; const copy = { ...a }; export const value = copy[key];",
+  },
+  {
+    use: "const copy: Record<string, number> = { ...a }; export const value = copy.oldName;",
+  },
+  {
+    use: "const copy: Record<string, number> = a; export const value = copy.oldName;",
+  },
+  {
+    use: "const copy: { a: Record<string, number> } = { a }; export const value = copy.a.oldName;",
+  },
+])(
+  "strict を無効にしても $use の参照先を変える改名を拒否する",
+  async ({ use }) => {
+    const files = {
+      "tsconfig.json": nonStrictEs5Config,
+      "a.ts": "export const oldName = 1;",
+      "b.ts": `import * as a from "./a"; ${use}`,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status: "renameConflict",
+    });
+  },
+);
+
+test.each([
+  {
+    use: "function read<K extends 'other'>(key: K) { return a[key]; } export const value = read('other');",
+  },
+  { use: "const key = 'other'; const { [key]: value } = a; export { value };" },
+  {
+    use: "const key = 'other'; let value: number; ({ [key]: value } = a); export { value };",
+  },
+  { use: "const key = 'other'; export const present = key in a;" },
+  { use: "export const present = 'other' in a;" },
+  {
+    use: "let alias: typeof a; alias = a; export const value = alias.oldName;",
+  },
+  { use: "export const value = (a satisfies typeof a).oldName;" },
+  { use: "export const value = (a as typeof a).oldName;" },
+  { use: "while (a) { void a.oldName; break; }" },
+])(
+  "名前を変えないプロパティや同じ参照先が残る $use を許可する",
+  async ({ use }) => {
+    const files = {
+      "tsconfig.json": nonStrictEs5Config,
+      "a.ts": "export const oldName = 1; export const other = 2;",
+      "b.ts": `import * as a from "./a"; ${use}`,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status: "rename",
+    });
+  },
+);
+
+test("名前空間の型を保つ別名から参照したプロパティも改名する", async () => {
+  const source =
+    'import * as a from "./a"; const alias = (a); export const value = alias.oldName;';
+  const files = {
+    "tsconfig.json": nonStrictEs5Config,
+    "a.ts": "export const oldName = 1;",
+    "b.ts": source,
+  };
+  const result = await rename(files, "a.ts", "oldName", "newName");
+  expect(result).toMatchObject({ status: "rename" });
+  if (result.status !== "rename") return;
+  expect(result.files).toContainEqual({
+    path: "b.ts",
+    edits: [
+      { start: source.indexOf("oldName"), before: "oldName", after: "newName" },
+    ],
+  });
+});
+
+test("動的 import の名前空間を交差型で受けてコピーすると消える参照を検出する", async () => {
+  const files = {
+    "tsconfig.json":
+      '{"compilerOptions":{"lib":["es5","es2015.promise"],"strict":false,"module":"CommonJS"}}',
+    "a.ts": "export const oldName = 1;",
+    "b.ts": `import * as a from "./a";
+export const value = import("./a").then((obj: typeof a & { other?: number }) => {
+  const copy: Record<string, number> = { ...obj };
+  return copy.oldName;
+});`,
+  };
+  expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+    status: "renameConflict",
+  });
+});
+
+test.each([
+  "void a;",
+  "export const kind = typeof a;",
+  "export const same = a === a;",
+  "export const different = a !== a;",
+  "if (a) { void 0; }",
+])("名前空間のキーを使わない %s があっても改名する", async (use) => {
+  const files = {
+    "tsconfig.json": nonStrictEs5Config,
+    "a.ts": "export const oldName = 1;",
+    "b.ts": `import * as a from "./a"; ${use}`,
+  };
+  expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+    status: "rename",
+    files: [
+      {
+        path: "a.ts",
+        edits: [{ start: 13, before: "oldName", after: "newName" }],
+      },
+    ],
+  });
+});
+
+test("ネストした名前空間をたどる参照を宣言と一緒に改名する", async () => {
+  const source =
+    "namespace Outer { export namespace Inner { export const oldName = 1; } } export const value = Outer.Inner.oldName;";
+  const files = { "tsconfig.json": nonStrictEs5Config, "a.ts": source };
+  expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+    status: "rename",
+    files: [
+      {
+        path: "a.ts",
+        edits: [
+          {
+            start: source.indexOf("oldName"),
+            before: "oldName",
+            after: "newName",
+          },
+          {
+            start: source.lastIndexOf("oldName"),
+            before: "oldName",
+            after: "newName",
+          },
+        ],
+      },
+    ],
+  });
+});
+
+test.each<{ source: string; otherFiles: Record<string, string> }>([
+  {
+    source:
+      'import * as barrel from "./barrel"; export const value = barrel.nested.oldName;',
+    otherFiles: { "barrel.ts": 'export * as nested from "./a";' },
+  },
+  {
+    source: 'import * as a from "./a"; export const value = a!.oldName;',
+    otherFiles: {},
+  },
+])(
+  "名前空間のプロパティへの直接参照を改名する $source",
+  async ({ source, otherFiles }) => {
+    const files = {
+      "tsconfig.json": nonStrictEs5Config,
+      "a.ts": "export const oldName = 1;",
+      "b.ts": source,
+      ...otherFiles,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status: "rename",
+      files: [
+        {
+          path: "a.ts",
+          edits: [{ start: 13, before: "oldName", after: "newName" }],
+        },
+        {
+          path: "b.ts",
+          edits: [
+            {
+              start: source.indexOf("oldName"),
+              before: "oldName",
+              after: "newName",
+            },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+test.each([
+  "const { oldName: value, ...rest } = a;",
+  "let value: number; let rest: Record<string, number>; ({ oldName: value, ...rest } = a);",
+])(
+  "明示して取り出したキーを残りのプロパティに含めず改名する %s",
+  async (pattern) => {
+    const source = `import * as a from "./a"; ${pattern} export { value, rest };`;
+    const files = {
+      "tsconfig.json": nonStrictEs5Config,
+      "a.ts": "export const oldName = 1; export const other = 2;",
+      "b.ts": source,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status: "rename",
+      files: [
+        {
+          path: "a.ts",
+          edits: [{ start: 13, before: "oldName", after: "newName" }],
+        },
+        {
+          path: "b.ts",
+          edits: [
+            {
+              start: source.indexOf("oldName"),
+              before: "oldName",
+              after: "newName",
+            },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+test.each([
+  "const { other: value, ...rest } = a;",
+  "let value: number; let rest: Record<string, number>; ({ other: value, ...rest } = a);",
+])(
+  "改名対象のキーが分割後の残りに含まれる %s では改名を止める",
+  async (pattern) => {
+    const files = {
+      "tsconfig.json": nonStrictEs5Config,
+      "a.ts": "export const oldName = 1; export const other = 2;",
+      "b.ts": `import * as a from "./a"; ${pattern} const copy: Record<string, number> = rest; export const result = copy.oldName + value;`,
+    };
+    expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+      status: "renameConflict",
+    });
+  },
+);
+
+test.each([
+  {
+    use: 'export const value = import("./a").then((copy: Record<string, number>) => copy.oldName);',
+    status: "renameConflict",
+  },
+  {
+    use: 'declare function receive(value: Promise<Record<string, number>>): void; receive(import("./a"));',
+    status: "renameConflict",
+  },
+  {
+    use: 'export const value = import("./a").then((namespace) => namespace.oldName);',
+    status: "rename",
+  },
+  {
+    use: 'export async function read() { return (await import("./a")).oldName; }',
+    status: "rename",
+  },
+  {
+    use: 'const result = import("./a"); export async function read() { return (await result).oldName; }',
+    status: "rename",
+  },
+])("Promiseの名前空間型を$use で照合する", async ({ use, status }) => {
+  const files = {
+    "tsconfig.json":
+      '{"compilerOptions":{"lib":["es5","es2015.promise"],"strict":false,"module":"CommonJS"}}',
+    "a.ts": "export const oldName = 1;",
+    "b.ts": use,
+  };
+  expect(await rename(files, "a.ts", "oldName", "newName")).toMatchObject({
+    status,
+  });
+});

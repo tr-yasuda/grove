@@ -222,10 +222,13 @@ it("再読み込み中に別ファイルへ進んだら、古い失敗を現在�
     .mockResolvedValueOnce("second");
   const { result, select, report } = previewWorkspace(invoke, "first.txt");
   await waitFor(() => expect(result.current.preview?.after).toBe("first"));
-  act(() => result.current.reloadPreview());
+  const reloading = result.current.reloadPreview();
   select("second.txt");
   await waitFor(() => expect(result.current.preview?.after).toBe("second"));
-  await act(async () => failed.resolve());
+  await act(async () => {
+    failed.resolve();
+    await reloading;
+  });
   expect(result.current.preview?.after).toBe("second");
   expect(result.current.warning).toBe("");
   expect(report).not.toHaveBeenCalled();

@@ -3,8 +3,9 @@ import {
   type CompilerNode,
   type CompilerSource,
   type CompilerSymbol,
-  type CompilerType,
 } from "monaco-editor/languages/features/typescript/lib/typescriptServices.js";
+
+import { propertyUses } from "./symbolRenamePropertyUses.ts";
 
 type LanguageService = ReturnType<typeof ts.createLanguageService>;
 type Program = NonNullable<ReturnType<LanguageService["getProgram"]>>;
@@ -72,42 +73,6 @@ function namedNodes(source: CompilerSource, names: ReadonlySet<string>) {
   }
   visit(source);
   return nodes;
-}
-
-function mayUseProperty(key: CompilerType, name: string): boolean {
-  if (key.isUnion())
-    return key.types.some((type) => mayUseProperty(type, name));
-  if (key.flags & ts.TypeFlags.StringLiteral) return key.value === name;
-  return (key.flags & (ts.TypeFlags.Any | ts.TypeFlags.StringLike)) !== 0;
-}
-
-function computedAccesses(
-  source: CompilerSource,
-  checker: Checker,
-  names: ReadonlySet<string>,
-) {
-  const symbols = new Map<number, Map<string, CompilerSymbol>>();
-  function visit(node: CompilerNode) {
-    if (
-      ts.isElementAccessExpression(node) &&
-      !ts.isStringLiteralLike(node.argumentExpression)
-    ) {
-      const key = checker.getTypeAtLocation(node.argumentExpression);
-      const receiver = checker.getTypeAtLocation(node.expression);
-      for (const name of names) {
-        if (!mayUseProperty(key, name)) continue;
-        const property = checker.getPropertyOfType(receiver, name);
-        if (!property) continue;
-        const offset = node.argumentExpression.getStart(source);
-        const properties = symbols.get(offset) ?? new Map();
-        properties.set(name, property);
-        symbols.set(offset, properties);
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  return symbols;
 }
 
 function boundSymbol(checker: Checker, node: CompilerNode) {
@@ -251,31 +216,38 @@ export function keepsRenameBindings(
         )
           return false;
       }
-      const computedBefore = computedAccesses(originalSource, before, names);
-      const computedAfter = computedAccesses(editedSource, after, names);
+      const propertiesBefore = propertyUses(originalSource, before, names);
+      const propertiesAfter = propertyUses(editedSource, after, names);
       const relevantOffsets = new Set([
-        ...computedBefore.keys(),
-        ...[...computedAfter.keys()].map((offset) =>
+        ...propertiesBefore.keys(),
+        ...[...propertiesAfter.keys()].map((offset) =>
           originalPosition(file, offset),
         ),
       ]);
       for (const offset of relevantOffsets) {
-        const previousProperties = computedBefore.get(offset);
-        const currentProperties = computedAfter.get(
+        const previousProperties = propertiesBefore.get(offset);
+        const currentProperties = propertiesAfter.get(
           editedOffset(offset, changes),
         );
-        for (const name of names) {
-          const previous = binding(
-            before,
-            previousProperties?.get(name),
-            (_file, position) => position,
-          );
-          const current = binding(
-            after,
-            currentProperties?.get(name),
-            originalPosition,
-          );
-          if (previous.key !== current.key) return false;
+        const propertyKeys = new Set([
+          ...(previousProperties?.keys() ?? []),
+          ...(currentProperties?.keys() ?? []),
+        ]);
+        for (const key of propertyKeys) {
+          const previous = [...(previousProperties?.get(key) ?? [])]
+            .map(
+              (symbol) =>
+                binding(before, symbol, (_file, position) => position).key,
+            )
+            .sort();
+          const current = [...(currentProperties?.get(key) ?? [])]
+            .map((symbol) => binding(after, symbol, originalPosition).key)
+            .sort();
+          if (
+            previous.length !== current.length ||
+            previous.some((binding, index) => binding !== current[index])
+          )
+            return false;
         }
       }
       if (introducesErrors(current, edited, file, originalPosition))

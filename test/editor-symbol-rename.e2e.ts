@@ -32,10 +32,15 @@ const app =
   'import { Card } from "./Card";\nconst label = "Grove";\nconst props = { label };\nexport const page = <Card {...props}></Card>;\nfunction other(Card: number) { return Card; }\n';
 const renamedApp =
   'import { Panel } from "./Card";\nconst label = "Grove";\nconst props = { label };\nexport const page = <Panel {...props}></Panel>;\nfunction other(Card: number) { return Card; }\n';
-const computed =
-  'namespace Ledger { export const oldEntry = 1; }\nconst key: string = "oldEntry"; console.log(Ledger[key]);\n';
+const computed = `export const oldEntry = 1;
+export const value = import("./computed").then(
+  (copy: Record<string, number>) => copy.oldEntry,
+);
+`;
 const config = JSON.stringify({
   compilerOptions: {
+    lib: ["es5", "es2015.promise"],
+    module: "CommonJS",
     strict: false,
     jsx: "preserve",
     paths: { "@project/*": ["./*"] },
@@ -281,7 +286,7 @@ try {
 
     await page.getByTitle("computed.ts", { exact: true }).click();
     await renameAt(
-      "namespace Ledger",
+      "export const oldEntry",
       computed.indexOf("oldEntry") + 1,
       "newEntry",
     );
