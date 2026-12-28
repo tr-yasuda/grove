@@ -25,6 +25,7 @@ import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { LombokSources } from "./modules/java/lombokSources.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
 import { TomcatWars } from "./modules/tomcatWar/api.ts";
+import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
@@ -52,6 +53,7 @@ export class Service {
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   readonly tomcatWars: TomcatWars;
+  private readonly fxml: FxmlInspections;
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
@@ -73,6 +75,7 @@ export class Service {
   ) {
     this.store = new Store(path);
     this.tomcatWars = new TomcatWars(this.store);
+    this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
     this.lombok = new LombokSources(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
@@ -162,6 +165,9 @@ export class Service {
   resetJavaRunRequests() {
     this.javaRuns.resetRequests();
   }
+  cancelFxmlInspections() {
+    this.fxml.cancelAll();
+  }
   cancelLombokSources() {
     this.lombok.cancelAll();
   }
@@ -230,6 +236,7 @@ export class Service {
       this.tomcatWars.shutdown(),
       this.lombok.shutdown(),
       this.springMvc.shutdown(),
+      this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
@@ -314,6 +321,7 @@ export class Service {
       ...this.tomcatWars.api,
       ...this.lombok.api,
       ...this.springMvc.api,
+      ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.kotlin.api,
