@@ -77,6 +77,9 @@ async function openHistory(user: ReturnType<typeof userEvent.setup>) {
 function compareCommits() {
   return (
     <GitRevisionComparison
+      sessionName="Review"
+      openSession={vi.fn()}
+      openRecovery={vi.fn()}
       session="review"
       base={parent}
       repository="/repo"
@@ -172,6 +175,7 @@ it("コミット比較で選んだ起点から履歴を検索し、第一親と�
     changes.resolve({
       kind: "comparison",
       root: false,
+      parentCount: 1,
       before: parent,
       after: head,
       files: [{ path: "settings.ts", oldPath: "settings.ts", status: "M" }],
@@ -228,6 +232,7 @@ it("ファイル履歴のパスを引き継ぎ、初回コミットの追加差�
       return {
         kind: "comparison",
         root: true,
+        parentCount: 0,
         before: rootTree,
         after: parent,
         files: [
@@ -317,6 +322,7 @@ it("履歴と差分の取得に失敗しても起点を訂正でき、同じコ�
       return {
         kind: "comparison",
         root: false,
+        parentCount: 1,
         before: parent,
         after: head,
         files: [],
@@ -450,6 +456,7 @@ it.each([false, true])(
           return {
             kind: "comparison",
             root: true,
+            parentCount: 0,
             before: rootTree,
             after: parent,
             files: [],
@@ -522,6 +529,9 @@ it.each([false, true])(
     const user = userEvent.setup();
     render(
       <Comparison
+        sessionName="Review"
+        openSession={vi.fn()}
+        openRecovery={vi.fn()}
         session="review"
         base={parent}
         repository="/repo"

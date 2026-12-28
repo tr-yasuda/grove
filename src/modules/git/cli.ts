@@ -115,7 +115,9 @@ export function gitReadLocalPreview(
   cwd: string,
   args: string[],
   maxBytes: number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   return new Promise<{ stdout: Buffer; truncated: boolean }>(
     (resolve, reject) => {
       const child = spawn(
@@ -126,8 +128,19 @@ export function gitReadLocalPreview(
           env: gitEnvironment(undefined, true),
           stdio: ["ignore", "pipe", "ignore"],
           timeout: GIT_TIMEOUT_MS,
+          signal,
         },
       );
+      let processError: Error | undefined;
+      let forceExit: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        forceExit = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill("SIGKILL");
+        }, GIT_ABORT_GRACE_MS);
+        forceExit.unref();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       const chunks: Buffer[] = [];
       let remaining = maxBytes;
       let truncated = false;
@@ -142,9 +155,14 @@ export function gitReadLocalPreview(
         truncated = true;
         child.kill();
       });
-      child.once("error", reject);
+      child.once("error", (error) => {
+        processError = error;
+      });
       child.once("close", (code) => {
-        if (code !== 0 && !truncated)
+        signal?.removeEventListener("abort", onAbort);
+        clearTimeout(forceExit);
+        if (processError) reject(processError);
+        else if (code !== 0 && !truncated)
           reject(Error("Git の差分を読み込めません。"));
         else resolve({ stdout: Buffer.concat(chunks), truncated });
       });

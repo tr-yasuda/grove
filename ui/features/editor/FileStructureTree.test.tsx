@@ -56,6 +56,7 @@ function ready(
       symbols,
       model,
       version: model.getVersionId(),
+      jsxLimited: false,
     },
     cursorPath,
   };
@@ -98,7 +99,7 @@ it("変換中は絞り込みとEscapeを保留し、確定後は一致する親�
       close={close}
     />,
   );
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   const tree = within(screen.getByRole("tree", { name: "構造ツリー" }));
   fireEvent.compositionStart(filter);
   fireEvent.change(filter, { target: { value: "m" } });
@@ -128,7 +129,7 @@ it("左右キーで折りたたみ、検索すると一致する子を開く", (
   );
   const tree = screen.getByRole("tree", { name: "構造ツリー" });
   const receipt = within(tree).getByRole("treeitem", { name: "Receipt" });
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   fireEvent.keyDown(tree, { key: "Home" });
   fireEvent.keyDown(tree, { key: "ArrowLeft" });
   expect(receipt.getAttribute("aria-expanded")).toBe("false");
@@ -159,7 +160,7 @@ it("フィルターの下キーでツリーへ移り、キーボードで選ん�
     />,
   );
   trigger.remove();
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   const tree = screen.getByRole("tree", { name: "構造ツリー" });
   expect(document.activeElement).toBe(filter);
   fireEvent.keyDown(filter, { key: "ArrowDown" });
@@ -308,14 +309,40 @@ it("構造を取得できなかったときは再試行し、絞り込みから�
   );
   expect(screen.getByText("構造を取得できません。")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "再試行" }));
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   expect(document.activeElement).toBe(filter);
   expect(screen.getByRole("treeitem", { name: "Order" })).toBeDefined();
   fireEvent.change(filter, { target: { value: "unknown" } });
-  expect(screen.getByText("一致する宣言がありません。")).toBeDefined();
+  expect(screen.getByText("一致する項目がありません。")).toBeDefined();
   const tree = screen.getByRole("tree", { name: "構造ツリー" });
   expect(tree.tabIndex).toBe(-1);
   fireEvent.keyDown(filter, { key: "ArrowDown" });
   expect(document.activeElement).toBe(filter);
   view.unmount();
+});
+
+it("JSX が表示上限を超えたことを知らせ、残った宣言へ移動できる", () => {
+  const model = editor.createModel("Receipt\n明細(){}\nOrder extends B");
+  const snapshot = ready(model);
+  snapshot.state.jsxLimited = true;
+  vi.mocked(useStructureTree).mockReturnValue(snapshot);
+  const pane = openEditor(model);
+  const openDefinition = vi.fn();
+  render(
+    <FileStructureTree
+      id="test-structure-tree"
+      editorRef={{ current: pane }}
+      triggerRef={{ current: null }}
+      openDefinition={openDefinition}
+      close={() => {}}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe(
+    "JSX の構造が表示上限を超えました。",
+  );
+  fireEvent.click(screen.getByRole("treeitem", { name: "Order" }));
+  expect(openDefinition).toHaveBeenCalledExactlyOnceWith(
+    { lineNumber: 3, column: 1 },
+    0,
+  );
 });

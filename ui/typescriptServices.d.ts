@@ -5,6 +5,12 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
   } from "monaco-editor/languages/features/typescript/register.js";
 
   type DirectoryEntries = { files: string[]; directories: string[] };
+  type SyntaxNode = {
+    end: number;
+    getStart(source: SyntaxNode): number;
+    forEachChild(visit: (node: SyntaxNode) => void): void;
+  };
+  type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
     getText(start: number, end: number): string;
@@ -22,6 +28,30 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
   ) => string;
 
   export const typescript: {
+    ScriptTarget: { Latest: number };
+    ScriptKind: { JSX: number; TSX: number };
+    createSourceFile(
+      path: string,
+      text: string,
+      target: number,
+      setParentNodes: boolean,
+      scriptKind: number,
+    ): SyntaxNode;
+    isJsxElement(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { openingElement: JsxTag };
+    isJsxSelfClosingElement(node: SyntaxNode): node is SyntaxNode & JsxTag;
+    isJsxFragment(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { openingFragment: SyntaxNode };
+    isJsxAttribute(node: SyntaxNode): node is SyntaxNode & { name: SyntaxNode };
+    isJsxNamespacedName(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
+    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,
@@ -94,6 +124,14 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       dispose(): void;
     };
   };
+}
+
+declare module "monaco-editor/language/typescript/ts.worker.js" {
+  type TypeScriptWorker = {
+    getScriptText(path: string): Promise<string | undefined>;
+  };
+  export const create: (context: unknown, options: unknown) => TypeScriptWorker;
+  export const initialize: (factory: typeof create) => void;
 }
 
 declare module "monaco-editor/languages/features/typescript/lib/lib.js" {

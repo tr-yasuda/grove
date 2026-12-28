@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { VueTypeScript } from "../src/modules/lsp/vueTypeScript.ts";
 import { test, vi, type TestContext } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
@@ -137,6 +138,7 @@ async function installServer(
   body: string,
   initialization: unknown = { capabilities: usualCapabilities },
   waitForInitializeRelease = false,
+  setup = "",
 ) {
   const executable = join(root, "language-server");
   await writeFile(
@@ -146,6 +148,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const marker = process.argv[2];
+${setup}
 let pending = Buffer.alloc(0);
 const send = (message) => {
   const body = JSON.stringify({ jsonrpc: "2.0", ...message });
@@ -170,6 +173,8 @@ process.stdin.on("data", (bytes) => {
     const { id, method, params, result } = JSON.parse(pending.subarray(boundary + 4, boundary + 4 + size));
     pending = pending.subarray(boundary + 4 + size);
     if (method === "initialize") {
+      if (process.argv[3] === "tsserver-options")
+        fs.writeFileSync(marker + "-options", JSON.stringify(params.initializationOptions));
       const documentSymbols = process.argv[3] === "document-symbols";
       if (documentSymbols)
         fs.writeFileSync(marker, JSON.stringify(params.capabilities.textDocument.documentSymbol ?? {}));
@@ -1844,5 +1849,791 @@ test.skipIf(process.platform === "win32")(
       textDocument: { uri: pathToFileURL(join(session.cwd, path)).href },
       position,
     });
+  },
+);
+
+async function vuePair(
+  root: string,
+  {
+    commands = ["typescript.tsserverRequest"],
+    primary,
+    companion,
+    companionCapabilities = usualCapabilities,
+  }: {
+    commands?: string[];
+    primary?: string;
+    companion?: string;
+    companionCapabilities?: {
+      textDocumentSync: number | typeof usualCapabilities.textDocumentSync;
+      hoverProvider?: boolean;
+      completionProvider?: Record<string, never>;
+    };
+  } = {},
+) {
+  const vue = await installServer(
+    root,
+    primary ??
+      `
+    if (method === "textDocument/completion") {
+      delayed = id;
+      const file = require("node:url").fileURLToPath(params.textDocument.uri);
+      send({ method: "tsserver/request", params: [[1, "open", [file]]] });
+      send({ method: "tsserver/request", params: [[2, "_vue:getComponentProps", [process.argv[3]]]] });
+      send({ method: "tsserver/request", params: [[4, "_vue:getAutoImportSuggestions", [file, 0]]] });
+      send({ method: "tsserver/request", params: [[3, "_vue:getComponentProps", [file]]] });
+    }
+    if (method === "tsserver/response") {
+      fs.appendFileSync(marker, JSON.stringify(params) + "\\n");
+      const [[request, label]] = params;
+      if (request === 3 && label) answer(delayed, [{ label }]);
+    }
+    `,
+    {
+      serverInfo: { name: "@vue/language-server", version: "3.4.5" },
+      capabilities: usualCapabilities,
+    },
+  );
+  const tsRoot = join(root, "ts");
+  const plugin = join(tsRoot, "node_modules/@vue/typescript-plugin");
+  await mkdir(plugin, { recursive: true });
+  const pluginEntry = join(plugin, "index.js");
+  const pluginManifest = join(plugin, "package.json");
+  const tsserver = join(tsRoot, "typescript/lib/tsserver.js");
+  const tsManifest = join(tsRoot, "typescript/package.json");
+  const tsRuntime = join(tsRoot, "typescript/lib/_tsserver.js");
+  await mkdir(join(tsRoot, "typescript/lib"), { recursive: true });
+  await writeFile(tsserver, 'module.exports = require("./_tsserver.js");');
+  await writeFile(tsRuntime, "");
+  await writeFile(tsManifest, '{"name":"typescript","version":"5.9.3"}');
+  await writeFile(
+    pluginManifest,
+    '{"name":"@vue/typescript-plugin","main":"index.js"}',
+  );
+  await writeFile(join(plugin, "alternative.js"), "module.exports = () => {};");
+  await writeFile(pluginEntry, "module.exports = () => {};");
+  const typescript = await installServer(
+    tsRoot,
+    companion ??
+      `
+    if (method === "textDocument/didOpen") document = params.textDocument;
+    if (method === "textDocument/didChange") {
+      document = params.textDocument;
+      fs.writeFileSync(marker + "-change", JSON.stringify(params));
+    }
+    if (method === "textDocument/completion") answer(id, [{ label: "actions" }]);
+    if (method === "workspace/executeCommand") {
+      fs.appendFileSync(marker, JSON.stringify(params) + "\\n");
+      const revision = document.version;
+      const timer = setInterval(() => {
+        if (fs.existsSync(marker + "-release")) {
+          clearInterval(timer);
+          answer(id, { body: "prop" + revision });
+        }
+      }, 10);
+    }
+    `,
+    {
+      capabilities: {
+        ...companionCapabilities,
+        executeCommandProvider: { commands },
+      },
+    },
+    false,
+    'fs.writeFileSync(marker + "-pid", String(process.pid));',
+  );
+  const config = {
+    ...vue.config,
+    language: "vue",
+    suffix: ".vue",
+    vueTypeScript: {
+      executable: typescript.executable,
+      args: [...typescript.config.args, "tsserver-options"],
+      pluginLocation: tsRoot,
+      tsserver,
+    },
+  };
+  return {
+    config,
+    primaryMarker: vue.config.args[0],
+    tsMarker: typescript.config.args[0],
+    pluginEntry,
+    pluginManifest,
+    tsserver,
+    tsManifest,
+    tsRuntime,
+  };
+}
+
+test.skipIf(process.platform === "win32")(
+  "Vue の解析結果を受信してから転送するまでに文書が変われば、要求番号だけを返す",
+  async (context) => {
+    const { root, session } = await fixture(context);
+    const { config } = await vuePair(root);
+    const server = new VueTypeScript(
+      session.cwd,
+      config.vueTypeScript,
+      () => {},
+    );
+    const file = join(session.cwd, "Page.vue");
+    const controller = new AbortController();
+    const reply = deferred<unknown>();
+    const request = vi
+      .spyOn(server.peer, "request")
+      .mockReturnValueOnce(reply.promise);
+    try {
+      const responses: unknown[] = [];
+      const pending = server.relay(
+        [[7, "_vue:getComponentProps", [file]]],
+        { uri: pathToFileURL(file).href, controller },
+        (response) => responses.push(response),
+      );
+      assert.equal(request.mock.calls.length, 1);
+      reply.resolve({ body: ["previousProp"] });
+      controller.abort();
+      await pending;
+      assert.deepEqual(responses, [[7, null]]);
+    } finally {
+      request.mockRestore();
+      await server.peer.stop(false);
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue の補助サーバーには現在の文書の解析だけを送り、編集後の古い応答を破棄する",
+  async (context) => {
+    const { root, repo, session, service } = await fixture(context);
+    const { config, primaryMarker, tsMarker } = await vuePair(root);
+    const api = service.api;
+    const path = "Page.vue";
+    const text = "<template>before</template>";
+    await writeFile(join(session.cwd, path), text);
+    const other = await api.create(repo, "別の作業ツリー");
+    config.args.push(join(other.cwd, path));
+    const approval = await api.languageServerPrepare(session.id, config);
+    assert.deepEqual(approval.config.vueTypeScript, config.vueTypeScript);
+    await assert.rejects(readFile(tsMarker + "-pid"), { code: "ENOENT" });
+    const connection = await api.languageServerStart(
+      session.id,
+      approval.token,
+    );
+    assert.equal(connection.state, "connected", JSON.stringify(connection));
+    const options = JSON.parse(await readFile(tsMarker + "-options", "utf8"));
+    assert.equal(options.tsserver.path, config.vueTypeScript.tsserver);
+
+    const snapshot = { path, view: 1, version: 1, text };
+    const query = api.languageServerQuery(
+      session.id,
+      connection.id,
+      snapshot,
+      "completion",
+      { line: 0, character: 10 },
+    );
+    await vi.waitFor(async () => {
+      assert.ok(
+        (await readFile(tsMarker, "utf8")).includes("_vue:getComponentProps"),
+      );
+    });
+    const draft = text.replace("before", "after");
+    assert.equal(
+      await api.languageServerSync(session.id, connection.id, {
+        ...snapshot,
+        version: 2,
+        text: draft,
+      }),
+      "synced",
+    );
+    assert.deepEqual(await query, { kind: "stale" });
+    await writeFile(tsMarker + "-release", "");
+    await vi.waitFor(async () => {
+      const change = JSON.parse(await readFile(tsMarker + "-change", "utf8"));
+      assert.equal(change.textDocument.version, 2);
+      assert.equal(change.contentChanges[0].text, draft);
+      assert.equal(change.contentChanges[0].range.end.character, text.length);
+      const responses = (await readFile(primaryMarker, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(responses, [
+        [[1, null]],
+        [[2, null]],
+        [[4, null]],
+        [[3, null]],
+      ]);
+    });
+    const commands = (await readFile(tsMarker, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(commands, [
+      {
+        command: "typescript.tsserverRequest",
+        arguments: ["_vue:getComponentProps", [join(session.cwd, path)]],
+      },
+    ]);
+    const current = await api.languageServerQuery(
+      session.id,
+      connection.id,
+      { ...snapshot, version: 2, text: draft },
+      "completion",
+      { line: 0, character: 10 },
+    );
+    assert.equal(current.kind, "completion", JSON.stringify(current));
+    assert.deepEqual(
+      current.items.map(({ label }) => label),
+      ["actions", "prop2"],
+    );
+    const pid = Number(await readFile(tsMarker + "-pid", "utf8"));
+    assert.ok(pid > 0);
+    assert.equal(await api.languageServerStop(session.id, connection.id), true);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue Language Server 3 には連携設定を求め、確認後に変わったプラグインでは起動しない",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const {
+      config,
+      tsMarker,
+      pluginEntry,
+      pluginManifest,
+      tsserver,
+      tsManifest,
+      tsRuntime,
+    } = await vuePair(root);
+    const api = service.api;
+    const { vueTypeScript: _companion, ...vueOnly } = config;
+    const withoutCompanion = await api.languageServerPrepare(
+      session.id,
+      vueOnly,
+    );
+    const unsupported = await api.languageServerStart(
+      session.id,
+      withoutCompanion.token,
+    );
+    assert.equal(unsupported.state, "failed");
+    assert.equal(unsupported.reason, "vueTypeScriptRequired");
+    await api.languageServerStop(session.id, unsupported.id);
+
+    const replacements = [
+      [pluginEntry, "module.exports = () => ({ create() {} });"],
+      [
+        pluginManifest,
+        '{"name":"@vue/typescript-plugin","main":"alternative.js"}',
+      ],
+      [tsRuntime, "// updated TypeScript server implementation"],
+      [tsserver, "// updated tsserver"],
+      [tsManifest, '{"name":"typescript","version":"5.9.4"}'],
+    ];
+    for (const [path, content] of replacements) {
+      const approval = await api.languageServerPrepare(session.id, config);
+      await writeFile(path, content);
+      const rejected = await api.languageServerStart(
+        session.id,
+        approval.token,
+      );
+      assert.equal(rejected.state, "failed");
+      assert.equal(rejected.reason, "changed");
+      await assert.rejects(readFile(tsMarker + "-pid"), { code: "ENOENT" });
+      await api.languageServerStop(session.id, rejected.id);
+    }
+    await writeFile(pluginManifest, " ".repeat(64 * 1024 + 1));
+    await assert.rejects(
+      api.languageServerPrepare(session.id, config),
+      /language tool package manifest size or type/,
+    );
+    await assert.rejects(readFile(tsMarker + "-pid"), { code: "ENOENT" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue 連携用の TypeScript コマンドを提供しないサーバーは停止する",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config, tsMarker } = await vuePair(root, { commands: [] });
+    const api = service.api;
+    const approval = await api.languageServerPrepare(session.id, config);
+    const connection = await api.languageServerStart(
+      session.id,
+      approval.token,
+    );
+    assert.equal(connection.state, "failed");
+    assert.equal(connection.reason, "vueTypeScriptUnsupported");
+    const pid = Number(await readFile(tsMarker + "-pid", "utf8"));
+    assert.ok(pid > 0);
+    await api.languageServerStop(session.id, connection.id);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "補助 TypeScript サーバーが応答しない間も Vue の補完を使え、復旧後は補助候補が戻る",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config, tsMarker } = await vuePair(root, {
+      primary: `
+        if (method === "textDocument/didChange") document = params.textDocument;
+        if (method === "textDocument/completion")
+          answer(id, { items: document?.version === 3 ? [] : [{ label: "display-title" }] });
+        if (method === "textDocument/hover") answer(id, null);
+      `,
+      companion: `
+        if (method === "$/cancelRequest") fs.writeFileSync(marker + "-cancel", String(params.id));
+        if (method === "textDocument/completion") {
+          if (!fs.existsSync(marker + "-ready")) delayed = id;
+          else if (document?.version === 3) setTimeout(() => answer(id, [{ label: "details" }]), 650);
+          else answer(id, [{ label: "actions" }]);
+        }
+        if (method === "textDocument/didChange") {
+          document = params.textDocument;
+          if (delayed) answer(delayed, [{ label: "old-action" }]);
+        }
+        if (method === "textDocument/hover")
+          setTimeout(() => answer(id, { contents: "型の説明" }), 650);
+      `,
+    });
+    const path = "Page.vue";
+    const text = "<template></template>";
+    await writeFile(join(session.cwd, path), text);
+    const connection = await connect(service, session.id, config);
+    const snapshot = { path, view: 1, version: 1, text };
+    const api = service.api;
+    const complete = (version: number) =>
+      api.languageServerQuery(
+        session.id,
+        connection,
+        { ...snapshot, version },
+        "completion",
+        { line: 0, character: 8 },
+      );
+    let result: Awaited<ReturnType<typeof complete>> | undefined;
+    const first = complete(1).then((reply) => {
+      result = reply;
+    });
+    await vi.waitFor(() => assert.equal(result?.kind, "completion"), {
+      timeout: 2_000,
+    });
+    await first;
+    assert.deepEqual(result, {
+      kind: "completion",
+      items: [
+        {
+          label: "display-title",
+          text: "display-title",
+          detail: undefined,
+          range: undefined,
+        },
+      ],
+    });
+    await vi.waitFor(async () =>
+      assert.match(await readFile(tsMarker + "-cancel", "utf8"), /^\d+$/),
+    );
+    await writeFile(tsMarker + "-ready", "");
+    const restored = await complete(2);
+    assert.equal(restored.kind, "completion");
+    assert.deepEqual(
+      restored.items.map(({ label }) => label),
+      ["actions", "display-title"],
+    );
+    const hover = await api.languageServerQuery(
+      session.id,
+      connection,
+      { ...snapshot, version: 2 },
+      "hover",
+      { line: 0, character: 8 },
+    );
+    assert.deepEqual(hover, { kind: "hover", text: "型の説明" });
+    const onlyTypeScript = await complete(3);
+    assert.equal(onlyTypeScript.kind, "completion");
+    assert.deepEqual(
+      onlyTypeScript.items.map(({ label }) => label),
+      ["details"],
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "全文同期の TypeScript サーバーに接続し、解析が空でも Vue の候補を表示する",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config, primaryMarker, tsMarker } = await vuePair(root, {
+      primary: `
+        if (method === "initialized") {
+          send({ method: "tsserver/request", params: [[2]] });
+          send({ method: "tsserver/request", params: [[10, "_vue:projectInfo", { file: "/outside/closed.vue" }]] });
+        }
+        if (method === "textDocument/completion") {
+          delayed = id;
+          const file = require("node:url").fileURLToPath(params.textDocument.uri);
+          send({ method: "tsserver/request", params: [[11, "_vue:projectInfo", { file }]] });
+        }
+        if (method === "tsserver/response") {
+          fs.appendFileSync(marker, JSON.stringify(params) + "\\n");
+          const [[request, body]] = params;
+          if (request === 11 && body === null) answer(delayed, [{ label: "v-if" }]);
+        }
+      `,
+      companion: `
+        if (method === "textDocument/didChange") fs.writeFileSync(marker + "-change", JSON.stringify(params));
+        if (method === "textDocument/completion") fs.writeFileSync(marker + "-unexpected", "");
+        if (method === "workspace/executeCommand") {
+          fs.appendFileSync(marker, JSON.stringify(params) + "\\n");
+          answer(id, {});
+        }
+      `,
+      companionCapabilities: { textDocumentSync: 1 },
+    });
+    const path = "Page.vue";
+    const text = "<template></template>";
+    await writeFile(join(session.cwd, path), text);
+    const api = service.api;
+    const connection = await connect(service, session.id, config);
+    await vi.waitFor(async () => {
+      assert.match(await readFile(primaryMarker, "utf8"), /10,null/);
+    });
+    const snapshot = { path, view: 1, version: 1, text };
+    assert.equal(
+      await api.languageServerSync(session.id, connection, snapshot),
+      "synced",
+    );
+    const draft = "<template><main /></template>";
+    const result = await api.languageServerQuery(
+      session.id,
+      connection,
+      { ...snapshot, version: 2, text: draft },
+      "completion",
+      { line: 0, character: 12 },
+    );
+    assert.equal(result.kind, "completion");
+    assert.deepEqual(
+      result.items.map(({ label }) => label),
+      ["v-if"],
+    );
+    const change = JSON.parse(await readFile(tsMarker + "-change", "utf8"));
+    assert.equal(change.textDocument.version, 2);
+    assert.deepEqual(change.contentChanges, [{ text: draft }]);
+    await assert.rejects(readFile(tsMarker + "-unexpected"), {
+      code: "ENOENT",
+    });
+    const responses = (await readFile(primaryMarker, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(responses, [[[10, null]], [[11, null]]]);
+    const forwarded = (await readFile(tsMarker, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(forwarded, [
+      {
+        command: "typescript.tsserverRequest",
+        arguments: ["_vue:projectInfo", { file: join(session.cwd, path) }],
+      },
+    ]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue の設定で TypeScript 本体とプラグインの場所を直すと、確認して起動できる",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config, pluginManifest, tsMarker } = await vuePair(root);
+    const api = service.api;
+    const wrongEntry = join(root, "tsc.js");
+    await writeFile(wrongEntry, "");
+    const commaLocation = join(root, "tool,plugin");
+    const missingPlugin = join(root, "no-plugin");
+    await mkdir(commaLocation);
+    await mkdir(missingPlugin);
+    const invalid = [
+      { tsserver: wrongEntry, message: /tsserver\.js/ },
+      {
+        pluginLocation: commaLocation,
+        message: /plugin directory unavailable/,
+      },
+      {
+        pluginLocation: pluginManifest,
+        message: /plugin directory unavailable/,
+      },
+      { pluginLocation: missingPlugin, message: /plugin unavailable/ },
+      { executable: missingPlugin, message: /File unavailable/ },
+    ];
+    for (const { message, ...override } of invalid) {
+      await assert.rejects(
+        api.languageServerPrepare(session.id, {
+          ...config,
+          vueTypeScript: { ...config.vueTypeScript, ...override },
+        }),
+        message,
+      );
+      await assert.rejects(readFile(tsMarker + "-pid"), { code: "ENOENT" });
+    }
+    const connection = await connect(service, session.id, config);
+    assert.ok(Number(await readFile(tsMarker + "-pid", "utf8")) > 0);
+    assert.equal(await api.languageServerStop(session.id, connection), true);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue と Angular の併用設定を拒否し、停止後は同じセッションで接続を切り替えられる",
+  async (context) => {
+    const { root, session, service, request } = await fixture(context);
+    const { config: vue, tsMarker } = await vuePair(root);
+    const angularServerRoot = join(root, "angular-server");
+    const angularCwd = join(session.cwd, "client");
+    await mkdir(angularServerRoot);
+    await mkdir(angularCwd);
+    const { config } = await installServer(
+      angularServerRoot,
+      `
+      if (method === "textDocument/didOpen")
+        fs.appendFileSync(marker, JSON.stringify({ cwd: process.cwd(), ...params.textDocument }) + "\\n");
+      `,
+    );
+    const angular = {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    };
+    const vueSnapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template>Vue</template>",
+    };
+    const angularSnapshot = {
+      path: "client/widget.ts",
+      view: 2,
+      version: 1,
+      text: "export class Widget {}",
+    };
+    await writeFile(join(session.cwd, vueSnapshot.path), vueSnapshot.text);
+    await writeFile(
+      join(session.cwd, angularSnapshot.path),
+      angularSnapshot.text,
+    );
+    const api = service.api;
+
+    for (const mixed of [
+      { ...angular, vueTypeScript: vue.vueTypeScript },
+      { ...vue, angularProject: angular.angularProject },
+    ]) {
+      assert.throws(
+        () => request("languageServerPrepare", session.id, mixed),
+        /引数が不正です（languageServerPrepare）/,
+      );
+      assert.equal(api.languageServerStatus(session.id), undefined);
+    }
+    await assert.rejects(readFile(tsMarker + "-pid"), { code: "ENOENT" });
+
+    const vueConnection = await connect(service, session.id, vue);
+    assert.equal(
+      api.languageServerStatus(session.id)?.config.angularProject,
+      undefined,
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, vueConnection, vueSnapshot),
+      "synced",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, vueConnection, angularSnapshot),
+      "unsupported",
+    );
+    await assert.rejects(
+      api.languageServerPrepare(session.id, angular),
+      /Stop the current language server first/,
+    );
+    const vuePid = Number(await readFile(tsMarker + "-pid", "utf8"));
+    assert.ok(vuePid > 0);
+    assert.equal(await api.languageServerStop(session.id, vueConnection), true);
+    assert.throws(() => process.kill(vuePid, 0), { code: "ESRCH" });
+
+    const angularConnection = await connect(service, session.id, angular);
+    assert.notEqual(angularConnection, vueConnection);
+    assert.equal(
+      api.languageServerStatus(session.id)?.config.vueTypeScript,
+      undefined,
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, vueConnection, vueSnapshot),
+      "stale",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, angularConnection, vueSnapshot),
+      "unsupported",
+    );
+    assert.equal(
+      await api.languageServerSync(
+        session.id,
+        angularConnection,
+        angularSnapshot,
+      ),
+      "synced",
+    );
+    await vi.waitFor(async () => {
+      const documents = (await readFile(config.args[0], "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(documents, [
+        {
+          cwd: angularCwd,
+          uri: pathToFileURL(join(session.cwd, angularSnapshot.path)).href,
+          version: 1,
+          languageId: "typescript",
+          text: angularSnapshot.text,
+        },
+      ]);
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "TypeScript が上限まで補完を返しても、Vue の props とスロットを候補に残す",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config } = await vuePair(root, {
+      primary: `if (method === "textDocument/completion")
+        answer(id, [{ label: "display-title" }, { label: "actions" }]);`,
+      companion: `if (method === "textDocument/completion") {
+        answer(id, Array.from({ length: 100 }, (_, index) => ({ label: "typescript" + index })));
+      }`,
+    });
+    const snapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template></template>",
+    };
+    await writeFile(join(session.cwd, snapshot.path), snapshot.text);
+    const connection = await connect(service, session.id, config);
+    const completion = await service.api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      "completion",
+      { line: 0, character: 8 },
+    );
+    assert.equal(completion.kind, "completion");
+    const labels = completion.items.map(({ label }) => label);
+    assert.deepEqual(labels.slice(-2), ["display-title", "actions"]);
+    assert.equal(labels[99], "typescript99");
+    assert.equal(labels.length, 102);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Vue と TypeScript の定義・参照を照合し、無効な位置を除き重複せず表示する",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const { config } = await vuePair(root, {
+      primary: `
+        const location = (file) => ({ uri: pathToFileURL(path.join(process.cwd(), file)).href, range });
+        if (method === "textDocument/definition") answer(id, [location("Child.vue")]);
+        if (method === "textDocument/references") answer(id, [location("Page.vue"), location("Child.vue")]);
+      `,
+      companion: `
+        const location = (file) => ({ uri: pathToFileURL(path.join(process.cwd(), file)).href, range });
+        if (method === "textDocument/definition") answer(id, [location("Deleted.vue")]);
+        if (method === "textDocument/references")
+          answer(id, [location("Page.vue"), location("Other.vue"), location("Deleted.vue")]);
+      `,
+    });
+    const snapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template></template>",
+    };
+    await Promise.all(
+      [snapshot.path, "Child.vue", "Other.vue"].map((path) =>
+        writeFile(join(session.cwd, path), snapshot.text),
+      ),
+    );
+    const connection = await connect(service, session.id, config);
+    for (const [feature, paths] of [
+      ["definition", ["Child.vue"]],
+      ["references", ["Page.vue", "Other.vue", "Child.vue"]],
+    ] as const) {
+      const result = await service.api.languageServerQuery(
+        session.id,
+        connection,
+        snapshot,
+        feature,
+        { line: 0, character: 3 },
+      );
+      assert.equal(result.kind, feature);
+      assert.deepEqual(
+        result.targets.map(({ path }) => path),
+        paths,
+      );
+      assert.equal(result.excluded, true);
+    }
+  },
+);
+
+test.for(["completion", "definition", "references", "hover"] as const)(
+  "Vue の応答を表示できないとき TypeScript の結果を待つ（%s）",
+  { skip: process.platform === "win32" },
+  async (feature, context) => {
+    const { root, session, service } = await fixture(context);
+    const { config } = await vuePair(root, {
+      primary: `
+        if (method === "textDocument/completion" && id)
+          answer(id, [{ label: "未 import", additionalTextEdits: [{ range, newText: "import Child" }] }]);
+        if (method === "textDocument/definition" || method === "textDocument/references")
+          answer(id, [{
+            uri: params.textDocument.uri,
+            range: {
+              start: { line: 95, character: 0 },
+              end: { line: 95, character: 3 },
+            },
+          }]);
+        if (method === "textDocument/hover") answer(id, { contents: "" });
+      `,
+      companion: `
+        if (method === "textDocument/completion" && id)
+          setTimeout(() => answer(id, [{ label: "actions" }]), 650);
+        if (method === "textDocument/definition" || method === "textDocument/references")
+          setTimeout(() => answer(id, [{ uri: params.textDocument.uri, range }]), 650);
+        if (method === "textDocument/hover")
+          setTimeout(() => answer(id, { contents: "型の説明" }), 650);
+      `,
+    });
+    const snapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template></template>",
+    };
+    await writeFile(join(session.cwd, snapshot.path), snapshot.text);
+    const connection = await connect(service, session.id, config);
+    const result = await service.api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      feature,
+      { line: 0, character: 6 },
+    );
+    assert.equal(result.kind, feature);
+    if (result.kind === "completion")
+      assert.deepEqual(
+        result.items.map(({ label }) => label),
+        ["actions"],
+      );
+    else if (result.kind === "hover") assert.equal(result.text, "型の説明");
+    else
+      assert.deepEqual(result.targets, [
+        {
+          path: snapshot.path,
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 7 },
+          },
+        },
+      ]);
   },
 );

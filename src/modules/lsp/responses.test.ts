@@ -240,3 +240,44 @@ test("説明はマークアップを実行せず、複数の部分を区切り�
   expect(hoverText({ contents: "長".repeat(8_001) })).toBe("長".repeat(8_000));
   expect(hoverText({ contents: false })).toBeUndefined();
 });
+
+test("Vue の補完はタブ位置と既定値を展開し、変数や追加編集を含む候補を拒む", () => {
+  const text = 'title="${1:Lunch}" :count="$2"';
+  expect(
+    completions(
+      [
+        {
+          label: "title",
+          insertTextFormat: 2,
+          textEdit: { range: span(1, 3), newText: text },
+        },
+        { label: "variable", insertTextFormat: 2, insertText: "$CLIPBOARD" },
+        {
+          label: "trailing variable",
+          insertTextFormat: 2,
+          insertText: "$12".repeat(400) + "$CLIPBOARD",
+        },
+        {
+          label: "nested variable",
+          insertTextFormat: 2,
+          insertText: "${1:$TM_FILENAME}",
+        },
+        {
+          label: "command",
+          insertTextFormat: 2,
+          insertText: "$1",
+          command: { command: "execute" },
+        },
+        {
+          label: "other edit",
+          insertTextFormat: 2,
+          insertText: "$1",
+          additionalTextEdits: [{}],
+        },
+      ],
+      lines,
+      point(3),
+      true,
+    ),
+  ).toEqual([{ label: "title", text, range: span(1, 3), snippet: true }]);
+});
