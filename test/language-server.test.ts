@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, vi, type TestContext } from "vitest";
+import { beforeAll, describe, test, vi, type TestContext } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
@@ -363,48 +363,55 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "Quint のテンプレート照合を作業ツリーと標準入出力に再生する",
-  async (context) => {
-    const rows = z
-      .array(
-        z.tuple([
-          z.enum(["external", "plain", "foreign", "switched", "stopped"]),
-          z.enum(["synced", "unsupported", "stale"]),
-        ]),
-      )
-      .length(5)
-      .parse(
-        JSON.parse(
-          quintLines(
-            "specs/AngularTemplate.qnt::AngularTemplate",
-            'receipts(check("none").seen)',
-          ).join("\n"),
-        ),
-      );
-    const { root, service, session } = await fixture(context);
-    await mkdir(join(session.cwd, "client", "separate"), { recursive: true });
-    await writeFile(
-      join(session.cwd, "client/widget.ts"),
-      "export class Widget {}",
-    );
-    await writeFile(
-      join(session.cwd, "client/separate/widget.ts"),
-      "export class Other {}",
-    );
-    await writeFile(join(session.cwd, "client/separate/package.json"), "{}");
-    await writeFile(
-      join(session.cwd, "client/separate/widget.html"),
-      "<p>{{ }}</p>",
-    );
-    for (const [scenario] of rows)
+describe.skipIf(process.platform === "win32")(
+  "Angular テンプレートの照合",
+  () => {
+    function templateReceipts() {
+      return z
+        .array(
+          z.tuple([
+            z.enum(["external", "plain", "foreign", "switched", "stopped"]),
+            z.enum(["synced", "unsupported", "stale"]),
+          ]),
+        )
+        .length(5)
+        .parse(
+          JSON.parse(
+            quintLines(
+              "specs/AngularTemplate.qnt::AngularTemplate",
+              'receipts(check("none").seen)',
+            ).join("\n"),
+          ),
+        );
+    }
+    let rows: ReturnType<typeof templateReceipts>;
+    beforeAll(() => {
+      rows = templateReceipts();
+    });
+    test("Quint のテンプレート照合を作業ツリーと標準入出力に再生する", async (context) => {
+      const { root, service, session } = await fixture(context);
+      await mkdir(join(session.cwd, "client", "separate"), { recursive: true });
       await writeFile(
-        join(session.cwd, "client", scenario + ".html"),
+        join(session.cwd, "client/widget.ts"),
+        "export class Widget {}",
+      );
+      await writeFile(
+        join(session.cwd, "client/separate/widget.ts"),
+        "export class Other {}",
+      );
+      await writeFile(join(session.cwd, "client/separate/package.json"), "{}");
+      await writeFile(
+        join(session.cwd, "client/separate/widget.html"),
         "<p>{{ }}</p>",
       );
-    const { config } = await installServer(
-      root,
-      String.raw`
+      for (const [scenario] of rows)
+        await writeFile(
+          join(session.cwd, "client", scenario + ".html"),
+          "<p>{{ }}</p>",
+        );
+      const { config } = await installServer(
+        root,
+        String.raw`
       if (method === "textDocument/didOpen" || method === "textDocument/didClose")
         fs.appendFileSync(marker, JSON.stringify({ method, params }) + "\n");
       if (method === "angular/getComponentsWithTemplateFile") {
@@ -420,50 +427,55 @@ test.skipIf(process.platform === "win32")(
       if (method === "$/cancelRequest" && params.id === delayed?.id)
         answer(delayed.id, delayed.result);
     `,
-    );
-    const api = service.api;
-    const connection = await connect(service, session.id, {
-      ...config,
-      language: "typescript",
-      suffix: ".ts",
-      angularProject: "client",
-    });
-    let view = 0;
-    for (const [scenario, expected] of rows) {
-      const snapshot = {
-        path: `client/${scenario}.html`,
-        text: "draft for " + scenario,
-        view: ++view,
-        version: 1,
-      };
-      const outcome = api.languageServerSync(session.id, connection, snapshot);
-      if (scenario === "switched" || scenario === "stopped") {
-        await vi.waitFor(async () =>
-          assert.equal(
-            await readFile(config.args[0] + "-" + scenario + ".html", "utf8"),
-            "received",
-          ),
+      );
+      const api = service.api;
+      const connection = await connect(service, session.id, {
+        ...config,
+        language: "typescript",
+        suffix: ".ts",
+        angularProject: "client",
+      });
+      let view = 0;
+      for (const [scenario, expected] of rows) {
+        const snapshot = {
+          path: `client/${scenario}.html`,
+          text: "draft for " + scenario,
+          view: ++view,
+          version: 1,
+        };
+        const outcome = api.languageServerSync(
+          session.id,
+          connection,
+          snapshot,
         );
-        if (scenario === "switched") {
-          assert.equal(
-            await api.languageServerSync(session.id, connection, {
-              path: "client/separate/widget.html",
-              text: "other package draft",
-              view: ++view,
-              version: 1,
-            }),
-            "unsupported",
+        if (scenario === "switched" || scenario === "stopped") {
+          await vi.waitFor(async () =>
+            assert.equal(
+              await readFile(config.args[0] + "-" + scenario + ".html", "utf8"),
+              "received",
+            ),
           );
-        } else await api.languageServerStop(session.id, connection);
+          if (scenario === "switched") {
+            assert.equal(
+              await api.languageServerSync(session.id, connection, {
+                path: "client/separate/widget.html",
+                text: "other package draft",
+                view: ++view,
+                version: 1,
+              }),
+              "unsupported",
+            );
+          } else await api.languageServerStop(session.id, connection);
+        }
+        assert.equal(await outcome, expected, scenario);
       }
-      assert.equal(await outcome, expected, scenario);
-    }
-    const notifications = await readFile(config.args[0], "utf8");
-    assert.match(notifications, /draft for external/);
-    assert.doesNotMatch(
-      notifications,
-      /draft for (plain|foreign|switched|stopped)|other package draft|separate\/widget.html/,
-    );
+      const notifications = await readFile(config.args[0], "utf8");
+      assert.match(notifications, /draft for external/);
+      assert.doesNotMatch(
+        notifications,
+        /draft for (plain|foreign|switched|stopped)|other package draft|separate\/widget.html/,
+      );
+    });
   },
 );
 
