@@ -3,8 +3,11 @@ import { resolve } from "node:path";
 import type { Store } from "../../store.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { assertOwner } from "../git/worktrees.ts";
+import { readWorktreeLocation } from "../editor/location.ts";
+import { worktreeIdentity } from "../nodeRun/target.ts";
 import {
   advanceVitePreview,
+  canReadVitePreviewException,
   type VitePreviewApi,
   type VitePreviewFailure,
   type VitePreviewStatus,
@@ -18,13 +21,23 @@ import {
   ViteTargetChanged,
 } from "./target.ts";
 import { startViteTransport } from "./transport.ts";
+import type { PreviewSourceLocation } from "./exceptionSource.ts";
 
 type Approval = { token: string; target: VitePreviewTarget };
+type SourceReference = NonNullable<
+  ReturnType<typeof createVitePreviewWindow>["exceptionSource"]
+>;
+type SourceCheck = { reference: SourceReference } & (
+  | { kind: "checking" | "changed" | "unavailable" }
+  | { kind: "available"; location: PreviewSourceLocation & { session: string } }
+);
 type PreviewRun = {
   status: VitePreviewStatus;
+  target: VitePreviewTarget;
   transport?: ReturnType<typeof startViteTransport>;
   window?: ReturnType<typeof createVitePreviewWindow>;
   cleanup?: Promise<void>;
+  sourceCheck?: SourceCheck;
 };
 
 export class VitePreviews {
@@ -52,6 +65,51 @@ export class VitePreviews {
     this.approvals.delete(id);
   }
 
+  private readExceptionFile(
+    run: PreviewRun,
+    location: PreviewSourceLocation & { session: string },
+    current: () => boolean,
+  ) {
+    const { cwd, rootIdentity } = run.target;
+    return withWorktreeLock(cwd, async () => {
+      if (!current()) return;
+      try {
+        const session = this.store.get(location.session);
+        if (session.archived || resolve(session.cwd) !== cwd) return;
+        await assertOwner(cwd, session.repo);
+        if (!current() || worktreeIdentity(cwd) !== rootIdentity) return;
+        const opened = await readWorktreeLocation(cwd, location);
+        if (opened && current() && worktreeIdentity(cwd) === rootIdentity)
+          return { location, ...opened };
+      } catch {
+        return;
+      }
+    });
+  }
+
+  private async checkExceptionSource(id: string, run: PreviewRun) {
+    const reference = run.window?.exceptionSource;
+    if (!reference || run.sourceCheck?.kind === "checking") return;
+    const current = () => run.window?.exceptionSource === reference;
+    run.sourceCheck = { reference, kind: "checking" };
+    try {
+      const mapped = await reference.read();
+      if (!current() || !mapped) return;
+      const location = { session: id, ...mapped };
+      const opened = await this.readExceptionFile(run, location, current);
+      if (current())
+        run.sourceCheck = opened
+          ? { reference, kind: "available", location }
+          : { reference, kind: "changed" };
+    } finally {
+      if (run.sourceCheck?.kind === "checking")
+        run.sourceCheck = { reference, kind: "unavailable" };
+      // 例外が続いても Chromium に本文を要求するのは同時に一度だけ。
+      if (run.window?.exceptionSource && !current())
+        void this.checkExceptionSource(id, run);
+    }
+  }
+
   private stop(id: string, run: PreviewRun, failure?: VitePreviewFailure) {
     const current = this.runs.get(id) === run;
     const phase = advanceVitePreview(run.status.phase, "stop", current);
@@ -61,6 +119,7 @@ export class VitePreviews {
     run.status = { ...run.status, phase, failure };
     const window = run.window;
     delete run.window;
+    delete run.sourceCheck;
     run.cleanup = (async () => {
       try {
         await window?.close();
@@ -106,8 +165,8 @@ export class VitePreviews {
         )
           throw new ViteTargetChanged();
         const verified = recheckViteTarget(target.cwd, target.identity);
-        run.transport = startViteTransport(verified, () => {
-          this.stop(id, run, showing() ? "exited" : "startup");
+        run.transport = startViteTransport(verified, (failure) => {
+          this.stop(id, run, showing() ? failure : "startup");
         });
         return run.transport.ready;
       });
@@ -117,7 +176,9 @@ export class VitePreviews {
           if (showing()) run.status.page = status;
         },
         exception: () => {
-          if (showing()) run.status.exceptions++;
+          if (!showing()) return;
+          run.status.exceptions++;
+          void this.checkExceptionSource(id, run);
         },
         httpError: (status) => {
           if (!showing()) return;
@@ -194,6 +255,7 @@ export class VitePreviews {
         return { kind: "changed" };
       if (this.busy(id)) return { kind: "busy" };
       const run: PreviewRun = {
+        target: approval.target,
         status: {
           id: randomUUID(),
           phase: advanceVitePreview(
@@ -211,7 +273,34 @@ export class VitePreviews {
     },
     vitePreviewStatus: (id) => {
       const run = this.runs.get(id);
-      return run && { ...run.status };
+      if (!run) return;
+      if (!run.window?.hasCurrentException) return { ...run.status };
+      const reference = run.window.exceptionSource;
+      return {
+        ...run.status,
+        exceptionSource: reference
+          ? run.sourceCheck?.reference === reference
+            ? run.sourceCheck.kind
+            : "checking"
+          : "unavailable",
+      };
+    },
+    readVitePreviewException: async (id, runId, exception) => {
+      const run = this.runs.get(id);
+      const check = run?.sourceCheck;
+      if (!run || check?.kind !== "available") return;
+      const current = () =>
+        canReadVitePreviewException({
+          phase: run.status.phase,
+          runMatches: this.runs.get(id) === run && run.status.id === runId,
+          exceptionMatches: run.status.exceptions === exception,
+          currentSource: run.window?.exceptionSource === check.reference,
+        });
+      if (!current()) return;
+      const opened = await this.readExceptionFile(run, check.location, current);
+      if (!opened && current())
+        run.sourceCheck = { reference: check.reference, kind: "changed" };
+      return opened;
     },
     reloadVitePreview: (id, runId) => {
       const run = this.runs.get(id);

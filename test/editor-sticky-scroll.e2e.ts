@@ -108,12 +108,64 @@ try {
     await page.keyboard.press("Enter");
   }
 
+  async function holdStickyBlur(row: Locator) {
+    return row.evaluateHandle((element) => {
+      const widget = element.closest(".sticky-widget");
+      const overlay = widget?.parentElement;
+      if (!widget || !overlay) throw Error("固定行がありません。");
+
+      const browserWindow: Window = window;
+      const browserSetTimeout = browserWindow.setTimeout;
+      const listeners = new AbortController();
+      const deferredBlurCallbacks: Array<() => void> = [];
+      function deferBlur(
+        handler: TimerHandler,
+        delay?: number,
+        ...args: unknown[]
+      ) {
+        if (typeof handler !== "function" || delay !== 0)
+          return browserSetTimeout(handler, delay, ...args);
+        deferredBlurCallbacks.push(() => handler(...args));
+        return 0;
+      }
+
+      // Monaco 0.58 schedules focus cleanup from both widget blur listeners.
+      // Delay those callbacks until the next command has had to move focus.
+      for (const event of ["blur", "focusout"]) {
+        overlay.addEventListener(
+          event,
+          () => {
+            browserWindow.setTimeout = deferBlur;
+          },
+          { capture: true, once: true, signal: listeners.signal },
+        );
+        widget.addEventListener(
+          event,
+          () => {
+            browserWindow.setTimeout = browserSetTimeout;
+          },
+          { capture: event === "blur", once: true, signal: listeners.signal },
+        );
+      }
+
+      return {
+        get pending() {
+          return deferredBlurCallbacks.length;
+        },
+        release() {
+          listeners.abort();
+          browserWindow.setTimeout = browserSetTimeout;
+          for (const callback of deferredBlurCallbacks.splice(0)) callback();
+        },
+      };
+    });
+  }
+
   await scrollInsideClass("Shipment");
   assert.equal(await stickyRows.count(), 0);
   await command("固定行を表示");
   await classRow.waitFor();
   await methodRow.waitFor();
-  if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
   await methodRow.click();
   await activeLine.filter({ hasText: /^2$/ }).waitFor();
   await editorFocus.waitFor();
@@ -123,16 +175,28 @@ try {
   const lineBeforeFocus = await activeLine.innerText();
   await command("固定行へ移動");
   await methodRow.and(page.locator(":focus")).waitFor();
+  if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
   await page.keyboard.press("ArrowUp");
   await classRow.and(page.locator(":focus")).waitFor();
   await page.keyboard.press("ArrowDown");
   await methodRow.and(page.locator(":focus")).waitFor();
-  await page.keyboard.press("Escape");
-  await editorFocus.waitFor();
-  assert.equal(await activeLine.innerText(), lineBeforeFocus);
+  const deferredBlur = await holdStickyBlur(methodRow);
+  try {
+    await page.keyboard.press("Escape");
+    await editorFocus.waitFor();
+    assert.equal(await activeLine.innerText(), lineBeforeFocus);
+    assert.equal(
+      await deferredBlur.evaluate(({ pending }) => pending),
+      2,
+      "固定行の blur と focusout の後処理を保留できませんでした。",
+    );
 
-  await command("固定行へ移動");
-  await methodRow.and(page.locator(":focus")).waitFor();
+    await command("固定行へ移動");
+    await methodRow.and(page.locator(":focus")).waitFor();
+  } finally {
+    await deferredBlur.evaluate((blur) => blur.release());
+    await deferredBlur.dispose();
+  }
   await page.keyboard.press("ArrowUp");
   await classRow.and(page.locator(":focus")).waitFor();
   await page.keyboard.press("Enter");
@@ -152,8 +216,6 @@ try {
   await page.reload();
   await scrollInsideClass("Invoice");
   await invoiceRow.waitFor();
-  if (screenshots)
-    await page.screenshot({ path: `${screenshots}-en-narrow.png` });
   await invoiceRow.click({ button: "right" });
   assert.equal(await page.getByRole("menu").count(), 0);
   await editorFocus.waitFor();
@@ -162,6 +224,8 @@ try {
     .filter({ hasText: "amount()" })
     .and(page.locator(":focus"))
     .waitFor();
+  if (screenshots)
+    await page.screenshot({ path: `${screenshots}-en-narrow.png` });
   await page.keyboard.press("Escape");
   await editorFocus.waitFor();
 

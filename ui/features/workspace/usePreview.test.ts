@@ -13,6 +13,7 @@ afterEach(() => {
 function previewWorkspace(
   invoke: NonNullable<typeof window.grove>["invoke"],
   current: string,
+  editing = true,
 ) {
   vi.stubGlobal("grove", { on: () => () => {}, invoke });
   const opened = vi.fn();
@@ -22,7 +23,7 @@ function previewWorkspace(
     id: "session",
     base: "base",
     rev: "target",
-    editing: true,
+    editing,
     current,
     onFileOpened: opened,
     canReload,
@@ -233,3 +234,150 @@ it("再読み込み中に別ファイルへ進んだら、古い失敗を現在�
   expect(result.current.warning).toBe("");
   expect(report).not.toHaveBeenCalled();
 });
+
+it("ファイルの読み取りエラーや比較の失敗には文字コードの選択を出さない", async () => {
+  const invoke = vi.fn().mockRejectedValue(new Error("8 MiB を超えています"));
+  const { result, unmount } = previewWorkspace(invoke, "oversized.txt");
+  await waitFor(() => expect(result.current.warning).toContain("8 MiB"));
+  expect(result.current.canChooseEncoding).toBeFalsy();
+  unmount();
+  invoke.mockRejectedValue(new Error("比較できません"));
+  const review = previewWorkspace(invoke, "legacy.txt", false);
+  await waitFor(() => expect(review.result.current.warning).toContain("比較"));
+  expect(review.result.current.canChooseEncoding).toBeFalsy();
+  expect(review.result.current.openWithEncoding).toBeUndefined();
+});
+
+it("文字コードを指定した応答を A から B を経由して開き直した A に適用しない", async () => {
+  const first = deferred<string>();
+  const invoke = vi.fn(async (method, _session, path) => {
+    if (method === "readWithEncoding") return first.promise;
+    return path === "draft.txt" ? "編集中の本文" : undefined;
+  });
+  const { result, select } = previewWorkspace(invoke, "legacy.txt");
+  await waitFor(() => expect(result.current.canChooseEncoding).toBe(true));
+  act(() => {
+    void result.current.openWithEncoding?.("utf-16");
+  });
+  expect(invoke).toHaveBeenLastCalledWith(
+    "readWithEncoding",
+    "session",
+    "legacy.txt",
+    "utf-16",
+  );
+  select("draft.txt");
+  await waitFor(() =>
+    expect(result.current.preview?.after).toBe("編集中の本文"),
+  );
+  select("legacy.txt");
+  await waitFor(() => expect(result.current.canChooseEncoding).toBe(true));
+  await act(async () => first.resolve("古い応答"));
+  expect(result.current.preview?.after).not.toBe("古い応答");
+  expect(invoke).toHaveBeenLastCalledWith(
+    "readEditorText",
+    "session",
+    "legacy.txt",
+  );
+});
+
+it("文字コード変更の待機中に編集した本文と開始前のエディターを保持する", async () => {
+  const encodingRead = deferred<string>();
+  const oldRefresh = deferred<string>();
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce("元の本文")
+    .mockReturnValueOnce(oldRefresh.promise)
+    .mockReturnValueOnce(encodingRead.promise);
+  const { result, canReload } = previewWorkspace(invoke, "legacy.txt");
+  await waitFor(() => expect(result.current.preview?.after).toBe("元の本文"));
+  const key = result.current.key;
+  act(() => {
+    void result.current.reloadPreview();
+  });
+  act(() => {
+    void result.current.openWithEncoding?.("shift_jis");
+  });
+  expect(invoke).toHaveBeenCalledTimes(3);
+  await act(async () => oldRefresh.resolve("先に要求した再読み込み"));
+  expect(result.current.preview?.after).toBe("元の本文");
+  canReload.mockReturnValue(false);
+  await act(async () => encodingRead.resolve("別の文字コードの本文"));
+  expect(result.current.preview?.after).toBe("元の本文");
+  expect(result.current.key).toBe(key);
+
+  act(() => {
+    void result.current.openWithEncoding?.("shift_jis");
+  });
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
+
+it("別の文字コードで同じ本文を読めても読み取り専用に切り替える", async () => {
+  const invoke = vi.fn().mockResolvedValue("ASCII");
+  const { result } = previewWorkspace(invoke, "example.txt");
+  await waitFor(() => expect(result.current.preview?.after).toBe("ASCII"));
+  const original = result.current.key;
+  await act(async () => result.current.openWithEncoding?.("shift_jis"));
+  expect(result.current.preview?.after).toBe("ASCII");
+  expect(result.current.preview?.encoding).toBe("shift_jis");
+  expect(result.current.key).not.toBe(original);
+});
+
+it("通常表示で文字コードが合わなければ本文を保ち、切り替え成功時に同じエディターのエラーを消す", async () => {
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce("original")
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("decoded");
+  const { result, report } = previewWorkspace(invoke, "example.txt");
+  await waitFor(() => expect(result.current.preview?.after).toBe("original"));
+  const original = result.current.key;
+  await act(async () => result.current.openWithEncoding?.("utf-16"));
+  expect(report).not.toHaveBeenCalled();
+  expect(result.current.encodingError).toContain("指定した文字コード");
+  expect(result.current.preview?.after).toBe("original");
+  expect(result.current.preview?.encoding).toBeUndefined();
+  expect(result.current.key).toBe(original);
+
+  await act(async () => result.current.openWithEncoding?.("shift_jis"));
+  expect(result.current.encodingError).toBeUndefined();
+  expect(result.current.preview?.after).toBe("decoded");
+});
+
+it.for([
+  { entry: "通常表示", initial: "original" },
+  { entry: "読み込みエラー", initial: undefined },
+])(
+  "入口が「$entry」のとき、文字コードの読み込み中に更新すると同じ指定で新しい本文を読む",
+  async ({ initial }) => {
+    const stale = deferred<string>();
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce("fresh");
+    const { result } = previewWorkspace(invoke, "example.txt");
+    await waitFor(() => {
+      expect(result.current.preview?.after).toBe(initial);
+      expect(!!result.current.canChooseEncoding).toBe(initial === undefined);
+    });
+    act(() => {
+      void result.current.openWithEncoding?.("shift_jis");
+    });
+    expect(invoke).toHaveBeenLastCalledWith(
+      "readWithEncoding",
+      "session",
+      "example.txt",
+      "shift_jis",
+    );
+    await act(async () => result.current.reloadPreview());
+    expect(invoke.mock.calls).toEqual([
+      ["readEditorText", "session", "example.txt"],
+      ["readWithEncoding", "session", "example.txt", "shift_jis"],
+      ["readWithEncoding", "session", "example.txt", "shift_jis"],
+    ]);
+    expect(result.current.preview?.after).toBe("fresh");
+    await act(async () => stale.resolve("stale"));
+    expect(result.current.preview?.after).toBe("fresh");
+    expect(result.current.preview?.encoding).toBe("shift_jis");
+  },
+);

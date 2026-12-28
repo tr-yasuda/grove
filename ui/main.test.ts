@@ -289,6 +289,7 @@ it("作業先が必要なコマンドではセッションを選び直せる案�
     ["Git のコミットを比較", "セッションを選んでください"],
     ["JFR 記録を開く", "セッションを選んでください"],
     ["Docker Compose サービス", "作業中のセッションを選んでください。"],
+    ["Docker Compose の実効構成", "作業中のセッションを選んでください。"],
     ["ビルド・テスト", "セッションを選んでください"],
     [
       "作業ツリー内を検索",
@@ -715,6 +716,45 @@ it("Docker Compose の状態を確認する対象を選び、同じ作業ツリ�
   );
 });
 
+it("セッションで検出した Compose ファイルをコマンドパレットから確認する", async () => {
+  const invoke = sessionService(
+    [worktree],
+    async (method) => {
+      if (method === "composeConfig")
+        return { kind: "config", project: "invoices", services: [] };
+      throw Error(method);
+    },
+    { ...detachedHead, files: ["docker-compose.yml"] },
+  );
+  const user = await start(invoke);
+  await screen.findByRole("button", { current: true });
+  await selectCommand(user, "Docker Compose の実効構成");
+  const compose = within(
+    await screen.findByRole("dialog", { name: "Docker Compose の実効構成" }),
+  );
+  expect(
+    compose.getByRole("textbox", { name: "設定ファイル（上から適用）" }),
+  ).toHaveProperty("value", "docker-compose.yml");
+  await user.click(compose.getByRole("button", { name: "構成を取得" }));
+  expect(await compose.findByText("有効なサービスはありません。")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "composeConfig",
+    worktree.id,
+    expect.any(String),
+    {
+      files: ["docker-compose.yml"],
+      profiles: [],
+    },
+  );
+  await user.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("dialog", { name: "Docker Compose の実効構成" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { current: true }).textContent).toContain(
+    worktree.name,
+  );
+});
+
 const summaryPlugin: Installed = {
   plugin: {
     api: 1,
@@ -971,7 +1011,8 @@ it("Quint のビルド操作から選んだセッションの定義を開き、�
     [worktree],
     async (method) => {
       if (method === "jobs") return [];
-      if (method === "read") throw Error("Quint の定義を読み取れません");
+      if (method === "readEditorText")
+        throw Error("Quint の定義を読み取れません");
       throw Error(method);
     },
     { ...detachedHead, files: [spec] },
@@ -993,7 +1034,7 @@ it("Quint のビルド操作から選んだセッションの定義を開き、�
     "Error: Quint の定義を読み取れません",
   );
   expect(failure.getAttribute("role")).toBe("alert");
-  expect(invoke).toHaveBeenCalledWith("read", worktree.id, spec);
+  expect(invoke).toHaveBeenCalledWith("readEditorText", worktree.id, spec);
 });
 
 it("別の同名セッションへ移動してもブックマークの保存失敗を元の作業先付きで知らせる", async () => {
