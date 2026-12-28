@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 // The launcher creates a unique profile so the test never touches a real session.
 import { app, dialog } from "electron";
-import { start } from "../out/desktop.js";
-import { logger } from "../out/platform/logger.js";
+
+// 静的 import が失敗すると Electron のエラーダイアログが CI で閉じられない。
+function failStartup(error) {
+  writeSync(2, `試験アプリの読み込みに失敗しました。\n${error}\n`);
+  process.exit(1);
+}
+const { start } = await import("../out/desktop.js").catch(failStartup);
+const { logger } = await import("../out/platform/logger.js").catch(failStartup);
+if (typeof start !== "function")
+  failStartup("desktop.js に start がありません。");
+if (typeof logger?.info !== "function" || typeof logger?.error !== "function")
+  failStartup("logger.js の logger を使用できません。");
 
 const RENDERER_EXIT_TIMEOUT_MS = 15_000;
 const tmp = process.env.GROVE_TEST_DIR;
