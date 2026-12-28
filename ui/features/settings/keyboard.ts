@@ -10,6 +10,7 @@ export const shortcuts = {
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
+  "Open Next.js file routes": "",
   "Recent locations": "",
   "TODO & FIXME": "",
   Commands: "Ctrl+Shift+P",

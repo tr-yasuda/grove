@@ -54,13 +54,26 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     failedAliasResolution?: boolean;
   };
 
-  type SyntaxNode = {
+  export type SyntaxNode = {
     kind: number;
-    forEachChild(visit: (node: SyntaxNode) => void): void;
+    pos: number;
     end: number;
-    getStart(source?: SyntaxNode): number;
-    getChildren(source?: SyntaxNode): readonly SyntaxNode[];
+    parent: SyntaxNode;
+    forEachChild(visit: (node: SyntaxNode) => void): void;
+    getStart(sourceFile: SyntaxNode): number;
+    getChildren(sourceFile: SyntaxNode): readonly SyntaxNode[];
   };
+  export type SourceFile = SyntaxNode & {
+    parseDiagnostics: readonly unknown[];
+  };
+  export type ExpressionStatement = SyntaxNode & {
+    expression: SyntaxNode;
+  };
+  export type PropertyAccessExpression = SyntaxNode & {
+    name: SyntaxNode;
+    expression: SyntaxNode;
+  };
+
   type JsxAttribute = SyntaxNode & { name: SyntaxNode };
   type JsxOpeningTag = SyntaxNode & {
     tagName: SyntaxNode;
@@ -81,10 +94,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
   ) => string;
 
   export const typescript: {
-    forEachChild<T>(
-      node: SyntaxNode,
-      visit: (child: SyntaxNode) => T | undefined,
-    ): T | undefined;
     isJsxOpeningElement(node: SyntaxNode): node is JsxOpeningTag;
     isJsxSelfClosingElement(node: SyntaxNode): node is JsxOpeningTag;
     isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
@@ -107,9 +116,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       expression: CompilerNode;
       argumentExpression: CompilerNode;
     };
-    isPropertyAccessExpression(
-      node: SyntaxNode,
-    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
     isPropertyAccessExpression(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
       name: CompilerNode & { text: string };
@@ -172,14 +178,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isParenthesizedExpression(node: CompilerNode): boolean;
     isExpressionNode(node: CompilerNode): boolean;
     isInExpressionContext(node: CompilerNode): boolean;
-    SyntaxKind: {
-      SlashToken: number;
-      GreaterThanToken: number;
-      InKeyword: number;
-      EqualsToken: number;
-      EqualsEqualsEqualsToken: number;
-      ExclamationEqualsEqualsToken: number;
-    };
     SymbolFlags: { Alias: number; Module: number };
     TypeFlags: {
       Any: number;
@@ -188,14 +186,47 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       TypeParameter: number;
     };
     ScriptTarget: { Latest: number };
-    ScriptKind: { JSX: number; TSX: number };
+    SyntaxKind: {
+      SlashToken: number;
+      GreaterThanToken: number;
+      InKeyword: number;
+      EqualsToken: number;
+      EqualsEqualsEqualsToken: number;
+      ExclamationEqualsEqualsToken: number;
+      SourceFile: number;
+      Block: number;
+      ModuleBlock: number;
+      CaseClause: number;
+      DefaultClause: number;
+      SuperKeyword: number;
+      PrivateIdentifier: number;
+      PropertyAccessExpression: number;
+      ElementAccessExpression: number;
+      CallExpression: number;
+      NewExpression: number;
+      TaggedTemplateExpression: number;
+      NonNullExpression: number;
+      ExpressionWithTypeArguments: number;
+    };
     createSourceFile(
-      path: string,
-      text: string,
-      target: number,
+      fileName: string,
+      sourceText: string,
+      languageVersion: number,
       setParentNodes?: boolean,
       scriptKind?: number,
-    ): SyntaxNode;
+    ): SourceFile;
+    forEachChild<T>(
+      node: SyntaxNode,
+      visit: (child: SyntaxNode) => T | undefined,
+    ): T | undefined;
+    isExpressionStatement(node: SyntaxNode): node is ExpressionStatement;
+    isParenthesizedExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is PropertyAccessExpression;
+    ScriptKind: { JSX: number; TSX: number };
     isJsxElement(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingElement: JsxTag };
