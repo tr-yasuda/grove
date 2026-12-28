@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { crc32, deflateSync } from "node:zlib";
 import { describe, expect, test } from "vitest";
+import { embeddedPng, NOTEBOOK_IMAGE_BUDGET } from "./notebookPng.ts";
 import { MAX_NOTEBOOK_CHARS, parseNotebook } from "./notebook.ts";
 
 const png =
@@ -175,6 +176,56 @@ describe("ノートブックのプレビュー", () => {
       { kind: "unsupported" },
       { kind: "unsupported" },
     ]);
+  });
+
+  test("残り容量と同じ PNG を表示し、同じ Base64 長でも 1 バイト超えれば拒否する", () => {
+    const bytes = Buffer.from(png, "base64").length;
+    expect(embeddedPng(png, { bytes, pixels: 1 })).toEqual({
+      source: "data:image/png;base64," + png,
+      bytes,
+      pixels: 1,
+    });
+    expect(embeddedPng(png, { bytes: bytes - 1, pixels: 1 })).toBeUndefined();
+    expect(embeddedPng(png, { bytes, pixels: 0 })).toBeUndefined();
+    expect(embeddedPng(png, { bytes: 0, pixels: 1 })).toBeUndefined();
+  });
+
+  test("署名、先頭と終端のチャンク、アニメーション制御を個別に検査する", () => {
+    const bytes = Buffer.from(png, "base64");
+    const signature = bytes.subarray(0, 8);
+    const header = bytes.subarray(16, 29);
+    const data = bytes.subarray(33, -12);
+    const empty = Buffer.alloc(0);
+    const wrongSignature = Buffer.from(bytes);
+    wrongSignature[0] = 0;
+    const oversizedChunk = Buffer.from(bytes);
+    oversizedChunk.writeUInt32BE(0xffffffff, 33);
+    for (const invalid of [
+      "a",
+      png + "\f",
+      "\f" + png,
+      wrongSignature.toString("base64"),
+      oversizedChunk.toString("base64"),
+      signature.toString("base64"),
+      bytes.subarray(0, -1).toString("base64"),
+      pngWithChunks(chunk("tEXt", header), data),
+      pngWithChunks(
+        chunk("IHDR", Buffer.concat([header, Buffer.alloc(1)])),
+        data,
+      ),
+      pngWithChunks(pngHeader(1, 1), chunk("fcTL", empty), data),
+      pngWithChunks(pngHeader(1, 1), chunk("fdAT", empty), data),
+      Buffer.concat([
+        bytes.subarray(0, -12),
+        chunk("IEND", Buffer.alloc(1)),
+      ]).toString("base64"),
+      Buffer.concat([bytes, Buffer.alloc(1)]).toString("base64"),
+    ]) {
+      expect(
+        embeddedPng(invalid, NOTEBOOK_IMAGE_BUDGET),
+        invalid,
+      ).toBeUndefined();
+    }
   });
 
   test("PNG は IHDR の寸法を使い、壊れた値と累積寸法超過では画像を渡さない", () => {
