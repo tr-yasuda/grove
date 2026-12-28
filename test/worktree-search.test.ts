@@ -78,6 +78,29 @@ it("現在のテキスト版で一致した行だけを返し、リンクや無�
   expect(await api.readWorktreeLocation(location)).toBeUndefined();
 });
 
+it("端末の列は絵文字を分割する位置を拒否し、同じ行の前後を開ける", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context);
+  const path = "絵文字.ts";
+  const content = "\ufefffirst\r\n😀x\n";
+  writeFileSync(join(cwd, path), content);
+  const target = { session: id, path, line: 2 };
+  expect(
+    await api.readWorktreeLocation({ ...target, column: 1 }, true),
+  ).toEqual({ content });
+  expect(
+    await api.readWorktreeLocation({ ...target, column: 2 }, true),
+  ).toBeUndefined();
+  expect(await api.readWorktreeLocation({ ...target, column: 2 })).toEqual({
+    content,
+  });
+  expect(
+    await api.readWorktreeLocation({ ...target, column: 3 }, true),
+  ).toEqual({ content });
+});
+
 it("検索上限の先にある対象まで続けて調べられ、一覧の更新後は古い続き位置を使わない", async (context) => {
   const { api, session } = await checkout(context);
   for (let index = 0; index < 4100; index++)

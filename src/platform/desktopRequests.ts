@@ -47,6 +47,7 @@ import {
   languageServerSnapshot,
 } from "../modules/lsp/contracts.ts";
 import { z } from "zod";
+import type { DesktopOpenTarget } from "./desktopOpen.ts";
 import type { VitePreviewApi } from "../modules/vitePreview/contract.ts";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
@@ -57,6 +58,8 @@ import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
+  takeDesktopOpen?: () => Promise<DesktopOpenTarget | undefined>;
+  discardDesktopOpen?: () => void;
   flushDraftStorage: () => void;
   reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
@@ -429,6 +432,8 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
+  takeDesktopOpen: z.tuple([]),
+  discardDesktopOpen: z.tuple([]),
   nextRoutes: z.tuple([sessionId, z.uuid().optional()]),
   cancelNextRoutes: z.tuple([sessionId, z.uuid()]),
   readWorktreeLocation: z.tuple([
@@ -448,6 +453,7 @@ const requestSchemas = {
         symbolMissingSources: symbolMissingSources.optional(),
       })
       .strict(),
+    z.literal(true).optional(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   listFlywayCallbackEvents: z.tuple([]),
@@ -619,8 +625,8 @@ const requestSchemas = {
   terminalDrained: z.tuple([sessionId, z.uuid()]),
   input: z.tuple([sessionId, z.string()]),
 } satisfies {
-  [operation in keyof DesktopOperations]: z.ZodType<
-    Parameters<DesktopOperations[operation]>
+  [operation in keyof DesktopOperations]-?: z.ZodType<
+    Parameters<NonNullable<DesktopOperations[operation]>>
   >;
 };
 
@@ -636,7 +642,7 @@ export function dispatchDesktopRequest(
   if (!isOperation(key) || !Object.hasOwn(handlers, key))
     throw Error("無効なリクエストです。");
   const handler = handlers[key];
-  if (!handler) throw Error("無効なリクエストです。");
+  if (typeof handler !== "function") throw Error("無効なリクエストです。");
   const parsed = requestSchemas[key].safeParse(args);
   // Do not include rejected prompt text, code or terminal input in IPC errors.
   if (!parsed.success) throw Error(`引数が不正です（${key}）。`);
