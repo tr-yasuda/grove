@@ -4,6 +4,12 @@ import type {
   Position,
   Range,
 } from "../../../src/modules/lsp/contracts.ts";
+import { mergeJsxStructure } from "./mergeJsxStructure.ts";
+import {
+  JsxStructureLimit,
+  MAX_JSX_STRUCTURE_DEPTH,
+  MAX_JSX_STRUCTURE_PATH_CODE_UNITS,
+} from "./jsxStructureLimits.ts";
 
 const offset = z.number().int().nonnegative();
 const span = z.object({ start: offset, length: offset });
@@ -18,7 +24,7 @@ const navigation = z.object({
   },
 });
 
-type Navigation = z.infer<typeof navigation>;
+export type Navigation = z.infer<typeof navigation>;
 type Identity = readonly [kind: string, name: string, occurrence: number];
 
 export type StructureSymbol = {
@@ -46,8 +52,14 @@ function identify(
   return [...ancestors, [kind, name, occurrence]];
 }
 
-export function parseStructureTree(tree: unknown, textLength: number) {
+export function parseStructureTree(
+  tree: unknown,
+  textLength: number,
+  jsx: unknown = [],
+) {
   const source = navigation.parse(tree);
+  const jsxNodes = z.array(navigation).parse(jsx);
+  let remaining = MAX_JSX_STRUCTURE_PATH_CODE_UNITS;
 
   function convert(
     nodes: readonly Navigation[],
@@ -72,8 +84,14 @@ export function parseStructureTree(tree: unknown, textLength: number) {
       )
         throw Error("Navigation span exceeds the current buffer");
       const identity = identify(ancestors, occurrences, node.kind, node.text);
+      const id = JSON.stringify(identity);
+      if (jsxNodes.length) {
+        remaining -= id.length;
+        if (identity.length > MAX_JSX_STRUCTURE_DEPTH || remaining < 0)
+          throw new JsxStructureLimit();
+      }
       return {
-        id: JSON.stringify(identity),
+        id,
         name: node.text,
         kind: node.kind,
         isStatic: node.kindModifiers?.split(",").includes("static") ?? false,
@@ -86,7 +104,7 @@ export function parseStructureTree(tree: unknown, textLength: number) {
     });
   }
 
-  return convert(source.childItems ?? [], []);
+  return convert(mergeJsxStructure(source.childItems ?? [], jsxNodes), []);
 }
 
 export function structureFromDocumentSymbols(

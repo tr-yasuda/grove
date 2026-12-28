@@ -6,6 +6,8 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
 
   type ResolutionMode = 1 | 99;
   type SyntaxNode = {
+    end: number;
+    forEachChild(visit: (node: SyntaxNode) => void): void;
     kind: number;
     parent?: SyntaxNode;
     getStart(file?: SourceFile): number;
@@ -23,6 +25,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     useCaseSensitiveFileNames: boolean;
   };
   type DirectoryEntries = { files: string[]; directories: string[] };
+  type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
     getText(start: number, end: number): string;
@@ -43,11 +46,13 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     version: string;
     ScriptTarget: { Latest: number };
     ModuleKind: { CommonJS: 1; ESNext: 99; NodeNext: number };
+    ScriptKind: { JSX: number; TSX: number };
     createSourceFile(
       path: string,
       text: string,
       target: number,
-      setParentNodes: true,
+      setParentNodes: boolean,
+      scriptKind?: number,
     ): SourceFile;
     getTokenAtPosition(file: SourceFile, position: number): SyntaxNode;
     isStringLiteralLike(node: SyntaxNode): node is ImportLiteral;
@@ -107,6 +112,21 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     getSupportedExtensions(
       options: CompilerOptions,
     ): readonly (readonly string[])[];
+    isJsxElement(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { openingElement: JsxTag };
+    isJsxSelfClosingElement(node: SyntaxNode): node is SyntaxNode & JsxTag;
+    isJsxFragment(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { openingFragment: SyntaxNode };
+    isJsxAttribute(node: SyntaxNode): node is SyntaxNode & { name: SyntaxNode };
+    isJsxNamespacedName(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
+    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,
@@ -179,6 +199,14 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       dispose(): void;
     };
   };
+}
+
+declare module "monaco-editor/language/typescript/ts.worker.js" {
+  type TypeScriptWorker = {
+    getScriptText(path: string): Promise<string | undefined>;
+  };
+  export const create: (context: unknown, options: unknown) => TypeScriptWorker;
+  export const initialize: (factory: typeof create) => void;
 }
 
 declare module "monaco-editor/languages/features/typescript/lib/lib.js" {

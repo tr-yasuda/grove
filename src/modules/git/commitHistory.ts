@@ -1,4 +1,5 @@
 import { gitReadLocal, gitReadLocalText } from "./cli.ts";
+import { readCommitParents } from "./commitParents.ts";
 import { settleTogether } from "./settle.ts";
 import {
   compareFixedGitRevisions,
@@ -77,17 +78,8 @@ export async function commitHistoryChanges(
   signal: AbortSignal,
 ) {
   const id = revision(commit);
-  const object = await gitReadLocal(cwd, ["cat-file", "commit", id], {
-    signal,
-  });
-  // Log traversal treats shallow boundaries as roots, even when the raw object records parents.
-  const headerEnd = object.indexOf("\n\n");
-  if (headerEnd < 0) throw Error("Git のコミットヘッダーが無効です。");
-  const parentHeader = object
-    .toString("latin1", 0, headerEnd)
-    .split("\n")
-    .find((header) => header.startsWith("parent "));
-  const parent = parentHeader && revision(parentHeader.slice("parent ".length));
+  const parents = await readCommitParents(cwd, id, signal);
+  const [parent] = parents;
   if (parent) {
     const type = await gitReadLocalText(cwd, ["cat-file", "-t", parent], {
       signal,
@@ -111,5 +103,6 @@ export async function commitHistoryChanges(
       source: "commit-history",
     })),
     root: !parent,
+    parentCount: parents.length,
   };
 }

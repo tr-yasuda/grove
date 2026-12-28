@@ -44,6 +44,16 @@ const library = `export declare class Bundle {
   set value(next: string);
 }
 `;
+const jsxPath = "dashboard.jsx";
+const jsxSource = `export function Dashboard({ entries, show }) {
+  return <>
+    <Card heading={<Title />}>{show && entries.map((entry) => <>
+      <Row key={entry.id} />
+      <Row key={-entry.id} />
+    </>)}</Card>
+  </>;
+}
+`;
 const errors: string[] = [];
 
 async function openEditor(
@@ -174,9 +184,18 @@ try {
   await writeFile(join(repository, ".gitignore"), "/node_modules/\n");
   await writeFile(join(repository, path), source);
   await writeFile(join(repository, "lib.d.ts"), library);
+  await writeFile(join(repository, jsxPath), jsxSource);
+  await writeFile(
+    join(repository, "legacy.es6"),
+    "export const Legacy = () => <Mark />;\n",
+  );
+  await writeFile(
+    join(repository, "large.tsx"),
+    `export const View = () => ${"<Tag>".repeat(65)}${"</Tag>".repeat(65)};\nexport const status = "ok";\n`,
+  );
   await writeFile(
     join(repository, "extra.js"),
-    'function Talk() {}\nTalk.prototype.say = function(){ const words = "hi" };\nexport function runJavaScript() {}\n',
+    'function Talk() {}\nTalk.prototype.say = function(){ const words = "hi" };\nexport function runJavaScript() { return <small />; }\n',
   );
   await writeFile(join(repository, "empty.js"), "");
   await writeFile(
@@ -206,7 +225,7 @@ try {
   await openEditor(page, session.id, path, "ja");
   const panel = page.getByRole("region", { name: "構造ツリー", exact: true });
   const tree = panel.getByRole("tree", { name: "構造ツリー", exact: true });
-  const filter = panel.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = panel.getByRole("searchbox", { name: "名前で絞り込む" });
   const loading = panel.getByText("宣言を読み込み中…", { exact: true });
   const code = page.locator(".gc-file-host");
   const toggle = page.getByRole("button", { name: "構造ツリー", exact: true });
@@ -541,13 +560,116 @@ try {
   await prototypeMethod
     .and(narrowTree.locator('[aria-current="location"]'))
     .waitFor();
+  await narrowTree
+    .getByRole("treeitem", { name: "<small>", exact: true })
+    .waitFor();
   await openSource(narrow, "component.TSX");
   await narrowTree
     .getByRole("treeitem", { name: "View", exact: true })
     .waitFor();
+  const tag = narrowTree.getByRole("treeitem", { name: "<b>", exact: true });
+  await tag.click();
+  await tag.and(narrowTree.locator('[aria-current="location"]')).waitFor();
   assert.deepEqual(await narrowTree.getByRole("treeitem").allTextContents(), [
     "View",
+    "<b>",
   ]);
+
+  await openSource(narrow, "legacy.es6");
+  await narrowTree
+    .getByRole("treeitem", { name: "<Mark>", exact: true })
+    .waitFor();
+
+  await openSource(narrow, jsxPath);
+  await narrowTree
+    .getByRole("treeitem", { name: "Dashboard", exact: true })
+    .waitFor();
+  const jsxFilter = narrowPanel.getByRole("searchbox", {
+    name: "Filter by name",
+  });
+  await jsxFilter.fill("absent");
+  await narrowPanel.getByText("No matching items.", { exact: true }).waitFor();
+  await jsxFilter.fill("Title");
+  await narrowTree
+    .getByRole("treeitem", { name: "heading", exact: true })
+    .waitFor();
+  await narrowTree
+    .getByRole("treeitem", { name: "<Title>", exact: true })
+    .waitFor();
+  await jsxFilter.clear();
+  const card = narrowTree.getByRole("treeitem", {
+    name: "<Card>",
+    exact: true,
+  });
+  await card.locator("[data-structure-disclosure]").click();
+  assert.equal(await card.getAttribute("aria-expanded"), "false");
+  const rows = narrowTree.getByRole("treeitem", { name: /^<Row> \d+:\d+$/ });
+  assert.equal(await rows.count(), 0);
+  await jsxFilter.fill("Row");
+  await rows.last().waitFor();
+  assert.equal(await rows.count(), 2);
+  await rows.last().click();
+  await rows
+    .last()
+    .and(narrowTree.locator('[aria-current="location"]'))
+    .waitFor();
+  const jsxActiveLine = narrowCode.locator(".line-numbers.active-line-number");
+  await jsxActiveLine.filter({ hasText: /^5$/ }).waitFor();
+  if (screenshot) await narrow.screenshot({ path: `${screenshot}-jsx-en.png` });
+  await jsxFilter.clear();
+  assert.equal(await card.getAttribute("aria-expanded"), "false");
+
+  const jsxPage = await browser.newPage({
+    viewport: { width: 1540, height: 850 },
+  });
+  await openEditor(jsxPage, session.id, jsxPath, "ja");
+  await jsxPage
+    .getByRole("button", { name: "構造ツリー", exact: true })
+    .click();
+  const jsxTree = jsxPage.getByRole("tree", {
+    name: "構造ツリー",
+    exact: true,
+  });
+  const japaneseRows = jsxTree.getByRole("treeitem", {
+    name: /^<Row> \d+:\d+$/,
+  });
+  await japaneseRows.last().waitFor();
+  const editor = jsxPage.locator(".gc-file-host");
+  await editor.locator(".view-line").first().click();
+  await jsxPage.evaluate(() => window.outlineWorker.hold());
+  await jsxPage.keyboard.press("Control+Home");
+  await jsxPage.keyboard.insertText("// 未保存の追記\n");
+  await jsxPage.waitForFunction(() => window.outlineWorker.pending());
+  assert.equal(await jsxTree.getByRole("treeitem").count(), 0);
+  await jsxPage.keyboard.insertText("// 新しい行\n");
+  await jsxTree
+    .getByRole("treeitem", { name: "<Row> 7:8", exact: true })
+    .waitFor();
+  await jsxPage.evaluate(() => window.outlineWorker.release());
+  await jsxTree.press("End");
+  await jsxTree.press("Enter");
+  await japaneseRows
+    .last()
+    .and(jsxTree.locator('[aria-current="location"]'))
+    .waitFor();
+  await editor
+    .locator(".line-numbers.active-line-number")
+    .filter({ hasText: /^7$/ })
+    .waitFor();
+  assert.equal(await readFile(join(session.cwd, jsxPath), "utf8"), jsxSource);
+  if (screenshot)
+    await jsxPage.screenshot({ path: `${screenshot}-jsx-ja.png` });
+  jsxPage.once("dialog", (dialog) => dialog.accept());
+  await openSource(jsxPage, "large.tsx");
+  await jsxPage
+    .getByText("JSX の構造が表示上限を超えました。", { exact: true })
+    .waitFor();
+  assert.deepEqual(await jsxTree.getByRole("treeitem").allTextContents(), [
+    "View",
+    "status",
+  ]);
+  await jsxPage.close();
+
   await openSource(narrow, "empty.js");
   await narrowPanel.getByText("No declarations.", { exact: true }).waitFor();
   await openSource(narrow, "generated.js");
