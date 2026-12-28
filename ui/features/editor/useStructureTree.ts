@@ -5,12 +5,19 @@ import {
 } from "monaco-editor/languages/features/typescript/register.js";
 import { type RefObject, useEffect, useState } from "react";
 import type { DocumentSymbol } from "../../../src/modules/lsp/contracts.ts";
+import { JsxStructureLimit } from "./jsxStructureLimits.ts";
 import {
   currentStructurePath,
   parseStructureTree,
   structureFromDocumentSymbols,
   type StructureSymbol,
 } from "./structureTree.ts";
+
+declare module "monaco-editor/languages/features/typescript/register.js" {
+  interface TypeScriptWorker {
+    getJsxStructure(path: string): Promise<unknown>;
+  }
+}
 
 const REFRESH_DEBOUNCE_MS = 150;
 const WORKER_DEADLINE_MS = 5_000;
@@ -26,6 +33,7 @@ type StructureSnapshot = {
   model: editor.ITextModel;
   version: number;
   symbols: readonly StructureSymbol[];
+  jsxLimited: boolean;
   readDocumentSymbols?: DocumentSymbolReader;
 };
 type StructureState = { status: "loading" | "failed" } | StructureSnapshot;
@@ -99,6 +107,7 @@ export function useStructureTree(
 
       try {
         let symbols: readonly StructureSymbol[];
+        let jsxLimited = false;
         if (readDocumentSymbols) {
           controller = new AbortController();
           const declarations = await readDocumentSymbols(
@@ -115,24 +124,40 @@ export function useStructureTree(
               }),
           );
         } else {
-          const worker =
-            model.getLanguageId() === "typescript"
-              ? await getTypeScriptWorker()
-              : await getJavaScriptWorker();
+          const isTypeScript = model.getLanguageId() === "typescript";
+          const worker = isTypeScript
+            ? await getTypeScriptWorker()
+            : await getJavaScriptWorker();
           if (!isCurrent()) return;
           const client = await worker(model.uri);
           if (!isCurrent()) return;
-          const tree: unknown = await client.getNavigationTree(
-            model.uri.toString(),
-          );
+          const path = model.uri.toString();
+          const [tree, jsx]: [unknown, unknown] = await Promise.all([
+            client.getNavigationTree(path),
+            !isTypeScript || /\.tsx$/i.test(path)
+              ? client.getJsxStructure(path)
+              : undefined,
+          ]);
           if (!isCurrent()) return;
-          symbols = parseStructureTree(tree, model.getValueLength());
+          jsxLimited = jsx === null;
+          try {
+            symbols = parseStructureTree(
+              tree,
+              model.getValueLength(),
+              jsx ?? [],
+            );
+          } catch (error) {
+            if (!(error instanceof JsxStructureLimit)) throw error;
+            jsxLimited = true;
+            symbols = parseStructureTree(tree, model.getValueLength());
+          }
         }
         snapshot = {
           status: "ready",
           model,
           version,
           symbols,
+          jsxLimited,
           readDocumentSymbols,
         };
         setState(snapshot);

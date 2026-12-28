@@ -72,7 +72,7 @@ it("変換中は絞り込みとEscapeを保留し、確定後は一致する親�
       close={close}
     />,
   );
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   const tree = within(screen.getByRole("tree", { name: "構造ツリー" }));
   fireEvent.compositionStart(filter);
   fireEvent.change(filter, { target: { value: "m" } });
@@ -102,7 +102,7 @@ it("左右キーで折りたたみ、検索すると一致する子を開く", (
   );
   const tree = screen.getByRole("tree", { name: "構造ツリー" });
   const receipt = within(tree).getByRole("treeitem", { name: "Receipt" });
-  const filter = screen.getByRole("searchbox", { name: "宣言名で絞り込む" });
+  const filter = screen.getByRole("searchbox", { name: "名前で絞り込む" });
   fireEvent.keyDown(tree, { key: "Home" });
   fireEvent.keyDown(tree, { key: "ArrowLeft" });
   expect(receipt.getAttribute("aria-expanded")).toBe("false");
