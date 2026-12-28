@@ -12,7 +12,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV と追加行](lcov.md)・[JaCoCo](jacoco.md)        |
 | Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
-| Git4Idea                                      | 中核・部分対応 | 行の由来、コミット履歴、競合、版比較、ステージ差分   |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、比較、競合、ステージ、コミット取込   |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
@@ -56,7 +56,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | [型検査・実行・停止・例外の追跡](java.md)            |
+| com.intellij.java                             | 中核・部分対応 | [型検査・実行・例外](java.md)・[構造](editor.md)     |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -102,7 +102,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.problemsView                     | 中核・部分対応 | 開いているファイルの問題と位置への移動               |
 | com.intellij.properties                       | 中核・部分対応 | Java 翻訳ファイルのキーと継承元を比較                |
 | com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.react                            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.react                            | 中核・部分対応 | JSX の構造からタグとフラグメントに移動               |
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -143,7 +143,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |
-| intellij.vitejs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.vitejs                               | 中核・部分対応 | [Vite 8 の起動とプレビュー](design.md)               |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
 | intellij.webpack                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | jshint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -170,7 +170,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.sass                    | 中核・部分対応 | Monaco の SCSS 支援                                  |
 | org.jetbrains.plugins.terminal                | 中核・部分対応 | xterm.js による入出力                                |
 | org.jetbrains.plugins.textmate                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.plugins.vue                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.vue                     | 中核・部分対応 | [Vue 3 の属性・スロット補完と定義移動](editor.md)    |
 | org.jetbrains.plugins.yaml                    | 中核・部分対応 | 構文診断                                             |
 | org.jetbrains.security.package-checker        | 中核・部分対応 | 保存済みの pnpm audit レポートを確認                 |
 | org.toml.lang                                 | 中核・部分対応 | 構文診断                                             |

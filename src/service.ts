@@ -18,10 +18,12 @@ import { gitLabApi } from "./modules/gitlab/api.ts";
 import { reanchorDraft } from "./modules/review/reanchor.ts";
 import { forkHistory, forkOrigin } from "./modules/provisioning/fork.ts";
 import type { Provider } from "./modules/sessions/session.ts";
+import { CherryPick } from "./modules/provisioning/cherryPick.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -38,15 +40,16 @@ export class Service {
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
   private readonly httpMocks: HttpMocks;
-  private readonly workspace: ReturnType<typeof workspaceApi>;
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
+  private readonly cherryPick: CherryPick;
   private readonly turns: TurnCoordinator;
   private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
+  private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
@@ -54,6 +57,7 @@ export class Service {
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
   private readonly gitHistory: GitHistoryReads;
+  private readonly workspace: ReturnType<typeof workspaceApi>;
   private readonly gradleConfirmations = new GradleConfirmations();
   private readonly notify: (id: string) => void;
   constructor(
@@ -69,6 +73,7 @@ export class Service {
     this.composeServices = dockerComposeServices(this.store);
     this.languageServers = new LanguageServers(this.store);
     this.registration = new SessionRegistration(this.store);
+    this.cherryPick = new CherryPick(this.store, this.registration);
     this.turns = new TurnCoordinator(this.store, notify);
     const turnBusy = (id: string) =>
       this.turns.isClosing ||
@@ -85,6 +90,7 @@ export class Service {
       this.eslint.busy(id) ||
       this.stylelint.busy(id) ||
       this.prettier.busy(id);
+    this.workspace = workspaceApi(this.store, turnBusy);
     this.eslint = new EslintChecks(
       this.store,
       (id) =>
@@ -118,7 +124,6 @@ export class Service {
         this.javaRuns.busy(id),
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
-    this.workspace = workspaceApi(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
@@ -150,6 +155,9 @@ export class Service {
   }
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
+  }
+  cancelJavaStructureChecks() {
+    this.javaStructure.cancelAll();
   }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
@@ -184,11 +192,16 @@ export class Service {
   resetFlywaySqlPreviews() {
     this.workspace.resetFlywaySqlPreviews();
   }
+  cancelAngularScans() {
+    this.workspace.cancelAngularScans();
+  }
   async shutdown() {
+    this.resetCherryPickPreview();
     this.resetGradleConfirmation();
     this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
+    const angularShutdown = this.workspace.shutdownAngularScans();
     await Promise.all([
       this.turns.shutdown(),
       this.gitHistory.shutdown(),
@@ -201,9 +214,13 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
+      this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
-    ]);
+    ]).finally(() => angularShutdown);
+  }
+  resetCherryPickPreview() {
+    this.cherryPick.reset();
   }
   resetReplacementPreview() {
     this.replacements.resetPreview();
@@ -277,6 +294,7 @@ export class Service {
       ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
+      ...this.javaStructure.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,
@@ -350,6 +368,21 @@ export class Service {
             ? { ...session, state: "failed" as const }
             : session;
         });
+      },
+      previewCherryPick: (session: string, selection: string, token: string) =>
+        this.cherryPick.preview(session, selection, token),
+      cancelCherryPick: (session: string, token: string) =>
+        this.cherryPick.cancel(session, token),
+      applyCherryPick: async (session: string, token: string) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        try {
+          const result = await this.cherryPick.apply(session, token);
+          if ("session" in result) this.notify(result.session.id);
+          return result;
+        } catch (error) {
+          this.notify(session);
+          throw error;
+        }
       },
       forkSession: async (source: string, tree: string, name: string) => {
         if (this.turns.isClosing) throw Error("終了中です");

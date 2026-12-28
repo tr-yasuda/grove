@@ -810,6 +810,153 @@ it("先に書き込んだ下書きの応答が追記後に届いても、追記�
   expect(screen.getByText("未保存・下書きあり")).toBeDefined();
 });
 
+it("未保存の Java 宣言を開き同じ版の構造を再利用する", async () => {
+  const source =
+    "class Invoice {\r\n  /* 🧾 */ @Deprecated void total() {}\r\n}\r\n";
+  const start = source.indexOf("@Deprecated");
+  const end = source.indexOf("}", start) + 1;
+  const inspect = vi.mocked(window.grove.invoke);
+  inspect.mockImplementation(async (operation) =>
+    operation === "javaFileStructure"
+      ? {
+          kind: "declarations",
+          declarations: [{ name: "total", kind: 6, start, end, children: [] }],
+        }
+      : {},
+  );
+  renderEditor({ path: "Invoice.java", after: "class Invoice {}\r\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setValue(source));
+  const toggle = screen.getByRole("button", { name: "構造ツリー" });
+  const structureRequests = () =>
+    inspect.mock.calls.filter(
+      ([operation]) => operation === "javaFileStructure",
+    );
+  expect(structureRequests()).toEqual([]);
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole("treeitem", { name: "total" }));
+  expect(pane().getPosition()).toMatchObject({ lineNumber: 2, column: 12 });
+  expect(pane().hasTextFocus()).toBe(true);
+  expect(pane().getValue()).toBe(source);
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(await screen.findByRole("treeitem", { name: "total" })).toBeDefined();
+  expect(structureRequests()).toEqual([
+    ["javaFileStructure", expect.any(String), source, "Invoice.java"],
+  ]);
+});
+
+it("Java の古い結果が編集やファイル移動後に届いても選び直せない", async () => {
+  const old = deferred<unknown>();
+  const skipped = deferred<unknown>();
+  const cancelled = deferred<unknown>();
+  const newest = deferred<unknown>();
+  const response = (name: string) => ({
+    kind: "declarations",
+    declarations: [{ name, kind: 5, start: 0, end: 12, children: [] }],
+  });
+  const results = [old, skipped, cancelled, newest];
+  const requested: unknown[][] = [];
+  vi.mocked(window.grove.invoke).mockImplementation((operation, ...args) => {
+    if (operation === "cancelJavaFileStructure")
+      return Promise.reject(Error("Renderer request was interrupted"));
+    if (operation !== "javaFileStructure") return Promise.resolve({});
+    requested.push(args.slice(1));
+    return results[requested.length - 1].promise;
+  });
+
+  const view = renderEditor({ path: "A.java", after: "class Old {}" });
+  await screen.findByText("保存済み");
+  const toggle = () => screen.getByRole("button", { name: "構造ツリー" });
+  fireEvent.click(toggle());
+  act(() => pane().setValue("class Edited {}"));
+  await waitFor(() => expect(requested).toHaveLength(2));
+
+  await act(() => skipped.resolve(response("Edited")));
+  await screen.findByRole("treeitem", { name: "Edited" });
+  fireEvent.click(toggle());
+  fireEvent.click(toggle());
+  await screen.findByRole("treeitem", { name: "Edited" });
+  expect(requested).toHaveLength(2);
+  await act(() => old.resolve({ kind: "cancelled" }));
+  expect(screen.queryByRole("treeitem", { name: "Old" })).toBeNull();
+  expect(screen.getByRole("treeitem", { name: "Edited" })).toBeDefined();
+
+  act(() => pane().setValue("class Unfinished {}"));
+  await waitFor(() => expect(requested).toHaveLength(3));
+  view.update({ path: "B.java", after: "class Other {}" });
+  await screen.findByText("保存済み");
+  expect(screen.queryByRole("region", { name: "構造ツリー" })).toBeNull();
+  expect(requested).toHaveLength(3);
+  const requests = vi.mocked(window.grove.invoke).mock.calls;
+  const oldView = requests.find(([key]) => key === "javaFileStructure")?.[1];
+  expect(requests).toContainEqual(["cancelJavaFileStructure", oldView]);
+  fireEvent.click(toggle());
+  await act(() => newest.resolve(response("Other")));
+  await screen.findByRole("treeitem", { name: "Other" });
+  await act(() => cancelled.resolve(response("Unfinished")));
+  expect(screen.queryByRole("treeitem", { name: "Unfinished" })).toBeNull();
+  expect(requested).toEqual([
+    ["class Old {}", "A.java"],
+    ["class Edited {}", "A.java"],
+    ["class Unfinished {}", "A.java"],
+    ["class Other {}", "B.java"],
+  ]);
+});
+
+it("Java の構造ツリーは失敗の理由を表示し、JDK が使えるようになると再試行できる", async () => {
+  const responses = [
+    { kind: "jdk" },
+    { kind: "syntax" },
+    { kind: "limit" },
+    { kind: "cancelled" },
+    Error("parser failure"),
+    { kind: "declarations", declarations: [] },
+  ];
+  const invoke = vi.mocked(window.grove.invoke);
+  invoke.mockImplementation(async (operation) => {
+    if (operation !== "javaFileStructure") return {};
+    const response = responses.shift();
+    if (response instanceof Error) throw response;
+    return response;
+  });
+
+  renderEditor({ path: "Invoice.java", after: "class Invoice {}" });
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: "構造ツリー" }));
+  const retry = () => screen.getByRole("button", { name: "再試行" });
+  await screen.findByText(/JDK 17 以降の java/);
+  fireEvent.click(retry());
+  await screen.findByText("Java の構文を確認してください。");
+  fireEvent.click(retry());
+  await screen.findByText("Java の構文を確認してください。");
+  expect(responses).toHaveLength(4);
+
+  act(() => pane().setValue("class Fixed {}"));
+  await screen.findByText(/512 KiB を超える/);
+  fireEvent.click(retry());
+  await screen.findByText("構造を取得できません。");
+  fireEvent.click(retry());
+  await waitFor(() => expect(responses).toHaveLength(1));
+  await screen.findByText("構造を取得できません。");
+  fireEvent.click(retry());
+  await screen.findByText("宣言がありません。");
+  expect(screen.queryByRole("treeitem")).toBeNull();
+});
+
+it("上限を超える Java の本文は構造を解析する前に検査する", async () => {
+  const source = " ".repeat(512 * 1024 + 1);
+  renderEditor({ path: "Large.java", after: source });
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: "構造ツリー" }));
+  await screen.findByText(/512 KiB を超える/);
+  expect(
+    vi
+      .mocked(window.grove.invoke)
+      .mock.calls.some(([operation]) => operation === "javaFileStructure"),
+  ).toBe(false);
+});
+
 it("TypeScript の構造ツリーを閉じると、編集中だった本文へフォーカスが戻る", async () => {
   const view = renderEditor({
     path: "main.ts",
@@ -821,7 +968,7 @@ it("TypeScript の構造ツリーを閉じると、編集中だった本文へ�
   fireEvent.click(screen.getByRole("button", { name: "構造ツリー" }));
   const tree = screen.getByRole("region", { name: "構造ツリー" });
   expect(document.activeElement).toBe(
-    within(tree).getByRole("searchbox", { name: "宣言名で絞り込む" }),
+    within(tree).getByRole("searchbox", { name: "名前で絞り込む" }),
   );
   fireEvent.click(within(tree).getByRole("button", { name: "閉じる" }));
   expect(screen.queryByRole("region", { name: "構造ツリー" })).toBeNull();

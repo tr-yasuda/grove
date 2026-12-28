@@ -1,12 +1,17 @@
 import { errorWithMessage } from "../test/errorWithMessage.ts";
 import { deferred } from "../test/deferred.ts";
+import { testGitIdentity } from "../test/fixtures/gitIdentity.ts";
+import { execFileSync } from "node:child_process";
 import type { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { beforeEach, expect, it, vi } from "vitest";
 import { start } from "./desktop.ts";
+import { VitePreviews } from "./modules/vitePreview/api.ts";
+import { fileTextVersion } from "./modules/editor/location.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 
 const desktop = vi.hoisted(() => ({
@@ -138,6 +143,91 @@ it("クラッシュ後に同じ画面を再読み込みし、閉じる場合は�
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each(["did-navigate", "render-process-gone"])(
+  "%s で Angular の検索を中止し、同じ作業ツリーで保存を再開できる",
+  async (event) => {
+    const directory = mkdtempSync(join(tmpdir(), "grove-angular-renderer-"));
+    const repository = join(directory, "repo");
+    const source = "export class Receipt {}";
+    mkdirSync(repository);
+    writeFileSync(join(repository, "receipt.ts"), source);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repository });
+    git("init", "-q");
+    git("add", ".");
+    git(...testGitIdentity, "commit", "-qm", "領収書のコンポーネント");
+    vi.stubEnv("ADE_WORKTREES", join(directory, "trees"));
+    desktop.userData.mockReturnValue(directory);
+    desktop.choose.mockReset().mockReturnValue(0);
+    desktop.quit.mockClear();
+    const window = await start();
+    const renderer = window.webContents;
+    const frame = { url: desktop.load.mock.lastCall?.[0] };
+    Object.assign(renderer, { mainFrame: frame });
+    const dispatch = desktop.handle.mock.lastCall?.[1];
+    const { id } = await dispatch(
+      { senderFrame: frame },
+      "create",
+      repository,
+      "領収書",
+    );
+    const requestId = crypto.randomUUID();
+    const workerReady = deferred<void>();
+    const send = vi
+      .spyOn(Worker.prototype, "postMessage")
+      .mockImplementationOnce(() => {
+        workerReady.resolve();
+      });
+    const terminate = vi.spyOn(Worker.prototype, "terminate");
+    const search = dispatch(
+      { senderFrame: frame },
+      "angularRelatedFiles",
+      id,
+      "receipt.ts",
+      fileTextVersion(source),
+      requestId,
+    );
+    const rejected = vi.fn();
+    void search.catch(rejected);
+    try {
+      await workerReady.promise;
+      renderer.emit(event, {}, { reason: "crashed" });
+      await vi.waitFor(() =>
+        expect(rejected).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "AbortError" }),
+        ),
+      );
+      expect(terminate).toHaveBeenCalledOnce();
+      const saved = "export class EditedReceipt {}";
+      await dispatch(
+        { senderFrame: frame },
+        "write",
+        id,
+        "receipt.ts",
+        source,
+        saved,
+      );
+      expect(
+        await dispatch({ senderFrame: frame }, "read", id, "receipt.ts"),
+      ).toBe(saved);
+    } finally {
+      dispatch(
+        { senderFrame: frame },
+        "cancelAngularRelatedFiles",
+        id,
+        requestId,
+      );
+      await search.catch(() => {});
+      terminate.mockRestore();
+      send.mockRestore();
+      window.close();
+      await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it("完了した実行結果がメモリにしか残っていない場合は終了時に警告する", async () => {
   const { Service } = await import("./service.ts");
@@ -542,6 +632,83 @@ it("作業ツリーの競合比較が完了するまで終了とプロファイ�
     handler.mockRestore();
     comparison.resolve();
     await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Vite の終了を確認できないときはプロファイルを保って再確認を待つ", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-vite-shutdown-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockClear().mockReturnValueOnce(0);
+  const confirmation = deferred<void>();
+  let unconfirmed = false;
+  const pending = vi
+    .spyOn(VitePreviews.prototype, "hasUnconfirmedExit", "get")
+    .mockImplementation(() => unconfirmed);
+  const shutdown = vi
+    .spyOn(VitePreviews.prototype, "shutdown")
+    .mockImplementation(async () => {
+      unconfirmed = true;
+    });
+  const retry = vi
+    .spyOn(VitePreviews.prototype, "retryUnconfirmedExit")
+    .mockImplementation(async () => {
+      await confirmation.promise;
+      unconfirmed = false;
+    });
+  const window = await start();
+  try {
+    window.close();
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Vite のプロセスグループが終了したか確認できませんでした。",
+        buttons: ["終了を再確認", "確認せずに終了"],
+        cancelId: 0,
+      }),
+    );
+    expect(desktop.quit).not.toHaveBeenCalled();
+    expect(
+      acquireProfile(join(directory, "grove.lock.sqlite")),
+    ).toBeUndefined();
+  } finally {
+    confirmation.resolve();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    pending.mockRestore();
+    shutdown.mockRestore();
+    retry.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Vite の終了が未確認でも利用者が選んだ場合に終了する", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-vite-quit-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockClear().mockReturnValueOnce(1);
+  const pending = vi
+    .spyOn(VitePreviews.prototype, "hasUnconfirmedExit", "get")
+    .mockReturnValue(true);
+  const retry = vi.spyOn(VitePreviews.prototype, "retryUnconfirmedExit");
+  const window = await start();
+  try {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Vite のプロセスグループが終了したか確認できませんでした。",
+        buttons: ["終了を再確認", "確認せずに終了"],
+        cancelId: 0,
+      }),
+    );
+    expect(retry).not.toHaveBeenCalled();
+    const release = acquireProfile(join(directory, "grove.lock.sqlite"));
+    expect(release).toBeDefined();
+    release?.();
+  } finally {
+    pending.mockRestore();
+    retry.mockRestore();
     rmSync(directory, { recursive: true, force: true });
   }
 });

@@ -222,10 +222,15 @@ export function locations(value: unknown, cwd: string) {
   return { targets, excluded: targets.length < candidates.length };
 }
 
+// Tab stops and literal defaults keep completion within the current text edit.
+const inlineSnippet =
+  /^(?:[^$\\]|\\[\\$}]|\$[0-9]+(?![0-9])|\$\{[0-9]+(?::[^$\\{}]*)?\})*$/;
+
 export function completions(
   value: unknown,
   lines: readonly string[],
   position: Position,
+  snippets = false,
 ) {
   const entries = Array.isArray(value)
     ? value
@@ -236,13 +241,13 @@ export function completions(
     const parsed = item.safeParse(candidate);
     if (
       !parsed.success ||
-      parsed.data.insertTextFormat === 2 ||
       parsed.data.additionalTextEdits?.length ||
       parsed.data.command
     )
       continue;
     const { label, detail, insertText, textEdit } = parsed.data;
     const text = textEdit?.newText ?? insertText ?? label;
+    const snippet = parsed.data.insertTextFormat === 2;
     if (
       !label ||
       !text ||
@@ -250,6 +255,7 @@ export function completions(
       text.includes("\0")
     )
       continue;
+    if (snippet && (!snippets || !inlineSnippet.test(text))) continue;
     const range = textEdit && alignedRange(lines, textEdit.range);
     if (
       textEdit &&
@@ -265,6 +271,7 @@ export function completions(
       detail: detail?.slice(0, MAX_RESULT_TEXT_CHARS),
       text,
       range,
+      ...(snippet && { snippet }),
     });
   }
   return items;

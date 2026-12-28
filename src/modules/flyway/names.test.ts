@@ -32,3 +32,12 @@ test("数値として同じ版を照合し、別接頭辞や別拡張子は対�
   expect(named?.conflictsWith("R__something.sql")).toBe(false);
   expect(named?.conflictsWith("V1.2__other.txt")).toBe(false);
 });
+
+test("版の途中にあるゼロを区別し、末尾のゼロだけの区切りはすべて無視する", () => {
+  const named = flywaySqlName(request);
+  expect(named?.conflictsWith("V1.2.0.0__same.sql")).toBe(true);
+  expect(named?.conflictsWith("V1.0.2__other.sql")).toBe(false);
+  expect(named?.conflictsWith("X1.2__other.sql")).toBe(false);
+  const twelve = flywaySqlName({ ...request, version: "12" });
+  expect(twelve?.conflictsWith("V1002__other.sql")).toBe(false);
+});
