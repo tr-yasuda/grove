@@ -67,6 +67,7 @@ import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
@@ -1111,6 +1112,15 @@ export function FileEditor(props: FileEditorProps) {
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
+                {(lang === "javascript" || lang === "typescript") && (
+                  <SurroundStatements
+                    path={path}
+                    language={lang}
+                    available={!busy && !mixedOrCr}
+                    diskText={after}
+                    editorRef={editing}
+                  />
+                )}
                 <FileSnippets editorRef={editing} />
                 {/^application[^/]*\.properties$/.test(
                   path.split("/").at(-1) ?? "",
