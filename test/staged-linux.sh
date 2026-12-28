@@ -20,7 +20,10 @@ modules="$dir/app/resources/app/node_modules"
 test -z "$(find "$modules" -type l -print -quit)"
 test ! -e "$modules/.pnpm"
 test ! -e "$modules/vitest"
-test ! -e "$modules/monaco-editor"
+test -f "$modules/monaco-editor/package.json"
+test -s "$modules/monaco-editor/esm/vs/languages/features/typescript/lib/typescriptServices.js"
+test "$(find "$modules/monaco-editor" -type f | wc -l)" -eq 2
+test -f "$modules/fast-xml-parser/package.json"
 test -f "$modules/slimdom/package.json"
 test -f "$modules/yaml/package.json"
 test ! -e "$modules/prettier"
@@ -31,6 +34,21 @@ test -s "$dir/app/notices/monaco-editor/"*/ThirdPartyNotices.txt
 test -f "$dir/app/notices/@one-ini/wasm/"*/version.txt
 cp -r test "$dir/"
 cd "$dir"
+mkdir -p lookup/node_modules/widget
+printf '%s\n' 'export {};' >lookup/main.cts
+printf '%s\n' '{"name":"widget","version":"1.2.3","types":"index.d.ts"}' >lookup/node_modules/widget/package.json
+printf '%s\n' 'export declare const widget: true;' >lookup/node_modules/widget/index.d.ts
+node <<'JS'
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { lookupDependencyType } from "./app/resources/app/out/modules/editor/dependencyTypeLookup.js";
+const source = 'import "widget";';
+const result = await lookupDependencyType({ root: resolve("lookup"), path: "main.cts", request: { source, offset: 10 } });
+assert.equal(result.status, "found");
+assert.equal(result.provider.version, "1.2.3");
+assert.equal(result.declarationPath, "node_modules/widget/index.d.ts");
+JS
+echo "PASS 配布版のワーカーで型宣言を解決"
 timeout 5 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu --user-data-dir="$dir/profile" > "$dir/packlog" 2>&1 || test $? = 124
 test -f profile/grove.sqlite
 echo "PASS 配布用ディレクトリからの起動"
