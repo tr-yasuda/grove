@@ -62,3 +62,16 @@ it("画面から要求と引数を渡し、購読を解除した画面には端�
     ["grove", "reloadRenderer"],
   ]);
 });
+
+it("端末からのファイル要求は引数を渡さず通知し、購読終了後は通知しない", async () => {
+  await import("../src/preload.cts");
+  const listener = vi.fn();
+  const unsubscribe = window.grove.onDesktopOpen?.(listener);
+  expect(unsubscribe).toBeTypeOf("function");
+  events.emit("desktop-open", {}, "外部からの値");
+  unsubscribe?.();
+  events.emit("desktop-open");
+  expect(listener.mock.calls).toEqual([[]]);
+  await call("takeDesktopOpen");
+  expect(receive.mock.calls).toEqual([["grove", "takeDesktopOpen"]]);
+});

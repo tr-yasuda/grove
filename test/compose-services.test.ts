@@ -1,6 +1,7 @@
 import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -9,8 +10,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test, expect, vi } from "vitest";
+import * as gitFiles from "../src/modules/git/files.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -495,4 +497,489 @@ test("Compose の取得期限が過ぎると Docker CLI を止めて期限切れ
     timeout.mockRestore();
     deadline.abort();
   }
+});
+
+test("状態取得と同じ作業ツリーから明示した順序で実効構成を取得する", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services:\n  api:\n    image: alpine:base\n",
+  );
+  await writeFile(
+    join(session.cwd, "compose.local.yaml"),
+    "services:\n  api:\n    image: !override alpine:local\n    ports: !reset null\n",
+  );
+  await testApp.docker(`
+    const { readFileSync } = require('node:fs');
+    const args = process.argv.slice(2);
+    const input = readFileSync(0, 'utf8');
+    if (!args.includes('compose') || !args.includes('config') ||
+        args[args.indexOf('--profile') + 1] !== 'tools' ||
+        input.indexOf('alpine:base') < 0 ||
+        input.indexOf('alpine:local') <= input.indexOf('alpine:base')) process.exit(91);
+    console.log(JSON.stringify({
+      name: 'orders',
+      services: {
+        api: {
+          image: 'alpine:local',
+          depends_on: { db: { condition: 'service_healthy' } },
+          ports: [{ target: 80, published: '8080', host_ip: '127.0.0.1', protocol: 'TCP' }],
+          expose: ['7777'],
+          environment: { SECRET: 'synthetic-value-not-for-the-renderer' },
+          labels: { synthetic: 'not-for-the-renderer' },
+        },
+        db: { image: 'postgres:fixture' },
+      },
+    }));
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml", "compose.local.yaml"],
+      profiles: ["tools"],
+    }),
+  ).toEqual({
+    kind: "config",
+    project: "orders",
+    services: [
+      {
+        name: "api",
+        image: "alpine:local",
+        dependencies: ["db"],
+        ports: [
+          {
+            target: 80,
+            published: "8080",
+            host_ip: "127.0.0.1",
+            protocol: "TCP",
+          },
+        ],
+      },
+      { name: "db", image: "postgres:fixture", dependencies: [], ports: [] },
+    ],
+  });
+});
+
+test.each([
+  ["include を使う", "include: ../outside.yaml\n", "externalConfig"],
+  ["YAML の配列を最上位に置く", "- api\n", "invalidConfig"],
+  ["未定義のアンカーを参照する", "services: *missing\n", "invalidConfig"],
+  [
+    "extends をアンカー経由で使う",
+    "x-base: &base {extends: {file: ../outside.yaml, service: api}}\nservices:\n  api:\n    <<: *base\n",
+    "externalConfig",
+  ],
+  [
+    "env_file を使う",
+    "services: {api: {env_file: ../outside.env}}\n",
+    "externalConfig",
+  ],
+  [
+    "label_file を使う",
+    "services: {api: {label_file: ../outside.labels}}\n",
+    "externalConfig",
+  ],
+  [
+    "pre_start のアンカー経由で label_file を使う",
+    "x-labels: &labels {label_file: ../outside.labels}\nservices:\n  api:\n    pre_start:\n      - <<: *labels\n",
+    "externalConfig",
+  ],
+  [
+    "jobs で extends を使う",
+    "jobs: {init: {extends: {file: ../outside.yaml, service: api}}}\n",
+    "externalConfig",
+  ],
+  [
+    "数字を引用せずサービス名に指定する",
+    "services: {123: {image: alpine}}\n",
+    "invalidConfig",
+  ],
+  [
+    "ファイルを参照する secrets を使う",
+    "secrets: {token: {file: ../outside}}\n",
+    "externalConfig",
+  ],
+  [
+    "ファイルを参照する configs を使う",
+    "configs: {setup: {file: ../outside}}\n",
+    "externalConfig",
+  ],
+  [
+    "複数文書を1ファイルに含む",
+    "services: {}\n---\ninclude: ../outside.yaml\n",
+    "invalidConfig",
+  ],
+  [
+    "Compose が認識しないタグを使う",
+    "services: !unknown {}\n",
+    "invalidConfig",
+  ],
+  [
+    "YAML のバージョンが異なる",
+    "%YAML 1.1\n---\nservices: {}\n",
+    "invalidConfig",
+  ],
+])(
+  "Compose 定義が%s場合は Docker を呼ばない",
+  async (_condition, source, kind) => {
+    await using testApp = await fixture();
+    const session = await testApp.service.create(testApp.repo, "注文 API");
+    const dockerRecord = join(testApp.scratch, "docker-called");
+    await writeFile(join(session.cwd, "compose.yaml"), source);
+    await testApp.docker(
+      `require('node:fs').writeFileSync(${JSON.stringify(dockerRecord)}, '')`,
+    );
+    expect(
+      await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+        files: ["compose.yaml"],
+        profiles: [],
+      }),
+    ).toEqual({ kind, path: "compose.yaml" });
+    await expect(readFile(dockerRecord)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+test("許可したファイルだけを読み、Docker に起動環境とユーザーの設定を渡さない", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  const config = "services: {api: {image: alpine:fixture}}\n";
+  await writeFile(join(session.cwd, "compose.yaml"), config);
+  await writeFile(
+    join(session.cwd, ".env"),
+    "SYNTHETIC_ENV_MARKER=not-for-compose\n",
+  );
+  vi.stubEnv("GROVE_COMPOSE_SYNTHETIC_SECRET", "not-for-compose");
+  await testApp.docker(`
+    const { existsSync, readFileSync } = require('node:fs');
+    const args = process.argv.slice(2);
+    const envFile = args[args.indexOf('--env-file') + 1];
+    if (process.env.GROVE_COMPOSE_SYNTHETIC_SECRET ||
+        process.env.PATH ||
+        process.env.DOCKER_HOST ||
+        process.env.HOME || process.env.DOCKER_CONFIG ||
+        args[args.indexOf('--config') + 1] === ${JSON.stringify(join(testApp.scratch, "docker-config"))} ||
+        process.cwd() === ${JSON.stringify(session.cwd)} ||
+        existsSync('.env') || readFileSync(envFile, 'utf8') !== '' ||
+        !args[args.indexOf('--host') + 1].endsWith('/no-daemon.sock') ||
+        !args.includes('--no-env-resolution') ||
+        !args.includes('--no-path-resolution')) process.exit(91);
+    readFileSync(0);
+    console.log(JSON.stringify({name:'orders', services:{}}));
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "config", project: "orders", services: [] });
+});
+
+test.each([
+  [
+    "変更された",
+    "writeFileSync(path, 'services: {different: {image: alpine:changed}}');",
+  ],
+  ["削除された", "unlinkSync(path);"],
+])(
+  "CLI 実行中にファイルが%s場合は古い実効構成を返さない",
+  async (_condition, change) => {
+    await using testApp = await fixture();
+    const session = await testApp.service.create(testApp.repo, "注文 API");
+    const path = join(session.cwd, "compose.yaml");
+    await writeFile(path, "services: {api: {image: alpine:fixture}}\n");
+    await testApp.docker(`
+    const { readFileSync, writeFileSync, unlinkSync } = require('node:fs');
+    const path = ${JSON.stringify(path)};
+    readFileSync(0);
+    ${change}
+    console.log(JSON.stringify({name:'orders', services:{}}));
+  `);
+    expect(
+      await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+        files: ["compose.yaml"],
+        profiles: [],
+      }),
+    ).toEqual({ kind: "configChanged", path: "compose.yaml" });
+  },
+);
+
+test("Compose が失敗しても標準出力と標準エラーを返さない", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {api: {image: alpine:fixture}}\n",
+  );
+  await testApp.docker(`
+    console.log('synthetic configuration output');
+    console.error('synthetic configuration error');
+    process.exitCode = 1;
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "failed" });
+});
+
+test.each([
+  ["中断", false],
+  ["Grove の終了", true],
+])(
+  "構成の取得を%sで止めると Compose プラグインと一時ディレクトリーが残らない",
+  async (_operation, shutdown) => {
+    await using testApp = await fixture();
+    const session = await testApp.service.create(testApp.repo, "注文 API");
+    await writeFile(
+      join(session.cwd, "compose.yaml"),
+      "services: {api: {image: alpine}}\n",
+    );
+    const record = join(testApp.scratch, "spawned-plugin");
+    const latePluginWrite = join(testApp.scratch, "late-plugin-write");
+    await testApp.docker(`
+    const { spawn } = require('node:child_process');
+    const { readFileSync } = require('node:fs');
+    readFileSync(0);
+    spawn(process.execPath, ['-e', ${JSON.stringify(`
+      const { writeFileSync } = require('node:fs');
+      writeFileSync(${JSON.stringify(record)}, require("node:path").dirname(require("node:path").dirname(process.cwd())));
+      setTimeout(() => writeFileSync(${JSON.stringify(latePluginWrite)}, ''), 500);
+    `)}], { stdio: 'ignore' });
+    setInterval(() => {}, 1000);
+  `);
+    const id = crypto.randomUUID();
+    const pending = testApp.invoke("composeConfig", session.id, id, {
+      files: ["compose.yaml"],
+      profiles: [],
+    });
+    let directory = "";
+    await vi.waitFor(async () => {
+      directory = await readFile(record, "utf8");
+      expect(directory).toContain("grove-compose-config-");
+    });
+    if (shutdown) await testApp.service.shutdown();
+    else {
+      await testApp.invoke("composeCancel", session.id, id);
+      await pending;
+    }
+    await expect(readFile(join(directory, "empty.env"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await pending).toEqual({ kind: "cancelled" });
+    await new Promise((done) => setTimeout(done, 550));
+    await expect(readFile(latePluginWrite)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+test("ファイルや途中のディレクトリーのリンク、上限超過の設定を Compose に渡さない", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  const outside = join(testApp.scratch, "outside");
+  await mkdir(join(outside, "infra"), { recursive: true });
+  const ordinaryFile = join(outside, "infra", "unselected.yaml");
+  await writeFile(ordinaryFile, "services: {api: {image: alpine}}\n");
+  await symlink(ordinaryFile, join(session.cwd, "linked.yaml"));
+  const hardlinkSource = join(outside, "hardlink-target.yaml");
+  await writeFile(hardlinkSource, "services: {api: {image: alpine}}\n");
+  await link(hardlinkSource, join(session.cwd, "hardlinked.yaml"));
+  await symlink(outside, join(session.cwd, "aliased"), "dir");
+  await writeFile(
+    join(session.cwd, "too-big.yaml"),
+    " ".repeat(128 * 1024 + 1),
+  );
+  const dockerRecord = join(testApp.scratch, "docker-called");
+  await testApp.docker(
+    `require('node:fs').writeFileSync(${JSON.stringify(dockerRecord)}, '')`,
+  );
+  for (const path of [
+    "linked.yaml",
+    "hardlinked.yaml",
+    "aliased/infra/unselected.yaml",
+  ]) {
+    expect(
+      await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+        files: [path],
+        profiles: [],
+      }),
+    ).toEqual({ kind: "configFile", path });
+  }
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["too-big.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "configTooLarge", path: "too-big.yaml" });
+  await expect(readFile(dockerRecord)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+test("Docker が PATH に無ければ不足を報告する", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {api: {image: alpine}}\n",
+  );
+  const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  const bin = join(testApp.scratch, "bin");
+  await symlink(git, join(bin, "git"));
+  vi.stubEnv("PATH", bin);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "dockerMissing" });
+});
+
+test.each([
+  [
+    "上限を超える",
+    "console.log(JSON.stringify({name:'orders', services:{}, extra:'x'.repeat(1024*1024)}))",
+  ],
+  [
+    "型が異なる",
+    "console.log(JSON.stringify({name:'orders',services:{api:{ports:[{target:0, protocol:'tcp'}]}}}))",
+  ],
+  [
+    "null のサービスを含む",
+    "console.log(JSON.stringify({name:'orders', services:null}))",
+  ],
+  [
+    "サービス一覧を真偽値で返す",
+    "console.log(JSON.stringify({name:'orders', services:true}))",
+  ],
+  [
+    "サービスを配列で返す",
+    "console.log(JSON.stringify({name:'orders', services:[]}))",
+  ],
+])("Compose の出力が%s場合は失敗として扱う", async (_condition, program) => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {api: {image: alpine}}\n",
+  );
+  await testApp.docker(program);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "failed" });
+});
+
+test("Compose が認める __proto__ サービスを依存先とサービス一覧に残す", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {__proto__: {image: alpine}, api: {image: alpine, depends_on: [__proto__]}}\n",
+  );
+  await testApp.docker(`
+    console.log(JSON.stringify({name:'orders', services:{
+      ['__proto__']: {image:'alpine'},
+      api:{image:'alpine',depends_on:{['__proto__']:{}}}
+    }}));
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({
+    kind: "config",
+    project: "orders",
+    services: [
+      { name: "__proto__", image: "alpine", dependencies: [], ports: [] },
+      { name: "api", image: "alpine", dependencies: ["__proto__"], ports: [] },
+    ],
+  });
+});
+
+test("設定を読み込んでいる間に編集すると再取得を案内し Docker は起動しない", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  const path = join(session.cwd, "compose.yaml");
+  await writeFile(path, "services: {api: {image: alpine}}\n");
+  const dockerRecord = join(testApp.scratch, "docker-called");
+  await testApp.docker(
+    `require('node:fs').writeFileSync(${JSON.stringify(dockerRecord)}, '')`,
+  );
+  const read = gitFiles.readExactBytes;
+  const reading = vi
+    .spyOn(gitFiles, "readExactBytes")
+    .mockImplementationOnce(async (...args) => {
+      const bytes = await read(...args);
+      await writeFile(path, "services: {different: {image: alpine:changed}}\n");
+      return bytes;
+    });
+  try {
+    expect(
+      await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+        files: ["compose.yaml"],
+        profiles: [],
+      }),
+    ).toEqual({ kind: "configChanged", path: "compose.yaml" });
+    await expect(readFile(dockerRecord)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    reading.mockRestore();
+  }
+});
+
+test("コメントだけの上書きを省き、イメージ指定なしのサービスも表示する", async () => {
+  await using testApp = await fixture();
+  const session = await testApp.service.create(testApp.repo, "注文 API");
+  await writeFile(
+    join(session.cwd, "compose.yaml"),
+    "services: {api: {build: ., secrets: [token]}}\nsecrets: {token: {external: true}}\n",
+  );
+  await writeFile(
+    join(session.cwd, "compose.override.yaml"),
+    "# 開発用の上書きはありません\n",
+  );
+  const unrelatedBin = join(testApp.scratch, "unrelated-bin");
+  await mkdir(join(unrelatedBin, "docker"), { recursive: true });
+  const relativeBin = join(testApp.scratch, "relative-bin");
+  await mkdir(relativeBin);
+  await writeFile(join(relativeBin, "docker"), "#!/bin/sh\nexit 92\n", {
+    mode: 0o700,
+  });
+  vi.stubEnv(
+    "PATH",
+    `${relative(process.cwd(), relativeBin)}:${unrelatedBin}:${process.env.PATH}`,
+  );
+  await testApp.docker(`
+    const input = require('node:fs').readFileSync(0, 'utf8');
+    if (!input.includes('build: .') || !input.includes('external: true') ||
+        input.includes('---') || input.includes('上書きはありません')) process.exit(91);
+    console.log(JSON.stringify({name:'orders',services:{api:{build:{context:'.'}}}}));
+  `);
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml", "compose.override.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({
+    kind: "config",
+    project: "orders",
+    services: [{ name: "api", dependencies: [], ports: [] }],
+  });
+  await testApp.service.shutdown();
+  expect(
+    await testApp.invoke("composeConfig", session.id, crypto.randomUUID(), {
+      files: ["compose.yaml"],
+      profiles: [],
+    }),
+  ).toEqual({ kind: "cancelled" });
 });

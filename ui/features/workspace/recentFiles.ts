@@ -82,11 +82,11 @@ export function useRecentFiles(sessionId: string) {
     if (history.length) writePreference(RECENT_FILES_KEY, history);
   }, [history]);
 
-  function rememberFile(path: string, explicit = true) {
-    if (!sessionId) return;
+  function rememberFile(path: string, explicit = true, owner = sessionId) {
+    if (!owner) return;
     setHistory((current) => {
       const sessionIndex = current.findIndex(
-        (entry) => entry.sessionId === sessionId,
+        (entry) => entry.sessionId === owner,
       );
       const previous = current[sessionIndex];
       const paths = previous?.paths ?? [];
@@ -96,7 +96,7 @@ export function useRecentFiles(sessionId: string) {
       )
         return current;
       const next = {
-        sessionId,
+        sessionId: owner,
         paths: [path, ...paths.filter((file) => file !== path)].slice(
           0,
           FILES_PER_SESSION,
@@ -105,7 +105,7 @@ export function useRecentFiles(sessionId: string) {
       };
       const updated = [
         next,
-        ...current.filter((entry) => entry.sessionId !== sessionId),
+        ...current.filter((entry) => entry.sessionId !== owner),
       ];
       while (JSON.stringify(updated).length > STORAGE_LIMIT_UTF16) {
         if (updated.length > 1) updated.pop();
@@ -118,15 +118,15 @@ export function useRecentFiles(sessionId: string) {
     });
   }
 
-  function rememberLocation(location: RecentLocation) {
-    if (!sessionId) return;
+  function rememberLocation(location: RecentLocation, owner = sessionId) {
+    if (!owner) return;
     const samePosition = (saved: RecentLocation) =>
       saved.path === location.path &&
       saved.line === location.line &&
       saved.column === location.column;
     setHistory((current) => {
       const sessionIndex = current.findIndex(
-        (entry) => entry.sessionId === sessionId,
+        (entry) => entry.sessionId === owner,
       );
       const previous = current[sessionIndex];
       const locations = previous?.locations ?? [];
@@ -138,7 +138,7 @@ export function useRecentFiles(sessionId: string) {
           : location;
       if (locations[0] === latest) return current;
       const next = {
-        sessionId,
+        sessionId: owner,
         paths: previous?.paths ?? [],
         locations: [
           latest,
