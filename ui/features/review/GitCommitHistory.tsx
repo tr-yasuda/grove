@@ -26,11 +26,13 @@ export function GitCommitHistory({
   session,
   path = null,
   initialChoice = { value: "HEAD", oid: "" },
+  compareForCherryPick,
   close,
 }: {
   session: string;
   path?: string | null;
   initialChoice?: RefChoice;
+  compareForCherryPick?: (commit: string) => void;
   close: () => void;
 }) {
   const [choice, choose] = useState(initialChoice);
@@ -119,6 +121,7 @@ export function GitCommitHistory({
             session={session}
             commit={commit}
             path={path}
+            compareForCherryPick={compareForCherryPick}
             back={() => select(undefined)}
           />
         ) : (
@@ -269,11 +272,13 @@ function SelectedCommit({
   session,
   commit,
   path,
+  compareForCherryPick,
   back,
 }: {
   session: string;
   commit: Commit;
   path: string | null;
+  compareForCherryPick?: (commit: string) => void;
   back: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -345,13 +350,27 @@ function SelectedCommit({
           </button>
         </div>
       ) : (
-        <GitComparisonFiles
-          session={session}
-          comparison={result}
-          filter={filter}
-          setFilter={setFilter}
-          history={{ root: result.root }}
-        />
+        <>
+          {compareForCherryPick && result.parentCount === 1 && (
+            <button
+              type="button"
+              className="self-end border border-grove-line text-grove-green"
+              onClick={() => compareForCherryPick(commit.id)}
+            >
+              {tr(
+                "取り込み用に親と比較する",
+                "Compare with parent to cherry-pick",
+              )}
+            </button>
+          )}
+          <GitComparisonFiles
+            session={session}
+            comparison={result}
+            filter={filter}
+            setFilter={setFilter}
+            history={{ root: result.root }}
+          />
+        </>
       )}
     </>
   );

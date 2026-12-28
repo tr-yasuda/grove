@@ -77,7 +77,10 @@ export function bindLanguageProviders(
               kind: languages.CompletionItemKind.Text,
               insertText: item.text,
               insertTextRules:
-                languages.CompletionItemInsertTextRule.KeepWhitespace,
+                languages.CompletionItemInsertTextRule.KeepWhitespace |
+                (item.snippet
+                  ? languages.CompletionItemInsertTextRule.InsertAsSnippet
+                  : 0),
               range: item.range
                 ? editorRange(item.range)
                 : {

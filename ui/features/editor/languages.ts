@@ -5,7 +5,7 @@ import {
 import CssWorker from "monaco-editor/language/css/css.worker.js?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker.js?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
-import TypeScriptWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
+import TypeScriptWorker from "./typescript.worker.ts?worker";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import "monaco-editor/language/typescript/monaco.contribution.js";
 import "monaco-editor/language/json/monaco.contribution.js";

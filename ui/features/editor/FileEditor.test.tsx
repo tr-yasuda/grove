@@ -968,7 +968,7 @@ it("TypeScript の構造ツリーを閉じると、編集中だった本文へ�
   fireEvent.click(screen.getByRole("button", { name: "構造ツリー" }));
   const tree = screen.getByRole("region", { name: "構造ツリー" });
   expect(document.activeElement).toBe(
-    within(tree).getByRole("searchbox", { name: "宣言名で絞り込む" }),
+    within(tree).getByRole("searchbox", { name: "名前で絞り込む" }),
   );
   fireEvent.click(within(tree).getByRole("button", { name: "閉じる" }));
   expect(screen.queryByRole("region", { name: "構造ツリー" })).toBeNull();
