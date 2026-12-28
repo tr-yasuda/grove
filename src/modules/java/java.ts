@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,14 +11,24 @@ import {
   springMvcParser,
   type SpringMvcResult,
 } from "./springMvcParser.ts";
+import {
+  JAVA_STRUCTURE_INPUT_MAX_BYTES,
+  javaStructureParser,
+  readJavaStructure,
+  type JavaStructureResult,
+} from "./javaStructureParser.ts";
 
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
+const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してください。";
 
 // Only this constant source is launched. Input.java is passed to javac as data.
-type JavaParseMode = "syntax" | "types" | "spring-mvc";
+type JavaParseMode = "syntax" | "types" | "spring-mvc" | "structure";
+
+class JavaUnavailable extends Error {}
+class JavaProcessFailed extends Error {}
 
 const inspectSpringMvc = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -26,6 +36,16 @@ const inspectSpringMvc = String.raw`
         return;
       }
       for (var unit : units) new SpringMvcParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
+`;
+const inspectStructure = String.raw`
+      if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+        System.out.println("syntax");
+        return;
+      }
+      System.out.println("declarations");
+      for (var unit : units) {
+        new JavaStructureParser(unit, Trees.instance(task).getSourcePositions(), source.length()).printDeclarations();
+      }
 `;
 const inspectDiagnostics = String.raw`
       if (args[1].equals("types")) task.analyze();
@@ -35,6 +55,13 @@ const inspectDiagnostics = String.raw`
         System.out.println(d.getPosition() + "\t" + message);
       }
 `;
+
+const inspectJava = {
+  syntax: inspectDiagnostics,
+  types: inspectDiagnostics,
+  "spring-mvc": inspectSpringMvc,
+  structure: inspectStructure,
+};
 
 function parser(mode: JavaParseMode) {
   return String.raw`
@@ -68,11 +95,12 @@ class GroveParser {
       var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
           List.of("-proc:none", "-Xmaxerrs", "100"), null, List.of(input));
       var units = task.parse();
-      ${mode === "spring-mvc" ? inspectSpringMvc : inspectDiagnostics}
+      ${inspectJava[mode]}
     }
   }
 }
 ${mode === "spring-mvc" ? springMvcParser : ""}
+${mode === "structure" ? javaStructureParser : ""}
 `;
 }
 
@@ -118,17 +146,15 @@ async function java(cwd: string, args: string[], signal?: AbortSignal) {
     return (await execution).stdout;
   } catch (error) {
     signal?.throwIfAborted();
-    const err = error as NodeJS.ErrnoException & { killed?: boolean };
+    const err = error as ExecFileException;
     if (err.code === "ENOENT")
-      throw Error(
-        "Java が見つかりません。JDK 17 以降の java を PATH に追加してください。",
-      );
+      throw new JavaUnavailable("Java が見つかりません。" + JAVA_REQUIRED);
     if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
       throw Error("解析結果が 8 MiB を超えました。");
     if (err.killed) throw Error("Java の解析がタイムアウトしました。");
-    throw Error(
-      `Java の解析に失敗しました。JDK と対象ファイルを確認してください。\n${err.message}`,
-    );
+    const message = `Java の解析に失敗しました。JDK と対象ファイルを確認してください。\n${err.message}`;
+    if (typeof err.code === "number") throw new JavaProcessFailed(message);
+    throw Error(message);
   } finally {
     await closed;
   }
@@ -194,8 +220,42 @@ async function parseJava(
     await writeFile(join(dir, "Input.java"), text);
     await writeFile(join(dir, "Name.txt"), fileName);
     signal?.throwIfAborted();
-    return java(dir, ["GroveParser.java", locale, mode], signal);
+    const args = ["GroveParser.java", locale, mode];
+    if (mode !== "structure") return java(dir, args, signal);
+
+    try {
+      return await java(dir, ["--source", "17", ...args], signal);
+    } catch (error) {
+      if (
+        error instanceof JavaProcessFailed &&
+        !(await hasJavaStructureCompiler(dir, signal))
+      )
+        throw new JavaUnavailable(JAVA_REQUIRED);
+      throw error;
+    }
   });
+}
+
+async function hasJavaStructureCompiler(dir: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  try {
+    const description = await java(
+      dir,
+      ["--describe-module", "jdk.compiler"],
+      signal,
+    );
+    const compilerModule = /^jdk\.compiler(?:@(\d+)\S*)?(?:\s|$)/.exec(
+      description,
+    );
+    return (
+      !!compilerModule &&
+      (!compilerModule[1] || Number(compilerModule[1]) >= 17)
+    );
+  } catch (error) {
+    if (error instanceof JavaUnavailable || error instanceof JavaProcessFailed)
+      return false;
+    throw error;
+  }
 }
 
 export async function springMvcEndpoints(
@@ -209,6 +269,23 @@ export async function springMvcEndpoints(
   return readSpringMvcResult(
     await parseJava(text, name, "en", "spring-mvc", signal),
   );
+}
+
+export async function javaFileStructure(
+  text: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<JavaStructureResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > JAVA_STRUCTURE_INPUT_MAX_BYTES)
+    return { kind: "limit" };
+  try {
+    const output = await parseJava(text, name, "en", "structure", signal);
+    return readJavaStructure(output, text.length);
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    throw error;
+  }
 }
 
 export async function bytecode(cwd: string, path: string): Promise<string> {

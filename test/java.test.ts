@@ -14,8 +14,15 @@ import { join } from "node:path";
 import {
   bytecode,
   diagnose,
+  javaFileStructure,
   springMvcEndpoints,
 } from "../src/modules/java/java.ts";
+import {
+  javaStructureParser,
+  readJavaStructure,
+  type JavaDeclaration,
+} from "../src/modules/java/javaStructureParser.ts";
+
 function available(module: string) {
   try {
     execFileSync("java", ["--describe-module", module], { stdio: "ignore" });
@@ -163,6 +170,179 @@ test("診断と逆アセンブルは入力が8 MiBを超える場合とクラス
   await assert.rejects(bytecode(directory, "Large.class"), /8 MiB/);
 });
 
+test(
+  "JDK が返す注釈・オーバーロード・ネスト・compact constructor の宣言範囲を保持する",
+  { skip: !compiler, timeout: 50_000 },
+  async () => {
+    const lines = [
+      "@Deprecated",
+      "class 請求 {",
+      '  String description = "🧾"; @Deprecated void total() {}',
+      "  void total(Unresolved amount) {}",
+      "  class Nested { int cents; }",
+      "  record Line(int amount) {",
+      "    Line { if (amount < 0) throw new IllegalArgumentException(); }",
+      "    Line(int amount, String unit) { this(amount); }",
+      "  }",
+      "}",
+      "interface Rounding { void round(); }",
+      "",
+    ];
+    const source = lines.join("\r\n");
+    const result = await javaFileStructure(source, "請求.java");
+    assert.equal(result.kind, "declarations");
+    function names(declarations: JavaDeclaration[]): unknown[] {
+      return declarations.map(({ name, kind, start, end, children }) => [
+        name,
+        kind,
+        source.slice(start, end),
+        names(children),
+      ]);
+    }
+    assert.deepEqual(names(result.declarations), [
+      [
+        "請求",
+        5,
+        lines.slice(0, 10).join("\r\n"),
+        [
+          ["description", 8, 'String description = "🧾";', []],
+          ["total", 6, "@Deprecated void total() {}", []],
+          ["total", 6, "void total(Unresolved amount) {}", []],
+          [
+            "Nested",
+            5,
+            "class Nested { int cents; }",
+            [["cents", 8, "int cents;", []]],
+          ],
+          [
+            "Line",
+            5,
+            lines.slice(5, 9).join("\r\n").trimStart(),
+            [
+              ["amount", 8, "int amount", []],
+              ["Line", 9, lines[6].trim(), []],
+              ["Line", 9, lines[7].trim(), []],
+            ],
+          ],
+        ],
+      ],
+      ["Rounding", 5, lines[10], [["round", 6, "void round();", []]]],
+    ]);
+  },
+);
+
+test(
+  "構文を修正するまで Java の壊れた宣言を選択可能にしない",
+  { skip: !compiler, timeout: 50_000 },
+  async () => {
+    assert.deepEqual(
+      await javaFileStructure("class Broken { void action( }", "Broken.java"),
+      { kind: "syntax" },
+    );
+  },
+);
+
+test(
+  "同じ Java 宣言に並べたフィールドを一つの移動先にまとめる",
+  { skip: !compiler, timeout: 50_000 },
+  async () => {
+    const source =
+      "class Sample { @Deprecated int a = 1, b = 2, c; int next; }";
+    const result = await javaFileStructure(source, "Sample.java");
+    assert.equal(result.kind, "declarations");
+    const [sample] = result.declarations;
+    assert.deepEqual(
+      sample.children.map(({ name, start, end }) => [
+        name,
+        source.slice(start, end),
+      ]),
+      [
+        ["a, b, c", "@Deprecated int a = 1, b = 2, c;"],
+        ["next", "int next;"],
+      ],
+    );
+  },
+);
+
+test(
+  "JDK が開始位置か終了位置を返さない宣言を構造ツリーから除く",
+  { skip: !compiler, timeout: 50_000 },
+  async (context) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "grove-java-structure-positions-"),
+    );
+    context.onTestFinished(() =>
+      rm(directory, { recursive: true, force: true }),
+    );
+    const source = "class Demo { int noStart; int noEnd; int valid; }";
+    await writeFile(join(directory, "Input.java"), source);
+    await writeFile(
+      join(directory, "Positions.java"),
+      `
+import com.sun.source.tree.*;
+import com.sun.source.util.*;
+import javax.tools.*;
+import java.util.*;
+import java.nio.file.*;
+class Positions {
+  public static void main(String[] args) throws Exception {
+    var compiler = ToolProvider.getSystemJavaCompiler();
+    try (var files = compiler.getStandardFileManager(null, null, null)) {
+      var task = (JavacTask) compiler.getTask(null, files, null,
+          List.of("-proc:none"), null, files.getJavaFileObjects("Input.java"));
+      var unit = task.parse().iterator().next();
+      var original = Trees.instance(task).getSourcePositions();
+      var positions = new SourcePositions() {
+        public long getStartPosition(CompilationUnitTree file, Tree tree) {
+          if (tree instanceof VariableTree v && v.getName().contentEquals("noStart"))
+            return Diagnostic.NOPOS;
+          return original.getStartPosition(file, tree);
+        }
+        public long getEndPosition(CompilationUnitTree file, Tree tree) {
+          if (tree instanceof VariableTree v && v.getName().contentEquals("noEnd"))
+            return Diagnostic.NOPOS;
+          return original.getEndPosition(file, tree);
+        }
+      };
+      System.out.println("declarations");
+      new JavaStructureParser(unit, positions, Files.readString(Path.of("Input.java")).length())
+          .printDeclarations();
+    }
+  }
+}
+${javaStructureParser}
+`,
+    );
+    const result = readJavaStructure(
+      execFileSync("java", ["--source", "17", "Positions.java"], {
+        cwd: directory,
+        encoding: "utf8",
+      }),
+      source.length,
+    );
+    assert.equal(result.kind, "declarations");
+    assert.deepEqual(
+      result.declarations[0]?.children.map(({ name, start }) => [name, start]),
+      [["valid", source.indexOf("int valid")]],
+    );
+  },
+);
+
+test("Java 構造は起動できない JDK と入力上限を区別する", async () => {
+  vi.stubEnv("PATH", "");
+  try {
+    assert.deepEqual(await javaFileStructure("class A {}", "A.java"), {
+      kind: "jdk",
+    });
+    assert.deepEqual(await javaFileStructure("字".repeat(180_000), "A.java"), {
+      kind: "limit",
+    });
+    await assert.rejects(javaFileStructure("", "../A.java"), /ファイル名/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test.skipIf(process.platform === "win32")(
   "JDKの起動失敗、出力上限、壊れた診断を区別して表示する",
   async (context) => {
@@ -197,6 +377,50 @@ test.skipIf(process.platform === "win32")(
     await assert.rejects(
       springMvcEndpoints(source, "Demo.java"),
       /解析結果を読み取れません/,
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Java 構造はコンパイラーを含まない JRE、古い JDK、解析の失敗を区別する",
+  async (context) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "grove-java-structure-launcher-"),
+    );
+    context.onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    });
+    vi.stubEnv("PATH", directory);
+    const java = join(directory, "java");
+    const source = "class Demo {}";
+    async function launchWithModule(version?: number) {
+      await writeFile(
+        java,
+        `#!${process.execPath}
+if (process.argv.includes("--describe-module") && ${version !== undefined}) {
+  console.log("jdk.compiler@${version}.0.1");
+} else {
+  console.error("JVM failed");
+  process.exitCode = 1;
+}
+`,
+        { mode: 0o700 },
+      );
+    }
+
+    await launchWithModule();
+    assert.deepEqual(await javaFileStructure(source, "Demo.java"), {
+      kind: "jdk",
+    });
+    await launchWithModule(11);
+    assert.deepEqual(await javaFileStructure(source, "Demo.java"), {
+      kind: "jdk",
+    });
+    await launchWithModule(17);
+    await assert.rejects(
+      javaFileStructure(source, "Demo.java"),
+      /Java の解析に失敗/,
     );
   },
 );
