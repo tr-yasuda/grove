@@ -16,12 +16,64 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     failedAliasResolution?: boolean;
   };
 
+  export type SyntaxNode = {
+    kind: number;
+    pos: number;
+    end: number;
+    parent: SyntaxNode;
+    getStart(sourceFile: SourceFile): number;
+    getChildren(sourceFile: SourceFile): readonly SyntaxNode[];
+  };
+  export type SourceFile = SyntaxNode & {
+    parseDiagnostics: readonly unknown[];
+  };
+  export type ExpressionStatement = SyntaxNode & {
+    expression: SyntaxNode;
+  };
+  export type PropertyAccessExpression = SyntaxNode & {
+    expression: SyntaxNode;
+  };
+
   export const flattenDiagnosticMessageText: (
     message: ServiceDiagnostic["messageText"],
     newLine: string,
   ) => string;
 
   export const typescript: {
+    ScriptTarget: { Latest: number };
+    SyntaxKind: {
+      SourceFile: number;
+      Block: number;
+      ModuleBlock: number;
+      CaseClause: number;
+      DefaultClause: number;
+      SuperKeyword: number;
+      PrivateIdentifier: number;
+      PropertyAccessExpression: number;
+      ElementAccessExpression: number;
+      CallExpression: number;
+      NewExpression: number;
+      TaggedTemplateExpression: number;
+      NonNullExpression: number;
+      ExpressionWithTypeArguments: number;
+    };
+    createSourceFile(
+      fileName: string,
+      sourceText: string,
+      languageVersion: number,
+      setParentNodes?: boolean,
+    ): SourceFile;
+    forEachChild<T>(
+      node: SyntaxNode,
+      visit: (child: SyntaxNode) => T | undefined,
+    ): T | undefined;
+    isExpressionStatement(node: SyntaxNode): node is ExpressionStatement;
+    isParenthesizedExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is PropertyAccessExpression;
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,

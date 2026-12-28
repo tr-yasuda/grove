@@ -19,11 +19,58 @@ import {
   type FileEditorProps,
 } from "./FileEditor.tsx";
 import { getDraft, putDraft } from "./drafts.ts";
+import { postfixEdit } from "./postfixTemplate.ts";
+import type { PostfixRequest } from "./postfixTemplate.worker.ts";
 import { saveBuffer } from "./saveBuffer.ts";
 import { SnippetLibrary } from "./SnippetLibrary.tsx";
 import type { EditorLineBookmarkActions } from "./useEditorLineBookmarks.ts";
 
 vi.mock("./drafts.ts", () => ({ getDraft: vi.fn(), putDraft: vi.fn() }));
+const postfixWorker = vi.hoisted(() => ({
+  terminate: vi.fn(),
+  fault: undefined as
+    | "start"
+    | "send"
+    | "error"
+    | "messageerror"
+    | "reply"
+    | "timeout"
+    | undefined,
+}));
+
+vi.mock("./postfixTemplate.worker.ts?worker", () => ({
+  default: class {
+    onmessage?: (
+      event: MessageEvent<ReturnType<typeof postfixEdit> | null>,
+    ) => void;
+    onerror?: (event: ErrorEvent) => void;
+    onmessageerror?: () => void;
+    constructor() {
+      if (postfixWorker.fault === "start") throw Error("Worker が起動できない");
+    }
+    terminate = postfixWorker.terminate;
+    postMessage({ path, text, offset, indentUnit, eol }: PostfixRequest) {
+      if (postfixWorker.fault === "send") throw Error("Worker に送信できない");
+      if (postfixWorker.fault === "timeout") return;
+      if (postfixWorker.fault === "error") {
+        queueMicrotask(() => this.onerror?.(new ErrorEvent("error")));
+        return;
+      }
+      if (postfixWorker.fault === "messageerror") {
+        queueMicrotask(() => this.onmessageerror?.());
+        return;
+      }
+      const plan = postfixEdit(path, text, offset, indentUnit, eol);
+      const data =
+        postfixWorker.fault === "reply" && plan
+          ? { ...plan, end: text.length + 1 }
+          : plan;
+      queueMicrotask(() =>
+        this.onmessage?.(new MessageEvent("message", { data: data ?? null })),
+      );
+    }
+  },
+}));
 
 const initial = "first\nsecond\n";
 const path = "work.txt";
@@ -31,6 +78,8 @@ const session = "first";
 const draftKey = JSON.stringify([session, path]);
 
 beforeEach(() => {
+  postfixWorker.fault = undefined;
+  postfixWorker.terminate.mockClear();
   vi.mocked(getDraft).mockResolvedValue(undefined);
   vi.mocked(putDraft).mockResolvedValue(false);
   vi.stubGlobal("grove", {
@@ -1125,4 +1174,175 @@ it("履歴による置き換えをエディターが拒否した場合は編集�
   );
   expect(active.getValue()).toBe(previous);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("後置テンプレートで条件文を展開し、一度の Undo で展開前に戻す", async () => {
+  renderEditor({
+    path: "sample.ts",
+    after: "function run() {\n  ready()\n}\n",
+  });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 2, column: 10 }));
+  type(".if");
+  await act(() => active.getAction("grove.file.expandPostfix")?.run());
+
+  expect(active.getModel()?.getValue()).toBe(
+    "function run() {\n  if (ready()) {\n    \n  }\n}\n",
+  );
+  expect(active.getPosition()).toMatchObject({ lineNumber: 3, column: 5 });
+  expect(screen.getByText("未保存")).toBeDefined();
+
+  await act(() => active.getModel()?.undo());
+  expect(active.getModel()?.getValue()).toBe(
+    "function run() {\n  ready().if\n}\n",
+  );
+  expect(active.getPosition()).toMatchObject({ lineNumber: 2, column: 13 });
+});
+
+it("解析待ちにカーソルを移動して戻したときは展開を取り消す", async () => {
+  renderEditor({ path: "sample.ts", after: "ready().if;\nready().if;\n" });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+  await act(async () => {
+    const pending = active.getAction("grove.file.expandPostfix")?.run();
+    active.setPosition({ lineNumber: 2, column: 11 });
+    active.setPosition({ lineNumber: 1, column: 11 });
+    await pending;
+  });
+  expect(active.getModel()?.getValue()).toBe("ready().if;\nready().if;\n");
+});
+
+it("解析中に別の行が編集されたら後置テンプレートの古い応答を適用しない", async () => {
+  renderEditor({ path: "sample.ts", after: "ready().if;\nold();\n" });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+  await act(async () => {
+    const pending = active.getAction("grove.file.expandPostfix")?.run();
+    active
+      .getModel()
+      ?.applyEdits([{ range: new Selection(2, 1, 2, 4), text: "latest" }]);
+    await pending;
+  });
+  expect(active.getModel()?.getValue()).toBe("ready().if;\nlatest();\n");
+  expect(postfixWorker.terminate).toHaveBeenCalledOnce();
+  await act(() => active.getAction("grove.file.expandPostfix")?.run());
+  expect(active.getModel()?.getValue()).toMatch(
+    /^if \(ready\(\)\) \{[\s\S]+latest\(\);\n$/u,
+  );
+});
+
+it.each([
+  ["選択範囲", [new Selection(1, 1, 1, 11)]],
+  [
+    "複数のカーソル",
+    [new Selection(1, 11, 1, 11), new Selection(2, 11, 2, 11)],
+  ],
+])(
+  "%sがあるときは後置テンプレートで編集中の式文を書き換えない",
+  async (_scenario, selections) => {
+    const after = "ready().if;\nready().if;\n";
+    renderEditor({ path: "sample.js", after });
+    await screen.findByText("保存済み");
+
+    const active = pane();
+    act(() => active.setSelections(selections));
+    await act(() => active.getAction("grove.file.expandPostfix")?.run());
+    expect(screen.getByText(/カーソルを1つにして展開/)).toBeDefined();
+    expect(active.getModel()?.getValue()).toBe(after);
+  },
+);
+
+it("解析の入力上限を超える本文では式を変更せず操作方法を伝える", async () => {
+  const after = "ready().if;\n/*" + "x".repeat(512 * 1024) + "*/";
+  renderEditor({ path: "sample.ts", after });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+  await act(() => active.getAction("grove.file.expandPostfix")?.run());
+  expect(screen.getByText(/本文が大きすぎて展開できません/)).toBeDefined();
+  expect(active.getModel()?.getValue()).toBe(after);
+});
+
+it.each([
+  ["Worker を起動できない", "start"],
+  ["Worker に本文を送れない", "send"],
+  ["Worker が解析に失敗した", "error"],
+  ["Worker の応答を受信できない", "messageerror"],
+  ["Worker の編集範囲が本文にない", "reply"],
+] as const)(
+  "%s場合は後置テンプレートの再試行を案内する",
+  async (_scenario, fault) => {
+    const after = "ready().if;\n";
+    renderEditor({ path: "sample.ts", after });
+    await screen.findByText("保存済み");
+
+    const active = pane();
+    act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+    postfixWorker.fault = fault;
+    await act(() => active.getAction("grove.file.expandPostfix")?.run());
+    expect(screen.getByText(/本文を解析できませんでした/)).toBeDefined();
+    expect(active.getModel()?.getValue()).toBe(after);
+  },
+);
+
+it("解析が時間内に終わらなければ編集中の式を残して再試行を案内する", async () => {
+  const after = "ready().if;\n";
+  renderEditor({ path: "sample.ts", after });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+  postfixWorker.fault = "timeout";
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      const result = active.getAction("grove.file.expandPostfix")?.run();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await result;
+    });
+    expect(
+      screen.getByText(/時間内に本文を解析できませんでした/),
+    ).toBeDefined();
+    expect(active.getModel()?.getValue()).toBe(after);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["別のメンバー名の直後", "ready().enabled;", 16],
+  ["引数の内部", "report(ready().if);", 18],
+])("%sでは位置を見直せるように案内する", async (_scenario, after, column) => {
+  renderEditor({ path: "sample.ts", after });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column }));
+  await act(() => active.getAction("grove.file.expandPostfix")?.run());
+  expect(
+    screen.getByText(/展開できません。ファイルの構文を確認/),
+  ).toBeDefined();
+  expect(active.getModel()?.getValue()).toBe(after);
+});
+
+it("応答前に読み取り専用になった本文を後置テンプレートで変更しない", async () => {
+  const after = "ready().if;\n";
+  renderEditor({ path: "sample.ts", after });
+  await screen.findByText("保存済み");
+
+  const active = pane();
+  act(() => active.setPosition({ lineNumber: 1, column: 11 }));
+  await act(async () => {
+    const result = active.getAction("grove.file.expandPostfix")?.run();
+    active.updateOptions({ readOnly: true });
+    await result;
+  });
+  expect(active.getModel()?.getValue()).toBe(after);
 });
