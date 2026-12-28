@@ -74,6 +74,7 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { kustomizeReview } from "../kustomize/review.ts";
 import { helmReviewApi } from "../helm/review.ts";
 import {
   decodeEditorUtf8,
@@ -146,6 +147,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
     queuedRead,
@@ -176,6 +178,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    kustomize.cancelAll();
     helmReview.cancelAll();
     for (const active of activeScans.angular.values())
       active.controller.abort();
@@ -184,7 +187,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled([...pendingEditorScans, helmReview.shutdown()]);
+    await Promise.allSettled([
+      ...pendingEditorScans,
+      kustomize.shutdown(),
+      helmReview.shutdown(),
+    ]);
   }
   const api = {
     diagnose,
@@ -192,6 +199,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
+    ...kustomize.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
