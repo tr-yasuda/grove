@@ -195,6 +195,9 @@ export class Service {
   cancelAngularScans() {
     this.workspace.cancelAngularScans();
   }
+  cancelJavaBinaryViews() {
+    this.workspace.cancelJavaBinaryViews();
+  }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
@@ -215,6 +218,7 @@ export class Service {
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
       this.javaStructure.shutdown(),
+      this.workspace.shutdownJavaBinaryViews(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
     ]).finally(() => angularShutdown);

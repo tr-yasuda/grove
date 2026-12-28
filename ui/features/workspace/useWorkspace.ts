@@ -384,6 +384,7 @@ export function useWorkspace() {
     compiled,
     isImage,
     isJfr,
+    isJavaArchive,
     readingSnapshot,
     warning,
     setWarning,
@@ -402,8 +403,11 @@ export function useWorkspace() {
     onFileOpened: recordOpenedFile,
     reportError,
   });
+  const [openedBinaryKey, setOpenedBinaryKey] = useState<string>();
+  if (openedBinaryKey && openedBinaryKey !== key) setOpenedBinaryKey(undefined);
   const previewReady =
     isJfr ||
+    openedBinaryKey === key ||
     (preview?.key === key &&
       (!isImage || !!preview.imageDecoded) &&
       (!preview.sqlite || !!preview.sqliteOpened));
@@ -425,7 +429,11 @@ export function useWorkspace() {
       warning
     )
       setBookmarkJump(undefined);
-    else if (preview?.key === key && (preview.sqlite || isImage || compiled)) {
+    else if (
+      compiled ||
+      isJavaArchive ||
+      (preview?.key === key && (preview.sqlite || isImage))
+    ) {
       setBookmarkJump(undefined);
       reportError(
         tr(
@@ -868,8 +876,12 @@ export function useWorkspace() {
       key,
       isImage,
       isJfr,
-      jfrOpened: () => {
-        if (current) recordOpenedFile(current);
+      isJavaArchive,
+      recordOpenedFile,
+      binaryOpened: () => {
+        if (!current) return;
+        setOpenedBinaryKey(key);
+        recordOpenedFile(current);
       },
       readingSnapshot,
       sqliteOpened: () => {
@@ -907,7 +919,7 @@ export function useWorkspace() {
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       lineBookmarks:
-        editing && !compiled
+        editing && !compiled && !isJavaArchive
           ? {
               store: lineBookmarks,
               recordJump: recordBookmarkJump,

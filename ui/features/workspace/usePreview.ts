@@ -77,6 +77,7 @@ export function usePreview({
   const key = keyAt(generation);
   const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
   const compiled = editing && /\.class$/i.test(current || "");
+  const isJavaArchive = editing && /\.jar$/i.test(current || "");
   const isJfr = editing && /\.jfr$/i.test(current || "");
   function cancelReload() {
     reloadRequest.current++;
@@ -144,11 +145,11 @@ export function usePreview({
         }
       }
     }
-    const method = isImage ? "image" : compiled ? "bytecode" : "read";
+    const method = isImage ? "image" : "read";
     return { after: await call(method, id, path) };
   }
   function reloadPreview(onReloaded?: () => void) {
-    if (isJfr) {
+    if (isJfr || isJavaArchive || compiled) {
       setGeneration((previousGeneration) => previousGeneration + 1);
       return;
     }
@@ -203,7 +204,8 @@ export function usePreview({
   }
   const loadPreview = useEffectEvent(() => {
     const request = ++reloadRequest.current;
-    if (!current || isJfr || preview?.key === key) return;
+    if (!current || isJfr || isJavaArchive || compiled || preview?.key === key)
+      return;
     const cached = previousDiff.current;
     if (!editing && cached?.key === key) {
       replacePreview(cached);
@@ -231,7 +233,8 @@ export function usePreview({
       preview.after === after &&
       !warning &&
       !isImage &&
-      !compiled
+      !compiled &&
+      !isJavaArchive
     )
       return key;
     const nextGeneration = generation + 1;
@@ -249,6 +252,7 @@ export function usePreview({
     compiled,
     isImage,
     isJfr,
+    isJavaArchive,
     readingSnapshot: snapshotReadKey === key,
     warning,
     setWarning,

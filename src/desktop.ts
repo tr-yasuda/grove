@@ -99,6 +99,7 @@ export async function start() {
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
     service.cancelAngularScans();
+    service.cancelJavaBinaryViews();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();

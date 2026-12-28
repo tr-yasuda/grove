@@ -1,3 +1,4 @@
+import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
@@ -312,6 +313,13 @@ const requestSchemas = {
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  javaBinaryView: z.tuple([
+    sessionId,
+    checkoutPath,
+    javaBinaryRequest,
+    z.uuid(),
+  ]),
+  cancelJavaBinaryView: z.tuple([sessionId, z.uuid()]),
   javaFileStructure: z.tuple([
     z.uuid(),
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),

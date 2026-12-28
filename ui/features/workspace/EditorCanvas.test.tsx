@@ -66,6 +66,12 @@ function Harness() {
       <button type="button" onClick={() => openView(true, "second.jfr")}>
         Open second JFR
       </button>
+      <button type="button" onClick={() => openView(true, "sample.class")}>
+        Open class
+      </button>
+      <button type="button" onClick={() => openView(true, "library.jar")}>
+        Open JAR
+      </button>
       <SnippetLibrary>
         <EditorCanvas canvas={canvas} split />
       </SnippetLibrary>
@@ -568,3 +574,182 @@ it("レビュー対象が壊れたUTF-8パスだけなら差分なしと表示�
   expect(screen.queryByText("選択した2つの版に差分はありません")).toBeNull();
   expect(readDiff).not.toHaveBeenCalled();
 });
+
+it("Java を明示的に開き、ファイルを移動すると古い逆コンパイル結果が表示されない", async () => {
+  const pending = deferred<{
+    mode: "source";
+    text: string;
+    partial: boolean;
+  }>();
+  const invoke = vi.fn<Window["grove"]["invoke"]>(
+    (method, _session, _path, request) => {
+      if (
+        method === "javaBinaryView" &&
+        request &&
+        typeof request === "object" &&
+        "mode" in request
+      ) {
+        if (request.mode === "source") return pending.promise;
+        if (request.mode === "bytecode")
+          return Promise.resolve({
+            mode: "bytecode",
+            text: "Compiled from Sample",
+            binaryVersion: "b".repeat(64),
+          });
+        if (request.mode === "entries")
+          return Promise.resolve({
+            mode: "entries",
+            entries: [{ path: "Sample.class", release: null }],
+            archiveVersion: "f".repeat(64),
+          });
+      }
+      if (method === "cancelJavaBinaryView") return Promise.resolve(undefined);
+      throw new Error(method);
+    },
+  );
+  renderWorkspace(
+    { ...checkout, files: ["sample.class", "library.jar"] },
+    undefined,
+    invoke,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open class" }));
+  const view = await screen.findByRole("region", { name: "Java クラスの表示" });
+  await within(view).findByText("Compiled from Sample");
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "javaBinaryView"),
+  ).toEqual([
+    [
+      "javaBinaryView",
+      "alpha",
+      "sample.class",
+      { mode: "bytecode" },
+      expect.any(String),
+    ],
+  ]);
+  fireEvent.click(within(view).getByRole("button", { name: "Java を表示" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "javaBinaryView",
+    "alpha",
+    "sample.class",
+    { mode: "source", classVersion: "b".repeat(64) },
+    expect.any(String),
+  );
+  const sourceRequest = invoke.mock.calls.at(-1)?.[4];
+  fireEvent.click(screen.getByRole("button", { name: "Open JAR" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelJavaBinaryView",
+    "alpha",
+    sourceRequest,
+  );
+  await screen.findByRole("combobox", { name: "クラスのエントリー" });
+  await act(async () => {
+    pending.resolve({
+      mode: "source",
+      text: "stale source from class",
+      partial: false,
+    });
+    await pending.promise;
+  });
+  expect(screen.queryByText("stale source from class")).toBeNull();
+});
+
+it("復元できなかったメソッドを示し、失敗後も同じ版のバイトコードを読める", async () => {
+  const decompile = vi
+    .fn()
+    .mockResolvedValueOnce({
+      mode: "source",
+      text: "Partial Java fixture",
+      partial: true,
+    })
+    .mockRejectedValueOnce(new Error("The class changed"));
+  const invoke: Window["grove"]["invoke"] = async (
+    method,
+    _session,
+    _path,
+    request,
+  ) => {
+    if (
+      method !== "javaBinaryView" ||
+      !request ||
+      typeof request !== "object" ||
+      !("mode" in request)
+    )
+      throw new Error(method);
+    if (request.mode === "bytecode")
+      return {
+        mode: "bytecode",
+        text: "Cached bytecode fixture",
+        binaryVersion: "b".repeat(64),
+      };
+    return decompile();
+  };
+  renderWorkspace({ ...checkout, files: ["sample.class"] }, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open class" }));
+  await screen.findByText("Cached bytecode fixture");
+  const showJava = screen.getByRole("button", { name: "Java を表示" });
+  fireEvent.click(showJava);
+  await screen.findByText("Partial Java fixture");
+  expect(screen.getByText("復元できなかったメソッドを含みます。")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "バイトコードを表示" }));
+  await screen.findByText("Cached bytecode fixture");
+  fireEvent.click(showJava);
+  const preview = screen.getByRole("region", { name: "Java クラスの表示" });
+  await within(preview).findByRole("alert");
+  expect(screen.getByText("Cached bytecode fixture")).toBeTruthy();
+  expect(screen.queryByText("Partial Java fixture")).toBeNull();
+});
+
+it.each([
+  {
+    button: "Open class",
+    file: "sample.class",
+    result: {
+      mode: "bytecode",
+      text: "Compiled from Sample",
+      binaryVersion: "e".repeat(64),
+    },
+  },
+  {
+    button: "Open JAR",
+    file: "library.jar",
+    result: { mode: "entries", entries: [], archiveVersion: "f".repeat(64) },
+  },
+])(
+  "$file を読み込めない間に繰り返し選んでも最近開いた一覧には入らない",
+  async ({ button, file, result }) => {
+    const pending = deferred<void>();
+    const failure = pending.promise.then(() => {
+      throw new Error("Cannot open the file");
+    });
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(failure)
+      .mockReturnValueOnce(failure)
+      .mockResolvedValueOnce(result);
+    renderWorkspace(
+      { ...checkout, files: [file] },
+      undefined,
+      async (method) => {
+        if (method === "javaBinaryView") return read();
+        if (method === "cancelJavaBinaryView") return;
+        throw new Error(method);
+      },
+    );
+    const open = screen.getByRole("button", { name: button });
+    fireEvent.click(open);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(open);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(localStorage.getItem(RECENT_FILES_KEY)).toBeNull();
+    await act(async () => pending.resolve());
+    const preview = screen.getByRole("region", { name: "Java クラスの表示" });
+    await within(preview).findByRole("alert");
+    expect(localStorage.getItem(RECENT_FILES_KEY)).toBeNull();
+    fireEvent.click(open);
+    await waitFor(() =>
+      expect(
+        JSON.parse(localStorage.getItem(RECENT_FILES_KEY) ?? "null"),
+      ).toEqual([{ sessionId: "alpha", paths: [file], locations: [] }]),
+    );
+  },
+);

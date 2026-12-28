@@ -45,6 +45,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { javaBinaryApi } from "../java/binaryApi.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
@@ -135,6 +136,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const javaBinary = javaBinaryApi(queuedRead);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -199,6 +201,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
+    ...javaBinary.api,
     quintChecks: (id: string, path: string, invariant: string) =>
       queuedRead(id, async (cwd) =>
         (await quintJobs(cwd, path, invariant)).map(
@@ -494,5 +497,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     resetFlywaySqlPreviews: flyway.reset,
     cancelAngularScans,
     shutdownAngularScans,
+    shutdownJavaBinaryViews: javaBinary.shutdown,
+    cancelJavaBinaryViews: javaBinary.cancelAll,
   };
 }
