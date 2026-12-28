@@ -62,12 +62,16 @@ type PackageMetadata = {
 const runtimePackages = new Set([
   "@babel/parser",
   "editorconfig",
+  "fast-xml-parser",
   "node-pty",
   "loglevel",
+  "monaco-editor",
   "slimdom",
   "yaml",
   "zod",
 ]);
+const monacoTypeScript =
+  "esm/vs/languages/features/typescript/lib/typescriptServices.js";
 const installedModules = resolve("node_modules");
 const includedNotices = new Set<string>();
 
@@ -130,6 +134,21 @@ function stagePackage(
       filter: (source) => {
         if (basename(source) === "node_modules") return false;
         if (
+          name === "monaco-editor" &&
+          source !== directory &&
+          source !== manifest
+        ) {
+          const entry = source
+            .slice(directory.length + 1)
+            .split(sep)
+            .join("/");
+          if (
+            entry !== monacoTypeScript &&
+            !monacoTypeScript.startsWith(`${entry}/`)
+          )
+            return false;
+        }
+        if (
           name === "node-pty" &&
           dirname(source) === directory &&
           !/^(build|lib|package\.json|LICENSE)$/.test(basename(source))
@@ -144,8 +163,9 @@ function stagePackage(
     ? dirname(dirname(directory))
     : dirname(directory);
   const lineage = new Set(ancestors).add(directory);
+  const dependencyDestination = name === "monaco-editor" ? undefined : target;
   for (const dependency of Object.keys(metadata.dependencies ?? {}))
-    stagePackage(siblings, dependency, target, lineage);
+    stagePackage(siblings, dependency, dependencyDestination, lineage);
 }
 for (const name of Object.keys(pkg.dependencies))
   stagePackage(

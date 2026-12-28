@@ -1,3 +1,4 @@
+import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
@@ -7,6 +8,10 @@ import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
+import {
+  jpaSourceName,
+  MAX_JPA_SOURCE_BYTES,
+} from "../modules/java/jpaDeclarations.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
@@ -324,6 +329,21 @@ const requestSchemas = {
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
+  jpaDeclarations: z.tuple([
+    z.uuid(),
+    z.string().max(MAX_JPA_SOURCE_BYTES),
+    jpaSourceName,
+  ]),
+  searchJpaDeclarations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath,
+      source: z.string().max(MAX_JPA_SOURCE_BYTES).optional(),
+      directory: checkoutPath.optional(),
+    }),
+  ]),
+  cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
@@ -332,6 +352,14 @@ const requestSchemas = {
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
   read: fileRequest,
+  dependencyType: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.strictObject({
+      source: z.string().max(DEPENDENCY_SOURCE_MAX_BYTES),
+      offset: z.int().nonnegative().max(DEPENDENCY_SOURCE_MAX_BYTES),
+    }),
+  ]),
   readSymbolConfig: fileRequest,
   readSymbolSource: fileRequest,
   verifySymbolProject: z.tuple([
@@ -392,6 +420,8 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
+  nextRoutes: z.tuple([sessionId, z.uuid().optional()]),
+  cancelNextRoutes: z.tuple([sessionId, z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -404,6 +434,7 @@ const requestSchemas = {
           .object({ path: checkoutPath, version: fileVersion })
           .strict()
           .optional(),
+        absentPath: checkoutPath.optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })

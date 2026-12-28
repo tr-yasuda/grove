@@ -1,4 +1,7 @@
-import { typescript as ts } from "monaco-editor/languages/features/typescript/lib/typescriptServices.js";
+import {
+  type SyntaxNode as Node,
+  typescript as ts,
+} from "monaco-editor/languages/features/typescript/lib/typescriptServices.js";
 import {
   JsxStructureLimit,
   MAX_JSX_STRUCTURE_DEPTH,
@@ -17,7 +20,6 @@ export function jsxStructure(path: string, text: string): Navigation[] | null {
       false,
       /\.tsx$/i.test(path) ? ts.ScriptKind.TSX : ts.ScriptKind.JSX,
     );
-    type Node = typeof source;
 
     function nameOf(node: Node): string {
       if (ts.isIdentifier(node)) return node.text;

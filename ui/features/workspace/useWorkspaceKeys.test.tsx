@@ -378,3 +378,30 @@ it("IMEや別欄の入力を妨げず、ファイル構造より設定済みの�
   expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
   expect(openOutline).toHaveBeenCalledOnce();
 });
+
+it("後置テンプレートのキーは IME に渡し、設定済みのショートカットを優先する", () => {
+  const action = vi.fn();
+  const editorKey = vi.fn();
+  renderHook(() =>
+    useWorkspaceKeys({
+      modal: "",
+      action,
+      bindings: { ...shortcuts, Commands: "Ctrl+Alt+Enter" },
+      dismiss: vi.fn(),
+      cycleSession: vi.fn(),
+    }),
+  );
+  render(
+    <div className="gc-host gc-file-host">
+      <textarea onKeyDown={editorKey} />
+    </div>,
+  );
+  const editor = screen.getByRole("textbox");
+  const enter = { key: "Enter", ctrlKey: true, altKey: true };
+  fireEvent.compositionStart(editor);
+  expect(fireEvent.keyDown(editor, enter)).toBe(true);
+  fireEvent.compositionEnd(editor);
+  expect(fireEvent.keyDown(editor, enter)).toBe(false);
+  expect(editorKey).not.toHaveBeenCalled();
+  expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
+});
