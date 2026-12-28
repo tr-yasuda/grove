@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { once } from "node:events";
+import { createServer } from "node:http";
 import {
   act,
   cleanup,
@@ -159,6 +161,7 @@ test.each([
 test.each([
   ["timedOut", /10秒.*サーバーで処理されたか/],
   ["expired", /もう一度プレビュー/],
+  ["mockChanged", /送信しませんでした。もう一度プレビュー/],
   ["busy", /別のリクエストを送信中/],
   ["failed", /再送する前に、サーバーで処理されたか/],
   ["rejected", /再送する前に、サーバーで処理されたか/],
@@ -360,26 +363,86 @@ test("本文を開けないときはプレビューせず、比較画面と拡�
   expect(screen.queryByRole("region", { name: title })).toBeNull();
 });
 
+function connectRequestService(service: Service) {
+  service.store.add({
+    id: session,
+    name: session,
+    repo: "/repo",
+    cwd: "/tree/orders",
+    base: "base",
+    archived: 0,
+    state: "ready",
+  });
+  invoke.mockImplementation(async (operation, ...args) => {
+    const handler: unknown = Reflect.get(service.api, operation);
+    if (typeof handler !== "function")
+      throw Error("試験対象の操作が見つかりません。");
+    return Reflect.apply(handler, service.api, args);
+  });
+}
+
+test.each([
+  {
+    header: "Host",
+    requestSource: (origin: string) =>
+      `GET http://localhost:${new URL(origin).port}/orders`,
+    message:
+      "ファイルのホスト名ではモックが HTTP 403 を返します。送信先でローカル API モックを選んでください。",
+  },
+  {
+    header: "Sec-Fetch-Site",
+    requestSource: (origin: string) =>
+      `GET ${origin}/orders\nSec-Fetch-Site: cross-site`,
+    message:
+      "この Sec-Fetch-Site ではモックが HTTP 403 を返します。Sec-Fetch-Site を削除してください。",
+  },
+])(
+  "$header が拒否されるとき、送信前に原因に合った HTTP 403 の案内を表示する",
+  async ({ requestSource, message }) => {
+    const service = new Service(":memory:", () => {});
+    try {
+      connectRequestService(service);
+      const mock = await service.api.httpMockStart(session, {
+        method: "GET",
+        path: "/orders",
+        status: 503,
+        body: '{"error":"maintenance"}',
+      });
+      attachEditor(requestSource(mock.origin));
+      render(<RequestEditor />);
+      const user = userEvent.setup();
+      await user.click(requestButton());
+      const panel = requestPanel();
+
+      expect(await panel.findByText(message, { exact: true })).toBeDefined();
+      expect(callsFor("httpSend")).toHaveLength(0);
+      await user.click(panel.getByRole("button", { name: "1件を送信" }));
+      expect(await panel.findByText("HTTP 403", { exact: true })).toBeDefined();
+    } finally {
+      cleanup();
+      await service.shutdown();
+      service.store.db.close();
+    }
+  },
+);
+
 test("ローカル API モックの URL を使い、同じ .http の操作で更新前後の JSON 応答を受け取る", async () => {
   const mockTitle = "ローカル API モック";
   const pane = attachEditor(request);
+  const receiveFileRequest = vi.fn();
+  await using original = createServer((_, response) => {
+    receiveFileRequest();
+    response.end("ファイルに記述した送信先");
+  });
+  original.listen(0, "127.0.0.1");
+  await once(original, "listening");
+  const address = original.address();
+  if (!address || typeof address === "string")
+    throw Error("試験の送信先を取得できません。");
+  const originalUrl = `http://127.0.0.1:${address.port}/orders?page=2`;
   const service = new Service(":memory:", () => {});
   try {
-    service.store.add({
-      id: session,
-      name: session,
-      repo: "/repo",
-      cwd: "/tree/orders",
-      base: "base",
-      archived: 0,
-      state: "ready",
-    });
-    invoke.mockImplementation(async (operation, ...args) => {
-      const handler: unknown = Reflect.get(service.api, operation);
-      if (typeof handler !== "function")
-        throw Error("試験対象の操作が見つかりません。");
-      return Reflect.apply(handler, service.api, args);
-    });
+    connectRequestService(service);
 
     render(<RequestEditor />);
     const user = userEvent.setup();
@@ -425,13 +488,42 @@ test("ローカル API モックの URL を使い、同じ .http の操作で更
     const copiedUrl = await navigator.clipboard.readText();
     expect(copiedUrl).toBe(address.value);
     expect(pane.getValue()).toBe(request);
-    act(() => pane.setValue(`POST ${copiedUrl}?page=2`));
+    act(() =>
+      pane.setValue(
+        `POST ${originalUrl}\nOrigin: ${new URL(originalUrl).origin}`,
+      ),
+    );
+    await user.click(requestButton());
+    await user.click(
+      await requestPanel().findByRole("radio", {
+        name: "このセッションのローカル API モック",
+      }),
+    );
+    expect(
+      await requestPanel().findByText(/この Origin ではモックが HTTP 403/),
+    ).toBeDefined();
+    expect(callsFor("httpSend")).toHaveLength(0);
+    act(() => pane.setValue(`POST ${originalUrl}`));
     await user.click(requestButton());
     expect(screen.queryByRole("region", { name: mockTitle })).toBeNull();
-    expect(
-      await requestPanel().findByText(`POST ${copiedUrl}?page=2`),
-    ).toBeDefined();
-    await user.click(requestPanel().getByRole("button", { name: "1件を送信" }));
+    const requestToMock = requestPanel();
+    const mockDestination = await requestToMock.findByRole("radio", {
+      name: "このセッションのローカル API モック",
+    });
+    const fileDestination = requestToMock.getByRole("radio", {
+      name: "ファイルの URL",
+    });
+    expect(requestToMock.getByText(`POST ${originalUrl}`)).toBeDefined();
+    await user.click(mockDestination);
+    expect(requestToMock.getByText(`POST ${copiedUrl}?page=2`)).toBeDefined();
+    await user.click(fileDestination);
+    expect(requestToMock.getByText(`POST ${originalUrl}`)).toBeDefined();
+    expect(callsFor("httpSend")).toHaveLength(0);
+    await user.click(mockDestination);
+    await user.click(requestToMock.getByRole("button", { name: "1件を送信" }));
+    expect(callsFor("httpSend")).toEqual([
+      ["httpSend", session, filename, expect.any(String), "mock"],
+    ]);
     expect(await requestPanel().findByText("HTTP 200")).toBeDefined();
     expect(requestPanel().getByText(initialBody)).toBeDefined();
 
@@ -449,10 +541,14 @@ test("ローカル API モックの URL を使い、同じ .http の操作で更
     expect(area.queryByText("URL をコピーしました")).toBeNull();
     await user.click(requestButton());
     await user.click(
-      await requestPanel().findByRole("button", { name: "1件を送信" }),
+      await requestPanel().findByRole("radio", {
+        name: "このセッションのローカル API モック",
+      }),
     );
+    await user.click(requestPanel().getByRole("button", { name: "1件を送信" }));
     expect(await requestPanel().findByText("HTTP 503")).toBeDefined();
     expect(requestPanel().getByText(failureBody)).toBeDefined();
+    expect(receiveFileRequest).not.toHaveBeenCalled();
 
     await user.click(mockButton);
     await user.click(await area.findByRole("button", { name: "停止する" }));

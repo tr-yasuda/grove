@@ -32,6 +32,18 @@ export type HttpMockStatus =
   | { kind: "stopped" }
   | { kind: "running"; mock: HttpMock };
 
+export type RejectedMockHeader = "Origin" | "Sec-Fetch-Site";
+
+export function rejectedMockHeader(
+  expectedOrigin: string,
+  origin: string | undefined,
+  fetchSite: string | string[] | undefined,
+): RejectedMockHeader | undefined {
+  if (origin !== undefined && origin !== expectedOrigin) return "Origin";
+  if (fetchSite === "cross-site" || fetchSite === "same-site")
+    return "Sec-Fetch-Site";
+}
+
 export function validateMockResponse(response: HttpMockResponse) {
   const parsed = httpMockResponseSchema.safeParse(response);
   if (

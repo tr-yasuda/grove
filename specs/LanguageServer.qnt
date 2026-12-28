@@ -1,23 +1,25 @@
 module LanguageServer {
   import Exploration.* from "./Exploration"
 
-  // Two connections and two document versions suffice to distinguish a
-  // delayed reply from the next explicit connection and a newer draft.
+  // 各接続のプロジェクトは一度だけ再読込できる。再読込中にも以前の応答が届く。
   type State = {
     approved: bool, connected: bool, stopping: bool, generation: int, owned: bool,
     selected: str, document: int, oldReply: int, oldDocument: int,
-    delivery: str
+    project: str, oldProject: str, delivery: str
   }
 
   pure val initial = Set({
     approved: false, connected: false, stopping: false, generation: 0, owned: true,
     selected: "A", document: 0, oldReply: 0, oldDocument: 0,
-    delivery: "none"
+    project: "initial", oldProject: "none", delivery: "none"
   })
 
-  pure def current(s: State): bool =
+  pure def sameDraft(s: State): bool =
     s.connected and s.owned and s.selected == "A" and
     s.oldReply == s.generation and s.oldDocument == s.document
+
+  pure def current(s: State): bool =
+    sameDraft(s) and s.project != "reloading" and s.oldProject == s.project
 
   pure def successors(s: State, fault: str): Set[State] =
     if (s.delivery != "none") Set(s) else
@@ -27,17 +29,21 @@ module LanguageServer {
       if (s.owned) { ...s, owned: false } else s,
       { ...s, selected: if (s.selected == "A") "B" else "A" },
       if (s.connected and s.document == 1) { ...s, document: 2 } else s,
-      if (s.connected and s.oldReply == 0)
-        { ...s, oldReply: s.generation, oldDocument: s.document } else s,
+      if (s.connected and s.project == "initial") { ...s, project: "reloading" } else s,
+      if (s.connected and s.project == "reloading") { ...s, project: "reloaded" } else s,
+      if (s.connected and s.project != "reloading" and s.oldReply == 0)
+        { ...s, oldReply: s.generation, oldDocument: s.document, oldProject: s.project } else s,
       if (not(s.connected) and (not(s.stopping) or fault == "premature") and s.owned and s.selected == "A" and s.generation < 2)
         { ...s, approved: true } else s,
       if (not(s.connected) and (s.approved or fault == "auto") and
           (s.owned or fault == "ownership") and (not(s.stopping) or fault == "premature") and
           s.selected == "A" and s.generation < 2)
-        { ...s, connected: true, generation: s.generation + 1, document: 1,
+        { ...s, connected: true, generation: s.generation + 1, document: 1, project: "initial",
           delivery: if (not(s.approved) or not(s.owned)) "unauthorized" else "none" } else s,
       if (s.oldReply > 0)
-        { ...s, delivery: if (current(s) or fault == "stale") "displayed" else "ignored" }
+        { ...s, delivery:
+          if (current(s) or fault == "stale" or (fault == "staleProject" and sameDraft(s)))
+            "displayed" else "ignored" }
       else s
     )
 
@@ -54,7 +60,14 @@ module LanguageServer {
     states.exists(s => s.delivery == "ignored" and not(s.owned)),
     states.exists(s => s.delivery == "ignored" and s.document > s.oldDocument),
     states.exists(s => s.delivery == "ignored" and s.generation > s.oldReply),
+    reloadedReceipt(states) == "ignored",
+    states.exists(s => s.delivery == "displayed" and s.project == "reloaded"),
   }
+
+  pure def reloadedReceipt(states: Set[State]): str =
+    if (states.exists(s => sameDraft(s) and s.project == "reloaded" and
+        s.oldProject == "initial" and s.delivery == "ignored"))
+      "ignored" else "missing"
 
   pure def receipts(states: Set[State]): List[List[str]] = {
     val playback = states.filter(s => s.delivery == "displayed" or s.delivery == "ignored")

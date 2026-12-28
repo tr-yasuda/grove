@@ -3,7 +3,12 @@ const nameCharacter = new RegExp(NAME_CHARACTER);
 const nameSuffix = new RegExp(NAME_CHARACTER + "+$");
 
 export const MAX_SNIPPET_NAME_LENGTH = 32;
+export const MAX_SNIPPET_BODY_LENGTH = 16_384;
 export const SNIPPET_NAME_PATTERN = new RegExp("^" + NAME_CHARACTER + "+$");
+
+export function hasAllowedSnippetBodyLength(body: string) {
+  return body.length > 0 && body.length <= MAX_SNIPPET_BODY_LENGTH;
+}
 
 export function snippetPrefixBeforeCursor(line: string, cursorOffset: number) {
   if (nameCharacter.test(line[cursorOffset] ?? "")) return;

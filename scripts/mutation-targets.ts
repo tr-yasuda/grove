@@ -9,8 +9,8 @@ export const mutationTargets: Record<
     reviewed: [
       "Timeout 23:12 offset <= chunk.length",
       "Timeout 23:35 {}",
-      "Timeout 74:11 false",
-      "Timeout 74:47 {}",
+      "Timeout 71:11 false",
+      "Timeout 71:47 {}",
     ],
   },
   "src/modules/git/pathFields.ts": {

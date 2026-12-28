@@ -59,6 +59,27 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
   expect(list).not.toHaveBeenCalled();
 });
 
+it("ファイル読み込みの任意の上限は正の整数だけを受け付ける", async () => {
+  const read = vi.spyOn(handlers, "read").mockResolvedValue("body");
+  for (const invalidLimit of [-1, 0, 1.2, "256", Infinity])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "read", [
+        sessionId,
+        "main.css",
+        invalidLimit,
+      ]),
+    ).toThrow("引数が不正です（read）。");
+  expect(read).not.toHaveBeenCalled();
+  expect(
+    await dispatchDesktopRequest(handlers, "read", [
+      sessionId,
+      "main.css",
+      256,
+    ]),
+  ).toBe("body");
+  expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, "main.css", 256);
+});
+
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
     prepareVitePreview: [sessionId, "http://127.0.0.1:5173"],
@@ -152,7 +173,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     httpMockStatus: [false],
     httpMockStop: [sessionId, "invalid"],
-    httpSend: ["session", "api.http", "invalid"],
+    httpSend: [
+      sessionId,
+      "api.http",
+      crypto.randomUUID(),
+      "http://127.0.0.1:3000/",
+    ],
     httpCancel: ["session", "api.http", "invalid"],
     gitlabProjects: [],
     gitlabReview: [sessionId, "https://gitlab.com/group/project", 7],

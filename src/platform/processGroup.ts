@@ -14,7 +14,9 @@ async function hasLiveLinuxGroup(group: number) {
     try {
       stat = await readFile(`/proc/${directory}/stat`, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      const { code } = error as NodeJS.ErrnoException;
+      // procfs can return ESRCH when the process is reaped after open().
+      if (code === "ENOENT" || code === "ESRCH") continue;
       throw error;
     }
     // comm is parenthesized and may contain spaces and closing parentheses.
