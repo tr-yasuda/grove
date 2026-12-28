@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Locator, Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { Service } from "../src/service.ts";
@@ -35,6 +36,37 @@ const debugAndExceptionSource = javaDebugSource
 }
 `,
   );
+
+function toolbarControlFocusedInView(control: Locator) {
+  return control.evaluate((element) => {
+    const bar = element.closest(".gc-bar");
+    if (!bar) return false;
+    const bounds = element.getBoundingClientRect();
+    const top = bar.getBoundingClientRect().top + bar.clientTop;
+    return (
+      document.activeElement === element &&
+      bounds.top >= top - 1 &&
+      bounds.bottom <= top + bar.clientHeight + 1
+    );
+  });
+}
+
+async function tabToEditorAction(
+  page: Page,
+  action: Locator,
+  key: "Tab" | "Shift+Tab",
+) {
+  const toolbar = page.locator(".gc-bar");
+  const controls = await toolbar
+    .locator("button:enabled, select:enabled, input:enabled, a[href]")
+    .count();
+  for (let index = 0; index < controls; index++) {
+    await page.keyboard.press(key);
+    assert.equal(await toolbar.locator(":focus").count(), 1);
+    if (await toolbarControlFocusedInView(action)) return;
+  }
+  assert.fail(`${key} でツールバーの対象操作に移動できませんでした`);
+}
 
 test(
   "保存済み Java の行停止点と例外停止で変数を調べて終了まで進める",
@@ -189,17 +221,71 @@ test(
         await panel
           .getByText(text("一時停止中", "Paused"), { exact: true })
           .waitFor();
+        await page.setViewportSize({ width: 940, height: 640 });
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${ja ? "ja-compact" : "both"}.png`,
+          });
+        const height = await page
+          .locator(".gc-file-host")
+          .evaluate((el) => el.getBoundingClientRect().height);
+        assert(
+          height >= 140,
+          `停止中のソースを表示する高さが ${height}px です`,
+        );
+        const encoding = page.getByRole("combobox", {
+          name: text("文字コード", "Encoding"),
+        });
+        const languageServer = page.getByRole("button", {
+          name: text("言語サーバー", "Language server"),
+          exact: true,
+        });
+        await encoding.focus();
         if (!ja) {
-          await page.setViewportSize({ width: 940, height: 640 });
+          const toolbar = page.locator(".grove-code .gc-bar");
+          const beforeWheel = await toolbar.evaluate((bar) => bar.scrollTop);
+          await toolbar.hover();
+          await page.mouse.wheel(0, 80);
+          await page
+            .waitForFunction(
+              (initial) =>
+                (document.querySelector(".grove-code .gc-bar")?.scrollTop ??
+                  initial) > initial,
+              beforeWheel,
+              { timeout: 3000 },
+            )
+            .catch((cause: unknown) => {
+              throw Error(
+                "ホイールでツールバーを縦にスクロールできませんでした",
+                { cause },
+              );
+            });
           if (screenshot)
-            await page.screenshot({ path: `${screenshot}-both.png` });
-          const height = await page
-            .locator(".gc-file-host")
-            .evaluate((el) => el.getBoundingClientRect().height);
-          assert(
-            height >= 140,
-            `停止中のソースを表示する高さが ${height}px です`,
-          );
+            await page.screenshot({ path: `${screenshot}-toolbar-wheel.png` });
+        }
+        await tabToEditorAction(page, languageServer, "Tab");
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-toolbar-focus.png`,
+          });
+        await tabToEditorAction(page, encoding, "Shift+Tab");
+
+        await run.focus();
+        await page.keyboard.press("Enter");
+        await dialog
+          .getByRole("button", {
+            name: text("実行内容を確認", "Review launch"),
+          })
+          .click({ trial: true });
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-toolbar-dialog.png`,
+          });
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        assert(await toolbarControlFocusedInView(run));
+        if (ja) await page.setViewportSize({ width: 1440, height: 790 });
+        else {
           for (const [name, label] of [
             ["JPA declarations", "JPA"],
             ["Spring MVC endpoints", "Spring MVC"],
