@@ -1,5 +1,7 @@
 import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
+import { addAbortListener } from "node:events";
+import { existsSync } from "node:fs";
 import {
   link,
   mkdir,
@@ -11,13 +13,18 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { test, expect, vi } from "vitest";
+import { setTimeout as delay } from "node:timers/promises";
+import { test, expect, vi, type TestContext } from "vitest";
 import * as gitFiles from "../src/modules/git/files.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const rootlessHost = "unix:///run/user/1000/docker.sock";
+
+function shellArgument(value: string) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
 
 async function fixture() {
   const scratch = await mkdtemp(join(tmpdir(), "grove-compose-services-"));
@@ -53,14 +60,10 @@ async function fixture() {
     service,
     repo,
     scratch,
-    async docker(source: string) {
-      await writeFile(
-        join(bin, "docker"),
-        `#!${process.execPath}\n${source}\n`,
-        {
-          mode: 0o700,
-        },
-      );
+    async docker(source: string, interpreter = process.execPath) {
+      await writeFile(join(bin, "docker"), `#!${interpreter}\n${source}\n`, {
+        mode: 0o700,
+      });
     },
     invoke(key: string, ...args: unknown[]) {
       return dispatchDesktopRequest(handlers, key, args);
@@ -71,6 +74,28 @@ async function fixture() {
       vi.unstubAllEnvs();
       await rm(scratch, { recursive: true, force: true });
     },
+  };
+}
+
+function withComposeFixture(
+  run: (
+    testApp: Awaited<ReturnType<typeof fixture>>,
+    signal: AbortSignal,
+  ) => Promise<void>,
+) {
+  return ({ onTestFinished, signal }: TestContext) => {
+    const setup = fixture();
+    const result = setup.then((testApp) => {
+      signal.throwIfAborted();
+      return run(testApp, signal);
+    });
+    // Vitest はタイムアウト後もコールバックを続けるため、次の試験が環境変数を設定する前に後片付けを終える。
+    onTestFinished(async () => {
+      const [creation] = await Promise.allSettled([setup, result]);
+      if (creation.status === "fulfilled")
+        await creation.value[Symbol.asyncDispose]();
+    });
+    return result;
   };
 }
 
@@ -151,30 +176,47 @@ test("登録済みの作業ツリーに属する Compose サービスだけを�
   });
 });
 
-test("表示したコンテナのログの末尾だけを返し、取得後に履歴へ保存しない", async () => {
-  await using testApp = await fixture();
-  const session = await testApp.service.create(testApp.repo, "注文 API");
-  const web = row(session.cwd, "api", "exited", "a");
-  await testApp.docker(`
-    const args = process.argv.slice(2);
-    if (args[0] === 'context' && args[1] === 'show') console.log('default');
-    else if (args[0] === 'context' && args[1] === 'inspect') console.log(${JSON.stringify(rootlessHost)});
-    else if (args[0] === '--host' && args[1] === ${JSON.stringify(rootlessHost)} && args[2] === 'container') {
-      if (args[3] === 'ls' && args.includes(${JSON.stringify(`label=com.docker.compose.project.working_dir=${session.cwd}`)})) {
-        console.log(JSON.stringify(${JSON.stringify(web)}));
-      } else if (JSON.stringify(args.slice(3)) === JSON.stringify(${JSON.stringify(["logs", "--tail", "200", "--timestamps", "--", web.id])})) {
-        const { writeSync } = require('node:fs');
-        writeSync(1, '消'.repeat(70_000) + '標準出力1\\n');
-        writeSync(2, '標準エラー2\\n');
-        writeSync(1, '標準出力3\\n');
-      } else process.exit(91);
-    } else process.exit(91);
-  `);
-  const result = await testApp.invoke(
-    "composeLogs",
-    session.id,
-    crypto.randomUUID(),
-    {
+test(
+  "表示したコンテナのログの末尾だけを返し、取得後に履歴へ保存しない",
+  withComposeFixture(async (testApp, signal) => {
+    const session = await testApp.service.create(testApp.repo, "注文 API");
+    const web = row(session.cwd, "api", "exited", "a");
+    await testApp.docker(
+      `
+      case "$1:$2" in
+        context:show) printf '%s\\n' default; exit ;;
+        context:inspect) printf '%s\\n' ${shellArgument(rootlessHost)}; exit ;;
+      esac
+      [ "$1" = --host ] && [ "$2" = ${shellArgument(rootlessHost)} ] &&
+        [ "$3" = container ] || exit 91
+      case "$4" in
+        ls)
+          for argument do
+            [ "$argument" = ${shellArgument(`label=com.docker.compose.project.working_dir=${session.cwd}`)} ] || continue
+            printf '%s\\n' ${shellArgument(JSON.stringify(web))}
+            exit
+          done
+          exit 91
+          ;;
+        logs)
+          [ "$#" -eq 9 ] && [ "$5" = --tail ] && [ "$6" = 200 ] &&
+            [ "$7" = --timestamps ] && [ "$8" = -- ] && [ "$9" = ${shellArgument(web.id)} ] ||
+            exit 91
+          printf '%s\\n' '${"消".repeat(70_000)}標準出力1'
+          printf '%s\\n' '標準エラー2' >&2
+          printf '%s\\n' '標準出力3'
+          ;;
+        *) exit 91 ;;
+      esac
+      `,
+      "/bin/sh",
+    );
+    signal.throwIfAborted();
+    const request = crypto.randomUUID();
+    using _cancelOnTimeout = addAbortListener(signal, () => {
+      testApp.invoke("composeCancel", session.id, request);
+    });
+    const result = await testApp.invoke("composeLogs", session.id, request, {
       context: { name: "default", host: rootlessHost },
       container: {
         id: web.id,
@@ -182,18 +224,17 @@ test("表示したコンテナのログの末尾だけを返し、取得後に�
         service: web.service,
         name: web.name,
       },
-    },
-  );
-  expect(result).toMatchObject({ kind: "logs", truncated: true });
-  if (result.kind !== "logs") throw Error("ログ取得に失敗しました。");
-  expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(64 * 1024);
-  expect(result.text.startsWith("消")).toBe(true);
-  expect(result.text).not.toContain("\uFFFD");
-  expect(result.text.endsWith("標準出力1\n標準エラー2\n標準出力3\n")).toBe(
-    true,
-  );
-  expect(testApp.service.store.events(session.id)).toEqual([]);
-});
+    });
+    expect(result).toMatchObject({ kind: "logs", truncated: true });
+    if (result.kind !== "logs") throw Error("ログ取得に失敗しました。");
+    const logSuffix = "標準出力1\n標準エラー2\n標準出力3\n";
+    const retainedCharacters = Math.floor(
+      (64 * 1024 - Buffer.byteLength(logSuffix)) / Buffer.byteLength("消"),
+    );
+    expect(result.text).toBe("消".repeat(retainedCharacters) + logSuffix);
+    expect(testApp.service.store.events(session.id)).toEqual([]);
+  }),
+);
 
 test("同じセッションの取得だけを中断して Docker プロセスを終了する", async () => {
   await using testApp = await fixture();
@@ -362,58 +403,85 @@ test("リモートコンテキストを使用中はコンテナ一覧を要求�
   ).toEqual({ kind: "changed" });
 });
 
-test("状態取得の途中でセッションをアーカイブしたら結果を公開せず、復元後は取得し直せる", async () => {
-  await using testApp = await fixture();
-  const { service } = testApp;
-  const session = await service.create(testApp.repo, "請求書");
-  const started = join(testApp.scratch, "compose-started");
-  const proceed = join(testApp.scratch, "compose-proceed");
-  const web = row(session.cwd, "api", "running", "a");
-  await testApp.docker(`
-    const args = process.argv.slice(2);
-    const { existsSync, writeFileSync } = require('node:fs');
-    if (args[0] === 'context' && args[1] === 'show') console.log('default');
-    else if (args[0] === 'context' && args[1] === 'inspect') console.log(${JSON.stringify(rootlessHost)});
-    else if (args[3] === 'ls') {
-      writeFileSync(${JSON.stringify(started)}, 'started');
-      const polling = setInterval(() => {
-        if (!existsSync(${JSON.stringify(proceed)})) return;
-        clearInterval(polling);
-        console.log(JSON.stringify(${JSON.stringify(web)}));
-      }, 10);
-    } else process.exit(91);
-  `);
-  const result = testApp.invoke(
-    "composeStatus",
-    session.id,
-    crypto.randomUUID(),
-  );
-  await vi.waitFor(async () => {
-    expect(await readFile(started, "utf8")).toBe("started");
-  });
-  service.api.archive(session.id, true);
-  await writeFile(proceed, "proceed");
-  expect(await result).toEqual({ kind: "worktree" });
-  expect(
-    await testApp.invoke("composeStatus", session.id, crypto.randomUUID()),
-  ).toEqual({ kind: "worktree" });
-  service.api.archive(session.id, false);
-  expect(
-    await testApp.invoke("composeStatus", session.id, crypto.randomUUID()),
-  ).toEqual({
-    kind: "status",
-    context: { name: "default", host: rootlessHost },
-    containers: [
-      {
-        id: web.id,
-        project: "test-compose",
-        service: "api",
-        name: "test-compose-api-1",
-        state: "running",
-      },
-    ],
-  });
-});
+test(
+  "状態取得の途中でセッションをアーカイブしたら結果を公開せず、復元後は取得し直せる",
+  withComposeFixture(async (testApp, signal) => {
+    const { service } = testApp;
+    const session = await service.create(testApp.repo, "請求書");
+    const started = join(testApp.scratch, "compose-started");
+    const proceed = join(testApp.scratch, "compose-proceed");
+    const listingPollIntervalMs = 20;
+    const web = row(session.cwd, "api", "running", "a");
+    const listContainers = `
+      import { existsSync, mkdirSync } from 'node:fs';
+      import { setTimeout as delay } from 'node:timers/promises';
+      const proceed = ${JSON.stringify(proceed)};
+      if (!existsSync(proceed)) {
+        mkdirSync(${JSON.stringify(started)});
+        while (!existsSync(proceed)) await delay(${listingPollIntervalMs});
+      }
+      console.log(${JSON.stringify(JSON.stringify(web))});
+    `;
+    await testApp.docker(
+      `
+      case "$1:$2" in
+        context:show) printf '%s\\n' default; exit ;;
+        context:inspect) printf '%s\\n' ${shellArgument(rootlessHost)}; exit ;;
+      esac
+      [ "$3:$4" = container:ls ] || exit 91
+      exec ${shellArgument(process.execPath)} --input-type=module -e ${shellArgument(listContainers)}
+      `,
+      "/bin/sh",
+    );
+
+    let request: string | undefined;
+    function requestStatus() {
+      signal.throwIfAborted();
+      request = crypto.randomUUID();
+      return testApp.invoke("composeStatus", session.id, request);
+    }
+    const cancelStatus = () => {
+      if (request) testApp.invoke("composeCancel", session.id, request);
+    };
+    using _cancelOnTimeout = addAbortListener(signal, cancelStatus);
+    let pending = requestStatus();
+    try {
+      while (!existsSync(started)) {
+        const result = await Promise.race([
+          delay(listingPollIntervalMs, undefined, { signal }),
+          pending,
+        ]);
+        expect(result).toBeUndefined();
+      }
+      signal.throwIfAborted();
+      service.api.archive(session.id, true);
+      await mkdir(proceed);
+      expect(await pending).toEqual({ kind: "worktree" });
+
+      pending = requestStatus();
+      expect(await pending).toEqual({ kind: "worktree" });
+
+      service.api.archive(session.id, false);
+      pending = requestStatus();
+      expect(await pending).toEqual({
+        kind: "status",
+        context: { name: "default", host: rootlessHost },
+        containers: [
+          {
+            id: web.id,
+            project: "test-compose",
+            service: "api",
+            name: "test-compose-api-1",
+            state: "running",
+          },
+        ],
+      });
+    } finally {
+      cancelStatus();
+      await pending;
+    }
+  }),
+);
 
 test("Docker がログの読み出しに失敗してもコンテナが同じなら取得失敗として知らせる", async () => {
   await using testApp = await fixture();
