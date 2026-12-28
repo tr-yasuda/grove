@@ -175,6 +175,9 @@ for (const locale of ["ja", "en"] as const) {
           .click();
         const form = page.getByRole("dialog", { name: configure });
         await form
+          .getByRole("checkbox", { name: "Angular Language Service" })
+          .check();
+        await form
           .getByRole("textbox", {
             name: ja ? "実行ファイルの絶対パス" : "Executable absolute path",
           })
@@ -194,9 +197,6 @@ for (const locale of ["ja", "en"] as const) {
               modules,
             ]),
           );
-        await form
-          .getByRole("checkbox", { name: "Angular Language Service" })
-          .check();
         await form
           .getByRole("textbox", {
             name: ja

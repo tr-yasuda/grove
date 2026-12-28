@@ -40,7 +40,7 @@ async function hasLiveMacGroup(group: number) {
   });
 }
 
-export async function confirmJavaGroupExited(group: number) {
+export async function confirmProcessGroupExited(group: number) {
   const deadline = performance.now() + SETTLE_MS;
   do {
     try {

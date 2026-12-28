@@ -57,6 +57,16 @@ function connectionLabel(status?: ConnectionStatus) {
             "作業ツリーまたは実行ファイルが変わりました。設定を確認して起動し直してください。",
             "The worktree or executable changed. Review the configuration and launch again.",
           );
+        case "vueTypeScriptRequired":
+          return tr(
+            "Vue Language Server 3 には TypeScript の連携設定が必要です。",
+            "Vue Language Server 3 requires TypeScript integration.",
+          );
+        case "vueTypeScriptUnsupported":
+          return tr(
+            "Vue 連携に対応する TypeScript Language Server を指定してください。",
+            "Select a TypeScript Language Server that supports Vue integration.",
+          );
         case "unsupported":
           return tr(
             "このサーバーは UTF-16 または文書同期に対応していません。",
@@ -570,15 +580,20 @@ export function useLanguageServer(
     } catch {
       if (mounted.current && requestState.current.setup === request)
         setConfigError(
-          config.angularProject === undefined
+          config.vueTypeScript
             ? tr(
-                "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
-                "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
+                "起動内容を確認できません。両サーバーの実行ファイルと引数、tsserver.js の絶対パス、Vue TypeScript プラグインの検索先を確認してください。",
+                "Could not verify the launch. Check both server executables and arguments, the tsserver.js absolute path, and the Vue TypeScript plugin location.",
               )
-            : tr(
-                "起動内容を確認できません。実行可能なファイルの絶対パス、引数、Angular プロジェクトの相対パスを確認してください。",
-                "Could not verify the launch. Check the executable absolute path, arguments, and Angular project relative path.",
-              ),
+            : config.angularProject === undefined
+              ? tr(
+                  "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
+                  "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
+                )
+              : tr(
+                  "起動内容を確認できません。実行可能なファイルの絶対パス、引数、Angular プロジェクトの相対パスを確認してください。",
+                  "Could not verify the launch. Check the executable absolute path, arguments, and Angular project relative path.",
+                ),
         );
     } finally {
       if (mounted.current && requestState.current.setup === request)
@@ -872,7 +887,7 @@ export function useLanguageServer(
           status?.config ?? {
             executable: "",
             args: [],
-            language,
+            language: path.endsWith(".vue") ? "vue" : language,
             suffix: path.match(/\.[^./]+$/)?.[0] ?? "",
           }
         }
