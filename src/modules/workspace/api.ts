@@ -75,6 +75,11 @@ import type {
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
+import {
+  decodeEditorUtf8,
+  decodeWorktreeText,
+  type WorktreeTextEncoding,
+} from "./textEncoding.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
@@ -270,6 +275,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
     read: (id: string, path: string, maxBytes?: number) =>
       queuedRead(id, (cwd) => git.read(cwd, path, maxBytes)),
+    readEditorText: (id: string, path: string) =>
+      queuedRead(id, async (cwd) =>
+        decodeEditorUtf8(await git.readBytes(cwd, path)),
+      ),
+    readWithEncoding: (
+      id: string,
+      path: string,
+      encoding: WorktreeTextEncoding,
+    ) =>
+      queuedRead(id, async (cwd) => {
+        try {
+          return decodeWorktreeText(await git.readBytes(cwd, path), encoding);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "ENOENT"
+          )
+            return { kind: "missing" } as const;
+          throw error;
+        }
+      }),
     dependencyType: async (
       id: string,
       path: string,
