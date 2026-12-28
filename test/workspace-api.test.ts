@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, expect, it, vi, type TestContext } from "vitest";
+import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import * as diskUsage from "../src/platform/diskUsage.ts";
 import { Service } from "../src/service.ts";
@@ -44,7 +45,11 @@ async function checkout(
     writeFileSync(join(repo, path), content);
   git("add", ".");
   git(...testGitIdentity, "commit", "-qm", "初期版");
-  return { api: service.api, session: await service.api.create(repo, "確認") };
+  return {
+    service,
+    api: service.api,
+    session: await service.api.create(repo, "確認"),
+  };
 }
 
 it("Shift_JIS を指定すると作業ツリーの Windows-31J を読み取り専用で開く", async (context) => {
@@ -573,3 +578,53 @@ it("別セッションの型宣言は保存待ちの作業ツリーと混ざら�
     content: 'export declare const version: "1.0.0";',
   });
 });
+
+it.for(["検索", "移動"] as const)(
+  "作業ツリーの保存を待つ Webpack の %s をエディターの一括中断で取り消す",
+  async (operation, context) => {
+    const source = 'import "example";';
+    const path = "main.js";
+    const { service, api, session } = await checkout(context, {
+      [path]: source,
+      "webpack.config.cjs":
+        'module.exports = { resolve: { alias: { example: "./target.js" } } };',
+      "target.js": "export {};",
+    });
+    const request = {
+      source,
+      offset: 9,
+      sourceVersion: fileTextVersion(source),
+    };
+    const search = () =>
+      api.webpackImport(session.id, path, request, crypto.randomUUID());
+    const match = await search();
+    assert(match.status === "found");
+    const hold = deferred<void>();
+    const queuedSave = withWorktreeLock(session.cwd, () => hold.promise);
+    try {
+      const lookup =
+        operation === "検索"
+          ? search()
+          : api.readWorktreeLocation({
+              session: session.id,
+              path: match.path,
+              line: 1,
+              version: match.version,
+              sourceFile: { path, version: match.sourceVersion },
+              webpackAlias: {
+                requestId: crypto.randomUUID(),
+                specifier: match.specifier,
+                configPath: match.configPath,
+                configVersion: match.configVersion,
+              },
+            });
+      service.cancelEditorScans();
+      hold.resolve();
+      await expect(lookup).rejects.toMatchObject({ name: "AbortError" });
+      expect(await search()).toEqual(match);
+    } finally {
+      hold.resolve();
+      await queuedSave;
+    }
+  },
+);

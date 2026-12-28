@@ -69,6 +69,11 @@ import {
 import { resourceBundleReport } from "../resourceBundles/report.ts";
 import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
+import { lookupWebpackImport } from "../webpack/lookup.ts";
+import type {
+  WebpackAliasResult,
+  WebpackImportRequest,
+} from "../webpack/contracts.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
 import type {
   DependencyTypeRequest,
@@ -99,6 +104,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const activeScans = {
     text: new Map<string, ReadScan>(),
     angular: new Map<string, ReadScan>(),
+    webpack: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
   };
   async function ownedCwd(id: string, signal?: AbortSignal) {
@@ -162,7 +168,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       active.controller.abort();
   }
   async function editorScan<T>(
-    kind: "angular" | "next",
+    kind: "angular" | "next" | "webpack",
     id: string,
     requestId: string | undefined,
     read: (cwd: string, signal: AbortSignal) => Promise<T>,
@@ -181,6 +187,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     for (const active of activeScans.angular.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
+    for (const active of activeScans.webpack.values())
+      active.controller.abort();
   }
   async function shutdownEditorScans() {
     closingEditorScans = true;
@@ -314,6 +322,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         dependencyLookups.delete(checkout);
       }
     },
+    webpackImport: (
+      id: string,
+      path: string,
+      request: WebpackImportRequest,
+      requestId: string,
+    ): Promise<WebpackAliasResult> =>
+      editorScan("webpack", id, requestId, (root, signal) =>
+        lookupWebpackImport({ root, path, request }, signal),
+      ),
+    cancelWebpackImport: (id: string, requestId: string) =>
+      cancelScan("webpack", id, requestId),
     readSymbolConfig: (id: string, path: string) =>
       queuedRead(id, (cwd) => readSymbolConfigFile(cwd, path)),
     readSymbolSource: (id: string, path: string) =>
@@ -384,9 +403,32 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelNextRoutes: (id: string, requestId: string) =>
       cancelScan("next", id, requestId),
-    readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) =>
-      queuedRead(location.session, async (cwd) => {
+    readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
+      const readLocation = async (cwd: string, signal?: AbortSignal) => {
         const result = await readWorktreeLocation(cwd, location, exactColumn);
+        signal?.throwIfAborted();
+        if (result && location.webpackAlias && signal) {
+          const { sourceFile, webpackAlias: expected } = location;
+          if (!sourceFile) return undefined;
+          const current = await lookupWebpackImport(
+            {
+              root: cwd,
+              path: sourceFile.path,
+              request: { specifier: expected.specifier },
+            },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (
+            current.status !== "found" ||
+            current.configPath !== expected.configPath ||
+            current.configVersion !== expected.configVersion ||
+            current.sourceVersion !== sourceFile.version ||
+            current.path !== location.path ||
+            current.version !== location.version
+          )
+            return { webpackAliasChanged: true as const };
+        }
         if (
           result &&
           location.javaSnapshot &&
@@ -407,7 +449,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
             return { symbolScopeChanged: true as const };
         }
         return result;
-      }),
+      };
+      return location.webpackAlias
+        ? editorScan(
+            "webpack",
+            location.session,
+            location.webpackAlias.requestId,
+            readLocation,
+          )
+        : queuedRead(location.session, readLocation);
+    },
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);

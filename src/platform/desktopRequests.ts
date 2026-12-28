@@ -1,4 +1,5 @@
 import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
+import { WEBPACK_SOURCE_MAX_BYTES } from "../modules/webpack/contracts.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
@@ -400,6 +401,17 @@ const requestSchemas = {
       offset: z.int().nonnegative().max(DEPENDENCY_SOURCE_MAX_BYTES),
     }),
   ]),
+  webpackImport: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.strictObject({
+      source: z.string().max(WEBPACK_SOURCE_MAX_BYTES),
+      offset: z.int().nonnegative().max(WEBPACK_SOURCE_MAX_BYTES),
+      sourceVersion: fileVersion,
+    }),
+    z.uuid(),
+  ]),
+  cancelWebpackImport: z.tuple([sessionId, z.uuid()]),
   readSymbolConfig: fileRequest,
   readSymbolSource: fileRequest,
   verifySymbolProject: z.tuple([
@@ -489,6 +501,14 @@ const requestSchemas = {
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
+        webpackAlias: z
+          .strictObject({
+            requestId: z.uuid(),
+            specifier: z.string().min(1).max(WEBPACK_SOURCE_MAX_BYTES),
+            configPath: checkoutPath,
+            configVersion: fileVersion,
+          })
+          .optional(),
       })
       .strict(),
     z.literal(true).optional(),
