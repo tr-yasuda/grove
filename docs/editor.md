@@ -421,13 +421,45 @@ Go では、[公式の gopls](https://go.dev/gopls/) と Go を事前に導入�
 4. **言語サーバーの診断** の指摘を選ぶと該当行を開きます。識別子にカーソルを置いて **定義を検索**、**参照を検索**、**クイックドキュメント** を使えます。入力中の位置から **補完を表示** を選ぶと、エディターに候補を表示します。ポインターを識別子に置くとサーバーの説明も表示します。**構造ツリー** から、現在のファイルの宣言を選んで移動できます。
 5. **言語サーバーを停止** で終了します。再接続は起動内容をもう一度確認します。画面を再読み込みした場合、Grove を終了した場合、またはセッションをアーカイブした場合も接続が終了します。通常のファイル移動やセッション切り替えでは接続が残ります。
 
-Grove の接続はセッションごとに1件で、同時に4件までです。現在編集中の通常ファイルを同期します。本文は1 MiBまで、LSPの1メッセージは7 MiBまでです。診断は本文の版が含まれている場合に先頭100件まで表示します。定義と参照は同じ作業ツリー内で通常のテキストファイルとして開ける場所を表示します。別のファイルへ移動するには編集中の変更を保存してください。移動先のファイルが検索中に変わった場合は再検索してください。操作の可否はサーバーが初期化時に通知する機能に従います。LSPの文書同期はUTF-16の位置で、全体更新および範囲更新に対応します。
+Grove の接続はセッションごとに1件で、同時に4件までです。現在編集中の通常ファイルを同期します。本文は1 MiBまで、LSPの1メッセージは7 MiBまでです。診断は本文の版が含まれている場合に先頭100件まで表示します。定義・参照・実装検索は同じ作業ツリー内で通常のテキストファイルとして開ける場所を表示します。別のファイルへ移動するには編集中の変更を保存してください。移動先のファイルが検索中に変わった場合は再検索してください。操作の可否はサーバーが初期化時に通知する機能に従います。LSPの文書同期はUTF-16の位置で、全体更新および範囲更新に対応します。
 
 接続はプロファイルに保存しません。Grove は標準入出力で通信します。gopls の起動時は Go モジュールやツールチェーンの自動取得、テレメトリー、脆弱性スキャンを無効にします。Grove はサーバーのリンク、コマンド、ワークスペース編集要求を実行しません。補完を選ぶと現在の本文だけを編集します。gopls の関数名候補を確定した後、呼び出しに必要な括弧と引数は入力してください。インポート追加などの別の編集やコマンドを要求する候補は表示しません。ファイルに保存するにはエディターの **保存** を使います。
 
-Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
+Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、実装関係、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
+
+### インターフェースやメソッドの実装を開く
+
+Java で Eclipse JDT Language Server の `jdtls` を起動するときは、導入した版が要求する JDK と Python 3.9 以降を用意します。Grove の起動環境の PATH に `java` と `python3` を入れます。別の JDK を指定する場合は、引数に `"--java-executable"` と `java` の絶対パスを加えます。**言語サーバーを設定** で `jdtls` の絶対パスを指定し、**LSP 言語 ID** に `java`、**ファイル名の末尾** に `.java` を入力します。**引数（JSON 文字列の配列）** には起動手順に従い、たとえば `["-configuration", "/absolute/path/to/jdtls-config", "-data", "/absolute/path/to/jdtls-session"]` を入力します。`-data` のディレクトリーは Grove の作業ツリーごとに分けます。[Eclipse JDT Language Server の起動手順](https://github.com/eclipse-jdtls/eclipse.jdt.ls#running-from-command-line-with-wrapper-script)
+
+1. 言語サーバーへの接続後、インターフェースやメソッドの名前にカーソルを置き、**言語サーバー** → **実装関係を検索** を選びます。この操作は接続先が実装検索に対応しているときに使えます。
+2. 候補のファイル名と行・列を確認し、調べたい行を選びます。例えば Java のインターフェースメソッドを呼ぶ箇所から、同じ作業ツリーにある実装を開けます。gopls では具象型やそのメソッドから、対応するインターフェースやメソッドを探すこともできます。[gopls の実装検索](https://go.dev/gopls/features/navigation#implementation)
+3. 別のファイルへ移動するときに未保存の変更がある場合は保存し、再検索します。検索後に移動先が変わった場合も再検索します。候補は同じ作業ツリー内で Grove が開けるテキストファイルに限ります。
+
+JDK 21 と JDT LS 1.50.0 で再現するには、一時 Git リポジトリの `src` に次のクラスを入れます。各宣言は同名の `.java` ファイルに保存します。
+
+```java
+interface Greeter { String greet(); }
+
+class First implements Greeter {
+    public String greet() { return "first"; }
+}
+
+class Second implements Greeter {
+    public String greet() { return "second"; }
+}
+
+class Unrelated {
+    public String greet() { return "other"; }
+}
+
+class Caller {
+    String call(Greeter greeter) { return greeter.greet(); }
+}
+```
+
+セッションの `Caller.java` を開き、`greeter.greet()` の `greet` で検索します。`First.java` と `Second.java` の `greet` が候補に出ます。
 
 ## Angular テンプレートを補完して定義・参照を調べる
 

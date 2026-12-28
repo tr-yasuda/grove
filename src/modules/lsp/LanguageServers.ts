@@ -319,6 +319,7 @@ export class LanguageServers {
             publishDiagnostics: { versionSupport: true },
             completion: { completionItem: { snippetSupport: false } },
             hover: { contentFormat: ["plaintext"] },
+            implementation: { linkSupport: true },
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
               symbolKind: { valueSet: documentSymbolKinds },

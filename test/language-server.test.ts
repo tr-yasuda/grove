@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test, vi, type TestContext } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
@@ -172,6 +173,8 @@ process.stdin.on("data", (bytes) => {
       const documentSymbols = process.argv[3] === "document-symbols";
       if (documentSymbols)
         fs.writeFileSync(marker, JSON.stringify(params.capabilities.textDocument.documentSymbol ?? {}));
+      if (process.argv[3] === "implementation")
+        fs.writeFileSync(marker + "-initialize", JSON.stringify(params.capabilities.textDocument.implementation ?? {}));
       const capabilities = ${JSON.stringify(initialization)};
       if (documentSymbols) capabilities.capabilities.documentSymbolProvider = { label: "Declarations" };
       if (${waitForInitializeRelease}) {
@@ -1647,14 +1650,16 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "問い合わせ中に行を挿入した未開封ファイルには古い位置で移動しない",
-  async (context) => {
+test
+  .skipIf(process.platform === "win32")
+  .for(["definition", "implementation"] as const)(
+  "%s の問い合わせ中に行を挿入した未開封ファイルには古い位置で移動しない",
+  async (feature, context) => {
     const { root, service, session } = await fixture(context);
     const { config } = await installServer(
       root,
       `
-      if (method === "textDocument/definition") {
+      if (method === "textDocument/${feature}") {
         fs.writeFileSync(marker, "received");
         const wait = setInterval(() => {
           if (!fs.existsSync(marker + "-reply")) return;
@@ -1663,6 +1668,7 @@ test.skipIf(process.platform === "win32")(
         }, 10);
       }
     `,
+      { capabilities: { ...usualCapabilities, implementationProvider: true } },
     );
     const { api } = service;
     await writeFile(join(session.cwd, "other.go"), saved);
@@ -1672,7 +1678,7 @@ test.skipIf(process.platform === "win32")(
       session.id,
       connection,
       snapshot,
-      "definition",
+      feature,
       { line: 0, character: 0 },
     );
     await vi.waitFor(async () =>
@@ -1684,7 +1690,7 @@ test.skipIf(process.platform === "win32")(
     );
     await writeFile(config.args[0] + "-reply", "");
     assert.deepEqual(await press, {
-      kind: "definition",
+      kind: feature,
       targets: [],
       excluded: true,
       changed: true,
@@ -1779,5 +1785,64 @@ test.skipIf(process.platform === "win32")(
       crypto.randomUUID(),
     );
     assert.deepEqual(result, { kind: "hover", text: "現在の照会" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "実装関係の問い合わせで作業先の候補だけを版と位置付きで返す",
+  async (context) => {
+    const { root, service, session, request } = await fixture(context);
+    const implementation = "implementation.go";
+    await writeFile(join(session.cwd, implementation), saved);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/implementation") {
+        fs.writeFileSync(marker, JSON.stringify(params));
+        const targetUri = pathToFileURL(path.join(process.cwd(), "implementation.go")).href;
+        const outside = pathToFileURL(path.join(process.cwd(), "..", "outside.go")).href;
+        const selection = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } };
+        answer(id, [
+          { targetUri, targetRange: range, targetSelectionRange: selection },
+          { targetUri: outside, targetRange: range, targetSelectionRange: selection },
+        ]);
+      }
+    `,
+      { capabilities: { ...usualCapabilities, implementationProvider: {} } },
+    );
+    config.args.push("implementation");
+    const connection = await connect(service, session.id, config);
+    assert.deepEqual(
+      JSON.parse(await readFile(config.args[0] + "-initialize", "utf8")),
+      { linkSupport: true },
+    );
+    const snapshot = { path, view: 1, version: 1, text: saved };
+    const position = { line: 0, character: 2 };
+    const result = await request(
+      "languageServerQuery",
+      session.id,
+      connection,
+      snapshot,
+      "implementation",
+      position,
+    );
+    assert.deepEqual(result, {
+      kind: "implementation",
+      excluded: true,
+      targets: [
+        {
+          path: implementation,
+          range: {
+            start: { line: 0, character: 2 },
+            end: { line: 0, character: 5 },
+          },
+          version: createHash("sha256").update(saved).digest("hex"),
+        },
+      ],
+    });
+    assert.deepEqual(JSON.parse(await readFile(config.args[0], "utf8")), {
+      textDocument: { uri: pathToFileURL(join(session.cwd, path)).href },
+      position,
+    });
   },
 );
