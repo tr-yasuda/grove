@@ -291,6 +291,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "private source",
     ],
     cancelKotlinCheck: [sessionId, "invalid request ID"],
+    searchKotlinCodePattern: [
+      sessionId,
+      "invalid request ID",
+      "val found = 1",
+      "1",
+    ],
+    cancelKotlinCodePattern: ["invalid request ID"],
     analyzeJfr: [sessionId, "../outside.jfr", "invalid request ID"],
     chooseJfr: [sessionId, "invalid request ID", "/outside.jfr"],
     cancelJfrAnalysis: [sessionId, "invalid request ID"],

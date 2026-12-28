@@ -31,6 +31,7 @@ import { EslintChecks } from "./modules/editor/eslint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
+import { KotlinCodePatternSearches } from "./modules/kotlin/codePatternSearches.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
@@ -53,6 +54,7 @@ export class Service {
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
+  private readonly kotlinCodePatterns: KotlinCodePatternSearches;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
@@ -128,6 +130,9 @@ export class Service {
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
+    this.kotlinCodePatterns = new KotlinCodePatternSearches((id) =>
+      this.store.get(id),
+    );
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
   }
@@ -167,6 +172,7 @@ export class Service {
   }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
+    this.kotlinCodePatterns.cancelAll();
   }
   cancelJfrAnalysis() {
     this.jfr.cancel();
@@ -214,6 +220,7 @@ export class Service {
       this.eslint.shutdown(),
       this.stylelint.shutdown(),
       this.kotlin.shutdown(),
+      this.kotlinCodePatterns.shutdown(),
       this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
@@ -304,6 +311,7 @@ export class Service {
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.kotlin.api,
+      ...this.kotlinCodePatterns.api,
       ...this.jfr.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
