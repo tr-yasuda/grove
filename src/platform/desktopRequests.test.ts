@@ -425,6 +425,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    compareKustomize: [
+      sessionId,
+      { base: comment.base, root: "../outside", overlay: "." },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelKustomize: [sessionId, "not-a-request"],
     gitStagedChanges: [sessionId, "not-a-request"],
     gitStagedFile: [
       sessionId,
@@ -554,6 +560,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     searchJpaDeclarations: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
+    compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,
     gitStashFile: invalidPath,
