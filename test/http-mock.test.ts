@@ -2,12 +2,14 @@ import { errorWithMessage } from "./errorWithMessage.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createConnection } from "node:net";
-import { get, Server, type IncomingHttpHeaders } from "node:http";
+import { createServer, get, Server, type IncomingHttpHeaders } from "node:http";
+import { HttpMocks } from "../src/modules/http/mock.ts";
 import { expect, test, vi } from "vitest";
 import {
   validateMockRoute,
   type HttpMockRoute,
 } from "../src/modules/http/mockDefinition.ts";
+import type { HttpRequest } from "../src/modules/http/request.ts";
 import { Service } from "../src/service.ts";
 
 function httpMockService() {
@@ -56,6 +58,262 @@ test("起動したモックの固定 JSON を既存の HTTP クライアント�
     kind: "response",
     status: 200,
     body: '{"orders":["ペン"]}',
+  });
+});
+
+test("送信直後に停止すると接続を中断し、同じ確認で再送できない", async () => {
+  await using fixture = httpMockService();
+  const { api } = fixture.service;
+  const mock = await api.httpMockStart("orders", {
+    method: "POST",
+    path: "/orders",
+    status: 200,
+    body: "{}",
+  });
+  const path = "orders.http";
+  const confirmation = crypto.randomUUID();
+  expect(
+    api.httpPreview(
+      "orders",
+      path,
+      confirmation,
+      `POST ${mock.origin}/orders\n\n{}`,
+      1,
+    ),
+  ).toMatchObject({ kind: "preview", mockUrl: mock.origin + "/orders" });
+  const sending = api.httpSend("orders", path, confirmation, "mock");
+  await api.httpMockStop("orders", mock.id);
+  expect(await sending).toEqual({ kind: "cancelled" });
+  expect(await api.httpSend("orders", path, confirmation, "mock")).toEqual({
+    kind: "expired",
+  });
+});
+
+test.each([
+  ["モックを指定", "mock"],
+  ["ファイルの localhost を指定", undefined],
+] as const)(
+  "同じポートで再起動したモックに古い POST を送らない（%s）",
+  async (_, destination) => {
+    await using fixture = httpMockService();
+    const { api } = fixture.service;
+    const route: HttpMockRoute = {
+      method: "POST",
+      path: "/orders",
+      status: 200,
+      body: "{}",
+    };
+    const mock = await api.httpMockStart("orders", route);
+    const path = "orders.http";
+    const source = `POST http://localhost:${new URL(mock.origin).port}/orders\n\n{}`;
+    const confirmation = crypto.randomUUID();
+    expect(
+      api.httpPreview("orders", path, confirmation, source, 1),
+    ).toMatchObject({ kind: "preview", mockUrl: mock.origin + "/orders" });
+    await api.httpMockStop("orders", mock.id);
+    const listen = Server.prototype.listen;
+    const reusePort = vi
+      .spyOn(Server.prototype, "listen")
+      .mockImplementationOnce(function (this: Server) {
+        return listen.call(this, {
+          host: "127.0.0.1",
+          port: Number(new URL(mock.origin).port),
+        });
+      });
+    const restarting = api.httpMockStart("orders", { ...route, status: 503 });
+    const server = reusePort.mock.contexts[0];
+    const restarted = await restarting.finally(() => reusePort.mockRestore());
+    assert(server instanceof Server);
+    const receive = vi.fn();
+    server.on("request", receive);
+    expect(restarted.origin).toBe(mock.origin);
+    expect(restarted.id).not.toBe(mock.id);
+
+    expect(
+      await api.httpSend("orders", path, confirmation, destination),
+    ).toEqual({
+      kind: "mockChanged",
+    });
+    expect(receive).not.toHaveBeenCalled();
+
+    const confirmed = crypto.randomUUID();
+    api.httpPreview("orders", path, confirmed, source, 1);
+    expect(await api.httpSend("orders", path, confirmed, "mock")).toMatchObject(
+      {
+        kind: "response",
+        status: 503,
+      },
+    );
+    expect(receive).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["停止要求直後", "リスナーの終了通知中"] as const)(
+  "停止中に開いたプレビューからも再利用されたポートへ POST を送らない（%s）",
+  async (timing) => {
+    await using fixture = httpMockService();
+    const { api } = fixture.service;
+    const listen = vi.spyOn(Server.prototype, "listen");
+    const starting = api.httpMockStart("orders", {
+      method: "POST",
+      path: "/orders",
+      status: 200,
+      body: "{}",
+    });
+    const server = listen.mock.contexts[0];
+    const mock = await starting.finally(() => listen.mockRestore());
+    assert(server instanceof Server);
+    const port = Number(new URL(mock.origin).port);
+    const path = "orders.http";
+    const confirmation = crypto.randomUUID();
+    const capturePreview = () => ({
+      portReleased: server.address() === null,
+      result: api.httpPreview(
+        "orders",
+        path,
+        confirmation,
+        `POST http://localhost:${port}/orders\n\n{}`,
+        1,
+      ),
+    });
+    const closingPreview =
+      timing === "リスナーの終了通知中"
+        ? once(server, "close").then(capturePreview)
+        : undefined;
+    const stopping = api.httpMockStop("orders", mock.id);
+    const { result, portReleased } = closingPreview
+      ? await closingPreview
+      : capturePreview();
+    expect(portReleased).toBe(timing === "リスナーの終了通知中");
+    assert(result.kind === "preview");
+    expect(result.mockUrl).toBeUndefined();
+    await stopping;
+
+    const receive = vi.fn();
+    await using replacement = createServer((request, response) => {
+      receive(request.method);
+      response.end();
+    });
+    replacement.listen(port, "127.0.0.1");
+    await once(replacement, "listening");
+    expect(await api.httpSend("orders", path, confirmation)).toEqual({
+      kind: "mockChanged",
+    });
+    expect(receive).not.toHaveBeenCalled();
+  },
+);
+
+test("選択したセッションにモックがなければ別セッションのモックへ送らない", async () => {
+  await using fixture = httpMockService();
+  const { api } = fixture.service;
+  const mock = await api.httpMockStart("catalog", {
+    method: "POST",
+    path: "/orders",
+    status: 200,
+    body: "{}",
+  });
+  const path = "orders.http";
+  const confirmation = crypto.randomUUID();
+  const preview = api.httpPreview(
+    "orders",
+    path,
+    confirmation,
+    `POST ${mock.origin}/orders`,
+    1,
+  );
+  expect(preview.kind).toBe("preview");
+  assert(preview.kind === "preview");
+  expect(preview.mockUrl).toBeUndefined();
+  expect(await api.httpSend("orders", path, confirmation, "mock")).toEqual({
+    kind: "mockChanged",
+  });
+});
+
+test("モック ID が一致しても、そのモックの待ち受け先と違う URL には送らない", async () => {
+  await using fixture = httpMockService();
+  const receive = vi.fn();
+  await using other = createServer((request, response) => {
+    receive(request.headers.authorization);
+    response.end();
+  });
+  other.listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const address = other.address();
+  assert(address && typeof address !== "string");
+
+  const mocks = new HttpMocks(fixture.service.store);
+  try {
+    const mock = await mocks.api.httpMockStart("orders", {
+      method: "POST",
+      path: "/orders",
+      status: 200,
+      body: "{}",
+    });
+    const request: HttpRequest = {
+      line: 1,
+      method: "POST",
+      url: `http://127.0.0.1:${address.port}/orders`,
+      headers: [["Authorization", "Bearer test-order"]],
+      body: "{}",
+    };
+    expect(
+      await mocks.send(
+        "orders",
+        mock.id,
+        request,
+        new AbortController().signal,
+      ),
+    ).toEqual({ kind: "mockChanged" });
+    expect(receive).not.toHaveBeenCalled();
+  } finally {
+    await mocks.shutdown();
+  }
+});
+
+test("Origin がモックのオリジンと違う場合はプレビューと応答で 403 の条件を確認できる", async () => {
+  await using fixture = httpMockService();
+  const { api } = fixture.service;
+  const mock = await api.httpMockStart("orders", {
+    method: "POST",
+    path: "/orders",
+    status: 503,
+    body: '{"error":"maintenance"}',
+  });
+  const path = "orders.http";
+  const fileOrigin = `http://localhost:${new URL(mock.origin).port}`;
+  const first = crypto.randomUUID();
+  expect(
+    api.httpPreview(
+      "orders",
+      path,
+      first,
+      `POST ${fileOrigin}/orders\nOrigin: ${fileOrigin}`,
+      1,
+    ),
+  ).toMatchObject({
+    kind: "preview",
+    mockRejectedHeader: "Origin",
+    fileRejectedHeader: "Host",
+  });
+  expect(await api.httpSend("orders", path, first, "mock")).toMatchObject({
+    kind: "response",
+    status: 403,
+  });
+
+  const second = crypto.randomUUID();
+  expect(
+    api.httpPreview(
+      "orders",
+      path,
+      second,
+      `POST ${fileOrigin}/orders\nOrigin: ${mock.origin}`,
+      1,
+    ),
+  ).toMatchObject({ kind: "preview", mockRejectedHeader: undefined });
+  expect(await api.httpSend("orders", path, second, "mock")).toMatchObject({
+    kind: "response",
+    status: 503,
+    body: '{"error":"maintenance"}',
   });
 });
 
@@ -202,6 +460,42 @@ test("未定義のメソッド・パスと別オリジンからの接続に固�
     expect(response.headers["access-control-allow-origin"]).toBeUndefined();
     expect(response.body).not.toContain('"mock"');
   }
+});
+
+test("待ち受けに失敗したモックを起動中に照会すると停止中が返り、起動し直せる", async () => {
+  await using fixture = httpMockService();
+  const { api } = fixture.service;
+  await using occupied = createServer();
+  occupied.listen(0, "127.0.0.1");
+  await once(occupied, "listening");
+  const address = occupied.address();
+  assert(address && typeof address !== "string");
+  const route: HttpMockRoute = {
+    method: "GET",
+    path: "/items",
+    status: 200,
+    body: "[]",
+  };
+
+  const listen = Server.prototype.listen;
+  const bindOccupiedPort = vi
+    .spyOn(Server.prototype, "listen")
+    .mockImplementationOnce(function (this: Server) {
+      return listen.call(this, { host: "127.0.0.1", port: address.port });
+    });
+  const starting = api.httpMockStart("orders", route);
+  bindOccupiedPort.mockRestore();
+  const status = api.httpMockStatus("orders");
+
+  await Promise.all([
+    expect(starting).rejects.toMatchObject({ code: "EADDRINUSE" }),
+    expect(status).resolves.toEqual({ kind: "stopped" }),
+  ]);
+  const restarted = await api.httpMockStart("orders", route);
+  expect(await api.httpMockStatus("orders")).toEqual({
+    kind: "running",
+    mock: restarted,
+  });
 });
 
 test("画面の再読み込みで起動途中のリスナーを残さず、再起動できる", async () => {
