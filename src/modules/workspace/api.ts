@@ -69,10 +69,16 @@ import {
 import { resourceBundleReport } from "../resourceBundles/report.ts";
 import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
+import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
+import type {
+  DependencyTypeRequest,
+  DependencyTypeResult,
+} from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
+  const dependencyLookups = new Set<string>();
   const inspectedReviewHeads = new Map<
     string,
     { tree: string; head: string }
@@ -261,6 +267,22 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
     read: (id: string, path: string) =>
       queuedRead(id, (cwd) => git.read(cwd, path)),
+    dependencyType: async (
+      id: string,
+      path: string,
+      request: DependencyTypeRequest,
+    ): Promise<DependencyTypeResult> => {
+      const checkout = resolve(store.get(id).cwd);
+      if (dependencyLookups.has(checkout)) return { status: "busy" };
+      dependencyLookups.add(checkout);
+      try {
+        return await queuedRead(id, (root) =>
+          lookupDependencyType({ root, path, request }),
+        );
+      } finally {
+        dependencyLookups.delete(checkout);
+      }
+    },
     readSymbolConfig: (id: string, path: string) =>
       queuedRead(id, (cwd) => readSymbolConfigFile(cwd, path)),
     readSymbolSource: (id: string, path: string) =>

@@ -43,6 +43,17 @@ export const mutationTargets: Record<
       "Survived 78:46 this.pending.length / 2",
     ],
   },
+  "ui/features/notebook/notebookPng.ts": {
+    killed: 191,
+    reviewed: [
+      "Timeout 19:30 bit--",
+      "Timeout 26:42 offset--",
+      "Timeout 86:5 {}",
+      "Survived 56:5 bytes.length <= signatureBytes + IHDR_PAYLOAD_BYTES + CHUNK_OVERHEAD_BYTES",
+      'Survived 81:51 ""',
+      "Survived 111:7 dataBytes -= length",
+    ],
+  },
   "ui/features/search/fileIndex.ts": { killed: 5, reviewed: [] },
   "ui/features/search/fileSlots.ts": { killed: 14, reviewed: [] },
   "ui/features/search/search.ts": {

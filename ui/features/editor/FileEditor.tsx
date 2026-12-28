@@ -22,6 +22,8 @@ import {
   type IPosition,
 } from "monaco-editor/editor/editor.api.js";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useId,
   useImperativeHandle,
@@ -34,6 +36,7 @@ import {
 import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import {
@@ -100,6 +103,8 @@ const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
 let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
+const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
+
 export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
@@ -213,6 +218,8 @@ export function FileEditor(props: FileEditorProps) {
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
   const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const [notebookOpen, setNotebookOpen] = useState(false);
+  const isNotebook = /\.ipynb$/i.test(path);
   const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
@@ -316,6 +323,12 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
+  const dependencyTypes = useDependencyTypes(
+    props.session,
+    path,
+    editing,
+    !editable || !builtInStructure || checkingDraft || busy,
+  );
   const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
@@ -1093,6 +1106,17 @@ export function FileEditor(props: FileEditorProps) {
             </span>
           </button>
         )}
+        {isNotebook && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={notebookOpen}
+            disabled={waitingForDraft}
+            onClick={() => setNotebookOpen((open) => !open)}
+          >
+            {tr("ノートブックを表示", "Show notebook")}
+          </button>
+        )}
         {isJsonFile && (
           <button
             className={editorAction}
@@ -1118,6 +1142,7 @@ export function FileEditor(props: FileEditorProps) {
         {editable && (
           <>
             {symbols.toolbar}
+            {builtInStructure && dependencyTypes.toolbar}
             {renameAvailable && (
               <button
                 type="button"
@@ -1352,6 +1377,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {tools.panel}
       {symbols.panel}
+      {dependencyTypes.panel}
       {isPnpmLockfile && pnpmPathsOpen && (
         <PnpmPathsPanel
           editorRef={editing}
@@ -1360,6 +1386,18 @@ export function FileEditor(props: FileEditorProps) {
             editing.current?.focus();
           }}
         />
+      )}
+      {isNotebook && notebookOpen && !waitingForDraft && (
+        <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
+          <NotebookPanel
+            editorRef={editing}
+            dirty={dirty}
+            close={() => {
+              setNotebookOpen(false);
+              editing.current?.focus();
+            }}
+          />
+        </Suspense>
       )}
       {isJsonFile && jsonPathOpen && !waitingForDraft && (
         <JsonPathPanel

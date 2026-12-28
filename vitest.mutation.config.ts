@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     ...base.test,
     include: [
+      "ui/features/notebook/*.test.{ts,tsx}",
       "src/modules/lsp/frames*.test.ts",
       "src/modules/claude/auth.test.ts",
       "src/modules/codex/usage.test.ts",
