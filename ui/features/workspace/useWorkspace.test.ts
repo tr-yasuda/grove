@@ -1565,3 +1565,43 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
     { path: "index.ts", line: 1, column: 3, kind: "viewed" },
   ]);
 });
+
+it("FXML の保存版が変わっていたら再読み込みを案内し、元のエディターに留まる", async () => {
+  const { result, preview } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "readWorktreeLocation") return undefined;
+      if (method === "read") return "<Pane/>";
+      return invoke(method, ...args);
+    },
+  );
+  const sourcePath = "order.fxml";
+  await act(async () => result.current.openView(true, sourcePath));
+  const report = vi.fn();
+  const version = "a".repeat(64);
+  await act(async () => {
+    expect(
+      await result.current.openWorktreeLocation(
+        {
+          session: "bravo",
+          path: "src/Order.java",
+          line: 2,
+          version,
+          sourceFile: { path: sourcePath, version },
+          fxmlScope: { controller: "Order", version },
+        },
+        undefined,
+        undefined,
+        report,
+      ),
+    ).toBe(false);
+  });
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("先に「変更を再読み込み」を押してください。"),
+  );
+  expect(result.current.current).toBe(sourcePath);
+  expect(preview()).toBe("<Pane/>");
+  expect(result.current.canvas.fileLocation).toBeUndefined();
+  expect(result.current.recentFiles).toEqual([sourcePath]);
+});

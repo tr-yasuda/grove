@@ -6,6 +6,7 @@ it("FXML の属性から onAction の Java メソッド参照だけを読む", (
 <?import example.OrderAction?>
 <OrderAction xmlns:fx="http://javafx.com/fxml/1" fx:controller='example.OrderController' onAction="&#35;save">
   <!-- <Button onAction="#comment"/> -->
+  <![CDATA[<!DOCTYPE Pane SYSTEM "a.dtd"><Button onAction="#example"/>]]>
   <Button fx:id='cancelButton'
           onAction='#cancel'/>
   <Button onAction="$expression"/>
@@ -26,6 +27,7 @@ it("FXML の属性から onAction の Java メソッド参照だけを読む", (
 
 it.each([
   ["不正な XML", '<Pane xmlns:fx="http://javafx.com/fxml/1">', "syntax"],
+  ["閉じていない処理命令", "<?import sample.Pane", "syntax"],
   ["DTD", '<!DOCTYPE Pane SYSTEM "file:///never-read.dtd"><Pane/>', "syntax"],
   [
     "異なる名前空間",

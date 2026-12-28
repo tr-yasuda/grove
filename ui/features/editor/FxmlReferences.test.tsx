@@ -271,3 +271,71 @@ it("検索を確定できない各条件に理由を表示する", async () => {
   expect(await panel.findByText(/JDK 17 以降の java/)).toBeTruthy();
   expect(openLocation).not.toHaveBeenCalled();
 });
+
+it("編集中のモデルが入れ替わると、前の FXML の検索を取り消して遅い失敗を捨てる", async () => {
+  const finish = deferred<void>();
+  const search = vi.fn(async (..._args: unknown[]) => {
+    await finish.promise;
+    throw Error("JDK の応答が途切れました。");
+  });
+  const cancel = vi.fn();
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string, ...args: unknown[]) => {
+      if (operation === "fxmlReferences") return search(...args);
+      if (operation === "cancelFxmlReferences") cancel(...args);
+    },
+    on: () => () => {},
+  });
+  const openLocation = vi.fn().mockResolvedValue(false);
+  renderFxml(openLocation);
+  await screen.findByText("保存済み");
+  const opener = screen.getByRole("button", { name: title });
+  fireEvent.click(opener);
+
+  const pane = editor.getEditors()[0];
+  const previous = pane.getModel();
+  const replacement = editor.createModel("<Other/>", "xml");
+  try {
+    act(() => pane.setModel(replacement));
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(
+      session,
+      search.mock.calls[0][2],
+    );
+    await act(async () => finish.resolve());
+    expect(pane.getValue()).toBe("<Other/>");
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+    expect(openLocation).not.toHaveBeenCalled();
+  } finally {
+    finish.resolve();
+    act(() => pane.setModel(previous));
+    replacement.dispose();
+  }
+});
+
+it("大きすぎる FXML は編集内容を残し、Java の検索を依頼しない", async () => {
+  const largeDocument = source.replace(
+    "/>",
+    `>\n<!-- ${"x".repeat(512 * 1024)} -->\n</Pane>`,
+  );
+  const invoke = vi.fn(async (_operation: string) => undefined);
+  vi.stubGlobal("grove", { invoke, on: () => () => {} });
+  const openLocation = vi.fn().mockResolvedValue(false);
+  renderFxml(openLocation, largeDocument);
+  await screen.findByText("保存済み");
+  const opener = screen.getByRole("button", { name: title });
+  fireEvent.click(opener);
+  const panel = within(screen.getByRole("region", { name: title }));
+  expect(
+    panel.getByText("512 KiB を超える FXML は解析できません。"),
+  ).toBeTruthy();
+  expect(invoke.mock.calls.map(([operation]) => operation)).not.toContain(
+    "fxmlReferences",
+  );
+  fireEvent.click(opener);
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(editor.getEditors()[0]?.getValue()).toBe(largeDocument);
+  expect(openLocation).not.toHaveBeenCalled();
+});

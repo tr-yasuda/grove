@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -233,10 +233,16 @@ it.skipIf(!jdkCompilerAvailable())(
         join(cwd, javaPath),
         controllerSource.replace(
           "OrderController {",
-          "OrderController extends Base {",
+          "OrderController extends Base {\n    public void fallback() {}",
+        ) +
+          "\nclass Base { @FXML public void inherited(ActionEvent event) {} @FXML public void fallback(ActionEvent event) {} }\n",
+      );
+      const inherited = await inspect(
+        fxmlSource.replace(
+          "</Pane>",
+          '<Button onAction="#inherited"/><Button onAction="#fallback"/></Pane>',
         ),
       );
-      const inherited = await inspect();
       expect(inherited.kind).toBe("references");
       if (inherited.kind !== "references")
         throw Error("コントローラーが見つかりませんでした。");
@@ -247,6 +253,8 @@ it.skipIf(!jdkCompilerAvailable())(
           name: "save",
           kind: "unresolved",
         },
+        { element: "Button", id: null, name: "inherited", kind: "unresolved" },
+        { element: "Button", id: null, name: "fallback", kind: "unresolved" },
       ]);
 
       await writeFile(
@@ -450,3 +458,24 @@ it("Grove の終了時に処理中の FXML 検索を取り消してから終了�
     ).toEqual({ kind: "cancelled" });
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "候補の Java がリンクで、編集中の FXML が削除されても参照先を返さない",
+  async () => {
+    await withCheckout(async (service, session, cwd) => {
+      const inspect = () =>
+        service.api.fxmlReferences(
+          session,
+          fxmlPath,
+          crypto.randomUUID(),
+          fxmlSource,
+        );
+      const link = join(cwd, "src/main/java/example/LinkedController.java");
+      await symlink("OrderController.java", link);
+      expect(await inspect()).toEqual({ kind: "incomplete" });
+      await rm(link);
+      await rm(join(cwd, fxmlPath));
+      await expect(inspect()).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  },
+);
