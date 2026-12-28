@@ -27,6 +27,8 @@ const source =
   "type Wallet struct {\n\tTax, Total int\n}\n";
 const draft = source + "\nfunc Broken() string { return MissingName }\n";
 const file = "sample.go";
+const deliveryCall = "\treturn driver.Deliver()";
+const bikeMethod = 'func (Bike) Deliver() string { return "bike" }';
 let currentPage: Page | undefined;
 
 try {
@@ -34,7 +36,27 @@ try {
   await writeFile(join(repo, file), source);
   await writeFile(
     join(repo, "other.go"),
-    "package sample\n\nfunc Another() string { return Greeting() }\n",
+    [
+      "package sample",
+      "",
+      "func Another() string { return Greeting() }",
+      "",
+      "type Delivery interface { Deliver() string }",
+      "",
+      "func Deliver(driver Delivery) string {",
+      deliveryCall,
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await writeFile(
+    join(repo, "bike.go"),
+    "package sample\n\ntype Bike struct{}\n\n" + bikeMethod + "\n",
+  );
+  await writeFile(
+    join(repo, "van.go"),
+    'package sample\n\ntype Van struct{}\n\nfunc (Van) Deliver() string { return "van" }\n' +
+      "\ntype Unrelated struct{}\n\nfunc (Unrelated) Deliver() int { return 1 }\n",
   );
   await writeFile(
     join(repo, "go.mod"),
@@ -333,6 +355,44 @@ try {
     await references.getByRole("button", { name: "other.go:3:32" }).click();
     await line.filter({ hasText: /Another\(\)/ }).waitFor();
     await screenshot("navigation");
+    async function selectMethod(lineNumber: number, methodLine: string) {
+      const visibleEditor = await page
+        .locator(".gc-file-host .editor-scrollable")
+        .boundingBox();
+      assert(visibleEditor);
+      await page.mouse.click(visibleEditor.x + 100, visibleEditor.y + 40);
+      await page.keyboard.press("Control+Home");
+      for (let row = 1; row < lineNumber; row++)
+        await page.keyboard.press("ArrowDown");
+      const column = methodLine.indexOf("Deliver") + 2;
+      for (let index = 0; index < column; index++)
+        await page.keyboard.press("ArrowRight");
+    }
+    const implementation = ja ? "実装関係を検索" : "Find implementations";
+    const implementations = panel.getByRole("region", { name: implementation });
+    await toolbar.click();
+    await selectMethod(8, deliveryCall);
+    await panel.getByRole("button", { name: implementation }).click();
+    const bike = implementations.getByRole("button", { name: "bike.go:5:13" });
+    await bike.waitFor();
+    assert.deepEqual(
+      (await implementations.getByRole("button").allTextContents()).sort(),
+      ["bike.go:5:13", "van.go:5:12"],
+    );
+    await screenshot("implementations");
+    await bike.click();
+    await line.filter({ hasText: 'return "bike"' }).waitFor();
+
+    await toolbar.click();
+    await selectMethod(5, bikeMethod);
+    await panel.getByRole("button", { name: implementation }).click();
+    const definitionOfInterface = implementations.getByRole("button", {
+      name: "other.go:5:27",
+    });
+    await definitionOfInterface.waitFor();
+    await screenshot("implementation-interface");
+    await definitionOfInterface.click();
+    await line.filter({ hasText: "type Delivery interface" }).waitFor();
     await toolbar.click();
     await panel.getByRole("button", { name: stop }).click();
     await panel
@@ -343,7 +403,7 @@ try {
   }
   assert.deepEqual(failures, []);
   process.stdout.write(
-    "実 gopls とブラウザーで、日英の起動確認、未保存診断、定義、参照、補完、ホバー、停止と再接続を確認しました。\n",
+    "実 gopls とブラウザーで、日英の起動確認、未保存診断、定義、参照、実装関係、補完、ホバー、停止と再接続を確認しました。\n",
   );
 } catch (error) {
   const screenshots = process.env.GROVE_LSP_SCREENSHOTS;
