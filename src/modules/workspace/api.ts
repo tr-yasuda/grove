@@ -269,8 +269,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       queuedRead(id, (cwd) => sqliteSnapshotPair(cwd, before, after)),
     readSpringConfiguration: (id: string, path: string) =>
       queuedRead(id, (cwd) => readSpringConfiguration(cwd, path)),
-    read: (id: string, path: string) =>
-      queuedRead(id, (cwd) => git.read(cwd, path)),
+    read: (id: string, path: string, maxBytes?: number) =>
+      queuedRead(id, (cwd) => git.read(cwd, path, maxBytes)),
     readEditorText: (id: string, path: string) =>
       queuedRead(id, async (cwd) =>
         decodeEditorUtf8(await git.readBytes(cwd, path)),

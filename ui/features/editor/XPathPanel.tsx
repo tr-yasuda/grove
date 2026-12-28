@@ -120,9 +120,10 @@ export function XPathPanel({
 
   const pending = !!view && "pending" in view;
   return (
-    <section aria-label="XPath" className={editorPanel}>
+    <section aria-label="XPath" className={`${editorPanel} flex flex-col`}>
       <div
         role="presentation"
+        className="grid min-h-0 grid-rows-[auto_minmax(0,auto)_minmax(0,auto)] gap-2"
         onKeyDown={(event) => {
           if (event.key !== "Escape" || isCompositionKey(event.nativeEvent))
             return;
@@ -131,38 +132,39 @@ export function XPathPanel({
           close();
         }}
       >
-        <div className="grid gap-2">
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!pending && expression.trim()) run();
-            }}
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!pending && expression.trim()) run();
+          }}
+        >
+          <label className="grid min-w-32 flex-1 gap-1">
+            {tr("XPath 3.1 の式", "XPath 3.1 expression")}
+            <input
+              ref={input}
+              className={fieldClass}
+              spellCheck={false}
+              value={expression}
+              onChange={(event) => {
+                setExpression(event.currentTarget.value);
+                clearResult();
+              }}
+            />
+          </label>
+          <button
+            className={`${editorAction} aria-disabled:opacity-55`}
+            type="submit"
+            disabled={!expression.trim()}
+            aria-disabled={pending || undefined}
           >
-            <label className="grid min-w-32 flex-1 gap-1">
-              {tr("XPath 3.1 の式", "XPath 3.1 expression")}
-              <input
-                ref={input}
-                className={fieldClass}
-                spellCheck={false}
-                value={expression}
-                onChange={(event) => {
-                  setExpression(event.currentTarget.value);
-                  clearResult();
-                }}
-              />
-            </label>
-            <button
-              className={editorAction}
-              type="submit"
-              disabled={!expression.trim() || pending}
-            >
-              {tr("実行", "Evaluate")}
-            </button>
-            <button className={editorAction} type="button" onClick={close}>
-              {tr("閉じる", "Close")}
-            </button>
-          </form>
+            {tr("実行", "Evaluate")}
+          </button>
+          <button className={editorAction} type="button" onClick={close}>
+            {tr("閉じる", "Close")}
+          </button>
+        </form>
+        <div className="grid content-start gap-2 overflow-auto">
           <details>
             <summary className="w-fit cursor-pointer">
               {tr("名前空間", "Namespaces")}
@@ -205,66 +207,68 @@ export function XPathPanel({
             </p>
           </details>
         </div>
-        {pending && (
-          <output className="mt-2 block">
-            {tr("XPath を評価しています…", "Evaluating XPath…")}
-          </output>
-        )}
-        {view && "error" in view && (
-          <p role="alert" className="mt-2 mb-0 text-[#ffaaa2]">
-            {errorMessage(view.error)}
-          </p>
-        )}
-        {view && "matches" in view && (
-          <section
-            aria-label={tr("XPath の結果", "XPath results")}
-            tabIndex={-1}
-            className="rounded outline-offset-2 focus-visible:outline focus-visible:outline-[#58c794]"
-          >
-            <output className="mt-2 block">
-              {view.limited
-                ? tr(
-                    `先頭 ${view.matches.length} 件を表示しています。式を絞り込めます。`,
-                    `Showing the first ${view.matches.length} results. Refine the expression to narrow them down.`,
-                  )
-                : tr(
-                    `${view.matches.length} 件`,
-                    view.matches.length === 1
-                      ? "1 result"
-                      : `${view.matches.length} results`,
-                  )}
+        <div className="overflow-auto border-t border-grove-line pt-1 empty:hidden">
+          {pending && (
+            <output className="block">
+              {tr("XPath を評価しています…", "Evaluating XPath…")}
             </output>
-            <ul className="m-0 list-none p-0">
-              {view.matches.map((match, index) => (
-                <li
-                  key={index}
-                  className="border-b border-grove-line py-1.5 last:border-0"
-                >
-                  {"path" in match ? (
-                    <code className="block text-[#b8dbc7]">{match.path}</code>
-                  ) : (
-                    <span className="block text-[#b8dbc7]">
-                      {match.type === "string"
-                        ? tr("テキスト", "Text")
-                        : match.type === "number"
-                          ? tr("数値", "Number")
-                          : tr("真偽値", "Boolean")}
-                    </span>
-                  )}
-                  {match.value === "" ? (
-                    <span className="italic">
-                      {tr("空の値", "Empty value")}
-                    </span>
-                  ) : (
-                    <code className="block whitespace-pre-wrap text-[#d7dfdb]">
-                      {match.value}
-                    </code>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+          )}
+          {view && "error" in view && (
+            <p role="alert" className="m-0 text-[#ffaaa2]">
+              {errorMessage(view.error)}
+            </p>
+          )}
+          {view && "matches" in view && (
+            <section
+              aria-label={tr("XPath の結果", "XPath results")}
+              tabIndex={-1}
+              className="rounded -outline-offset-2 focus-visible:outline focus-visible:outline-[#58c794]"
+            >
+              <output className="block">
+                {view.limited
+                  ? tr(
+                      `先頭 ${view.matches.length} 件を表示しています。式を絞り込めます。`,
+                      `Showing the first ${view.matches.length} results. Refine the expression to narrow them down.`,
+                    )
+                  : tr(
+                      `${view.matches.length} 件`,
+                      view.matches.length === 1
+                        ? "1 result"
+                        : `${view.matches.length} results`,
+                    )}
+              </output>
+              <ul className="m-0 list-none p-0">
+                {view.matches.map((match, index) => (
+                  <li
+                    key={index}
+                    className="border-b border-grove-line py-1.5 last:border-0"
+                  >
+                    {"path" in match ? (
+                      <code className="block text-[#b8dbc7]">{match.path}</code>
+                    ) : (
+                      <span className="block text-[#b8dbc7]">
+                        {match.type === "string"
+                          ? tr("テキスト", "Text")
+                          : match.type === "number"
+                            ? tr("数値", "Number")
+                            : tr("真偽値", "Boolean")}
+                      </span>
+                    )}
+                    {match.value === "" ? (
+                      <span className="italic">
+                        {tr("空の値", "Empty value")}
+                      </span>
+                    ) : (
+                      <code className="block whitespace-pre-wrap text-[#d7dfdb]">
+                        {match.value}
+                      </code>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
       </div>
     </section>
   );

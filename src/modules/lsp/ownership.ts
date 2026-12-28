@@ -69,6 +69,7 @@ export type Approval = {
     installation: ReturnType<typeof inspectVueTypeScript>;
   };
   angularProject?: { cwd: string; identity: string };
+  tailwindStylesheet?: ReturnType<typeof fileIdentity>;
   config: LanguageServerConfig;
   expires: number;
 };
@@ -86,7 +87,11 @@ export async function prepareApproval(
     : undefined;
   const project =
     config.angularProject && resolve(session.cwd, config.angularProject);
+  const tailwindStylesheet = config.tailwindStylesheet
+    ? selectedTailwindStylesheet(join(session.cwd, config.tailwindStylesheet))
+    : undefined;
   return {
+    tailwindStylesheet,
     ...(project && {
       angularProject: { cwd: project, identity: checkoutIdentity(project) },
     }),
@@ -113,7 +118,7 @@ export async function verifyApproval(session: Session, approval: Approval) {
   )
     throw Error("Worktree changed");
   verifyExecutable(approval);
-  verifyAngularProject(approval);
+  verifyLanguageServerProject(approval);
 }
 
 export function verifyExecutable(approval: Approval) {
@@ -258,10 +263,28 @@ function readPackageManifest(file: ReturnType<typeof fileIdentity>): unknown {
   }
 }
 
-export function verifyAngularProject({ angularProject }: Approval) {
+function selectedTailwindStylesheet(path: string) {
+  const stylesheet = fileIdentity(path);
+  if (stylesheet.path !== path)
+    throw Error("Tailwind stylesheet must be inside the worktree");
+  return stylesheet;
+}
+
+export function verifyLanguageServerProject({
+  angularProject,
+  tailwindStylesheet,
+}: Approval) {
   if (
     angularProject &&
     checkoutIdentity(angularProject.cwd) !== angularProject.identity
   )
     throw Error("Angular project changed");
+  if (
+    tailwindStylesheet &&
+    !sameFile(
+      tailwindStylesheet,
+      selectedTailwindStylesheet(tailwindStylesheet.source),
+    )
+  )
+    throw Error("Tailwind stylesheet changed");
 }
