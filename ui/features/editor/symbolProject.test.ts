@@ -503,6 +503,7 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
 
   test("編集中の本文だけを差し替えて明示したローカル型を再利用する", async () => {
     const text = "export const value: string = GROVE_ENV;";
+    const environmentType = "declare const GROVE_ENV: string;";
     const files = {
       "app/tsconfig.json": JSON.stringify({
         compilerOptions: {
@@ -512,7 +513,7 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
         },
         files: ["src/main.ts"],
       }),
-      "app/types/env/index.d.ts": "declare const GROVE_ENV: string;",
+      "app/types/env/index.d.ts": environmentType,
       [mainPath]: text,
     };
     let retained: RetainedDiagnosticProject | undefined;
@@ -543,8 +544,17 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
           readAgain,
         ),
       ).toMatchObject({ status: "diagnostics", diagnostics: [{ code: 2322 }] });
+      const textAtProjectLimit = text.padEnd(
+        2 * 1024 * 1024 - environmentType.length,
+      );
       expect(
-        await retained?.analyze(text.padEnd(2 * 1024 * 1024), readAgain),
+        await retained?.analyze(textAtProjectLimit, readAgain),
+      ).toMatchObject({
+        status: "diagnostics",
+        diagnostics: [],
+      });
+      expect(
+        await retained?.analyze(textAtProjectLimit + " ", readAgain),
       ).toMatchObject({
         status: "tooLarge",
         path: "app/tsconfig.json",
