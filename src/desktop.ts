@@ -102,6 +102,7 @@ export async function start() {
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
+    service.cancelJpaInspections();
     service.cancelJavaStructureChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();

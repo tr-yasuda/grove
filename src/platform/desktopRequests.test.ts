@@ -217,6 +217,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Controller.java",
     ],
     cancelSpringMvcEndpoints: ["invalid"],
+    jpaDeclarations: [
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+      "",
+      "../Order.java",
+    ],
+    searchJpaDeclarations: [
+      sessionId,
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+      { path: "Order.java", source: "", directory: "../other" },
+    ],
+    cancelJpaInspection: ["invalid"],
     checkKotlin: [
       sessionId,
       "src/sample.kt",
@@ -473,6 +484,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     gitCommitHistoryChanges: invalidRevision,
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
+    searchJpaDeclarations: invalidPath,
     changes: invalidRevision,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,
