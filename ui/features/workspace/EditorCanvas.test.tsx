@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { editor } from "monaco-editor/editor/editor.api.js";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { SnippetLibrary } from "../editor/SnippetLibrary.tsx";
 import * as drafts from "../editor/drafts.ts";
@@ -111,6 +112,17 @@ function renderWorkspace(
   return within(render(<Harness />).container);
 }
 
+async function expectLegacyText(text: string) {
+  await waitFor(() => {
+    const editors = editor.getEditors();
+    expect(editors).toHaveLength(1);
+    const [active] = editors;
+    expect(active.getDomNode()?.isConnected).toBe(true);
+    expect(active.getModel()?.uri.path).toBe("/legacy.txt");
+    expect(active.getValue()).toBe(text);
+  });
+}
+
 it("通常の読み込みに失敗した本文を Shift_JIS で読み取り専用表示する", async () => {
   const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
     if (method === "readEditorText") return undefined;
@@ -122,7 +134,7 @@ it("通常の読み込みに失敗した本文を Shift_JIS で読み取り専�
   fireEvent.click(
     screen.getByRole("button", { name: "Shift_JIS (Windows-31J)" }),
   );
-  await screen.findByText("髙島");
+  await expectLegacyText("髙島");
   expect(screen.getByText("読み取り専用")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^保存$/ })).toBeNull();
   expect(invoke).toHaveBeenCalledWith(
@@ -145,10 +157,10 @@ it("指定した文字コードで開いた後、ディスクの UTF-8 本文で
   fireEvent.click(
     await screen.findByRole("button", { name: "UTF-16（BOM 付き）" }),
   );
-  await screen.findByText("日本");
+  await expectLegacyText("日本");
   updated = true;
   fireEvent.click(screen.getByRole("button", { name: "UTF-8 で開く" }));
-  await screen.findByText("UTF-8 updated");
+  await expectLegacyText("UTF-8 updated");
   expect(await screen.findByRole("button", { name: /^保存$/ })).toBeTruthy();
   expect(
     invoke.mock.calls.filter(([method]) => method === "readEditorText"),
@@ -163,12 +175,12 @@ it("UTF-8 として開ける Windows-31J を通常のエディターから読み
   });
   renderWorkspace(checkout, undefined, invoke);
   fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
-  await screen.findByText("©");
+  await expectLegacyText("©");
   await screen.findByText("保存済み");
   fireEvent.change(screen.getByRole("combobox", { name: "文字コード" }), {
     target: { value: "shift_jis" },
   });
-  await screen.findByText("ﾂｩ");
+  await expectLegacyText("ﾂｩ");
   expect(screen.getByText("読み取り専用")).toBeTruthy();
 });
 
@@ -224,7 +236,7 @@ it("指定した文字コードで開くファイルが消えたら復元を案�
 
   missing = false;
   fireEvent.click(retry);
-  await screen.findByText("日本");
+  await expectLegacyText("日本");
   expect(screen.getByText("読み取り専用")).toBeTruthy();
   expect(
     invoke.mock.calls.filter(([method]) => method === "readWithEncoding"),
