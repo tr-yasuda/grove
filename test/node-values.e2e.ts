@@ -7,8 +7,11 @@ import { join } from "node:path";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+const operationTimeoutMs = 10_000;
 
 const filename = "inspect.mjs";
 const source = `
@@ -63,11 +66,45 @@ test(
         const page = await browser.newPage({
           viewport: { width: ja ? 1440 : 940, height: 790 },
         });
-        page.setDefaultTimeout(10_000);
+        page.setDefaultTimeout(operationTimeoutMs);
         const errors: Error[] = [];
         page.on("pageerror", (error) => errors.push(error));
+        const replied = browserSignal("変数の展開結果", operationTimeoutMs);
+        const deliver = deferred<void>();
+        let expansions = 0;
+        let injectedFailure = false;
         const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
           ...service.api,
+          inspectNodeValue: async (...args) => {
+            const expansion = ++expansions;
+            const inspect = async () => {
+              const result = await service.api.inspectNodeValue(...args);
+              if (JSON.stringify(result)?.includes("objectId")) {
+                const error = Error(
+                  "変数の展開結果に objectId が含まれています。",
+                );
+                errors.push(error);
+                throw error;
+              }
+              if (
+                expansion <= 2 &&
+                !result?.properties.some(({ name }) => name === "computed")
+              )
+                throw Error("展開結果に computed がありません。");
+              return result;
+            };
+            const result = await (expansion === 1
+              ? inspect().catch(replied.fail)
+              : inspect());
+            if (expansion === 1) {
+              replied.resolve();
+              await deliver.promise;
+            } else if (expansion === 2) {
+              injectedFailure = true;
+              throw Error("応答を受信できませんでした。");
+            }
+            return result;
+          },
           choose: async () => undefined,
           terminal: async () => {},
           input: () => {},
@@ -77,31 +114,10 @@ test(
           setDialogLanguage: () => {},
           pluginCatalog: async () => "",
         };
-        const replied = deferred<void>();
-        const deliver = deferred<void>();
-        const delivered = deferred<void>();
-        let expansions = 0;
         await page.exposeFunction(
           "invoke",
-          async (operation: string, ...args: unknown[]) => {
-            const result = await dispatchDesktopRequest(
-              handlers,
-              operation,
-              args,
-            );
-            if (operation === "inspectNodeValue") {
-              expansions++;
-              assert(!JSON.stringify(result)?.includes("objectId"));
-              if (expansions === 1) {
-                replied.resolve();
-                await deliver.promise;
-                delivered.resolve();
-              } else if (expansions === 2) {
-                throw Error("応答を受信できませんでした。");
-              }
-            }
-            return result;
-          },
+          (operation: string, ...args: unknown[]) =>
+            dispatchDesktopRequest(handlers, operation, args),
         );
         await page.addInitScript(
           ({ sessionId, locale, filename }) => {
@@ -110,7 +126,12 @@ test(
             localStorage.setItem("editing", "true");
             localStorage.setItem("selected", JSON.stringify(filename));
             window.grove = {
-              invoke: Reflect.get(window, "invoke"),
+              invoke: async (operation, ...args) => {
+                const result = await window.invoke(operation, ...args);
+                if (operation === "inspectNodeValue")
+                  document.body.dataset.expansionReceived = "true";
+                return result;
+              },
               on: () => () => {},
             };
           },
@@ -171,24 +192,21 @@ test(
             exact: true,
           });
 
-        const payload = expand("payload");
-        await payload.focus();
-        await page.keyboard.press("Enter");
-        await replied.promise;
         const caller = stack.getByRole("button", {
           name: /^caller.*inspect\.mjs/,
         });
-        await caller.click();
-        await variables.getByText("callerOnly", { exact: true }).waitFor();
-        deliver.resolve();
-        await delivered.promise;
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolve()),
-              ),
-            ),
+        const payload = expand("payload");
+        try {
+          await payload.focus();
+          await page.keyboard.press("Enter");
+          await replied.wait();
+          await caller.click();
+          await variables.getByText("callerOnly", { exact: true }).waitFor();
+        } finally {
+          deliver.resolve();
+        }
+        await page.waitForFunction(
+          () => document.body.dataset.expansionReceived === "true",
         );
         assert(
           await caller.evaluate((button) => document.activeElement === button),
@@ -208,6 +226,7 @@ test(
             ),
           )
           .waitFor();
+        assert(injectedFailure);
         await collapse("payload").click();
         await expand("payload").focus();
         await page.keyboard.press("Space");
