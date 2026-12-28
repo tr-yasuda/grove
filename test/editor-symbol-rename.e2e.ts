@@ -223,6 +223,15 @@ try {
     }
     await renameAt("oldName", 14, "newName");
     await dialog.getByText("consumer.ts", { exact: true }).waitFor();
+    const reviewHeading = dialog.getByRole("heading", {
+      name: label("名前を変更する差分", "Review rename"),
+    });
+    assert.equal(
+      await reviewHeading.evaluate(
+        (heading) => document.activeElement === heading,
+      ),
+      true,
+    );
     await dialog.getByText("definition.ts", { exact: true }).waitFor();
     await dialog
       .getByText(
