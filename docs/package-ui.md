@@ -15,6 +15,8 @@
 | [editorconfig](https://github.com/editorconfig/editorconfig-core-js)                                                                                                                             | 作業ツリー内で検査済みの設定だけを `src/modules/editor/indentation.ts` に渡す。互換APIを残した理由は下記を参照。                                                                                                                                                         |
 | [loglevel](https://github.com/pimterry/loglevel#getloggerloggername)・[zod](https://zod.dev/basics)                                                                                              | `src/platform/logger.ts` で名前付きロガーと既定レベルを使用。セッション保存失敗時は例外の種類とIDだけを記録する。`desktopRequests.ts` でIPC引数を `safeParse` してから処理する。                                                                                         |
 
+[JPA の XML 宣言の検索](../src/modules/java/jpaXml.ts) はメインプロセスで実行するため、配布版に `fast-xml-parser` とその実行時依存を含める。
+
 メインプロセスの [prettierTarget.ts](../src/modules/editor/prettierTarget.ts) で `package.yaml` の `prettier` キーを調べるため、配布版に `yaml` を同梱する。 同じく [Kotlin の診断](../src/modules/kotlin/compiler.ts) ではコンパイラが出力する XML を `parseXmlDocument` で解析するため、`slimdom` を同梱する。
 
 - [parse5](https://parse5.js.org/)、[entities](https://github.com/fb55/entities)、[CSS Tree](https://github.com/csstree/csstree) は、HTML のクラスから CSS セレクターへ移動するときに読み込む。HTML の属性位置、文字参照の位置と値、CSS セレクターの位置とエスケープを公開 API から取得する。更新時は `ui/features/editor/htmlStyleMatches.test.ts` と `test/html-style.e2e.ts` を実行する。
