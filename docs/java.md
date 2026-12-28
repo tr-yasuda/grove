@@ -34,6 +34,16 @@ Grove は一時ディレクトリで固定の解析プログラムを起動し�
 
 Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 17 以降の `java` と `jdk.compiler` が必要です。ファイル構造を取得できる Java の言語サーバーに接続している場合は、その構造を表示します。構文エラーで一覧が出ない場合は、本文を修正すると再解析します。入力は 512 KiB までです。利用できる宣言の位置は、起動した JDK の構文解析で決まります。依存ライブラリーの型解決や、メソッド内のローカル変数・ローカルクラスの表示は行いません。
 
+## FXML から Java の宣言を開く
+
+1. **ファイル** から `.fxml` を開き、エディターの **FXML の参照** を選びます。編集中の本文からルートの `fx:controller` と、要素に書かれた `onAction="#save"` のような参照を一覧します。
+2. Java のパスと行を確認して、開きたい参照を選びます。未保存の変更がある場合は先に **保存** を押してください。FXML、移動先の Java、またはコントローラーの候補が変わった場合は、元のファイルに留まります。FXML を別のエディターで変更した場合は **変更を再読み込み** で本文を更新します。参照一覧を開いて **再検索** を押してください。
+3. 完全修飾名が一致する Java の型が複数ある場合や、同じ名前のイベント引数付きメソッドを一つに決められない場合は移動を止めます。コントローラーに直接宣言した `void` メソッドについて、引数なしと、完全修飾名または明示的なインポートを使った `javafx.event.ActionEvent`・`javafx.event.Event` を確認します。公開メソッドまたは `javafx.fxml.FXML` のアノテーションが必要です。コントローラーが型を継承する場合は、完全修飾名で確認できるイベント引数付きの直接宣言を開けます。継承したハンドラー、プログラムから設定するコントローラー、式やスクリプトの参照は、JavaFX アプリケーション側で確認してください。
+
+Grove の起動環境に JDK 17 以降の `java` と `jdk.compiler` が必要です。Grove は作業ツリーの Git に登録済みまたは無視設定の対象外にある Java ソースを読みます。Java の構文を利用して位置を調べ、アプリケーションの起動やクラスの読み込みは行いません。入力上限は、FXML が 512 KiB と `onAction` 512 件、作業ツリーの Java ソースが 1,024 ファイルと合計 16 MiB です。 [OpenJFX の FXML 仕様](https://openjfx.io/javadoc/25/javafx.fxml/javafx/fxml/doc-files/introduction_to_fxml.html)
+
+ビルド後に `node --test test/fxml-navigation.e2e.ts` で Chromium の操作を確認します。JavaFX SDK のライブラリーを `GROVE_JAVAFX_MODULE_PATH` に指定すると、同じ FXML と Java を `FXMLLoader` で読み、イベントを実行する試験も動きます。
+
 ## Lombok の生成前後を比較する
 
 1. 公式 Lombok 1.18.48 の JAR と、作業ツリーの外に置いた JDK 17 以降を用意します。JDK の `bin` を Grove の起動環境の `PATH` に入れるか、JDK の絶対パスを `JAVA_HOME` に指定します。[公式 Lombok 1.18.48 の JAR](https://projectlombok.org/downloads/lombok-1.18.48.jar)

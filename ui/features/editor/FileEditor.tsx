@@ -53,6 +53,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
@@ -74,6 +75,7 @@ import { FileSnippets } from "./FileSnippets.tsx";
 import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
@@ -353,6 +355,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const fxml = useFxmlReferences(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const jpa = useJpaDeclarations(
     props.session,
@@ -1197,6 +1207,7 @@ export function FileEditor(props: FileEditorProps) {
             JSONPath
           </button>
         )}
+        {fxml.toolbar}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -1229,6 +1240,15 @@ export function FileEditor(props: FileEditorProps) {
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
+                {(lang === "javascript" || lang === "typescript") && (
+                  <SurroundStatements
+                    path={path}
+                    language={lang}
+                    available={!busy && !mixedOrCr}
+                    diskText={after}
+                    editorRef={editing}
+                  />
+                )}
                 <FileSnippets editorRef={editing} />
                 {editMacros.toolbar}
                 {/^application[^/]*\.properties$/.test(
@@ -1511,6 +1531,7 @@ export function FileEditor(props: FileEditorProps) {
       {openApi.panel}
       {springMvc.panel}
       {jpa.panel}
+      {fxml.panel}
       {angularRelated.panel}
       {htmlStyle.panel}
       {languageServer.panel}

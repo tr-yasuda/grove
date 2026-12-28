@@ -16,7 +16,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
-| JavaScript                                    | 中核・部分対応 | [移動・改名・型・.if](editor.md)・[循環](impact.md)  |
+| JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
@@ -163,7 +163,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
 | org.jetbrains.plugins.gradle                  | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
-| org.jetbrains.plugins.javaFX                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.javaFX                  | 中核・部分対応 | [FXML からコントローラーへ移動](java.md)             |
 | org.jetbrains.plugins.less                    | 中核・部分対応 | Monaco の Less 支援                                  |
 | org.jetbrains.plugins.node-remote-interpreter | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.remote-run              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
