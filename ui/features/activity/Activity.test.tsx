@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { createHash, webcrypto } from "node:crypto";
 import { useSubmission } from "./useSubmission.ts";
+import * as promptRecovery from "./promptRecovery.ts";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import {
@@ -902,5 +904,93 @@ it("履歴から再実行する場合は現在の作業先を確認し、開始�
         Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
       else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
     }
+  }
+});
+
+it("旧版で空にした依頼欄と新版の下書きを表示し、空欄を選んでも送信しない", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("crypto", webcrypto);
+  const invoke = vi.fn();
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  localStorage.setItem("drafthistory", JSON.stringify(""));
+  const recover = vi.spyOn(promptRecovery, "recoverPrompt").mockResolvedValue({
+    text: "新版の下書き",
+    revision: 3,
+    legacyHash: createHash("sha256")
+      .update(JSON.stringify("移行時の下書き"))
+      .digest("hex"),
+  });
+  const save = vi
+    .spyOn(promptRecovery, "savePrompt")
+    .mockResolvedValue(undefined);
+  try {
+    render(<Activity {...historyFixture()} />);
+    const older = await screen.findByRole("button", {
+      name: "旧版で保存した本文",
+    });
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
+      "新版の下書き",
+    );
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "旧版で保存した本文",
+      }).value,
+    ).toBe("");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    await act(async () => fireEvent.click(older));
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe("");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId("prompt"));
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    recover.mockRestore();
+    save.mockRestore();
+  }
+});
+
+it("復旧先の読込失敗から再試行し、確定した依頼だけを送れる状態に戻す", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("crypto", webcrypto);
+  const invoke = vi.fn();
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  localStorage.setItem(
+    "grove.prompt.copy.drafthistory",
+    JSON.stringify({
+      text: "コピーできる控え",
+      revision: 1,
+      legacyHash: null,
+    }),
+  );
+  const recover = vi
+    .spyOn(promptRecovery, "recoverPrompt")
+    .mockRejectedValueOnce(new Error("一時的に読めない"))
+    .mockResolvedValueOnce({
+      text: "復旧した依頼",
+      revision: 2,
+      legacyHash: null,
+    });
+  try {
+    render(<Activity {...historyFixture()} />);
+    const retry = await screen.findByRole("button", {
+      name: "読み込みを再試行",
+    });
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").readOnly).toBe(
+      true,
+    );
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
+      "コピーできる控え",
+    );
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    await act(async () => fireEvent.click(retry));
+    expect(screen.getByTestId<HTMLTextAreaElement>("prompt").value).toBe(
+      "復旧した依頼",
+    );
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId("prompt"));
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    recover.mockRestore();
   }
 });

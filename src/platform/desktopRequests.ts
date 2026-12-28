@@ -189,6 +189,8 @@ const requestSchemas = {
     referenceId.optional(),
     z.array(referenceId).optional(),
   ]),
+  submitPrompt: z.tuple([sessionId, z.string(), z.uuid()]),
+  promptAccepted: z.tuple([sessionId, z.uuid()]),
   interrupt: sessionRequest,
   retryOutcome: sessionRequest,
   answer: z.tuple([sessionId, referenceId, z.string()]),

@@ -110,6 +110,7 @@ try {
       "invoke",
       (method: string, ...args: unknown[]) => {
         assert.notEqual(method, "run");
+        assert.notEqual(method, "submitPrompt");
         if (method === "read") reads.push(args);
         return dispatchDesktopRequest(handlers, method, args);
       },

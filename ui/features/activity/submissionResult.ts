@@ -11,3 +11,11 @@ export function submissionResult(
     followLatest: accepted && viewUnchanged,
   };
 }
+
+export function recoveredPromptStatus(
+  hasPendingSubmission: boolean,
+  accepted: boolean,
+) {
+  if (!hasPendingSubmission) return "draft";
+  return accepted ? "cleared" : "deliveryUnknown";
+}
