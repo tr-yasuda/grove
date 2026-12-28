@@ -10,9 +10,12 @@ import type { Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
+
+const operationTimeoutMs = 14_000;
 
 const javaFile = "Products.java";
 const requestFile = "requests.http";
@@ -65,16 +68,35 @@ test(
       const browser = await launchChromium();
       try {
         const errors: string[] = [];
-        const refreshStarted = deferred<void>();
+        const refreshStarted = browserSignal(
+          "Spring MVC の再解析の応答",
+          operationTimeoutMs,
+        );
         const finishRefresh = deferred<void>();
         const cancellations: string[] = [];
+        let heldRequest: string | undefined;
         let delayRefresh = false;
         const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
           ...service.api,
           springMvcEndpoints: async (...args) => {
             const delayResponse = delayRefresh;
-            const result = await service.api.springMvcEndpoints(...args);
+            const pending = service.api.springMvcEndpoints(...args);
+            const result = await (delayResponse
+              ? pending.catch(refreshStarted.fail)
+              : pending);
             if (delayResponse) {
+              if (
+                result.kind !== "endpoints" ||
+                !result.endpoints.some(
+                  (item) =>
+                    item.method === "GET" &&
+                    item.path === "/store/before-stale",
+                )
+              )
+                refreshStarted.fail(
+                  Error("保留対象の GET /store/before-stale がありません。"),
+                );
+              heldRequest = args[0];
               refreshStarted.resolve();
               await finishRefresh.promise;
             }
@@ -94,7 +116,7 @@ test(
           pluginCatalog: async () => "",
         };
         async function openEditor(page: Page, locale: "ja" | "en") {
-          page.setDefaultTimeout(14_000);
+          page.setDefaultTimeout(operationTimeoutMs);
           page.on("pageerror", (error) => errors.push(error.message));
           await page.exposeFunction(
             "invoke",
@@ -197,11 +219,21 @@ test(
         await page
           .getByRole("button", { name: "ファイル", exact: true })
           .click();
-        page.once("dialog", (dialog) => {
-          assert.match(dialog.message(), /未保存の変更/);
-          void dialog.accept();
-        });
-        await page.getByTitle(requestFile, { exact: true }).click();
+        const controller = new AbortController();
+        try {
+          const [message] = await Promise.all([
+            page
+              .waitForEvent("dialog", { signal: controller.signal })
+              .then(async (dialog) => {
+                await dialog.accept();
+                return dialog.message();
+              }),
+            page.getByTitle(requestFile, { exact: true }).click(),
+          ]);
+          assert.match(message, /未保存の変更/);
+        } finally {
+          controller.abort();
+        }
         await editor.locator(".view-line").getByText(originalRequests).click();
         await page.keyboard.press(`${modifier}+End`);
         await page.keyboard.press("Enter");
@@ -300,21 +332,24 @@ test(
         await english.keyboard.press("ArrowUp");
         await replaceMappingLine(english, '  @GetMapping("/before-stale")');
         await englishPanel.waitFor({ state: "detached" });
-        delayRefresh = true;
-        await englishOpener.press("Enter");
-        await refreshStarted.promise;
-        await changeMapping(
-          english,
-          "/before-stale",
-          '  @GetMapping("/current")',
-        );
-        await englishPanel.waitFor({ state: "detached" });
-        delayRefresh = false;
-        await englishOpener.press("Enter");
-        await endpointChoices.selectOption({
-          label: "GET /store/current (line 9)",
-        });
-        finishRefresh.resolve();
+        try {
+          delayRefresh = true;
+          await englishOpener.press("Enter");
+          await refreshStarted.wait();
+          await changeMapping(
+            english,
+            "/before-stale",
+            '  @GetMapping("/current")',
+          );
+          await englishPanel.waitFor({ state: "detached" });
+          delayRefresh = false;
+          await englishOpener.press("Enter");
+          await endpointChoices.selectOption({
+            label: "GET /store/current (line 9)",
+          });
+        } finally {
+          finishRefresh.resolve();
+        }
         await english.waitForFunction(
           () => Reflect.get(window, "springMvcStaleResponseArrived") === true,
         );
@@ -325,7 +360,7 @@ test(
           0,
         );
         assert.equal(await serverUrl.inputValue(), "");
-        assert.equal(cancellations.length, 1);
+        assert.deepEqual(cancellations, [heldRequest]);
         assert.equal(await service.api.read(session.id, javaFile), source);
         assert.deepEqual(received, [["GET", "/store/from-buffer"]]);
         assert.deepEqual(errors, []);

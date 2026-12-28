@@ -7,10 +7,13 @@ import { test } from "node:test";
 import type { Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
+
+const operationTimeoutMs = 10_000;
 
 const javaPath = "src/main/java/store/Order.java";
 const archiveJavaPath = "archive/src/main/java/store/Order.java";
@@ -63,17 +66,38 @@ test(
         const errors: string[] = [];
         const screenshots = process.env.GROVE_JPA_SCREENSHOTS;
         const holdResult = deferred<void>();
-        const delayed = deferred<void>();
-        const cancellationSent = deferred<void>();
-        const locationRead = deferred<void>();
+        const delayed = browserSignal(
+          "JPA の宣言一覧の応答",
+          operationTimeoutMs,
+        );
+        const cancellationSent = browserSignal(
+          "JPA の解析の取消要求",
+          operationTimeoutMs,
+        );
+        const locationRead = browserSignal(
+          "移動先の Java ファイルの読み込み",
+          operationTimeoutMs,
+        );
         const resumeLocation = deferred<void>();
         let delayLocation = false;
         let delayInspection = false;
+        let heldRequestId: string | undefined;
         const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
           ...service.api,
           jpaDeclarations: async (...args) => {
-            const result = await service.api.jpaDeclarations(...args);
-            if (delayInspection) {
+            const hold = delayInspection;
+            const pending = service.api.jpaDeclarations(...args);
+            const result = await (hold ? pending.catch(delayed.fail) : pending);
+            if (hold) {
+              if (
+                result.kind !== "declarations" ||
+                !result.declarations.some(
+                  (item) =>
+                    item.kind === "Entity" && item.name === "DraftOrder",
+                )
+              )
+                delayed.fail(Error("保留対象の DraftOrder がありません。"));
+              heldRequestId = args[0];
               delayed.resolve();
               await holdResult.promise;
             }
@@ -81,11 +105,23 @@ test(
           },
           cancelJpaInspection: (requestId) => {
             service.api.cancelJpaInspection(requestId);
-            cancellationSent.resolve();
+            if (requestId === heldRequestId) cancellationSent.resolve();
           },
           readWorktreeLocation: async (location) => {
-            const result = await service.api.readWorktreeLocation(location);
-            if (delayLocation && location.path === archiveJavaPath) {
+            const hold = delayLocation && location.path === archiveJavaPath;
+            const pending = service.api.readWorktreeLocation(location);
+            const result = await (hold
+              ? pending.catch(locationRead.fail)
+              : pending);
+            if (hold) {
+              if (
+                !result ||
+                !("content" in result) ||
+                result.content !== archiveSource
+              )
+                locationRead.fail(
+                  Error("保留したファイルの本文が移動先と異なります。"),
+                );
               locationRead.resolve();
               await resumeLocation.promise;
             }
@@ -105,7 +141,7 @@ test(
           locale: "ja" | "en",
           path = javaPath,
         ) {
-          page.setDefaultTimeout(10_000);
+          page.setDefaultTimeout(operationTimeoutMs);
           page.on("pageerror", (error) => errors.push(error.message));
           await page.exposeFunction(
             "invoke",
@@ -180,19 +216,22 @@ test(
           .waitFor();
         await panel.waitFor({ state: "detached" });
         assert.equal(await service.api.read(session.id, javaPath), source);
-        delayInspection = true;
-        await opener.click();
-        await delayed.promise;
-        await editor
-          .locator(".view-line")
-          .filter({ hasText: "DraftOrder" })
-          .click();
-        await page.keyboard.press("Home");
-        await page.keyboard.insertText("// ");
-        await panel.waitFor({ state: "detached" });
-        await cancellationSent.promise;
-        delayInspection = false;
-        holdResult.resolve();
+        try {
+          delayInspection = true;
+          await opener.click();
+          await delayed.wait();
+          await editor
+            .locator(".view-line")
+            .filter({ hasText: "DraftOrder" })
+            .click();
+          await page.keyboard.press("Home");
+          await page.keyboard.insertText("// ");
+          await panel.waitFor({ state: "detached" });
+          await cancellationSent.wait();
+          delayInspection = false;
+        } finally {
+          holdResult.resolve();
+        }
         await page.waitForFunction(
           () => Reflect.get(window, "oldJpaResultReturned") === true,
         );
@@ -248,14 +287,17 @@ test(
         );
         if (screenshots)
           await english.screenshot({ path: `${screenshots}-en.png` });
-        delayLocation = true;
-        await archive.click();
-        await locationRead.promise;
-        await projectPanel
-          .getByRole("button", { name: /<entity>.*From XML.*line 3/ })
-          .click();
-        delayLocation = false;
-        resumeLocation.resolve();
+        try {
+          delayLocation = true;
+          await archive.click();
+          await locationRead.wait();
+          await projectPanel
+            .getByRole("button", { name: /<entity>.*From XML.*line 3/ })
+            .click();
+          delayLocation = false;
+        } finally {
+          resumeLocation.resolve();
+        }
         await english.waitForFunction(
           () => Reflect.get(window, "archiveLocationRead") === true,
         );
