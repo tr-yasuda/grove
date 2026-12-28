@@ -71,3 +71,41 @@ it.each([
     { text: "<Card>" },
   ]);
 });
+
+it("this を使う修飾名と名前空間付きのタグや props を原文の位置に結び付ける", () => {
+  const text =
+    "class View { render() { return <this.Card svg:heading={<svg: path />} />; } }";
+  expect(jsxStructure("View.tsx", text)).toMatchObject([
+    {
+      text: "<this.Card>",
+      nameSpan: {
+        start: text.indexOf("this.Card"),
+        length: "this.Card".length,
+      },
+      childItems: [
+        {
+          text: "svg:heading",
+          childItems: [
+            {
+              text: "<svg:path>",
+              nameSpan: {
+                start: text.indexOf("svg: path"),
+                length: "svg: path".length,
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+});
+
+it("本文にタグがなくても、編集中のタグ名が空でも JSX を表示しない", () => {
+  expect(jsxStructure("View.jsx", "export const count = 0;")).toEqual([]);
+  expect(jsxStructure("View.jsx", "export const draft = < />;")).toEqual([]);
+});
+
+it("タグの外に括弧が深く入れ子になった場合も JSX の表示上限として扱う", () => {
+  const text = "(".repeat(10_000) + "<Badge />" + ")".repeat(10_000);
+  expect(jsxStructure("View.tsx", `const View = () => ${text};`)).toBeNull();
+});

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
+import { currentStructurePath, parseStructureTree } from "./structureTree.ts";
 
 const path = "file:///View.tsx";
 
@@ -8,7 +9,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("TypeScript Worker は同期した未保存の本文から宣言と JSX を読み直す", async () => {
+async function startWorker() {
   type Reply = { seq: string; res: unknown; err?: { message: string } };
   const worker = globalThis as typeof globalThis & {
     onmessage: (event: MessageEvent) => void;
@@ -44,6 +45,11 @@ it("TypeScript Worker は同期した未保存の本文から宣言と JSX を�
   }
 
   await request("$initialize", 1);
+  return request;
+}
+
+it("TypeScript Worker は同期した未保存の本文から宣言と JSX を読み直す", async () => {
+  const request = await startWorker();
   const saved = "export function View() { return <Saved />; }";
   await request("$acceptNewModel", {
     url: path,
@@ -82,4 +88,60 @@ it("TypeScript Worker は同期した未保存の本文から宣言と JSX を�
   ]);
   await request("$acceptRemovedModel", path);
   expect(await request("$fmr", "getJsxStructure", [path])).toEqual([]);
+});
+
+it("分割された namespace と JSX 内の関数をそれぞれのタグと結び付ける", async () => {
+  const source = `namespace Panels {
+  export function View() {
+    if (wide) return <Wide />;
+    return <Compact />;
+  }
+}
+<Container>
+  {(function menu() { return <Items />; })()}
+  {(function footer() { return <Status />; })()}
+</Container>;
+<Standalone />;
+const state = "ready";
+namespace Panels {
+  export function Fallback() { return <Empty />; }
+}`;
+  const request = await startWorker();
+  await request("$acceptNewModel", {
+    url: path,
+    lines: source.split("\n"),
+    EOL: "\n",
+    versionId: 1,
+  });
+  const declarations = await request("$fmr", "getNavigationTree", [path]);
+  const tags = await request("$fmr", "getJsxStructure", [path]);
+  const symbols = parseStructureTree(declarations, source.length, tags);
+  expect(symbols.map(({ name }) => name)).toEqual([
+    "Panels",
+    "<Container>",
+    "<Standalone>",
+    "state",
+  ]);
+  expect(
+    currentStructurePath(symbols, source.indexOf("state")).map(
+      ({ name }) => name,
+    ),
+  ).toEqual(["state"]);
+  const tagsAndAncestors = [
+    ["Wide", ["Panels", "View"]],
+    ["Compact", ["Panels", "View"]],
+    ["Items", ["<Container>", "menu"]],
+    ["Status", ["<Container>", "footer"]],
+    ["Standalone", []],
+    ["Empty", ["Panels", "Fallback"]],
+  ] as const;
+  for (const [tag, ancestors] of tagsAndAncestors) {
+    const offset = source.indexOf(`<${tag} `) + 1;
+    const currentPath = currentStructurePath(symbols, offset);
+    expect(currentPath.map(({ name }) => name)).toEqual([
+      ...ancestors,
+      `<${tag}>`,
+    ]);
+    expect(currentPath.at(-1)?.offset).toBe(offset);
+  }
 });
