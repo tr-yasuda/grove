@@ -47,6 +47,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
@@ -55,6 +56,7 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -160,6 +162,7 @@ export function FileEditor(props: FileEditorProps) {
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [locationExcerpt, showExcerpt] = useState<VisibleLocationExcerpt>();
+  const excerptHighlight = useRef<HTMLElement>(null);
   const visibleExcerpt =
     locationExcerpt?.requestedLocation &&
     locationExcerpt.requestedLocation !== location
@@ -182,6 +185,8 @@ export function FileEditor(props: FileEditorProps) {
     !!onSave && !recoveryFailure && !backup && !checkingBookmarks;
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
+  const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
   const draftSummary = useRef<HTMLElement>(null);
@@ -257,6 +262,15 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const angularRelated = useAngularRelatedFiles(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
   );
   const languageServer = useLanguageServer(
     props.session,
@@ -686,7 +700,8 @@ export function FileEditor(props: FileEditorProps) {
                 "Location beyond the editor’s rendered text",
               );
         showExcerpt({
-          requestedLocation: isDefinition ? undefined : destination,
+          requestedLocation:
+            latest.current.location === destination ? destination : undefined,
           position,
           text,
           caption,
@@ -727,6 +742,20 @@ export function FileEditor(props: FileEditorProps) {
     }
     return () => cancelLocationReveal.current?.();
   }, [location, clearSymbols, jumpToLocation]);
+  useLayoutEffect(() => {
+    if (!visibleExcerpt) return;
+    const highlight = excerptHighlight.current;
+    const viewport = highlight?.parentElement;
+    const firstLine = highlight?.getClientRects()[0];
+    if (!viewport || !firstLine) return;
+    const bottomWithoutScrolling = firstLine.bottom + viewport.scrollTop;
+    viewport.scrollTop = Math.max(
+      0,
+      Math.ceil(
+        bottomWithoutScrolling - viewport.getBoundingClientRect().bottom,
+      ),
+    );
+  }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
   const addLineBookmark = useEditorLineBookmarks(
     path,
@@ -934,6 +963,17 @@ export function FileEditor(props: FileEditorProps) {
             </span>
           </button>
         )}
+        {isJsonFile && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={jsonPathOpen}
+            disabled={waitingForDraft}
+            onClick={() => setJsonPathOpen((open) => !open)}
+          >
+            JSONPath
+          </button>
+        )}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -993,6 +1033,7 @@ export function FileEditor(props: FileEditorProps) {
             )}
             {openApi.toolbar}
             {springMvc.toolbar}
+            {angularRelated.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1074,8 +1115,8 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {visibleExcerpt && (
-        <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
-          <span className="mb-1 block">
+        <output className="flex max-h-[30%] flex-col border-b border-grove-line bg-[#1a211e] px-3 py-2">
+          <span className="mb-1 shrink-0">
             <strong>
               {tr(
                 `${visibleExcerpt.position.lineNumber} 行・${visibleExcerpt.position.column} 列`,
@@ -1085,9 +1126,12 @@ export function FileEditor(props: FileEditorProps) {
             {" · "}
             {visibleExcerpt.caption}
           </span>
-          <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
+          <code className="min-h-0 overflow-auto wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
             {visibleExcerpt.text.before}
-            <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
+            <mark
+              ref={excerptHighlight}
+              className="rounded-sm bg-[#bad99d] text-[#142015]"
+            >
               {visibleExcerpt.text.match}
             </mark>
             {visibleExcerpt.text.after}
@@ -1145,6 +1189,16 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {isJsonFile && jsonPathOpen && !waitingForDraft && (
+        <JsonPathPanel
+          editorRef={editing}
+          jump={jumpToLocation}
+          close={() => {
+            setJsonPathOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
       {xpathOpen && (
         <XPathPanel
           editorRef={editing}
@@ -1157,6 +1211,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {springMvc.panel}
+      {angularRelated.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (

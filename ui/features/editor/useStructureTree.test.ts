@@ -1,32 +1,47 @@
 // @vitest-environment jsdom
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
+import { jsxStructure } from "./jsxStructure.ts";
+import { MAX_JSX_STRUCTURE_DEPTH } from "./jsxStructureLimits.ts";
 import { useStructureTree } from "./useStructureTree.ts";
 
-const { load } = vi.hoisted(() => ({
+const { load, loadJsx, workerRegistration } = vi.hoisted(() => ({
   load: vi.fn<(uri: string) => Promise<unknown>>(),
+  loadJsx: vi.fn<(uri: string) => Promise<unknown>>(),
+  workerRegistration: vi.fn<(language: string) => Promise<void>>(),
 }));
-vi.mock("monaco-editor/languages/features/typescript/register.js", () => ({
-  getTypeScriptWorker: async () => async () => ({ getNavigationTree: load }),
-  getJavaScriptWorker: async () => async () => ({ getNavigationTree: load }),
-}));
+vi.mock("monaco-editor/languages/features/typescript/register.js", () => {
+  const getWorker = async (language: string) => {
+    await workerRegistration(language);
+    return async () => ({ getNavigationTree: load, getJsxStructure: loadJsx });
+  };
+  return {
+    getTypeScriptWorker: () => getWorker("typescript"),
+    getJavaScriptWorker: () => getWorker("javascript"),
+  };
+});
+
+beforeEach(() => {
+  loadJsx.mockResolvedValue([]);
+  workerRegistration.mockResolvedValue(undefined);
+});
 
 afterEach(() => {
   cleanup();
   load.mockReset();
+  loadJsx.mockReset();
+  workerRegistration.mockReset();
   vi.useRealTimers();
 });
 
-function declarations(name: string) {
+function declarations(name: string, length = 30, kind = "class") {
   return {
     text: "example",
     kind: "script",
-    spans: [{ start: 0, length: 30 }],
-    childItems: [
-      { text: name, kind: "class", spans: [{ start: 0, length: 30 }] },
-    ],
+    spans: [{ start: 0, length }],
+    childItems: [{ text: name, kind, spans: [{ start: 0, length }] }],
   };
 }
 
@@ -42,6 +57,7 @@ it("本文の編集と同名パスへの切り替えで古い Worker の結果�
   const editorRef = { current: current.pane };
   const { result } = renderHook(() => useStructureTree(editorRef, 0));
   await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  expect(loadJsx).not.toHaveBeenCalled();
 
   act(() => current.edit());
   expect(result.current.state.status).toBe("loading");
@@ -69,13 +85,17 @@ it("本文の編集と同名パスへの切り替えで古い Worker の結果�
   ]);
 });
 
-function editorStub(language: "typescript" | "javascript") {
+function editorStub(
+  language: "typescript" | "javascript",
+  path = language === "typescript" ? "sample.ts" : "sample.js",
+  textLength = 30,
+) {
   let version = 1;
   const model = {
-    uri: { toString: () => "file:///sample.ts" },
+    uri: { toString: () => `file:///${path}` },
     getLanguageId: () => language,
     getVersionId: () => version,
-    getValueLength: () => 30,
+    getValueLength: () => textLength,
     getOffsetAt: ({ column }: { column: number }) => column - 1,
   };
   let openedModel = model;
@@ -176,4 +196,97 @@ it("JavaScript の解析に失敗したあと、再試行で宣言とカーソ�
   expect(result.current.cursorPath.map(({ name }) => name)).toEqual(["sum"]);
   act(() => current.moveTo(16));
   expect(result.current.cursorPath).toEqual([]);
+});
+
+it("TSX の編集より前のタグが遅れて届いても現在の JSX と移動位置を保つ", async () => {
+  const original = "function View() { return <Before />; }";
+  const edited = "function View() { return <AfterX />; }";
+  const staleJsx = deferred<unknown>();
+  load.mockResolvedValue(declarations("View", edited.length, "function"));
+  loadJsx
+    .mockReturnValueOnce(staleJsx.promise)
+    .mockResolvedValue(jsxStructure("View.tsx", edited));
+  const current = editorStub("typescript", "View.tsx", edited.length);
+  const editorRef = { current: current.pane };
+  const { result } = renderHook(() => useStructureTree(editorRef, 0));
+  await waitFor(() => expect(loadJsx).toHaveBeenCalledWith("file:///View.tsx"));
+
+  act(() => current.edit());
+  await waitFor(() =>
+    expect(result.current.state).toMatchObject({
+      status: "ready",
+      version: 2,
+      symbols: [{ name: "View", children: [{ name: "<AfterX>" }] }],
+    }),
+  );
+  await act(async () => staleJsx.resolve(jsxStructure("View.tsx", original)));
+  act(() => current.moveTo(edited.indexOf("AfterX") + 1));
+  expect(result.current.cursorPath.map(({ name }) => name)).toEqual([
+    "View",
+    "<AfterX>",
+  ]);
+});
+
+it.each([
+  ["Worker", MAX_JSX_STRUCTURE_DEPTH + 1],
+  ["宣言との統合", MAX_JSX_STRUCTURE_DEPTH],
+] as const)(
+  "%s で JSX の深さ上限を超えても通常の宣言に移動できる",
+  async (_stage, depth) => {
+    const prefix = "function View() { return ";
+    const text =
+      prefix + "<Tag>".repeat(depth) + "</Tag>".repeat(depth) + "; }";
+    load.mockResolvedValue(declarations("View", text.length, "function"));
+    loadJsx.mockResolvedValue(jsxStructure("View.tsx", text));
+    const current = editorStub("typescript", "View.tsx", text.length);
+    const editorRef = { current: current.pane };
+    const { result } = renderHook(() => useStructureTree(editorRef, 0));
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({
+        status: "ready",
+        jsxLimited: true,
+        symbols: [{ name: "View", children: [] }],
+      }),
+    );
+    expect(result.current.cursorPath.map(({ name }) => name)).toEqual(["View"]);
+  },
+);
+
+it.each([
+  ["typescript", "TypeScript", "Wallet.tsx"],
+  ["javascript", "JavaScript", "Wallet.jsx"],
+] as const)(
+  "%s の初回表示で言語サービスが起動中なら登録を待って JSX を表示する",
+  async (language, workerName, path) => {
+    const source = "function Wallet() { return <strong />; }";
+    workerRegistration.mockRejectedValueOnce(`${workerName} not registered!`);
+    load.mockResolvedValue(declarations("Wallet", source.length, "function"));
+    loadJsx.mockResolvedValue(jsxStructure(path, source));
+    const openedEditor = editorStub(language, path, source.length);
+    const editorRef = { current: openedEditor.pane };
+    const { result } = renderHook(() => useStructureTree(editorRef, 0));
+
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({
+        status: "ready",
+        symbols: [{ name: "Wallet", children: [{ name: "<strong>" }] }],
+      }),
+    );
+    expect(workerRegistration.mock.calls).toEqual([[language], [language]]);
+  },
+);
+
+it("言語サービスが登録されない場合は待ち時間の上限で停止する", async () => {
+  vi.useFakeTimers();
+  workerRegistration.mockRejectedValue("TypeScript not registered!");
+  const openedEditor = editorStub("typescript", "Wallet.tsx");
+  const editorRef = { current: openedEditor.pane };
+  const { result } = renderHook(() => useStructureTree(editorRef, 0));
+
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(result.current.state.status).toBe("failed");
+  const attempts = workerRegistration.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(workerRegistration).toHaveBeenCalledTimes(attempts);
+  expect(load).not.toHaveBeenCalled();
 });

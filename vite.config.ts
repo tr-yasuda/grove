@@ -8,6 +8,15 @@ const backendDirectory = join(import.meta.dirname, "src");
 export default defineConfig({
   plugins: [rendererBoundary(backendDirectory), tailwindcss()],
   worker: { plugins: () => [rendererBoundary(backendDirectory)] },
+  resolve: {
+    alias: {
+      // Monaco's fallback URL otherwise builds a second copy of the TypeScript worker.
+      "ts.worker.js": join(
+        import.meta.dirname,
+        "ui/features/editor/typescript.worker.ts",
+      ),
+    },
+  },
   oxc: { include: /\.([cm]?ts|[jt]sx)$/, jsx: { runtime: "automatic" } },
   test: {
     coverage: {

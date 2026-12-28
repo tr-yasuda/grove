@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { validatePath } from "../git/validation.ts";
 
 export const LANGUAGE_SERVER_BUFFER_BYTES = 1024 * 1024;
 
@@ -11,17 +12,52 @@ function printable(text: string) {
   return true;
 }
 
+const absolutePath = z
+  .string()
+  .max(4096)
+  .refine((path) => isAbsolute(path) && printable(path));
+
+const serverLaunch = {
+  executable: absolutePath,
+  args: z.array(z.string().max(4096).refine(printable)).max(32),
+};
+
+const angularProjectPath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((path) => {
+    if (!printable(path)) return false;
+    if (path === ".") return true;
+    try {
+      validatePath(path);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 export const languageServerConfiguration = z
   .object({
-    executable: z
-      .string()
-      .max(4096)
-      .refine((path) => isAbsolute(path) && printable(path)),
-    args: z.array(z.string().max(4096).refine(printable)).max(32),
+    ...serverLaunch,
     language: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_+.-]{0,39}$/),
     suffix: z.string().regex(/^\.[a-zA-Z0-9][a-zA-Z0-9_.-]{0,39}$/),
+    vueTypeScript: z
+      .object({
+        ...serverLaunch,
+        pluginLocation: absolutePath,
+        tsserver: absolutePath,
+      })
+      .strict()
+      .optional(),
+    angularProject: angularProjectPath.optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ angularProject, language, suffix, vueTypeScript }) =>
+    angularProject === undefined
+      ? !vueTypeScript || (language === "vue" && suffix === ".vue")
+      : !vueTypeScript && language === "typescript" && suffix === ".ts",
+  );
 
 export const languageServerPosition = z.object({
   line: z.int().min(0).max(0x7fffffff),
@@ -62,6 +98,7 @@ export type Completion = {
   detail?: string;
   text: string;
   range?: Range;
+  snippet?: boolean;
 };
 export type ConnectionStatus = {
   id: string;
@@ -72,7 +109,14 @@ export type ConnectionStatus = {
   | { state: "connected"; features: SupportedFeature[] }
   | {
       state: "failed";
-      reason: "changed" | "protocol" | "ended" | "timeout" | "unsupported";
+      reason:
+        | "changed"
+        | "protocol"
+        | "ended"
+        | "timeout"
+        | "unsupported"
+        | "vueTypeScriptRequired"
+        | "vueTypeScriptUnsupported";
     }
 );
 export type LanguageResult =

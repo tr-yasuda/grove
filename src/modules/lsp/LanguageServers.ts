@@ -23,6 +23,7 @@ import {
   verifyApproval,
   verifyCheckout,
   verifyExecutable,
+  verifyAngularProject,
   type Approval,
 } from "./ownership.ts";
 import {
@@ -40,6 +41,14 @@ import {
   parseDocumentSymbols,
 } from "./documentSymbols.ts";
 import { RpcFailure, StdioLanguageServer } from "./transport.ts";
+import { requiresVueTypeScript, VueTypeScript } from "./vueTypeScript.ts";
+import {
+  angularTemplateOwner,
+  angularDocumentInScope,
+  inAngularProject,
+  languageForDocument,
+  type AngularTemplateOwner,
+} from "./angularProject.ts";
 
 const MAX_CONNECTIONS = 4;
 const MAX_EDITOR_QUERIES = 8;
@@ -52,18 +61,30 @@ type Document = Snapshot & {
   uri: string;
   lspVersion: number;
   saved?: boolean;
+  angularOwner?: AngularTemplateOwner;
   lines: string[];
   controller: AbortController;
   diagnostics?: { revision: number; state: NonNullable<DiagnosticState> };
+};
+type AngularTemplateProbe = {
+  view: number;
+  uri: string;
+  controller: AbortController;
+  completion: Promise<void>;
+  outcome?: AngularTemplateOwner | "unsupported" | "failed";
 };
 type Run = {
   status: ConnectionStatus;
   approval: Approval;
   peer?: StdioLanguageServer;
+  vue?: VueTypeScript;
+  draining?: Promise<void>;
   stop?: Promise<boolean>;
   sync?: 1 | 2;
   save?: { includeText: boolean };
   document?: Document;
+  angularTemplate?: AngularTemplateProbe;
+  unavailableAngularView?: number;
   view: number;
   closedView: number;
   lspVersion: number;
@@ -205,6 +226,7 @@ export class LanguageServers {
         if (checkoutIdentity(run.approval.cwd) !== run.approval.checkout)
           throw Error("Worktree changed");
         verifyExecutable(run.approval);
+        verifyAngularProject(run.approval);
       } catch {
         this.fail(id, run, "changed");
       }
@@ -250,22 +272,34 @@ export class LanguageServers {
       requests: new Map(),
     };
     this.runs.set(id, run);
+    const serverCwd = approval.angularProject?.cwd ?? approval.cwd;
     try {
       await withWorktreeLock(approval.cwd, async () => {
         if (this.running(id) !== run) throw Error("Stopped");
         await verifyApproval(this.store.get(id), approval);
         if (this.running(id) !== run) throw Error("Stopped");
+        if (approval.config.vueTypeScript) {
+          run.vue = new VueTypeScript(
+            approval.cwd,
+            approval.config.vueTypeScript,
+            (reason) => this.fail(id, run, reason),
+          );
+        }
         run.peer = new StdioLanguageServer(
-          approval.cwd,
+          serverCwd,
           approval.config,
           (method, params) => {
+            if (this.running(id) !== run) return;
             const doc = run.document;
-            if (
-              !doc ||
-              this.running(id) !== run ||
-              method !== "textDocument/publishDiagnostics"
-            )
-              return;
+            if (method === "tsserver/request" && run.vue) {
+              void run.vue
+                .relay(params, doc, (response) => {
+                  if (this.running(id) === run)
+                    run.peer?.notify("tsserver/response", [response]);
+                })
+                .catch(() => this.fail(id, run, "protocol"));
+            }
+            if (!doc || method !== "textDocument/publishDiagnostics") return;
             const state = published(
               params,
               approval.cwd,
@@ -287,17 +321,29 @@ export class LanguageServers {
       });
       const peer = run.peer;
       if (!peer || this.running(id) !== run) return run.status;
-      const uri = pathToFileURL(approval.cwd).href;
+      const uri = pathToFileURL(serverCwd).href;
+      const workspaceFolders = [{ uri, name: basename(serverCwd) }];
+      if (run.vue) {
+        const support = await run.vue.initialize({
+          rootUri: uri,
+          workspaceFolders,
+        });
+        if (this.running(id) !== run) return run.status;
+        if (!support) {
+          this.fail(id, run, "vueTypeScriptUnsupported");
+          return run.status;
+        }
+      }
       const reply = await peer.request("initialize", {
         processId: process.pid,
         clientInfo: { name: "Grove" },
         rootUri: uri,
-        workspaceFolders: [{ uri, name: basename(approval.cwd) }],
+        workspaceFolders,
         capabilities: {
           general: { positionEncodings: ["utf-16"] },
           textDocument: {
             publishDiagnostics: { versionSupport: true },
-            completion: { completionItem: { snippetSupport: false } },
+            completion: { completionItem: { snippetSupport: !!run.vue } },
             hover: { contentFormat: ["plaintext"] },
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
@@ -314,6 +360,10 @@ export class LanguageServers {
         }),
       });
       if (this.running(id) !== run) return run.status;
+      if (!run.vue && requiresVueTypeScript(reply)) {
+        this.fail(id, run, "vueTypeScriptRequired");
+        return run.status;
+      }
       let support;
       try {
         support = capabilities(reply);
@@ -357,10 +407,11 @@ export class LanguageServers {
 
   private fail(id: string, run: Run, reason: FailureReason) {
     if (this.running(id) !== run) return;
+    run.angularTemplate?.controller.abort();
     run.document?.controller.abort();
     run.document = undefined;
     run.status = { ...run.status, state: "failed", reason };
-    if (run.peer) void this.drain(run.peer, false);
+    void this.drain(run, false);
   }
 
   private async stop(id: string, connection: string) {
@@ -369,19 +420,25 @@ export class LanguageServers {
     if (run.stop) return run.stop;
     this.approvals.delete(id);
     this.preparing.delete(id);
+    run.angularTemplate?.controller.abort();
     run.document?.controller.abort();
     const graceful = run.status.state === "connected";
     run.status = { ...run.status, state: "stopping" };
     run.stop = (async () => {
-      if (run.peer) await this.drain(run.peer, graceful);
+      await this.drain(run, graceful);
       if (this.runs.get(id) === run) this.runs.delete(id);
       return true;
     })();
     return run.stop;
   }
 
-  private drain(peer: StdioLanguageServer, graceful: boolean) {
-    const closed = peer.stop(graceful);
+  private drain(run: Run, graceful: boolean) {
+    if (run.draining) return run.draining;
+    const closed = Promise.all([
+      run.peer?.stop(graceful),
+      run.vue?.peer.stop(graceful),
+    ]).then(() => {});
+    run.draining = closed;
     this.stopping.add(closed);
     void closed.then(() => this.stopping.delete(closed));
     return closed;
@@ -406,6 +463,7 @@ export class LanguageServers {
       throw Error("Worktree changed");
     }
     verifyExecutable(run.approval);
+    verifyAngularProject(run.approval);
   }
 
   private closeView(id: string, connection: string, view: number) {
@@ -413,25 +471,110 @@ export class LanguageServers {
     if (!active) return;
     const { run, peer } = active;
     run.closedView = Math.max(run.closedView, view);
+    const probe = run.angularTemplate;
+    if (probe && probe.view <= view) {
+      run.angularTemplate = undefined;
+      probe.controller.abort();
+      if (!probe.outcome) {
+        try {
+          peer.notify("textDocument/didClose", {
+            textDocument: { uri: probe.uri },
+          });
+        } catch {
+          this.fail(id, run, "protocol");
+        }
+      }
+    }
     if (run.document && run.document.view <= view) {
       const { uri, controller } = run.document;
       run.document = undefined;
       controller.abort();
       try {
-        peer.notify("textDocument/didClose", { textDocument: { uri } });
+        const params = { textDocument: { uri } };
+        run.vue?.peer.notify("textDocument/didClose", params);
+        peer.notify("textDocument/didClose", params);
       } catch {
         this.fail(id, run, "protocol");
       }
     }
   }
 
-  private async sync(id: string, connection: string, snapshot: Snapshot) {
+  private invalidateAngularView(id: string, run: Run, view: number) {
+    run.unavailableAngularView = view;
+    this.closeView(id, run.status.id, view);
+  }
+
+  private probeAngularTemplate(
+    id: string,
+    run: Run,
+    peer: StdioLanguageServer,
+    project: string,
+    uri: string,
+    view: number,
+  ) {
+    const textDocument = { uri };
+    const controller = new AbortController();
+    const requestedAt = Date.now();
+    // ngserver needs an open document to resolve template ownership. Do not
+    // send the editor buffer before it identifies a component in this project.
+    peer.notify("textDocument/didOpen", {
+      textDocument: {
+        uri,
+        languageId: "html",
+        version: ++run.lspVersion,
+        text: "",
+      },
+    });
+    const probe: AngularTemplateProbe = {
+      view,
+      uri,
+      controller,
+      completion: peer
+        .request(
+          "angular/getComponentsWithTemplateFile",
+          { textDocument },
+          controller.signal,
+        )
+        .then((result) =>
+          angularTemplateOwner(
+            result,
+            run.status.cwd,
+            project,
+            requestedAt,
+            controller.signal,
+          ),
+        )
+        .then(
+          (owner) => owner ?? ("unsupported" as const),
+          () => "failed" as const,
+        )
+        .then((outcome) => {
+          if (run.angularTemplate !== probe || this.running(id) !== run) return;
+          probe.outcome = outcome;
+          try {
+            peer.notify("textDocument/didClose", { textDocument });
+          } catch {
+            this.fail(id, run, "protocol");
+          }
+        }),
+    };
+    run.angularTemplate = probe;
+    return probe;
+  }
+
+  private async sync(
+    id: string,
+    connection: string,
+    snapshot: Snapshot,
+  ): Promise<"synced" | "stale" | "unsupported" | "limit" | "failed"> {
     const active = this.connected(id, connection);
     if (!active) return "stale";
     const { run, peer, status } = active;
     const { path, view, version, text } =
       languageServerSnapshot.parse(snapshot);
-    if (!path.endsWith(status.config.suffix)) return "unsupported";
+    const languageId = languageForDocument(status.config, path);
+    if (!languageId) return "unsupported";
+    const angularProject = status.config.angularProject;
     if (
       /\p{Surrogate}/u.test(text) ||
       text.includes("\0") ||
@@ -440,7 +583,9 @@ export class LanguageServers {
       this.closeView(id, connection, view);
       return "limit";
     }
-    return withWorktreeLock(status.cwd, async () => {
+    const outcome = await withWorktreeLock(status.cwd, async () => {
+      if (run.unavailableAngularView === view && run.view <= view)
+        return "unsupported";
       const previous = run.document;
       if (
         this.running(id) !== run ||
@@ -460,36 +605,92 @@ export class LanguageServers {
       try {
         const file = await checked(status.cwd, path);
         uri = pathToFileURL(file.file).href;
+        const probe = run.angularTemplate;
+        if (probe?.view === view && probe.uri !== uri) return "stale";
+        if (
+          angularProject !== undefined &&
+          !(await inAngularProject(status.cwd, angularProject, path))
+        ) {
+          this.invalidateAngularView(id, run, view);
+          return "unsupported";
+        }
       } catch {
         return "failed";
       }
       if (this.running(id) !== run || view <= run.closedView || view < run.view)
         return "stale";
+      if (view > run.view && run.view > 0)
+        this.closeView(id, connection, run.view);
+      if (this.running(id) !== run) return "failed";
+      let angularOwner =
+        previous?.view === view ? previous.angularOwner : undefined;
+      if (
+        angularProject !== undefined &&
+        languageId === "html" &&
+        !angularOwner
+      ) {
+        const probe = run.angularTemplate;
+        if (!probe) {
+          run.view = view;
+          try {
+            return this.probeAngularTemplate(
+              id,
+              run,
+              peer,
+              angularProject,
+              uri,
+              view,
+            );
+          } catch {
+            this.fail(id, run, "protocol");
+            return "failed";
+          }
+        }
+        if (!probe.outcome) return probe;
+        if (typeof probe.outcome === "string") return probe.outcome;
+        angularOwner = probe.outcome;
+      }
+      if (
+        angularProject !== undefined &&
+        angularOwner &&
+        !(await angularDocumentInScope(
+          status.cwd,
+          angularProject,
+          path,
+          angularOwner,
+        ))
+      ) {
+        this.invalidateAngularView(id, run, view);
+        return "unsupported";
+      }
+      if (this.running(id) !== run || view <= run.closedView || view < run.view)
+        return "stale";
       if (previous?.view === view && previous.version === version)
         return previous.text === text ? "synced" : "stale";
-      if (previous && previous.view !== view)
-        this.closeView(id, connection, previous.view);
-      if (this.running(id) !== run) return "failed";
       const document: Document = {
         ...snapshot,
+        angularOwner,
         uri,
         lspVersion: ++run.lspVersion,
         lines: text.split(/\r\n|\n|\r/),
         controller: new AbortController(),
       };
       run.document = document;
+      run.angularTemplate = undefined;
       run.view = view;
       previous?.controller.abort();
       const textDocument = { uri, version: document.lspVersion };
       try {
         if (previous?.view !== view) {
-          peer.notify("textDocument/didOpen", {
+          const params = {
             textDocument: {
               ...textDocument,
-              languageId: status.config.language,
+              languageId,
               text,
             },
-          });
+          };
+          run.vue?.peer.notify("textDocument/didOpen", params);
+          peer.notify("textDocument/didOpen", params);
         } else {
           const fullRange = {
             start: { line: 0, character: 0 },
@@ -498,6 +699,7 @@ export class LanguageServers {
               character: previous.lines.at(-1)?.length ?? 0,
             },
           };
+          run.vue?.change(textDocument, text, fullRange);
           peer.notify("textDocument/didChange", {
             textDocument,
             contentChanges: [
@@ -511,6 +713,9 @@ export class LanguageServers {
       }
       return "synced";
     });
+    if (typeof outcome === "string") return outcome;
+    await outcome.completion;
+    return this.sync(id, connection, snapshot);
   }
 
   private async saved(id: string, connection: string, snapshot: Snapshot) {
@@ -534,6 +739,20 @@ export class LanguageServers {
           "",
         );
         if (!current() || disk !== doc.text) return false;
+        const project = status.config.angularProject;
+        if (
+          project !== undefined &&
+          !(await angularDocumentInScope(
+            status.cwd,
+            project,
+            doc.path,
+            doc.angularOwner,
+          ))
+        ) {
+          if (current()) this.invalidateAngularView(id, run, doc.view);
+          return false;
+        }
+        if (!current()) return false;
         peer.notify("textDocument/didSave", {
           textDocument: { uri: doc.uri },
           ...(save.includeText && { text: doc.text }),
@@ -555,26 +774,41 @@ export class LanguageServers {
     known: number,
   ) {
     const active = this.connected(id, connection);
-    const doc = active?.run.document;
-    const diagnostics = doc?.diagnostics;
+    if (!active) return;
+    const { run, status } = active;
+    const unavailable = () => ({
+      revision: run.diagnosticRevision,
+      state: { kind: "unsupported" as const },
+    });
+    if (run.unavailableAngularView === view && run.view <= view)
+      return unavailable();
+    const doc = run.document;
+    if (!doc || doc.view !== view || doc.version !== version) return;
+    const current = () => this.running(id) === run && run.document === doc;
+    const project = status.config.angularProject;
     if (
-      !active ||
-      !doc ||
-      !diagnostics ||
-      doc.view !== view ||
-      doc.version !== version ||
-      diagnostics.revision === known
-    )
-      return;
+      project !== undefined &&
+      !(await angularDocumentInScope(
+        status.cwd,
+        project,
+        doc.path,
+        doc.angularOwner,
+      ))
+    ) {
+      if (!current()) return;
+      this.invalidateAngularView(id, run, doc.view);
+      return unavailable();
+    }
+    const diagnostics = doc.diagnostics;
+    if (!diagnostics || diagnostics.revision === known) return;
     try {
-      await this.confirmOwnership(id, active.run);
-      await checked(active.status.cwd, doc.path);
+      await this.confirmOwnership(id, run);
+      await checked(status.cwd, doc.path);
     } catch {
-      this.fail(id, active.run, "changed");
+      this.fail(id, run, "changed");
       return;
     }
-    if (this.running(id) === active.run && active.run.document === doc)
-      return doc.diagnostics;
+    if (current()) return doc.diagnostics;
   }
 
   private async editorQuery(
@@ -626,25 +860,45 @@ export class LanguageServers {
       !validPosition(doc.lines, query.position)
     )
       return { kind: "stale" };
-    let reply: unknown;
     const requestedAt = Date.now();
-    try {
-      reply = await peer.request(
-        `textDocument/${feature}`,
-        {
-          textDocument: { uri: doc.uri },
-          ...("position" in query && { position: query.position }),
-          ...(feature === "references" && {
-            context: { includeDeclaration: true },
-          }),
-        },
-        cancellation
-          ? AbortSignal.any([doc.controller.signal, cancellation])
-          : doc.controller.signal,
-      );
-    } catch {
+    const params = {
+      textDocument: { uri: doc.uri },
+      ...("position" in query && { position: query.position }),
+      ...(feature === "references" && {
+        context: { includeDeclaration: true },
+      }),
+    };
+    const signal = cancellation
+      ? AbortSignal.any([doc.controller.signal, cancellation])
+      : doc.controller.signal;
+    const primaryReply = peer
+      .request(`textDocument/${feature}`, params, signal)
+      .then((reply) => ({
+        reply,
+        items:
+          feature === "completion"
+            ? completions(reply, doc.lines, query.position, !!run.vue)
+            : undefined,
+      }));
+    const hasVueCompletion =
+      run.vue && feature === "completion"
+        ? primaryReply.then(
+            ({ items }) => Boolean(items?.length),
+            () => false,
+          )
+        : undefined;
+    const [primary, typescript] = await Promise.allSettled([
+      primaryReply,
+      feature === "documentSymbol"
+        ? undefined
+        : run.vue?.query(feature, params, signal, hasVueCompletion),
+    ]);
+    const response = primary.status === "fulfilled" ? primary.value : undefined;
+    const reply = response?.reply;
+    const semantic =
+      typescript.status === "fulfilled" ? typescript.value : undefined;
+    if (primary.status === "rejected" && semantic === undefined)
       return { kind: current() ? "failed" : "stale" };
-    }
     if (!current()) return { kind: "stale" };
     try {
       await this.confirmOwnership(id, run);
@@ -652,6 +906,20 @@ export class LanguageServers {
     } catch {
       this.fail(id, run, "changed");
       return { kind: "stale" };
+    }
+    const angularProject = status.config.angularProject;
+    if (
+      angularProject !== undefined &&
+      !(await angularDocumentInScope(
+        status.cwd,
+        angularProject,
+        doc.path,
+        doc.angularOwner,
+      ))
+    ) {
+      if (!current()) return { kind: "stale" };
+      this.invalidateAngularView(id, run, doc.view);
+      return { kind: "unsupported" };
     }
     if (!current()) return { kind: "stale" };
     if (feature === "documentSymbol") {
@@ -662,13 +930,34 @@ export class LanguageServers {
       });
       return symbols ? { kind: feature, symbols } : { kind: "failed" };
     }
-    if (feature === "completion")
-      return {
-        kind: feature,
-        items: completions(reply, doc.lines, query.position),
-      };
-    if (feature === "hover") return { kind: feature, text: hoverText(reply) };
+    if (feature === "completion") {
+      const items = response?.items ?? [];
+      if (semantic !== undefined) {
+        const known = new Set(items.map(({ label }) => label));
+        const other = completions(
+          semantic,
+          doc.lines,
+          query.position,
+          true,
+        ).filter(({ label }) => !known.has(label));
+        items.unshift(...other);
+      }
+      return { kind: feature, items };
+    }
+    if (feature === "hover")
+      return { kind: feature, text: hoverText(semantic) ?? hoverText(reply) };
     const parsed = locations(reply, status.cwd);
+    if (semantic !== undefined) {
+      const fromTypeScript = locations(semantic, status.cwd);
+      const unique = new Map(
+        [...fromTypeScript.targets, ...parsed.targets].map((target) => [
+          JSON.stringify(target),
+          target,
+        ]),
+      );
+      parsed.targets = [...unique.values()];
+      parsed.excluded ||= fromTypeScript.excluded;
+    }
     const targets = [];
     const files = new Map<
       string,
@@ -685,6 +974,11 @@ export class LanguageServers {
       }
       if (!files.has(target.path)) {
         files.set(target.path, undefined);
+        if (
+          angularProject !== undefined &&
+          !(await inAngularProject(status.cwd, angularProject, target.path))
+        )
+          continue;
         try {
           const file = await checked(status.cwd, target.path);
           // A server location in a closed document has no version. A file

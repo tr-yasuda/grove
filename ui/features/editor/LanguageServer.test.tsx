@@ -23,6 +23,7 @@ import type {
 import { deferred } from "../../../test/deferred.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
+import { ConfigureLanguageServer } from "./LanguageServerConfig.tsx";
 
 const monaco = vi.hoisted(() => ({
   markers: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock("monaco-editor/editor/editor.api.js", () => ({
     registerCompletionItemProvider: monaco.completion,
     registerHoverProvider: monaco.hover,
     CompletionItemKind: { Text: 18 },
-    CompletionItemInsertTextRule: { KeepWhitespace: 1 },
+    CompletionItemInsertTextRule: { KeepWhitespace: 1, InsertAsSnippet: 4 },
   },
   MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
 }));
@@ -227,6 +228,238 @@ async function reviewLaunch() {
   );
   await click("実行内容を確認");
 }
+
+it("Angular の作業範囲を確認画面で示し、許可後にだけ接続する", async () => {
+  const angular = {
+    executable: "/test/bin/ngserver",
+    args: ["--stdio"],
+    language: "typescript",
+    suffix: ".ts",
+    angularProject: "packages/client",
+  };
+  const { invoke } = openEditor({
+    session: "angular-confirmation",
+    path: "packages/client/main.html",
+    replies: { languageServerPrepare: () => ({ ...preview, config: angular }) },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "Angular Language Service" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: angular.executable },
+    },
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "引数（JSON 文字列の配列）" }),
+    {
+      target: { value: JSON.stringify(angular.args) },
+    },
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "Angular プロジェクトの相対パス" }),
+    {
+      target: { value: angular.angularProject },
+    },
+  );
+  await click("実行内容を確認", form);
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText("packages/client")).toBeTruthy();
+  expect(
+    confirmation.getByText("TypeScript (.ts) / HTML (.html)"),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "angular-confirmation",
+    angular,
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "languageServerStart",
+    "angular-confirmation",
+    preview.token,
+  );
+  await click("標準入出力で起動", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "angular-confirmation",
+    preview.token,
+  );
+});
+
+it("通常の HTML に Angular の操作を表示しない", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  const { invoke } = openEditor({
+    session: "ordinary-html",
+    path: "client/index.html",
+    initialStatus: status,
+    replies: { languageServerSync: () => "unsupported" },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerSync",
+    "ordinary-html",
+    status.id,
+    expect.objectContaining({ path: "client/index.html" }),
+  );
+  expect(
+    screen.getByText(
+      "このファイルを Angular の対象として確認できません。使用元を変更した場合は開き直してください。",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "定義を検索" })).toBeNull();
+});
+
+it("Angular の参照を検索した時点で使用元が失効したら開き直しを案内する", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  openEditor({
+    session: "angular-owner-changed",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: { languageServerQuery: () => ({ kind: "unsupported" }) },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  await click("参照を検索");
+  expect(
+    screen.getByText(/使用元を変更した場合は開き直してください/),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "参照を検索" })).toBeNull();
+});
+
+it("Angular の使用元が失効すると古い診断のマーカーを消す", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  let expired = false;
+  const { model } = openEditor({
+    session: "angular-diagnostics-stale",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: {
+      languageServerDiagnostics: () => ({
+        revision: 1,
+        state: expired
+          ? { kind: "unsupported" }
+          : {
+              kind: "results",
+              total: 1,
+              issues: [{ range, message: "Template issue", severity: 1 }],
+            },
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(screen.getByRole("button", { name: /Template issue/ })).toBeTruthy();
+  expired = true;
+  await advance(500);
+  expect(screen.queryByRole("button", { name: /Template issue/ })).toBeNull();
+  expect(
+    screen.getByText(/使用元を変更した場合は開き直してください/),
+  ).toBeTruthy();
+  expect(monaco.markers).toHaveBeenLastCalledWith(
+    model,
+    "grove.languageServer",
+    [],
+  );
+});
+
+it("Angular の照合中に保存した本文をサーバー側で通知対象か判定できる", async () => {
+  const waiting = deferred<string>();
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  const { invoke, saved } = openEditor({
+    session: "angular-save",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: { languageServerSync: () => waiting.promise },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(
+    screen.getByText("Angular の対象ファイルか確認しています…"),
+  ).toBeTruthy();
+  saved();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerSaved",
+    "angular-save",
+    status.id,
+    expect.objectContaining({ path: "client/widget.html", version: 1 }),
+  );
+  await act(async () => waiting.resolve("synced"));
+});
+
+it("存在しない Angular プロジェクトを指定すると修正する入力欄を案内する", async () => {
+  openEditor({
+    session: "angular-invalid-project",
+    path: "not-present/widget.html",
+    replies: {
+      languageServerPrepare: () => Promise.reject(new Error("missing project")),
+    },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "Angular Language Service" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: "/test/bin/ngserver" },
+    },
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "Angular プロジェクトの相対パス" }),
+    {
+      target: { value: "not-present" },
+    },
+  );
+  await click("実行内容を確認", form);
+  expect(form.getByRole("alert").textContent).toContain(
+    "Angular プロジェクトの相対パスを確認してください",
+  );
+});
 
 it("作業ツリーと実行内容を確認してから起動し、停止後はもう一度確認する", async () => {
   const { invoke, editorPane } = openEditor({ session: "approval" });
@@ -844,6 +1077,7 @@ it("補完候補の置換範囲を反映し、範囲を持たない候補では�
             },
           },
           { label: "Result", text: "Result" },
+          { label: "price", text: 'price="$1"', snippet: true },
         ],
       }),
     },
@@ -885,6 +1119,12 @@ it("補完候補の置換範囲を反映し、範囲を持たない候補では�
           startColumn: 9,
           endColumn: 12,
         },
+      },
+
+      {
+        label: "price",
+        insertText: 'price="$1"',
+        insertTextRules: 5,
       },
     ],
   });
@@ -1192,5 +1432,213 @@ it("同期前に本文が上限を超えた時点で検索と補完を止める"
   expect(screen.getByRole("alert").textContent).toContain("1 MiB 以下の UTF-8");
   expect(
     state.invoke.mock.calls.some(([name]) => name === "languageServerQuery"),
+  ).toBe(false);
+});
+
+it("Vue の起動前に両方のサーバーとプラグインの検索先を表示する", async () => {
+  const vue: LanguageServerConfig = {
+    executable: "/test/bin/vue-language-server",
+    args: ["--stdio"],
+    language: "vue",
+    suffix: ".vue",
+    vueTypeScript: {
+      executable: "/test/bin/typescript-language-server",
+      args: ["--stdio"],
+      pluginLocation: "/test/node_modules/@vue/language-server",
+      tsserver: "/test/node_modules/typescript/lib/tsserver.js",
+    },
+  };
+  const { invoke } = openEditor({
+    session: "vue-approval",
+    path: "Page.vue",
+    replies: {
+      languageServerPrepare: () => ({ ...preview, config: vue }),
+      languageServerStart: () => ({
+        ...connected,
+        config: vue,
+        state: "failed",
+        reason: "vueTypeScriptRequired",
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const fields = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  const fill = (name: string, value: string) =>
+    fireEvent.change(fields.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  fill("実行ファイルの絶対パス", vue.executable);
+  fill("引数（JSON 文字列の配列）", JSON.stringify(vue.args));
+  fill("TypeScript サーバーの絶対パス", vue.vueTypeScript!.executable);
+  fill("tsserver.js の絶対パス", vue.vueTypeScript!.tsserver);
+  fill(
+    "Vue TypeScript プラグインの検索先（絶対パス）",
+    vue.vueTypeScript!.pluginLocation,
+  );
+  fill("TypeScript サーバーの引数（JSON 文字列の配列）", '["--stdio"]');
+  await click("実行内容を確認", fields);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "vue-approval",
+    vue,
+  );
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText(vue.executable)).toBeTruthy();
+  expect(confirmation.getByText(vue.vueTypeScript!.executable)).toBeTruthy();
+  expect(confirmation.getByText(vue.vueTypeScript!.tsserver)).toBeTruthy();
+  expect(
+    confirmation.getByText(vue.vueTypeScript!.pluginLocation),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "languageServerStart",
+    "vue-approval",
+    preview.token,
+  );
+  await click("標準入出力で起動", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "vue-approval",
+    preview.token,
+  );
+  expect(
+    screen.getByText(
+      "Vue Language Server 3 には TypeScript の連携設定が必要です。",
+    ),
+  ).toBeTruthy();
+});
+
+it("Vue と Angular を切り替えても設定や引数を混ぜずに確認する", async () => {
+  const vue = {
+    executable: "/test/bin/vue-language-server",
+    args: ["--stdio"],
+    language: "vue",
+    suffix: ".vue",
+    vueTypeScript: {
+      executable: "/test/bin/typescript-language-server",
+      args: ["--stdio"],
+      pluginLocation: "/test/node_modules/@vue/language-server",
+      tsserver: "/test/node_modules/typescript/lib/tsserver.js",
+    },
+  };
+  const angular = {
+    executable: "/test/bin/ngserver",
+    args: ["--stdio", "--tsProbeLocations", "/test/client/node_modules"],
+    language: "typescript",
+    suffix: ".ts",
+    angularProject: "client",
+  };
+  const prepare = vi.fn();
+  render(
+    <ConfigureLanguageServer
+      defaults={vue}
+      busy={false}
+      error=""
+      close={() => {}}
+      prepare={prepare}
+      connect={() => {}}
+    />,
+  );
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  const angularMode = form.getByRole("checkbox", {
+    name: "Angular Language Service",
+  });
+  const vueArguments = "TypeScript サーバーの引数（JSON 文字列の配列）";
+  const vueExecutable = "TypeScript サーバーの絶対パス";
+  const angularFolder = "Angular プロジェクトの相対パス";
+  const fill = (name: string, value: string) =>
+    fireEvent.change(form.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  await click("実行内容を確認", form);
+  expect(prepare).toHaveBeenNthCalledWith(1, vue);
+
+  fill(vueArguments, "invalid JSON");
+  fireEvent.click(angularMode);
+  expect(form.queryByRole("textbox", { name: vueArguments })).toBeNull();
+
+  expect(form.queryByRole("textbox", { name: "LSP 言語 ID" })).toBeNull();
+  expect(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+  ).toHaveProperty("value", "");
+  expect(
+    form.getByRole("textbox", { name: "引数（JSON 文字列の配列）" }),
+  ).toHaveProperty("value", "[]");
+  fill("実行ファイルの絶対パス", angular.executable);
+  fill("引数（JSON 文字列の配列）", JSON.stringify(angular.args));
+  fill(angularFolder, angular.angularProject);
+  await click("実行内容を確認", form);
+  expect(prepare).toHaveBeenNthCalledWith(2, angular);
+
+  fireEvent.click(angularMode);
+  expect(form.queryByRole("textbox", { name: angularFolder })).toBeNull();
+  expect(form.getByRole("textbox", { name: vueExecutable })).toHaveProperty(
+    "value",
+    vue.vueTypeScript.executable,
+  );
+  expect(form.getByRole("textbox", { name: vueArguments })).toHaveProperty(
+    "value",
+    "invalid JSON",
+  );
+  expect(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+  ).toHaveProperty("value", vue.executable);
+  expect(
+    form.getByRole("textbox", { name: "引数（JSON 文字列の配列）" }),
+  ).toHaveProperty("value", JSON.stringify(vue.args));
+  fill(vueArguments, JSON.stringify(vue.vueTypeScript.args));
+  await click("実行内容を確認", form);
+  expect(prepare).toHaveBeenNthCalledWith(3, vue);
+
+  fireEvent.click(angularMode);
+  expect(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+  ).toHaveProperty("value", angular.executable);
+  expect(
+    form.getByRole("textbox", { name: "引数（JSON 文字列の配列）" }),
+  ).toHaveProperty("value", JSON.stringify(angular.args));
+  expect(form.getByRole("textbox", { name: angularFolder })).toHaveProperty(
+    "value",
+    angular.angularProject,
+  );
+  await click("実行内容を確認", form);
+  expect(prepare).toHaveBeenNthCalledWith(4, angular);
+});
+
+it("Vue の起動確認に失敗したとき TypeScript 本体とプラグインの入力欄を案内する", async () => {
+  const { invoke } = openEditor({
+    session: "vue-invalid-plugin",
+    path: "Page.vue",
+    replies: {
+      languageServerPrepare: () => Promise.reject(new Error("Invalid plugin")),
+    },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  for (const [name, value] of [
+    ["実行ファイルの絶対パス", "/test/bin/vue-language-server"],
+    ["TypeScript サーバーの絶対パス", "/test/bin/typescript-language-server"],
+    ["tsserver.js の絶対パス", "/test/typescript/lib/tsserver.js"],
+    ["Vue TypeScript プラグインの検索先（絶対パス）", "/test/invalid"],
+  ]) {
+    fireEvent.change(form.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  }
+  await click("実行内容を確認", form);
+  const message = form.getByRole("alert").textContent;
+  expect(message).toContain("tsserver.js の絶対パス");
+  expect(message).toContain("Vue TypeScript プラグインの検索先");
+  expect(
+    invoke.mock.calls.some(([method]) => method === "languageServerStart"),
   ).toBe(false);
 });

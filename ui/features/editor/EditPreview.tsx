@@ -97,9 +97,14 @@ export function EditPreview({
         setState({ status: "tooManyEdits" });
       else setState({ status, edits });
     });
-    diff.setModel({ original, modified });
+    const comparison = diff.createViewModel({ original, modified });
+    diff.setModel(comparison);
     return () => {
       changes.dispose();
+      diff.setModel(null);
+      // The worker can reply after the text models are gone. Disposing the
+      // comparison first makes Monaco ignore that reply.
+      comparison.dispose();
       diff.dispose();
       original.dispose();
       modified.dispose();
