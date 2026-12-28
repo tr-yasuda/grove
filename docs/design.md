@@ -320,6 +320,12 @@ Grove 内で getter や builder の生成規則を再実装する案では、ア
 
 現在のファイルは Monaco の本文で解析し、結果表示と移動には同じモデルと版を使う。作業ツリー検索の別ファイルへ移動するときは、既存の位置移動と同様に読み取った本文のハッシュを確認する。検索後に別ファイルの先頭へ行が追加されても、古い位置を適用せず再検索を案内する。永続化データはなく、旧版に戻すための移行は不要。[Jakarta Persistence の XML マッピング仕様](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
 
+## FXML から Java の宣言を開くときの版の照合
+
+FXML の参照一覧は、エディターに表示中の本文を XML として読み、ルートの `fx:controller` と `onAction="#method"` を取り出す。プロジェクトの JavaFX 実行時設定を読み込む方法では、コントローラーやスクリプトを実行するおそれがある。Grove は JVM の既存の隔離環境で `JavacTask.parse()` を使い、Java のパッケージ・型・直接宣言されたメソッドの位置を確認する。クラスパスや継承に依存して判断できない参照には移動先を出さない。
+
+例えば、FXML を編集中に外部のエディターで Java の先頭に行を挿入した場合、一覧にあった位置を選んでも FXML を開いたままにする。移動時には Java の候補集合を先に確認し、続いて参照の検索時とファイルを開く時点の FXML と Java の本文を照合する。候補集合にはコントローラー名を宣言しうるソースと、JavaFX の型名の解釈に影響するソースを含める。Monaco のモデルまたは版が変わったときは検索と移動を取り消す。保存中と未保存の編集がある場合はエディターの既存の移動条件を使う。解析結果の保存や既存データの移行は発生しない。 [OpenJFX の FXML 仕様](https://openjfx.io/javadoc/25/javafx.fxml/javafx/fxml/doc-files/introduction_to_fxml.html)
+
 ## Spring Data JPA の派生クエリから宣言に戻る
 
 JDK の構文木から Java 型、フィールド、メソッドを取得します。実行時のクラスパスを使って型を読む方法ではプロジェクトのビルドや依存関係が必要になるため、作業ツリーのソースだけで確認できる単一条件の `findBy` を対象にします。名前が完全に一致するフィールドを優先し、`_` があれば指定された位置でプロパティを区切ります。完全修飾名が重複する型や、親型やアクセサーからのプロパティを調べないと区切り方を決められない場合は、移動先を出しません。前の区間にも暗黙の分割が必要な `_` 付きの名前は、Spring Data Commons の版によって `_` の後を前の区間の先頭型から読むか末尾型から読むかが異なるため、同様に移動先を出しません。[Spring Data JPA のプロパティ式](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.query-methods.query-property-expressions)

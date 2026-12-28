@@ -6,6 +6,10 @@ import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
+import {
+  fxmlControllerName,
+  MAX_FXML_SOURCE_BYTES,
+} from "../modules/java/fxml/document.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
@@ -372,6 +376,13 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  fxmlReferences: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => /\.fxml$/i.test(path)),
+    z.uuid(),
+    z.string().max(MAX_FXML_SOURCE_BYTES),
+  ]),
+  cancelFxmlReferences: z.tuple([sessionId, z.uuid()]),
   searchJpaRepositoryProperties: z.tuple([
     sessionId,
     z.uuid(),
@@ -480,6 +491,15 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        fxmlScope: z
+          .strictObject({
+            controller: z
+              .string()
+              .max(MAX_FXML_SOURCE_BYTES)
+              .regex(fxmlControllerName),
+            version: fileVersion,
+          })
+          .optional(),
         javaSnapshot: z
           .strictObject({
             path: z
@@ -493,7 +513,15 @@ const requestSchemas = {
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (location) =>
+          !location.fxmlScope ||
+          (!!location.version &&
+            !!location.sourceFile &&
+            /\.fxml$/i.test(location.sourceFile.path) &&
+            location.path.endsWith(".java")),
+      ),
     z.literal(true).optional(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
