@@ -66,7 +66,9 @@ const runtimePackages = new Set([
   "node-pty",
   "loglevel",
   "monaco-editor",
+  "parse5",
   "slimdom",
+  "tar",
   "yaml",
   "zod",
 ]);

@@ -17,8 +17,11 @@ import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { browserSignal, waitForStep } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+const operationTimeoutMs = 5_000;
 
 const scratch = mkdtempSync(join(tmpdir(), "grove-sqlite-schema-"));
 const repository = join(scratch, "repo");
@@ -26,24 +29,27 @@ const screenshots = process.env.GROVE_SQLITE_SCHEMA_SCREENSHOTS;
 process.env.ADE_WORKTREES = join(scratch, "trees");
 const service = new Service(join(scratch, "sessions.sqlite"), () => {});
 
-function finishedComparisonWorker(page: Page) {
-  return page
-    .waitForEvent("worker", (worker) =>
-      /\/snapshot(?:Schema)?\.worker-/.test(worker.url()),
-    )
-    .then(async (worker) => {
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(
-          () => reject(Error("比較用 Worker が終了しませんでした。")),
-          5_000,
-        );
-        worker.once("close", () => {
-          clearTimeout(timeout);
-          resolve();
-        });
-      });
-      return worker;
-    });
+async function finishedComparisonWorker(
+  page: Page,
+  compare: () => Promise<void>,
+) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  try {
+    const closed = page
+      .waitForEvent("worker", {
+        predicate: (worker) =>
+          /\/snapshot(?:Schema)?\.worker-/.test(worker.url()),
+        signal,
+      })
+      .then((worker) =>
+        worker.waitForEvent("close", { signal, timeout: operationTimeoutMs }),
+      );
+    const [worker] = await Promise.all([closed, compare()]);
+    return worker;
+  } finally {
+    controller.abort();
+  }
 }
 
 try {
@@ -102,7 +108,7 @@ try {
   const errors: string[] = [];
 
   async function open(page: Page, locale: "ja" | "en") {
-    page.setDefaultTimeout(5_000);
+    page.setDefaultTimeout(operationTimeoutMs);
     page.on("pageerror", (error) => errors.push(error.message));
     await page.exposeFunction(
       "invoke",
@@ -256,9 +262,9 @@ try {
         .workers()
         .find((worker) => worker.url().includes("/snapshot.worker-"));
       assert(previewWorker);
-      const firstComparison = finishedComparisonWorker(page);
-      await compare.click();
-      const comparisonWorker = await firstComparison;
+      const comparisonWorker = await finishedComparisonWorker(page, () =>
+        compare.click(),
+      );
       assert.equal(comparisonWorker.url(), previewWorker.url());
       assert.notEqual(comparisonWorker, previewWorker);
       await dialog
@@ -364,14 +370,17 @@ try {
           );
         }
 
-        const held = deferred<void>();
+        const held = browserSignal(
+          "作業ツリーのロック取得",
+          operationTimeoutMs,
+        );
         const release = deferred<void>();
         const checkpoint = withWorktreeLock(session.cwd, async () => {
           held.resolve();
           await release.promise;
         });
         try {
-          await held.promise;
+          await Promise.race([held.wait(), checkpoint]);
           const requests = await page.evaluate(() =>
             Number(document.documentElement.dataset.schemaRequests),
           );
@@ -400,7 +409,11 @@ try {
             requests + 1,
           );
           release.resolve();
-          await checkpoint;
+          await waitForStep(
+            checkpoint,
+            "作業ツリーのロック解除",
+            operationTimeoutMs,
+          );
           await dialog
             .getByText("スキーマに差分がありません。", { exact: true })
             .waitFor();
@@ -416,7 +429,6 @@ try {
           );
         } finally {
           release.resolve();
-          await checkpoint;
         }
         const missingTarget = join(session.cwd, "same.sqlite");
         const relocated = join(scratch, "same.sqlite");
@@ -465,13 +477,19 @@ try {
           };
         });
         await target.selectOption({ label: "after.sqlite" });
-        const cancelledComparison = finishedComparisonWorker(page);
-        await compare.click();
-        await page.waitForFunction(
-          () => document.documentElement.dataset.schemaReplyBlocked === "true",
+        const cancelledWorker = await finishedComparisonWorker(
+          page,
+          async () => {
+            await compare.click();
+            await page.waitForFunction(
+              () =>
+                document.documentElement.dataset.schemaReplyBlocked === "true",
+            );
+            await dialog
+              .getByRole("button", { name: "中止", exact: true })
+              .click();
+          },
         );
-        await dialog.getByRole("button", { name: "中止", exact: true }).click();
-        const cancelledWorker = await cancelledComparison;
         assert.notEqual(cancelledWorker, previewWorker);
         assert.equal(cancelledWorker.url(), previewWorker.url());
         await dialog
