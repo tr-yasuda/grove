@@ -479,15 +479,27 @@
   .results small {
     min-width: 70px;
   }
-  .toast {
+  .toast-stack {
     position: fixed;
     bottom: 36px;
     right: 16px;
     max-width: 70vw;
+    max-height: calc(100dvh - 48px);
+    overflow: auto;
+    z-index: 110;
+    display: flex;
+    flex-direction: column;
+    align-items: end;
+    gap: 6px;
+  }
+  body:has(dialog[open]) main > .toast-stack {
+    display: none;
+  }
+  .toast {
+    max-width: 100%;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     background: #502c29;
-    z-index: 110;
     color: #ffd7ce;
     padding: 12px;
   }

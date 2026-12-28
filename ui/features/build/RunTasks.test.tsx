@@ -577,13 +577,15 @@ it("Gradle の確認が返る前に作業先を変えたら古い確認を破棄
   expect(
     screen.queryByRole("button", { name: "Gradle を実行する" }),
   ).toBeNull();
+  await waitFor(() => {
+    expect(invoke).toHaveBeenLastCalledWith(
+      "cancelGradleConfirmation",
+      "first",
+      "new-confirmation",
+    );
+  });
   expect(done).not.toHaveBeenCalled();
   expect(
     invoke.mock.calls.filter(([key]) => key === "runGradleDependencies"),
   ).toEqual([["runGradleDependencies", "first", "new-confirmation"]]);
-  expect(invoke).toHaveBeenLastCalledWith(
-    "cancelGradleConfirmation",
-    "first",
-    "new-confirmation",
-  );
 });
