@@ -152,6 +152,12 @@ export default {
       return preview;
     }
     await select("A");
+    const toggle = page.getByRole("button", {
+      name: /^Vite プレビュー/,
+    });
+    await toggle.waitFor();
+    assert.equal(await tools.count(), 0);
+    await toggle.press("Enter");
     await reviewLaunch.press("Enter");
     await approve.waitFor();
     assert.equal(app.windows().length, 1);
@@ -237,6 +243,17 @@ export default {
       await page.screenshot({ path: `${screenshot}-ja-status.png` });
     }
 
+    await toggle.press("Enter");
+    await tools.waitFor({ state: "hidden" });
+    await page
+      .getByRole("button", { name: "Vite プレビュー（実行中）" })
+      .waitFor();
+    if (screenshot)
+      await page.screenshot({ path: `${screenshot}-ja-collapsed.png` });
+    assert.equal(app.windows().length, 2);
+    await toggle.press("Enter");
+    await tools.getByRole("button", { name: "再読み込み" }).waitFor();
+
     const editableA = a.getByRole("textbox", { name: "確認用フォーム" });
     await editableA.click();
     await editableA.fill("編集中");
@@ -265,6 +282,7 @@ export default {
     await a.getByRole("heading", { name: "Vite file saved" }).waitFor();
 
     await select("B");
+    await toggle.press("Enter");
     await reviewLaunch.press("Enter");
     const b = await startPreview();
     await b.getByRole("heading", { name: "Vite B fixture" }).waitFor();
@@ -292,6 +310,7 @@ export default {
       .waitFor();
 
     await select("A");
+    await toggle.press("Enter");
     const aClosed = a.waitForEvent("close");
     await tools
       .getByRole("button", { name: "停止", exact: true })
@@ -379,6 +398,7 @@ export default {
     await reviewLaunch.waitFor();
 
     await select("B");
+    await toggle.press("Enter");
     const bClosed = b.waitForEvent("close");
     await tools
       .getByRole("button", { name: "停止", exact: true })
@@ -390,6 +410,9 @@ export default {
       await page.evaluate(() => localStorage.setItem("grove.locale", "en"));
       await page.reload();
       await page.setViewportSize({ width: 840, height: 660 });
+      await page
+        .getByRole("button", { name: "Vite preview", exact: true })
+        .press("Enter");
       await page
         .getByRole("region", { name: "Vite preview" })
         .getByRole("button", { name: "Review launch" })

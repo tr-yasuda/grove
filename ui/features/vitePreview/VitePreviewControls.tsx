@@ -60,18 +60,79 @@ function failureText(failure: VitePreviewFailure) {
 
 const STATUS_REFRESH_MS = 350;
 
-export function VitePreviewControls({ session }: { session: string }) {
-  const [approval, setApproval] = useState<VitePreviewApproval>();
+export function VitePreviewControls({
+  session,
+  expanded = true,
+  onRunningSession,
+}: {
+  session: string;
+  expanded?: boolean;
+  onRunningSession?: (session: string | undefined) => void;
+}) {
   const [status, setStatus] = useState<VitePreviewStatus>();
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<VitePreviewFailure>();
-  const current = useRef(false);
-  const pendingApproval = useRef<string | undefined>(undefined);
+  const [disconnected, setDisconnected] = useState(false);
   const active =
     status?.phase === "starting" ||
     status?.phase === "ready" ||
     status?.phase === "stopping";
   const phase = status?.phase;
+  useEffect(() => {
+    let canceled = false;
+    let timer: number | undefined;
+    async function update() {
+      try {
+        const state = await call("vitePreviewStatus", session);
+        if (canceled) return;
+        setStatus(state);
+        setDisconnected(false);
+        if (state && state.phase !== "finished")
+          timer = window.setTimeout(update, STATUS_REFRESH_MS);
+      } catch {
+        if (canceled) return;
+        setDisconnected(true);
+        timer = window.setTimeout(update, STATUS_REFRESH_MS);
+      }
+    }
+    void update();
+    return () => {
+      canceled = true;
+      window.clearTimeout(timer);
+    };
+  }, [session, status?.id, phase]);
+
+  useEffect(() => {
+    onRunningSession?.(active ? session : undefined);
+  }, [active, session, onRunningSession]);
+
+  return expanded ? (
+    <PreviewPanel
+      session={session}
+      status={status}
+      active={active}
+      disconnected={disconnected}
+      started={setStatus}
+    />
+  ) : null;
+}
+
+function PreviewPanel({
+  session,
+  status,
+  active,
+  disconnected,
+  started,
+}: {
+  session: string;
+  status?: VitePreviewStatus;
+  active: boolean;
+  disconnected: boolean;
+  started: (status: VitePreviewStatus) => void;
+}) {
+  const [approval, setApproval] = useState<VitePreviewApproval>();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<VitePreviewFailure>();
+  const current = useRef(false);
+  const pendingApproval = useRef<string | undefined>(undefined);
   const title = tr("Vite プレビュー", "Vite preview");
 
   useEffect(() => {
@@ -86,27 +147,6 @@ export function VitePreviewControls({ session }: { session: string }) {
         ).catch(() => undefined);
     };
   }, [session]);
-
-  useEffect(() => {
-    let canceled = false;
-    let timer: number | undefined;
-    async function update() {
-      try {
-        const state = await call("vitePreviewStatus", session);
-        if (canceled) return;
-        setStatus(state);
-        if (state && state.phase !== "finished")
-          timer = window.setTimeout(update, STATUS_REFRESH_MS);
-      } catch {
-        if (!canceled && phase && phase !== "finished") setError("startup");
-      }
-    }
-    void update();
-    return () => {
-      canceled = true;
-      window.clearTimeout(timer);
-    };
-  }, [session, status?.id, phase]);
 
   async function review() {
     setChecking(true);
@@ -147,9 +187,8 @@ export function VitePreviewControls({ session }: { session: string }) {
     setChecking(true);
     try {
       const result = await call("startVitePreview", session, token);
-      if (!current.current) return;
       if ("kind" in result) setError(result.kind);
-      else setStatus(result);
+      else started(result);
     } catch {
       if (current.current) setError("startup");
     } finally {
@@ -234,7 +273,13 @@ export function VitePreviewControls({ session }: { session: string }) {
           )}
         </output>
       )}
-      {failure && <small role="alert">{failureText(failure)}</small>}
+      {disconnected ? (
+        <small role="alert">
+          {tr("実行状態を再確認しています。", "Rechecking preview status.")}
+        </small>
+      ) : (
+        failure && <small role="alert">{failureText(failure)}</small>
+      )}
       {approval && (
         <Modal title={approvalTitle} close={cancel}>
           <div className="dialog grid max-h-[85dvh] w-[min(36rem,calc(100vw-1.5rem))] gap-3 overflow-auto whitespace-normal">

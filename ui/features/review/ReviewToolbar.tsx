@@ -18,6 +18,7 @@ import { ja, tr } from "../../shared/ja.ts";
 
 const SHORT_REVISION_LENGTH = 7;
 type Props = {
+  children?: React.ReactNode;
   editing: boolean;
   session?: string;
   partial?: { session: string; refresh: () => void };
@@ -43,6 +44,7 @@ type Props = {
   open: (file: string) => void;
 };
 export function ReviewToolbar({
+  children,
   editing,
   session,
   partial,
@@ -87,6 +89,7 @@ export function ReviewToolbar({
         <ChevronRight />
         <span className="ellipsis">{current || sessionName}</span>
         <div className="push" />
+        {children}
         {!editing && session && (
           <StagedReview key={`staged:${session}`} session={session} />
         )}

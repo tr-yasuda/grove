@@ -341,9 +341,65 @@ it.each([
     await screen.findByRole("button", { name: "再読み込み" });
     if (name) fireEvent.click(screen.getByRole("button", { name }));
     expect((await screen.findByRole("alert")).textContent).toMatch(
-      /Vite を起動できませんでした/,
+      name ? /Vite を起動できませんでした/ : /実行状態を再確認しています/,
     );
     expect(screen.getByRole("button", { name: "再読み込み" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
   },
 );
+
+it("操作欄を閉じて開き直した後に届く起動候補を破棄する", async () => {
+  const pending = deferred<VitePreviewApproval>();
+  const invoke = vi.fn(async (operation: string, ..._args: unknown[]) =>
+    operation === "prepareVitePreview" ? pending.promise : undefined,
+  );
+  vi.stubGlobal("grove", { invoke });
+  const view = render(<VitePreviewControls session="one" />);
+  fireEvent.click(screen.getByRole("button", { name: "起動を確認" }));
+  view.rerender(<VitePreviewControls session="one" expanded={false} />);
+  view.rerender(<VitePreviewControls session="one" />);
+  await act(async () => pending.resolve(approval));
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelVitePreviewApproval",
+    "one",
+    approval.token,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("初回の状態取得に失敗しても再取得し、操作欄を閉じたまま終了を検知する", async () => {
+  const running = vi.fn();
+  const invoke = vi
+    .fn()
+    .mockRejectedValueOnce(Error("disconnected"))
+    .mockResolvedValueOnce({
+      id: "preview",
+      phase: "ready",
+      exceptions: 0,
+      httpErrors: 0,
+    })
+    .mockResolvedValue({
+      id: "preview",
+      phase: "finished",
+      exceptions: 0,
+      httpErrors: 0,
+    });
+  vi.stubGlobal("grove", { invoke });
+  vi.useFakeTimers();
+  try {
+    render(
+      <VitePreviewControls
+        session="one"
+        expanded={false}
+        onRunningSession={running}
+      />,
+    );
+    await act(async () => vi.advanceTimersToNextTimerAsync());
+    expect(running).toHaveBeenCalledWith("one");
+    await act(async () => vi.advanceTimersToNextTimerAsync());
+    expect(running).toHaveBeenLastCalledWith(undefined);
+    expect(screen.queryByRole("region")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
