@@ -1,13 +1,16 @@
 export const compareGitCommits = "Compare Git commits";
+export const createFlywaySql = "Create Flyway SQL";
 export const scratchNotes = "Scratch notes";
 
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Spring cron preview": "",
+  [createFlywaySql]: "",
   "Docker Compose services": "",
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",
+  "Open Next.js file routes": "",
   "Recent locations": "",
   "TODO & FIXME": "",
   Commands: "Ctrl+Shift+P",

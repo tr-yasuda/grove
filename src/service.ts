@@ -189,15 +189,19 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
-  cancelAngularScans() {
-    this.workspace.cancelAngularScans();
+  cancelEditorScans() {
+    this.workspace.cancelEditorScans();
+  }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
   }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
-    const angularShutdown = this.workspace.shutdownAngularScans();
+    const editorScansShutdown = this.workspace.shutdownEditorScans();
     await Promise.all([
       this.turns.shutdown(),
       this.gitHistory.shutdown(),
@@ -213,7 +217,7 @@ export class Service {
       this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
-    ]).finally(() => angularShutdown);
+    ]).finally(() => editorScansShutdown);
   }
   resetCherryPickPreview() {
     this.cherryPick.reset();

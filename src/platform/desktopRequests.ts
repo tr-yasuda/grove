@@ -47,6 +47,7 @@ import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
+import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
@@ -391,6 +392,8 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
+  nextRoutes: z.tuple([sessionId, z.uuid().optional()]),
+  cancelNextRoutes: z.tuple([sessionId, z.uuid()]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -403,12 +406,17 @@ const requestSchemas = {
           .object({ path: checkoutPath, version: fileVersion })
           .strict()
           .optional(),
+        absentPath: checkoutPath.optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
       .strict(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
+  listFlywayCallbackEvents: z.tuple([]),
+  previewFlywaySql: z.tuple([sessionId, flywaySqlRequest]),
+  createFlywaySql: z.tuple([sessionId, z.uuid()]),
+  cancelFlywaySqlPreview: z.tuple([sessionId, z.uuid()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   measureReviewCoverage: z.tuple([

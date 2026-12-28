@@ -98,7 +98,7 @@ export async function start() {
   function resetRendererRequests() {
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
-    service.cancelAngularScans();
+    service.cancelEditorScans();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
@@ -112,6 +112,7 @@ export async function start() {
     service.resetReplacementPreview();
     service.resetCherryPickPreview();
     service.resetGradleConfirmation();
+    service.resetFlywaySqlPreviews();
     service.cancelReviewCoverage();
     service.cancelComposeRequests();
     service.resetLanguageServers();
@@ -131,6 +132,7 @@ export async function start() {
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
       service.resetGradleConfirmation();
+      service.resetFlywaySqlPreviews();
       service.cancelReviewCoverage();
       service.resetCherryPickPreview();
       return win.loadURL(url);
@@ -157,6 +159,7 @@ export async function start() {
     const result = dispatchDesktopRequest(handlers, key, args);
     if (
       (key === "write" ||
+        key === "createFlywaySql" ||
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
