@@ -23,6 +23,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -48,6 +49,7 @@ export class Service {
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
+  private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
@@ -154,6 +156,9 @@ export class Service {
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
   }
+  cancelJavaStructureChecks() {
+    this.javaStructure.cancelAll();
+  }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
@@ -184,12 +189,16 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
+  }
   cancelAngularScans() {
     this.workspace.cancelAngularScans();
   }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     const angularShutdown = this.workspace.shutdownAngularScans();
@@ -205,6 +214,7 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
+      this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
     ]).finally(() => angularShutdown);
@@ -284,6 +294,7 @@ export class Service {
       ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
+      ...this.javaStructure.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,
@@ -321,6 +332,20 @@ export class Service {
           run(id, "", [], key, [], startTree, moduleVersion, gradleDependency),
       ),
       run,
+      submitPrompt: (id: string, prompt: string, submissionId: string) =>
+        run(
+          id,
+          prompt,
+          [],
+          undefined,
+          [],
+          undefined,
+          undefined,
+          undefined,
+          submissionId,
+        ),
+      promptAccepted: (id: string, submissionId: string) =>
+        this.store.promptAccepted(id, submissionId),
       runModuleTask: (id: string, key: string, moduleVersion: string) =>
         run(id, "", [], key, [], { pinBefore: true }, moduleVersion),
       pendingSessions: () => this.registration.pending(),

@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -83,6 +85,70 @@ test(
     assert.equal(service.store.events(id)[0].text, "try again");
     await idle(service, id);
     assert.equal(service.store.get(id).state, "completed");
+    assert.equal(
+      service.store.events(id).filter((event) => event.kind === "user").length,
+      1,
+    );
+  },
+);
+test(
+  "入力履歴と対応する受付 ID を同時に確定してから実行する",
+  opts,
+  async (context) => {
+    const { service, id, database } = await workspace(context);
+    const attempt = "00000000-0000-4000-8000-000000000001";
+    const other = "00000000-0000-4000-8000-000000000002";
+    const prompt = "try again";
+    service.store.db
+      .exec(`CREATE TRIGGER deny_prompt_receipt BEFORE INSERT ON prompt_submissions
+      BEGIN SELECT RAISE(ABORT, 'receipt failed'); END;`);
+    assert.throws(
+      () => service.api.submitPrompt(id, prompt, attempt),
+      /receipt failed/,
+    );
+    assert.equal(service.api.promptAccepted(id, attempt), false);
+    assert.deepEqual(service.store.events(id), []);
+    assert.equal(service.store.get(id).state, "ready");
+    service.store.db.exec("DROP TRIGGER deny_prompt_receipt");
+
+    const handlers = {
+      ...service.api,
+      flushDraftStorage: () => {},
+      reloadRenderer: async () => {},
+      setDialogLanguage: () => {},
+      pluginCatalog: async () => "",
+      choose: async () => undefined,
+      terminal: async () => {},
+      input: () => {},
+      terminalDrained: () => {},
+    };
+    dispatchDesktopRequest(handlers, "submitPrompt", [id, prompt, attempt]);
+    const reopened = new DatabaseSync(database, { readOnly: true });
+    try {
+      const receipt = reopened
+        .prepare("SELECT submission_id FROM prompt_submissions WHERE sid=?")
+        .get(id);
+      assert.equal(receipt?.submission_id, attempt);
+      const event = reopened
+        .prepare("SELECT text FROM events WHERE sid=? AND kind='user'")
+        .get(id);
+      assert.equal(event?.text, prompt);
+    } finally {
+      reopened.close();
+    }
+    assert.equal(
+      dispatchDesktopRequest(handlers, "promptAccepted", [id, attempt]),
+      true,
+    );
+    assert.equal(
+      dispatchDesktopRequest(handlers, "promptAccepted", [id, other]),
+      false,
+    );
+    await idle(service, id);
+    assert.throws(
+      () => service.api.submitPrompt(id, prompt, attempt),
+      /UNIQUE/,
+    );
     assert.equal(
       service.store.events(id).filter((event) => event.kind === "user").length,
       1,

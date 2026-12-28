@@ -512,6 +512,7 @@ export class TurnCoordinator {
       startTree?: StartTree,
       moduleVersion?: string,
       gradleDependency?: GradleDependencyQuery,
+      submissionId?: string,
     ) => {
       if (
         !Array.isArray(reviewIds) ||
@@ -536,7 +537,10 @@ export class TurnCoordinator {
         this.store.transition(id, "start");
         if (!job && session.provider !== "claude")
           startUsage(this.store.db, id, runId);
-        if (!job && !reviewIds.length) this.store.log(id, "user", prompt);
+        if (!job && !reviewIds.length) {
+          this.store.log(id, "user", prompt);
+          if (submissionId) this.store.recordPromptAcceptance(id, submissionId);
+        }
       });
       const execution = this.execute(
         session,

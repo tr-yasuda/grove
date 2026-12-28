@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { beforeEach, expect, it, vi } from "vitest";
 import { start } from "./desktop.ts";
+import { VitePreviews } from "./modules/vitePreview/api.ts";
 import { fileTextVersion } from "./modules/editor/location.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 
@@ -631,6 +632,83 @@ it("作業ツリーの競合比較が完了するまで終了とプロファイ�
     handler.mockRestore();
     comparison.resolve();
     await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Vite の終了を確認できないときはプロファイルを保って再確認を待つ", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-vite-shutdown-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockClear().mockReturnValueOnce(0);
+  const confirmation = deferred<void>();
+  let unconfirmed = false;
+  const pending = vi
+    .spyOn(VitePreviews.prototype, "hasUnconfirmedExit", "get")
+    .mockImplementation(() => unconfirmed);
+  const shutdown = vi
+    .spyOn(VitePreviews.prototype, "shutdown")
+    .mockImplementation(async () => {
+      unconfirmed = true;
+    });
+  const retry = vi
+    .spyOn(VitePreviews.prototype, "retryUnconfirmedExit")
+    .mockImplementation(async () => {
+      await confirmation.promise;
+      unconfirmed = false;
+    });
+  const window = await start();
+  try {
+    window.close();
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Vite のプロセスグループが終了したか確認できませんでした。",
+        buttons: ["終了を再確認", "確認せずに終了"],
+        cancelId: 0,
+      }),
+    );
+    expect(desktop.quit).not.toHaveBeenCalled();
+    expect(
+      acquireProfile(join(directory, "grove.lock.sqlite")),
+    ).toBeUndefined();
+  } finally {
+    confirmation.resolve();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    pending.mockRestore();
+    shutdown.mockRestore();
+    retry.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("Vite の終了が未確認でも利用者が選んだ場合に終了する", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-vite-quit-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.choose.mockClear().mockReturnValueOnce(1);
+  const pending = vi
+    .spyOn(VitePreviews.prototype, "hasUnconfirmedExit", "get")
+    .mockReturnValue(true);
+  const retry = vi.spyOn(VitePreviews.prototype, "retryUnconfirmedExit");
+  const window = await start();
+  try {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    expect(desktop.choose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Vite のプロセスグループが終了したか確認できませんでした。",
+        buttons: ["終了を再確認", "確認せずに終了"],
+        cancelId: 0,
+      }),
+    );
+    expect(retry).not.toHaveBeenCalled();
+    const release = acquireProfile(join(directory, "grove.lock.sqlite"));
+    expect(release).toBeDefined();
+    release?.();
+  } finally {
+    pending.mockRestore();
+    retry.mockRestore();
     rmSync(directory, { recursive: true, force: true });
   }
 });

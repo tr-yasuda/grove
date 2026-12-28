@@ -115,6 +115,7 @@ const initialize = z.object({
     documentSymbolProvider: enabled.optional(),
     definitionProvider: enabled.optional(),
     referencesProvider: enabled.optional(),
+    implementationProvider: enabled.optional(),
     completionProvider: z.object({}).optional(),
   }),
 });
@@ -131,6 +132,7 @@ export function capabilities(value: unknown) {
   const features: SupportedFeature[] = [];
   if (server.definitionProvider) features.push("definition");
   if (server.referencesProvider) features.push("references");
+  if (server.implementationProvider) features.push("implementation");
   if (server.completionProvider) features.push("completion");
   if (server.hoverProvider) features.push("hover");
   if (server.documentSymbolProvider) features.push("documentSymbol");

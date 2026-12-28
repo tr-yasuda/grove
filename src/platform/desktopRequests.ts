@@ -5,6 +5,7 @@ import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
@@ -13,6 +14,7 @@ import {
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { symbolRenameRequest } from "../modules/workspace/symbolRenamePlan.ts";
 import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
@@ -40,10 +42,12 @@ import {
   languageServerSnapshot,
 } from "../modules/lsp/contracts.ts";
 import { z } from "zod";
+import type { VitePreviewApi } from "../modules/vitePreview/contract.ts";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
+import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
@@ -56,6 +60,8 @@ type DesktopHandlers = Api & {
   input: Shells["input"];
   terminalDrained: Shells["acknowledge"];
 };
+
+type DesktopOperations = DesktopHandlers & VitePreviewApi;
 
 const sessionId = z.string().min(1);
 const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
@@ -189,6 +195,8 @@ const requestSchemas = {
     referenceId.optional(),
     z.array(referenceId).optional(),
   ]),
+  submitPrompt: z.tuple([sessionId, z.string(), z.uuid()]),
+  promptAccepted: z.tuple([sessionId, z.uuid()]),
   interrupt: sessionRequest,
   retryOutcome: sessionRequest,
   answer: z.tuple([sessionId, referenceId, z.string()]),
@@ -213,6 +221,12 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  prepareVitePreview: sessionRequest,
+  cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
+  startVitePreview: z.tuple([sessionId, z.uuid()]),
+  vitePreviewStatus: sessionRequest,
+  reloadVitePreview: z.tuple([sessionId, z.uuid()]),
+  stopVitePreview: z.tuple([sessionId, z.uuid()]),
   analyzeJfr: z.tuple([sessionId, checkoutPath, z.uuid()]),
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
@@ -298,6 +312,12 @@ const requestSchemas = {
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  javaFileStructure: z.tuple([
+    z.uuid(),
+    z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
+    javaSourceName,
+  ]),
+  cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
     z.string().max(MAX_SPRING_MVC_SOURCE_BYTES),
@@ -338,6 +358,9 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  symbolRenameInventory: sessionRequest,
+  previewSymbolRename: z.tuple([sessionId, symbolRenameRequest]),
+  applySymbolRename: z.tuple([sessionId, z.uuid()]),
   previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
   applyTextReplacement: z.tuple([sessionId, z.uuid()]),
   textReplacementStatus: sessionRequest,
@@ -387,6 +410,10 @@ const requestSchemas = {
       .strict(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
+  listFlywayCallbackEvents: z.tuple([]),
+  previewFlywaySql: z.tuple([sessionId, flywaySqlRequest]),
+  createFlywaySql: z.tuple([sessionId, z.uuid()]),
+  cancelFlywaySqlPreview: z.tuple([sessionId, z.uuid()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   measureReviewCoverage: z.tuple([
@@ -552,24 +579,26 @@ const requestSchemas = {
   terminalDrained: z.tuple([sessionId, z.uuid()]),
   input: z.tuple([sessionId, z.string()]),
 } satisfies {
-  [operation in keyof DesktopHandlers]: z.ZodType<
-    Parameters<DesktopHandlers[operation]>
+  [operation in keyof DesktopOperations]: z.ZodType<
+    Parameters<DesktopOperations[operation]>
   >;
 };
 
-function isOperation(key: unknown): key is keyof DesktopHandlers {
+function isOperation(key: unknown): key is keyof DesktopOperations {
   return typeof key === "string" && Object.hasOwn(requestSchemas, key);
 }
 
 export function dispatchDesktopRequest(
-  handlers: DesktopHandlers,
+  handlers: DesktopHandlers & Partial<VitePreviewApi>,
   key: unknown,
   args: unknown[],
 ) {
   if (!isOperation(key) || !Object.hasOwn(handlers, key))
     throw Error("無効なリクエストです。");
+  const handler = handlers[key];
+  if (!handler) throw Error("無効なリクエストです。");
   const parsed = requestSchemas[key].safeParse(args);
   // Do not include rejected prompt text, code or terminal input in IPC errors.
   if (!parsed.success) throw Error(`引数が不正です（${key}）。`);
-  return Reflect.apply(handlers[key], handlers, parsed.data);
+  return Reflect.apply(handler, handlers, parsed.data);
 }

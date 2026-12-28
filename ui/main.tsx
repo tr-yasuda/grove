@@ -18,6 +18,7 @@ import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.tsx";
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
@@ -29,6 +30,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
@@ -62,6 +64,7 @@ import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   compareGitCommits,
+  createFlywaySql,
   restoreBindings,
   scratchNotes,
   shortcuts,
@@ -185,6 +188,12 @@ function App() {
     setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
   const [showRepoPath, setShowRepoPath] = useState(false);
+  const [runningViteSession, setRunningViteSession] = useState<string>();
+  const viteRunning = runningViteSession === id;
+  const viteTitle = viteRunning
+    ? tr("Vite プレビュー（実行中）", "Vite preview (running)")
+    : tr("Vite プレビュー", "Vite preview");
+  const [viteSession, setViteSession] = useState<string>();
   const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
@@ -238,7 +247,10 @@ function App() {
   }
 
   const replacementInProgress = useRef(false);
+  const flywayWritingSession = useRef<string | undefined>(undefined);
   function closeModal() {
+    if (modal === createFlywaySql && flywayWritingSession.current === id)
+      return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
   }
@@ -626,7 +638,30 @@ function App() {
             tip={tip}
             points={detail.points}
             open={(path) => openView(true, path)}
-          />
+          >
+            {selectedSession && !selectedSession.archived && (
+              <button
+                type="button"
+                aria-label={viteTitle}
+                title={viteTitle}
+                aria-expanded={viteSession === id}
+                className={viteSession === id ? "selected" : ""}
+                onClick={() =>
+                  setViteSession(viteSession === id ? undefined : id)
+                }
+              >
+                Vite {viteRunning && <span className="text-[#58c794]">●</span>}
+              </button>
+            )}
+          </ReviewToolbar>
+          {selectedSession && !selectedSession.archived && (
+            <VitePreviewControls
+              key={id}
+              session={id}
+              expanded={viteSession === id}
+              onRunningSession={setRunningViteSession}
+            />
+          )}
           <ActivePlugins value={plugins.extensions}>
             <SnippetLibrary>
               <EditorCanvas split={split} canvas={canvas} />
@@ -752,6 +787,32 @@ function App() {
                   "Choose an active session.",
                 )}
               </section>
+            )
+          ) : modal === createFlywaySql ? (
+            selectedSession && !selectedSession.archived ? (
+              <FlywaySqlPanel
+                key={id}
+                session={id}
+                initialFolder={dir.replace(/\/$/, "") || "."}
+                close={closeModal}
+                onWriting={(writing) => {
+                  if (writing) flywayWritingSession.current = id;
+                  else if (flywayWritingSession.current === id)
+                    flywayWritingSession.current = undefined;
+                }}
+                created={(path, open) => {
+                  worktreeFilesChanged([path]);
+                  if (open) openView(true, path);
+                }}
+                open={(path) => openView(true, path)}
+              />
+            ) : (
+              <p className="dialog max-w-[calc(100vw-1rem)]">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </p>
             )
           ) : modal === "Spring cron preview" ? (
             <SpringCronPanel close={closeModal} />

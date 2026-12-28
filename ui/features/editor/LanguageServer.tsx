@@ -136,13 +136,21 @@ function featureLabel(feature: Feature) {
       return tr("定義を検索", "Find definition");
     case "references":
       return tr("参照を検索", "Find references");
+    case "implementation":
+      return tr("実装関係を検索", "Find implementations");
     case "completion":
       return tr("補完を表示", "Show completion");
     case "hover":
       return tr("クイックドキュメント", "Quick documentation");
   }
 }
-const features: Feature[] = ["definition", "references", "completion", "hover"];
+const features: Feature[] = [
+  "definition",
+  "references",
+  "implementation",
+  "completion",
+  "hover",
+];
 const tailwindFeatures: Feature[] = ["completion", "hover"];
 
 function exceedsBufferLimit(source: string) {
@@ -704,6 +712,7 @@ export function useLanguageServer(
     (feature) => !connected?.features.includes(feature),
   );
   return {
+    providesCompletion: connected?.features.includes("completion") ?? false,
     documentSymbols:
       supportsDocument &&
       connected.features.includes("documentSymbol") &&
@@ -942,7 +951,7 @@ function LanguageResultView({
   navigationError: string;
   navigate: (target: Target) => void;
 }) {
-  if (result.kind === "definition" || result.kind === "references")
+  if ("targets" in result)
     return (
       <section aria-label={featureLabel(result.kind)}>
         {navigationError && (

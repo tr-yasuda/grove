@@ -4,12 +4,44 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     Diagnostic as ServiceDiagnostic,
   } from "monaco-editor/languages/features/typescript/register.js";
 
-  type DirectoryEntries = { files: string[]; directories: string[] };
-  type SyntaxNode = {
-    end: number;
-    getStart(source: SyntaxNode): number;
-    forEachChild(visit: (node: SyntaxNode) => void): void;
+  export interface CompilerNode {
+    kind: number;
+    parent?: CompilerNode;
+    getStart(source?: CompilerSource): number;
+    getSourceFile(): CompilerSource;
+  }
+  export interface CompilerSource extends CompilerNode {
+    fileName: string;
+  }
+  export interface CompilerSymbol {
+    flags: number;
+    declarations?: readonly CompilerNode[];
+  }
+  export type CompilerType = {
+    flags: number;
+    value?: string;
+    symbol?: CompilerSymbol;
+    isUnion(): this is CompilerType & { types: readonly CompilerType[] };
+    isIntersection(): this is CompilerType & { types: readonly CompilerType[] };
   };
+  export type TypeChecker = {
+    getAwaitedType(type: CompilerType): CompilerType | undefined;
+    getBaseConstraintOfType(type: CompilerType): CompilerType | undefined;
+    getTypeAtLocation(node: CompilerNode): CompilerType;
+    getPropertyOfType(
+      type: CompilerType,
+      name: string,
+    ): CompilerSymbol | undefined;
+    getSymbolAtLocation(node: CompilerNode): CompilerSymbol | undefined;
+    getShorthandAssignmentValueSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+    getAliasedSymbol(symbol: CompilerSymbol): CompilerSymbol;
+    getExportSpecifierLocalTargetSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+  };
+  type DirectoryEntries = { files: string[]; directories: string[] };
   type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
@@ -22,36 +54,157 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     failedAliasResolution?: boolean;
   };
 
+  type SyntaxNode = {
+    kind: number;
+    forEachChild(visit: (node: SyntaxNode) => void): void;
+    end: number;
+    getStart(source?: SyntaxNode): number;
+    getChildren(source?: SyntaxNode): readonly SyntaxNode[];
+  };
+  type JsxAttribute = SyntaxNode & { name: SyntaxNode };
+  type JsxOpeningTag = SyntaxNode & {
+    tagName: SyntaxNode;
+    attributes: SyntaxNode & { pos: number; properties: readonly SyntaxNode[] };
+  };
+  type CompletionEntry = {
+    name: string;
+    kind: string;
+    sortText: string;
+    source?: string;
+    replacementSpan?: { start: number; length: number };
+  };
+  type DisplayPart = { text: string };
+
   export const flattenDiagnosticMessageText: (
     message: ServiceDiagnostic["messageText"],
     newLine: string,
   ) => string;
 
   export const typescript: {
+    forEachChild<T>(
+      node: SyntaxNode,
+      visit: (child: SyntaxNode) => T | undefined,
+    ): T | undefined;
+    isJsxOpeningElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxSelfClosingElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
+    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
+    isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
+    isStringLiteralLike(
+      node: CompilerNode,
+    ): node is CompilerNode & { text: string };
+    isShorthandPropertyAssignment(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
+    isExportSpecifier(
+      node: CompilerNode,
+    ): node is CompilerNode & { propertyName?: CompilerNode };
+    forEachChild(
+      node: CompilerNode,
+      visit: (child: CompilerNode) => void,
+    ): void;
+    isElementAccessExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      argumentExpression: CompilerNode;
+    };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
+    isPropertyAccessExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      name: CompilerNode & { text: string };
+    };
+    isBinaryExpression(node: CompilerNode): node is CompilerNode & {
+      left: CompilerNode;
+      right: CompilerNode;
+      operatorToken: CompilerNode;
+    };
+    isComputedPropertyName(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isObjectBindingPattern(node: CompilerNode): node is CompilerNode & {
+      elements: readonly {
+        name: CompilerNode;
+        propertyName?: CompilerNode;
+        dotDotDotToken?: CompilerNode;
+      }[];
+    };
+    isObjectLiteralExpression(node: CompilerNode): node is CompilerNode & {
+      properties: readonly CompilerNode[];
+    };
+    isPropertyAssignment(node: CompilerNode): node is CompilerNode & {
+      name: CompilerNode;
+    };
+    isVariableDeclaration(node: CompilerNode): node is CompilerNode & {
+      name: CompilerNode;
+      initializer?: CompilerNode;
+    };
+    isArrowFunction(node: CompilerNode): node is CompilerNode & {
+      parameters: readonly { name: CompilerNode }[];
+    };
+    isAsExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isAwaitExpression(node: CompilerNode): boolean;
+    isCallExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      arguments: readonly CompilerNode[];
+    };
+    isDeclarationName(node: CompilerNode): boolean;
+    isDoStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isExpressionStatement(node: CompilerNode): boolean;
+    isIfStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isSatisfiesExpression(node: CompilerNode): boolean;
+    isTypeAssertionExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isWhileStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isNonNullExpression(node: CompilerNode): boolean;
+    isTypeOfExpression(node: CompilerNode): boolean;
+    isVoidExpression(node: CompilerNode): boolean;
+    isSpreadAssignment(node: CompilerNode): boolean;
+    isParenthesizedExpression(node: CompilerNode): boolean;
+    isExpressionNode(node: CompilerNode): boolean;
+    isInExpressionContext(node: CompilerNode): boolean;
+    SyntaxKind: {
+      SlashToken: number;
+      GreaterThanToken: number;
+      InKeyword: number;
+      EqualsToken: number;
+      EqualsEqualsEqualsToken: number;
+      ExclamationEqualsEqualsToken: number;
+    };
+    SymbolFlags: { Alias: number; Module: number };
+    TypeFlags: {
+      Any: number;
+      StringLike: number;
+      StringLiteral: number;
+      TypeParameter: number;
+    };
     ScriptTarget: { Latest: number };
     ScriptKind: { JSX: number; TSX: number };
     createSourceFile(
       path: string,
       text: string,
       target: number,
-      setParentNodes: boolean,
-      scriptKind: number,
+      setParentNodes?: boolean,
+      scriptKind?: number,
     ): SyntaxNode;
     isJsxElement(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingElement: JsxTag };
-    isJsxSelfClosingElement(node: SyntaxNode): node is SyntaxNode & JsxTag;
     isJsxFragment(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingFragment: SyntaxNode };
-    isJsxAttribute(node: SyntaxNode): node is SyntaxNode & { name: SyntaxNode };
     isJsxNamespacedName(
       node: SyntaxNode,
     ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
-    isPropertyAccessExpression(
-      node: SyntaxNode,
-    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
-    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,
@@ -109,10 +262,36 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       readFile(path: string): string | undefined;
       useCaseSensitiveFileNames(): boolean;
     }): {
-      getProgram(): { getSourceFile(path: string): unknown } | undefined;
+      getProgram():
+        | {
+            getSourceFile(
+              path: string,
+            ): (CompilerSource & SyntaxNode) | undefined;
+            getTypeChecker(): TypeChecker;
+          }
+        | undefined;
       getSyntacticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSemanticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSuggestionDiagnostics(path: string): readonly ServiceDiagnostic[];
+      getRenameInfo(
+        path: string,
+        offset: number,
+        preferences: { allowRenameOfImportPath: boolean },
+      ):
+        | { canRename: false }
+        | { canRename: true; displayName: string; kind: string };
+      findRenameLocations(
+        path: string,
+        offset: number,
+        findInStrings: boolean,
+        findInComments: boolean,
+        preferences: { providePrefixAndSuffixTextForRename: boolean },
+      ):
+        | readonly (SymbolLocation & {
+            prefixText?: string;
+            suffixText?: string;
+          })[]
+        | undefined;
       getDefinitionAtPosition(
         path: string,
         offset: number,
@@ -121,6 +300,30 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
         path: string,
         offset: number,
       ): readonly SymbolLocation[] | undefined;
+      getCompletionsAtPosition(
+        path: string,
+        offset: number,
+        options: Record<string, never>,
+      ):
+        | {
+            entries: readonly CompletionEntry[];
+            isMemberCompletion: boolean;
+            optionalReplacementSpan?: { start: number; length: number };
+          }
+        | undefined;
+      getCompletionEntryDetails(
+        path: string,
+        offset: number,
+        name: string,
+        formatOptions: undefined,
+        source: string | undefined,
+        preferences: Record<string, never>,
+      ):
+        | {
+            displayParts: readonly DisplayPart[];
+            documentation: readonly DisplayPart[];
+          }
+        | undefined;
       dispose(): void;
     };
   };
