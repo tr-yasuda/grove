@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -262,7 +263,7 @@ it("省略された名前の先頭と末尾で同じ失敗を絞り込み、宣�
   expect(screen.getByText("一致する失敗テストがありません")).toBeTruthy();
 });
 
-it("自分の履歴から現在のタスクと作業先を確認してから再実行する", async () => {
+function stubRerunDialog() {
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true;
@@ -271,6 +272,10 @@ it("自分の履歴から現在のタスクと作業先を確認してから再�
       this.open = false;
     },
   });
+}
+
+it("自分の履歴から現在のタスクと作業先を確認してから再実行する", async () => {
+  stubRerunDialog();
   const taskKey = "c".repeat(64);
   const tree = "b".repeat(40);
   const result = { ...event.jobResult!, taskKey };
@@ -309,6 +314,267 @@ it("自分の履歴から現在のタスクと作業先を確認してから再�
   );
   expect(onTaskRerun).toHaveBeenCalledOnce();
 });
+
+const moduleTask = {
+  cwd: "/work/session",
+  tree: "b".repeat(40),
+  job: {
+    key: "c".repeat(64),
+    command: "npm run test",
+    script: "node --test invoice.test.js",
+    group: "npm",
+    modulePath: "packages/invoices",
+    moduleVersion: "d".repeat(64),
+  },
+};
+
+function rerunnableHistory(onStarted: () => void, blocked = false) {
+  return (
+    <ActivityLog
+      events={[
+        {
+          ...event,
+          jobResult: { ...event.jobResult!, taskKey: moduleTask.job.key },
+        },
+      ]}
+      filter="Tools"
+      taskRerun={{ session: event.sid, blocked, onStarted }}
+    />
+  );
+}
+
+function openRerunDialog() {
+  fireEvent.click(screen.getByRole("button", { name: "再実行を確認" }));
+  return screen.getByRole("dialog", { name: "現在の作業ツリーで再実行" });
+}
+
+it("履歴から子モジュールのコマンドとスクリプトを確認し、開始可能な状態で一度だけ再実行する", async () => {
+  stubRerunDialog();
+  const pending = deferred<typeof moduleTask>();
+  const started = deferred<void>();
+  const invoke = vi.fn(async (operation: string) => {
+    if (operation === "previewTaskRerun") return pending.promise;
+    if (operation === "rerunTask") return started.promise;
+    throw new Error("Unexpected operation");
+  });
+  vi.stubGlobal("grove", { invoke });
+  const onStarted = vi.fn();
+  const view = render(rerunnableHistory(onStarted));
+  const dialog = openRerunDialog();
+  const run = within(dialog).getByRole("button", { name: "再実行する" });
+  expect(within(dialog).getByText("タスクを確認中…")).toBeTruthy();
+  expect(run).toHaveProperty("disabled", true);
+  await act(async () => pending.resolve(moduleTask));
+  expect(within(dialog).getByText("packages/invoices")).toBeTruthy();
+  expect(
+    within(dialog).getByText(/npm run test.*node --test invoice\.test\.js/u)
+      .textContent,
+  ).toBe("npm run test\nnode --test invoice.test.js");
+  view.rerender(rerunnableHistory(onStarted, true));
+  expect(run).toHaveProperty("disabled", true);
+  fireEvent.click(run);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("previewTaskRerun", "work", 9);
+  view.rerender(rerunnableHistory(onStarted));
+  fireEvent.click(run);
+  expect(run).toHaveProperty("disabled", true);
+  fireEvent.click(run);
+  expect(invoke.mock.calls).toEqual([
+    ["previewTaskRerun", "work", 9],
+    [
+      "rerunTask",
+      "work",
+      9,
+      moduleTask.job.key,
+      moduleTask.tree,
+      moduleTask.job.moduleVersion,
+    ],
+  ]);
+  await act(async () => started.resolve());
+  expect(onStarted).toHaveBeenCalledOnce();
+  expect(
+    screen.queryByRole("dialog", { name: "現在の作業ツリーで再実行" }),
+  ).toBeNull();
+});
+
+it.each([
+  [
+    "タスク定義が変わった場合",
+    undefined,
+    "タスクの定義が変更されています。ビルド・テストから選び直してください。",
+  ],
+  [
+    "確認が通信エラーになった場合",
+    new Error("IPC unavailable"),
+    "タスクを確認できませんでした。セッションの状態と作業ツリーを確認してください。",
+  ],
+] as const)(
+  "%sは理由を表示し、履歴のコマンドを再実行しない",
+  async (_case, failure, message) => {
+    stubRerunDialog();
+    const invoke = failure
+      ? vi.fn().mockRejectedValue(failure)
+      : vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("grove", { invoke });
+    const onStarted = vi.fn();
+    render(rerunnableHistory(onStarted));
+    const dialog = openRerunDialog();
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      message,
+    );
+    const run = within(dialog).getByRole("button", { name: "再実行する" });
+    expect(run).toHaveProperty("disabled", true);
+    fireEvent.click(run);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      "previewTaskRerun",
+      "work",
+      9,
+    );
+    expect(onStarted).not.toHaveBeenCalled();
+  },
+);
+
+it("閉じた Gradle の確認は返答前でも取り消し、開始応答が失われたときは履歴の確認を案内する", async () => {
+  stubRerunDialog();
+  const gradleTask = {
+    ...moduleTask,
+    job: {
+      ...moduleTask.job,
+      group: "Gradle",
+      command: "../gradlew --offline dependencies",
+      script: undefined,
+    },
+    confirmation: "old-confirmation",
+  };
+  const late = deferred<typeof gradleTask>();
+  const invoke = vi.fn(async (operation: string, ..._args: unknown[]) => {
+    if (operation === "previewTaskRerun")
+      return invoke.mock.calls.length === 1
+        ? late.promise
+        : { ...gradleTask, confirmation: "new-confirmation" };
+    if (operation === "cancelGradleConfirmation")
+      throw new Error("confirmation already expired");
+    if (operation === "rerunTask") throw new Error("start response lost");
+    throw new Error("Unexpected operation");
+  });
+  vi.stubGlobal("grove", { invoke });
+  const onStarted = vi.fn();
+  render(rerunnableHistory(onStarted));
+  const first = openRerunDialog();
+  fireEvent.click(within(first).getByRole("button", { name: "キャンセル" }));
+  const current = openRerunDialog();
+  expect(
+    await within(current).findByText("../gradlew --offline dependencies"),
+  ).toBeTruthy();
+  await act(async () => late.resolve(gradleTask));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelGradleConfirmation",
+    "work",
+    "old-confirmation",
+  );
+  const run = within(current).getByRole("button", { name: "再実行する" });
+  fireEvent.click(run);
+  expect((await within(current).findByRole("alert")).textContent).toContain(
+    "履歴で実行状況を確認してから",
+  );
+  expect(
+    within(current).queryByText("../gradlew --offline dependencies"),
+  ).toBeNull();
+  expect(run).toHaveProperty("disabled", true);
+  expect(onStarted).not.toHaveBeenCalled();
+  expect(
+    invoke.mock.calls.filter(([operation]) => operation === "rerunTask"),
+  ).toEqual([
+    [
+      "rerunTask",
+      "work",
+      9,
+      moduleTask.job.key,
+      moduleTask.tree,
+      moduleTask.job.moduleVersion,
+      "new-confirmation",
+    ],
+  ]);
+  fireEvent.click(within(current).getByRole("button", { name: "キャンセル" }));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelGradleConfirmation",
+    "work",
+    "new-confirmation",
+  );
+});
+
+it.each([
+  ["正常", undefined],
+  ["通信エラー", new Error("response unavailable")],
+] as const)(
+  "閉じた再実行の受付応答が %s で返っても新しい確認を閉じない",
+  async (_outcome, error) => {
+    stubRerunDialog();
+    const reply = deferred<Error | undefined>();
+    const newPreview = deferred<typeof moduleTask>();
+    let reviews = 0;
+    const invoke = vi.fn(async (operation: string) => {
+      if (operation === "previewTaskRerun")
+        return ++reviews === 1 ? moduleTask : newPreview.promise;
+      if (operation === "rerunTask") {
+        const failure = await reply.promise;
+        if (failure) throw failure;
+        return;
+      }
+      throw new Error("Unexpected operation");
+    });
+    vi.stubGlobal("grove", { invoke });
+    const onStarted = vi.fn();
+    render(rerunnableHistory(onStarted));
+    const first = openRerunDialog();
+    expect(await within(first).findByText("packages/invoices")).toBeTruthy();
+    fireEvent.click(within(first).getByRole("button", { name: "再実行する" }));
+    fireEvent.click(within(first).getByRole("button", { name: "キャンセル" }));
+    const current = openRerunDialog();
+    await act(async () => reply.resolve(error));
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(within(current).getByText("タスクを確認中…")).toBeTruthy();
+    await act(async () => newPreview.resolve(moduleTask));
+    expect(within(current).getByText("packages/invoices")).toBeTruthy();
+  },
+);
+
+it.each([
+  ["定義変更", undefined],
+  ["通信エラー", new Error("preview response unavailable")],
+] as const)(
+  "閉じた確認に %s の応答が届いても、開き直した子モジュールの確認を保つ",
+  async (_outcome, error) => {
+    stubRerunDialog();
+    const reply = deferred<Error | undefined>();
+    let reviews = 0;
+    const invoke = vi.fn(async (operation: string) => {
+      if (operation !== "previewTaskRerun")
+        throw new Error("Unexpected operation");
+      if (++reviews > 1) return moduleTask;
+      const failure = await reply.promise;
+      if (failure) throw failure;
+      return;
+    });
+    vi.stubGlobal("grove", { invoke });
+    const onStarted = vi.fn();
+    render(rerunnableHistory(onStarted));
+    const first = openRerunDialog();
+    expect(within(first).getByText("タスクを確認中…")).toBeTruthy();
+    fireEvent.click(within(first).getByRole("button", { name: "キャンセル" }));
+    const current = openRerunDialog();
+    expect(await within(current).findByText("packages/invoices")).toBeTruthy();
+    await act(async () => reply.resolve(error));
+    expect(within(current).queryByRole("alert")).toBeNull();
+    expect(
+      within(current).getByRole("button", { name: "再実行する" }),
+    ).toHaveProperty("disabled", false);
+    expect(invoke.mock.calls).toEqual([
+      ["previewTaskRerun", "work", 9],
+      ["previewTaskRerun", "work", 9],
+    ]);
+    expect(onStarted).not.toHaveBeenCalled();
+  },
+);
 
 it("Gradle のツリーを先頭から読み、起動出力を履歴から展開できる", () => {
   const startup = "Welcome to Gradle\n\n> Task :app:dependencies\n\n";

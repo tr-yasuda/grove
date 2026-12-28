@@ -132,3 +132,29 @@ it.each([",", ", {}"])(
     ]);
   },
 );
+
+it("表示上限を超えても影響を受ける総数を返し、末尾で見つけたテストを優先する", async () => {
+  const sources = new Map([["core.ts", "export const value = 1;"]]);
+  for (let index = 0; index < 105; index++)
+    sources.set(`consumer-${index}.ts`, 'import "./core";');
+  sources.set("consumer.test.ts", 'import "./consumer-104";');
+  const report = await analyze(
+    new Set(sources.keys()),
+    sources,
+    new Set(["core.ts"]),
+  );
+  expect(report).toMatchObject({
+    parsed: 107,
+    total: 106,
+    direct: 105,
+    tests: 1,
+  });
+  expect(report.results).toHaveLength(100);
+  expect(report.results[0]).toEqual({
+    path: "consumer.test.ts",
+    via: "consumer-104.ts",
+    line: 1,
+    distance: 2,
+    test: true,
+  });
+});

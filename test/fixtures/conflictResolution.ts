@@ -15,6 +15,7 @@ export async function createConflictFixture({
   markerSize = 7,
   deleteIncoming = false,
   executable = false,
+  binary = false,
   preamble = "",
 } = {}) {
   const scratch = await mkdtemp(join(tmpdir(), "grove-conflict-resolution-"));
@@ -51,9 +52,13 @@ export async function createConflictFixture({
     async function commitFiles(cwd: string, value: string, remove = false) {
       if (remove) await rm(join(cwd, path));
       else
-        await writeFile(join(cwd, path), preamble + value, {
-          mode: executable ? 0o755 : 0o644,
-        });
+        await writeFile(
+          join(cwd, path),
+          binary ? "\0" + value : preamble + value,
+          {
+            mode: executable ? 0o755 : 0o644,
+          },
+        );
       await writeFile(join(cwd, other), value);
       git(cwd, "add", "-A");
       git(cwd, ...testGitIdentity, "commit", "-qm", value.trim());

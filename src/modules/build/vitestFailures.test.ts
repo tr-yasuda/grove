@@ -178,3 +178,46 @@ test.each([
   expect(collector.write(log + json + "\n")).toBe(log);
   expect(collector.evidence()?.total).toBe(1);
 });
+
+test("失敗数を含む成功レポートや保留中のテストを完全な結果にしない", () => {
+  const conflict = new VitestFailures("/work");
+  const failure = assertion("failed", 7);
+  const inconsistent = report(1, "/work/test.ts", [failure]).replace(
+    '"success":false',
+    '"success":true',
+  );
+  expect(conflict.write(inconsistent + "\n")).toBe("");
+  expect(conflict.evidence()).toEqual({ incomplete: true, entries: [] });
+
+  const pending = new VitestFailures("/work");
+  const output = report(2, "/work/test.ts", [
+    failure,
+    assertion(" \t ", 8),
+    { status: "pending", fullName: "still running" },
+  ]);
+  expect(pending.write(output + "\n")).toBe("");
+  expect(pending.evidence()).toEqual({
+    incomplete: true,
+    entries: [{ name: "failed", location: { path: "test.ts", line: 7 } }],
+  });
+});
+
+test("上限超過が確定した後にチャンクが続いても通常出力を再開できる", () => {
+  const collector = new VitestFailures("/work");
+  const jsonStart = '{"numTotalTestSuites":1,"extra":"';
+  expect(collector.write("before " + jsonStart + "x".repeat(512 * 1024))).toBe(
+    "before ",
+  );
+  expect(collector.write('continues"}\nafter\n')).toBe("\nafter\n");
+  expect(collector.finish()).toBe("");
+  expect(collector.evidence()).toEqual({ incomplete: true, entries: [] });
+});
+
+test("末尾まで上限を超えたレポートを出力として戻さない", () => {
+  const collector = new VitestFailures("/work");
+  expect(
+    collector.write('{"numTotalTestSuites":' + "9".repeat(512 * 1024)),
+  ).toBe("");
+  expect(collector.finish()).toBe("");
+  expect(collector.evidence()).toEqual({ incomplete: true, entries: [] });
+});

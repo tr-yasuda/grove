@@ -177,3 +177,134 @@ it("末尾の行を削除しても直前の空行は残り、末尾の空行自�
     model.dispose();
   }
 });
+
+it("下書きに記録した削除を保持し、古い書式や範囲外の位置を別の行に復元しない", async () => {
+  const text = "先頭\n目印\n";
+  const model = editor.createModel(text);
+  const tracker = trackLineBookmarks(model);
+  try {
+    tracker.restoreDraft([
+      "older format",
+      ["deleted", null],
+      ["existing", 2],
+      ["outside", 4],
+      ["other", 1],
+    ]);
+    tracker.retain(new Set(["deleted", "existing", "outside"]));
+    tracker.attach("existing", 1);
+    expect(tracker.snapshot()).toEqual(
+      new Map([
+        ["existing", 2],
+        ["deleted", null],
+      ]),
+    );
+    model.pushEditOperations(
+      null,
+      [{ range: new Range(2, 3, 2, 3), text: "追記" }],
+      () => null,
+    );
+    await model.undo();
+    expect(tracker.line("deleted")).toBeUndefined();
+    expect(tracker.line("existing")).toBe(2);
+    tracker.retain(new Set());
+    expect(await tracker.snapshotForSave()).toEqual(new Map());
+  } finally {
+    tracker.dispose();
+    model.dispose();
+  }
+});
+
+it("過去の保存準備と一致する本文で位置を復元し、確定前の別の読込を取り消す", async () => {
+  const initial = "最初\n対象";
+  const saved = "追加\n最初\n対象";
+  const anchor = await captureLineBookmark(initial, 2);
+  const prior = await captureLineBookmark(saved, 3);
+  const model = editor.createModel(saved);
+  const tracker = trackLineBookmarks(model);
+  const released = deferred<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const original = vi
+    .spyOn(crypto.subtle, "digest")
+    .mockImplementationOnce(async (algorithm, data) => {
+      await released.promise;
+      return digest(algorithm, data);
+    });
+  const entries = new Map([
+    [
+      "current",
+      {
+        anchor,
+        priorPreparations: [{ version: prior.documentVersion, anchor: prior }],
+      },
+    ],
+  ]);
+  try {
+    tracker.locate(entries, () => true);
+    expect(tracker.resolving()).toBe(true);
+    const cancelled = tracker.snapshotForSave();
+    expect(tracker.snapshotDraftCandidates(saved)).toEqual([
+      [JSON.stringify(["current", 2]), 2],
+      [JSON.stringify(["current", 3]), 3],
+    ]);
+    expect(tracker.snapshotDraftCandidates(initial)).toBeUndefined();
+    tracker.locate(entries, () => true);
+    await expect(tracker.snapshotForSave()).resolves.toEqual(
+      new Map([["current", 3]]),
+    );
+    released.resolve();
+    await expect(cancelled).resolves.toEqual(new Map());
+    expect(tracker.line("current")).toBe(3);
+    expect(tracker.resolving()).toBe(false);
+  } finally {
+    released.resolve();
+    original.mockRestore();
+    tracker.dispose();
+    model.dispose();
+  }
+});
+
+it("下書きに残った未照合位置が欠落している場合は元の行番号から推測しない", async () => {
+  const base = "先頭\n目印";
+  const anchor = await captureLineBookmark(base, 2);
+  const model = editor.createModel("追記\n" + base);
+  const tracker = trackLineBookmarks(model);
+  try {
+    tracker.restoreDraft(undefined, base, []);
+    tracker.locate(new Map([["target", { anchor }]]), () => true);
+    await expect(tracker.snapshotForSave()).resolves.toEqual(new Map());
+    expect(tracker.line("target")).toBeUndefined();
+  } finally {
+    tracker.dispose();
+    model.dispose();
+  }
+});
+
+it("保存後の追記をUndoしても、末尾の削除前に戻るまで削除した行は戻らない", async () => {
+  const model = editor.createModel("先頭\n\n最後");
+  const tracker = trackLineBookmarks(model);
+  try {
+    tracker.attach("empty", 2);
+    tracker.attach("last", 3);
+    model.pushEditOperations(
+      null,
+      [{ range: new Range(2, 1, 3, 3), text: "" }],
+      () => null,
+    );
+    model.pushStackElement();
+    model.pushEditOperations(
+      null,
+      [{ range: new Range(1, 1, 1, 1), text: "追記" }],
+      () => null,
+    );
+    model.pushStackElement();
+    await model.undo();
+    expect(tracker.line("empty")).toBe(2);
+    expect(tracker.line("last")).toBeUndefined();
+    await model.undo();
+    expect(tracker.line("empty")).toBe(2);
+    expect(tracker.line("last")).toBe(3);
+  } finally {
+    tracker.dispose();
+    model.dispose();
+  }
+});

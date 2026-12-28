@@ -7,12 +7,13 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expect, it, vi, type TestContext } from "vitest";
+import { assert, expect, it, vi, type TestContext } from "vitest";
 import { Service } from "../src/service.ts";
 import * as checkedFiles from "../src/modules/git/files.ts";
 import { deferred } from "./deferred.ts";
@@ -81,34 +82,51 @@ it("検索上限の先にある対象まで続けて調べられ、一覧の更�
   const { api, session } = await checkout(context);
   for (let index = 0; index < 4100; index++)
     writeFileSync(
-      join(session.cwd, `file-${String(index).padStart(4, "0")}.txt`),
+      join(session.cwd, `file-${String(index).padStart(4, "0")}.png`),
       "",
     );
   writeFileSync(join(session.cwd, "last.txt"), "最後に読む一致");
   const first = await api.searchText(session.id, "最後に読む一致");
   expect(first.matches).toEqual([]);
   expect(first.limit).toBe("scan");
-  expect(first.next).toBeDefined();
-  const subsequent = await api.searchText(
-    session.id,
-    "最後に読む一致",
-    first.next,
-  );
+  const cursor = first.next;
+  assert.isDefined(cursor);
+  const subsequent = await api.searchText(session.id, "最後に読む一致", cursor);
   expect(subsequent.matches).toMatchObject([{ path: "last.txt", line: 1 }]);
   expect(subsequent.next).toBeUndefined();
+  expect(
+    await api.searchText(session.id, "最後に読む一致", {
+      ...cursor,
+      offset: cursor.offset + 1,
+    }),
+  ).toEqual({ changed: true, matches: [], omitted: 0 });
 
   writeFileSync(join(session.cwd, "01-new.txt"), "");
-  const changed = await api.searchText(
-    session.id,
-    "最後に読む一致",
-    first.next,
-  );
+  const changed = await api.searchText(session.id, "最後に読む一致", cursor);
   expect(changed.changed).toBe(true);
+});
+
+it("検索が読み込み量の上限に達したら、未走査のファイルを次のページで読める", async (context) => {
+  const { api, session } = await checkout(context);
+  for (const name of ["00", "01", "02", "03"]) {
+    const path = join(session.cwd, name + ".bin");
+    writeFileSync(path, "");
+    truncateSync(path, 8 * 1024 * 1024);
+  }
+  writeFileSync(join(session.cwd, "04.txt"), "最後の一致");
+  unlinkSync(join(session.cwd, "tracked.txt"));
+  const first = await api.searchText(session.id, "最後の一致");
+  expect(first).toMatchObject({ matches: [], limit: "scan", omitted: 0 });
+  assert.isDefined(first.next);
+  const next = await api.searchText(session.id, "最後の一致", first.next);
+  expect(next.matches).toMatchObject([{ path: "04.txt", line: 1, column: 1 }]);
+  expect(next.omitted).toBe(0);
+  expect(next.next).toBeUndefined();
 });
 
 it("同一ファイル内で101件目から続け、その本文が変わった場合は再検索できる", async (context) => {
   const { api, session } = await checkout(context);
-  const path = join(session.cwd, "long.txt");
+  const path = join(session.cwd, "tracked.txt");
   writeFileSync(path, "一致する\n".repeat(109));
   const first = await api.searchText(session.id, "一致");
   expect(first.matches).toHaveLength(100);
@@ -122,6 +140,39 @@ it("同一ファイル内で101件目から続け、その本文が変わった�
   writeFileSync(path, "挿入した行\n" + "一致する\n".repeat(109));
   const changed = await api.searchText(session.id, "一致", first.next);
   expect(changed.changed).toBe(true);
+  writeFileSync(path, "\0");
+  expect(await api.searchText(session.id, "一致", first.next)).toEqual({
+    changed: true,
+    matches: [],
+    omitted: 0,
+  });
+  unlinkSync(path);
+  expect(await api.searchText(session.id, "一致", first.next)).toEqual({
+    changed: true,
+    matches: [],
+    omitted: 0,
+  });
+});
+
+it("一致箇所の前後を省略する場合も、プレビューの境界で絵文字を分割しない", async (context) => {
+  const { api, session } = await checkout(context);
+  const left = "あ".repeat(71);
+  const right = "い".repeat(71);
+  writeFileSync(
+    join(session.cwd, "excerpt.txt"),
+    "前置き🚀" + left + "一致" + right + "🍀後置き",
+  );
+  const { matches } = await api.searchText(session.id, "一致");
+  expect(matches).toMatchObject([
+    {
+      path: "excerpt.txt",
+      line: 1,
+      column: 77,
+      before: "…🚀" + left,
+      match: "一致",
+      after: right + "🍀…",
+    },
+  ]);
 });
 
 it("古い検索は保存の前に走査せず、遅れて届いた取消が後続の検索を止めない", async (context) => {

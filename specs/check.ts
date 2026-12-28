@@ -1,5 +1,4 @@
 import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
-import { canExecute } from "../src/modules/github/delivery.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
 import { submissionResult } from "../ui/features/activity/submissionResult.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
@@ -7,6 +6,9 @@ import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
 import { replayReviewAnchors } from "./reviewAnchor.ts";
 import { replayReloads } from "./reload.ts";
+import { replayAnswerOwnership } from "./answerOwnership.ts";
+import { replayPermissions } from "./permissions.ts";
+import { replayGitHubDelivery } from "./githubDelivery.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,10 +21,16 @@ import { Store } from "../src/store.ts";
 
 const models = {
   GitHubDelivery: {
-    distinct: 16,
-    generated: 41,
-    depth: 7,
-    faults: { skip: "Revalidate", retry: "NoReplay", earlyClear: "NoReplay" },
+    distinct: 169,
+    generated: 426,
+    depth: 10,
+    faults: {
+      skip: "Revalidate",
+      retry: "NoReplay",
+      earlyClear: "ExactConfirmation",
+      foreign: "ExactConfirmation",
+      volatileReceipt: "ExactConfirmation",
+    },
   },
   Provider: {
     distinct: 22,
@@ -194,14 +202,15 @@ async function verify(model: keyof typeof models) {
     ),
     ...(model === "Provider" ? ["cases(normal.seen)"] : []),
     ...(model === "Sessions" ? ["recoveries(normal.seen)"] : []),
-    ...(model === "GitHubDelivery"
-      ? ["List(recoveryCases,decisions(normal.seen))"]
-      : []),
+    ...(model === "GitHubDelivery" ? ["earlyClearReplays", "replayCases"] : []),
     ...(model === "Submission" ? ["decisions(normal.seen)"] : []),
     ...(model === "TerminalFlow" ? ["transitions(normal.seen)"] : []),
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
+    ...(model === "Permissions" ? ["replyCases"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
-    ...(model === "AnswerOwnership" ? ["reachable(normal.seen)"] : []),
+    ...(model === "AnswerOwnership"
+      ? ["reachable(normal.seen)", "replayCases"]
+      : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
     ...(model === "LanguageServer" ? ["reachable(normal.seen)"] : []),
@@ -236,17 +245,23 @@ async function verify(model: keyof typeof models) {
       "言語サーバーの成功・失効経路が不足しています",
     );
   if (model === "GitHubDelivery") {
-    const rows = z.array(z.tuple([z.boolean(), z.boolean(), z.boolean()]));
-    const [recovery, decisions] = z
-      .tuple([rows.length(4), rows.length(3)])
-      .parse(JSON.parse(result.join("\n")));
+    assert.equal(
+      result.shift(),
+      "true",
+      "確認記録を早期に消す故障が再起動後の重複送信に至りません",
+    );
+    const recovery = z
+      .array(z.tuple([z.boolean(), z.boolean(), z.boolean()]))
+      .length(4)
+      .parse(
+        JSON.parse(quintLines(`${spec}::${model}`, "recoveryCases").join("\n")),
+      );
     for (const [applied, same, clear] of recovery)
       assert.equal(
         shouldClearDraft(applied, "sent", same ? "sent" : "edited"),
         clear,
       );
-    for (const [active, uncertain, allowed] of decisions)
-      assert.equal(canExecute(active, uncertain), allowed);
+    await replayGitHubDelivery(JSON.parse(result.join("\n")));
   } else if (model === "Provider") {
     const cases = z
       .array(z.tuple([z.enum(["codex", "claude"]), z.string(), z.string()]))
@@ -308,11 +323,16 @@ async function verify(model: keyof typeof models) {
         { clearDraft, followLatest },
       );
     logger.info("送信完了時の下書き・閲覧位置の16通りでQuintと実装が一致");
-  } else if (model === "TerminalFlow")
+  } else if (model === "Permissions")
+    replayPermissions(JSON.parse(result.join("\n")));
+  else if (model === "TerminalFlow")
     replayTerminalFlow(JSON.parse(result.join("\n")));
   else if (model === "ReviewAnchor")
     await replayReviewAnchors(JSON.parse(result.join("\n")));
-  else if (model === "Recovery" || model === "AnswerOwnership")
+  else if (model === "AnswerOwnership") {
+    assert.equal(result.shift(), "true", "承認の必須シナリオに到達できません");
+    await replayAnswerOwnership(JSON.parse(result.join("\n")));
+  } else if (model === "Recovery")
     assert.deepEqual(
       result,
       ["true"],

@@ -21,6 +21,57 @@ jobs:
           fail-on-severity: high
           fail-on-scopes: runtime, development, unknown
           comment-summary-in-pr: never
+  test-quality:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Verify workflow and package manager pins before bootstrap
+        run: node scripts/supply-chain.ts
+      - name: Enable the digest-pinned pnpm
+        run: |
+          corepack enable pnpm
+          corepack install
+          pnpm --version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run check:deps
+      - name: Rebuild the approved PTY binding with local headers
+        env:
+          pnpm_config_offline: "true"
+        run: |
+          npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          export npm_config_nodedir
+          test -f "$npm_config_nodedir/include/node/node.h"
+          pnpm rebuild node-pty
+      - name: Use the runner's JDK and browser
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "CHROMIUM_CHANNEL=chrome" >> "$GITHUB_ENV"
+      - run: pnpm run test:coverage
+      - run: pnpm run test:mutation
+        timeout-minutes: 10
+      - name: 変異ごとの判定を集計する
+        run: |
+          jq -r '[.files[].mutants[].status] | group_by(.)[] | "\(first) \(length)"' reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/check-mutation.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: test-quality
+          path: |
+            coverage/
+            reports/mutation/
+          if-no-files-found: error
   linux:
     runs-on: ubuntu-24.04
     permissions:
@@ -65,13 +116,14 @@ jobs:
       - run: pnpm run check
       - run: pnpm run lint
       - run: pnpm run format:check
-      - run: pnpm test
       - run: bash test/publish-linux.sh
-      - name: Fuzz Codex frames and messages with V8 coverage
+      - name: Fuzz Codex and Claude Code frames and messages with V8 coverage
         timeout-minutes: 3
         run: pnpm run fuzz
       - run: pnpm run build
       - run: pnpm run e2e
+        env:
+          GROVE_LCOV_VITEST_PROJECT: ${{ github.workspace }}
       - name: Search 100,000 files and 10,000 messages in Chromium
         run: pnpm run perf:search-scale
       - run: xvfb-run -a node test/native.ts --no-sandbox --disable-gpu
@@ -169,7 +221,7 @@ jobs:
       - run: test -x result/bin/grove && test -s result/share/applications/grove.desktop
   publish:
     if: github.event_name == 'push'
-    needs: [linux, nix]
+    needs: [linux, nix, test-quality]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -149,3 +149,49 @@ it("主キー索引の照合順序を、暗黙の参照先と子行の表示順�
     parent: { kind: "found", table: { rows: [["2"]] } },
   });
 });
+
+it("表示できない親テーブルや選択範囲にない子行から親行を返さない", async ({
+  onTestFinished,
+}) => {
+  const sqlite = await init();
+  const database = new sqlite.Database();
+  onTestFinished(() => database.close());
+  const columns = Array.from({ length: 25 }, (_, index) => "c" + index).join(
+    ", ",
+  );
+  database.exec(`
+    CREATE TABLE parent (id INTEGER PRIMARY KEY, computed AS (id + 1) VIRTUAL UNIQUE);
+    CREATE VIEW parent_view AS SELECT id FROM parent;
+    CREATE TABLE view_child (parent_id REFERENCES parent_view(id));
+    CREATE TABLE generated_child (parent_id REFERENCES parent(computed));
+    CREATE TABLE noPrimaryKey (id);
+    CREATE TABLE implicit_child (parent_id REFERENCES noPrimaryKey);
+    CREATE TABLE absent_column (parent_id REFERENCES parent(nonexistent));
+    CREATE TABLE valid_child (parent_id REFERENCES parent(id));
+    CREATE TABLE wide_parent (${columns}, PRIMARY KEY (${columns}));
+    CREATE TABLE wide_child (${columns}, FOREIGN KEY (${columns}) REFERENCES wide_parent);
+    INSERT INTO parent(id) VALUES (1);
+    INSERT INTO valid_child VALUES (1);
+  `);
+  const { names } = readTables(database);
+  const lookup = (child: string, rowIndex = 0, keyIndex = 0) =>
+    readParentRow(database, {
+      tableIndex: names.indexOf(child),
+      rowIndex,
+      keyIndex,
+    });
+  expect(lookup("view_child")).toEqual({ kind: "unsupportedKey" });
+  expect(lookup("generated_child")).toEqual({ kind: "unsupportedKey" });
+  expect(lookup("implicit_child")).toEqual({ kind: "invalidKey" });
+  expect(lookup("absent_column")).toEqual({ kind: "invalidKey" });
+  expect(lookup("wide_child")).toEqual({ kind: "unsupportedKey" });
+  for (const rowIndex of [-1, 0.5, 1, 100]) {
+    expect(lookup("valid_child", rowIndex)).toEqual({ kind: "failed" });
+  }
+  expect(lookup("valid_child", 0, 1)).toEqual({ kind: "failed" });
+  expect(lookup("missing")).toEqual({ kind: "failed" });
+  expect(lookup("valid_child")).toMatchObject({
+    kind: "found",
+    table: { rows: [["1"]] },
+  });
+});

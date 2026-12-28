@@ -5,9 +5,11 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../test/deferred.ts";
 import { RunTasks } from "./RunTasks.tsx";
 
 const report =
@@ -23,6 +25,8 @@ const props = { id: "first", repo: "repo", busy: false, done: () => {} };
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -98,6 +102,11 @@ it("開いたファイルだけの分岐を表示し、次のページから末�
   fireEvent.click(screen.getByRole("button", { name: "次の分岐ページ" }));
   expect(screen.getByRole("row", { name: "21 1 / 2" })).toBeTruthy();
   expect(screen.queryByRole("row", { name: "1 1 / 2" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "前の分岐ページ" }));
+  expect(screen.getByRole("row", { name: "1 1 / 2" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: "21 1 / 2" })).toBeNull();
+  fireEvent.click(totals);
+  await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
 });
 
 it("集約レポートのグループを階層の位置で識別できる", async () => {
@@ -208,6 +217,10 @@ it("2ページ目とファイル名の絞り込みで末尾の記録にも到達
   expect(screen.queryByText("module-20.ts")).toBeNull();
   fireEvent.click(next);
   expect(screen.getByText("module-20.ts")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "前のページ" }));
+  expect(screen.getByText("module-0.ts")).toBeTruthy();
+  expect(screen.queryByText("module-20.ts")).toBeNull();
+  fireEvent.click(next);
   fireEvent.change(
     screen.getByRole("textbox", { name: "ファイル名で絞り込む" }),
     {
@@ -216,6 +229,78 @@ it("2ページ目とファイル名の絞り込みで末尾の記録にも到達
   );
   expect(screen.getByText("module-4.ts")).toBeTruthy();
   expect(screen.queryByText("module-20.ts")).toBeNull();
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "ファイル名で絞り込む" }),
+    {
+      target: { value: "not recorded" },
+    },
+  );
+  expect(screen.getByText("一致するファイルがありません。")).toBeTruthy();
+  expect(screen.queryByText("module-4.ts")).toBeNull();
+});
+
+it("記録のないファイルと対象ファイルのないレポートを区別する", async () => {
+  const invoke = vi.fn(async (key: string, _id: string, path?: string) => {
+    if (key === "jobs") return [];
+    if (path === "coverage/lcov.info")
+      return "SF:totals.mjs\nLF:0\nLH:0\nend_of_record\n";
+    if (path === "target/jacoco.xml") return '<report name="Empty"/>';
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  const load = screen.getByRole("button", { name: "レポートを読み込む" });
+  fireEvent.click(load);
+  expect(await screen.findByText("行の計測記録なし")).toBeTruthy();
+  expect(screen.getByText("totals.mjs")).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "レポートのパス" }), {
+    target: { value: "target/jacoco.xml" },
+  });
+  fireEvent.click(load);
+  expect(
+    await screen.findByText("ソースファイルの記録がありません。"),
+  ).toBeTruthy();
+  expect(screen.queryByText("totals.mjs")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("カバレッジを読込中は重複送信せず、読込エラーからパスを直して再試行できる", async () => {
+  const unavailable = deferred<Error>();
+  const invoke = vi.fn(async (key: string, _id: string, path?: string) => {
+    if (key === "jobs") return [];
+    if (path === "coverage/lcov.info") throw await unavailable.promise;
+    if (path === "actual.info") return report;
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "カバレッジレポート" }));
+  const path = screen.getByRole("textbox", { name: "レポートのパス" });
+  const load = screen.getByRole("button", { name: "レポートを読み込む" });
+  const form = load.closest("form")!;
+  fireEvent.change(path, { target: { value: "" } });
+  fireEvent.submit(form);
+  expect(invoke.mock.calls.filter(([command]) => command === "read")).toEqual(
+    [],
+  );
+  fireEvent.change(path, { target: { value: "coverage/lcov.info" } });
+  fireEvent.click(load);
+  expect(screen.getByText("読み込み中…")).toBeTruthy();
+  expect(path).toHaveProperty("readOnly", true);
+  fireEvent.submit(form);
+  expect(invoke.mock.calls.filter(([command]) => command === "read")).toEqual([
+    ["read", "first", "coverage/lcov.info"],
+  ]);
+  await act(async () => unavailable.resolve(new Error("file missing")));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "作業ツリー内のパスを確認してください",
+  );
+  fireEvent.change(path, { target: { value: "./actual.info" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(load);
+  expect(await screen.findByText("totals.mjs")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("read", "first", "actual.info");
 });
 
 it("作業先を切り替えると選択を解除し、手順から元の作業先を選び直せる", async () => {
@@ -262,6 +347,93 @@ it("作業先を切り替えると選択を解除し、手順から元の作業�
     "first",
     "current",
   );
+});
+
+it("セットアップ手順を並べ替えて再度開け、定義が変わった手順は実行できない", async () => {
+  const install = { key: "install", group: "npm", command: "npm run install" };
+  const test = { key: "test", group: "npm", command: "npm run test" };
+  let discovered = [install, test];
+  const invoke = vi.fn(async (operation: string) => {
+    if (operation === "jobs") return discovered;
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("grove", { invoke });
+  const first = render(<RunTasks {...props} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "npm npm run install" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "手順に追加 npm run install" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "npm npm run test" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "手順に追加 npm run test" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "上へ npm run test" }));
+  expect(screen.getByRole("button", { name: "1. npm run test" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "2. npm run install" }),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("jobs", "first");
+  first.unmount();
+
+  discovered = [{ ...install, command: "npm run prepare" }, test];
+  render(<RunTasks {...props} id="second" />);
+  expect(
+    await screen.findByRole("button", { name: "1. npm run test" }),
+  ).toHaveProperty("disabled", false);
+  const unavailable = screen.getByRole("button", {
+    name: "2. npm run install",
+  });
+  expect(unavailable).toHaveProperty("disabled", true);
+  expect(screen.getByText(/タスクが消えたか定義が変わりました/)).toBeTruthy();
+  fireEvent.click(unavailable);
+  expect(screen.queryByRole("button", { name: /^実行する$/ })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "手順から外す npm run install" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: /2\. npm run install/ }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "1. npm run test" })).toBeTruthy();
+  expect(invoke.mock.calls).toEqual([
+    ["jobs", "first"],
+    ["jobs", "second"],
+  ]);
+});
+
+it("未保存の実行要求の応答が遅れても、閉じたダイアログの完了処理を呼ばない", async () => {
+  const accepted = deferred<void>();
+  const invoke = vi.fn(async (operation: string) => {
+    if (operation === "jobs")
+      return [
+        {
+          key: "test",
+          group: "npm",
+          command: "npm run test",
+          script: "node --test",
+        },
+      ];
+    if (operation === "run") return accepted.promise;
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("grove", { invoke });
+  const done = vi.fn();
+  const view = render(<RunTasks {...props} done={done} busy />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "npm npm run test" }),
+  );
+  expect(screen.getByText(/node --test/)).toBeTruthy();
+  const disabled = screen.getByRole("button", { name: "現在は実行できません" });
+  expect(disabled).toHaveProperty("disabled", true);
+  fireEvent.click(disabled);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("jobs", "first");
+  view.rerender(<RunTasks {...props} done={done} />);
+  fireEvent.click(screen.getByRole("button", { name: "実行する" }));
+  expect(invoke).toHaveBeenLastCalledWith("run", "first", "", [], "test");
+  view.unmount();
+  await act(async () => accepted.resolve());
+  expect(done).not.toHaveBeenCalled();
 });
 
 it("Gradle の依存関係は入力後の確認を経て選んだ作業先で実行する", async () => {
@@ -312,5 +484,106 @@ it("Gradle の依存関係は入力後の確認を経て選んだ作業先で実
     "runGradleDependencies",
     "first",
     "confirmation-id",
+  );
+});
+
+it("Gradle の確認が返る前に作業先を変えたら古い確認を破棄し、新しい作業先の条件で確認する", async () => {
+  const rootJob = { key: "root", group: "Gradle", command: "./gradlew tasks" };
+  const moduleJob = {
+    key: "module",
+    group: "Gradle",
+    command: "../gradlew tasks",
+    modulePath: "app",
+  };
+  const rootPreview = {
+    job: rootJob,
+    cwd: "/worktrees/original",
+    tree: "original",
+    confirmation: "old-confirmation",
+  };
+  const pending = deferred<typeof rootPreview>();
+  const invoke = vi.fn(async (key: string, ...args: unknown[]) => {
+    if (key === "jobs") return [rootJob, moduleJob];
+    if (key === "previewGradleDependencies") {
+      if (!(args[1] as { modulePath?: string }).modulePath)
+        return pending.promise;
+      return {
+        job: moduleJob,
+        cwd: "/worktrees/current",
+        tree: "current",
+        confirmation: "new-confirmation",
+      };
+    }
+    if (key === "cancelGradleConfirmation") return;
+    if (key === "runGradleDependencies") throw new Error("IPC interrupted");
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("grove", { invoke });
+  const done = vi.fn();
+  render(<RunTasks {...props} done={done} />);
+  const directory = await screen.findByRole("combobox", { name: "作業先" });
+  const open = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Gradle の依存関係" }));
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  fireEvent.change(directory, { target: { value: "app" } });
+  open();
+  await act(async () => pending.resolve(rootPreview));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelGradleConfirmation",
+    "first",
+    "old-confirmation",
+  );
+  expect(screen.queryByText("/worktrees/original")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Gradle を実行する" }),
+  ).toBeNull();
+
+  const configuration = screen.getByRole("textbox", { name: "Configuration" });
+  const dependency = screen.getByRole("textbox", { name: "依存関係" });
+  expect(
+    fireEvent.keyDown(configuration, { key: "Enter", isComposing: true }),
+  ).toBe(false);
+  expect(
+    fireEvent.keyDown(dependency, { key: "Enter", isComposing: false }),
+  ).toBe(true);
+  fireEvent.change(dependency, { target: { value: " demo:common " } });
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Configuration も入力してください。",
+  );
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelGradleConfirmation",
+    "first",
+    "old-confirmation",
+  );
+
+  fireEvent.change(configuration, { target: { value: " runtimeClasspath " } });
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  expect(await screen.findByText("/worktrees/current")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith(
+    "previewGradleDependencies",
+    "first",
+    {
+      modulePath: "app",
+      configuration: "runtimeClasspath",
+      dependency: "demo:common",
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Gradle を実行する" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "履歴で実行状況を確認してください。",
+  );
+  expect(
+    screen.queryByRole("button", { name: "Gradle を実行する" }),
+  ).toBeNull();
+  expect(done).not.toHaveBeenCalled();
+  expect(
+    invoke.mock.calls.filter(([key]) => key === "runGradleDependencies"),
+  ).toEqual([["runGradleDependencies", "first", "new-confirmation"]]);
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelGradleConfirmation",
+    "first",
+    "new-confirmation",
   );
 });

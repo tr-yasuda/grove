@@ -248,6 +248,19 @@ async function syncDirectory(parent: FileHandle) {
   }
 }
 
+export async function confirmRenameDurability(file: string) {
+  if (process.platform !== "linux") return;
+  const parent = await open(
+    dirname(file),
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    await syncDirectory(parent);
+  } finally {
+    await parent.close();
+  }
+}
+
 function changedBeforeSave() {
   return Error(
     "ファイルが外部で変更されました。編集内容をコピーして開き直し、変更を確認してください。",

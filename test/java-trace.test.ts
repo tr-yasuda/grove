@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -51,6 +52,16 @@ it("同名クラスの候補をコミットに固定し、名前付きモジュ�
   git("rm", billing);
   git(...testGitIdentity, "commit", "-qm", "Remove billing source");
   const head = git("rev-parse", "HEAD");
+  const trace = javaTraceApi(async () => repository);
+
+  await expect(
+    trace.javaTraceSource("session", "older-source", commit, billing),
+  ).resolves.toBe("package example; class Invoice {}\n");
+  await expect(
+    trace.javaTraceSource("session", "deleted-source", head, billing),
+  ).rejects.toThrow(
+    errorWithMessage("指定したコミットにファイルがありません。"),
+  );
 
   expect(
     await findJavaTraceSources(repository, commit, sourceTail, "billing.core"),

@@ -1,0 +1,1196 @@
+// @vitest-environment jsdom
+import type {
+  CancellationToken,
+  Position,
+  editor,
+  languages,
+} from "monaco-editor/editor/editor.api.js";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type {
+  ConnectionStatus,
+  LanguageServerConfig,
+  LanguageResult,
+  Snapshot,
+} from "../../../src/modules/lsp/contracts.ts";
+import { deferred } from "../../../test/deferred.ts";
+import type { OpenEditorLocation } from "./FileEditor.tsx";
+import { useLanguageServer } from "./LanguageServer.tsx";
+
+const monaco = vi.hoisted(() => ({
+  markers: vi.fn(),
+  completion:
+    vi.fn<
+      (
+        selector: languages.LanguageSelector,
+        provider: languages.CompletionItemProvider,
+      ) => { dispose: () => void }
+    >(),
+  hover:
+    vi.fn<
+      (
+        selector: languages.LanguageSelector,
+        provider: languages.HoverProvider,
+      ) => { dispose: () => void }
+    >(),
+}));
+
+vi.mock("monaco-editor/editor/editor.api.js", () => ({
+  editor: { setModelMarkers: monaco.markers },
+  languages: {
+    registerCompletionItemProvider: monaco.completion,
+    registerHoverProvider: monaco.hover,
+    CompletionItemKind: { Text: 18 },
+    CompletionItemInsertTextRule: { KeepWhitespace: 1 },
+  },
+  MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
+}));
+
+const config: LanguageServerConfig = {
+  executable: "/test/bin/gopls",
+  args: [],
+  language: "go",
+  suffix: ".go",
+};
+const preview = { token: "launch-1", cwd: "/test/worktree", config };
+const connected: ConnectionStatus = {
+  state: "connected",
+  id: "go-server",
+  cwd: preview.cwd,
+  config,
+  features: ["definition", "references", "completion", "hover"],
+};
+const range = {
+  start: { line: 2, character: 4 },
+  end: { line: 2, character: 11 },
+};
+const source = "package demo\n\nvar _ = Missing\n";
+const click = async (
+  name: string,
+  area: Pick<typeof screen, "getByRole"> = screen,
+) =>
+  act(async () => {
+    fireEvent.click(area.getByRole("button", { name }));
+  });
+const advance = async (milliseconds: number) =>
+  act(() => vi.advanceTimersByTimeAsync(milliseconds));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  monaco.completion.mockReturnValue({ dispose: vi.fn() });
+  monaco.hover.mockReturnValue({ dispose: vi.fn() });
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+});
+
+function openEditor({
+  session,
+  path = "main.go",
+  editable = true,
+  initialStatus,
+  replies = {},
+}: {
+  session: string;
+  path?: string;
+  editable?: boolean;
+  initialStatus?: ConnectionStatus;
+  replies?: Record<string, (...args: unknown[]) => unknown>;
+}) {
+  let status = initialStatus;
+  const invoke = vi.fn(async (name: string, ...args: unknown[]) => {
+    if (replies[name]) return replies[name](...args);
+    switch (name) {
+      case "languageServerStatus":
+        return status;
+      case "languageServerPrepare":
+        return preview;
+      case "languageServerStart":
+        status = connected;
+        return status;
+      case "languageServerStop":
+        status = undefined;
+        return true;
+      case "languageServerSync":
+        return "synced";
+      default:
+        return undefined;
+    }
+  });
+  vi.stubGlobal("grove", { invoke, on: () => () => {} });
+
+  let editorText = source;
+  let version = 1;
+  const listeners = new Set<() => void>();
+  const MonacoModel = {
+    uri: { scheme: "file" },
+    getLanguageId: () => "go",
+    getVersionId: () => version,
+    getValueLength: () => editorText.length,
+    getValue: () => editorText,
+    getWordUntilPosition: () => ({ startColumn: 9 }),
+    isDisposed: () => false,
+    onDidChangeContent: (listener: () => void) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+  };
+  const model = MonacoModel as unknown as editor.ITextModel;
+  const editorPane = {
+    getModel: () => model,
+    getPosition: () => ({ lineNumber: 3, column: 10 }),
+    setPosition: vi.fn(),
+    revealPositionInCenterIfOutsideViewport: vi.fn(),
+    focus: vi.fn(),
+    getAction: vi.fn(() => ({ run: completionAction })),
+    inComposition: false,
+  };
+  const completionAction = vi.fn();
+  const pane = {
+    current: editorPane as unknown as editor.IStandaloneCodeEditor,
+  };
+  const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(true);
+  let save: ((model: editor.ITextModel, version: number) => void) | undefined;
+  function EditorHarness() {
+    const tools = useLanguageServer(
+      session,
+      path,
+      "go",
+      editable,
+      pane,
+      openLocation,
+    );
+    save = tools.saved;
+    return (
+      <>
+        {tools.toolbar}
+        {tools.panel}
+        {tools.dialog}
+      </>
+    );
+  }
+  const view = render(<EditorHarness />);
+  return {
+    view,
+    invoke,
+    model,
+    editorPane,
+    openLocation,
+    completionAction,
+    edit(text: string) {
+      act(() => {
+        editorText = text;
+        version++;
+        for (const listener of listeners) listener();
+      });
+    },
+    saved(savedVersion = version) {
+      act(() => save?.(model, savedVersion));
+    },
+  };
+}
+
+async function reviewLaunch() {
+  await click("言語サーバーを設定");
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: config.executable },
+    },
+  );
+  await click("実行内容を確認");
+}
+
+it("作業ツリーと実行内容を確認してから起動し、停止後はもう一度確認する", async () => {
+  const { invoke, editorPane } = openEditor({ session: "approval" });
+  await click("言語サーバー");
+  expect(screen.getByText("未接続")).toBeTruthy();
+
+  await reviewLaunch();
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText(preview.cwd)).toBeTruthy();
+  expect(confirmation.getByText(config.executable)).toBeTruthy();
+  expect(confirmation.getByText(/未保存の分も含めて送ります/)).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "approval",
+    config,
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "languageServerStart",
+    expect.anything(),
+    expect.anything(),
+  );
+
+  await click("キャンセル", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelPrepare",
+    "approval",
+    preview.token,
+  );
+  await reviewLaunch();
+  await click("標準入出力で起動");
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "approval",
+    preview.token,
+  );
+  expect(screen.getByText("接続済み")).toBeTruthy();
+  await click("言語サーバーを停止");
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStop",
+    "approval",
+    connected.id,
+  );
+  expect(screen.getByText("未接続")).toBeTruthy();
+
+  await click("言語サーバーを設定");
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", {
+      name: "実行ファイルの絶対パス",
+    }).value,
+  ).toBe(config.executable);
+  expect(screen.queryByRole("button", { name: "標準入出力で起動" })).toBeNull();
+  await click("キャンセル");
+  await click("言語サーバー");
+  expect(editorPane.focus).toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "言語サーバー" })).toBeNull();
+});
+
+it("閉じた確認画面に後から届いた起動許可を破棄する", async () => {
+  const pending = deferred<typeof preview>();
+  const { invoke } = openEditor({
+    session: "cancel-prepare",
+    replies: { languageServerPrepare: () => pending.promise },
+  });
+  await click("言語サーバー");
+  await reviewLaunch();
+  await click("キャンセル");
+  await act(() => pending.resolve(preview));
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelPrepare",
+    "cancel-prepare",
+    preview.token,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    invoke.mock.calls.some(([name]) => name === "languageServerStart"),
+  ).toBe(false);
+});
+
+it("文字列以外の起動引数を拒否し、修正後は確認画面で実行内容を照合できる", async () => {
+  const requested = {
+    executable: "/test/bin/server",
+    args: ["--module", "注文受付", '--quoted="line"'],
+    language: "custom-go",
+    suffix: ".query.go",
+  };
+  const confirmation = deferred<typeof preview>();
+  const { invoke } = openEditor({
+    session: "custom-schema",
+    replies: { languageServerPrepare: () => confirmation.promise },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const fields = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  const change = (label: string, value: string) =>
+    fireEvent.change(fields.getByRole("textbox", { name: label }), {
+      target: { value },
+    });
+  change("実行ファイルの絶対パス", requested.executable);
+  change("LSP 言語 ID", requested.language);
+  change("ファイル名の末尾", requested.suffix);
+
+  for (const invalid of [
+    '["--module"',
+    '{"module":"orders"}',
+    '["--module",7]',
+  ]) {
+    change("引数（JSON 文字列の配列）", invalid);
+    await click("実行内容を確認", fields);
+    expect(fields.getByRole("alert").textContent).toContain(
+      '引数は ["引数1", "引数2"] の形式で入力してください。',
+    );
+  }
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "languageServerPrepare"),
+  ).toEqual([]);
+
+  change("引数（JSON 文字列の配列）", JSON.stringify(requested.args));
+  await click("実行内容を確認", fields);
+  expect(fields.queryByRole("alert")).toBeNull();
+  expect(
+    fields.getByRole<HTMLInputElement>("textbox", {
+      name: "実行ファイルの絶対パス",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "languageServerPrepare"),
+  ).toEqual([["languageServerPrepare", "custom-schema", requested]]);
+
+  await act(() => confirmation.resolve({ ...preview, config: requested }));
+  const reviewed = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  for (const value of [
+    requested.executable,
+    JSON.stringify(requested.args),
+    requested.language,
+    requested.suffix,
+  ]) {
+    expect(reviewed.getByText(value).textContent).toBe(value);
+  }
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "languageServerStart"),
+  ).toEqual([]);
+  await click("標準入出力で起動", reviewed);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "custom-schema",
+    "launch-1",
+  );
+});
+
+it("起動内容を確認できない場合と起動に失敗した場合に再確認できる", async () => {
+  const prepare = vi
+    .fn()
+    .mockRejectedValueOnce(Error("missing"))
+    .mockResolvedValue(preview);
+  const { invoke } = openEditor({
+    session: "launch-error",
+    replies: {
+      languageServerPrepare: prepare,
+      languageServerStart: () => Promise.reject(Error("unavailable")),
+    },
+  });
+  await click("言語サーバー");
+  await reviewLaunch();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "起動内容を確認できません。",
+  );
+  await click("実行内容を確認");
+  await click("標準入出力で起動");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "起動できませんでした。",
+  );
+  await click("言語サーバーを設定");
+  expect(screen.getByRole("button", { name: "実行内容を確認" })).toBeTruthy();
+  expect(
+    invoke.mock.calls.filter(([name]) => name === "languageServerStart"),
+  ).toHaveLength(1);
+});
+
+it.each([
+  ["changed", "作業ツリーまたは実行ファイルが変わりました。"],
+  ["unsupported", "このサーバーは UTF-16 または文書同期に対応していません。"],
+  ["protocol", "言語サーバーとの通信に失敗しました。"],
+  ["timeout", "言語サーバーの初期化が時間切れになりました。"],
+  ["ended", "言語サーバーが終了しました。"],
+] as const)(
+  "接続が %s で終了すると原因を示して設定を開き直せる",
+  async (reason, message) => {
+    openEditor({
+      session: reason,
+      initialStatus: { ...connected, state: "failed", reason },
+    });
+    await click("言語サーバー");
+    expect(screen.getByRole("status").textContent).toContain(message);
+    expect(
+      screen.getByRole("button", { name: "言語サーバーを設定" }),
+    ).toBeTruthy();
+  },
+);
+
+it("対象外のファイルや読み取り専用の画面はサーバーと同期しない", async () => {
+  const { invoke, view } = openEditor({
+    session: "mismatch",
+    path: "README.md",
+    initialStatus: connected,
+  });
+  await click("言語サーバー");
+  await advance(0);
+  expect(screen.getByText("対象は .go ファイルです。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "定義を検索" })).toBeNull();
+  expect(
+    invoke.mock.calls.some(([name]) => name === "languageServerSync"),
+  ).toBe(false);
+  view.unmount();
+
+  const readonly = openEditor({
+    session: "readonly",
+    editable: false,
+    initialStatus: connected,
+  });
+  expect(screen.queryByRole("button", { name: "言語サーバー" })).toBeNull();
+  expect(readonly.invoke).not.toHaveBeenCalled();
+});
+
+it("未保存の本文を同期し、最新版の診断から正しい位置に移動する", async () => {
+  const oldReply = deferred<unknown>();
+  const diagnostics = vi
+    .fn()
+    .mockReturnValueOnce(oldReply.promise)
+    .mockResolvedValueOnce({ revision: 1, state: { kind: "unversioned" } })
+    .mockResolvedValueOnce({
+      revision: 2,
+      state: {
+        kind: "results",
+        total: 1,
+        issues: [{ range, severity: 1, message: "Missing is undefined" }],
+      },
+    });
+  const state = openEditor({
+    session: "diagnostics",
+    initialStatus: connected,
+    replies: { languageServerDiagnostics: diagnostics },
+  });
+  await click("言語サーバー");
+  await advance(0);
+  const draft = source + "// 未保存\n";
+  state.edit(draft);
+  await advance(180);
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerSync",
+    "diagnostics",
+    connected.id,
+    expect.objectContaining({ text: draft, version: 2 }),
+  );
+  await act(() =>
+    oldReply.resolve({
+      revision: 99,
+      state: {
+        kind: "results",
+        total: 1,
+        issues: [{ range, severity: 2, message: "旧版の診断" }],
+      },
+    }),
+  );
+  expect(screen.queryByRole("button", { name: /旧版の診断/ })).toBeNull();
+  expect(screen.getByText("現在の本文の診断を待っています。")).toBeTruthy();
+  await advance(500);
+  expect(
+    screen.getByText("サーバーが診断に本文の版を付けていません。"),
+  ).toBeTruthy();
+  await advance(500);
+  expect(screen.getByText("診断 1 件")).toBeTruthy();
+  await click("3:5 Missing is undefined");
+  expect(state.editorPane.setPosition).toHaveBeenCalledWith({
+    lineNumber: 3,
+    column: 5,
+  });
+  expect(state.editorPane.focus).toHaveBeenCalled();
+  expect(monaco.markers).toHaveBeenLastCalledWith(
+    state.model,
+    expect.any(String),
+    [expect.objectContaining({ message: "Missing is undefined" })],
+  );
+
+  state.saved(1);
+  expect(
+    state.invoke.mock.calls.some(([name]) => name === "languageServerSaved"),
+  ).toBe(false);
+  state.saved(2);
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerSaved",
+    "diagnostics",
+    connected.id,
+    expect.objectContaining({ text: draft, version: 2 }),
+  );
+  state.edit("package demo\n");
+  expect(
+    screen.queryByRole("button", { name: /Missing is undefined/ }),
+  ).toBeNull();
+  expect(monaco.markers).toHaveBeenLastCalledWith(
+    state.model,
+    expect.any(String),
+    [],
+  );
+});
+
+it.each([
+  ["UTF-16 の長さが上限を超える", "a".repeat(1024 * 1024 + 1)],
+  ["UTF-8 に変換した長さが上限を超える", "あ".repeat(350_000)],
+  ["単独のサロゲートを含む", "package demo\n\ud800"],
+  ["NUL を含む", "package demo\n\0"],
+])(
+  "本文が%sときに同期を止め、編集中の本文を修正すると再開する",
+  async (_reason, rejectedText) => {
+    const state = openEditor({
+      session: "buffer-limit",
+      initialStatus: connected,
+    });
+    await click("言語サーバー");
+    await advance(0);
+    state.invoke.mockClear();
+    state.edit(rejectedText);
+    await advance(180);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "1 MiB 以下の UTF-8",
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "定義を検索" })
+        .disabled,
+    ).toBe(true);
+    expect(
+      state.invoke.mock.calls.some(([name]) => name === "languageServerSync"),
+    ).toBe(false);
+    expect(state.invoke).toHaveBeenCalledWith(
+      "languageServerClose",
+      "buffer-limit",
+      connected.id,
+      expect.any(Number),
+    );
+    state.edit(source);
+    await advance(180);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(state.invoke).toHaveBeenCalledWith(
+      "languageServerSync",
+      "buffer-limit",
+      connected.id,
+      expect.objectContaining({ text: source }),
+    );
+  },
+);
+
+it("サーバーの機能に合わせて操作を有効にし、定義の要求には現在の本文と位置を送る", async () => {
+  const result = deferred<LanguageResult>();
+  const state = openEditor({
+    session: "definitions",
+    initialStatus: { ...connected, features: ["definition"] },
+    replies: { languageServerQuery: () => result.promise },
+  });
+  await click("言語サーバー");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "補完を表示" })
+      .disabled,
+  ).toBe(true);
+  expect(screen.getByText(/サーバーが未対応 · 参照を検索/)).toBeTruthy();
+  await click("定義を検索");
+  expect(screen.getByText("応答を待っています…")).toBeTruthy();
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerQuery",
+    "definitions",
+    connected.id,
+    expect.objectContaining({ path: "main.go", text: source }),
+    "definition",
+    { line: 2, character: 9 },
+    expect.any(String),
+  );
+  await act(() =>
+    result.resolve({
+      kind: "definition",
+      targets: [
+        { path: "main.go", range },
+        { path: "shared.go", range, version: "shared-rev" },
+      ],
+      changed: true,
+      excluded: true,
+    }),
+  );
+  expect(
+    screen.getByText(/検索中に移動先のファイルが変わりました/),
+  ).toBeTruthy();
+  expect(screen.getByText("一部の移動先を表示できません。")).toBeTruthy();
+  await click("main.go:3:5");
+  expect(state.editorPane.setPosition).toHaveBeenCalledWith({
+    lineNumber: 3,
+    column: 5,
+  });
+
+  const rejectedMove =
+    "編集中のファイルを保存してから、もう一度検索してください。";
+  state.openLocation.mockImplementationOnce(
+    async (_location, _prepare, _signal, fail) => {
+      fail?.(rejectedMove);
+      return false;
+    },
+  );
+  await click("shared.go:3:5");
+  expect(screen.getByRole("alert").textContent).toBe(rejectedMove);
+  expect(state.openLocation).toHaveBeenCalledWith(
+    {
+      session: "definitions",
+      path: "shared.go",
+      line: 3,
+      column: 5,
+      version: "shared-rev",
+    },
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  state.openLocation.mockRejectedValueOnce(Error("read error"));
+  await click("shared.go:3:5");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "ファイルを読み込めませんでした。",
+  );
+});
+
+it("検索中に編集すると古い結果を表示せず、新しい版で検索をやり直せる", async () => {
+  const previous = deferred<LanguageResult>();
+  const query = vi
+    .fn()
+    .mockReturnValueOnce(previous.promise)
+    .mockResolvedValueOnce({
+      kind: "references",
+      targets: [],
+      excluded: false,
+    });
+  const state = openEditor({
+    session: "edit-query",
+    initialStatus: connected,
+    replies: { languageServerQuery: query },
+  });
+  await click("言語サーバー");
+  await click("参照を検索");
+  state.edit("package newdemo\n");
+  await click("参照を検索");
+  expect(
+    screen.getByText("作業ツリー内に移動先が見つかりませんでした。"),
+  ).toBeTruthy();
+  await act(() =>
+    previous.resolve({
+      kind: "references",
+      targets: [{ path: "old.go", range }],
+      excluded: false,
+    }),
+  );
+  expect(screen.queryByRole("button", { name: /old\.go/ })).toBeNull();
+  expect(
+    screen.getByText("作業ツリー内に移動先が見つかりませんでした。"),
+  ).toBeTruthy();
+});
+
+it.each([
+  [
+    { kind: "hover", text: "Greeting sounds friendly." },
+    "Greeting sounds friendly.",
+  ],
+  [{ kind: "hover" }, "この位置にドキュメントがありません。"],
+  [{ kind: "unsupported" }, "サーバーはこの操作に対応していません。"],
+] as const)("クイックドキュメントの %j を表示する", async (reply, message) => {
+  openEditor({
+    session: "quick-doc",
+    initialStatus: connected,
+    replies: { languageServerQuery: () => reply },
+  });
+  await click("言語サーバー");
+  await click("クイックドキュメント");
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.queryByText("応答を待っています…")).toBeNull();
+});
+
+it("クイックドキュメントで古い版の応答を受け取ったら表示せず、開き直せる", async () => {
+  const pending = deferred<LanguageResult>();
+  const query = vi
+    .fn()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ kind: "hover", text: "Current documentation" });
+  const state = openEditor({
+    session: "stale-quick-doc",
+    initialStatus: connected,
+    replies: { languageServerQuery: query },
+  });
+  await click("言語サーバー");
+  await click("クイックドキュメント");
+  expect(
+    state.invoke.mock.calls.filter(
+      ([method]) => method === "languageServerQuery",
+    ),
+  ).toEqual([
+    [
+      "languageServerQuery",
+      "stale-quick-doc",
+      "go-server",
+      expect.objectContaining({ path: "main.go", text: source }),
+      "hover",
+      { line: 2, character: 9 },
+      expect.any(String),
+    ],
+  ]);
+  expect(screen.getByText("応答を待っています…")).toBeTruthy();
+
+  await act(() => pending.resolve({ kind: "stale" }));
+  expect(screen.queryByLabelText("クイックドキュメント")).toBeNull();
+  expect(screen.queryByText("応答を待っています…")).toBeNull();
+  await click("クイックドキュメント");
+  expect(screen.getByText("Current documentation")).toBeTruthy();
+});
+
+it("通信の失敗時に応答待ちを終え、次の操作を受け付ける", async () => {
+  const query = vi
+    .fn()
+    .mockRejectedValueOnce(Error("disconnected"))
+    .mockResolvedValueOnce({ kind: "hover", text: "Greeting" });
+  openEditor({
+    session: "query-error",
+    initialStatus: connected,
+    replies: { languageServerQuery: query },
+  });
+  await click("言語サーバー");
+  await click("クイックドキュメント");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "言語サーバーから応答を取得できませんでした。",
+  );
+  await click("クイックドキュメント");
+  expect(screen.getByText("Greeting")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("エディターから補完を開き、キャンセルした補完を受信しても候補を表示しない", async () => {
+  const pending = deferred<LanguageResult>();
+  const state = openEditor({
+    session: "completion",
+    initialStatus: connected,
+    replies: { languageServerQuery: () => pending.promise },
+  });
+  await click("言語サーバー");
+  await click("補完を表示");
+  expect(state.editorPane.focus).toHaveBeenCalled();
+  expect(state.completionAction).toHaveBeenCalled();
+  const provider = monaco.completion.mock.calls[0][1];
+  const cancellation = new AbortController();
+  const signal: CancellationToken = {
+    get isCancellationRequested() {
+      return cancellation.signal.aborted;
+    },
+    onCancellationRequested(listener) {
+      const notifyCancellation = () => listener();
+      cancellation.signal.addEventListener("abort", notifyCancellation);
+      return {
+        dispose: () =>
+          cancellation.signal.removeEventListener("abort", notifyCancellation),
+      };
+    },
+  };
+  const completion = provider.provideCompletionItems(
+    state.model,
+    { lineNumber: 3, column: 12 } as Position,
+    { triggerKind: 0 },
+    signal,
+  );
+  const request = state.invoke.mock.calls.find(
+    ([name]) => name === "languageServerQuery",
+  );
+  expect(request).toEqual([
+    "languageServerQuery",
+    "completion",
+    connected.id,
+    expect.objectContaining<Partial<Snapshot>>({ text: source }),
+    "completion",
+    { line: 2, character: 11 },
+    expect.any(String),
+  ]);
+  cancellation.abort();
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "completion",
+    connected.id,
+    request?.at(-1),
+  );
+  pending.resolve({
+    kind: "completion",
+    items: [{ label: "Greeting", text: "Greeting" }],
+  });
+  expect(await completion).toBeUndefined();
+});
+
+it("補完候補の置換範囲を反映し、範囲を持たない候補ではカーソルまでの単語を置き換える", async () => {
+  const state = openEditor({
+    session: "completion-ranges",
+    initialStatus: connected,
+    replies: {
+      languageServerQuery: () => ({
+        kind: "completion",
+        items: [
+          {
+            label: "Report",
+            detail: "Use full report",
+            text: "Report{\n    active: true,\n}",
+            range: {
+              start: { line: 2, character: 4 },
+              end: { line: 2, character: 11 },
+            },
+          },
+          { label: "Result", text: "Result" },
+        ],
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("補完を表示");
+  const provider = monaco.completion.mock.calls[0][1];
+  const signal = {
+    isCancellationRequested: false,
+    onCancellationRequested: () => ({ dispose() {} }),
+  };
+  const position = { lineNumber: 3, column: 12 } as Position;
+  expect(
+    await provider.provideCompletionItems(
+      state.model,
+      position,
+      { triggerKind: 0 },
+      signal,
+    ),
+  ).toMatchObject({
+    suggestions: [
+      {
+        label: "Report",
+        detail: "Use full report",
+        insertText: "Report{\n    active: true,\n}",
+        range: {
+          startLineNumber: 3,
+          endLineNumber: 3,
+          startColumn: 5,
+          endColumn: 12,
+        },
+      },
+      {
+        label: "Result",
+        insertText: "Result",
+        range: {
+          startLineNumber: 3,
+          endLineNumber: 3,
+          startColumn: 9,
+          endColumn: 12,
+        },
+      },
+    ],
+  });
+
+  const otherFile = { ...state.model };
+  expect(
+    await provider.provideCompletionItems(
+      otherFile,
+      position,
+      { triggerKind: 0 },
+      signal,
+    ),
+  ).toBeUndefined();
+  expect(
+    state.invoke.mock.calls.filter(
+      ([method]) => method === "languageServerQuery",
+    ),
+  ).toEqual([
+    [
+      "languageServerQuery",
+      "completion-ranges",
+      "go-server",
+      expect.objectContaining({ path: "main.go", text: source }),
+      "completion",
+      { line: 2, character: 11 },
+      expect.any(String),
+    ],
+  ]);
+});
+
+it("接続状態の再取得で起動中・接続済み・停止中を区別する", async () => {
+  const statuses = vi
+    .fn()
+    .mockRejectedValueOnce(Error("IPC unavailable"))
+    .mockResolvedValueOnce({ ...connected, state: "starting" })
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValueOnce({ ...connected, state: "stopping" })
+    .mockResolvedValueOnce(undefined);
+  openEditor({
+    session: "polling",
+    replies: { languageServerStatus: statuses },
+  });
+  await click("言語サーバー");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "接続状態を確認できません。",
+  );
+  await advance(500);
+  expect(screen.getByText("言語サーバーを起動中…")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "定義を検索" })).toBeNull();
+  await advance(500);
+  expect(screen.getByText("接続済み")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "定義を検索" })
+      .disabled,
+  ).toBe(false);
+  await advance(500);
+  expect(screen.getByText("言語サーバーを停止中…")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "言語サーバーを停止",
+    }).disabled,
+  ).toBe(true);
+  await advance(500);
+  expect(screen.getByText("未接続")).toBeTruthy();
+});
+
+it.each(["接続済みと応答する", "失敗する"])(
+  "停止前の状態問い合わせが停止後に%s場合は、検索操作を再表示しない",
+  async (reply) => {
+    const outdated = deferred<ConnectionStatus>();
+    const status = vi
+      .fn()
+      .mockResolvedValueOnce(connected)
+      .mockReturnValueOnce(
+        outdated.promise.then((result) => {
+          if (reply === "失敗する") throw Error("Old status request failed");
+          return result;
+        }),
+      )
+      .mockResolvedValue(undefined);
+    const { invoke } = openEditor({
+      session: "stop-stale-status",
+      replies: { languageServerStatus: status },
+    });
+    await click("言語サーバー");
+    expect(screen.getByText("接続済み")).toBeTruthy();
+    await advance(500);
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "languageServerStatus"),
+    ).toEqual([
+      ["languageServerStatus", "stop-stale-status"],
+      ["languageServerStatus", "stop-stale-status"],
+    ]);
+
+    await click("言語サーバーを停止");
+    expect(invoke).toHaveBeenCalledWith(
+      "languageServerStop",
+      "stop-stale-status",
+      "go-server",
+    );
+    expect(screen.getByText("未接続")).toBeTruthy();
+    await act(() => outdated.resolve(connected));
+    expect(screen.getByText("未接続")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "定義を検索" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "言語サーバーを設定" }),
+    ).toBeTruthy();
+  },
+);
+
+it("ファイルを閉じると開いていた起動確認の許可を破棄する", async () => {
+  const { invoke, view } = openEditor({ session: "unmount-approval" });
+  await click("言語サーバー");
+  await reviewLaunch();
+  expect(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  ).toBeTruthy();
+  view.unmount();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelPrepare",
+    "unmount-approval",
+    preview.token,
+  );
+});
+
+it("同期を待つ間の連続編集を最後の本文にまとめる", async () => {
+  const firstSync = deferred<string>();
+  const sync = vi
+    .fn()
+    .mockReturnValueOnce(firstSync.promise)
+    .mockResolvedValue("synced");
+  const state = openEditor({
+    session: "queued-sync",
+    initialStatus: connected,
+    replies: { languageServerSync: sync },
+  });
+  await click("言語サーバー");
+  await advance(0);
+  expect(sync).toHaveBeenCalledTimes(1);
+  state.edit("package previous\n");
+  await advance(180);
+  state.edit("package current\n");
+  await advance(180);
+  expect(sync).toHaveBeenCalledTimes(1);
+  await act(() => firstSync.resolve("synced"));
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(sync).toHaveBeenLastCalledWith(
+    "queued-sync",
+    connected.id,
+    expect.objectContaining({ text: "package current\n", version: 3 }),
+  );
+});
+
+it.each(["failed", "IPC unavailable"])(
+  "同期が %s で失敗したファイルでは操作を止め、次に同期できると再開する",
+  async (failure) => {
+    const sync = vi.fn().mockResolvedValue("synced");
+    if (failure === "failed") sync.mockResolvedValueOnce("failed");
+    else sync.mockRejectedValueOnce(Error(failure));
+    const state = openEditor({
+      session: "sync-failure",
+      initialStatus: connected,
+      replies: { languageServerSync: sync },
+    });
+    await click("言語サーバー");
+    await advance(0);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "このファイルを同期できません。",
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "定義を検索" })
+        .disabled,
+    ).toBe(true);
+    state.edit("package recovered\n");
+    await advance(180);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "定義を検索" })
+        .disabled,
+    ).toBe(false);
+  },
+);
+
+it("停止できたか確認できない場合は接続を残し、停止を再試行できる", async () => {
+  const stop = vi
+    .fn()
+    .mockRejectedValueOnce(Error("IPC unavailable"))
+    .mockResolvedValueOnce(true);
+  openEditor({
+    session: "stop-failure",
+    initialStatus: connected,
+    replies: { languageServerStop: stop },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを停止");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "言語サーバーの停止を確認できませんでした。",
+  );
+  expect(screen.getByText("接続済み")).toBeTruthy();
+  await advance(500);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "言語サーバーの停止を確認できませんでした。",
+  );
+  await click("言語サーバーを停止");
+  expect(screen.getByText("未接続")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("編集中の版を送れなかった診断を消し、次の取得で現在の診断を表示する", async () => {
+  const diagnostics = vi
+    .fn()
+    .mockResolvedValueOnce({
+      revision: 1,
+      state: {
+        kind: "results",
+        total: 1,
+        issues: [{ range, severity: 1, message: "First problem" }],
+      },
+    })
+    .mockRejectedValueOnce(Error("Connection interrupted"))
+    .mockResolvedValueOnce({
+      revision: 2,
+      state: {
+        kind: "results",
+        total: 1,
+        issues: [{ range, severity: 2, message: "Current problem" }],
+      },
+    });
+  const state = openEditor({
+    session: "diagnostics-retry",
+    initialStatus: connected,
+    replies: { languageServerDiagnostics: diagnostics },
+  });
+  await click("言語サーバー");
+  expect(
+    screen.getByRole("button", { name: "3:5 First problem" }),
+  ).toBeTruthy();
+  await advance(500);
+  expect(screen.getByText("現在の本文の診断を待っています。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /First problem/ })).toBeNull();
+  expect(monaco.markers).toHaveBeenLastCalledWith(
+    state.model,
+    expect.any(String),
+    [],
+  );
+  await advance(500);
+  expect(
+    screen.getByRole("button", { name: "3:5 Current problem" }),
+  ).toBeTruthy();
+});
+
+it("IME の変換中はサーバーに問い合わせず、確定した本文から検索できる", async () => {
+  const state = openEditor({
+    session: "composition",
+    initialStatus: connected,
+    replies: {
+      languageServerQuery: () => ({ kind: "hover", text: "Greeting" }),
+    },
+  });
+  await click("言語サーバー");
+  state.editorPane.inComposition = true;
+  await click("クイックドキュメント");
+  const hover = monaco.hover.mock.calls[0][1];
+  const position = { lineNumber: 3, column: 12 } as Position;
+  const signal = {
+    isCancellationRequested: false,
+    onCancellationRequested: () => ({ dispose() {} }),
+  };
+  expect(
+    await hover.provideHover(state.model, position, signal),
+  ).toBeUndefined();
+  expect(
+    state.invoke.mock.calls.some(([name]) => name === "languageServerQuery"),
+  ).toBe(false);
+  state.editorPane.inComposition = false;
+  expect(await hover.provideHover(state.model, position, signal)).toEqual({
+    contents: [{ value: "Greeting", isTrusted: false, supportHtml: false }],
+  });
+  await click("クイックドキュメント");
+  expect(screen.getByText("Greeting")).toBeTruthy();
+});
+
+it("同期前に本文が上限を超えた時点で検索と補完を止める", async () => {
+  const state = openEditor({
+    session: "oversized-query",
+    initialStatus: connected,
+  });
+  await click("言語サーバー");
+  await advance(0);
+  state.edit("あ".repeat(350_000));
+  const provider = monaco.completion.mock.calls[0][1];
+  const completion = await provider.provideCompletionItems(
+    state.model,
+    { lineNumber: 1, column: 2 } as Position,
+    { triggerKind: 0 },
+    {
+      isCancellationRequested: false,
+      onCancellationRequested: () => ({ dispose() {} }),
+    },
+  );
+  expect(completion).toBeUndefined();
+  await click("定義を検索");
+  expect(screen.getByRole("alert").textContent).toContain("1 MiB 以下の UTF-8");
+  expect(
+    state.invoke.mock.calls.some(([name]) => name === "languageServerQuery"),
+  ).toBe(false);
+});

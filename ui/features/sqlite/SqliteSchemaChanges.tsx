@@ -1,3 +1,8 @@
+import {
+  visibleName,
+  changeLabel,
+  changeColor,
+} from "./snapshotComparisonText.ts";
 import { useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import type { SchemaChange } from "./snapshotSchema.ts";
@@ -7,18 +12,6 @@ const schemaTypeLabel = {
   view: tr("ビュー", "View"),
   index: tr("インデックス", "Index"),
   trigger: tr("トリガー", "Trigger"),
-};
-
-const changeLabel = {
-  added: tr("追加", "Added"),
-  changed: tr("変更", "Changed"),
-  removed: tr("削除", "Removed"),
-};
-
-const changeColor = {
-  added: "text-[#a9e0ba]",
-  changed: "text-[#f3d592]",
-  removed: "text-[#f4b2a7]",
 };
 
 function Definition({ label, sql }: { label: string; sql: string | null }) {
@@ -33,14 +26,6 @@ function Definition({ label, sql }: { label: string; sql: string | null }) {
         </pre>
       )}
     </section>
-  );
-}
-
-export function visibleName(name: string) {
-  if (name && !/[\s"\\\p{Cc}\p{Cf}]/u.test(name)) return name;
-  return JSON.stringify(name).replace(
-    /[\s\p{Cc}\p{Cf}]/gu,
-    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`,
   );
 }
 

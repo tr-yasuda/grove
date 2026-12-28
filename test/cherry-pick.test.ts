@@ -206,3 +206,26 @@ test("Git の履歴走査で親が1つに見えてもマージコミットを取
   assert.equal(service.api.list().length, 1);
   assert.deepEqual(service.api.pendingSessions(), []);
 });
+
+test("比較後に Git が別の親を使うようになったら開始点を保ち、再比較も拒否する", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createCherryPickFixture();
+  onTestFinished(fixture.close);
+  const { base, incoming, git, gitAt, repo, service, session } = fixture;
+  const { token } = await fixture.preview();
+  const info = join(repo, ".git", "info");
+  await mkdir(info, { recursive: true });
+  git("config", "advice.graftFileDeprecated", "false");
+  await writeFile(join(info, "grafts"), incoming + " " + base + "\n");
+  assert.equal(
+    git("rev-list", "--max-count=1", "--parents", incoming, "--"),
+    incoming + " " + base,
+  );
+  const result = await service.api.applyCherryPick(session.id, token);
+  assert.equal(result.status, "stopped");
+  assert.ok("session" in result);
+  assert.equal(gitAt(result.session.cwd, "rev-parse", "HEAD"), base);
+  assert.equal(gitAt(result.session.cwd, "status", "--porcelain"), "");
+  await assert.rejects(fixture.preview(), /親が1つ/);
+});

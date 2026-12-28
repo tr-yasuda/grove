@@ -13,7 +13,7 @@ const MAX_DEFINITION_CHARS = 8_000;
 const MAX_NAME_LENGTH = 160;
 const NAME_PREFIX_LENGTH = 96;
 const NAME_SUFFIX_LENGTH = 55;
-const textDecoderOptions = { fatal: true, ignoreBOM: true };
+export const textDecoderOptions = { fatal: true, ignoreBOM: true };
 
 export type SnapshotCatalog = { names: string[]; moreTables: boolean };
 export type SnapshotCell =
@@ -62,6 +62,16 @@ export function displayNames(names: string[]) {
   });
 }
 
+export async function snapshotTableId(name: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(name),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export function readTables(database: Database): SnapshotCatalog {
   const statement = database.prepare("PRAGMA main.table_list");
   const names: string[] = [];
@@ -99,16 +109,23 @@ export function readSnapshotColumns(database: Database, table: string) {
   const metadata =
     database.exec(`PRAGMA main.table_xinfo(${identifier(table)})`)[0]?.values ??
     [];
-  const columns = metadata.map(([, name, , , , primaryKeyOrder, hidden]) => {
-    if (typeof name !== "string" || typeof primaryKeyOrder !== "number") {
-      throw Error("Invalid SQLite column metadata");
-    }
-    return {
-      name,
-      primaryKeyOrder,
-      visibleInRows: hidden === 0 || hidden === 3,
-    };
-  });
+  const columns = metadata.map(
+    ([, name, declaredType, , , primaryKeyOrder, hidden]) => {
+      if (
+        typeof name !== "string" ||
+        typeof declaredType !== "string" ||
+        typeof primaryKeyOrder !== "number"
+      ) {
+        throw Error("Invalid SQLite column metadata");
+      }
+      return {
+        name,
+        declaredType,
+        primaryKeyOrder,
+        visibleInRows: hidden === 0 || hidden === 3,
+      };
+    },
+  );
   const labels = displayNames(columns.map(({ name }) => name));
   return columns.map((column, index) => ({ ...column, label: labels[index] }));
 }
@@ -125,6 +142,25 @@ function selectCell(alias: RowSource["alias"], column: string) {
   END`;
 }
 
+export function displaySnapshotText(
+  value: Uint8Array,
+  decoder: TextDecoder,
+): SnapshotCell {
+  try {
+    if (value.byteLength <= MAX_TEXT_BYTES) return decoder.decode(value);
+    // A prefix can end in the middle of a valid code point.
+    const prefixDecoder = new TextDecoder(decoder.encoding, textDecoderOptions);
+    return (
+      prefixDecoder.decode(value.subarray(0, MAX_TEXT_BYTES), {
+        stream: true,
+      }) + "…"
+    );
+  } catch (error) {
+    if (error instanceof TypeError) return { kind: "invalidText" };
+    throw error;
+  }
+}
+
 function readCell(
   type: SqlValue,
   value: SqlValue,
@@ -133,22 +169,7 @@ function readCell(
   if (type === "blob" && typeof value === "number") return { bytes: value };
   if (type === "text" && value === null) return "";
   if (type === "text" && value instanceof Uint8Array) {
-    try {
-      if (value.byteLength <= MAX_TEXT_BYTES) return decoder.decode(value);
-      // A prefix can end in the middle of a valid code point.
-      const prefixDecoder = new TextDecoder(
-        decoder.encoding,
-        textDecoderOptions,
-      );
-      return (
-        prefixDecoder.decode(value.subarray(0, MAX_TEXT_BYTES), {
-          stream: true,
-        }) + "…"
-      );
-    } catch (error) {
-      if (error instanceof TypeError) return { kind: "invalidText" };
-      throw error;
-    }
+    return displaySnapshotText(value, decoder);
   }
   if (type === "null" && value === null) return null;
   if (type === "integer" && typeof value === "string") return value;

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -63,18 +64,18 @@ test(
     const move = () => app.api.reanchor(id, original.id, previous, target, 2);
     await expect(
       app.api.reanchor(id, original.id, previous, other, 1),
-    ).rejects.toThrow("再取得");
+    ).rejects.toThrow(errorWithMessage("再取得"));
     await expect(
       app.api.reanchor(id, original.id, previous, target, 1),
-    ).rejects.toThrow("行とコード");
+    ).rejects.toThrow(errorWithMessage("行とコード"));
     app.store.db.exec(
       "CREATE TRIGGER reject_move BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT,'disk full'); END",
     );
-    await expect(move()).rejects.toThrow("disk full");
+    await expect(move()).rejects.toThrow(errorWithMessage("disk full"));
     expect(app.store.notes(id)).toEqual([original]);
     app.store.db.exec("DROP TRIGGER reject_move");
     const movedId = await move();
-    await expect(move()).rejects.toThrow("下書き");
+    await expect(move()).rejects.toThrow(errorWithMessage("下書き"));
     await app.shutdown();
     app.store.db.close();
     app = new Service(db, () => {});
@@ -90,11 +91,11 @@ test(
     });
     app.store.beginReview(id, [moved], [], target, "確認");
     const retry = () => app.api.reanchor(id, moved.id, target, previous, 1);
-    await expect(retry()).rejects.toThrow("下書き");
+    await expect(retry()).rejects.toThrow(errorWithMessage("下書き"));
     app.store.db
       .prepare("UPDATE notes SET delivery='uncertain' WHERE id=?")
       .run(moved.id);
-    await expect(retry()).rejects.toThrow("下書き");
+    await expect(retry()).rejects.toThrow(errorWithMessage("下書き"));
     expect(app.store.notes(id)[0].delivery).toBe("uncertain");
   },
 );

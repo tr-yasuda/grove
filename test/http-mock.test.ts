@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createConnection } from "node:net";
@@ -70,7 +71,7 @@ test("同じ URL で応答を更新し、別セッションの更新を拒否す
   const url = `${mock.origin}/orders`;
   await expect(
     api.httpMockUpdate("catalog", mock.id, { status: 503, body: "null" }),
-  ).rejects.toThrow("実行中のモックが見つかりません。");
+  ).rejects.toThrow(errorWithMessage("実行中のモックが見つかりません。"));
   expect((await fetch(url, { method: "POST" })).status).toBe(200);
   await api.httpMockUpdate("orders", mock.id, {
     status: 503,
@@ -94,22 +95,24 @@ test("指定したモックの接続だけを停止し、再起動前の操作�
   const orders = await api.httpMockStart("orders", route);
   const catalog = await api.httpMockStart("catalog", route);
   await expect(api.httpMockStop("catalog", orders.id)).rejects.toThrow(
-    "実行中のモックが見つかりません。",
+    errorWithMessage("実行中のモックが見つかりません。"),
   );
 
   await api.httpMockStop("orders", orders.id);
   expect(await api.httpMockStatus("orders")).toEqual({ kind: "stopped" });
-  await expect(fetch(`${orders.origin}/items`)).rejects.toThrow("fetch failed");
+  await expect(fetch(`${orders.origin}/items`)).rejects.toThrow(
+    errorWithMessage("fetch failed"),
+  );
   expect((await fetch(`${catalog.origin}/items`)).status).toBe(200);
 
   const restarted = await api.httpMockStart("orders", route);
   expect(restarted.id).not.toBe(orders.id);
   await expect(api.httpMockStop("orders", orders.id)).rejects.toThrow(
-    "実行中のモックが見つかりません。",
+    errorWithMessage("実行中のモックが見つかりません。"),
   );
   await expect(
     api.httpMockUpdate("orders", orders.id, { status: 503, body: "null" }),
-  ).rejects.toThrow("実行中のモックが見つかりません。");
+  ).rejects.toThrow(errorWithMessage("実行中のモックが見つかりません。"));
   expect((await fetch(`${restarted.origin}/items`)).status).toBe(200);
 });
 
@@ -124,7 +127,9 @@ test("不正な経路と応答を拒否し、実行中の固定 JSON を保つ",
   };
   for (const method of ["CONNECT", "HEAD"])
     expect(() => validateMockRoute({ ...route, method })).toThrow(
-      "メソッド、URL のパス、ステータス、JSON 本文を確認してください。",
+      errorWithMessage(
+        "メソッド、URL のパス、ステータス、JSON 本文を確認してください。",
+      ),
     );
   const invalidRoutes: [Partial<HttpMockRoute>, string][] = [
     [{ path: "http://127.0.0.1/items" }, "/ から始まる URL のパス"],
@@ -143,12 +148,12 @@ test("不正な経路と応答を拒否し、実行中の固定 JSON を保つ",
   for (const [patch, message] of invalidRoutes) {
     await expect(
       api.httpMockStart("orders", { ...route, ...patch }),
-    ).rejects.toThrow(message);
+    ).rejects.toThrow(errorWithMessage(message));
   }
   const mock = await api.httpMockStart("orders", route);
   await expect(
     api.httpMockUpdate("orders", mock.id, { status: 503, body: "{invalid}" }),
-  ).rejects.toThrow("有効な JSON");
+  ).rejects.toThrow(errorWithMessage("有効な JSON"));
   const response = await fetch(`${mock.origin}/items`);
   expect(response.status).toBe(200);
   expect(await response.text()).toBe("[]");
@@ -243,10 +248,10 @@ test("アーカイブ時に保留中の接続を閉じ、別セッションの�
     await closed;
     expect(await api.httpMockStatus("orders")).toEqual({ kind: "archived" });
     await expect(fetch(`${orders.origin}/items`)).rejects.toThrow(
-      "fetch failed",
+      errorWithMessage("fetch failed"),
     );
     await expect(api.httpMockStart("orders", route)).rejects.toThrow(
-      "アーカイブ済みのセッションでは起動できません。",
+      errorWithMessage("アーカイブ済みのセッションでは起動できません。"),
     );
     expect((await fetch(`${catalog.origin}/items`)).status).toBe(200);
   } finally {
@@ -277,7 +282,7 @@ test("起動後に接続受付が失敗したモックだけを閉じる", async
     await once(server, "close", { signal: AbortSignal.timeout(2_000) });
     expect(await api.httpMockStatus("orders")).toEqual({ kind: "stopped" });
     await expect(fetch(`${orders.origin}/items`)).rejects.toThrow(
-      "fetch failed",
+      errorWithMessage("fetch failed"),
     );
     expect((await fetch(`${catalog.origin}/items`)).status).toBe(200);
   } finally {
