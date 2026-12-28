@@ -5,6 +5,7 @@ import type {
 } from "../editor/FileEditor.tsx";
 import { textVersion } from "../editor/textVersion.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
+import type { VitePreviewExceptionRequest } from "../../../src/modules/vitePreview/contract.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
 import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
@@ -69,6 +70,20 @@ const searchLocationErrors = {
   stale: tr(
     "ファイルが変更されたか、行が存在しません。再検索してください。",
     "The file changed or the line is missing. Search again.",
+  ),
+};
+const viteLocationErrors = {
+  unsaved: tr(
+    "編集中のファイルを保存してから、例外のソースを開いてください。",
+    "Save the current file before opening the exception source.",
+  ),
+  unreadable: tr(
+    "例外のソースを読み込めませんでした。",
+    "Could not read the exception source.",
+  ),
+  stale: tr(
+    "現在の例外とソースを照合できませんでした。プレビューを再読み込みして例外を再現してください。",
+    "Could not match the exception to the current source. Reload the preview and reproduce the exception.",
   ),
 };
 const recentLocationErrors = {
@@ -587,19 +602,19 @@ export function useWorkspace(scratchOpen = false) {
   }
 
   async function openWorktreeLocation(
-    location: WorktreeLocation,
+    target: WorktreeLocation | VitePreviewExceptionRequest,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
     report: (message: string) => void = reportError,
-    errors = searchLocationErrors,
+    errors = "previewRun" in target ? viteLocationErrors : searchLocationErrors,
     interruptDesktopOpen?: (message: string) => void,
   ) {
     const fromDesktop = interruptDesktopOpen !== undefined;
     const destination = fromDesktop
-      ? sessions.find((session) => session.id === location.session)
+      ? sessions.find((session) => session.id === target.session)
       : selectedSession;
     if (signal?.aborted) return false;
-    if (!destination || (!fromDesktop && location.session !== id)) {
+    if (!destination || (!fromDesktop && target.session !== id)) {
       if (fromDesktop) report(errors.unreadable);
       return false;
     }
@@ -632,16 +647,28 @@ export function useWorkspace(scratchOpen = false) {
       return true;
     }
     let opened;
+    let location: WorktreeLocation | undefined;
     try {
-      opened = fromDesktop
-        ? await call("readWorktreeLocation", location, true)
-        : await call("readWorktreeLocation", location);
+      if ("previewRun" in target) {
+        opened = await call(
+          "readVitePreviewException",
+          target.session,
+          target.previewRun,
+          target.exception,
+        );
+        location = opened?.location;
+      } else {
+        location = target;
+        opened = fromDesktop
+          ? await call("readWorktreeLocation", location, true)
+          : await call("readWorktreeLocation", location);
+      }
     } catch {
       if (canContinue()) report(errors.unreadable);
       return false;
     }
     if (!canContinue()) return false;
-    if (!opened) {
+    if (!opened || !location) {
       report(errors.stale);
       return false;
     }

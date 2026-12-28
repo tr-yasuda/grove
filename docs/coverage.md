@@ -13,11 +13,11 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | Coverage                                      | 中核・部分対応 | [LCOV と追加行](lcov.md)・[JaCoCo](jacoco.md)        |
 | Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
 | Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、比較、競合、ステージ、コミット取込   |
-| HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
+| HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [移動・改名・型・.if](editor.md)・[循環](impact.md)  |
-| JavaScriptDebugger                            | 中核・部分対応 | [Node.js の例外停止と変数展開](node-run.md)          |
+| JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
@@ -41,7 +41,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.configurationScript              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
-| com.intellij.css                              | 中核・部分対応 | Monaco の CSS 支援                                   |
+| com.intellij.css                              | 中核・部分対応 | [CSS 支援とセレクターへの移動](editor.md)            |
 | com.intellij.database                         | 中核・部分対応 | SQLite の定義・行比較、抽出、親行、計画、移行試行    |
 | com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

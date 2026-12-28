@@ -13,6 +13,9 @@ export const browser = {
   destroyed: vi.fn(),
   contents: vi.fn<(contents: EventEmitter) => void>(),
   debugger: vi.fn<(details: EventEmitter) => void>(),
+  debugCommand: vi.fn<
+    (method: string, parameters?: object) => Promise<unknown>
+  >(async () => undefined),
   storage: vi.fn<(storage: EventEmitter) => void>(),
   permissionCheck: vi.fn<(handler: () => boolean) => void>(),
   permissionRequest:
@@ -101,7 +104,7 @@ export function mockVitePreviewElectron() {
         setWindowOpenHandler: browser.windowOpen,
         debugger: Object.assign(new EventEmitter(), {
           attach: vi.fn(),
-          sendCommand: vi.fn(async () => {}),
+          sendCommand: browser.debugCommand,
         }),
         getURL: () => browser.load.mock.lastCall?.[0] ?? "",
         reloadIgnoringCache: browser.reload,

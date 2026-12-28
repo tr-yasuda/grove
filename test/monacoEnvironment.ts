@@ -1,3 +1,4 @@
+import { htmlDefaults } from "monaco-editor/languages/features/html/register.js";
 import {
   javascriptDefaults,
   typescriptDefaults,
@@ -24,8 +25,8 @@ vi.mock(
 );
 
 export function stubMonacoEnvironment() {
-  // jsdom には Web Worker がない。Monaco の型ヒントとアウトラインは編集後に非同期で起動する。
-  for (const defaults of [javascriptDefaults, typescriptDefaults])
+  // jsdom には Web Worker がない。Monaco の補完やアウトラインは編集後に非同期で起動する。
+  for (const defaults of [htmlDefaults, javascriptDefaults, typescriptDefaults])
     defaults.setModeConfiguration({});
   vi.stubGlobal(
     "ResizeObserver",

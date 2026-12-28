@@ -194,6 +194,56 @@ it("最後に選んだセッションでは150msで外部変更の再検査を�
   expect(preview()).toBe("alpha-new");
 });
 
+it("例外のソースを照合中にセッションを替えると、移動先のエディターを保つ", async () => {
+  const { result, navigate, preview } = await openTwoReviews();
+  const read = deferred<{
+    location: {
+      session: string;
+      path: string;
+      line: number;
+      column: number;
+      version: string;
+    };
+    content: string;
+  }>();
+  const invoke = window.grove.invoke;
+  const lookup = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation((method, ...args) =>
+      method === "readVitePreviewException"
+        ? read.promise
+        : invoke(method, ...args),
+    );
+  const pending = result.current.openWorktreeLocation({
+    session: "bravo",
+    previewRun: "bravo-preview",
+    exception: 1,
+  });
+  expect(lookup).toHaveBeenCalledWith(
+    "readVitePreviewException",
+    "bravo",
+    "bravo-preview",
+    1,
+  );
+  await navigate("alpha");
+  await act(async () =>
+    read.resolve({
+      location: {
+        session: "bravo",
+        path: "index.ts",
+        line: 1,
+        column: 1,
+        version: "fixture-version",
+      },
+      content: "別作業先の本文",
+    }),
+  );
+  expect(await pending).toBe(false);
+  expect(result.current.id).toBe("alpha");
+  expect(preview()).toBe("alpha-1");
+  expect(result.current.canvas.fileLocation).toBeUndefined();
+});
+
 it("切り替え途中の走査を取り消し、移動先が決まってからキャッシュ済みのプレビューを再検証する", async () => {
   const { result, navigate, preview, revisions, inspect, changes } =
     await openTwoReviews();
