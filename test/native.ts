@@ -18,6 +18,7 @@ for (const journey of [
   "sqlite-snapshot-native.ts",
   "java-run-native.ts",
   "prompt-delivery-native.ts",
+  ...(process.platform === "linux" ? ["vite-preview-native.ts"] : []),
 ]) {
   execFileSync(
     process.execPath,
