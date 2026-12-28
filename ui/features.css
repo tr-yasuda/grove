@@ -31,9 +31,10 @@ dialog.veil::backdrop {
 dialog.veil:not([open]) {
   display: none;
 }
-dialog.veil .toast {
+dialog.veil .toast-stack {
   position: absolute;
-  bottom: 5vh;
+  max-height: 90dvh;
+  bottom: 5dvh;
   right: auto;
 }
 .grip:focus-visible {
