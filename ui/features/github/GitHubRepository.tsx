@@ -25,7 +25,7 @@ type Props = {
   busy: boolean;
   confirm: (request: Confirmation) => void;
   run: (operation: () => Promise<string | void>) => Promise<void>;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
   onCreated: (id: string) => void;
 };
 

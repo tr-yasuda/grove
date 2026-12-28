@@ -5,6 +5,7 @@ import { testGitIdentity } from "./gitIdentity.ts";
 
 export const vueFile = "Page.vue";
 export const componentFile = "PriceCard.vue";
+export const deliveryFile = "Delivery.ts";
 
 export const pageVue = `<script setup lang="ts">
 import PriceCard from "./PriceCard.vue";
@@ -15,6 +16,13 @@ import PriceCard from "./PriceCard.vue";
     <template #actions>Order</template>
   </price-card>
 </template>
+
+<script lang="ts">
+import type { Delivery } from "./Delivery";
+export function send(driver: Delivery) {
+  return driver.deliver();
+}
+</script>
 `;
 
 const priceCard = `<script setup lang="ts">
@@ -33,6 +41,19 @@ export async function vueProject(repo: string) {
     writeFile(join(repo, ".gitignore"), "node_modules\n"),
     writeFile(join(repo, vueFile), pageVue),
     writeFile(join(repo, componentFile), priceCard),
+    writeFile(
+      join(repo, deliveryFile),
+      `export interface Delivery {
+  deliver(): string;
+}
+export class Bike implements Delivery {
+  deliver() { return "bike"; }
+}
+export class Van implements Delivery {
+  deliver() { return "van"; }
+}
+`,
+    ),
     writeFile(
       join(repo, "tsconfig.json"),
       JSON.stringify({

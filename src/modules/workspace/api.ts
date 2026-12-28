@@ -1,8 +1,6 @@
 import { resolve } from "node:path";
-import {
-  angularRelatedFiles,
-  type AngularRelatedFiles,
-} from "../angular/relatedFiles.ts";
+import { nextRoutes } from "../nextRoutes/routes.ts";
+import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
@@ -70,6 +68,7 @@ import {
 import { resourceBundleReport } from "../resourceBundles/report.ts";
 import type { BundleRequest } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
+import { flywaySqlApi } from "../flyway/api.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
@@ -82,11 +81,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     requestId?: string;
     controller: AbortController;
   };
-  let closingAngularScans = false;
-  const pendingAngularScans = new Set<Promise<AngularRelatedFiles>>();
+  let closingEditorScans = false;
+  const pendingEditorScans = new Set<Promise<unknown>>();
   const activeScans = {
     text: new Map<string, ReadScan>(),
     angular: new Map<string, ReadScan>(),
+    next: new Map<string, ReadScan>(),
   };
   async function ownedCwd(id: string, signal?: AbortSignal) {
     const { cwd, repo } = store.get(id);
@@ -134,6 +134,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const flyway = flywaySqlApi(
+    queuedRead,
+    (id) => !busy(id) && !store.get(id).archived,
+  );
   function cancelScan(
     kind: keyof typeof activeScans,
     id: string,
@@ -143,13 +147,30 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     if (active?.id === id && active.requestId === requestId)
       active.controller.abort();
   }
-  function cancelAngularScans() {
-    for (const scan of activeScans.angular.values()) scan.controller.abort();
+  async function editorScan<T>(
+    kind: "angular" | "next",
+    id: string,
+    requestId: string | undefined,
+    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    if (closingEditorScans) throw Error("終了中です。");
+    const result = scan(kind, id, requestId, read);
+    pendingEditorScans.add(result);
+    try {
+      return await result;
+    } finally {
+      pendingEditorScans.delete(result);
+    }
   }
-  async function shutdownAngularScans() {
-    closingAngularScans = true;
-    cancelAngularScans();
-    await Promise.allSettled(pendingAngularScans);
+  function cancelEditorScans() {
+    for (const active of activeScans.angular.values())
+      active.controller.abort();
+    for (const active of activeScans.next.values()) active.controller.abort();
+  }
+  async function shutdownEditorScans() {
+    closingEditorScans = true;
+    cancelEditorScans();
+    await Promise.allSettled(pendingEditorScans);
   }
   const api = {
     diagnose,
@@ -200,6 +221,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           ({ key, mode, command }) => ({ key, mode, command }),
         ),
       ),
+    ...flyway.api,
     jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
@@ -291,25 +313,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
-    angularRelatedFiles: async (
+    angularRelatedFiles: (
       id: string,
       path: string,
       version: string,
       requestId: string,
-    ) => {
-      if (closingAngularScans) throw Error("終了中です。");
-      const result = scan("angular", id, requestId, (cwd, signal) =>
+    ) =>
+      editorScan("angular", id, requestId, (cwd, signal) =>
         angularRelatedFiles(cwd, id, path, version, signal),
-      );
-      pendingAngularScans.add(result);
-      try {
-        return await result;
-      } finally {
-        pendingAngularScans.delete(result);
-      }
-    },
+      ),
     cancelAngularRelatedFiles: (id: string, requestId: string) =>
       cancelScan("angular", id, requestId),
+    nextRoutes: (id: string, requestId?: string) =>
+      editorScan("next", id, requestId, (cwd, signal) =>
+        nextRoutes(cwd, id, signal),
+      ),
+    cancelNextRoutes: (id: string, requestId: string) =>
+      cancelScan("next", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation) =>
       queuedRead(location.session, async (cwd) => {
         const result = await readWorktreeLocation(cwd, location);
@@ -483,5 +503,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return { before, after };
     },
   };
-  return { api, cancelAngularScans, shutdownAngularScans };
+  return {
+    api,
+    resetFlywaySqlPreviews: flyway.reset,
+    cancelEditorScans,
+    shutdownEditorScans,
+  };
 }
