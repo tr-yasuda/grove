@@ -14,14 +14,14 @@ import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 const repositoryPath = "src/main/java/shop/CustomerRepository.java";
 const customerPath = "src/main/java/shop/Customer.java";
 const addressPath = "src/main/java/shop/Address.java";
-const repositorySource = `package shop;
+const repositorySource = `package shop;\r
 import org.springframework.data.jpa.repository.JpaRepository;
 
 interface CustomerRepository extends JpaRepository<Customer, Long> {
   Customer findByAddressZipCode(String zipCode);
   Customer findByAddress_ZipCode(String zipCode);
 }
-`.replace("\n", "\r\n");
+`;
 const customerSource = `package shop;
 class Customer {
   Address address;
