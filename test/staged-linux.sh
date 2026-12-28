@@ -23,6 +23,7 @@ test ! -e "$modules/vitest"
 test -f "$modules/monaco-editor/package.json"
 test -s "$modules/monaco-editor/esm/vs/languages/features/typescript/lib/typescriptServices.js"
 test "$(find "$modules/monaco-editor" -type f | wc -l)" -eq 2
+test -f "$modules/fast-xml-parser/package.json"
 test -f "$modules/slimdom/package.json"
 test -f "$modules/yaml/package.json"
 test ! -e "$modules/prettier"

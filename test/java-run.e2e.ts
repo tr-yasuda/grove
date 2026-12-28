@@ -200,6 +200,14 @@ test(
             height >= 140,
             `停止中のソースを表示する高さが ${height}px です`,
           );
+          for (const [name, label] of [
+            ["JPA declarations", "JPA"],
+            ["Spring MVC endpoints", "Spring MVC"],
+          ]) {
+            const action = page.getByRole("button", { name, exact: true });
+            assert.equal((await action.innerText()).trim(), label);
+            assert.equal(await action.getAttribute("title"), name);
+          }
           await page.setViewportSize({ width: 940, height: 450 });
           await panel
             .getByRole("button", { name: "Resume", exact: true })

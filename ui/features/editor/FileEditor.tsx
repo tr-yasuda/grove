@@ -51,6 +51,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
@@ -330,6 +331,13 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const jpa = useJpaDeclarations(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    editing,
+    props.openLocation,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
@@ -1168,6 +1176,7 @@ export function FileEditor(props: FileEditorProps) {
             )}
             {openApi.toolbar}
             {springMvc.toolbar}
+            {jpa.toolbar}
             {angularRelated.toolbar}
             {languageServer.toolbar}
           </>
@@ -1373,6 +1382,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {springMvc.panel}
+      {jpa.panel}
       {angularRelated.panel}
       {languageServer.panel}
       {languageServer.dialog}
