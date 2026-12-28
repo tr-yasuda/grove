@@ -4,6 +4,34 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     Diagnostic as ServiceDiagnostic,
   } from "monaco-editor/languages/features/typescript/register.js";
 
+  export interface CompilerNode {
+    parent?: CompilerNode;
+    getStart(source?: CompilerSource): number;
+    getSourceFile(): CompilerSource;
+  }
+  export interface CompilerSource extends CompilerNode {
+    fileName: string;
+  }
+  export interface CompilerSymbol {
+    flags: number;
+    declarations?: readonly CompilerNode[];
+  }
+  type CompilerType = { flags: number; value?: string };
+  type TypeChecker = {
+    getTypeAtLocation(node: CompilerNode): CompilerType;
+    getPropertyOfType(
+      type: CompilerType,
+      name: string,
+    ): CompilerSymbol | undefined;
+    getSymbolAtLocation(node: CompilerNode): CompilerSymbol | undefined;
+    getShorthandAssignmentValueSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+    getAliasedSymbol(symbol: CompilerSymbol): CompilerSymbol;
+    getExportSpecifierLocalTargetSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+  };
   type DirectoryEntries = { files: string[]; directories: string[] };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
@@ -22,6 +50,26 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
   ) => string;
 
   export const typescript: {
+    isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
+    isStringLiteralLike(
+      node: CompilerNode,
+    ): node is CompilerNode & { text: string };
+    isShorthandPropertyAssignment(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
+    isExportSpecifier(
+      node: CompilerNode,
+    ): node is CompilerNode & { propertyName?: CompilerNode };
+    forEachChild(
+      node: CompilerNode,
+      visit: (child: CompilerNode) => void,
+    ): void;
+    isElementAccessExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      argumentExpression: CompilerNode;
+    };
+    SymbolFlags: { Alias: number };
+    TypeFlags: { StringLiteral: number };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,
@@ -79,10 +127,34 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       readFile(path: string): string | undefined;
       useCaseSensitiveFileNames(): boolean;
     }): {
-      getProgram(): { getSourceFile(path: string): unknown } | undefined;
+      getProgram():
+        | {
+            getSourceFile(path: string): CompilerSource | undefined;
+            getTypeChecker(): TypeChecker;
+          }
+        | undefined;
       getSyntacticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSemanticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSuggestionDiagnostics(path: string): readonly ServiceDiagnostic[];
+      getRenameInfo(
+        path: string,
+        offset: number,
+        preferences: { allowRenameOfImportPath: boolean },
+      ):
+        | { canRename: false }
+        | { canRename: true; displayName: string; kind: string };
+      findRenameLocations(
+        path: string,
+        offset: number,
+        findInStrings: boolean,
+        findInComments: boolean,
+        preferences: { providePrefixAndSuffixTextForRename: boolean },
+      ):
+        | readonly (SymbolLocation & {
+            prefixText?: string;
+            suffixText?: string;
+          })[]
+        | undefined;
       getDefinitionAtPosition(
         path: string,
         offset: number,
