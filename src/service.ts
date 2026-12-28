@@ -189,12 +189,16 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
+  }
   cancelAngularScans() {
     this.workspace.cancelAngularScans();
   }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     const angularShutdown = this.workspace.shutdownAngularScans();
