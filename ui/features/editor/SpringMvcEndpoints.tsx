@@ -139,12 +139,19 @@ export function useSpringMvcEndpoints(
       <button
         type="button"
         className={editorAction}
+        title={title}
+        aria-label={title}
         ref={opener}
         aria-expanded={visible}
         onClick={() => void toggle()}
       >
-        <FileCode2 size={14} aria-hidden="true" />
-        {title}
+        <FileCode2
+          size={14}
+          aria-hidden="true"
+          className="hidden @min-[700px]:inline"
+        />
+        <span className="@min-[700px]:hidden">Spring MVC</span>
+        <span className="hidden @min-[700px]:inline">{title}</span>
       </button>
     ),
     panel: visible && (

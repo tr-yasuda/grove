@@ -199,12 +199,19 @@ export function useJpaDeclarations(
       <button
         type="button"
         className={editorAction}
+        title={title}
+        aria-label={title}
         aria-expanded={visible}
         ref={opener}
         onClick={toggle}
       >
-        <FileCode2 size={14} aria-hidden="true" />
-        {title}
+        <FileCode2
+          size={14}
+          aria-hidden="true"
+          className="hidden @min-[700px]:inline"
+        />
+        <span className="@min-[700px]:hidden">JPA</span>
+        <span className="hidden @min-[700px]:inline">{title}</span>
       </button>
     ),
     panel: visible && (
