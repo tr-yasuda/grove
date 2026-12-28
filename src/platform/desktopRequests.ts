@@ -53,6 +53,7 @@ import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
+import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
@@ -235,6 +236,7 @@ const requestSchemas = {
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),
   vitePreviewStatus: sessionRequest,
+  readVitePreviewException: z.tuple([sessionId, z.uuid(), z.int().positive()]),
   reloadVitePreview: z.tuple([sessionId, z.uuid()]),
   stopVitePreview: z.tuple([sessionId, z.uuid()]),
   analyzeJfr: z.tuple([sessionId, checkoutPath, z.uuid()]),
@@ -357,6 +359,8 @@ const requestSchemas = {
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
   read: z.tuple([sessionId, checkoutPath, z.int().positive().optional()]),
+  readEditorText: fileRequest,
+  readWithEncoding: z.tuple([sessionId, checkoutPath, worktreeTextEncoding]),
   dependencyType: z.tuple([
     sessionId,
     checkoutPath,

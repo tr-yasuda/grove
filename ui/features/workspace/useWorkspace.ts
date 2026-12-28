@@ -5,6 +5,7 @@ import type {
 } from "../editor/FileEditor.tsx";
 import { textVersion } from "../editor/textVersion.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
+import type { VitePreviewExceptionRequest } from "../../../src/modules/vitePreview/contract.ts";
 import { isSinceReview } from "../review/progress.ts";
 import { readReviewPoint } from "../../shared/reviewStorage.ts";
 import { matches, sessionRows, cycleTarget } from "../sessions/inbox.ts";
@@ -66,6 +67,20 @@ const searchLocationErrors = {
   stale: tr(
     "ファイルが変更されたか、行が存在しません。再検索してください。",
     "The file changed or the line is missing. Search again.",
+  ),
+};
+const viteLocationErrors = {
+  unsaved: tr(
+    "編集中のファイルを保存してから、例外のソースを開いてください。",
+    "Save the current file before opening the exception source.",
+  ),
+  unreadable: tr(
+    "例外のソースを読み込めませんでした。",
+    "Could not read the exception source.",
+  ),
+  stale: tr(
+    "現在の例外とソースを照合できませんでした。プレビューを再読み込みして例外を再現してください。",
+    "Could not match the exception to the current source. Reload the preview and reproduce the exception.",
   ),
 };
 const recentLocationErrors = {
@@ -178,7 +193,10 @@ export function useWorkspace() {
           dir,
           lastTurn,
           preview:
-            comparisonReady && preview?.key === key && !preview.sqlite
+            comparisonReady &&
+            preview?.key === key &&
+            !preview.sqlite &&
+            !preview.encoding
               ? preview
               : undefined,
         });
@@ -386,6 +404,10 @@ export function useWorkspace() {
     isJfr,
     readingSnapshot,
     warning,
+    canChooseEncoding,
+    encodingError,
+    openWithEncoding,
+    reopenAttempt,
     setWarning,
     retryPreview,
     reloadPreview,
@@ -425,7 +447,18 @@ export function useWorkspace() {
       warning
     )
       setBookmarkJump(undefined);
-    else if (preview?.key === key && (preview.sqlite || isImage || compiled)) {
+    else if (preview?.key === key && preview.encoding) {
+      setBookmarkJump(undefined);
+      reportError(
+        tr(
+          "行ブックマークを開くには、ファイルを UTF-8 で開いてください。",
+          "Open the file as UTF-8 to use a line bookmark.",
+        ),
+      );
+    } else if (
+      preview?.key === key &&
+      (preview.sqlite || isImage || compiled)
+    ) {
       setBookmarkJump(undefined);
       reportError(
         tr(
@@ -479,7 +512,8 @@ export function useWorkspace() {
       isImage ||
       compiled ||
       preview?.key !== key ||
-      preview.after === undefined
+      preview.after === undefined ||
+      preview.encoding
     )
       return;
     const position = readEditorPosition.current?.();
@@ -515,13 +549,13 @@ export function useWorkspace() {
   }
 
   async function openWorktreeLocation(
-    location: WorktreeLocation,
+    target: WorktreeLocation | VitePreviewExceptionRequest,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
     report: (message: string) => void = reportError,
-    errors = searchLocationErrors,
+    errors = "previewRun" in target ? viteLocationErrors : searchLocationErrors,
   ) {
-    if (!selectedSession || location.session !== id || signal?.aborted)
+    if (!selectedSession || target.session !== id || signal?.aborted)
       return false;
     const canJump = () => {
       if (saving.current) {
@@ -538,14 +572,26 @@ export function useWorkspace() {
     const isCurrent = () =>
       request === pendingLocation.current && !signal?.aborted;
     let opened;
+    let location: WorktreeLocation | undefined;
     try {
-      opened = await call("readWorktreeLocation", location);
+      if ("previewRun" in target) {
+        opened = await call(
+          "readVitePreviewException",
+          target.session,
+          target.previewRun,
+          target.exception,
+        );
+        location = opened?.location;
+      } else {
+        location = target;
+        opened = await call("readWorktreeLocation", location);
+      }
     } catch {
       if (isCurrent()) report(errors.unreadable);
       return false;
     }
     if (!isCurrent()) return false;
-    if (!opened) {
+    if (!opened || !location) {
       report(errors.stale);
       return false;
     }
@@ -630,7 +676,8 @@ export function useWorkspace() {
       setComparison(undefined);
       invalidateGit((version) => version + 1);
     } else {
-      if (editing && warning) requestedFileOpen.current = current;
+      if (editing && (warning || preview?.encoding))
+        requestedFileOpen.current = current;
       retryPreview();
     }
   }
@@ -644,7 +691,8 @@ export function useWorkspace() {
       !editing ||
       !current ||
       preview?.key !== key ||
-      preview.after === undefined
+      preview.after === undefined ||
+      preview.encoding
     )
       throw new Error(
         tr("現在のファイルを保存できません。", "Cannot save the current file."),
@@ -852,7 +900,10 @@ export function useWorkspace() {
       projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
       renameWorkspace:
-        editing && selectedSession && !selectedSession.archived
+        editing &&
+        !preview?.encoding &&
+        selectedSession &&
+        !selectedSession.archived
           ? {
               worktree: selectedSession.cwd,
               editedPath,
@@ -907,7 +958,7 @@ export function useWorkspace() {
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       lineBookmarks:
-        editing && !compiled
+        editing && !compiled && !preview?.encoding
           ? {
               store: lineBookmarks,
               recordJump: recordBookmarkJump,
@@ -930,6 +981,10 @@ export function useWorkspace() {
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,
       retryCanvas,
+      canChooseEncoding,
+      encodingError,
+      openWithEncoding,
+      reopenAttempt,
       setWarning,
       anchor:
         anchor?.base === base &&
