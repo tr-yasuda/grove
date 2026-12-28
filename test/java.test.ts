@@ -365,7 +365,9 @@ test.skipIf(process.platform === "win32")(
     }
     await install('console.error("JVM failed"); process.exitCode = 2;');
     await assert.rejects(diagnose(source), /Java の解析に失敗しました/);
-    await install('process.stdout.write("x".repeat(8 * 1024 * 1024 + 1));');
+    // 出力超過で強制終了する子を Node で動かすと、終了時の V8 計測ファイルが途中で切れる。
+    const oversizedBytes = 8 * 1024 * 1024 + 1;
+    await writeFile(java, `#!/bin/sh\nprintf '%${oversizedBytes}s' x\n`);
     await assert.rejects(diagnose(source), /解析結果が 8 MiB を超えました/);
     for (const body of [
       'console.log("no separator");',

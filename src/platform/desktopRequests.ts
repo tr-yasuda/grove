@@ -480,6 +480,15 @@ const requestSchemas = {
         .optional(),
     }),
   ]),
+  thymeleafFragment: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+    z.uuid(),
+  ]),
+  cancelThymeleafFragment: z.tuple([sessionId, z.uuid()]),
   angularRelatedFiles: z.tuple([
     sessionId,
     checkoutPath,
