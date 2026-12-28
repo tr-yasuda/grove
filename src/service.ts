@@ -23,6 +23,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { TomcatWars } from "./modules/tomcatWar/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
@@ -49,6 +50,7 @@ export class Service {
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
+  readonly tomcatWars: TomcatWars;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -68,6 +70,7 @@ export class Service {
     chooseJfr?: () => Promise<string | undefined>,
   ) {
     this.store = new Store(path);
+    this.tomcatWars = new TomcatWars(this.store);
     this.jpa = new JpaInspections(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
@@ -219,6 +222,7 @@ export class Service {
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
+      this.tomcatWars.shutdown(),
       this.springMvc.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
@@ -300,6 +304,7 @@ export class Service {
       ...this.eslint.api,
       ...this.stylelint.api,
       ...this.javaRuns.api,
+      ...this.tomcatWars.api,
       ...this.springMvc.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
@@ -446,6 +451,7 @@ export class Service {
           this.eslint.busy(id) ||
           this.stylelint.busy(id) ||
           this.javaRuns.busy(id) ||
+          this.tomcatWars.busy(id) ||
           this.prettier.busy(id) ||
           this.nodeRuns.busy(id) ||
           this.reviewCoverage.busy(id)
@@ -455,6 +461,7 @@ export class Service {
           throw Error("先に実行結果の保存を再試行してください。");
         this.nodeRuns.forgetApproval(id);
         this.javaRuns.forgetApproval(id);
+        this.tomcatWars.forgetApproval(id);
         this.stylelint.forgetApproval(id);
         this.store.archive(id, value);
         if (value) {

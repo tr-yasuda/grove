@@ -61,6 +61,12 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    prepareTomcatWar: [sessionId, "app.war", "relative-tomcat"],
+    cancelTomcatWar: [sessionId, "bad"],
+    startTomcatWar: [sessionId, "bad"],
+    tomcatWarStatus: [],
+    probeTomcatWar: [sessionId, "bad"],
+    stopTomcatWar: [sessionId, "bad"],
     prepareVitePreview: [sessionId, "http://127.0.0.1:5173"],
     cancelVitePreviewApproval: [sessionId, "bad"],
     startVitePreview: [sessionId, "bad"],
