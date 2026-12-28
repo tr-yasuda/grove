@@ -307,6 +307,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelAngularRelatedFiles: [sessionId, "bad-token"],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
+    listFlywayCallbackEvents: [sessionId],
+    previewFlywaySql: [
+      sessionId,
+      { kind: "versioned", folder: ".", version: 2, description: "orders" },
+    ],
+    createFlywaySql: [sessionId, "bad evidence"],
+    cancelFlywaySqlPreview: [sessionId, "bad evidence"],
     indentation: [sessionId, ".git/index"],
     image: [sessionId, false],
     bytecode: [sessionId, []],

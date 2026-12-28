@@ -48,6 +48,7 @@ import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
+import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
@@ -418,6 +419,10 @@ const requestSchemas = {
       .strict(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
+  listFlywayCallbackEvents: z.tuple([]),
+  previewFlywaySql: z.tuple([sessionId, flywaySqlRequest]),
+  createFlywaySql: z.tuple([sessionId, z.uuid()]),
+  cancelFlywaySqlPreview: z.tuple([sessionId, z.uuid()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
   measureReviewCoverage: z.tuple([
