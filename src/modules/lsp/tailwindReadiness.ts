@@ -23,6 +23,7 @@ export class TailwindReadiness {
   private generation = new AbortController();
   private projectMatches = false;
   private initialized = false;
+  private documentReopenReserved = false;
 
   constructor(stylesheet: string) {
     this.stylesheet = stylesheet;
@@ -57,6 +58,18 @@ export class TailwindReadiness {
   private invalidateGeneration() {
     this.generation.abort();
     this.generation = new AbortController();
+    this.documentReopenReserved = false;
+  }
+
+  reserveDocumentReopen() {
+    if (!this.projectMatches || this.initialized || this.documentReopenReserved)
+      return;
+    this.documentReopenReserved = true;
+    return this.generation.signal;
+  }
+
+  canReopenDocument(reservation: AbortSignal) {
+    return this.generation.signal === reservation && !this.initialized;
   }
 
   async wait(signal: AbortSignal) {

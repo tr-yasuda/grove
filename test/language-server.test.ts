@@ -150,11 +150,14 @@ const { pathToFileURL } = require("node:url");
 const marker = process.argv[2];
 ${setup}
 let pending = Buffer.alloc(0);
-const send = (message) => {
+const frame = (message) => {
   const body = JSON.stringify({ jsonrpc: "2.0", ...message });
-  const header = "Content-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n";
-  process.stdout.write(header.slice(0, 7));
-  process.stdout.write(header.slice(7) + body);
+  return "Content-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body;
+};
+const send = (message) => {
+  const packet = frame(message);
+  process.stdout.write(packet.slice(0, 7));
+  process.stdout.write(packet.slice(7));
 };
 const answer = (id, result) => send({ id, result });
 const range = {
@@ -278,6 +281,192 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "Tailwind の登録待ちに開いた HTML を再同期し、編集中のテーマ候補を取得する",
+  async (context) => {
+    const { root, session, service } = await fixture(context);
+    const path = "index.html";
+    const saved = '<div class=""></div>';
+    const text = '<div class="bg-worktree-m"></div>';
+    await writeFile(join(session.cwd, path), saved);
+    await writeFile(join(session.cwd, "app.css"), '@import "tailwindcss";');
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "initialized") {
+        send({ method: "@/tailwindCSS/projectDetails", params: {
+          config: path.join(process.cwd(), "app.css"),
+          tailwind: { version: "4.3.5", isDefaultVersion: false }
+        } });
+      }
+      if (method === "textDocument/didOpen" && !document) {
+        document = params.textDocument;
+      } else if (method === "textDocument/didChange") {
+        send({ id: "register", method: "client/registerCapability", params: { registrations: [] } });
+      } else if (id === "register" && result === null) {
+        fs.writeFileSync(marker + "-registration", "registered");
+      } else if (method === "textDocument/didClose" && params.textDocument.uri === document.uri) {
+        fs.writeFileSync(marker + "-closed", "closed");
+      } else if (method === "textDocument/didOpen" && fs.existsSync(marker + "-closed") &&
+                 fs.existsSync(marker + "-registration")) {
+        send({ method: "@/tailwindCSS/projectInitialized" });
+        fs.writeFileSync(marker, JSON.stringify(params.textDocument));
+      }
+      if (method === "@/tailwindCSS/getProject") answer(id, { version: "4.3.5" });
+      if (method === "textDocument/completion") answer(id, [{
+        label: "bg-worktree-mint",
+        textEdit: {
+          newText: "bg-worktree-mint",
+          range: { start: { line: 0, character: 12 }, end: params.position }
+        }
+      }]);
+      `,
+    );
+    const connection = await connect(service, session.id, {
+      ...config,
+      tailwindStylesheet: "app.css",
+      language: "typescriptreact",
+      suffix: ".tsx",
+    });
+    const initial = { path, view: 1, version: 1, text: saved };
+    assert.equal(
+      await service.api.languageServerSync(session.id, connection, initial),
+      "synced",
+    );
+    const snapshot = { ...initial, version: 2, text };
+    assert.equal(
+      await service.api.languageServerSync(session.id, connection, snapshot),
+      "synced",
+    );
+    await vi.waitFor(async () => {
+      const opened: unknown = JSON.parse(
+        await readFile(config.args[0], "utf8"),
+      );
+      assert.deepEqual(opened, {
+        uri: pathToFileURL(join(session.cwd, path)).href,
+        version: 2,
+        languageId: "html",
+        text,
+      });
+    });
+    const completion = await service.api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      "completion",
+      { line: 0, character: text.indexOf('"></div>') },
+    );
+    assert.equal(completion.kind, "completion");
+    assert.deepEqual(
+      completion.items.map(({ label }) => label),
+      ["bg-worktree-mint"],
+    );
+    assert.equal(await readFile(join(session.cwd, path), "utf8"), saved);
+  },
+);
+
+test.for([
+  ["同じ世代で再登録", "repeated"],
+  ["初期化をやり直す前の登録", "replaced"],
+] as const)(
+  "Tailwind の文書を現在のプロジェクトで一度だけ開き直す（%s）",
+  { skip: process.platform === "win32" },
+  async ([, scenario], context) => {
+    const { root, session, service } = await fixture(context);
+    const path = "index.html";
+    const text = '<div class="bg-"></div>';
+    await writeFile(join(session.cwd, path), text);
+    await writeFile(join(session.cwd, "app.css"), '@import "tailwindcss";');
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "initialized") send(details);
+      if (method === "textDocument/didOpen") {
+        opens++;
+        if (opens === 1) {
+          if (scenario === "repeated") send(registration("previous"));
+          else {
+            fs.writeSync(1, [
+              registration("previous"),
+              { method: "@/tailwindCSS/projectsDestroyed" },
+              details,
+            ].map(frame).join(""));
+          }
+        } else if (scenario === "repeated" && opens === 2) {
+          send(registration("current"));
+        } else if (scenario === "replaced" && !currentRegistrationAnswered) {
+          openedBeforeCurrentRegistration = true;
+        }
+      }
+      if (id === "previous" && result === null && scenario === "replaced")
+        send(registration("current"));
+      if (id === "current" && result === null) {
+        currentRegistrationAnswered = true;
+        if (scenario === "repeated") ready();
+      }
+      if (method === "textDocument/didOpen" && scenario === "replaced" && currentRegistrationAnswered)
+        ready();
+      if (method === "@/tailwindCSS/getProject") {
+        fs.writeFileSync(marker + "-opens", JSON.stringify({ opens, openedBeforeCurrentRegistration }));
+        answer(id, { version: "4.3.5" });
+      }
+      if (method === "textDocument/completion") answer(id, []);
+      `,
+      undefined,
+      false,
+      `
+      const scenario = ${JSON.stringify(scenario)};
+      let opens = 0;
+      let currentRegistrationAnswered = false;
+      let openedBeforeCurrentRegistration = false;
+      const details = { method: "@/tailwindCSS/projectDetails", params: {
+        config: path.join(process.cwd(), "app.css"),
+        tailwind: { version: "4.3.5", isDefaultVersion: false }
+      } };
+      const registration = (id) => ({ id, method: "client/registerCapability", params: { registrations: [] } });
+      const ready = () => {
+        send({ method: "@/tailwindCSS/projectInitialized" });
+        fs.writeFileSync(marker, "ready");
+      };
+      `,
+    );
+    const connection = await connect(service, session.id, {
+      ...config,
+      tailwindStylesheet: "app.css",
+      language: "typescriptreact",
+      suffix: ".tsx",
+    });
+    const snapshot = { path, view: 1, version: 1, text };
+    assert.equal(
+      await service.api.languageServerSync(session.id, connection, snapshot),
+      "synced",
+    );
+    await vi.waitFor(async () =>
+      assert.equal(await readFile(config.args[0], "utf8"), "ready"),
+    );
+    assert.deepEqual(
+      await service.api.languageServerQuery(
+        session.id,
+        connection,
+        snapshot,
+        "completion",
+        {
+          line: 0,
+          character: text.indexOf('"></div>'),
+        },
+      ),
+      { kind: "completion", items: [] },
+    );
+    assert.deepEqual(
+      JSON.parse(await readFile(config.args[0] + "-opens", "utf8")),
+      {
+        opens: 2,
+        openedBeforeCurrentRegistration: false,
+      },
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "Tailwind の補完応答を待つ間に本文または入力 CSS が変わると古い候補を捨てる",
   async (context) => {
     const { root, session, service } = await fixture(context);
@@ -361,25 +550,37 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-for (const [scenario, phase, transition] of [
-  ["別の CSS を通知", "@/tailwindCSS/getProject", "different"],
-  ["内蔵テーマを通知", "@/tailwindCSS/getProject", "fallback"],
-  ["プロジェクトをリセット", "@/tailwindCSS/getProject", "reset"],
-  ["プロジェクトを破棄", "textDocument/completion", "destroyed"],
-  ["プロジェクトを再読込", "textDocument/completion", "reloaded"],
-] as const) {
-  test.skipIf(process.platform === "win32")(
-    `Tailwind の応答待ちに${scenario}すると古い候補を破棄する`,
-    async (context) => {
-      const { root, session, service } = await fixture(context);
-      const file = "Card.tsx";
-      const prefix = 'export const card = <div className="bg-';
-      const text = prefix + '" />;\n';
-      await writeFile(join(session.cwd, file), text);
-      await writeFile(join(session.cwd, "app.css"), '@import "tailwindcss";');
-      const { config } = await installServer(
-        root,
-        `
+describe.skipIf(process.platform === "win32")(
+  "Tailwind のプロジェクト再照合",
+  () => {
+    let reloadedReceipt: "displayed" | "ignored";
+    beforeAll(() => {
+      const [receipt] = quintLines(
+        "specs/LanguageServer.qnt::LanguageServer",
+        'reloadedReceipt(check("none").seen)',
+      );
+      reloadedReceipt = z
+        .enum(["displayed", "ignored"])
+        .parse(JSON.parse(receipt));
+    });
+
+    for (const [scenario, phase, transition] of [
+      ["別の CSS を通知", "@/tailwindCSS/getProject", "different"],
+      ["内蔵テーマを通知", "@/tailwindCSS/getProject", "fallback"],
+      ["プロジェクトをリセット", "@/tailwindCSS/getProject", "reset"],
+      ["プロジェクトを破棄", "textDocument/completion", "destroyed"],
+      ["プロジェクトを再読込", "textDocument/completion", "reloaded"],
+    ] as const) {
+      test(`Tailwind の応答待ちに${scenario}すると古い候補を破棄する`, async (context) => {
+        const { root, session, service } = await fixture(context);
+        const file = "Card.tsx";
+        const prefix = 'export const card = <div className="bg-';
+        const text = prefix + '" />;\n';
+        await writeFile(join(session.cwd, file), text);
+        await writeFile(join(session.cwd, "app.css"), '@import "tailwindcss";');
+        const { config } = await installServer(
+          root,
+          `
       const phase = ${JSON.stringify(phase)};
       const transition = ${JSON.stringify(transition)};
       const updated = fs.existsSync(marker);
@@ -414,52 +615,46 @@ for (const [scenario, phase, transition] of [
         } }]);
       }
     `,
-      );
-      const connection = await connect(service, session.id, {
-        ...config,
-        tailwindStylesheet: "app.css",
-        language: "typescriptreact",
-        suffix: ".tsx",
+        );
+        const connection = await connect(service, session.id, {
+          ...config,
+          tailwindStylesheet: "app.css",
+          language: "typescriptreact",
+          suffix: ".tsx",
+        });
+        const query = () =>
+          service.api.languageServerQuery(
+            session.id,
+            connection,
+            { path: file, view: 1, version: 1, text },
+            "completion",
+            { line: 0, character: prefix.length },
+          );
+        const oldReply = await query();
+        if (transition === "reloaded") {
+          assert.equal(
+            oldReply.kind === "completion" ? "displayed" : "ignored",
+            reloadedReceipt,
+          );
+        }
+        assert.deepEqual(oldReply, { kind: "stale" });
+        const after = await query();
+        if (transition === "different" || transition === "fallback") {
+          assert.deepEqual(after, { kind: "failed" });
+          const status = service.api.languageServerStatus(session.id);
+          assert.equal(status?.state, "failed");
+          assert.equal(status.reason, "tailwindProjectUnavailable");
+        } else {
+          assert.equal(after.kind, "completion");
+          assert.deepEqual(
+            after.items.map(({ label }) => label),
+            ["bg-new"],
+          );
+        }
       });
-      const query = () =>
-        service.api.languageServerQuery(
-          session.id,
-          connection,
-          { path: file, view: 1, version: 1, text },
-          "completion",
-          { line: 0, character: prefix.length },
-        );
-      const oldReply = await query();
-      if (transition === "reloaded") {
-        const [receipt] = quintLines(
-          "specs/LanguageServer.qnt::LanguageServer",
-          'reloadedReceipt(check("none").seen)',
-        );
-        const expected = z
-          .enum(["displayed", "ignored"])
-          .parse(JSON.parse(receipt));
-        assert.equal(
-          oldReply.kind === "completion" ? "displayed" : "ignored",
-          expected,
-        );
-      }
-      assert.deepEqual(oldReply, { kind: "stale" });
-      const after = await query();
-      if (transition === "different" || transition === "fallback") {
-        assert.deepEqual(after, { kind: "failed" });
-        const status = service.api.languageServerStatus(session.id);
-        assert.equal(status?.state, "failed");
-        assert.equal(status.reason, "tailwindProjectUnavailable");
-      } else {
-        assert.equal(after.kind, "completion");
-        assert.deepEqual(
-          after.items.map(({ label }) => label),
-          ["bg-new"],
-        );
-      }
-    },
-  );
-}
+    }
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "上限を超えた Tailwind の応答は停止理由を表示し、編集中の本文を書き換えない",

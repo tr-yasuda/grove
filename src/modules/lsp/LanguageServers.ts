@@ -65,6 +65,7 @@ type EditorQuery =
 type FailureReason = Extract<ConnectionStatus, { state: "failed" }>["reason"];
 type Document = Snapshot & {
   uri: string;
+  languageId: string;
   lspVersion: number;
   saved?: boolean;
   angularOwner?: AngularTemplateOwner;
@@ -341,8 +342,28 @@ export class LanguageServers {
             ),
           stylesheet === undefined
             ? undefined
-            : (method, params) =>
-                tailwindClientReply(uri, stylesheet, method, params),
+            : (method, params) => {
+                const reply = tailwindClientReply(
+                  uri,
+                  stylesheet,
+                  method,
+                  params,
+                );
+                if (
+                  reply &&
+                  method === "client/registerCapability" &&
+                  run.document
+                ) {
+                  // Tailwind 0.16 installs its open listener after this reply.
+                  // It can miss documents opened after its initial scan.
+                  const reservation = run.tailwind?.reserveDocumentReopen();
+                  if (reservation)
+                    queueMicrotask(() =>
+                      this.reopenTailwindDocument(id, run, reservation),
+                    );
+                }
+                return reply;
+              },
         );
       });
       const peer = run.peer;
@@ -544,6 +565,30 @@ export class LanguageServers {
     }
   }
 
+  private reopenTailwindDocument(
+    id: string,
+    run: Run,
+    reservation: AbortSignal,
+  ) {
+    const { document, peer, tailwind } = run;
+    if (
+      !document ||
+      !peer ||
+      this.running(id) !== run ||
+      !tailwind?.canReopenDocument(reservation)
+    )
+      return;
+    const { uri, languageId, lspVersion: version, text } = document;
+    try {
+      peer.notify("textDocument/didClose", { textDocument: { uri } });
+      peer.notify("textDocument/didOpen", {
+        textDocument: { uri, languageId, version, text },
+      });
+    } catch {
+      this.fail(id, run, "protocol");
+    }
+  }
+
   private invalidateAngularView(id: string, run: Run, view: number) {
     run.unavailableAngularView = view;
     this.closeView(id, run.status.id, view);
@@ -716,6 +761,7 @@ export class LanguageServers {
         ...snapshot,
         angularOwner,
         uri,
+        languageId,
         lspVersion: ++run.lspVersion,
         lines: text.split(/\r\n|\n|\r/),
         controller: new AbortController(),
