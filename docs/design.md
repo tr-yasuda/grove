@@ -49,6 +49,10 @@ JSX の表示には、文書シンボルの応答を拡張する案と、同じ�
 
 Angular Language Service を選ぶと、承認時に照合したプロジェクトのディレクトリーから `ngserver` を起動します。ひとつの接続で `.ts` と `.html` を切り替えます。すべての HTML を同期すると、通常の HTML の未保存の本文も送ることになります。HTML は空の本文で開き、サーバーから返ったコンポーネントが選んだプロジェクト内にあると分かってから、現在のビューの本文を同期します。別のパッケージへの移動も候補から外します。照合待ちにファイルを切り替えたり切断したりすると、古いビューの本文を送りません。応答は作業ツリーの保存を待たせずに受け取り、本文の同期前に作業ツリー、ビュー、照合したコンポーネントのファイルの版を再確認します。使用元ファイルが変わった場合は、ビューを開き直すまで同期を止めます。[ngserver のテンプレート使用元の照会](https://github.com/angular/angular/blob/main/vscode-ng-language-service/server/src/handlers/code_lens.ts)
 
+Tailwind CSS v4 の候補は承認した作業ツリーの Tailwind Language Server に任せます。クラス名だけを同梱する案では、その作業ツリーの `@theme` で追加したクラスを候補にできません。Grove は選んだエントリー CSS を `workspace/configuration` で返し、サーバーが最初の対象ファイルを受け取って CSS を初期化するまで補完とクイックドキュメントを待ちます。エントリーの版を起動前、実行中、候補を返す前に照合します。版が変われば接続を止め、開始し直すまで古いテーマの候補を返しません。サーバーは入力途中でも全クラスを返すので、LSP の補完リストで共通の編集範囲とデータを受け取り、応答の重複を減らします。Grove は編集中の本文で編集範囲と入力を照合し、候補を絞ってから表示上限を適用します。共通の 7 MiB 上限を超えた応答は読み込みを止めます。 Tailwind 0.16.0 で確認した `projectDetails` と `getProject` を使い、選んだ CSS で導入済みの v4 が有効になったことを照合します。互換サーバーにも、選択した CSS と実版の一致、初期化と再読込の通知、起動したプロジェクトを照会できる応答が必要です。CSS プロジェクトの再初期化や再読込では、古いプロジェクトに送った補完と説明の要求を中断します。バリアントの候補を適用するときは、Grove が識別した再補完だけをエディターで起動します。 [LSP 3.17 の補完リスト](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/completion.md)[Tailwind Language Server の実装](https://github.com/tailwindlabs/tailwindcss-intellisense/blob/main/packages/tailwindcss-language-server/src/tw.ts) · [テーマ変数](https://tailwindcss.com/docs/theme)
+
+Tailwind Language Server 0.16.0 では、開いているファイルを最初に調べてから、空の能力登録への応答を待ち、ファイルを開いた通知を受け取る準備をします。その間に Grove がファイルを開くと、サーバーが選んだ CSS を初期化できず、補完に失敗することがあります。Grove は承認済みの CSS が見つかり、まだ初期化されていない場合に、登録へ応答してから現在の文書を閉じ、編集中の本文で開き直す通知を送ります。登録を受け取った時点と同じプロジェクトが有効なときに一度だけ行い、作業ツリーのファイルは書き換えません。
+
 設定、承認、接続はメモリーに保持します。SQLite の移行はありません。旧版へ戻す場合は Grove を終了してから旧版を起動してください。作業ツリーとエディターの下書きは既存の保存経路で保持します。
 
 ## 依存の型宣言を読み取る範囲
