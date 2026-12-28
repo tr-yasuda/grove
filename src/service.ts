@@ -38,6 +38,7 @@ export class Service {
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
   private readonly httpMocks: HttpMocks;
+  private readonly workspace: ReturnType<typeof workspaceApi>;
   private readonly composeServices: ReturnType<typeof dockerComposeServices>;
   private readonly registration: SessionRegistration;
   private readonly turns: TurnCoordinator;
@@ -117,6 +118,7 @@ export class Service {
         this.javaRuns.busy(id),
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
+    this.workspace = workspaceApi(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.api = this.compose();
@@ -179,8 +181,12 @@ export class Service {
   cancelGitHistoryReads() {
     this.gitHistory.cancelAll();
   }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
+  }
   async shutdown() {
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     await Promise.all([
@@ -264,13 +270,7 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         notify: this.notify,
       }),
-      ...workspaceApi(
-        this.store,
-        (id) =>
-          this.turns.isClosing ||
-          this.tasks.has(id) ||
-          this.turns.hasPendingOutcome(id),
-      ),
+      ...this.workspace.api,
       ...this.gitHistory.api,
       ...this.replacements.api,
       ...this.eslint.api,

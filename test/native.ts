@@ -17,6 +17,7 @@ for (const journey of [
   "http-request-native.ts",
   "sqlite-snapshot-native.ts",
   "java-run-native.ts",
+  "flyway-migrations-native.ts",
 ]) {
   execFileSync(
     process.execPath,

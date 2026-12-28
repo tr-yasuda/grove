@@ -105,6 +105,7 @@ export async function start() {
     void service.resetHttpMocks();
     service.resetReplacementPreview();
     service.resetGradleConfirmation();
+    service.resetFlywaySqlPreviews();
     service.cancelReviewCoverage();
     service.cancelComposeRequests();
     service.resetLanguageServers();
@@ -117,6 +118,7 @@ export async function start() {
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
       service.resetGradleConfirmation();
+      service.resetFlywaySqlPreviews();
       service.cancelReviewCoverage();
       return win.loadURL(url);
     },
@@ -142,6 +144,7 @@ export async function start() {
     const result = dispatchDesktopRequest(handlers, key, args);
     if (
       (key === "write" ||
+        key === "createFlywaySql" ||
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
