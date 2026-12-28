@@ -55,6 +55,7 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -181,6 +182,8 @@ export function FileEditor(props: FileEditorProps) {
     !!onSave && !recoveryFailure && !backup && !checkingBookmarks;
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
+  const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
   const draftSummary = useRef<HTMLElement>(null);
@@ -679,7 +682,8 @@ export function FileEditor(props: FileEditorProps) {
                 "Location beyond the editor’s rendered text",
               );
         showExcerpt({
-          requestedLocation: isDefinition ? undefined : destination,
+          requestedLocation:
+            latest.current.location === destination ? destination : undefined,
           position,
           text,
           caption,
@@ -927,6 +931,17 @@ export function FileEditor(props: FileEditorProps) {
             </span>
           </button>
         )}
+        {isJsonFile && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={jsonPathOpen}
+            disabled={waitingForDraft}
+            onClick={() => setJsonPathOpen((open) => !open)}
+          >
+            JSONPath
+          </button>
+        )}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -1132,6 +1147,16 @@ export function FileEditor(props: FileEditorProps) {
           editorRef={editing}
           close={() => {
             setPnpmPathsOpen(false);
+            editing.current?.focus();
+          }}
+        />
+      )}
+      {isJsonFile && jsonPathOpen && !waitingForDraft && (
+        <JsonPathPanel
+          editorRef={editing}
+          jump={jumpToLocation}
+          close={() => {
+            setJsonPathOpen(false);
             editing.current?.focus();
           }}
         />

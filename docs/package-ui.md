@@ -19,6 +19,8 @@
 
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
 
+- [JSON P3](https://jg-rp.github.io/json-p3/) と [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) を JSONPath の Worker に同梱する。JSON P3 の `findIter` から結果を必要な件数まで読み、`location` と `findNodeAtLocation` から編集中の JSON の値の位置を求める。既存の JSON 診断 API はその位置を返さないため、`parseTree` で位置を持つ構文木を作る。更新時は JSONPath Compliance Test Suite と、未保存の JSON への移動、重複キー・数値精度・時間切れの回帰を確認する。
+
 ## 更新時に注意する箇所
 
 - **EditorConfig 4.0.3** は [parseFromFilesSync](https://github.com/editorconfig/editorconfig-core-js#parsefromfilessyncfilepath-configs-options) を非推奨としている。`parse(path, {root})` は探索の上限を指定できるが、ファイルを直接開くのでリンクやファイルの差し替えを検査する [Groveの読み込み処理](../src/modules/git/files.ts) を経由できない。`parseBuffer` は単一ファイルの構文解析だけで、階層の継承とパス照合は行わない。現時点では互換APIを1か所に限定する。検査済みのバッファ群を受け取れる公開APIに移行する際は [親設定とリンクの拒否](../src/modules/editor/indentation.test.ts) と [下位設定の継承](../test/tools.test.ts) を再確認する。
