@@ -74,6 +74,7 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { kustomizeReview } from "../kustomize/review.ts";
 
 export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   let comparing = false;
@@ -140,6 +141,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -169,6 +171,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    kustomize.cancelAll();
     for (const active of activeScans.angular.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
@@ -176,7 +179,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled(pendingEditorScans);
+    await Promise.allSettled([...pendingEditorScans, kustomize.shutdown()]);
   }
   const api = {
     diagnose,
@@ -184,6 +187,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
+    ...kustomize.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
