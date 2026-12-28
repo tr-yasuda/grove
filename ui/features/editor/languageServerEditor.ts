@@ -76,6 +76,10 @@ export function bindLanguageProviders(
               detail: item.detail,
               kind: languages.CompletionItemKind.Text,
               insertText: item.text,
+              ...(item.suggestAgain && {
+                command: { id: "editor.action.triggerSuggest", title: "" },
+              }),
+
               insertTextRules:
                 languages.CompletionItemInsertTextRule.KeepWhitespace |
                 (item.snippet

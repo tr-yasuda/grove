@@ -20,6 +20,7 @@ export type HttpResult =
   | { kind: "timedOut" }
   | { kind: "cancelled" }
   | { kind: "expired" }
+  | { kind: "mockChanged" }
   | { kind: "busy" };
 
 function readBody(
@@ -61,6 +62,13 @@ function readBody(
   });
 }
 
+export function loopbackEndpoint(url: URL) {
+  return {
+    hostname: url.hostname === "[::1]" ? "::1" : "127.0.0.1",
+    port: Number(url.port || 80),
+  };
+}
+
 export async function sendHttp(
   request: HttpRequest,
   signal: AbortSignal,
@@ -76,10 +84,9 @@ export async function sendHttp(
     return await new Promise<HttpResult>((resolve, reject) => {
       const connection = connect(
         {
-          hostname: url.hostname === "[::1]" ? "::1" : "127.0.0.1",
+          ...loopbackEndpoint(url),
           // URL.search drops a bare "?", which can be part of the route.
           path: url.href.slice(url.origin.length),
-          port: url.port || 80,
           method: request.method,
           agent: false,
           headers: outgoingHeaders,

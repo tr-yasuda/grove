@@ -1,7 +1,54 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { expect, test } from "vitest";
+import { readdir, readFile } from "node:fs/promises";
+import { expect, test, vi } from "vitest";
 import { confirmProcessGroupExited } from "./processGroup.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...original,
+    readdir: vi.fn(original.readdir),
+    readFile: vi.fn(original.readFile),
+  };
+});
+
+test.runIf(process.platform === "linux").for([
+  { code: "ENOENT", state: "Z", readRemaining: true, exited: true },
+  { code: "ESRCH", state: "Z", readRemaining: true, exited: true },
+  { code: "EACCES", state: "Z", readRemaining: false, exited: false },
+  { code: "ESRCH", state: "S", readRemaining: true, exited: false },
+  { code: "ESRCH", state: "D", readRemaining: true, exited: false },
+])(
+  "procfs の読み取りが $code で残るプロセスが $state の場合、終了確認は $exited を返す",
+  async ({ code, state, readRemaining, exited }, { onTestFinished }) => {
+    const group = 2_000_000_000;
+    const vanishedStat = "/proc/11/stat";
+    const remainingStat = "/proc/42/stat";
+    const probe = vi.spyOn(process, "kill").mockReturnValue(true);
+    const listProcesses =
+      vi.mocked<(path: string) => Promise<string[]>>(readdir);
+    const readStat = vi.mocked(readFile);
+    onTestFinished(() => {
+      probe.mockRestore();
+      listProcesses.mockReset();
+      readStat.mockReset();
+    });
+    listProcesses.mockResolvedValue(["11", "42"]);
+    readStat.mockImplementation(async (path) => {
+      if (path === vanishedStat) throw Object.assign(Error(), { code });
+      return `42 (fixture) ${state} 1 ${group}`;
+    });
+
+    await expect(confirmProcessGroupExited(group)).resolves.toBe(exited);
+    expect(probe).toHaveBeenCalledWith(-group, 0);
+    expect(listProcesses).toHaveBeenCalledWith("/proc");
+    expect(readStat).toHaveBeenCalledWith(vanishedStat, "utf8");
+    expect(readStat.mock.calls.some(([path]) => path === remainingStat)).toBe(
+      readRemaining,
+    );
+  },
+);
 
 test.runIf(process.platform === "linux" || process.platform === "darwin")(
   "実行中のプロセスグループは解放せず、実際に終了したことを確認してから解放する",

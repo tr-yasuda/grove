@@ -55,6 +55,7 @@ import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
+import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -90,6 +91,10 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import {
+  readStickyLinesPreference,
+  registerStickyLineActions,
+} from "./stickyLines.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import { registerPostfixExpansion } from "./postfixExpansion.ts";
 import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
@@ -356,6 +361,14 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
+  const htmlStyle = useHtmlStyleSelectors(
+    props.session,
+    path,
+    after,
+    lang === "html" && editable && !checkingDraft && !busy,
+    editing,
+    props.openLocation,
+  );
   const languageServer = useLanguageServer(
     props.session,
     path,
@@ -402,11 +415,15 @@ export function FileEditor(props: FileEditorProps) {
       lang,
       Uri.from({ scheme: "file", path: modelPath }),
     );
+    const canSave = !!latest.current.onSave;
     const pane = editor.create(host.current, {
       ...options,
       model,
-      readOnly: !latest.current.onSave,
+      readOnly: !canSave,
       multiCursorLimit: MAX_EDITOR_CURSORS,
+      stickyScroll: {
+        enabled: canSave && readStickyLinesPreference(),
+      },
     });
     editing.current = pane;
     const bookmarks = trackLineBookmarks(model);
@@ -414,8 +431,11 @@ export function FileEditor(props: FileEditorProps) {
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    const unregisterStickyLines = canSave
+      ? registerStickyLineActions(pane)
+      : undefined;
     const postfixExpansion =
-      builtInStructure && latest.current.onSave
+      builtInStructure && canSave
         ? registerPostfixExpansion(pane, model, setPostfixFeedback)
         : undefined;
     const renameAction =
@@ -740,6 +760,7 @@ export function FileEditor(props: FileEditorProps) {
       textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
+      unregisterStickyLines?.();
       postfixExpansion?.dispose();
       compositionStart.dispose();
       compositionEnd.dispose();
@@ -1198,6 +1219,7 @@ export function FileEditor(props: FileEditorProps) {
             {springMvc.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
+            {htmlStyle.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1417,6 +1439,7 @@ export function FileEditor(props: FileEditorProps) {
       {springMvc.panel}
       {jpa.panel}
       {angularRelated.panel}
+      {htmlStyle.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (
