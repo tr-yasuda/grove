@@ -62,6 +62,7 @@ import {
   symbolRenameLabel,
   type SymbolRenameWorkspace,
 } from "./SymbolRenameDialog.tsx";
+import { LombokPreview } from "./LombokPreview.tsx";
 import { javaStructureReader } from "./javaStructure.ts";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
@@ -359,6 +360,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
     props.openLocation,
+    after,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
@@ -1277,6 +1279,19 @@ export function FileEditor(props: FileEditorProps) {
               />
             )}
             {openApi.toolbar}
+            {path.endsWith(".java") &&
+              !/(?:^|\/)(?:module|package)-info\.java$/.test(path) &&
+              !checkingDraft &&
+              !busy && (
+                <LombokPreview
+                  key={JSON.stringify([props.session, path])}
+                  session={props.session}
+                  path={path}
+                  saved={after}
+                  dirty={dirty}
+                  editing={editing}
+                />
+              )}
             {springMvc.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}

@@ -1,3 +1,4 @@
+import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
@@ -55,6 +56,7 @@ import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
+import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
@@ -329,6 +331,18 @@ const requestSchemas = {
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  lombokSource: z.tuple([
+    sessionId,
+    checkoutPath.refine(
+      (path) =>
+        path.endsWith(".java") &&
+        !/(?:^|\/)(?:module|package)-info\.java$/.test(path),
+    ),
+    z.uuid(),
+    z.string().max(MAX_LOMBOK_SOURCE_BYTES),
+    fileVersion,
+  ]),
+  cancelLombokSource: z.tuple([z.uuid()]),
   javaFileStructure: z.tuple([
     z.uuid(),
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
@@ -352,6 +366,18 @@ const requestSchemas = {
     z.strictObject({
       path: checkoutPath,
       source: z.string().max(MAX_JPA_SOURCE_BYTES).optional(),
+      directory: checkoutPath.optional(),
+    }),
+  ]),
+  searchJpaRepositoryProperties: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: z
+        .string()
+        .regex(/\.java$/i)
+        .pipe(checkoutPath),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
       directory: checkoutPath.optional(),
     }),
   ]),
@@ -451,6 +477,16 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        javaSnapshot: z
+          .strictObject({
+            path: z
+              .string()
+              .regex(/\.java$/i)
+              .pipe(checkoutPath),
+            directory: checkoutPath.optional(),
+            version: fileVersion,
+          })
+          .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
@@ -496,6 +532,8 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
+  cancelKustomize: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),
   gitStagedFile: z.tuple([sessionId, z.uuid(), checkoutPath]),
   gitStagedCancel: z.tuple([sessionId, z.uuid()]),

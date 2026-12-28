@@ -43,6 +43,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
@@ -74,6 +75,7 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { kustomizeReview } from "../kustomize/review.ts";
 import {
   decodeEditorUtf8,
   decodeWorktreeText,
@@ -145,6 +147,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -174,6 +177,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    kustomize.cancelAll();
     for (const active of activeScans.angular.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
@@ -181,7 +185,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled(pendingEditorScans);
+    await Promise.allSettled([...pendingEditorScans, kustomize.shutdown()]);
   }
   const api = {
     diagnose,
@@ -189,6 +193,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
+    ...kustomize.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
@@ -382,6 +387,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) =>
       queuedRead(location.session, async (cwd) => {
         const result = await readWorktreeLocation(cwd, location, exactColumn);
+        if (
+          result &&
+          location.javaSnapshot &&
+          !(await verifyJavaSourceSnapshot(cwd, location.javaSnapshot))
+        )
+          return undefined;
         if (result && location.symbolConfigs) {
           if (!(await matchSymbolConfigVersions(cwd, location.symbolConfigs)))
             return { symbolConfigChanged: true as const };
