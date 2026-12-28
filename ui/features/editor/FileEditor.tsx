@@ -36,6 +36,7 @@ import {
 import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
+import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
 import {
@@ -88,6 +89,10 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import {
+  readStickyLinesPreference,
+  registerStickyLineActions,
+} from "./stickyLines.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import { registerPostfixExpansion } from "./postfixExpansion.ts";
 import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
@@ -321,6 +326,12 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const { clear: clearSymbols } = symbols;
+  const dependencyTypes = useDependencyTypes(
+    props.session,
+    path,
+    editing,
+    !editable || !builtInStructure || checkingDraft || busy,
+  );
   const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
   const callbacks = useRef(tools);
@@ -393,11 +404,15 @@ export function FileEditor(props: FileEditorProps) {
       lang,
       Uri.from({ scheme: "file", path: modelPath }),
     );
+    const canSave = !!latest.current.onSave;
     const pane = editor.create(host.current, {
       ...options,
       model,
-      readOnly: !latest.current.onSave,
+      readOnly: !canSave,
       multiCursorLimit: MAX_EDITOR_CURSORS,
+      stickyScroll: {
+        enabled: canSave && readStickyLinesPreference(),
+      },
     });
     editing.current = pane;
     const bookmarks = trackLineBookmarks(model);
@@ -405,8 +420,11 @@ export function FileEditor(props: FileEditorProps) {
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    const unregisterStickyLines = canSave
+      ? registerStickyLineActions(pane)
+      : undefined;
     const postfixExpansion =
-      builtInStructure && latest.current.onSave
+      builtInStructure && canSave
         ? registerPostfixExpansion(pane, model, setPostfixFeedback)
         : undefined;
     const renameAction =
@@ -731,6 +749,7 @@ export function FileEditor(props: FileEditorProps) {
       textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
+      unregisterStickyLines?.();
       postfixExpansion?.dispose();
       compositionStart.dispose();
       compositionEnd.dispose();
@@ -1125,6 +1144,7 @@ export function FileEditor(props: FileEditorProps) {
         {editable && (
           <>
             {symbols.toolbar}
+            {builtInStructure && dependencyTypes.toolbar}
             {renameAvailable && (
               <button
                 type="button"
@@ -1359,6 +1379,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {tools.panel}
       {symbols.panel}
+      {dependencyTypes.panel}
       {isPnpmLockfile && pnpmPathsOpen && (
         <PnpmPathsPanel
           editorRef={editing}
