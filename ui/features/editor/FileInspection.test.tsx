@@ -202,6 +202,36 @@ it("Java の未保存の本文を構文と型で別々に検査し、指摘さ�
   expect(screen.queryByRole("region", { name: "問題" })).toBeNull();
 });
 
+it("Bean Validation の検査範囲を表示し、本文を直すと古い指摘から移動できない", async () => {
+  const source =
+    "import jakarta.validation.constraints.Size;\nclass Report { @Size(min = 5, max = 2) String name; }";
+  const { pane, save } = await openFile(javaPath, source);
+  invoke.mockResolvedValue([
+    {
+      line: 2,
+      column: 16,
+      message: "@Size の min は max 以下にしてください。",
+    },
+  ]);
+  fireEvent.click(button("Bean Validation 検査"));
+  expect(invoke).toHaveBeenCalledWith("diagnose", source, {
+    fileName: "Report.java",
+    locale: "ja",
+    mode: "bean-validation",
+  });
+  expect(
+    await problems().findByText(/組み込み制約のリテラル引数/),
+  ).toBeTruthy();
+  const finding = await problems().findByRole("button", {
+    name: /2:16.*@Size/,
+  });
+  fireEvent.click(finding);
+  expect(pane.getPosition()).toMatchObject({ lineNumber: 2, column: 16 });
+  act(() => pane.trigger("keyboard", "type", { text: "/*確認済み*/" }));
+  await waitFor(() => expect(finding.isConnected).toBe(false));
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("Java の長い行の診断は表示範囲を超えた位置の前後を表示し、別の診断で抜粋を閉じる", async () => {
   const long =
     "class Report {\n  // " +
