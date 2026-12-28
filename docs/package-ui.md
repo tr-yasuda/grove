@@ -24,4 +24,5 @@
 ## 更新時に注意する箇所
 
 - **EditorConfig 4.0.3** は [parseFromFilesSync](https://github.com/editorconfig/editorconfig-core-js#parsefromfilessyncfilepath-configs-options) を非推奨としている。`parse(path, {root})` は探索の上限を指定できるが、ファイルを直接開くのでリンクやファイルの差し替えを検査する [Groveの読み込み処理](../src/modules/git/files.ts) を経由できない。`parseBuffer` は単一ファイルの構文解析だけで、階層の継承とパス照合は行わない。現時点では互換APIを1か所に限定する。検査済みのバッファ群を受け取れる公開APIに移行する際は [親設定とリンクの拒否](../src/modules/editor/indentation.test.ts) と [下位設定の継承](../test/tools.test.ts) を再確認する。
+- 型宣言の確認は Monaco に含まれる TypeScript resolver を Electron のワーカーで使う。配布時は resolver とパッケージ情報を main 側にも含める。Monaco の更新時は [型宣言の E2E](../test/dependency-types.e2e.ts)、`tsc --traceResolution` との比較、配布版での読み込みを確認する。
 - **Monaco 0.58.0** では `languages.ts` が表示に必要な機能を選んで読み込み、レビュー専用のTypeScript・JavaScript字句定義も登録する。これらの内部パスは[公式の互換性保証](https://github.com/microsoft/monaco-editor#installing)の範囲外。バージョンを更新する際はビルドに加え、言語診断と左右・統合差分の操作を `pnpm run e2e` で確認する。
