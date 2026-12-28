@@ -9,6 +9,7 @@ export type WorktreeLocation = {
   line: number;
   column?: number;
   version?: string;
+  sourceFile?: { path: string; version: string };
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
 };
@@ -66,7 +67,7 @@ export async function* editorLines(
 
 export async function readWorktreeLocation(
   cwd: string,
-  { path, version, line, column = 1 }: WorktreeLocation,
+  { path, version, line, column = 1, sourceFile }: WorktreeLocation,
 ) {
   if (!isTextEditorPath(path)) return undefined;
   const content = await read(cwd, path);
@@ -74,5 +75,11 @@ export async function readWorktreeLocation(
     return undefined;
   if (line < 1 || column < 1) return undefined;
   const { value: row } = await editorLines(content, line).next();
-  return row && column <= row.end - row.start + 1 ? { content } : undefined;
+  if (!row || column > row.end - row.start + 1) return undefined;
+  if (
+    sourceFile &&
+    fileTextVersion(await read(cwd, sourceFile.path)) !== sourceFile.version
+  )
+    return undefined;
+  return { content };
 }
