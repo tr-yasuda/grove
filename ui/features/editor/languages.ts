@@ -26,6 +26,10 @@ for (const defaults of [javascriptDefaults, typescriptDefaults])
   defaults.setModeConfiguration({
     ...defaults.modeConfiguration,
     diagnostics: false,
+    rename:
+      defaults === javascriptDefaults
+        ? defaults.modeConfiguration.rename
+        : false,
   });
 self.MonacoEnvironment = {
   getWorker: (_, label) => {

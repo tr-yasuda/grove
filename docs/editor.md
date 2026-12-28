@@ -345,6 +345,16 @@ Grove は移動前に、検索時に読んだ設定や現在のファイルか�
 
 設定付き検索では Monaco 0.58 同梱の TypeScript 5.9 の設定パーサーと言語サービスを専用 Worker から使う。設定やソースは Grove が所有権を確認した作業ツリーから読み、Worker には渡された本文だけを参照する仮想ファイルシステムを持たせる。設定が適用されない検索は、従来の Monaco Worker を検索ごとに作り、未エンコードのパスを `extraLibs` に渡す。Grove は現在のモデルと設定・依存ファイルの版を照合してから診断マーカーを表示する。ファイルを開いている間は解析済みのプロジェクトを使い、設定や依存ファイルが変わったときは読み直す。 import の候補が後から作られた場合も、作業ツリーの検索対象に入ったことを確認して解決し直す。Monaco を更新するときは、JSONC と別ディレクトリの継承元、別名と相対 import、日本語のパス、ファイルへの移動、別名経由の型診断を Chromium で確認する。保存形式の変更はないため、以前のビルドに戻す際のデータ移行は不要になる。[Monaco の Worker API](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.MonacoWebWorker.html) · [TypeScript Language Service API](https://github.com/microsoft/TypeScript/wiki/Using-the-Language-Service-API) · [Monaco の診断マーカー](https://microsoft.github.io/monaco-editor/typedoc/functions/editor_editor_api.editor.setModelMarkers.html)
 
+## TypeScript の名前を変更する
+
+1. **ファイル**で TypeScript のファイルを開き、変数、関数、型、または React コンポーネントなどの名前にカーソルを置きます。編集を保存し、**F2** またはエディターの **TypeScript の名前を変更** を押します。
+2. **新しい名前**を入力し、**差分を確認**を押します。表示された `tsconfig.json` と、宣言や import、使用箇所の変更前後を確認します。たとえば `const items = { oldName }` の変数名を変えると、Grove はキーを残して `{ oldName: newName }` に展開します。
+3. **名前を変更**を押すと、表示したすべての変更を作業ツリーに保存します。編集中の本文または下書きがある場合は、該当ファイルを開いて編集内容を確認します。プレビュー後に設定やソースの版が変わった場合は、差分を確認し直してください。
+
+Grove は対象を含む TypeScript プロジェクトの設定を使います。同じ作業ツリーの `tsconfig.json` と `tsconfig.*.json`、プロジェクト参照に登録した設定を調べます。参照先が変わる、型検査エラーが増える、別の設定や設定対象外のファイルに参照が残る場合は適用を止めます。構造的なプロパティやメンバーは、スプレッドなどを経由した使用箇所まで確認できないため対象外です。コメントや名前を表す一般の文字列、外部パッケージ、Git の無視対象、別の作業ツリーにある呼び出し元は解析対象外です。ソース256件、合計2,097,152 UTF-16コード単位、確認する設定などのパス64件、変更する100行・4,096箇所、変更前後のファイル合計32 MiBが上限です。[TypeScript のプロジェクト設定](https://www.typescriptlang.org/tsconfig/) · [TypeScript の言語サービス](https://github.com/microsoft/TypeScript/wiki/Using-the-Language-Service-API)
+
+途中で保存が止まった場合は、同じセッションで **作業ツリー内を検索**を開き、**置換対象を選ぶ**で **前回の置換結果**を確認します。適用されたファイルは、保存後に別の変更が入っていない場合に元へ戻せます。ファイルの版や永続化を確認できない場合は退避した本文を取り出せます。外部プロセスの書き込みは、最終照合から保存までの間も Grove の排他の対象外です。
+
 ## 編集中の JSON を JSONPath で調べる
 
 1. **ファイル** から `.json` ファイルを開き、エディターの **JSONPath** を選びます。Grove は未保存の変更を含む現在の本文を評価します。
@@ -434,11 +444,11 @@ Go では、[公式の gopls](https://go.dev/gopls/) と Go を事前に導入�
 4. **言語サーバーの診断** の指摘を選ぶと該当行を開きます。識別子にカーソルを置いて **定義を検索**、**参照を検索**、**クイックドキュメント** を使えます。入力中の位置から **補完を表示** を選ぶと、エディターに候補を表示します。ポインターを識別子に置くとサーバーの説明も表示します。**構造ツリー** から、現在のファイルの宣言を選んで移動できます。
 5. **言語サーバーを停止** で終了します。再接続は起動内容をもう一度確認します。画面を再読み込みした場合、Grove を終了した場合、またはセッションをアーカイブした場合も接続が終了します。通常のファイル移動やセッション切り替えでは接続が残ります。
 
-Grove の接続はセッションごとに1件で、同時に4件までです。現在編集中の通常ファイルを同期します。本文は1 MiBまで、LSPの1メッセージは7 MiBまでです。診断は本文の版が含まれている場合に先頭100件まで表示します。定義と参照は同じ作業ツリー内で通常のテキストファイルとして開ける場所を表示します。別のファイルへ移動するには編集中の変更を保存してください。移動先のファイルが検索中に変わった場合は再検索してください。操作の可否はサーバーが初期化時に通知する機能に従います。LSPの文書同期はUTF-16の位置で、全体更新および範囲更新に対応します。
+Grove の接続はセッションごとに1件で、同時に4件までです。現在編集中の通常ファイルを同期します。本文は1 MiBまで、LSPの1メッセージは7 MiBまでです。診断は本文の版が含まれている場合に先頭100件まで表示します。定義・参照・実装検索は同じ作業ツリー内で通常のテキストファイルとして開ける場所を表示します。別のファイルへ移動するには編集中の変更を保存してください。移動先のファイルが検索中に変わった場合は再検索してください。操作の可否はサーバーが初期化時に通知する機能に従います。LSPの文書同期はUTF-16の位置で、全体更新および範囲更新に対応します。
 
 接続はプロファイルに保存しません。Grove は標準入出力で通信します。gopls の起動時は Go モジュールやツールチェーンの自動取得、テレメトリー、脆弱性スキャンを無効にします。Grove はサーバーから提示されたリンクを開かず、補完などに含まれるコマンドやワークスペース編集要求を実行しません。補完を選ぶと現在の本文だけを編集します。gopls の関数名候補を確定した後、呼び出しに必要な括弧と引数は入力してください。インポート追加などの別の編集やコマンドを要求する候補は表示しません。ファイルに保存するにはエディターの **保存** を使います。
 
-Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
+Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、実装関係、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
 
 ### Vue 3 の単一ファイルコンポーネントを補完する
 
@@ -450,9 +460,43 @@ Linux で同じ経路を確認するには、Go と gopls を導入し、Grove �
 
 TypeScript サーバーが起動しない場合は実行ファイルと引数を、子コンポーネントの候補が出ない場合はプラグインの検索先と作業ツリーの依存を確認します。設定を修正する前に **言語サーバーを停止** を押します。この操作で両方のサーバーが停止します。`tsconfig.json` を変更した後は、停止してから接続し直してください。候補の適用は現在のファイルの補完位置に限られます。Vue Language Server が現在の位置に挿入できる候補を先に返した場合、Grove は TypeScript 側の候補をさらに最大500ミリ秒待ち、取得できた候補を表示します。[Vue Language Tools の連携仕様](https://github.com/vuejs/language-tools/discussions/5456)
 
+`<script lang="ts">` 内でインターフェースのメソッド名にカーソルを置き、**実装関係を検索** を選ぶと、TypeScript Language Server が返した同じ作業ツリー内の実装へ移動できます。両方のサーバーが実装検索に対応し、片方の検索に失敗した場合は、取得できた候補と警告を表示します。検索に失敗して候補を取得できなかった場合は、接続を確認してから再検索します。
+
 実サーバーと Chromium で確認するには、Grove をビルドし、Vue、TypeScript、両方のサーバーを導入した `node_modules` の絶対パスを `GROVE_VUE_NODE_MODULES` に指定して `pnpm run e2e:lsp:vue` を実行します。`GROVE_VUE_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
+
+### インターフェースやメソッドの実装を開く
+
+Java で Eclipse JDT Language Server の `jdtls` を起動するときは、導入した版が要求する JDK と Python 3.9 以降を用意します。Grove の起動環境の PATH に `java` と `python3` を入れます。別の JDK を指定する場合は、引数に `"--java-executable"` と `java` の絶対パスを加えます。**言語サーバーを設定** で `jdtls` の絶対パスを指定し、**LSP 言語 ID** に `java`、**ファイル名の末尾** に `.java` を入力します。**引数（JSON 文字列の配列）** には起動手順に従い、たとえば `["-configuration", "/absolute/path/to/jdtls-config", "-data", "/absolute/path/to/jdtls-session"]` を入力します。`-data` のディレクトリーは Grove の作業ツリーごとに分けます。[Eclipse JDT Language Server の起動手順](https://github.com/eclipse-jdtls/eclipse.jdt.ls#running-from-command-line-with-wrapper-script)
+
+1. 言語サーバーへの接続後、インターフェースやメソッドの名前にカーソルを置き、**言語サーバー** → **実装関係を検索** を選びます。この操作は接続先が実装検索に対応しているときに使えます。
+2. 候補のファイル名と行・列を確認し、調べたい行を選びます。例えば Java のインターフェースメソッドを呼ぶ箇所から、同じ作業ツリーにある実装を開けます。gopls では具象型やそのメソッドから、対応するインターフェースやメソッドを探すこともできます。[gopls の実装検索](https://go.dev/gopls/features/navigation#implementation)
+3. 別のファイルへ移動するときに未保存の変更がある場合は保存し、再検索します。検索後に移動先が変わった場合も再検索します。候補は同じ作業ツリー内で Grove が開けるテキストファイルに限ります。
+
+JDK 21 と JDT LS 1.50.0 で再現するには、一時 Git リポジトリの `src` に次のクラスを入れます。各宣言は同名の `.java` ファイルに保存します。
+
+```java
+interface Greeter { String greet(); }
+
+class First implements Greeter {
+    public String greet() { return "first"; }
+}
+
+class Second implements Greeter {
+    public String greet() { return "second"; }
+}
+
+class Unrelated {
+    public String greet() { return "other"; }
+}
+
+class Caller {
+    String call(Greeter greeter) { return greeter.greet(); }
+}
+```
+
+セッションの `Caller.java` を開き、`greeter.greet()` の `greet` で検索します。`First.java` と `Second.java` の `greet` が候補に出ます。
 
 ## Angular テンプレートを補完して定義・参照を調べる
 

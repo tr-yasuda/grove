@@ -14,6 +14,7 @@ import {
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { symbolRenameRequest } from "../modules/workspace/symbolRenamePlan.ts";
 import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
 import { candidateCount } from "../modules/candidates/api.ts";
@@ -194,6 +195,8 @@ const requestSchemas = {
     referenceId.optional(),
     z.array(referenceId).optional(),
   ]),
+  submitPrompt: z.tuple([sessionId, z.string(), z.uuid()]),
+  promptAccepted: z.tuple([sessionId, z.uuid()]),
   interrupt: sessionRequest,
   retryOutcome: sessionRequest,
   answer: z.tuple([sessionId, referenceId, z.string()]),
@@ -355,6 +358,9 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
+  symbolRenameInventory: sessionRequest,
+  previewSymbolRename: z.tuple([sessionId, symbolRenameRequest]),
+  applySymbolRename: z.tuple([sessionId, z.uuid()]),
   previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
   applyTextReplacement: z.tuple([sessionId, z.uuid()]),
   textReplacementStatus: sessionRequest,

@@ -66,7 +66,7 @@ export function GitLabPanel({
   session: string;
   archived: boolean;
   onClose: () => void;
-  onDraft: (text: string) => boolean;
+  onDraft?: (text: string) => boolean | Promise<boolean>;
 }) {
   const [projects, setProjects] = useState<string[]>();
   const [project, setProject] = useState("");
@@ -75,6 +75,7 @@ export function GitLabPanel({
   const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState<"review" | "draft">();
   const [failure, setFailure] = useState<PanelIssue>();
+  const [draftAdded, setDraftAdded] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -117,6 +118,7 @@ export function GitLabPanel({
     setReview(undefined);
     setSelected([]);
     setFailure(undefined);
+    setDraftAdded(false);
   }
 
   async function loadReview() {
@@ -143,6 +145,7 @@ export function GitLabPanel({
 
   async function addToDraft() {
     if (
+      !onDraft ||
       !review ||
       !selected.length ||
       pending.current !== undefined ||
@@ -153,6 +156,7 @@ export function GitLabPanel({
     const request = Symbol();
     pending.current = request;
     setFailure(undefined);
+    setDraftAdded(false);
     setLoading("draft");
     try {
       const result = await call(
@@ -165,7 +169,12 @@ export function GitLabPanel({
       );
       if (pending.current !== request) return;
       if (typeof result === "string") {
-        if (!onDraft(result)) setFailure("draft-storage");
+        const saved = await onDraft(result);
+        if (pending.current !== request) return;
+        if (saved) {
+          setSelected([]);
+          setDraftAdded(true);
+        } else setFailure("draft-storage");
       } else {
         setFailure(result.issue);
         setNeedsReload(result.issue !== "draft-size");
@@ -317,13 +326,14 @@ export function GitLabPanel({
               review={review}
               selected={selected}
               disabled={!!loading || needsReload || archived}
-              toggle={(fingerprint) =>
+              toggle={(fingerprint) => {
+                setDraftAdded(false);
                 setSelected((previous) =>
                   previous.includes(fingerprint)
                     ? previous.filter((key) => key !== fingerprint)
                     : [...previous, fingerprint],
-                )
-              }
+                );
+              }}
             />
           </div>
         )}
@@ -334,6 +344,14 @@ export function GitLabPanel({
             <p role="alert" className="m-0 text-sm text-amber-200">
               {explanation(failure)}
             </p>
+          )}
+          {draftAdded && (
+            <output className="text-sm">
+              {tr(
+                "依頼の下書きに追加しました。",
+                "Added to the request draft.",
+              )}
+            </output>
           )}
           {loading === "draft" && (
             <output className="text-sm">
@@ -354,7 +372,7 @@ export function GitLabPanel({
                 <button
                   type="button"
                   className="primary whitespace-normal"
-                  disabled={!selected.length || !!loading}
+                  disabled={!onDraft || !selected.length || !!loading}
                   onClick={() => void addToDraft()}
                 >
                   {tr("修正依頼の下書きに追加", "Add to request draft")}
