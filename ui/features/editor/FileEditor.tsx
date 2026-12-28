@@ -90,6 +90,10 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import {
+  readStickyLinesPreference,
+  registerStickyLineActions,
+} from "./stickyLines.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import { registerPostfixExpansion } from "./postfixExpansion.ts";
 import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
@@ -401,11 +405,15 @@ export function FileEditor(props: FileEditorProps) {
       lang,
       Uri.from({ scheme: "file", path: modelPath }),
     );
+    const canSave = !!latest.current.onSave;
     const pane = editor.create(host.current, {
       ...options,
       model,
-      readOnly: !latest.current.onSave,
+      readOnly: !canSave,
       multiCursorLimit: MAX_EDITOR_CURSORS,
+      stickyScroll: {
+        enabled: canSave && readStickyLinesPreference(),
+      },
     });
     editing.current = pane;
     const bookmarks = trackLineBookmarks(model);
@@ -413,8 +421,11 @@ export function FileEditor(props: FileEditorProps) {
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    const unregisterStickyLines = canSave
+      ? registerStickyLineActions(pane)
+      : undefined;
     const postfixExpansion =
-      builtInStructure && latest.current.onSave
+      builtInStructure && canSave
         ? registerPostfixExpansion(pane, model, setPostfixFeedback)
         : undefined;
     const renameAction =
@@ -739,6 +750,7 @@ export function FileEditor(props: FileEditorProps) {
       textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
+      unregisterStickyLines?.();
       postfixExpansion?.dispose();
       compositionStart.dispose();
       compositionEnd.dispose();
