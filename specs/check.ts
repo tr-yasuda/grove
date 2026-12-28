@@ -1,6 +1,9 @@
 import { shouldClearDraft } from "../ui/features/github/useGitHubDraft.ts";
 import { hasSubscription } from "../src/modules/claude/auth.ts";
-import { submissionResult } from "../ui/features/activity/submissionResult.ts";
+import {
+  recoveredPromptStatus,
+  submissionResult,
+} from "../ui/features/activity/submissionResult.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
 import { replayTerminalFlow } from "./terminalFlow.ts";
 import { classifyFailedWrite } from "../ui/features/editor/writeReceipt.ts";
@@ -333,6 +336,24 @@ async function verify(model: keyof typeof models) {
         { clearDraft, followLatest },
       );
     logger.info("送信完了時の下書き・閲覧位置の16通りでQuintと実装が一致");
+    const recoveryCases = z
+      .array(
+        z.tuple([
+          z.enum(["current", "previous", "none"]),
+          z.enum(["accepted", "unconfirmed"]),
+          z.enum(["draft", "cleared", "deliveryUnknown"]),
+        ]),
+      )
+      .parse(
+        JSON.parse(quintLines(`${spec}::${model}`, "recoveryCases").join("\n")),
+      );
+    assert.equal(recoveryCases.length, 6);
+    for (const [marker, receipt, state] of recoveryCases)
+      assert.equal(
+        recoveredPromptStatus(marker === "current", receipt === "accepted"),
+        state,
+      );
+    logger.info("受付記録と下書きの版の6通りでQuintと実装が一致");
   } else if (model === "Permissions")
     replayPermissions(JSON.parse(result.join("\n")));
   else if (model === "TerminalFlow")

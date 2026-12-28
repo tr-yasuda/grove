@@ -20,3 +20,19 @@
   background: #69c79a;
   content: "";
 }
+
+/* Monaco 0.58's fixed context menus use a shadow root outside the themed
+   editor element. The menu needs inherited colors to be visible there. */
+.gc-file-host > .shadow-root-host {
+  --vscode-menu-foreground: #d7dfdb;
+  --vscode-menu-background: #272d2b;
+  --vscode-menu-border: #39453e;
+  --vscode-menu-separatorBackground: #39453e;
+  --vscode-list-hoverForeground: #fff;
+  --vscode-list-hoverBackground: #35423a;
+  --vscode-widget-shadow: #0008;
+  --vscode-disabledForeground: #89918e;
+  --vscode-cornerRadius-large: 6px;
+  --vscode-cornerRadius-medium: 4px;
+  --vscode-strokeThickness: 1px;
+}

@@ -113,6 +113,7 @@ export async function start() {
     service.resetReplacementPreview();
     service.resetCherryPickPreview();
     service.resetGradleConfirmation();
+    service.resetFlywaySqlPreviews();
     service.cancelReviewCoverage();
     service.cancelComposeRequests();
     service.resetLanguageServers();
@@ -132,6 +133,7 @@ export async function start() {
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
       service.resetGradleConfirmation();
+      service.resetFlywaySqlPreviews();
       service.cancelReviewCoverage();
       service.resetCherryPickPreview();
       return win.loadURL(url);
@@ -158,6 +160,7 @@ export async function start() {
     const result = dispatchDesktopRequest(handlers, key, args);
     if (
       (key === "write" ||
+        key === "createFlywaySql" ||
         key === "create" ||
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
@@ -176,6 +179,8 @@ export async function start() {
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "previewTextReplacement" ||
+        key === "previewSymbolRename" ||
+        key === "applySymbolRename" ||
         key === "applyTextReplacement" ||
         key === "textReplacementStatus" ||
         key === "readTextReplacementBackup" ||

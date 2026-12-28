@@ -27,7 +27,7 @@ type Props = {
   uncertain?: string;
   mergeBlock?: string;
   confirm: (request: Confirmation) => void;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
   linked: boolean;
   link: GitHubLink;
   onLink: (link: GitHubLink | null) => void;
@@ -97,6 +97,7 @@ export function GitHubPullDetails({
   );
   const checks = [...pull.checks, ...pull.runs];
   function draft() {
+    if (!onDraft) return;
     const excerpts = chosen.flatMap(({ thread, anchor }) =>
       anchor
         ? [
@@ -336,7 +337,7 @@ export function GitHubPullDetails({
           <button
             type="button"
             className="w-fit whitespace-normal"
-            disabled={!chosen.length || stale}
+            disabled={!onDraft || !chosen.length || stale}
             onClick={draft}
           >
             {tr("修正依頼の下書きに追加", "Add to request draft")}

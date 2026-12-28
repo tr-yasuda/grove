@@ -4,6 +4,7 @@ import { tr } from "../../shared/ja.ts";
 
 export function ReplacementReview({
   heading,
+  renameConfig,
   worktree,
   files,
   restorePath,
@@ -12,6 +13,7 @@ export function ReplacementReview({
   back,
   apply,
 }: {
+  renameConfig?: string;
   heading: RefObject<HTMLHeadingElement | null>;
   worktree: string;
   files?: { path: string; changes: LineReplacement[] }[];
@@ -32,14 +34,28 @@ export function ReplacementReview({
         <h3 ref={heading} tabIndex={-1} className="text-sm font-medium">
           {restorePath
             ? tr("復元内容を確認", "Review restore")
-            : tr("置換する差分", "Review replacement")}
+            : renameConfig
+              ? tr("名前を変更する差分", "Review rename")
+              : tr("置換する差分", "Review replacement")}
         </h3>
         <p className="break-all text-[#acbcb2]">{worktree}</p>
+        {renameConfig && (
+          <p className="break-all text-[#acbcb2]">
+            {tr(
+              `TypeScript プロジェクト · ${renameConfig}`,
+              `TypeScript project · ${renameConfig}`,
+            )}
+          </p>
+        )}
         {files && (
           <p className="text-[#acbcb2]">
             {tr(
-              `${files.length} ファイルの ${count} 箇所を置換`,
-              `${count} replacements in ${files.length} files`,
+              renameConfig
+                ? `${files.length} ファイルの ${count} 箇所で名前を変更`
+                : `${files.length} ファイルの ${count} 箇所を置換`,
+              renameConfig
+                ? `${count} rename locations in ${files.length} files`
+                : `${count} replacements in ${files.length} files`,
             )}
           </p>
         )}
@@ -53,14 +69,28 @@ export function ReplacementReview({
         )}
       </div>
       {files && (
-        <div className="max-h-[38vh] overflow-auto border-y border-grove-line bg-[#111613] px-3 py-1">
+        <div
+          className={`${renameConfig ? "max-h-[48vh]" : "max-h-[38vh]"} overflow-auto border-y border-grove-line bg-[#111613] px-3 py-1`}
+          role={renameConfig ? "region" : undefined}
+          aria-label={
+            renameConfig
+              ? tr("変更前後の内容", "Changes before and after")
+              : undefined
+          }
+          tabIndex={renameConfig ? 0 : undefined}
+        >
           {files.map(({ path, changes }) => (
             <section key={path} className="mb-2">
               <h4 className="py-1 font-medium break-all">{path}</h4>
-              {changes.map(({ line, before, after, excerpt }) => (
-                <div key={line} className="mb-2">
+              {changes.map(({ line, column, before, after, excerpt }) => (
+                <div key={`${line}:${column ?? 0}`} className="mb-2">
                   <span className="text-[#acbcb2]">
-                    {tr(`${line} 行`, `Line ${line}`)}
+                    {column
+                      ? tr(
+                          `${line} 行・${column} 列`,
+                          `Line ${line}, column ${column}`,
+                        )
+                      : tr(`${line} 行`, `Line ${line}`)}
                     {excerpt &&
                       tr(" · 長い行の抜粋", " · Excerpt of a long line")}
                   </span>
@@ -96,7 +126,9 @@ export function ReplacementReview({
         >
           {restorePath
             ? tr("復元を適用", "Apply restore")
-            : tr("置換を適用", "Apply replacement")}
+            : renameConfig
+              ? tr("名前を変更", "Apply rename")
+              : tr("置換を適用", "Apply replacement")}
         </button>
       </div>
     </div>
