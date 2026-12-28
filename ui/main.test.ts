@@ -289,6 +289,7 @@ it("作業先が必要なコマンドではセッションを選び直せる案�
     ["Git のコミットを比較", "セッションを選んでください"],
     ["JFR 記録を開く", "セッションを選んでください"],
     ["Docker Compose サービス", "作業中のセッションを選んでください。"],
+    ["Docker Compose の実効構成", "作業中のセッションを選んでください。"],
     ["ビルド・テスト", "セッションを選んでください"],
     [
       "作業ツリー内を検索",
@@ -710,6 +711,45 @@ it("Docker Compose の状態を確認する対象を選び、同じ作業ツリ�
     expect.any(String),
   );
   await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { current: true }).textContent).toContain(
+    worktree.name,
+  );
+});
+
+it("セッションで検出した Compose ファイルをコマンドパレットから確認する", async () => {
+  const invoke = sessionService(
+    [worktree],
+    async (method) => {
+      if (method === "composeConfig")
+        return { kind: "config", project: "invoices", services: [] };
+      throw Error(method);
+    },
+    { ...detachedHead, files: ["docker-compose.yml"] },
+  );
+  const user = await start(invoke);
+  await screen.findByRole("button", { current: true });
+  await selectCommand(user, "Docker Compose の実効構成");
+  const compose = within(
+    await screen.findByRole("dialog", { name: "Docker Compose の実効構成" }),
+  );
+  expect(
+    compose.getByRole("textbox", { name: "設定ファイル（上から適用）" }),
+  ).toHaveProperty("value", "docker-compose.yml");
+  await user.click(compose.getByRole("button", { name: "構成を取得" }));
+  expect(await compose.findByText("有効なサービスはありません。")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "composeConfig",
+    worktree.id,
+    expect.any(String),
+    {
+      files: ["docker-compose.yml"],
+      profiles: [],
+    },
+  );
+  await user.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("dialog", { name: "Docker Compose の実効構成" }),
+  ).toBeNull();
   expect(screen.getByRole("button", { current: true }).textContent).toContain(
     worktree.name,
   );
