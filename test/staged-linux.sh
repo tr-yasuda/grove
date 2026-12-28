@@ -20,6 +20,7 @@ modules="$dir/app/resources/app/node_modules"
 test -z "$(find "$modules" -type l -print -quit)"
 test ! -e "$modules/.pnpm"
 test ! -e "$modules/vitest"
+node --experimental-import-meta-resolve test/staged-imports.ts "$dir/app/resources/app"
 test -f "$modules/monaco-editor/package.json"
 test -s "$modules/monaco-editor/esm/vs/languages/features/typescript/lib/typescriptServices.js"
 test "$(find "$modules/monaco-editor" -type f | wc -l)" -eq 2
