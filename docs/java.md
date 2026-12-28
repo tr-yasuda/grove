@@ -34,6 +34,24 @@ Grove は一時ディレクトリで固定の解析プログラムを起動し�
 
 Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 17 以降の `java` と `jdk.compiler` が必要です。ファイル構造を取得できる Java の言語サーバーに接続している場合は、その構造を表示します。構文エラーで一覧が出ない場合は、本文を修正すると再解析します。入力は 512 KiB までです。利用できる宣言の位置は、起動した JDK の構文解析で決まります。依存ライブラリーの型解決や、メソッド内のローカル変数・ローカルクラスの表示は行いません。
 
+## Lombok の生成前後を比較する
+
+1. 公式 Lombok 1.18.48 の JAR と、作業ツリーの外に置いた JDK 17 以降を用意します。JDK の `bin` を Grove の起動環境の `PATH` に入れるか、JDK の絶対パスを `JAVA_HOME` に指定します。[公式 Lombok 1.18.48 の JAR](https://projectlombok.org/downloads/lombok-1.18.48.jar)
+2. JAR の絶対パスを `GROVE_LOMBOK_JAR` に指定して Grove を起動します。例えばダウンロードした JAR が `/home/me/tools/lombok-1.18.48.jar` にある場合は、Grove のリポジトリで次のように起動できます。
+
+   ```sh
+   GROVE_LOMBOK_JAR=/home/me/tools/lombok-1.18.48.jar pnpm start
+   ```
+
+3. セッションのエディターで `.java` を開き、ツールバーの **Lombok** を選びます。**生成前**には選んだ時点の本文が表示されます。編集途中なら未保存の本文を使います。**生成後**には Lombok が追加したメソッドやフィールドを含む Java が表示されます。使用した Lombok と JDK の版は、比較の上部で確認できます。横幅が狭い画面では、追加と削除を同じ欄に表示します。
+4. **閉じる** または `Esc` でエディターへ戻ります。生成前後の欄は読み取り専用です。引き続き現在の本文を編集できます。保存済みの本文や `lombok.config` が生成中に変わった場合は、ファイルを開き直して比較してください。
+
+Grove は Java ファイルのディレクトリーから作業ツリーのルートへ `lombok.config` を探します。`config.stopBubbling = true` が有効になったディレクトリーまでの設定を反映します。参照先のファイルも必要になる `import` がある場合や、作業ツリーの外の `lombok.config` が適用される場合は、プロジェクトの環境で `delombok` を実行してください。編集した設定は保存してから比較します。読み取りには UTF-8 の通常ファイルを使います。[Lombok の設定の継承と import](https://projectlombok.org/features/configuration)
+
+比較では、選んだ Java 1 ファイル、Grove の起動環境の JDK、SHA-256 を照合した Lombok 1.18.48 の JAR を使います。実際のビルドと展開結果を照合する場合は、比較画面の版とプロジェクトが指定する Lombok と JDK の版を確認してください。プロジェクトの外部型の解決、別のソースの読み込み、Gradle や Maven との連携が必要な場合は、プロジェクトの環境の `delombok` を使ってください。ソースや設定について警告やエラーが出た場合は、Java の構文、参照先の型、`lombok.config` を確認してから開き直してください。JDK が出す Lombok 自体の既知の非推奨警告だけの場合は比較を表示します。Java の本文は 512 KiB、設定の探索は最大64ディレクトリー、各設定ファイルは 64 KiB、生成出力は 4 MiB、JVM の実行は 20 秒までです。`module-info.java` と `package-info.java` は対象外です。[delombok の CLI](https://projectlombok.org/features/delombok)
+
+ビルド後に公式 JAR を `GROVE_LOMBOK_JAR` に指定して `node --test test/lombok-source.e2e.ts` を実行すると、Chromium で未保存のソースの比較、設定の継承、閉じたプレビューの応答、設定を反映できない場合を確認できます。
+
 ## バイトコード表示
 
 `bytecode` は作業ツリー内の通常の `.class` ファイルだけを対象とし、リンクと作業ツリー外のパスを拒否します。先頭のマジックナンバーを確認し、一時ディレクトリに複製して JDK の `javap -c -p` でメソッドの命令列と非公開メンバーを表示します。クラスの初期化や実行は行いません。Java ソースへの逆コンパイルや JAR 内のクラス選択には対応していません。
