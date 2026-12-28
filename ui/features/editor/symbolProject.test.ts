@@ -507,7 +507,7 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
     const files = {
       "app/tsconfig.json": JSON.stringify({
         compilerOptions: {
-          lib: ["es5"],
+          noLib: true,
           typeRoots: ["./types"],
           types: ["env"],
         },
