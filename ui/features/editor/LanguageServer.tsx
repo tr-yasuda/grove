@@ -685,6 +685,7 @@ export function useLanguageServer(
     (feature) => !connected?.features.includes(feature),
   );
   return {
+    providesCompletion: connected?.features.includes("completion") ?? false,
     documentSymbols:
       supportsDocument &&
       connected.features.includes("documentSymbol") &&

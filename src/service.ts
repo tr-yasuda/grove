@@ -192,9 +192,13 @@ export class Service {
   cancelEditorScans() {
     this.workspace.cancelEditorScans();
   }
+  resetFlywaySqlPreviews() {
+    this.workspace.resetFlywaySqlPreviews();
+  }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
+    this.resetFlywaySqlPreviews();
     this.resetHttpRequests();
     this.cancelComposeRequests();
     const editorScansShutdown = this.workspace.shutdownEditorScans();
