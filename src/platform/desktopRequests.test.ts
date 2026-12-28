@@ -304,6 +304,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "e0dc23b4-e815-42de-863b-2bb2d11fb029",
     ],
     cancelAngularRelatedFiles: [sessionId, "bad-token"],
+    nextRoutes: [sessionId, "bad-token"],
+    cancelNextRoutes: [sessionId, "bad-token"],
     readWorktreeLocation: [{ session: sessionId, path: "file", line: 0 }],
     write: [sessionId, "file", "original", null],
     listFlywayCallbackEvents: [sessionId],

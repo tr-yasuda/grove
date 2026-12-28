@@ -98,7 +98,7 @@ export async function start() {
   function resetRendererRequests() {
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
-    service.cancelAngularScans();
+    service.cancelEditorScans();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();

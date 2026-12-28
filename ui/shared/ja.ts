@@ -18,6 +18,7 @@ const labels = new Map(
     "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",
     "Find in worktree": "作業ツリー内を検索",
+    "Open Next.js file routes": "Next.js のファイルルートを開く",
     "TODO & FIXME": "TODO・FIXME",
     Commands: "コマンドパレット",
     Plugins: "プラグイン",
