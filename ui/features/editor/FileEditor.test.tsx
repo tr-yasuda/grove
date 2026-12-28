@@ -1443,6 +1443,282 @@ it("履歴による置き換えをエディターが拒否した場合は編集�
   expect(save).not.toHaveBeenCalled();
 });
 
+it("選択した文だけを条件で囲み、適用した編集を一度で元に戻す", async () => {
+  const before = "report();\ncontinueWork();\n";
+  const save = vi.fn();
+  renderEditor({ path: "report.js", after: before, onSave: save });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => {
+    filePane.getModel()?.updateOptions({ indentSize: 2, insertSpaces: true });
+    filePane.setSelection(new Selection(1, 1, 2, 1));
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  fireEvent.change(screen.getByLabelText("条件式"), {
+    target: { value: "ready" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "差分を確認" }));
+  const apply = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  expect(filePane.getValue()).toBe(before);
+
+  fireEvent.click(apply);
+  expect(filePane.getValue()).toBe(
+    "if (ready) {\n  report();\n}\ncontinueWork();\n",
+  );
+  expect(save).not.toHaveBeenCalled();
+  await act(() => filePane.getModel()?.undo());
+  expect(filePane.getValue()).toBe(before);
+});
+
+it.each(["本文", "選択範囲", "ディスクの内容", "Undo した本文の版"])(
+  "差分を表示したあとに%sが変われば、古い編集を適用しない",
+  async (changed) => {
+    const before = "connect();\ncontinueWork();\n";
+    const view = renderEditor({ path: "work.js", after: before });
+    await screen.findByText("保存済み");
+    const filePane = pane();
+    act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+    fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+    fireEvent.change(screen.getByLabelText("条件式"), {
+      target: { value: "ready" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "差分を確認" }));
+    const apply = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "適用",
+    });
+    await waitFor(() => expect(apply.disabled).toBe(false));
+    if (changed === "本文") {
+      act(() =>
+        filePane.getModel()?.applyEdits([
+          {
+            range: new Selection(2, 1, 2, 1),
+            text: "// pending change\n",
+          },
+        ]),
+      );
+    } else if (changed === "選択範囲") {
+      act(() => filePane.setSelection(new Selection(2, 1, 3, 1)));
+    } else if (changed === "Undo した本文の版") {
+      act(() => {
+        filePane.pushUndoStop();
+        filePane.executeEdits("new-edit", [
+          { range: new Selection(2, 1, 2, 1), text: "log();\n" },
+        ]);
+        filePane.pushUndoStop();
+      });
+      await act(() => filePane.getModel()?.undo());
+      act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+    } else view.update({ after: before + "log();\n" });
+    const current =
+      changed === "本文"
+        ? "connect();\n// pending change\ncontinueWork();\n"
+        : before;
+    expect(filePane.getValue()).toBe(current);
+    fireEvent.click(apply);
+    const dialog = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "本文または選択範囲が変わりました",
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("条件式").value).toBe(
+      "ready",
+    );
+    expect(filePane.getValue()).toBe(current);
+  },
+);
+
+it("後処理の IME 変換中は差分へ進まず、確定後に後処理を保持する", async () => {
+  const before = "connect();\n";
+  renderEditor({ path: "work.ts", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "囲み方" }), {
+    target: { value: "finally" },
+  });
+  const cleanup = screen.getByLabelText<HTMLTextAreaElement>("後処理");
+  fireEvent.compositionStart(cleanup);
+  fireEvent.change(cleanup, { target: { value: "接続を解放する();" } });
+  fireEvent.click(screen.getByRole("button", { name: "差分を確認" }));
+  expect(screen.queryByRole("button", { name: "適用" })).toBeNull();
+  fireEvent.compositionEnd(cleanup);
+  fireEvent.click(screen.getByRole("button", { name: "差分を確認" }));
+  const preview = await screen.findByRole("dialog", { name: "囲み込みの差分" });
+  fireEvent.click(within(preview).getByRole("button", { name: "キャンセル" }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("後処理").value).toBe(
+    "接続を解放する();",
+  );
+  expect(filePane.getValue()).toBe(before);
+});
+
+it("解析の準備中に閉じた差分を、次に開いた入力ダイアログへ表示しない", async () => {
+  renderEditor({ path: "work.js", after: "connect();\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setSelection(new Selection(1, 1, 2, 1)));
+  const action = screen.getByRole("button", { name: "選択範囲を囲む" });
+  fireEvent.click(action);
+  const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+  fireEvent.change(within(form).getByLabelText("条件式"), {
+    target: { value: "ready" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "差分を確認" }));
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "差分を準備中…" })
+      .disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  fireEvent.click(action);
+  await act(async () => {});
+  expect(screen.queryByRole("dialog", { name: "囲み込みの差分" })).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("条件式").value).toBe("");
+  expect(pane().getValue()).toBe("connect();\n");
+});
+
+it("文が選択されていないか、複数選択がある場合は適用する文を推測しない", async () => {
+  renderEditor({ path: "work.js", after: "connect();\nclose();\n" });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  const action = screen.getByRole("button", { name: "選択範囲を囲む" });
+  for (const selection of [
+    [new Selection(1, 1, 1, 1)],
+    [new Selection(1, 1, 1, 11), new Selection(2, 1, 2, 9)],
+  ]) {
+    act(() => filePane.setSelections(selection));
+    fireEvent.click(action);
+    const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+    fireEvent.change(within(form).getByLabelText("条件式"), {
+      target: { value: "ready" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "差分を確認" }));
+    expect(within(form).getByRole("alert").textContent).toContain(
+      "完全な文を選択してください",
+    );
+    fireEvent.click(within(form).getByRole("button", { name: "キャンセル" }));
+  }
+  expect(filePane.getValue()).toBe("connect();\nclose();\n");
+});
+
+it("宣言の有効範囲が変わる選択には、やり直す方法を表示する", async () => {
+  const before = "const connection = connect();\nconnection.close();\n";
+  renderEditor({ path: "work.js", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+  fireEvent.change(within(form).getByLabelText("条件式"), {
+    target: { value: "ready" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "差分を確認" }));
+  expect((await within(form).findByRole("alert")).textContent).toContain(
+    "宣言を外して選択してください",
+  );
+  expect(filePane.getValue()).toBe(before);
+});
+
+it("本文の IME 変換中は囲むボタンへフォーカスを移さず、確定後に開ける", async () => {
+  const before = "connect();\n";
+  renderEditor({ path: "work.js", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  const input = filePane.getDomNode()?.querySelector("textarea");
+  if (!input) throw Error("Monaco の入力欄がありません。");
+  act(() => filePane.focus());
+  fireEvent.compositionStart(input);
+  const open = screen.getByRole("button", { name: "選択範囲を囲む" });
+  expect(fireEvent.pointerDown(open)).toBe(false);
+  expect(document.activeElement).toBe(input);
+  fireEvent.click(open);
+  expect(screen.queryByRole("dialog", { name: "選択範囲を囲む" })).toBeNull();
+  expect(filePane.getValue()).toBe(before);
+  fireEvent.compositionEnd(input);
+  expect(fireEvent.pointerDown(open)).toBe(true);
+  fireEvent.click(open);
+  expect(screen.getByRole("dialog", { name: "選択範囲を囲む" })).toBeDefined();
+});
+
+it("準備を始める前に別の文を選んだ場合は、選択し直す方法を表示する", async () => {
+  const before = "connect();\nclose();\n";
+  renderEditor({ path: "work.js", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+  const input = within(form).getByLabelText<HTMLInputElement>("条件式");
+  fireEvent.change(input, { target: { value: "ready" } });
+  act(() => filePane.setSelection(new Selection(2, 1, 3, 1)));
+  fireEvent.click(within(form).getByRole("button", { name: "差分を確認" }));
+  expect(within(form).getByRole("alert").textContent).toContain(
+    "選び直してください",
+  );
+  expect(input.value).toBe("ready");
+  expect(filePane.getValue()).toBe(before);
+});
+
+it("解析を読み込めなかった場合は入力を保持し、再試行で差分を確認できる", async () => {
+  const before = "connect();\n";
+  renderEditor({ path: "work.js", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+  const input = within(form).getByLabelText<HTMLInputElement>("条件式");
+  fireEvent.change(input, { target: { value: "ready" } });
+  const review = within(form).getByRole<HTMLButtonElement>("button", {
+    name: "差分を確認",
+  });
+  vi.doMock("./surroundText.ts", () => {
+    throw Error("試験用のモジュール読み込みエラー");
+  });
+  try {
+    fireEvent.click(review);
+    expect((await within(form).findByRole("alert")).textContent).toContain(
+      "解析を読み込めませんでした",
+    );
+    expect(review.disabled).toBe(false);
+    expect(input.value).toBe("ready");
+    expect(filePane.getValue()).toBe(before);
+  } finally {
+    vi.doUnmock("./surroundText.ts");
+  }
+  fireEvent.click(review);
+  const preview = await screen.findByRole("dialog", { name: "囲み込みの差分" });
+  const apply = within(preview).getByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  fireEvent.click(apply);
+  expect(filePane.getValue()).toMatch(
+    /^if \(ready\) \{\n +connect\(\);\n\}\n$/,
+  );
+});
+
+it("差分を準備している間に別の文を選んだ場合は表示を止める", async () => {
+  const before = "connect();\nclose();\n";
+  renderEditor({ path: "work.js", after: before });
+  await screen.findByText("保存済み");
+  const filePane = pane();
+  act(() => filePane.setSelection(new Selection(1, 1, 2, 1)));
+  fireEvent.click(screen.getByRole("button", { name: "選択範囲を囲む" }));
+  const form = screen.getByRole("dialog", { name: "選択範囲を囲む" });
+  fireEvent.change(within(form).getByLabelText("条件式"), {
+    target: { value: "ready" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "差分を確認" }));
+  act(() => filePane.setSelection(new Selection(2, 1, 3, 1)));
+  expect((await within(form).findByRole("alert")).textContent).toContain(
+    "選択範囲が変わりました",
+  );
+  expect(filePane.getValue()).toBe(before);
+});
+
 it("後置テンプレートで条件文を展開し、一度の Undo で展開前に戻す", async () => {
   renderEditor({
     path: "sample.ts",

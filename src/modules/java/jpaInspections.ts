@@ -1,7 +1,9 @@
 import type { Store } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
-import { searchJpaProject, type JpaProjectRequest } from "./jpaProject.ts";
+import { searchJpaProject } from "./jpaProject.ts";
+import type { JpaProjectRequest } from "./jpaSources.ts";
 import { javaJpaDeclarations } from "./java.ts";
+import { searchSpringRepository } from "./springRepositoryProject.ts";
 import { xmlJpaDeclarations } from "./jpaXml.ts";
 
 const MAX_CONCURRENT_JPA_INSPECTIONS = 2;
@@ -29,24 +31,37 @@ export class JpaInspections {
       session: string,
       requestId: string,
       query: JpaProjectRequest,
-    ) =>
-      this.inspect(requestId, async (signal) => {
-        const { cwd, repo } = this.store.get(session);
-        const verifyOwnership = () =>
-          assertOwner(cwd, repo, undefined, undefined, signal);
-        const result = await searchJpaProject(
-          cwd,
-          query,
-          signal,
-          verifyOwnership,
-        );
-        await verifyOwnership();
-        return result;
-      }),
+    ) => this.inspectProject(session, requestId, query, searchJpaProject),
+    searchJpaRepositoryProperties: (
+      session: string,
+      requestId: string,
+      query: JpaProjectRequest & { source: string },
+    ) => this.inspectProject(session, requestId, query, searchSpringRepository),
     cancelJpaInspection: (requestId: string) => {
       this.pending.get(requestId)?.controller.abort();
     },
   };
+
+  private inspectProject<Query, Result>(
+    session: string,
+    requestId: string,
+    query: Query,
+    search: (
+      cwd: string,
+      query: Query,
+      signal: AbortSignal,
+      verifyOwnership: () => Promise<void>,
+    ) => Promise<Result>,
+  ) {
+    return this.inspect(requestId, async (signal) => {
+      const { cwd, repo } = this.store.get(session);
+      const verifyOwnership = () =>
+        assertOwner(cwd, repo, undefined, undefined, signal);
+      const result = await search(cwd, query, signal, verifyOwnership);
+      await verifyOwnership();
+      return result;
+    });
+  }
 
   private async inspect<Result>(
     requestId: string,
