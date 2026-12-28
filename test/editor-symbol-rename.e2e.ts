@@ -106,7 +106,11 @@ try {
           pending.arrived();
           await pending.release;
         }
-        if (method === "read" && args[1] === "definition.ts" && reloadGate) {
+        if (
+          method === "readEditorText" &&
+          args[1] === "definition.ts" &&
+          reloadGate
+        ) {
           const pending = reloadGate;
           reloadGate = undefined;
           pending.arrived();

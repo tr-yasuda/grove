@@ -134,6 +134,14 @@ export type FileEditorProps = {
   openLocation: OpenEditorLocation;
   structureTreeOpen: boolean;
   setStructureTreeOpen: (open: boolean) => void;
+  sourceEncoding?: { label: string; reopenUtf8: () => void };
+  encodingChoices?: readonly {
+    encoding: string;
+    label: string;
+    open: () => void;
+  }[];
+  encodingError?: string;
+  focusAfterReopen?: boolean;
   onSave?: (
     text: string,
     position?: EditorPoint,
@@ -411,7 +419,10 @@ export function FileEditor(props: FileEditorProps) {
       const count = 1 + event.secondarySelections.length;
       if (count !== event.oldSelections?.length) setCursorCount(count);
     });
-    cursor.current = trackCursor(pane, bufferKey);
+    const cursorKey = latest.current.sourceEncoding
+      ? JSON.stringify([latest.current.session, path, "encoded"])
+      : bufferKey;
+    cursor.current = trackCursor(pane, cursorKey);
     const stop = monitor(
       model,
       path,
@@ -877,6 +888,12 @@ export function FileEditor(props: FileEditorProps) {
   }, [editable, checkingDraft]);
 
   useLayoutEffect(() => {
+    if (!props.focusAfterReopen || document.activeElement !== document.body)
+      return;
+    if (checkingDraft || checkingBookmarks) draftStatus.current?.focus();
+    else editing.current?.focus();
+  }, [props.focusAfterReopen, checkingDraft, checkingBookmarks]);
+  useLayoutEffect(() => {
     const status = draftStatus.current;
     if (!status || checkingDraft || checkingBookmarks) return;
     function resumeFocus() {
@@ -918,6 +935,44 @@ export function FileEditor(props: FileEditorProps) {
                   ? tr("保存済み", "Saved")
                   : tr("読み取り専用", "Read only")}
         </span>
+        {props.sourceEncoding && (
+          <>
+            <span>{props.sourceEncoding.label}</span>
+            <button
+              type="button"
+              className={editorAction}
+              onClick={props.sourceEncoding.reopenUtf8}
+            >
+              {tr("UTF-8 で開く", "Open as UTF-8")}
+            </button>
+          </>
+        )}
+        {props.encodingChoices && (
+          <select
+            aria-label={tr("文字コード", "Encoding")}
+            className="w-[76px]! text-xs"
+            disabled={!editable || checkingDraft || dirty || busy}
+            value="utf-8"
+            onChange={(event) => {
+              const pane = editing.current;
+              if (
+                !pane ||
+                pane.getDomNode()?.closest("[data-editor-composing]")
+              )
+                return;
+              props.encodingChoices
+                ?.find(({ encoding }) => encoding === event.currentTarget.value)
+                ?.open();
+            }}
+          >
+            <option value="utf-8">UTF-8</option>
+            {props.encodingChoices.map(({ encoding, label }) => (
+              <option key={encoding} value={encoding}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
         {checkingBookmarks && !checkingDraft && (
           <>
             <span className="min-w-0 basis-full whitespace-normal text-xs text-amber-300">
@@ -1170,6 +1225,11 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {props.encodingError && (
+        <div role="alert" className={editorError}>
+          {props.encodingError}
+        </div>
+      )}
       {rename && props.renameWorkspace && (
         <SymbolRenameDialog
           session={props.session}
