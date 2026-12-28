@@ -7,6 +7,7 @@ import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import {
@@ -335,6 +336,8 @@ const requestSchemas = {
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
     javaSourceName,
   ]),
+  javaCodePattern: z.tuple([z.uuid(), javaSourceName, javaCodePatternQuery]),
+  cancelJavaCodePattern: z.tuple([z.uuid()]),
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),

@@ -105,6 +105,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelSpringMvcChecks();
     service.cancelJpaInspections();
     service.cancelJavaStructureChecks();
+    service.cancelJavaCodePatternChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
