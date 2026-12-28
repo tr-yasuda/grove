@@ -581,3 +581,188 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
     });
   });
 });
+
+describe("同じ作業ツリーの JSX 属性補完", () => {
+  function complete(
+    path: string,
+    markup: string,
+    configOptions: object = {},
+    extraProps = "",
+  ) {
+    const parts = markup.split("|");
+    expect(parts).toHaveLength(2);
+    const prefix = `import { Badge } from "@/Badge";\nimport * as UI from "@/Badge";\nexport const preview = ${parts[0]}`;
+    const text = `${prefix}${parts[1]};`;
+    const files = {
+      [path]: text,
+      "src/Badge.tsx": `export function Badge<T = unknown>(props: {
+        /** Text announced with the badge. */
+        label: string;
+        /** Visual tone of the badge. */
+        tone?: "info" | "warning";
+        ${extraProps}
+      }) { return null; }`,
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          jsx: "preserve",
+          allowJs: true,
+          noLib: true,
+          paths: { "@/*": ["./src/*"] },
+          ...configOptions,
+        },
+        include: ["src"],
+      }),
+    };
+    return lookupSymbolProject(
+      {
+        lookup: "jsxAttributes",
+        path,
+        text,
+        offset: prefix.length,
+        files: Object.keys(files),
+        conflictingPaths: new Set(),
+      },
+      async ({ path }) =>
+        Object.hasOwn(files, path)
+          ? { status: "file", content: files[path], version: path }
+          : { status: "missing" },
+    );
+  }
+
+  test("通常の補完位置では設定や依存ファイルを読み込まない", async () => {
+    const path = "src/App.tsx";
+    const text = "const value = Math.ro";
+    const read = vi.fn(async () => ({
+      status: "file" as const,
+      content: "{}",
+      version: "config-v1",
+    }));
+    await expect(
+      lookupSymbolProject(
+        {
+          path,
+          text,
+          files: [path, "src/Badge.tsx"],
+          conflictingPaths: new Set(),
+          lookup: "jsxAttributes",
+          offset: text.length,
+        },
+        read,
+      ),
+    ).resolves.toMatchObject({
+      status: "jsxAttributes",
+      completions: [],
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test("TSX の編集中の使い方に合わせ、設定と依存ファイルの版を型・説明と一緒に返す", async () => {
+    const result = await complete("src/App.tsx", '<Badge label="new" to| />');
+    expect(result).toMatchObject({
+      status: "jsxAttributes",
+      sources: [{ path: "src/Badge.tsx", version: "src/Badge.tsx" }],
+      versions: expect.arrayContaining([
+        { path: "tsconfig.json", version: "tsconfig.json" },
+      ]),
+      completions: [
+        {
+          name: "tone",
+          detail: '(property) tone?: "info" | "warning"',
+          documentation: "Visual tone of the badge.",
+        },
+      ],
+    });
+  });
+
+  test("allowJs が使える JSX のみ、同じ依存先の属性名を候補にする", async () => {
+    await expect(complete("src/App.jsx", "<Badge | />")).resolves.toMatchObject(
+      {
+        status: "jsxAttributes",
+        completions: [{ name: "label" }, { name: "tone" }],
+      },
+    );
+    await expect(
+      complete("src/App.jsx", "<Badge | />", { allowJs: false }),
+    ).resolves.toMatchObject({ status: "unconfigured" });
+  });
+
+  test("メソッド形式で型を宣言したコールバックを属性候補に含める", async () => {
+    await expect(
+      complete("src/App.tsx", "<Badge on| />", {}, "onAction(): void;"),
+    ).resolves.toMatchObject({
+      status: "jsxAttributes",
+      completions: expect.arrayContaining([
+        expect.objectContaining({
+          name: "onAction",
+          detail: "(method) onAction(): void",
+        }),
+      ]),
+    });
+  });
+
+  test("名前空間 import のメンバーからコンポーネントの属性候補を出す", async () => {
+    await expect(
+      complete("src/App.tsx", "<UI.Badge | />"),
+    ).resolves.toMatchObject({
+      status: "jsxAttributes",
+      completions: [{ name: "label" }, { name: "tone" }],
+    });
+  });
+
+  test("候補が100件を超えても入力した接頭辞の属性を候補に含める", async () => {
+    const properties = Array.from(
+      { length: 105 },
+      (_, index) => `attribute${index}: string;`,
+    ).join("\n");
+    const result = await complete(
+      "src/App.tsx",
+      "<Badge z| />",
+      {},
+      properties + " zoom: number;",
+    );
+    expect(result).toMatchObject({ status: "jsxAttributes" });
+    if (result.status !== "jsxAttributes") return;
+    expect(result.completions).toHaveLength(100);
+    expect(result.completions[0]).toMatchObject({
+      name: "zoom",
+      replacementSpan: { length: 1 },
+    });
+  });
+
+  test.each([
+    "<Badge label={|preview} />",
+    "<Badge {...|preview} />",
+    '<Badge label="sa|mple" />',
+    "<Badge />|",
+    "<Ba|dge />",
+    "<Missing | />",
+    "(() => { const Badge = (props: { local: string }) => null; return <Badge | />; })()",
+    "<main | />",
+  ])(
+    "属性名の補完が適用できない位置では候補を追加しない %s",
+    async (markup) => {
+      await expect(complete("src/App.tsx", markup)).resolves.toMatchObject({
+        status: "jsxAttributes",
+        completions: [],
+      });
+    },
+  );
+
+  test.each(["<Badge<{example: string}> | />", "<Badge |"])(
+    "型引数の後と閉じる前の属性名を候補にする %s",
+    async (markup) => {
+      await expect(complete("src/App.tsx", markup)).resolves.toMatchObject({
+        status: "jsxAttributes",
+        completions: expect.arrayContaining([
+          {
+            name: "label",
+            detail: expect.any(String),
+            documentation: expect.any(String),
+            sortText: expect.any(String),
+            replacementSpan: undefined,
+          },
+        ]),
+      });
+    },
+  );
+});

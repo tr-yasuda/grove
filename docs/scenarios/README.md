@@ -60,6 +60,8 @@ Cを採用。独立に始めた二つの作業が合流するところまで追�
 
 Linuxでルートのセットアップ手順に従う。pnpm test、pnpm run build、pnpm run e2e、pnpm run perf:search-scale、xvfb-run -a node test/native.ts の順に実行する。Chromium実行ファイルを指定する場合は環境変数CHROMIUMを使う。配布版の確認は pnpm run package:linux の後に sh test/staged-linux.sh を使う。オフライン試験では実際のCodexによる修正精度や認証は判定できない。
 
+受付の直前と直後の強制終了を再現するには、ビルド後に `xvfb-run -a node test/prompt-delivery-native.ts --no-sandbox --disable-gpu` を実行する。どちらも画面の **送信** から操作し、試験用 IPC が応答する前に Electron を強制終了する。受付前の再起動では履歴に新しい依頼がなく、確認するまで再送できない。受付後の再起動では履歴に依頼が1件だけあり、入力欄に戻らない。`GROVE_PROMPT_RECOVERY_SCREENSHOTS` を保存先の接頭辞にすると、日本語と英語の確認画面と、本文を戻した後の画面を保存する。
+
 ## 2026-12-25 の再現と修正
 
 - 同名の取引先が「セッション 請求照合」と同じ表示になった。重複時には異なる親ディレクトリまで表示し、同じプロジェクトなら作業先も表示する。履歴の補足では識別に使う場所を先に出す。

@@ -4,6 +4,10 @@ import {
   typescript as ts,
 } from "monaco-editor/languages/features/typescript/lib/typescriptServices.js";
 import type { CompilerOptions } from "monaco-editor/languages/features/typescript/register.js";
+import {
+  completeJsxAttributes,
+  jsxComponentNameOffset,
+} from "./jsxAttributeCompletion.ts";
 import { symbolRename } from "./symbolRename.ts";
 import { isSymbolSource } from "./symbolSourcePath.ts";
 import {
@@ -30,8 +34,14 @@ export type RetainedDiagnosticProject = {
   dispose(): void;
 };
 
+type ConfiguredProjectRequest =
+  | Exclude<SymbolProjectRequest, { lookup: "jsxAttributes" }>
+  | (Extract<SymbolProjectRequest, { lookup: "jsxAttributes" }> & {
+      componentOffset: number;
+    });
+
 async function searchConfiguredSources(
-  request: SymbolProjectRequest,
+  request: ConfiguredProjectRequest,
   configPath: string,
   root: string,
   files: ReadonlySet<string>,
@@ -87,10 +97,13 @@ async function searchConfiguredSources(
     if (!existing) pendingPackages.add(path);
     return existing?.status === "file" ? existing.content : undefined;
   };
+  const useStandardLibraries =
+    request.lookup === "diagnostics" ||
+    request.lookup === "jsxAttributes" ||
+    request.lookup === "rename";
   const libraryDirectory = `${root}-stdlib/`;
   const readLibrary = (path: string) =>
-    (request.lookup === "diagnostics" || request.lookup === "rename") &&
-    path.startsWith(libraryDirectory)
+    useStandardLibraries && path.startsWith(libraryDirectory)
       ? libFileMap[path.slice(libraryDirectory.length)]
       : undefined;
   const hasSource = (path: string) => {
@@ -172,7 +185,10 @@ async function searchConfiguredSources(
             return { status: "renameOutsideProject" };
           return undefined;
         }
-        if (request.lookup === "diagnostics") {
+        if (
+          request.lookup === "diagnostics" ||
+          request.lookup === "jsxAttributes"
+        ) {
           if (unreadable + caseConflicts > 0)
             return {
               status: "analysisFailed",
@@ -180,6 +196,24 @@ async function searchConfiguredSources(
               sources: untrackedFailure ? undefined : dependencyVersions(),
               missingSources: [...missingSources],
             };
+          if (request.lookup === "jsxAttributes") {
+            const completions = completeJsxAttributes(
+              service,
+              sourceName,
+              text,
+              request.offset,
+              request.componentOffset,
+            );
+            if (missingSources.size > PROJECT_FILE_LIMIT)
+              return limited(included, true);
+            return {
+              status: "jsxAttributes",
+              versions: configVersions(),
+              sources: dependencyVersions(),
+              missingSources: [...missingSources],
+              completions,
+            };
+          }
           const diagnostics = [
             ...service.getSyntacticDiagnostics(sourceName),
             ...service.getSemanticDiagnostics(sourceName),
@@ -360,8 +394,8 @@ async function searchConfiguredSources(
   }
 }
 
-export async function lookupSymbolProject(
-  request: SymbolProjectRequest,
+async function lookupConfiguredProject(
+  request: ConfiguredProjectRequest,
   read: ReadSymbolFile,
   retain?: (project: RetainedDiagnosticProject) => void,
 ): Promise<SymbolProjectResult> {
@@ -419,9 +453,9 @@ export async function lookupSymbolProject(
         {
           ...parsed.options,
           noLib:
-            request.lookup === "diagnostics" || request.lookup === "rename"
-              ? parsed.options.noLib
-              : true,
+            request.lookup === "definition" || request.lookup === "references"
+              ? true
+              : parsed.options.noLib,
         },
         versions,
         readProjectFile,
@@ -512,4 +546,29 @@ function sameEditsInSharedSources(
       ),
     ) && expected.size === 0
   );
+}
+
+export async function lookupSymbolProject(
+  request: SymbolProjectRequest,
+  read: ReadSymbolFile,
+  retain?: (project: RetainedDiagnosticProject) => void,
+): Promise<SymbolProjectResult> {
+  if (request.lookup !== "jsxAttributes")
+    return lookupConfiguredProject(request, read, retain);
+
+  const componentOffset = jsxComponentNameOffset(
+    request.path,
+    request.text,
+    request.offset,
+  );
+  if (componentOffset === undefined)
+    return {
+      status: "jsxAttributes",
+      versions: [],
+      sources: [],
+      missingSources: [],
+      completions: [],
+    };
+
+  return lookupConfiguredProject({ ...request, componentOffset }, read, retain);
 }

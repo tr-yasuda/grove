@@ -78,9 +78,14 @@ export async function checkRecovery({
     assert.ok(session);
     return session;
   }
-  async function sendPrompt(text: string) {
+  async function insertPrompt(text: string) {
+    await wait(`${focusPrompt}?.readOnly === false`);
     await js(focusPrompt + ".focus()");
     await wc.insertText(text);
+    await wait(`${focusPrompt}.value === ${JSON.stringify(text)}`);
+  }
+  async function sendPrompt(text: string) {
+    await insertPrompt(text);
     await wait(`${sendButton}?.disabled === false`);
     await js(sendButton + ".click()");
   }
@@ -146,15 +151,28 @@ finally {window.confirm=confirm;}})()`);
     await wait(
       "document.querySelector('.gc-bar')?.textContent.includes('未保存・下書きあり')",
     );
-    await js(focusPrompt + ".focus()");
-    await wc.insertText(prompt);
-    await wait(focusPrompt + ".value===" + JSON.stringify(prompt));
-    await wait(
-      "JSON.parse(localStorage.getItem('draft" +
-        session.id +
-        "'))===" +
-        JSON.stringify(prompt),
-    );
+    const copyKey = "grove.prompt.copy.draft" + session.id;
+    if (name === second.name) {
+      await js(`(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === ${JSON.stringify(copyKey)}) {
+            window.deniedPromptCopy = true;
+            throw new DOMException("Fixture storage quota", "QuotaExceededError");
+          }
+          setItem.call(this, key, value);
+        };
+      })()`);
+    }
+    await insertPrompt(prompt);
+    await wait(`${focusPrompt}.dataset.draftSaveState === 'saved'`);
+    if (name === second.name) {
+      assert.equal(await js("window.deniedPromptCopy"), true);
+      const copy = await js(
+        `JSON.parse(localStorage.getItem(${JSON.stringify(copyKey)}) ?? 'null')?.text`,
+      );
+      assert.notEqual(copy, prompt);
+    }
     const { asks, notes } = await rpc("detail", session.id);
     assert.equal(asks.length, 1);
     assert.equal(notes.length, 1);
@@ -275,7 +293,7 @@ finally {window.confirm=confirm;}})()`);
         JSON.stringify(comment) +
         ")",
     );
-    assert.equal(await js(focusPrompt + ".value"), prompt);
+    await wait(`${focusPrompt}?.value === ${JSON.stringify(prompt)}`);
     await wait(
       "document.querySelector('.recovery textarea')?.value===(" +
         JSON.stringify(edit + original) +

@@ -129,6 +129,34 @@ it("最寄りの設定を再読込せず、Worker に設定と作業ツリーの
   expect(workerTransport.instances[0].terminate).toHaveBeenCalledOnce();
 });
 
+it("JSX の属性候補は Worker が要求したときだけプロジェクト設定を読む", async () => {
+  const result = {
+    status: "jsxAttributes",
+    versions: [],
+    sources: [],
+    missingSources: [],
+    completions: [],
+  } satisfies SymbolProjectResult;
+  workerTransport.post.mockImplementationOnce(({ port }) =>
+    send(port, { kind: "result", result }),
+  );
+  await expect(
+    analyzeConfiguredProject(
+      "worktree-a",
+      {
+        ...request,
+        path: "app/src/Preview.tsx",
+        lookup: "jsxAttributes",
+        offset: 12,
+      },
+      new AbortController().signal,
+      readSource,
+    ),
+  ).resolves.toEqual(result);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(readSource).not.toHaveBeenCalled();
+});
+
 it("設定がなければ検索ルートまで不在時の版を残し、設定を読めない場合はそこで打ち切る", async () => {
   const signal = new AbortController().signal;
   invoke.mockResolvedValue({ status: "missing" });
