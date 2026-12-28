@@ -1,3 +1,5 @@
+import { inspectComposeConfig } from "./config.ts";
+import type { ComposeConfigSelection } from "./configContract.ts";
 import type { Store } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
@@ -22,6 +24,9 @@ export type ComposeFailure = {
     | "busy"
     | "failed";
 };
+export type ComposeConfig =
+  | ComposeFailure
+  | Awaited<ReturnType<typeof inspectComposeConfig>>;
 export type ComposeStatus =
   | ComposeFailure
   | {
@@ -38,6 +43,8 @@ export type ComposeLogs =
     };
 
 export function dockerComposeServices(store: Store) {
+  const configurations = new Set<Promise<ComposeConfig>>();
+  let closing = false;
   let pending:
     | { session: string; request: string; controller: AbortController }
     | undefined;
@@ -62,6 +69,7 @@ export function dockerComposeServices(store: Store) {
       signal: AbortSignal,
     ) => Promise<TResult | ComposeFailure>,
   ): Promise<TResult | ComposeFailure> {
+    if (closing) return { kind: "cancelled" };
     if (pending && !pending.controller.signal.aborted) return { kind: "busy" };
     const controller = new AbortController();
     pending = { session, request, controller };
@@ -87,11 +95,31 @@ export function dockerComposeServices(store: Store) {
   }
 
   return {
+    async shutdown() {
+      closing = true;
+      pending?.controller.abort();
+      await Promise.allSettled(configurations);
+    },
     cancelAll: () => pending?.controller.abort(),
     api: {
       composeCancel(session: string, request: string) {
         if (pending?.session === session && pending.request === request)
           pending.controller.abort();
+      },
+      async composeConfig(
+        id: string,
+        request: string,
+        selection: ComposeConfigSelection,
+      ): Promise<ComposeConfig> {
+        const reading = inspectOwnedWorktree(id, request, (worktree, signal) =>
+          inspectComposeConfig(worktree, selection, signal),
+        );
+        configurations.add(reading);
+        try {
+          return await reading;
+        } finally {
+          configurations.delete(reading);
+        }
       },
       async composeStatus(id: string, request: string): Promise<ComposeStatus> {
         return inspectOwnedWorktree(id, request, async (worktree, signal) => {
