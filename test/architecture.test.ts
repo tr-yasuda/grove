@@ -3,89 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, posix, sep } from "node:path";
 import { test } from "vitest";
-import * as ts from "typescript/ast";
+import { runtimeReferences } from "./runtimeReferences.ts";
 import { API } from "typescript/sync";
-
-function rendererAssetUrl(node: ts.NewExpression) {
-  if (!ts.isIdentifier(node.expression) || node.expression.text !== "URL") {
-    return;
-  }
-  const [url, base] = node.arguments ?? [];
-  if (
-    url &&
-    ts.isStringLiteralLikeNode(url) &&
-    base &&
-    ts.isPropertyAccessExpression(base) &&
-    base.name.text === "url" &&
-    ts.isMetaProperty(base.expression) &&
-    base.expression.keywordToken === ts.SyntaxKind.ImportKeyword
-  ) {
-    return url.text;
-  }
-}
-
-// Only explicit type references may cross the renderer / main boundary.
-// Inspect source before TS elides imports, including re-exports and lazy imports.
-function runtimeReferences(api: API, file: string, source: string) {
-  const specifiers: string[] = [];
-  const assetUrls: string[] = [];
-  function record(expression: ts.Expression) {
-    assert(
-      ts.isStringLiteralLikeNode(expression),
-      `${file}: computed import cannot be checked`,
-    );
-    specifiers.push(expression.text.split("?")[0]);
-  }
-  function visit(node: ts.Node) {
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause;
-      const bindings = clause?.namedBindings;
-      if (
-        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-        (!clause?.name &&
-          bindings &&
-          ts.isNamedImports(bindings) &&
-          bindings.elements.length &&
-          bindings.elements.every((binding) => binding.isTypeOnly))
-      )
-        return;
-      record(node.moduleSpecifier);
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-      const bindings = node.exportClause;
-      if (
-        node.isTypeOnly ||
-        (bindings &&
-          ts.isNamedExports(bindings) &&
-          bindings.elements.length &&
-          bindings.elements.every((binding) => binding.isTypeOnly))
-      )
-        return;
-      record(node.moduleSpecifier);
-    } else if (
-      ts.isImportEqualsDeclaration(node) &&
-      !node.isTypeOnly &&
-      ts.isExternalModuleReference(node.moduleReference)
-    ) {
-      record(node.moduleReference.expression);
-    } else if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
-          node.expression.text === "require"))
-    ) {
-      record(node.arguments[0]);
-    } else if (file.startsWith("ui/") && ts.isNewExpression(node)) {
-      const url = rendererAssetUrl(node);
-      if (url && (url.startsWith(".") || url.startsWith("/"))) {
-        assetUrls.push(url);
-      }
-    }
-    node.forEachChild(visit);
-  }
-  using parsed = api.createSourceFile(file, source);
-  visit(parsed.sourceFile);
-  return { specifiers, assetUrls };
-}
 
 // Collapse files within a slice. A cycle between slices matters even when
 // separate files on each side mean the individual file graph is acyclic.
@@ -103,8 +22,13 @@ function checkBoundaries(sources: Map<string, string>) {
     const owner = boundary(file);
     const required = new Set(dependencies.get(owner));
     dependencies.set(owner, required);
-    const { specifiers, assetUrls } = runtimeReferences(api, file, source);
-    for (const specifier of specifiers) {
+    const { specifiers, requires, assetUrls } = runtimeReferences(
+      api,
+      file,
+      source,
+    );
+    for (const reference of [...specifiers, ...requires]) {
+      const [specifier] = reference.split("?");
       const target = specifier.startsWith(".")
         ? posix.join(posix.dirname(file), specifier)
         : specifier;
