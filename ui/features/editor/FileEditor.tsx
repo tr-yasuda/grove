@@ -73,6 +73,8 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { CopyrightNotice } from "./CopyrightNotice.tsx";
+import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
@@ -1260,6 +1262,15 @@ export function FileEditor(props: FileEditorProps) {
                   />
                 )}
                 <FileSnippets editorRef={editing} />
+                {copyrightCommentPrefix(path) && (
+                  <CopyrightNotice
+                    key={JSON.stringify([props.session, path])}
+                    path={path}
+                    editorRef={editing}
+                    disabled={busy}
+                    mixedOrCr={mixedOrCr}
+                  />
+                )}
                 {editMacros.toolbar}
                 {/^application[^/]*\.properties$/.test(
                   path.split("/").at(-1) ?? "",
