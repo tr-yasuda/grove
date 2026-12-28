@@ -62,6 +62,7 @@ type PackageMetadata = {
 const runtimePackages = new Set([
   "@babel/parser",
   "editorconfig",
+  "fast-xml-parser",
   "node-pty",
   "loglevel",
   "slimdom",
