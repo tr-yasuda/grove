@@ -1,3 +1,6 @@
+import { SpringProjects } from "./modules/springInitializr/requests.ts";
+import type { SpringProjectRequest } from "./modules/springInitializr/request.ts";
+import { springInitializrOptions } from "./modules/springInitializr/client.ts";
 import { dockerComposeServices } from "./modules/compose/api.ts";
 import { plan } from "./modules/planning/plan.ts";
 import { candidateApi } from "./modules/candidates/api.ts";
@@ -22,7 +25,9 @@ import { CherryPick } from "./modules/provisioning/cherryPick.ts";
 import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
+import { LombokSources } from "./modules/java/lombokSources.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
@@ -39,6 +44,7 @@ import { GitHistoryReads } from "./modules/workspace/gitHistory.ts";
 import { LanguageServers } from "./modules/lsp/LanguageServers.ts";
 export class Service {
   readonly store: Store;
+  readonly springProjects = new SpringProjects();
   readonly api: ReturnType<Service["compose"]>;
   private readonly http: LocalHttp;
   private readonly httpMocks: HttpMocks;
@@ -50,6 +56,8 @@ export class Service {
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
+  private readonly fxml: FxmlInspections;
+  private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -70,7 +78,9 @@ export class Service {
     chooseJfr?: () => Promise<string | undefined>,
   ) {
     this.store = new Store(path);
+    this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
+    this.lombok = new LombokSources(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
     this.httpMocks = new HttpMocks(this.store);
@@ -161,6 +171,12 @@ export class Service {
   resetJavaRunRequests() {
     this.javaRuns.resetRequests();
   }
+  cancelFxmlInspections() {
+    this.fxml.cancelAll();
+  }
+  cancelLombokSources() {
+    this.lombok.cancelAll();
+  }
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
@@ -225,7 +241,9 @@ export class Service {
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
+      this.lombok.shutdown(),
       this.springMvc.shutdown(),
+      this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
@@ -307,7 +325,9 @@ export class Service {
       ...this.eslint.api,
       ...this.stylelint.api,
       ...this.javaRuns.api,
+      ...this.lombok.api,
       ...this.springMvc.api,
+      ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.kotlin.api,
@@ -422,6 +442,13 @@ export class Service {
       },
       forkHistory: (id: string, cursor?: number) =>
         forkHistory(this.store, id, cursor),
+      springInitializrOptions,
+      springProjectStatus: () => this.springProjects.view(),
+      dismissSpringProjectResult: () => this.springProjects.dismiss(),
+      createSpringProject: (request: SpringProjectRequest) => {
+        if (this.turns.isClosing) throw Error("終了中です");
+        return this.springProjects.create(request);
+      },
       create: (path: string, name: string, provider?: Provider) =>
         this.create(path, name, provider),
       history: (after?: number) => this.store.history(after),

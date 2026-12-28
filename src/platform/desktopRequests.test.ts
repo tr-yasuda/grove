@@ -35,6 +35,7 @@ const handlers = {
   setDialogLanguage: vi.fn(),
   pluginCatalog: vi.fn(async () => "[]"),
   choose: vi.fn(async () => undefined),
+  chooseSpringProjectParent: vi.fn(async () => undefined),
   terminalDrained: vi.fn(),
   input: vi.fn(),
   terminal: vi.fn(async () => {}),
@@ -169,6 +170,20 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reloadRenderer: ["https://example.invalid/"],
     setDialogLanguage: ["unknown"],
     choose: [false],
+    chooseSpringProjectParent: ["/existing"],
+    springProjectStatus: [false],
+    dismissSpringProjectResult: [false],
+    springInitializrOptions: ["https://example.invalid"],
+    createSpringProject: [
+      {
+        parentId: crypto.randomUUID(),
+        artifactId: "../existing",
+        groupId: "com.example",
+        bootVersion: "4.2.1",
+        javaVersion: "21",
+        dependencies: ["web"],
+      },
+    ],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
     composeConfig: [
@@ -261,6 +276,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    lombokSource: [
+      sessionId,
+      "../Product.java",
+      crypto.randomUUID(),
+      "",
+      "a".repeat(64),
+    ],
+    cancelLombokSource: ["invalid"],
     javaFileStructure: [
       crypto.randomUUID(),
       "class Example {}",
@@ -282,6 +305,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       sessionId,
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       { path: "Order.java", source: "", directory: "../other" },
+    ],
+    fxmlReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
+    cancelFxmlReferences: [sessionId, "invalid"],
+    searchJpaRepositoryProperties: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../CustomerRepository.java", source: "" },
     ],
     cancelJpaInspection: ["invalid"],
     checkKotlin: [
@@ -528,6 +558,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     input: [sessionId, 0],
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
+    lombokSource: invalidPath,
     prepareStylelint: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,
@@ -560,6 +591,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
+    searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
@@ -690,6 +722,61 @@ it("Vite の起動確認を対象のセッションに渡す", async () => {
     dispatchDesktopRequest(handlers, "prepareVitePreview", [sessionId]),
   ).resolves.toEqual({ kind: "unavailable" });
   expect(handlers.prepareVitePreview).toHaveBeenCalledWith(sessionId);
+});
+
+it("FXML 参照の移動では Java と FXML の本文の版をそろえて渡す", async () => {
+  const read = vi
+    .spyOn(handlers, "readWorktreeLocation")
+    .mockResolvedValue({ content: "package sample; class Order {}" });
+  const location = {
+    session: sessionId,
+    path: "src/main/java/sample/Order.java",
+    line: 1,
+    version: "a".repeat(64),
+    sourceFile: {
+      path: "src/main/resources/order.fxml",
+      version: "b".repeat(64),
+    },
+    fxmlScope: { controller: "sample.Order", version: "c".repeat(64) },
+  };
+
+  for (const invalid of [
+    { version: undefined },
+    { sourceFile: undefined },
+    { sourceFile: { ...location.sourceFile, path: "src/order.xml" } },
+    { path: "src/main/java/sample/Order.kt" },
+  ]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "readWorktreeLocation", [
+        { ...location, ...invalid },
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（readWorktreeLocation）。"));
+  }
+  expect(read).not.toHaveBeenCalled();
+  await expect(
+    dispatchDesktopRequest(handlers, "readWorktreeLocation", [location]),
+  ).resolves.toEqual({ content: "package sample; class Order {}" });
+  expect(read).toHaveBeenCalledExactlyOnceWith(location);
+});
+
+it("Lombok は小文字の .java 拡張子を持つ通常のソースパスだけを受け付ける", () => {
+  const preview = vi.spyOn(handlers, "lombokSource");
+  for (const path of [
+    "src/Product.JAVA",
+    "module-info.java",
+    "src/package-info.java",
+    "Product.class",
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "lombokSource", [
+        sessionId,
+        path,
+        crypto.randomUUID(),
+        "",
+        "a".repeat(64),
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（lombokSource）。"));
+  expect(preview).not.toHaveBeenCalled();
 });
 
 it("文字コードを指定する読み込みは対応する文字コードと作業ツリー内のパスを渡す", async () => {

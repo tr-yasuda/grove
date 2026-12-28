@@ -16,10 +16,10 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
-| JavaScript                                    | 中核・部分対応 | [移動・改名・型・.if](editor.md)・[循環](impact.md)  |
+| JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
@@ -39,7 +39,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.chromeConnect                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.compose                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.configurationScript              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.copyright                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.copyright                        | 中核・部分対応 | [著作権表示を追加・更新する](editor.md)              |
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
 | com.intellij.css                              | 中核・部分対応 | [CSS 支援とセレクターへの移動](editor.md)            |
 | com.intellij.database                         | 中核・部分対応 | SQLite の定義・行比較、抽出、親行、計画、移行試行    |
@@ -108,9 +108,9 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
-| com.intellij.spring.boot.initializr           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
 | com.intellij.spring.cloud                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.spring.data                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.data                      | 中核・部分対応 | [派生クエリのプロパティをたどる](java.md)            |
 | com.intellij.spring.messaging                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.modulith                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.mvc                       | 中核・部分対応 | Java のマッピング候補から HTTP 下書きを作成          |
@@ -163,7 +163,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
 | org.jetbrains.plugins.gradle                  | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
-| org.jetbrains.plugins.javaFX                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.javaFX                  | 中核・部分対応 | [FXML からコントローラーへ移動](java.md)             |
 | org.jetbrains.plugins.less                    | 中核・部分対応 | Monaco の Less 支援                                  |
 | org.jetbrains.plugins.node-remote-interpreter | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.remote-run              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

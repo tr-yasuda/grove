@@ -105,10 +105,11 @@ void app
       idleT = performance.now();
     await sleep(2500);
     add("idleCorePct", (100 * (cpu() - idle)) / elapsed(idleT));
-    async function search(query = "entry98", prefix = "") {
+    async function search(query = "entry98", prefix = "", timing) {
       win.focus();
       await js("document.querySelector('.sessions .selected').focus()");
       let t = performance.now();
+      if (timing) timing.shiftMs = t;
       key("Shift");
       key("Shift");
       try {
@@ -135,8 +136,10 @@ void app
       }
       add(`${prefix}open`, elapsed(t));
       t = performance.now();
+      if (timing) timing.inputStartMs = t;
       for (const letter of query) await wc.insertText(letter);
       const inputMs = elapsed(t);
+      if (timing) timing.inputEndMs = t + inputMs;
       const expectedMatch = query.startsWith("history")
         ? `startsWith('${query} ')`
         : `endsWith('/${query}.ts')`;
@@ -144,6 +147,7 @@ void app
         `document.querySelector('[data-testid=search]')?.value==='${query}' && document.querySelector('.results .selected span')?.textContent.${expectedMatch} && !document.querySelector('.results[aria-busy=true]')`,
       );
       const totalMs = elapsed(t);
+      if (timing) timing.resultsMs = t + totalMs;
       add(`${prefix}typed`, totalMs);
       add(`${prefix}input`, inputMs);
       add(`${prefix}results`, totalMs - inputMs);
@@ -191,6 +195,11 @@ void app
       await wait(diff("Alpha"));
     }
     await assertClean();
+    const measureBusy = process.env.BENCH_BUSY === "1";
+    const startBusySearchTiming = measureBusy
+      ? (await import("./performance/busySearchTiming.ts"))
+          .startBusySearchTiming
+      : undefined;
     const parallelStart = performance.now();
     await Promise.all(sessions.map((s) => rpc("run", s.id, "release-perf")));
     for (let n = 0; n < 50; n++) {
@@ -205,40 +214,64 @@ void app
     await wait(
       "document.querySelector('.stream')?.textContent.includes('stream20 ' )",
     );
-    const busy = cpu(),
-      busyT = performance.now();
-    const measureBusy = process.env.BENCH_BUSY === "1";
     const busyTrials = measureBusy
       ? Number(process.env.BENCH_PARALLEL_TRIALS)
       : 3;
-    for (let trial = 0; trial < busyTrials; trial++) {
-      await search(
-        measureBusy
-          ? "entry" + (Number(process.env.BENCH_FIRST_PARALLEL_FILE) + trial)
-          : "entry98",
-        "busy",
+    const busySearchTiming = startBusySearchTiming?.(js);
+    const busy = cpu(),
+      busyT = performance.now();
+    try {
+      for (let trial = 0; trial < busyTrials; trial++) {
+        const timing = busySearchTiming
+          ? busySearchTiming.startTrial(trial + 1)
+          : undefined;
+        try {
+          await search(
+            measureBusy
+              ? "entry" +
+                  (Number(process.env.BENCH_FIRST_PARALLEL_FILE) + trial)
+              : "entry98",
+            "busy",
+            timing,
+          );
+          if (measureBusy)
+            assert.equal(
+              (await rpc("list")).filter(
+                (session) => session.state === "running",
+              ).length,
+              4,
+              "All four streams must remain active throughout the sample",
+            );
+        } finally {
+          if (timing) timing.endMs = performance.now();
+        }
+      }
+      memory("busyMB");
+      void busySearchTiming?.stop();
+      while ((await rpc("list")).some((s) => s.state === "running")) {
+        if (elapsed(parallelStart) > 30000)
+          throw Error("Parallel runs timed out");
+        await sleep(200);
+      }
+      const completed = await rpc("list");
+      assert(
+        completed.every((s) => s.state === "completed"),
+        JSON.stringify(completed),
       );
-      if (measureBusy)
-        assert.equal(
-          (await rpc("list")).filter((session) => session.state === "running")
-            .length,
-          4,
-          "All four streams must remain active throughout the sample",
-        );
+      add("busyCorePct", (100 * (cpu() - busy)) / elapsed(busyT));
+      add("parallelMs", elapsed(parallelStart));
+    } finally {
+      if (busySearchTiming) {
+        for (const timing of await busySearchTiming.finish()) {
+          logger.error(
+            "busyTiming",
+            JSON.stringify(timing, (_, value) =>
+              typeof value === "number" ? Math.round(value * 10) / 10 : value,
+            ),
+          );
+        }
+      }
     }
-    memory("busyMB");
-    while ((await rpc("list")).some((s) => s.state === "running")) {
-      if (elapsed(parallelStart) > 30000)
-        throw Error("Parallel runs timed out");
-      await sleep(200);
-    }
-    const completed = await rpc("list");
-    assert(
-      completed.every((s) => s.state === "completed"),
-      JSON.stringify(completed),
-    );
-    add("busyCorePct", (100 * (cpu() - busy)) / elapsed(busyT));
-    add("parallelMs", elapsed(parallelStart));
     await sleep(400);
     await assertClean();
     const cycles = Number(process.env.BENCH_CYCLES);

@@ -11,6 +11,8 @@ import type {
   JpaProjectDeclaration,
   JpaProjectLocation,
 } from "../../../src/modules/java/jpaProject.ts";
+import type { RepositoryMethod } from "../../../src/modules/java/springRepositoryProperties.ts";
+import type { JavaSourceSnapshot } from "../../../src/modules/java/jpaSources.ts";
 import { call } from "../../shared/bridge.ts";
 import { FileCode2 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -24,10 +26,12 @@ type Request = {
   version: number;
   pending?: string;
   navigation?: AbortController;
+  repository?: true;
 };
 type State =
   | Awaited<ReturnType<typeof call<"jpaDeclarations">>>
   | Awaited<ReturnType<typeof call<"searchJpaDeclarations">>>
+  | Awaited<ReturnType<typeof call<"searchJpaRepositoryProperties">>>
   | { kind: "idle" | "loading" | "failed" };
 
 export function useJpaDeclarations(
@@ -36,11 +40,13 @@ export function useJpaDeclarations(
   enabled: boolean,
   editing: RefObject<editor.IStandaloneCodeEditor | null>,
   openLocation: OpenEditorLocation,
+  savedSource: string,
 ) {
   const [state, setState] = useState<State>();
   const [directory, setDirectory] = useState("");
   const [query, setQuery] = useState("");
   const [failure, setFailure] = useState("");
+  const [openingRepositoryLink, setOpeningRepositoryLink] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const current = useRef<Request>(undefined);
@@ -54,6 +60,7 @@ export function useJpaDeclarations(
     const request = current.current;
     current.current = undefined;
     request?.navigation?.abort();
+    if (request?.repository) setOpeningRepositoryLink(false);
     if (request?.pending)
       void call("cancelJpaInspection", request.pending).catch(() => {});
   }, []);
@@ -98,16 +105,17 @@ export function useJpaDeclarations(
     );
   }
 
-  async function inspect(project: boolean) {
+  async function inspect(mode: "file" | "project" | "repository") {
     const model = editing.current?.getModel();
     if (!model) return;
     cancel();
     setFailure("");
     setQuery("");
     const request: Request = { model, version: model.getVersionId() };
+    if (mode === "repository") request.repository = true;
     current.current = request;
     const overLimit = model.getValueLength() > MAX_JPA_BUFFER_CODE_UNITS;
-    if (overLimit && !project) {
+    if (overLimit && mode !== "project") {
       setState({ kind: "tooLarge" });
       return;
     }
@@ -115,13 +123,33 @@ export function useJpaDeclarations(
     request.pending = pending;
     setState({ kind: "loading" });
     try {
-      const result = project
-        ? await call("searchJpaDeclarations", session, pending, {
-            path,
-            source: canInspectFile && !overLimit ? model.getValue() : undefined,
-            directory: directory.replace(/([^/])\/+$/, "$1") || undefined,
-          })
-        : await call("jpaDeclarations", pending, model.getValue(), fileName);
+      const scope = directory.replace(/([^/])\/+$/, "$1") || undefined;
+      let result;
+      if (mode === "repository") {
+        const buffer = model.getValue(undefined, true);
+        // Monaco normalizes mixed line endings, but navigation checks the saved bytes.
+        const matchesSaved =
+          buffer === savedSource ||
+          buffer === savedSource.replace(/\r\n?|\n/g, model.getEOL());
+        result = await call("searchJpaRepositoryProperties", session, pending, {
+          path,
+          source: matchesSaved ? savedSource : buffer,
+          directory: scope,
+        });
+      } else if (mode === "project") {
+        result = await call("searchJpaDeclarations", session, pending, {
+          path,
+          source: canInspectFile && !overLimit ? model.getValue() : undefined,
+          directory: scope,
+        });
+      } else {
+        result = await call(
+          "jpaDeclarations",
+          pending,
+          model.getValue(),
+          fileName,
+        );
+      }
       if (stillCurrent(request)) setState(result);
     } catch {
       if (stillCurrent(request)) setState({ kind: "failed" });
@@ -132,19 +160,25 @@ export function useJpaDeclarations(
 
   function toggle() {
     if (visible) close(true);
-    else if (canInspectFile) void inspect(false);
+    else if (canInspectFile) void inspect("file");
     else setState({ kind: "idle" });
   }
 
-  async function goTo(lineNumber: number, location?: JpaProjectLocation) {
+  async function goTo(
+    lineNumber: number,
+    location?: JpaProjectLocation,
+    javaSnapshot?: JavaSourceSnapshot,
+  ) {
     const request = current.current;
     const pane = editing.current;
     if (!request || !pane || !stillCurrent(request)) return;
+    if (javaSnapshot && request.navigation) return;
     request.navigation?.abort();
     setFailure("");
-    if (location && location.path !== path) {
+    if (location && (location.path !== path || javaSnapshot)) {
       const controller = new AbortController();
       request.navigation = controller;
+      if (javaSnapshot) setOpeningRepositoryLink(true);
       try {
         await openLocation(
           {
@@ -152,6 +186,7 @@ export function useJpaDeclarations(
             path: location.path,
             line: location.line,
             version: location.version,
+            ...(javaSnapshot ? { javaSnapshot } : {}),
           },
           undefined,
           controller.signal,
@@ -168,6 +203,10 @@ export function useJpaDeclarations(
               "Could not open the declaration. Search again.",
             ),
           );
+      } finally {
+        if (request.navigation === controller) request.navigation = undefined;
+        if (javaSnapshot && current.current === request)
+          setOpeningRepositoryLink(false);
       }
       return;
     }
@@ -225,14 +264,14 @@ export function useJpaDeclarations(
           className="mb-2 flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void inspect(true);
+            void inspect("project");
           }}
         >
           {canInspectFile && (
             <button
               type="button"
               className={editorAction}
-              onClick={() => void inspect(false)}
+              onClick={() => void inspect("file")}
             >
               {tr("このファイル", "Current file")}
             </button>
@@ -242,19 +281,46 @@ export function useJpaDeclarations(
             <input
               className="w-48 max-w-full rounded border border-grove-line bg-[#111715] px-2 py-1 text-[#d6e0db]"
               value={directory}
-              onChange={(event) => setDirectory(event.target.value)}
+              onChange={(event) => {
+                setDirectory(event.target.value);
+                if (current.current?.repository) {
+                  cancel();
+                  setState({ kind: "idle" });
+                  setFailure("");
+                }
+              }}
             />
           </label>
           <button className={editorAction} type="submit">
             {tr("作業ツリーを検索", "Search worktree")}
           </button>
+          {canInspectFile && /\.java$/i.test(fileName) && (
+            <button
+              type="button"
+              className={editorAction}
+              onClick={() => void inspect("repository")}
+            >
+              {tr(
+                "派生クエリのプロパティを調べる",
+                "Find derived query properties",
+              )}
+            </button>
+          )}
         </form>
         {failure && (
           <p role="alert" className="mb-1 text-[#ffaaa2]">
             {failure}
           </p>
         )}
-        {state.kind === "project" ? (
+        {state.kind === "repository" ? (
+          <RepositoryMethods
+            methods={state.methods}
+            busy={openingRepositoryLink}
+            open={(property) =>
+              void goTo(property.line, property, state.snapshot)
+            }
+          />
+        ) : state.kind === "project" ? (
           <>
             <label className="mb-2 flex flex-wrap items-center gap-2">
               {tr("宣言を絞り込む", "Filter declarations")}
@@ -338,6 +404,51 @@ export function useJpaDeclarations(
 
 const rowClass = `${editorAction} block! h-auto! min-h-[25px] w-full min-w-0 py-0.5 text-left! whitespace-normal! wrap-anywhere`;
 
+function RepositoryMethods({
+  methods,
+  busy,
+  open,
+}: {
+  methods: RepositoryMethod[];
+  busy: boolean;
+  open: (location: JpaProjectLocation) => void;
+}) {
+  if (methods.length === 0)
+    return (
+      <output className="block">
+        {tr(
+          "宣言元を特定できる派生クエリのプロパティがありません。",
+          "No derived query properties could be resolved to a declaration.",
+        )}
+      </output>
+    );
+  return (
+    <ul className="list-none space-y-2 ps-0">
+      {methods.map((method, index) => (
+        <li key={index}>
+          <span className="block wrap-anywhere text-[#d6e0db]">
+            {method.name} {tr(`（${method.line} 行）`, `(line ${method.line})`)}
+          </span>
+          <ul className="ms-2 list-none border-s border-solid border-grove-line ps-2">
+            {method.properties.map((property, index) => (
+              <li key={index}>
+                <button
+                  type="button"
+                  className={`${rowClass} aria-disabled:opacity-50`}
+                  aria-disabled={busy}
+                  onClick={() => open(property)}
+                >
+                  {`${property.name} · ${property.path}${tr(`（${property.line} 行）`, ` (line ${property.line})`)}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function JavaCandidates({
   declaration,
   open,
@@ -392,7 +503,9 @@ function declarationTitle({
     .join(" · ");
 }
 
-function message(kind: Exclude<State["kind"], "project" | "idle">) {
+function message(
+  kind: Exclude<State["kind"], "project" | "repository" | "idle">,
+) {
   switch (kind) {
     case "declarations":
       return tr(
@@ -425,6 +538,16 @@ function message(kind: Exclude<State["kind"], "project" | "idle">) {
       return tr(
         "作業ツリー内に対象ディレクトリが見つかりません。",
         "The directory was not found in this worktree.",
+      );
+    case "repositoryIncomplete":
+      return tr(
+        "解析できない Java ファイルがあります。構文やファイルサイズを確認するか、対象ディレクトリを絞ってください。",
+        "Some Java files could not be inspected. Check their syntax and size, or narrow the directory.",
+      );
+    case "repositoryOutsideDirectory":
+      return tr(
+        "開いている Java ファイルを含むディレクトリを指定してください。",
+        "Specify a directory that contains the open Java file.",
       );
     case "projectTooMany":
       return tr(

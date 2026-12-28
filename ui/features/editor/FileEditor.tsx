@@ -54,6 +54,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
@@ -63,6 +64,7 @@ import {
   symbolRenameLabel,
   type SymbolRenameWorkspace,
 } from "./SymbolRenameDialog.tsx";
+import { LombokPreview } from "./LombokPreview.tsx";
 import { javaStructureReader } from "./javaStructure.ts";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
@@ -71,12 +73,16 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { CopyrightNotice } from "./CopyrightNotice.tsx";
+import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
+import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import {
   KotlinCodePatternPanel,
   kotlinCodePatternLabel,
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
@@ -258,6 +264,7 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const editMacros = useEditMacros(editing, editable && !checkingDraft);
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
   >(undefined);
@@ -358,12 +365,21 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
   );
+  const fxml = useFxmlReferences(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
   const jpa = useJpaDeclarations(
     props.session,
     path,
     editable && !checkingDraft,
     editing,
     props.openLocation,
+    after,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
@@ -1200,6 +1216,7 @@ export function FileEditor(props: FileEditorProps) {
             JSONPath
           </button>
         )}
+        {fxml.toolbar}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -1247,7 +1264,26 @@ export function FileEditor(props: FileEditorProps) {
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
+                {(lang === "javascript" || lang === "typescript") && (
+                  <SurroundStatements
+                    path={path}
+                    language={lang}
+                    available={!busy && !mixedOrCr}
+                    diskText={after}
+                    editorRef={editing}
+                  />
+                )}
                 <FileSnippets editorRef={editing} />
+                {copyrightCommentPrefix(path) && (
+                  <CopyrightNotice
+                    key={JSON.stringify([props.session, path])}
+                    path={path}
+                    editorRef={editing}
+                    disabled={busy}
+                    mixedOrCr={mixedOrCr}
+                  />
+                )}
+                {editMacros.toolbar}
                 {/^application[^/]*\.properties$/.test(
                   path.split("/").at(-1) ?? "",
                 ) && (
@@ -1288,6 +1324,19 @@ export function FileEditor(props: FileEditorProps) {
               />
             )}
             {openApi.toolbar}
+            {path.endsWith(".java") &&
+              !/(?:^|\/)(?:module|package)-info\.java$/.test(path) &&
+              !checkingDraft &&
+              !busy && (
+                <LombokPreview
+                  key={JSON.stringify([props.session, path])}
+                  session={props.session}
+                  path={path}
+                  saved={after}
+                  dirty={dirty}
+                  editing={editing}
+                />
+              )}
             {springMvc.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
@@ -1321,6 +1370,7 @@ export function FileEditor(props: FileEditorProps) {
             }}
           />
         )}
+      {editMacros.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>
           {props.encodingError}
@@ -1527,6 +1577,7 @@ export function FileEditor(props: FileEditorProps) {
       {openApi.panel}
       {springMvc.panel}
       {jpa.panel}
+      {fxml.panel}
       {angularRelated.panel}
       {htmlStyle.panel}
       {languageServer.panel}

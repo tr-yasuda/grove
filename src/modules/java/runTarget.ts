@@ -6,7 +6,17 @@ import {
   realpathSync,
   type BigIntStats,
 } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  sep,
+} from "node:path";
 import { fileTextVersion } from "../editor/location.ts";
 import { checked, readCheckedBytes, sameVersion } from "../git/files.ts";
 import { text } from "../git/validation.ts";
@@ -41,7 +51,7 @@ export function javaEnvironment() {
   return env;
 }
 
-export function javaRuntime() {
+export function javaRuntime(requiredModules = ["jdk.compiler", "jdk.jdi"]) {
   if (platform !== "linux" && platform !== "darwin") return;
   const directories = searchPath();
   const javaHome = process.env.JAVA_HOME;
@@ -62,8 +72,8 @@ export function javaRuntime() {
       if (
         !version ||
         Number(version.split(/[.\-+]/)[0]) < 17 ||
-        !modules?.includes("jdk.compiler") ||
-        !modules.includes("jdk.jdi")
+        !modules ||
+        !requiredModules.every((module) => modules.includes(module))
       )
         continue;
       const runtimeModules = lstatSync(join(root, "lib", "modules"), {
@@ -118,4 +128,35 @@ export function javaSourceStillPresent(
     sameVersion(lstatSync(source.file), source.stat) &&
     realpathSync(source.file) === source.file
   );
+}
+
+export function isWithinJavaCheckout(checkout: string, path: string) {
+  const remainder = relative(checkout, path);
+  return (
+    !isAbsolute(remainder) &&
+    remainder !== ".." &&
+    !remainder.startsWith(`..${sep}`)
+  );
+}
+
+export async function javaTemporaryRoot(worktree: string, repository: string) {
+  const [configuredRoot, worktreeRoot, repositoryRoot] = await Promise.all([
+    realpath(tmpdir()),
+    realpath(worktree),
+    realpath(repository),
+  ]);
+  // A classpath entry containing the platform separator would add other directories.
+  const canStageIn = (directory: string) =>
+    !directory.includes(delimiter) &&
+    ![worktreeRoot, repositoryRoot].some((checkout) =>
+      isWithinJavaCheckout(checkout, directory),
+    );
+  const temporaryRoot = canStageIn(configuredRoot)
+    ? configuredRoot
+    : await realpath("/tmp");
+  if (!canStageIn(temporaryRoot))
+    throw Error(
+      "作業ツリーと元のリポジトリの外に Java の一時ディレクトリを用意してください。",
+    );
+  return temporaryRoot;
 }

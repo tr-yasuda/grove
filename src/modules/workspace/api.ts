@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
+import { matchesFxmlControllerSources } from "../java/fxml/controllerSources.ts";
 import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
@@ -43,6 +44,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
@@ -385,7 +387,18 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       cancelScan("next", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) =>
       queuedRead(location.session, async (cwd) => {
+        if (
+          location.fxmlScope &&
+          !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
+        )
+          return undefined;
         const result = await readWorktreeLocation(cwd, location, exactColumn);
+        if (
+          result &&
+          location.javaSnapshot &&
+          !(await verifyJavaSourceSnapshot(cwd, location.javaSnapshot))
+        )
+          return undefined;
         if (result && location.symbolConfigs) {
           if (!(await matchSymbolConfigVersions(cwd, location.symbolConfigs)))
             return { symbolConfigChanged: true as const };
