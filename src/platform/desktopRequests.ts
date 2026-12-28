@@ -327,7 +327,7 @@ const requestSchemas = {
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
-  read: fileRequest,
+  read: z.tuple([sessionId, checkoutPath, z.int().positive().optional()]),
   readSymbolConfig: fileRequest,
   readSymbolSource: fileRequest,
   verifySymbolProject: z.tuple([
