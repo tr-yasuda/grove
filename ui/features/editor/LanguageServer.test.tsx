@@ -935,7 +935,7 @@ it("実装関係を新しい本文で検索し直し、候補とその保存版�
       targets: [
         { path: "implementation.go", range, version: "confirmed-revision" },
       ],
-      excluded: false,
+      excluded: true,
     });
   const state = openEditor({
     session: "implementations",
@@ -963,6 +963,7 @@ it("実装関係を新しい本文で検索し直し、候補とその保存版�
     }),
   );
   expect(screen.queryByRole("button", { name: /old\.go/ })).toBeNull();
+  expect(screen.getByText("一部の移動先を表示できません。")).toBeTruthy();
   await click("implementation.go:3:5");
   expect(state.openLocation).toHaveBeenCalledWith(
     {

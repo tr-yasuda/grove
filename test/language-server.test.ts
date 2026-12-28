@@ -173,8 +173,10 @@ process.stdin.on("data", (bytes) => {
     const { id, method, params, result } = JSON.parse(pending.subarray(boundary + 4, boundary + 4 + size));
     pending = pending.subarray(boundary + 4 + size);
     if (method === "initialize") {
-      if (process.argv[3] === "tsserver-options")
+      if (process.argv[3] === "tsserver-options") {
         fs.writeFileSync(marker + "-options", JSON.stringify(params.initializationOptions));
+        fs.writeFileSync(marker + "-initialize", JSON.stringify(params.capabilities.textDocument.implementation ?? {}));
+      }
       const documentSymbols = process.argv[3] === "document-symbols";
       if (documentSymbols)
         fs.writeFileSync(marker, JSON.stringify(params.capabilities.textDocument.documentSymbol ?? {}));
@@ -1858,15 +1860,20 @@ async function vuePair(
     commands = ["typescript.tsserverRequest"],
     primary,
     companion,
+    primaryCapabilities = usualCapabilities,
     companionCapabilities = usualCapabilities,
   }: {
     commands?: string[];
     primary?: string;
     companion?: string;
+    primaryCapabilities?: typeof usualCapabilities & {
+      implementationProvider?: boolean;
+    };
     companionCapabilities?: {
       textDocumentSync: number | typeof usualCapabilities.textDocumentSync;
       hoverProvider?: boolean;
       completionProvider?: Record<string, never>;
+      implementationProvider?: boolean;
     };
   } = {},
 ) {
@@ -1890,7 +1897,7 @@ async function vuePair(
     `,
     {
       serverInfo: { name: "@vue/language-server", version: "3.4.5" },
-      capabilities: usualCapabilities,
+      capabilities: primaryCapabilities,
     },
   );
   const tsRoot = join(root, "ts");
@@ -2571,6 +2578,209 @@ test.skipIf(process.platform === "win32")(
         paths,
       );
       assert.equal(result.excluded, true);
+    }
+  },
+);
+
+test.for([
+  { name: "補助だけが対応", primary: false, companion: true },
+  { name: "両方が対応", primary: true, companion: true },
+  { name: "両方とも未対応", primary: false, companion: false },
+  {
+    name: "補助だけが対応して応答に失敗",
+    primary: false,
+    companion: true,
+    fail: true,
+  },
+])(
+  "Vue と補助 TypeScript の実装検索で対応するサーバーにだけ要求を送る（$name）",
+  { skip: process.platform === "win32" },
+  async ({ primary, companion, fail }, context) => {
+    const { root, session, service } = await fixture(context);
+    const { config } = await vuePair(root, {
+      primary: `
+        if (method === "textDocument/implementation") {
+          fs.writeFileSync(marker, "primary implementation request");
+          const uri = pathToFileURL(path.join(process.cwd(), "implementation.ts")).href;
+          answer(id, [{ uri, range }]);
+        }
+      `,
+      companion: `
+        if (method === "textDocument/implementation") {
+          fs.writeFileSync(marker, "companion implementation request");
+          const uri = pathToFileURL(path.join(process.cwd(), "implementation.ts")).href;
+          if (${!!fail}) send({ id, error: { code: -32603, message: "Unavailable" } });
+          else answer(id, [{ uri, range }]);
+        }
+      `,
+      primaryCapabilities: {
+        ...usualCapabilities,
+        hoverProvider: false,
+        implementationProvider: primary,
+      },
+      companionCapabilities: {
+        ...usualCapabilities,
+        implementationProvider: companion,
+      },
+    });
+    const snapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template></template>",
+    };
+    const target = "implementation.ts";
+    const targetSource = "export const value = 1;\n";
+    await writeFile(join(session.cwd, snapshot.path), snapshot.text);
+    await writeFile(join(session.cwd, target), targetSource);
+    const connection = await connect(service, session.id, config);
+    const status = service.api.languageServerStatus(session.id);
+    assert.equal(status?.state, "connected");
+    assert.equal(
+      status.features.filter((feature) => feature === "implementation").length,
+      primary || companion ? 1 : 0,
+    );
+    assert.equal(status.features.includes("hover"), false);
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(config.vueTypeScript.args[0] + "-initialize", "utf8"),
+      ),
+      { linkSupport: true },
+    );
+    const result = await service.api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      "implementation",
+      { line: 0, character: 3 },
+    );
+    if (!primary && !companion) {
+      assert.deepEqual(result, { kind: "unsupported" });
+    } else if (fail) {
+      assert.deepEqual(result, { kind: "failed" });
+    } else {
+      assert.deepEqual(result, {
+        kind: "implementation",
+        excluded: false,
+        targets: [
+          {
+            path: target,
+            range: {
+              start: { line: 0, character: 0 },
+              end: { line: 0, character: 7 },
+            },
+            version: createHash("sha256").update(targetSource).digest("hex"),
+          },
+        ],
+      });
+    }
+    for (const [enabled, marker, message] of [
+      [primary, config.args[0], "primary implementation request"],
+      [
+        companion,
+        config.vueTypeScript.args[0],
+        "companion implementation request",
+      ],
+    ] as const) {
+      if (enabled) assert.equal(await readFile(marker, "utf8"), message);
+      else await assert.rejects(readFile(marker, "utf8"), { code: "ENOENT" });
+    }
+  },
+);
+
+test.for([
+  { primary: "null", companion: "empty", paths: [], incomplete: false },
+  { primary: "error", companion: "null" },
+  { primary: "empty", companion: "error" },
+  { primary: "timeout", companion: "empty" },
+  {
+    primary: "error",
+    companion: "locations",
+    paths: ["companion.ts", "shared.ts"],
+    incomplete: true,
+  },
+  {
+    primary: "locations",
+    companion: "error",
+    paths: ["primary.ts", "shared.ts"],
+    incomplete: true,
+  },
+  {
+    primary: "locations",
+    companion: "locations",
+    paths: ["companion.ts", "shared.ts", "primary.ts"],
+    incomplete: false,
+  },
+])(
+  "Vue の両サーバーが返す実装候補を統合し、片方の失敗を区別する（$primary / $companion）",
+  { skip: process.platform === "win32", timeout: 20_000 },
+  async ({ primary, companion, paths, incomplete }, context) => {
+    const { root, session, service } = await fixture(context);
+    const source = "export const value = 1;\n";
+    const snapshot = {
+      path: "Page.vue",
+      view: 1,
+      version: 1,
+      text: "<template></template>",
+    };
+    await Promise.all([
+      writeFile(join(session.cwd, snapshot.path), snapshot.text),
+      ...["primary.ts", "companion.ts", "shared.ts"].map((path) =>
+        writeFile(join(session.cwd, path), source),
+      ),
+    ]);
+    function serverResponse(mode: string, file: string, selectionEnd: number) {
+      return `
+        if (method === "textDocument/implementation") {
+          const location = (name) => ({
+            uri: pathToFileURL(path.join(process.cwd(), name)).href,
+            range: { start: { line: 0, character: 2 }, end: { line: 0, character: ${selectionEnd} } },
+          });
+          switch (${JSON.stringify(mode)}) {
+            case "null": answer(id, null); break;
+            case "empty": answer(id, []); break;
+            case "error": send({ id, error: { code: -32603, message: "Unavailable" } }); break;
+            case "locations": answer(id, [location(${JSON.stringify(file)}), location("shared.ts")]); break;
+          }
+        }
+      `;
+    }
+    const { config } = await vuePair(root, {
+      primary: serverResponse(primary, "primary.ts", 8),
+      companion: serverResponse(companion, "companion.ts", 7),
+      primaryCapabilities: {
+        ...usualCapabilities,
+        implementationProvider: true,
+      },
+      companionCapabilities: {
+        ...usualCapabilities,
+        implementationProvider: true,
+      },
+    });
+    const connection = await connect(service, session.id, config);
+    const result = await service.api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      "implementation",
+      { line: 0, character: 3 },
+    );
+    if (!paths) {
+      assert.deepEqual(result, { kind: "failed" });
+      return;
+    }
+    assert.equal(result.kind, "implementation");
+    assert.equal(result.excluded, incomplete);
+    assert.deepEqual(
+      result.targets.map(({ path }) => path),
+      paths,
+    );
+    for (const target of result.targets) {
+      assert.deepEqual(target.range.start, { line: 0, character: 2 });
+      assert.equal(
+        target.version,
+        createHash("sha256").update(source).digest("hex"),
+      );
     }
   },
 );

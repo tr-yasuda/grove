@@ -448,6 +448,8 @@ Linux で同じ経路を確認するには、Go と gopls を導入し、Grove �
 
 TypeScript サーバーが起動しない場合は実行ファイルと引数を、子コンポーネントの候補が出ない場合はプラグインの検索先と作業ツリーの依存を確認します。設定を修正する前に **言語サーバーを停止** を押します。この操作で両方のサーバーが停止します。`tsconfig.json` を変更した後は、停止してから接続し直してください。候補の適用は現在のファイルの補完位置に限られます。Vue Language Server が現在の位置に挿入できる候補を先に返した場合、Grove は TypeScript 側の候補をさらに最大500ミリ秒待ち、取得できた候補を表示します。[Vue Language Tools の連携仕様](https://github.com/vuejs/language-tools/discussions/5456)
 
+`<script lang="ts">` 内でインターフェースのメソッド名にカーソルを置き、**実装関係を検索** を選ぶと、TypeScript Language Server が返した同じ作業ツリー内の実装へ移動できます。両方のサーバーが実装検索に対応し、片方の検索に失敗した場合は、取得できた候補と警告を表示します。検索に失敗して候補を取得できなかった場合は、接続を確認してから再検索します。
+
 実サーバーと Chromium で確認するには、Grove をビルドし、Vue、TypeScript、両方のサーバーを導入した `node_modules` の絶対パスを `GROVE_VUE_NODE_MODULES` に指定して `pnpm run e2e:lsp:vue` を実行します。`GROVE_VUE_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
