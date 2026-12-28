@@ -67,6 +67,7 @@ const runtimePackages = new Set([
   "loglevel",
   "monaco-editor",
   "slimdom",
+  "tar",
   "yaml",
   "zod",
 ]);
