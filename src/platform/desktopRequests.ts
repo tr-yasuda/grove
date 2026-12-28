@@ -369,6 +369,18 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  searchJpaRepositoryProperties: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: z
+        .string()
+        .regex(/\.java$/i)
+        .pipe(checkoutPath),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+      directory: checkoutPath.optional(),
+    }),
+  ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
@@ -465,6 +477,16 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        javaSnapshot: z
+          .strictObject({
+            path: z
+              .string()
+              .regex(/\.java$/i)
+              .pipe(checkoutPath),
+            directory: checkoutPath.optional(),
+            version: fileVersion,
+          })
+          .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
