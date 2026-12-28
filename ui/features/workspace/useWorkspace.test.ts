@@ -1809,3 +1809,75 @@ it.each([
     expect(result.current.id).toBe("bravo");
   },
 );
+
+it.each([
+  {
+    failure: "queue-full",
+    notice: "端末からの要求が多すぎます。必要なコマンドを再実行してください。",
+  },
+  {
+    failure: "unavailable",
+    notice:
+      "端末で指定したファイルを開けません。Grove のセッションの作業ツリー内にあるファイルを指定してください。",
+  },
+  {
+    failure: "ipc",
+    notice:
+      "ファイルを開けませんでした。作業ツリーとテキストファイルを確認してください。",
+  },
+])(
+  "端末の位置を受け取れないときも作業を保ち、再実行できる（$failure）",
+  async ({ failure, notice }) => {
+    const { unmount } = await openTwoReviews();
+    vi.useRealTimers();
+    unmount();
+    const previousInvoke = window.grove.invoke;
+    const listener = deferred<() => void>();
+    window.grove.onDesktopOpen = (notify) => {
+      listener.resolve(notify);
+      return () => {};
+    };
+    const location = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+    const retry = { kind: "location", location };
+    const take = vi.fn().mockResolvedValue(undefined);
+    const invoke = vi
+      .spyOn(window.grove, "invoke")
+      .mockImplementation(async (method, ...args) => {
+        if (method === "takeDesktopOpen") return take();
+        if (method === "readWorktreeLocation")
+          return { content: "端末から開いた本文" };
+        return previousInvoke(method, ...args);
+      });
+    const { result } = renderHook(useWorkspace);
+    const notify = await listener.promise;
+    const review = { before: "original", after: "bravo-1" };
+    await waitFor(() =>
+      expect(result.current.canvas.preview).toMatchObject(review),
+    );
+    act(() => result.current.reportError("作業中の操作の失敗"));
+    take.mockImplementationOnce(async () => {
+      if (failure === "ipc") throw Error("受け取り失敗");
+      return { kind: failure };
+    });
+    await act(async () => notify());
+    await waitFor(() => expect(result.current.desktopOpenNotice).toBe(notice));
+    expect(result.current.id).toBe("bravo");
+    expect(result.current.editing).toBe(false);
+    expect(result.current.canvas.preview).toMatchObject(review);
+    expect(invoke.mock.calls.map(([method]) => method)).not.toContain(
+      "readWorktreeLocation",
+    );
+
+    expect(result.current.error).toBe("作業中の操作の失敗");
+    act(() => result.current.clearDesktopOpenNotice());
+    expect(result.current.desktopOpenNotice).toBe("");
+    expect(result.current.error).toBe("作業中の操作の失敗");
+
+    take.mockResolvedValueOnce(retry);
+    await act(async () => notify());
+    await waitFor(() =>
+      expect(result.current.canvas.preview?.after).toBe("端末から開いた本文"),
+    );
+    expect(result.current.id).toBe("alpha");
+  },
+);

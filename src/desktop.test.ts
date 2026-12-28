@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { beforeEach, expect, it, vi } from "vitest";
 import { start } from "./desktop.ts";
+import { DesktopOpenQueue } from "./platform/desktopOpen.ts";
 import { VitePreviews } from "./modules/vitePreview/api.ts";
 import { fileTextVersion } from "./modules/editor/location.ts";
 import { acquireProfile } from "./persistence/lease.ts";
@@ -741,5 +742,70 @@ it("Electron の単一インスタンスを取得しても、同じプロファ�
   } finally {
     release?.();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("端末の要求は登録済みの作業ツリーに対応付け、棄却後に届いた要求だけを受け取る", async ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-desktop-open-"));
+  const previousWorktrees = process.env.ADE_WORKTREES;
+  onTestFinished(() => {
+    if (previousWorktrees === undefined) delete process.env.ADE_WORKTREES;
+    else process.env.ADE_WORKTREES = previousWorktrees;
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const repository = join(directory, "repo");
+  const filename = "receipt.txt";
+  mkdirSync(repository);
+  writeFileSync(join(repository, filename), "first\nsecond\n");
+  for (const args of [
+    ["init", "-q"],
+    ["add", "."],
+    [...testGitIdentity, "commit", "-qm", "領収書"],
+  ])
+    execFileSync("git", args, { cwd: repository });
+  process.env.ADE_WORKTREES = join(directory, "trees");
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  const queue = new DesktopOpenQueue();
+  const window = await start(queue);
+  try {
+    const frame = { url: desktop.load.mock.lastCall?.[0] };
+    Object.assign(window.webContents, { mainFrame: frame });
+    const dispatch = desktop.handle.mock.lastCall?.[1];
+    const sender = { senderFrame: frame };
+    const { id, cwd } = await dispatch(sender, "create", repository, "領収書");
+    const request = { file: join(cwd, filename), line: 2, column: 1 };
+    expect(queue.accept({ ...request, file: join(repository, filename) })).toBe(
+      true,
+    );
+    expect(queue.accept(request)).toBe(true);
+    expect(await dispatch(sender, "takeDesktopOpen")).toEqual({
+      kind: "unavailable",
+    });
+    expect(await dispatch(sender, "takeDesktopOpen")).toEqual({
+      kind: "location",
+      location: { session: id, path: filename, line: 2, column: 1 },
+    });
+
+    expect(queue.accept(request)).toBe(true);
+    expect(() =>
+      dispatch({ senderFrame: { ...frame } }, "discardDesktopOpen"),
+    ).toThrow(errorWithMessage("無効なリクエストです。"));
+    expect(await dispatch(sender, "takeDesktopOpen")).toMatchObject({
+      location: { session: id, line: 2 },
+    });
+    expect(queue.accept(request)).toBe(true);
+    dispatch(sender, "discardDesktopOpen");
+    expect(queue.accept({ ...request, line: 1 })).toBe(true);
+    expect(await dispatch(sender, "takeDesktopOpen")).toEqual({
+      kind: "location",
+      location: { session: id, path: filename, line: 1, column: 1 },
+    });
+    expect(await dispatch(sender, "takeDesktopOpen")).toBeUndefined();
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
   }
 });
