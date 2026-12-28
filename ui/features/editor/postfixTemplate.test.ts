@@ -123,6 +123,11 @@ it.each([
 });
 
 it.each([
+  [
+    "外側の式もプロパティ参照になっているコールバック内の式",
+    "subscribe(() => {\n  ready().if;\n}).active;",
+    "subscribe(() => {\n  if (ready()) {\n    \n  }\n}).active;",
+  ],
   ["先頭行の字下げ", "  ready().if;", "  if (ready()) {\n    \n  }"],
   [
     "独立した式を始められないドットの前の改行",
@@ -163,5 +168,21 @@ it.each([
 ])("%s がある場合は展開しない", (_scenario, source) => {
   expect(
     postfixEdit("file.ts", source, source.indexOf(".if") + 3, "  ", "\n"),
+  ).toBeUndefined();
+});
+
+it("直前の文の深いプロパティ参照をたどらずにカーソルの式を展開する", () => {
+  const previous = "root" + ".x".repeat(32000) + ";\n";
+  const text = previous + "ready().if;";
+  const edit = postfixEdit("file.ts", text, text.length - 1, "  ", "\n");
+  expect(edit?.start).toBe(previous.length);
+  expect(edit?.text).toBe("if (ready()) {\n  \n}");
+});
+
+it("変数の初期化子は次の文に深いプロパティ参照があっても展開しない", () => {
+  const current = "const result = ready().if";
+  const text = current + "\nroot" + ".x".repeat(32000) + ";";
+  expect(
+    postfixEdit("file.ts", text, current.length, "  ", "\n"),
   ).toBeUndefined();
 });
