@@ -24,6 +24,7 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
+import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -50,6 +51,7 @@ export class Service {
   private readonly javaRuns: JavaRuns;
   private readonly jpa: JpaInspections;
   private readonly springMvc = new SpringMvcChecks();
+  private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
@@ -160,6 +162,9 @@ export class Service {
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
   }
+  cancelJavaStructureChecks() {
+    this.javaStructure.cancelAll();
+  }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
@@ -212,6 +217,7 @@ export class Service {
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
       this.jpa.shutdown(),
+      this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
     ]).finally(() => angularShutdown);
@@ -292,6 +298,7 @@ export class Service {
       ...this.javaRuns.api,
       ...this.springMvc.api,
       ...this.jpa.api,
+      ...this.javaStructure.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,

@@ -21,6 +21,12 @@ const comment = {
 const service = new Service(":memory:", () => {});
 const handlers = {
   ...service.api,
+  prepareVitePreview: vi.fn(async () => ({ kind: "unavailable" as const })),
+  cancelVitePreviewApproval: vi.fn(),
+  startVitePreview: vi.fn(() => ({ kind: "unavailable" as const })),
+  vitePreviewStatus: vi.fn(),
+  reloadVitePreview: vi.fn(() => false),
+  stopVitePreview: vi.fn(),
   flushDraftStorage: vi.fn(),
   reloadRenderer: vi.fn(async () => {}),
   setDialogLanguage: vi.fn(),
@@ -55,6 +61,12 @@ it("文字列以外のキー、継承したメソッド、未定義の操作を�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    prepareVitePreview: [sessionId, "http://127.0.0.1:5173"],
+    cancelVitePreviewApproval: [sessionId, "bad"],
+    startVitePreview: [sessionId, "bad"],
+    vitePreviewStatus: [],
+    reloadVitePreview: [sessionId, 5173],
+    stopVitePreview: [sessionId, "bad"],
     prepareNodeRun: [
       sessionId,
       "x.mjs",
@@ -191,6 +203,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     reanchor: [sessionId, "note", comment.target, comment.base, 0],
     discard: [sessionId],
     diagnose: [new Uint8Array()],
+    javaFileStructure: [
+      crypto.randomUUID(),
+      "class Example {}",
+      "../Example.java",
+    ],
+    cancelJavaFileStructure: ["invalid"],
     springMvcEndpoints: [
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       "",
@@ -561,4 +579,11 @@ it("Java 検査ではパスや任意の JVM オプションを渡せない", () 
   expect(inspect).not.toHaveBeenCalled();
   dispatchDesktopRequest(handlers, "diagnose", ["", options]);
   expect(inspect).toHaveBeenCalledWith("", options);
+});
+
+it("Vite の起動確認を対象のセッションに渡す", async () => {
+  await expect(
+    dispatchDesktopRequest(handlers, "prepareVitePreview", [sessionId]),
+  ).resolves.toEqual({ kind: "unavailable" });
+  expect(handlers.prepareVitePreview).toHaveBeenCalledWith(sessionId);
 });

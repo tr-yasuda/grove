@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { expect, test } from "vitest";
-import { confirmJavaGroupExited } from "./runProcessGroup.ts";
+import { confirmProcessGroupExited } from "./processGroup.ts";
 
 test.runIf(process.platform === "linux" || process.platform === "darwin")(
   "実行中のプロセスグループは解放せず、実際に終了したことを確認してから解放する",
@@ -21,11 +21,11 @@ test.runIf(process.platform === "linux" || process.platform === "darwin")(
       expect(ready.toString()).toBe("ready\n");
       const group = child.pid;
       if (!group) throw Error("テスト用のプロセスを起動できませんでした");
-      await expect(confirmJavaGroupExited(group)).resolves.toBe(false);
+      await expect(confirmProcessGroupExited(group)).resolves.toBe(false);
       expect(child.exitCode).toBeNull();
       expect(child.kill("SIGTERM")).toBe(true);
       await closed;
-      await expect(confirmJavaGroupExited(group)).resolves.toBe(true);
+      await expect(confirmProcessGroupExited(group)).resolves.toBe(true);
     } finally {
       child.kill("SIGKILL");
       await closed;
