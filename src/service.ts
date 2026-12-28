@@ -23,6 +23,7 @@ import { SessionRegistration } from "./modules/provisioning/registration.ts";
 import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -48,6 +49,7 @@ export class Service {
   private readonly stylelint: StylelintChecks;
   private readonly javaRuns: JavaRuns;
   private readonly springMvc = new SpringMvcChecks();
+  private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
   private readonly prettier: PrettierFormats;
@@ -154,6 +156,9 @@ export class Service {
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
   }
+  cancelJavaStructureChecks() {
+    this.javaStructure.cancelAll();
+  }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
@@ -205,6 +210,7 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.springMvc.shutdown(),
+      this.javaStructure.shutdown(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
     ]).finally(() => editorScansShutdown);
@@ -284,6 +290,7 @@ export class Service {
       ...this.stylelint.api,
       ...this.javaRuns.api,
       ...this.springMvc.api,
+      ...this.javaStructure.api,
       ...this.kotlin.api,
       ...this.jfr.api,
       ...this.prettier.api,

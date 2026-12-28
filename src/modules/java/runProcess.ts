@@ -13,7 +13,7 @@ import {
   type JavaRunPreview,
 } from "./runContract.ts";
 import { javaRunHelper } from "./runHelper.ts";
-import { confirmJavaGroupExited } from "./runProcessGroup.ts";
+import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
 import { javaEnvironment } from "./runTarget.ts";
 
 const JAVA_START_TIMEOUT_MS = 35_000;
@@ -242,7 +242,7 @@ export function spawnJavaRun(
   const confirmCleanup = () =>
     child.pid === undefined
       ? Promise.resolve(true)
-      : confirmJavaGroupExited(child.pid);
+      : confirmProcessGroupExited(child.pid);
   const completion = new Promise<{
     exitCode?: number;
     error?: JavaRunFailure;
