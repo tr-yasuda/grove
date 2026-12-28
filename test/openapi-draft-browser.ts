@@ -357,6 +357,7 @@ paths:
     await english.getByTitle("catalog.yaml", { exact: true }).click();
     await english.locator('.gc-file-host[aria-busy="false"]').waitFor();
     await englishOpener.press("Enter");
+    await english.setViewportSize({ width: 1020, height: 540 });
     await englishOperation.selectOption({ label: "GET /other-session" });
     assert.equal(await serverField.inputValue(), "");
     await serverField.fill(origin);
@@ -365,13 +366,30 @@ paths:
       `GET ${origin}/other-session`,
     );
 
-    await english
-      .locator(".gc-file-host .view-line")
-      .getByText("/other-session", { exact: false })
-      .click();
+    const editor = english.locator('.gc-file-host[aria-busy="false"]');
+    await editor.getByRole("textbox").focus();
+    await english.keyboard.press(
+      process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home",
+    );
+    for (const line of specification.split("\n")) {
+      if (line.includes("/from-disk")) break;
+      await english.keyboard.press("ArrowDown");
+    }
     await english.keyboard.press("End");
+    const target = editor
+      .locator(".view-line")
+      .filter({ hasText: "/other-session:" });
+    await target.waitFor();
+    if (screenshots)
+      await english.screenshot({ path: `${screenshots}-en-operation.png` });
+    assert.equal(await englishPanel.isVisible(), true);
     await english.keyboard.insertText(" # changed");
     await englishPanel.waitFor({ state: "detached" });
+    await target.filter({ hasText: /other-session:\s+#\s+changed/ }).waitFor();
+    assert.equal(
+      await service.api.read(other.id, "catalog.yaml"),
+      specification.replace("/from-disk", "/other-session"),
+    );
     assert.deepEqual(requests, [
       { method: "GET", url: "/dev-api/from-buffer" },
     ]);

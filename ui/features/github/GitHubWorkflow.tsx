@@ -23,7 +23,7 @@ export function GitHubWorkflow({
   run: GitHubRun;
   disabled: boolean;
   confirm: (request: Confirmation) => void;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
   revision: number;
   nested?: boolean;
 }) {
@@ -98,7 +98,7 @@ function WorkflowLogs({
 }: {
   repo: string;
   run: GitHubRun;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
   revision: number;
 }) {
   const load = useCallback(
@@ -115,10 +115,13 @@ function WorkflowLogs({
           key={job.id}
           name={job.name}
           log={job.log}
-          onDraft={(excerpt) =>
-            onDraft(
-              `${tr("失敗した GitHub Actions ジョブを調べてください。", "Investigate this failed GitHub Actions job.")}\n${repo} · ${job.name}\n${job.url}\n${tr("試行", "Attempt")} ${run.attempt}\nhead ${run.headSha}\n\n${excerpt}`,
-            )
+          onDraft={
+            onDraft
+              ? (excerpt) =>
+                  onDraft(
+                    `${tr("失敗した GitHub Actions ジョブを調べてください。", "Investigate this failed GitHub Actions job.")}\n${repo} · ${job.name}\n${job.url}\n${tr("試行", "Attempt")} ${run.attempt}\nhead ${run.headSha}\n\n${excerpt}`,
+                  )
+              : undefined
           }
         />
       ))}
@@ -141,7 +144,7 @@ function JobLog({
 }: {
   name: string;
   log: string;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
 }) {
   const [selection, setSelection] = useState<{
     log: string;
@@ -168,8 +171,8 @@ function JobLog({
       <button
         type="button"
         className="w-fit whitespace-normal"
-        disabled={!excerpt}
-        onClick={() => onDraft(excerpt)}
+        disabled={!onDraft || !excerpt}
+        onClick={() => onDraft?.(excerpt)}
       >
         {tr(
           "選択したログを依頼の下書きに追加",

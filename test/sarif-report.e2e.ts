@@ -203,6 +203,7 @@ try {
       (method: string, ...args: unknown[]) => {
         if (method === "sarifSource") sourceReads.push(args);
         assert.notEqual(method, "run");
+        assert.notEqual(method, "submitPrompt");
         return dispatchDesktopRequest(handlers, method, args);
       },
     );

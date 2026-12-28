@@ -14,9 +14,11 @@ const labels = new Map(
   Object.entries({
     "Run tasks": "ビルド・テスト",
     "Spring cron preview": "Spring cron の実行予定",
+    "Create Flyway SQL": "Flyway SQL を作成",
     "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",
     "Find in worktree": "作業ツリー内を検索",
+    "Open Next.js file routes": "Next.js のファイルルートを開く",
     "TODO & FIXME": "TODO・FIXME",
     Commands: "コマンドパレット",
     Plugins: "プラグイン",

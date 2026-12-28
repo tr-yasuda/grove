@@ -147,7 +147,7 @@ export function usePreview({
     const method = isImage ? "image" : compiled ? "bytecode" : "read";
     return { after: await call(method, id, path) };
   }
-  function reloadPreview() {
+  function reloadPreview(onReloaded?: () => void) {
     if (isJfr) {
       setGeneration((previousGeneration) => previousGeneration + 1);
       return;
@@ -166,7 +166,7 @@ export function usePreview({
     }
     const request = ++reloadRequest.current;
     const stillClean = () => request === reloadRequest.current && canReload();
-    void readContent(current)
+    return readContent(current)
       .then((content) => {
         // Monaco initializes its model on mount. Keep cursor and undo history
         // unless disk content changed while the editor remained clean.
@@ -185,9 +185,12 @@ export function usePreview({
           setGeneration(nextGeneration);
           setPreview({ ...content, key: keyAt(nextGeneration) });
         });
+        onReloaded?.();
       })
       .catch((error) => {
-        if (stillClean()) reportError(String(error));
+        if (!stillClean()) return;
+        if (onReloaded) setGeneration((previous) => previous + 1);
+        else reportError(String(error));
       });
   }
   function replacePreview(next: Preview) {

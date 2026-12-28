@@ -30,6 +30,7 @@ import {
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
+import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
@@ -59,10 +60,12 @@ import {
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
+import { NextRoutes } from "./features/nextRoutes/NextRoutes.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   compareGitCommits,
+  createFlywaySql,
   restoreBindings,
   scratchNotes,
   shortcuts,
@@ -245,7 +248,10 @@ function App() {
   }
 
   const replacementInProgress = useRef(false);
+  const flywayWritingSession = useRef<string | undefined>(undefined);
   function closeModal() {
+    if (modal === createFlywaySql && flywayWritingSession.current === id)
+      return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
   }
@@ -784,6 +790,32 @@ function App() {
                 )}
               </section>
             )
+          ) : modal === createFlywaySql ? (
+            selectedSession && !selectedSession.archived ? (
+              <FlywaySqlPanel
+                key={id}
+                session={id}
+                initialFolder={dir.replace(/\/$/, "") || "."}
+                close={closeModal}
+                onWriting={(writing) => {
+                  if (writing) flywayWritingSession.current = id;
+                  else if (flywayWritingSession.current === id)
+                    flywayWritingSession.current = undefined;
+                }}
+                created={(path, open) => {
+                  worktreeFilesChanged([path]);
+                  if (open) openView(true, path);
+                }}
+                open={(path) => openView(true, path)}
+              />
+            ) : (
+              <p className="dialog max-w-[calc(100vw-1rem)]">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </p>
+            )
           ) : modal === "Spring cron preview" ? (
             <SpringCronPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
@@ -832,6 +864,35 @@ function App() {
               showFiles={() => showModal("Recent files")}
               close={closeModal}
             />
+          ) : modal === "Open Next.js file routes" ? (
+            selectedSession ? (
+              <NextRoutes
+                key={id}
+                session={id}
+                scope={selectedSession.name}
+                close={closeModal}
+                open={(location, signal, report) =>
+                  openWorktreeLocation(location, undefined, signal, report, {
+                    unsaved: tr(
+                      "一覧を閉じて編集中のファイルを保存してから、候補を選び直してください。",
+                      "Close this list, save the current file, and choose a candidate again.",
+                    ),
+                    unreadable: tr(
+                      "ソースを読み込めませんでした。作業ツリーを確認して一覧を再読み込みしてください。",
+                      "Could not read the source. Check the worktree and refresh the list.",
+                    ),
+                    stale: tr(
+                      "候補の条件が変更されました。再読み込みして選び直してください。",
+                      "The candidate changed. Refresh the list and choose it again.",
+                    ),
+                  })
+                }
+              />
+            ) : (
+              <section className="dialog">
+                {tr("セッションを選んでください", "Choose a session")}
+              </section>
+            )
           ) : modal === "Find in worktree" || modal === "TODO & FIXME" ? (
             selectedSession ? (
               <WorktreeSearch

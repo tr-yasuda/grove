@@ -1,3 +1,4 @@
+import { setItemProtectingDrafts } from "./promptCopyStorage.ts";
 import {
   RECENT_FILES_KEY,
   storeDraft,
@@ -36,7 +37,7 @@ export function writePreference(
     const serialized = JSON.stringify(value);
     if (localStorage.getItem(key) !== serialized) {
       const planningDraft = key.startsWith("grove.plan.draft.");
-      if (key === RECENT_FILES_KEY) localStorage.setItem(key, serialized);
+      if (key === RECENT_FILES_KEY) setItemProtectingDrafts(key, serialized);
       else if (key.startsWith("draft") && !preserveReviewRecords)
         storeDraft(key, serialized);
       else storeWithRecentFilesEviction(key, serialized);

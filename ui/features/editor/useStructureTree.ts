@@ -37,7 +37,11 @@ type StructureSnapshot = {
   jsxLimited: boolean;
   readDocumentSymbols?: DocumentSymbolReader;
 };
-type StructureState = { status: "loading" | "failed" } | StructureSnapshot;
+export class StructureReadError extends Error {}
+type StructureState =
+  | { status: "loading" }
+  | { status: "failed"; message?: string }
+  | StructureSnapshot;
 
 async function waitForStructureWorker(
   isTypeScript: boolean,
@@ -182,8 +186,13 @@ export function useStructureTree(
         };
         setState(snapshot);
         followCursor();
-      } catch {
-        if (isCurrent()) setState({ status: "failed" });
+      } catch (error) {
+        if (isCurrent())
+          setState({
+            status: "failed",
+            message:
+              error instanceof StructureReadError ? error.message : undefined,
+          });
       } finally {
         clearTimeout(timeout);
       }
