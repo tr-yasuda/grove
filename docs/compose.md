@@ -1,4 +1,20 @@
-# Docker Compose の状態とログを確認する
+# Docker Compose の構成・状態・ログを確認する
+
+## 起動前に実効構成を確認する
+
+1. 設定ファイルのある作業ツリーのセッションを開く。
+2. コマンドパレットから **Docker Compose の実効構成** を開く。
+3. **設定ファイル（上から適用）** に、作業ツリーからの相対パスを1行に1件入力する。例として `compose.yaml` の次の行に `compose.local.yaml` を入力すると、後者が上書きに使われる。設定ファイルは8件まで指定できる。
+4. プロファイルを使う場合は **プロファイル** に名前を入力する。複数の名前は空白またはカンマで区切る。
+5. **構成を取得** を押す。プロジェクト名の下に有効なサービスが並び、各サービスのイメージ、依存先、公開ポートを確認できる。公開ポート欄には、`ports` に設定したホスト側とコンテナ側のポートが並ぶ。`expose` はコンテナ間で使うポートを指定する。ホスト側のポートを使えるかどうかは、コンテナを起動するときに Docker が判定する。
+
+作業ツリー上に保存した YAML を使う。設定を変えたら保存して構成を取り直す。取得中に設定ファイルが書き換わった場合は、Grove が結果を破棄し、再取得を案内する。
+
+Grove は Docker CLI の Compose プラグインを使う。プラグインをユーザー専用の Docker 設定ディレクトリーにだけ置いている場合は、Docker CLI がシステム設定で発見できる場所に置く。この確認では Docker Engine への接続は不要。[Docker CLI プラグインのインストール](https://docs.docker.com/compose/install/linux/)
+
+設定ファイルには、1件128 KiBまでの YAML 1.2 文書を指定する。シンボリックリンクとハードリンクは使えない。追加のファイルを読み込む `include`、`extends`、`env_file`、`label_file`、ファイル参照の `configs`・`secrets` を含む場合、Grove は対象の設定ファイルを示して取得を止める。作業ツリーの `.env` や Grove の起動環境の変数は Compose に渡さない。変数の展開には、Compose が定義する値と設定ファイルの既定値を使う。`PWD` は確認用の一時ディレクトリーを指す。普段の起動が外部の変数値を必要とする場合は、ターミナルで普段の引数を使って `docker compose config` を実行する。[Compose のファイルの上書き順序](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) [Compose の信頼モデル](https://docs.docker.com/compose/trust-model/)
+
+## 作成済みコンテナの状態とログを確認する
 
 1. 確認する作業ツリーのセッションを開く。
 2. コマンドパレット（初期設定では `Ctrl+Shift+P`）から **Docker Compose サービス** を開く。

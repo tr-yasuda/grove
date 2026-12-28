@@ -2,6 +2,7 @@ import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeCon
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
+import { composeConfigSelection } from "../modules/compose/configContract.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
 import {
@@ -114,6 +115,7 @@ const reviewComment = commentSchema
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
   list: z.tuple([]),
+  composeConfig: z.tuple([sessionId, z.uuid(), composeConfigSelection]),
   composeStatus: z.tuple([sessionId, z.uuid()]),
   composeCancel: z.tuple([sessionId, z.uuid()]),
   composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
