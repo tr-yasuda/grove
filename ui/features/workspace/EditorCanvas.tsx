@@ -1,5 +1,5 @@
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { JavaBinaryPreview } from "../javaBinary/JavaBinaryPreview.tsx";
 import { JfrView } from "../jfr/JfrView.tsx";
 import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
@@ -16,6 +16,11 @@ const Code = lazy(async () => {
   if (!english) await import("monaco-editor/nls/lang/ja.js");
   return { default: (await import("./Code.tsx")).Code };
 });
+
+const encodingLabels = {
+  "utf-16": tr("UTF-16（BOM 付き）", "UTF-16 (with BOM)"),
+  shift_jis: "Shift_JIS (Windows-31J)",
+} as const;
 
 const editorCanvasClass =
   "canvas flex flex-col [&>:first-child]:min-h-0 [&>:first-child]:flex-1";
@@ -46,6 +51,10 @@ export function EditorCanvas({
     warning,
     setWarning,
     retryCanvas,
+    canChooseEncoding,
+    encodingError,
+    openWithEncoding,
+    reopenAttempt,
     anchor,
     rev,
     compiled,
@@ -55,6 +64,18 @@ export function EditorCanvas({
     base,
     previous,
   } = canvas;
+  const encodingChoices = openWithEncoding
+    ? (["utf-16", "shift_jis"] as const).map((encoding) => ({
+        encoding,
+        label: encodingLabels[encoding],
+        open: () => openWithEncoding(encoding),
+      }))
+    : undefined;
+  const activeEncodingButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (warning && reopenAttempt && document.activeElement === document.body)
+      activeEncodingButton.current?.focus();
+  }, [warning, reopenAttempt]);
   const [structureTreeOpen, setStructureTreeOpen] = useState(false);
   const [javaRunRevision, refreshJavaRun] = useState(0);
   const javaRunPanel = id && (
@@ -93,7 +114,7 @@ export function EditorCanvas({
       : undefined;
   const resourceBundles = id &&
     current?.endsWith(".properties") &&
-    (editing || review) && (
+    ((editing && !preview?.encoding) || review) && (
       <ResourceBundles
         key={key}
         session={id}
@@ -125,10 +146,44 @@ export function EditorCanvas({
           <div role="alert" className="max-h-1/2 overflow-auto wrap-anywhere">
             {warning}
           </div>
-          <button type="button" onClick={retryCanvas}>
+          <button
+            type="button"
+            onClick={retryCanvas}
+            ref={
+              canChooseEncoding && reopenAttempt?.encoding
+                ? undefined
+                : activeEncodingButton
+            }
+          >
             <RefreshCw aria-hidden="true" />
             {tr("再試行", "Retry")}
           </button>
+          {canChooseEncoding && (
+            <div className="flex flex-col items-center gap-2">
+              <span>
+                {tr(
+                  "文字コードを指定して読み取り専用で開く",
+                  "Open read-only using an encoding",
+                )}
+              </span>
+              <div className="flex flex-wrap justify-center gap-2">
+                {encodingChoices?.map(({ encoding, label, open }) => (
+                  <button
+                    key={encoding}
+                    type="button"
+                    onClick={open}
+                    ref={
+                      reopenAttempt?.encoding === encoding
+                        ? activeEncodingButton
+                        : undefined
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         {resourceBundles}
         {runPanels}
@@ -214,7 +269,18 @@ export function EditorCanvas({
               onDirty={(isDirty) => {
                 dirtyRef.current = isDirty;
               }}
-              onSave={compiled ? undefined : saveFile}
+              sourceEncoding={
+                preview.encoding
+                  ? {
+                      label: encodingLabels[preview.encoding],
+                      reopenUtf8: retryCanvas,
+                    }
+                  : undefined
+              }
+              encodingChoices={preview.encoding ? undefined : encodingChoices}
+              encodingError={encodingError}
+              focusAfterReopen={!!reopenAttempt}
+              onSave={compiled || preview.encoding ? undefined : saveFile}
               onJavaRunChange={() => refreshJavaRun((revision) => revision + 1)}
               onNodeRunChange={(started) =>
                 refreshNodeRun({ session: id, started })
