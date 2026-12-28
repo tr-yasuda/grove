@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, expect, it, vi, type TestContext } from "vitest";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import * as diskUsage from "../src/platform/diskUsage.ts";
 import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
@@ -22,7 +24,9 @@ async function checkout(
   context: TestContext,
   initial: Record<string, string | Uint8Array>,
 ) {
-  const root = mkdtempSync(join(tmpdir(), "grove-workspace-api-"));
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), "grove-workspace-api-")),
+  );
   const repo = join(root, "repo");
   mkdirSync(repo);
   vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
@@ -172,6 +176,44 @@ it("編集用の読み込みは UTF-8 の BOM を保持し、文字コードの�
     });
   }
   expect(readFileSync(join(cwd, "utf8.txt"), "utf8")).toBe("\uFEFF本文\r\n");
+});
+
+it("未保存の import から依存の型宣言と導入版を確認できる", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "source.mts": "export {};",
+    "tsconfig.json": '{"compilerOptions":{"module":"nodenext"}}',
+  });
+  const dependency = join(cwd, "node_modules/widget");
+  mkdirSync(dependency, { recursive: true });
+  writeFileSync(
+    join(dependency, "package.json"),
+    JSON.stringify({
+      name: "widget",
+      version: "1.2.3",
+      exports: { types: "./index.d.mts" },
+    }),
+  );
+  const declaration = "export declare const widget: true;\n";
+  writeFileSync(join(dependency, "index.d.mts"), declaration);
+  const source = 'import { widget } from "widget";';
+  const request = { source, offset: source.lastIndexOf("widget") + 2 };
+  const selected = api.dependencyType(id, "source.mts", request);
+  expect(await api.dependencyType(id, "source.mts", request)).toEqual({
+    status: "busy",
+  });
+  expect(await selected).toEqual({
+    status: "found",
+    specifier: "widget",
+    compilerVersion: "5.9.3",
+    configPath: "tsconfig.json",
+    mode: "import",
+    declarationPath: "node_modules/widget/index.d.mts",
+    provider: { name: "widget", version: "1.2.3" },
+    content: declaration,
+  });
 });
 
 it("定義へ移動する前に、設定と依存ソースの版、以前なかった候補を照合する", async (context) => {
@@ -483,5 +525,51 @@ it("バンドル比較で記録された改名前のパスだけを使い、別�
         base: expect.objectContaining({ value: "After the checkpoint" }),
       }),
     ],
+  });
+});
+
+it("別セッションの型宣言は保存待ちの作業ツリーと混ざらず、先に読み取れる", async (context) => {
+  const { api, session: first } = await checkout(context, {
+    "source.mts": "export {};",
+    "tsconfig.json": '{"compilerOptions":{"module":"nodenext"}}',
+  });
+  const second = await api.create(first.repo, "別の作業ツリー");
+  function install(cwd: string, version: string) {
+    const packageDirectory = join(cwd, "node_modules/widget");
+    mkdirSync(packageDirectory, { recursive: true });
+    writeFileSync(
+      join(packageDirectory, "package.json"),
+      JSON.stringify({ name: "widget", version, types: "index.d.ts" }),
+    );
+    writeFileSync(
+      join(packageDirectory, "index.d.ts"),
+      `export declare const version: "${version}";`,
+    );
+  }
+  install(first.cwd, "1.0.0");
+  install(second.cwd, "2.0.0");
+  const request = { source: 'import "widget";', offset: 10 };
+  const hold = deferred<void>();
+  const queuedSave = withWorktreeLock(first.cwd, () => hold.promise);
+  const firstLookup = api.dependencyType(first.id, "source.mts", request);
+  try {
+    expect(
+      await api.dependencyType(second.id, "source.mts", request),
+    ).toMatchObject({
+      status: "found",
+      provider: { name: "widget", version: "2.0.0" },
+      content: 'export declare const version: "2.0.0";',
+    });
+    expect(await api.dependencyType(first.id, "source.mts", request)).toEqual({
+      status: "busy",
+    });
+  } finally {
+    hold.resolve();
+    await queuedSave;
+  }
+  expect(await firstLookup).toMatchObject({
+    status: "found",
+    provider: { name: "widget", version: "1.0.0" },
+    content: 'export declare const version: "1.0.0";',
   });
 });
