@@ -28,7 +28,7 @@ const DIAGNOSTIC_OWNER = "grove-typescript";
 const DIAGNOSTIC_DEBOUNCE_MS = 250;
 const DIAGNOSTIC_TIMEOUT_MS = 12_000;
 const CONFIG_RECHECK_MS = 1500;
-const INVALID_CONFIG_RETRY_MS = 5_000;
+const FAILED_PROJECT_RETRY_MS = 5_000;
 
 // Monaco's DiagnosticMessageChain shape is shared with the language worker.
 function diagnosticText(
@@ -148,14 +148,14 @@ export function monitorTypeScriptDiagnostics(
     return verified.current;
   }
 
-  function schedule(clearMarkers = true) {
+  function schedule(clearMarkers = true, delay = DIAGNOSTIC_DEBOUNCE_MS) {
     clearTimeout(timer);
     if (clearMarkers) editor.setModelMarkers(model, DIAGNOSTIC_OWNER, []);
     timer = setTimeout(() => {
       timer = undefined;
       if (checking) edited = true;
       else void validate();
-    }, DIAGNOSTIC_DEBOUNCE_MS);
+    }, delay);
   }
 
   async function recheck(result: SymbolProjectResult) {
@@ -182,7 +182,8 @@ export function monitorTypeScriptDiagnostics(
   async function validate() {
     if (lifetime.signal.aborted) return;
     checking = true;
-    const version = model.getVersionId();
+    let version = model.getVersionId();
+    let retryAnalysis = false;
     try {
       if (project && !(await verify(project))) {
         runner.reset();
@@ -191,7 +192,7 @@ export function monitorTypeScriptDiagnostics(
       if (lifetime.signal.aborted) return;
 
       const text = model.getValue();
-      const analyzedVersion = model.getVersionId();
+      version = model.getVersionId();
       const eligible =
         text.length <= PROJECT_UTF16_LIMIT && !conflictingPaths.has(path);
       if ((!projectFiles || !eligible) && project?.status === "diagnostics") {
@@ -204,7 +205,7 @@ export function monitorTypeScriptDiagnostics(
         (!project ||
           project.status === "diagnostics" ||
           (project.status !== "unconfigured" &&
-            analyzedProjectVersion !== analyzedVersion))
+            analyzedProjectVersion !== version))
       ) {
         const files = projectFiles;
         const analyze = () => {
@@ -235,22 +236,21 @@ export function monitorTypeScriptDiagnostics(
         };
         try {
           const reused = project?.status === "diagnostics";
-          analyzedProjectVersion = analyzedVersion;
+          analyzedProjectVersion = version;
           project = await analyze();
-          if (
-            reused &&
-            project.status === "tooLarge" &&
-            canPublish(analyzedVersion)
-          )
+          if (reused && project.status === "tooLarge" && canPublish(version))
             project = await analyze();
         } catch {
           project = { status: "analysisFailed" };
         }
       }
-      if (!canPublish(analyzedVersion)) return;
+      if (!canPublish(version)) return;
+      const result = project;
+      const analysisFailed = result?.status === "analysisFailed";
+      retryAnalysis = analysisFailed && result.sources === undefined;
       const diagnostics =
-        project?.status === "diagnostics"
-          ? project.diagnostics
+        result?.status === "diagnostics"
+          ? result.diagnostics
           : await nativeDiagnostics(
               model,
               AbortSignal.any([
@@ -258,25 +258,23 @@ export function monitorTypeScriptDiagnostics(
                 AbortSignal.timeout(DIAGNOSTIC_TIMEOUT_MS),
               ]),
             );
-      if (project?.versions && !(await verify(project))) {
+      if (result?.versions && !(await verify(result))) {
         runner.reset();
         project = undefined;
-        if (canPublish(analyzedVersion) && timer === undefined) schedule();
+        if (canPublish(version) && timer === undefined)
+          schedule(true, analysisFailed ? FAILED_PROJECT_RETRY_MS : undefined);
         return;
       }
-      if (!canPublish(analyzedVersion)) return;
+      if (!canPublish(version)) return;
       editor.setModelMarkers(
         model,
         DIAGNOSTIC_OWNER,
         diagnostics.map((issue) => markerData(model, issue)),
       );
       if (timer === undefined && !edited) {
-        const result = project;
         if (
           result?.versions &&
-          !(
-            result.status === "analysisFailed" && result.sources === undefined
-          ) &&
+          !retryAnalysis &&
           !(result.status === "tooLarge" && result.sources === undefined)
         ) {
           timer = setTimeout(() => {
@@ -284,12 +282,19 @@ export function monitorTypeScriptDiagnostics(
             void recheck(result);
           }, CONFIG_RECHECK_MS);
         } else if (result) {
-          timer = setTimeout(() => schedule(false), INVALID_CONFIG_RETRY_MS);
+          if (retryAnalysis) project = undefined;
+          schedule(false, FAILED_PROJECT_RETRY_MS);
         }
       }
     } catch {
-      if (canPublish(version) && timer === undefined)
-        timer = setTimeout(schedule, CONFIG_RECHECK_MS);
+      if (canPublish(version) && timer === undefined && !edited) {
+        if (project?.status === "analysisFailed") {
+          if (retryAnalysis) project = undefined;
+          schedule(true, FAILED_PROJECT_RETRY_MS);
+        } else {
+          timer = setTimeout(schedule, CONFIG_RECHECK_MS);
+        }
+      }
     } finally {
       checking = false;
       if (edited && !lifetime.signal.aborted) {

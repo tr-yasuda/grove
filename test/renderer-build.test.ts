@@ -56,7 +56,9 @@ test("globでバックエンドのコードを読み込むとビルドに失敗�
         document.body.textContent = String(Object.values(modules)[0]);
       `,
     }),
-  ).rejects.toThrow(/grove-renderer-boundary.*src\/model\.ts/s);
+  ).rejects.toMatchObject({
+    message: expect.stringMatching(/grove-renderer-boundary.*src\/model\.ts/s),
+  });
 });
 
 test("レンダラーのWorkerからバックエンドを読み込むとビルドに失敗する", async () => {
@@ -69,7 +71,9 @@ test("レンダラーのWorkerからバックエンドを読み込むとビル�
         self.postMessage(new Model());
       `,
     }),
-  ).rejects.toThrow(/grove-renderer-boundary.*src\/model\.ts/s);
+  ).rejects.toMatchObject({
+    message: expect.stringMatching(/grove-renderer-boundary.*src\/model\.ts/s),
+  });
 });
 
 test("JavaScriptを経由してバックエンドを読み込むとビルドに失敗する", async () => {
@@ -81,5 +85,7 @@ test("JavaScriptを経由してバックエンドを読み込むとビルドに�
         document.body.textContent = String(Model);
       `,
     }),
-  ).rejects.toThrow(/grove-renderer-boundary.*src\/model\.ts/s);
+  ).rejects.toMatchObject({
+    message: expect.stringMatching(/grove-renderer-boundary.*src\/model\.ts/s),
+  });
 });

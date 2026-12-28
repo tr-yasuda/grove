@@ -9,21 +9,23 @@ import {
   diffHunks,
   partialPaths,
 } from "../src/modules/git/partialDiff.ts";
-import { matchesRecovery } from "../src/modules/workspace/partial.ts";
+import { undoDisposition } from "../src/modules/workspace/partial.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
 
 const file = "specs/Partial.qnt";
 typecheckQuint(file);
-const [ok, faulty, ...rows] = quintLines(
+const [ok, faulty, undoResumeSafe, ...rows] = quintLines(
   file + "::Partial",
   "safe(false)",
   "safe(true)",
-  "[edits,undo,emptySides,paths]",
+  "undoResumeSafe",
+  "[edits,undo,emptySides,paths,undoResume]",
 );
 assert.equal(ok, "true");
 assert.equal(faulty, "false");
-const [edits, undo, emptySides, paths] = z
-  .tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown()])
+assert.equal(undoResumeSafe, "true");
+const [edits, undo, emptySides, paths, undoResume] = z
+  .tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown()])
   .parse(JSON.parse(rows.join("\n")));
 const flag = z.int().min(0).max(1);
 const actions = ["stage", "discard"] as const;
@@ -61,13 +63,63 @@ for (const [kind, fault, allowed] of recoveries) {
     action: actions[kind],
   } as const;
   assert.equal(
-    matchesRecovery(original, {
-      index: fault === 1 ? "changed" : kind === 0 ? "replacement" : "staged",
-      work: fault === 2 ? "changed" : kind === 1 ? "replacement" : "work",
-      mode: fault === 3 ? "100755" : "100644",
-      head: fault === 4 ? "changed" : "head",
-    }),
-    !!allowed,
+    undoDisposition(
+      original,
+      {
+        index: fault === 1 ? "changed" : kind === 0 ? "replacement" : "staged",
+        work: fault === 2 ? "changed" : kind === 1 ? "replacement" : "work",
+        mode: fault === 3 ? "100755" : "100644",
+        head: fault === 4 ? "changed" : "head",
+      },
+      "destination",
+    ),
+    allowed ? "restore" : "changed",
+  );
+}
+
+const fileState = z.int().min(0).max(2);
+const resumeCases = z
+  .array(
+    z.tuple([flag, fileState, fileState, flag, flag, flag, flag, fileState]),
+  )
+  .length(288)
+  .parse(undoResume);
+assert.equal(
+  new Set(resumeCases.map((row) => row.slice(0, 7).join(","))).size,
+  288,
+);
+for (const [
+  operation,
+  index,
+  work,
+  head,
+  mode,
+  intent,
+  sameFile,
+  step,
+] of resumeCases) {
+  const action = actions[operation];
+  const recovery = {
+    index: "staged",
+    work: "work",
+    head: "head",
+    mode: "100644",
+    replacement: "replacement",
+    action,
+    ...(intent && { undoBefore: "destination" }),
+  } as const;
+  assert.equal(
+    undoDisposition(
+      recovery,
+      {
+        index: ["staged", "replacement", "changed"][index],
+        work: ["work", "replacement", "changed"][work],
+        head: head ? "head" : "new-head",
+        mode: mode ? "100644" : "100755",
+      },
+      sameFile ? "destination" : "different-destination",
+    ),
+    (["changed", "restore", "cleanup"] as const)[step],
   );
 }
 

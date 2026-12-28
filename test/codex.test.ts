@@ -354,18 +354,46 @@ test(
   opts,
   async () => {
     const acknowledgeCompletion = vi.fn<() => void>();
-    await fixtureCodex(noop, noop).run("pipe-success", undefined, {
+    const seen: string[] = [];
+    const agent = fixtureCodex((event) => {
+      if (event.kind === "input") {
+        assert.equal(event.text, "どの版？");
+        assert.ok(event.id);
+        agent.answer(event.id, "安定版");
+      } else if (event.kind === "delta") {
+        seen.push(event.text);
+      }
+    }, noop);
+    await agent.run("pipe-success", undefined, {
       prepare: async (dispatch) => dispatch(),
-      success: acknowledgeCompletion,
+      success: () => {
+        assert.deepEqual(seen, ["回答を受信"]);
+        acknowledgeCompletion();
+      },
     });
     expect(acknowledgeCompletion).toHaveBeenCalledOnce();
+    assert.equal(
+      readFileSync(join(cwd, "pipe-eof.txt"), "utf8"),
+      "stdin closed",
+    );
   },
 );
 test(
   "子孫プロセスがパイプを継承していても予期しない終了を報告する",
   opts,
   async () => {
-    await assert.rejects(fixtureCodex(noop, noop).run("pipe-crash"), /23/);
+    const events: AgentEvent[] = [];
+    const success = vi.fn();
+    await assert.rejects(
+      fixtureCodex((event) => events.push(event), noop).run(
+        "pipe-crash",
+        undefined,
+        { prepare: async (dispatch) => dispatch(), success },
+      ),
+      /予期せず終了しました（23）/,
+    );
+    assert.deepEqual(events, [{ kind: "delta", text: "切断前に受信" }]);
+    expect(success).not.toHaveBeenCalled();
   },
 );
 
@@ -393,15 +421,92 @@ test(
     }
   },
 );
+test.each([
+  ["final without newline", "eof-success.txt", true],
+  ["failure without newline", "eof-failure.txt", false],
+] as const)(
+  "最後の結果に改行がなくても、標準出力の終端で結果を確定して子プロセスの標準入力を閉じる %s",
+  opts,
+  async (prompt, eofMarker, succeeded) => {
+    const events: AgentEvent[] = [];
+    const acknowledgeCompletion = vi.fn<() => void>();
+    const turn = fixtureCodex((event) => events.push(event), noop).run(
+      prompt,
+      undefined,
+      {
+        prepare: async (dispatch) => dispatch(),
+        success: acknowledgeCompletion,
+      },
+    );
+    if (succeeded) await turn;
+    else await assert.rejects(turn, /最後の結果は失敗/);
+    assert.deepEqual(events, [{ kind: "delta", text: "最後まで受信" }]);
+    expect(acknowledgeCompletion).toHaveBeenCalledTimes(succeeded ? 1 : 0);
+    assert.equal(readFileSync(join(cwd, eofMarker), "utf8"), "stdin closed");
+  },
+);
+
 test(
-  "最後の完了フレームに改行がなくても、入力の終端で完了を認識する",
+  "CLI が別の作業ディレクトリを返したときは依頼を送らず会話も登録しない",
   opts,
   async () => {
-    const acknowledgeCompletion = vi.fn<() => void>();
-    await fixtureCodex(noop, noop).run("final without newline", undefined, {
+    const original = process.env.GROVE_FIXTURE_HANDSHAKE;
+    vi.stubEnv("GROVE_FIXTURE_HANDSHAKE", "different checkout");
+    try {
+      const emit = vi.fn();
+      const saveThread = vi.fn();
+      const prepare = vi.fn(async () => {});
+      const success = vi.fn();
+      await assert.rejects(
+        fixtureCodex(emit, saveThread).run("unused", undefined, {
+          prepare,
+          success,
+        }),
+        /作業ディレクトリが一致しません/,
+      );
+      expect(prepare).not.toHaveBeenCalled();
+      expect(success).not.toHaveBeenCalled();
+      expect(saveThread).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      vi.stubEnv("GROVE_FIXTURE_HANDSHAKE", original);
+    }
+  },
+);
+
+test(
+  "ターン ID がなければ会話を登録せず依頼の成功も通知しない",
+  opts,
+  async () => {
+    const emit = vi.fn();
+    const saveThread = vi.fn();
+    const success = vi.fn();
+    await assert.rejects(
+      fixtureCodex(emit, saveThread).run("missing turn id", undefined, {
+        prepare: async (dispatch) => dispatch(),
+        success,
+      }),
+      /ターン ID が返されませんでした/,
+    );
+    expect(saveThread).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  },
+);
+
+test(
+  "成功結果と同じデータに末尾の承認や本文が届いても確定済みのターンを再開しない",
+  opts,
+  async ({ onTestFinished }) => {
+    const events: AgentEvent[] = [];
+    const success = vi.fn();
+    const agent = fixtureCodex((event) => events.push(event), noop);
+    onTestFinished(() => agent.close());
+    await agent.run("late frames after result", undefined, {
       prepare: async (dispatch) => dispatch(),
-      success: acknowledgeCompletion,
+      success,
     });
-    expect(acknowledgeCompletion).toHaveBeenCalledOnce();
+    expect(events).toEqual([{ kind: "delta", text: "表示する本文" }]);
+    expect(success).toHaveBeenCalledTimes(1);
   },
 );

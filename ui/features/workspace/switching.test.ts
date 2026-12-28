@@ -27,7 +27,29 @@ it("エージェントがファイルを追加して10万件を超えてもパ�
   );
   const snapshot = review([...paths, "active.ts", "extra.ts"]);
   views.remember("alpha", snapshot);
-  expect(views.take("alpha")?.meta).toBe(snapshot.meta);
+  expect(views.take("alpha")).toEqual(snapshot);
+  expect(views.take("alpha")).toBeUndefined();
+});
+
+it("切替先のない画面は保持せず、変更一覧が1万件を越えた場合は以前の比較も復元しない", () => {
+  const views = new Views();
+  const snapshot = review([]);
+  views.remember("", snapshot);
+  expect(views.take("")).toBeUndefined();
+  views.remember("alpha", {
+    ...snapshot,
+    comparison: { key: "boundary", changes: deleted(10_000, 10) },
+  });
+  expect(views.take("alpha")?.comparison?.changes).toHaveLength(10_000);
+  views.remember("alpha", snapshot);
+  views.remember("alpha", {
+    ...snapshot,
+    comparison: {
+      key: "overflow",
+      changes: deleted(10_000, 10),
+      unsupportedPaths: ["invalid path"],
+    },
+  });
   expect(views.take("alpha")).toBeUndefined();
 });
 

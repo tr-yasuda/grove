@@ -1,9 +1,16 @@
 import { Session } from "node:inspector/promises";
-const modules = /\/src\/modules\/codex\/(decode|activity|requests)\.ts$/;
-export class CodexCoverage {
+
+export class FuzzCoverage {
   private readonly inspector = new Session();
   private readonly seen = new Set<string>();
   readonly hitRanges = new Map<string, number>();
+
+  private readonly modules: Readonly<Record<string, string>>;
+
+  constructor(modules: Readonly<Record<string, string>>) {
+    this.modules = modules;
+  }
+
   async start() {
     this.inspector.connect();
     await this.inspector.post("Profiler.enable");
@@ -12,16 +19,18 @@ export class CodexCoverage {
       detailed: true,
     });
   }
+
   async foundNewRange() {
     const { result } = await this.inspector.post(
       "Profiler.takePreciseCoverage",
     );
     const previous = this.seen.size;
     for (const script of result) {
-      const name = script.url.endsWith("/src/platform/jsonLines.ts")
-        ? "framing"
-        : modules.exec(script.url)?.[1];
-      if (!name) continue;
+      const module = Object.entries(this.modules).find(([path]) =>
+        script.url.endsWith(path),
+      );
+      if (!module) continue;
+      const [, name] = module;
       for (const fn of script.functions)
         for (const range of fn.ranges) {
           if (!range.count) continue;
@@ -33,6 +42,7 @@ export class CodexCoverage {
     }
     return this.seen.size > previous;
   }
+
   async close() {
     try {
       await this.inspector.post("Profiler.stopPreciseCoverage");

@@ -698,3 +698,209 @@ it("容量不足の間に編集した Issue の下書きを開き直したとき
     vi.restoreAllMocks();
   }
 });
+
+it("送達不明の指摘は明示確認した時だけ再送し、同じセッションの未送信分と確認トークンを渡す", async () => {
+  const props = historyFixture();
+  const open = vi.fn();
+  const prior = {
+    ...props.detail.notes[0],
+    id: "delivery-unknown",
+    delivery: "uncertain" as const,
+    retryToken: "retry-reviewed",
+    side: "old" as const,
+    start: 2,
+    end: 4,
+    text: "保存済みの入力を保つ",
+  };
+  const sent = {
+    ...prior,
+    id: "delivered",
+    sent: 1 as const,
+    delivery: "sent" as const,
+    retryToken: "",
+    target: "earlier",
+    text: "実行済みの指摘",
+  };
+  const drafting = { ...props.detail.notes[0], path: "second.ts" };
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const user = userEvent.setup();
+  try {
+    render(
+      <Activity
+        {...props}
+        open={open}
+        detail={{ ...props.detail, notes: [prior, sent, drafting] }}
+      />,
+    );
+    expect(screen.getByText(/再送すると同じ作業が繰り返される/)).toBeDefined();
+    expect(screen.queryByText(sent.text)).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "main.ts · 変更前 2–4 行目" }),
+    );
+    expect(open).toHaveBeenCalledExactlyOnceWith(prior);
+    await user.click(screen.getByRole("button", { name: "レビュー 3" }));
+    expect(screen.getByText(sent.text)).toBeDefined();
+    expect(screen.getByText(/送信済み.*旧版/)).toBeDefined();
+    const send = screen.getByRole("button", { name: "再送を確認 · 2" });
+    await user.click(send);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("履歴と差分を確認"),
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    await user.click(send);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      "run",
+      "history",
+      "",
+      [prior.id, drafting.id],
+      undefined,
+      ["retry-reviewed"],
+    );
+    expect(props.page).toHaveBeenCalledOnce();
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it("依頼中は送信を増やさず、現在の実行を中断できる", async () => {
+  const props = historyFixture();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <Activity
+      {...props}
+      session={{ ...props.session, thread: "current-thread", state: "running" }}
+    />,
+  );
+  expect(screen.getByText("会話を再開")).toBeDefined();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "中断" }));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("interrupt", "history");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: /修正を依頼/ })
+      .disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "破棄" }).disabled,
+  ).toBe(true);
+});
+
+it("未送信の指摘を破棄する操作は選んだ指摘の ID だけを渡す", async () => {
+  const props = historyFixture();
+  const pending = {
+    ...props.detail.notes[0],
+    delivery: "sending" as const,
+    id: "still-sending",
+    text: "送信の確認中",
+  };
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <Activity
+      {...props}
+      detail={{ ...props.detail, notes: [pending, ...props.detail.notes] }}
+    />,
+  );
+  const [sending, draft] = screen.getAllByRole<HTMLButtonElement>("button", {
+    name: "破棄",
+  });
+  expect(sending.disabled).toBe(true);
+  expect(draft.disabled).toBe(false);
+  await userEvent.setup().click(draft);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("discard", "history", "draft");
+});
+
+it("履歴から再実行する場合は現在の作業先を確認し、開始後に活動欄へフォーカスを戻す", async () => {
+  const props = historyFixture();
+  const taskKey = "a".repeat(64);
+  const priorRevision = "b".repeat(40);
+  const worktreeRevision = "c".repeat(40);
+  const event = {
+    seq: 29,
+    sid: "history",
+    time: 1,
+    text: "",
+    kind: "jobResult",
+    jobResult: {
+      command: "make test",
+      state: "failed" as const,
+      revision: priorRevision,
+      taskKey,
+      locations: [],
+    },
+  };
+  const invoke = vi
+    .fn<Window["grove"]["invoke"]>()
+    .mockResolvedValueOnce({
+      tree: worktreeRevision,
+      cwd: "/worktrees/orders",
+      job: { key: taskKey, command: "make test" },
+    })
+    .mockResolvedValueOnce(undefined);
+  vi.stubGlobal("grove", { invoke });
+  const dialogMethods = Object.getOwnPropertyDescriptors(
+    HTMLDialogElement.prototype,
+  );
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  try {
+    render(
+      <Activity
+        {...props}
+        until={30}
+        detail={{ ...props.detail, events: [event] }}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "再実行を確認" }));
+    const modal = within(
+      await screen.findByRole("dialog", { name: "現在の作業ツリーで再実行" }),
+    );
+    expect(modal.getByText("/worktrees/orders")).toBeDefined();
+    expect(modal.getByText("make test")).toBeDefined();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      "previewTaskRerun",
+      "history",
+      29,
+    );
+    expect(props.page).not.toHaveBeenCalled();
+    await user.click(modal.getByRole("button", { name: "再実行する" }));
+    expect(invoke).toHaveBeenLastCalledWith(
+      "rerunTask",
+      "history",
+      29,
+      taskKey,
+      worktreeRevision,
+    );
+    expect(props.page).toHaveBeenCalledExactlyOnceWith();
+    expect(document.activeElement).toBe(screen.getByRole("log"));
+    expect(
+      screen.queryByRole("dialog", { name: "現在の作業ツリーで再実行" }),
+    ).toBeNull();
+  } finally {
+    cleanup();
+    for (const key of ["showModal", "close"] as const) {
+      const descriptor = dialogMethods[key];
+      if (descriptor)
+        Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+    }
+  }
+});

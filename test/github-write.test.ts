@@ -18,17 +18,25 @@ const review = {
   headSha,
   event: "COMMENT",
   body: "修正の確認結果",
-};
+} as const;
 
 test.each([
-  ...[401, 403, 422, 500].map((status) => ({
+  ...[401, 403, 404, 422, 500].map((status) => ({
     name: "HTTP " + status + " の拒否と結果不明を区別する",
     status,
     currentHead: headSha,
-    outcome: { error: expect.any(String) },
+    outcome: {
+      error: expect.stringContaining(
+        status === 500
+          ? "GitHub が要求を完了できませんでした (HTTP 500)"
+          : `GitHub が操作を拒否しました (HTTP ${status})`,
+      ),
+    },
     transcript: `GET user\nGET ${pullPath}\nGET user\nPOST ${pullPath}/reviews\n`,
     switched: false,
     viewer: 1,
+    viewerStatus: 200,
+    login: "test",
   })),
   {
     status: 200,
@@ -45,6 +53,26 @@ test.each([
     currentHead: headSha,
     outcome: { error: expect.stringContaining("アカウント") },
     transcript: `GET user\nGET ${pullPath}\nGET user\n`,
+  },
+  {
+    name: "認証の有効期限が切れたらレビューを送らない",
+    currentHead: headSha,
+    viewerStatus: 401,
+    outcome: {
+      error:
+        "GitHub のアカウントを確認できません。gh の認証を確認してください。",
+    },
+    transcript: "GET user\n",
+  },
+  {
+    name: "本人確認の応答にログイン名がなければレビューを送らない",
+    currentHead: headSha,
+    login: "",
+    outcome: {
+      error:
+        "GitHub のアカウントを確認できません。gh の認証を確認してください。",
+    },
+    transcript: "GET user\n",
   },
   {
     status: 200,
@@ -71,6 +99,8 @@ test.each([
     viewer = 1,
     switched = false,
     status = 200,
+    viewerStatus = 200,
+    login = "test",
   }) => {
     const work = await mkdtemp(join(tmpdir(), "grove-github-write-"));
     const service = new Service(join(work, "sessions.db"), () => {});
@@ -95,7 +125,16 @@ assert.equal(url.origin, "https://api.github.com");
 assert.ok(args.includes("--include"));
 fs.appendFileSync(${JSON.stringify(requests)}, method + " " + endpoint + "\\n");
 let body;
-if(endpoint==="user")body={id:${switched} && fs.readFileSync(${JSON.stringify(requests)},"utf8").includes("GET repos/") ? 2 : ${viewer},login:"test"};
+if (endpoint === "user") {
+  assert.equal(method, "GET");
+  if (${viewerStatus} !== 200) {
+    process.stdout.write(${JSON.stringify(`HTTP/2.0 ${viewerStatus} Error\r\n\r\n{}`)});
+    process.exitCode = 1;
+    return;
+  }
+  const switched = ${switched} && fs.readFileSync(${JSON.stringify(requests)}, "utf8").includes("GET repos/");
+  body = { id: switched ? 2 : ${viewer}, login: ${JSON.stringify(login)} };
+}
 else if (method === "GET") {
   assert.equal(endpoint, ${JSON.stringify(pullPath)});
   body = ${JSON.stringify({
@@ -195,10 +234,25 @@ process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(body));
           (error: Error) => ({ error: error.message }),
         ),
       ).resolves.toEqual(outcome);
-      expect(await readFile(requests, "utf8")).toBe(transcript);
+      const { uncertain } = await service.api.githubLocal(session.id);
+      const pending = status === 500;
+      const expectedReceipt =
+        /grove-test\/project #12.*review · COMMENT · GitHub ID 1/;
       expect(
-        service.store.db.prepare("SELECT * FROM github_sends").all(),
-      ).toHaveLength(status === 500 ? 1 : 0);
+        uncertain === undefined ? undefined : expectedReceipt.test(uncertain),
+      ).toBe(pending ? true : undefined);
+      const retryError = pending
+        ? await service.api
+            .githubExecute(session.id, repository, review, 1)
+            .then(
+              () => undefined,
+              (error: Error) => error.message,
+            )
+        : undefined;
+      expect(retryError).toEqual(
+        pending ? "直前の操作の結果を確認してください。" : undefined,
+      );
+      expect(await readFile(requests, "utf8")).toBe(transcript);
     } finally {
       vi.unstubAllEnvs();
       service.store.db.close();

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { evaluateXml } from "./xpath.ts";
 import {
   MAX_XPATH_DOCUMENT_CHARS,
@@ -201,6 +201,7 @@ test("評価エンジンの拡張関数は別名や関数参照でも評価し�
     "Q{http://fontoxml.com/fontoxpath}version()",
     "apply(fontoxpath:version#0, [])",
     "'1 + 1' => extension:evaluate(map{})",
+    "'1 + 1' => fontoxpath:evaluate(map{})",
     "function-lookup(QName('http://fontoxml.com/fontoxpath', 'version'), 0)()",
   ]) {
     expect(await evaluateXml({ ...query, expression })).toEqual({
@@ -253,4 +254,82 @@ test("入力上限は XML や XPath の構文を読む前に判定する", async
       namespaces: " ".repeat(MAX_XPATH_NAMESPACES_CHARS + 1),
     }),
   ).toEqual({ error: "namespace-limit" });
+});
+
+test.each([
+  { namespaces: "=urn:catalog", name: "空の接頭辞" },
+  { namespaces: "c=   ", name: "空の URI" },
+  { namespaces: "c=urn:my catalog", name: "空白を含む URI" },
+  { namespaces: "1catalog=urn:catalog", name: "XML の名前に使えない接頭辞" },
+])("名前空間の設定が $name の場合は式を評価しない", async ({ namespaces }) => {
+  expect(
+    await evaluateXml({ text: "<root/>", expression: "/*", namespaces }),
+  ).toEqual({
+    error: "namespaces",
+  });
+});
+
+test("XML で名前空間宣言に使う xmlns を式の接頭辞として割り当てない", async () => {
+  expect(
+    await evaluateXml({
+      text: "<root/>",
+      expression: "/*",
+      namespaces: "xmlns=urn:catalog",
+    }),
+  ).toEqual({ error: "namespace-reserved" });
+});
+
+test("BOM を読み飛ばし、壊れたプロローグと DTD を区別する", async () => {
+  const query = { expression: "string(/*)", namespaces: "" };
+  expect(
+    await evaluateXml({ ...query, text: "\uFEFF<root>値</root>" }),
+  ).toEqual({
+    matches: [{ type: "string", value: "値" }],
+    limited: false,
+  });
+  expect(
+    await evaluateXml({ ...query, text: "\uFEFF\n<!DOCTYPE root><root/>" }),
+  ).toEqual({ error: "doctype" });
+  expect(
+    await evaluateXml({ ...query, text: "<!-- 閉じていない<root/>" }),
+  ).toEqual({ error: "xml" });
+});
+
+test("長い値の末尾を省略するときにサロゲートペアを分断しない", async () => {
+  const beforeEmoji = "表".repeat(1022);
+  const withSplitSurrogate = beforeEmoji + "😀末";
+  const beforeFullEmoji = "表".repeat(1021);
+  const withFullSurrogate = beforeFullEmoji + "😀末尾";
+  expect(
+    await evaluateXml({
+      text: `<root><item>${withSplitSurrogate}</item><item>${withFullSurrogate}</item></root>`,
+      expression: "//item/string()",
+      namespaces: "",
+    }),
+  ).toEqual({
+    matches: [
+      { type: "string", value: beforeEmoji + "…" },
+      { type: "string", value: beforeFullEmoji + "😀…" },
+    ],
+    limited: false,
+  });
+});
+
+test("trace() は値を返し、本文やトレース名をコンソールに出さない", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(
+      await evaluateXml({
+        text: "<root>表示する値</root>",
+        expression: "trace(string(/*), 'fixture-trace')",
+        namespaces: "",
+      }),
+    ).toEqual({
+      matches: [{ type: "string", value: "表示する値" }],
+      limited: false,
+    });
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
 });

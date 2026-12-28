@@ -23,11 +23,14 @@ const operation = fc.oneof(
 );
 
 test.prop(
-  [fc.array(operation, { maxLength: 100, size: "max" })],
+  [
+    fc.array(operation, { maxLength: 100, size: "max" }),
+    fc.constantFrom("a", "名", "🌱"),
+  ],
   propertySettings(300),
 )(
   "端末の出力を一時停止するたびに、対応する受領確認か画面の再接続で一度だけ再開する",
-  (trace) => {
+  (trace, symbol) => {
     let paused = false;
     const flow = new OutputFlow(
       {
@@ -47,11 +50,24 @@ test.prop(
     let receipt: string | undefined;
     let staleReceipt = "foreign";
     const issued = new Set<string>();
-    for (const step of trace) {
+    for (const step of [
+      windowUnits - 1,
+      1,
+      "drain",
+      windowUnits + 1,
+      "stale",
+      "reload",
+      windowUnits,
+      "reattach",
+      "drain",
+      ...trace,
+    ]) {
       if (typeof step === "number") {
         // A paused node-pty socket doesn't deliver a new data event.
         if (paused) continue;
-        const token = flow.receive("x".repeat(step));
+        const unitsPerSymbol = symbol === "🌱" ? 2 : 1;
+        const chunk = symbol.repeat(Math.floor(step / unitsPerSymbol));
+        const token = flow.receive(chunk + "a".repeat(step % unitsPerSymbol));
         remaining -= step;
         if (remaining > 0) assert.equal(token, undefined);
         else {

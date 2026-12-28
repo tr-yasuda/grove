@@ -74,6 +74,25 @@ module Recovery {
         s.active == (if (stage == "switched") 1 - owner else owner) and
         s.visible == drafts(s.active) and s.accepted == Set())))
 
+  type NativeObservation = List[List[bool]]
+  pure def observations(states: Set[State]): List[NativeObservation] =
+    states.fold(List(), (rows, s) =>
+      rows.append(List(List(s.active == 1),
+        List("prompt", "review", "editor").foldl(List(), (visible, kind) => visible.append(s.visible.contains((s.active, kind)))),
+        List(s.interrupted.contains(0), s.interrupted.contains(1)),
+        List(s.pending.contains(0), s.pending.contains(1)),
+        List(s.accepted.contains(0), s.accepted.contains(1)),
+        List(s.sent.contains((0, "review")), s.sent.contains((1, "review"))))))
+
+  pure def nativeCases(states: Set[State]): List[List[NativeObservation]] = {
+    val ready = states.filter(s => s.selected == 1 and s.saved == allDrafts and s.stage == "waiting")
+    val offline = ready.map(s => successors(s, "none")).flatten()
+    val restored = offline.map(s => successors(s, "none")).flatten()
+    val retried = restored.map(s => successors(s, "none")).flatten()
+    val switched = retried.map(s => successors(s, "none")).flatten()
+    List(observations(restored), observations(retried), observations(switched))
+  }
+
   var recovery: State
   action init = {
     nondet initial = initialStates.oneOf()

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  access,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -235,7 +237,11 @@ public class Example {
       const launch = await prepare();
       assert.equal(request("startJavaRun", session.id, launch.approval), true);
       const result = await phase("finished");
-      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(
+        result.exitCode,
+        0,
+        JSON.stringify({ error: result.error, stderr: result.stderr }),
+      );
       const staging = dirname(result.stdout.trim());
       const approvedTemporary =
         requested === externalTemporary
@@ -288,6 +294,313 @@ test(
     await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
       code: "ENOENT",
     });
+  },
+);
+
+test(
+  "読み取り待ちの起動確認は新しい確認に譲り、画面の再読込で準備中の実行を止める",
+  { skip, timeout: 15_000 },
+  async (context) => {
+    const { request, session, service, phase, prepare, state } =
+      await fixture(context);
+    const releaseReview = deferred<void>();
+    const reviewGate = withWorktreeLock(
+      session.cwd,
+      () => releaseReview.promise,
+    );
+    const displaced = request("prepareJavaRun", session.id, path, {
+      mode: "run",
+      args: [],
+      breakpoints: [],
+      version: fileTextVersion(source),
+    });
+    const retained = prepare({ args: ["replacement"] });
+    releaseReview.resolve();
+    await reviewGate;
+    assert.deepEqual(await displaced, { kind: "changed" });
+    const review = await retained;
+
+    const releaseLaunch = deferred<void>();
+    const launchGate = withWorktreeLock(
+      session.cwd,
+      () => releaseLaunch.promise,
+    );
+    try {
+      assert.equal(request("startJavaRun", session.id, review.approval), true);
+      assert.equal(state()?.phase, "compiling");
+      assert.equal(service.hasJavaRuns, true);
+      service.resetJavaRunRequests();
+      assert.equal(state()?.phase, "stopping");
+    } finally {
+      releaseLaunch.resolve();
+      await launchGate;
+    }
+    assert.equal((await phase("finished")).stopped, true);
+    assert.equal(service.hasJavaRuns, false);
+    assert.equal(request("startJavaRun", session.id, review.approval), false);
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+  },
+);
+
+test(
+  "確認したJDKが起動前に見つからなくなったら実行せず、新規の確認でもJDKを求める",
+  { skip, timeout: 15_000 },
+  async (context) => {
+    const { request, session, prepare, phase, scratch } =
+      await fixture(context);
+    const review = await prepare();
+    const isolatedPath = join(scratch, "without-jdk");
+    const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    await mkdir(isolatedPath);
+    await symlink(git, join(isolatedPath, "git"));
+    vi.stubEnv("PATH", isolatedPath);
+    vi.stubEnv("JAVA_HOME", undefined);
+    assert.equal(request("startJavaRun", session.id, review.approval), true);
+    assert.equal((await phase("finished")).error, "changed");
+    assert.deepEqual(
+      await request("prepareJavaRun", session.id, path, {
+        mode: "run",
+        args: [],
+        breakpoints: [],
+        version: fileTextVersion(source),
+      }),
+      { kind: "jdk" },
+    );
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+  },
+);
+
+test(
+  "アーカイブ済みの確認、保存版が異なる確認、一時保存先を用意できない実行を区別する",
+  { skip, timeout: 15_000 },
+  async (context) => {
+    const { request, session, prepare, phase, scratch } =
+      await fixture(context);
+    const options = {
+      mode: "run",
+      args: [],
+      breakpoints: [],
+      version: fileTextVersion(source),
+    };
+    await request("archive", session.id, true);
+    assert.deepEqual(
+      await request("prepareJavaRun", session.id, path, options),
+      { kind: "changed" },
+    );
+    await request("archive", session.id, false);
+    assert.deepEqual(
+      await request("prepareJavaRun", session.id, path, {
+        ...options,
+        version: "0".repeat(64),
+      }),
+      { kind: "changed" },
+    );
+    const review = await prepare();
+    vi.stubEnv("TMPDIR", join(scratch, "missing-temporary-directory"));
+    assert.equal(request("startJavaRun", session.id, review.approval), true);
+    const stopped = await phase("finished");
+    assert.equal(stopped.error, "process");
+    assert.equal(stopped.exitCode, undefined);
+    assert.equal(stopped.stdout, "");
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+  },
+);
+
+test(
+  "確認後に別の実行を開始した場合は、待っていたJavaの承認を消費して起動を拒否する",
+  { skip, timeout: 15_000 },
+  async (context) => {
+    const { service, session, request, prepare, state } =
+      await fixture(context);
+    const approval = await prepare();
+    const nodePath = "keep-running.js";
+    const nodeSource =
+      'require("node:fs").writeFileSync("node-ready", "yes"); setInterval(() => {}, 1000);';
+    await writeFile(join(session.cwd, nodePath), nodeSource);
+    const nodePreview = await service.api.prepareNodeRun(session.id, nodePath, {
+      mode: "run",
+      args: [],
+      breakpoints: [],
+      version: fileTextVersion(nodeSource),
+    });
+    assert.equal(nodePreview.kind, "ready");
+    const nodeRun = service.api.startNodeRun(session.id, nodePreview.token);
+    assert.equal(nodeRun.kind, "started");
+    await vi.waitFor(
+      async () =>
+        assert.equal(
+          await readFile(join(session.cwd, "node-ready"), "utf8"),
+          "yes",
+        ),
+      { timeout: 5_000 },
+    );
+    assert.equal(request("startJavaRun", session.id, approval.approval), false);
+    assert.equal(state(), undefined);
+    service.api.stopNodeRun(session.id, nodeRun.id);
+    await vi.waitFor(
+      () =>
+        assert.equal(service.api.nodeRunState(session.id)?.phase, "finished"),
+      { timeout: 5_000 },
+    );
+    assert.equal(request("startJavaRun", session.id, approval.approval), false);
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+  },
+);
+
+test(
+  "コンパイル待ちの間に保存版が変わったら実行指示を送らない",
+  { skip, timeout: 15_000 },
+  async (context) => {
+    const { request, session, prepare, phase, scratch } =
+      await fixture(context);
+    const standInJdk = join(scratch, "controlled-jdk");
+    const bin = join(standInJdk, "bin");
+    await mkdir(bin, { recursive: true });
+    await mkdir(join(standInJdk, "lib"));
+    await writeFile(
+      join(standInJdk, "release"),
+      'JAVA_VERSION="21.0.0"\nMODULES="jdk.compiler jdk.jdi"\n',
+    );
+    await writeFile(join(standInJdk, "lib", "modules"), "test JDK manifest");
+    const waiting = join(scratch, "compiling");
+    const release = join(scratch, "release-compile");
+    const started = join(scratch, "execution-started");
+    await writeFile(
+      join(bin, "java"),
+      `#!${process.execPath}
+const fs = require("node:fs");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  if (line === "start") {
+    fs.writeFileSync(${JSON.stringify(started)}, "");
+    process.stdout.write("exit\\t0\\n");
+  }
+});
+fs.writeFileSync(${JSON.stringify(waiting)}, process.cwd());
+const timer = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(release)})) return;
+  clearInterval(timer);
+  process.stdout.write("compiled\\n");
+}, 10);
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const approval = await prepare();
+    assert.equal(approval.executable, await realpath(join(bin, "java")));
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const staging = await vi.waitFor(
+      async () => {
+        const directory = await readFile(waiting, "utf8");
+        assert(directory);
+        return directory;
+      },
+      { timeout: 5_000 },
+    );
+    assert.equal(
+      await readFile(join(staging, "source", "Example.java"), "utf8"),
+      source,
+    );
+    await writeFile(
+      join(session.cwd, path),
+      source + "// saved during compilation\n",
+    );
+    await writeFile(release, "");
+    const result = await phase("finished");
+    assert.equal(result.error, "changed");
+    assert.equal(result.exitCode, undefined);
+    await assert.rejects(access(started), { code: "ENOENT" });
+    await assert.rejects(access(staging), { code: "ENOENT" });
+  },
+);
+
+test(
+  "コンパイルに失敗すると起動せず、プログラムの終了時は標準出力と標準エラーを別々に返す",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const broken = source.replace(
+      "Files.writeString",
+      "UnknownType.writeString",
+    );
+    const { request, session, prepare, phase } = await fixture(context, broken);
+    const invalid = await prepare();
+    assert.equal(request("startJavaRun", session.id, invalid.approval), true);
+    const result = await phase("finished");
+    assert.equal(result.error, "compile");
+    assert.equal(result.exitCode, undefined);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /UnknownType/);
+    await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+
+    const fixed = `package example;
+public class Example {
+  public static void main(String[] args) {
+    System.out.print("🌱".repeat(17000) + "x");
+    System.err.println("実行結果");
+    System.exit(23);
+  }
+}
+`;
+    await writeFile(join(session.cwd, path), fixed);
+    const corrected = await prepare({ version: fileTextVersion(fixed) });
+    assert.equal(request("startJavaRun", session.id, corrected.approval), true);
+    const finished = await phase("finished");
+    assert.equal(finished.exitCode, 23);
+    assert.equal(finished.error, undefined);
+    assert.equal(finished.clipped, true);
+    assert.equal(finished.stdout, "🌱".repeat(16_383) + "x");
+    assert.equal(finished.stderr, "実行結果\n");
+  },
+);
+
+test(
+  "利用者が起動確認を取り消すと実行できず、実行中は別の確認を始められない",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const waiting = `package example;
+public class Example {
+  public static void main(String[] args) throws Exception {
+    Thread.sleep(60_000);
+  }
+}
+`;
+    const { request, session, prepare, phase, state } = await fixture(
+      context,
+      waiting,
+    );
+    const cancelled = await prepare();
+    request("cancelJavaRunReview", session.id, cancelled.approval);
+    assert.equal(
+      request("startJavaRun", session.id, cancelled.approval),
+      false,
+    );
+    assert.equal(state(), undefined);
+    const approved = await prepare();
+    assert.equal(request("startJavaRun", session.id, approved.approval), true);
+    const active = await phase("running");
+    assert.deepEqual(
+      await request("prepareJavaRun", session.id, path, {
+        mode: "run",
+        args: [],
+        breakpoints: [],
+        version: fileTextVersion(waiting),
+      }),
+      { kind: "busy" },
+    );
+    assert.equal(request("stopJavaRun", session.id, cancelled.approval), false);
+    assert.equal(request("stopJavaRun", session.id, active.id), true);
+    assert.equal((await phase("finished")).stopped, true);
   },
 );
 
@@ -681,6 +994,134 @@ public class Example {
   }
 }
 `;
+
+test(
+  "Javaの終了を確認できない間は実行枠と一時ファイルを保持し、再確認で解放する",
+  { skip, timeout: 35_000 },
+  async (context) => {
+    const code = `package example;
+import java.nio.file.*;
+public class Example {
+  public static void main(String[] args) throws Exception {
+    Files.writeString(Path.of("class-directory"), System.getProperty("java.class.path"));
+    Files.writeString(Path.of("launcher-id"), Long.toString(ProcessHandle.current().parent().orElseThrow().pid()));
+    Thread.sleep(60_000);
+  }
+}
+`;
+    const { service, session, request, prepare, phase, state } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare();
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const running = await phase("running");
+    const group = await vi.waitFor(
+      async () => {
+        const pid = Number(
+          await readFile(join(session.cwd, "launcher-id"), "utf8"),
+        );
+        assert(Number.isSafeInteger(pid) && pid > 1);
+        return pid;
+      },
+      { timeout: 10_000 },
+    );
+    const staging = dirname(
+      await readFile(join(session.cwd, "class-directory"), "utf8"),
+    );
+    const kill = process.kill.bind(process);
+    assert.equal(kill(-group, 0), true);
+    const fault = vi
+      .spyOn(process, "kill")
+      .mockImplementation((pid, signal) => {
+        if (pid === -group && signal === 0)
+          throw Object.assign(Error("Group query denied"), { code: "EPERM" });
+        return kill(pid, signal);
+      });
+    try {
+      assert.equal(request("stopJavaRun", session.id, running.id), true);
+      await vi.waitFor(() => assert.equal(state()?.error, "cleanup"), {
+        timeout: 5_000,
+      });
+      assert.equal(service.hasUnconfirmedJavaExit, true);
+      assert.equal(service.hasJavaRuns, true);
+      assert.equal(state()?.phase, "stopping");
+      await access(staging);
+      assert.deepEqual(
+        await request("prepareJavaRun", session.id, path, {
+          mode: "run",
+          args: [],
+          breakpoints: [],
+          version: fileTextVersion(code),
+        }),
+        { kind: "busy" },
+      );
+      await service.retryJavaRunCleanup();
+      assert.equal(state()?.error, "cleanup");
+    } finally {
+      fault.mockRestore();
+    }
+    await service.retryJavaRunCleanup();
+    const finished = await phase("finished");
+    assert.equal(finished.stopped, true);
+    assert.equal(finished.error, undefined);
+    assert.equal(service.hasUnconfirmedJavaExit, false);
+    assert.equal(service.hasJavaRuns, false);
+    await assert.rejects(access(staging), { code: "ENOENT" });
+    assert.notEqual((await prepare()).approval, approval.approval);
+  },
+);
+
+test(
+  "Javaが正常終了して一時領域の削除だけに失敗した場合は終了コードと障害を両方返す",
+  { skip: skip || process.getuid?.() === 0, timeout: 35_000 },
+  async (context) => {
+    const code = `package example;
+import java.nio.file.*;
+public class Example {
+  public static void main(String[] args) throws Exception {
+    Files.writeString(Path.of("class-directory"), System.getProperty("java.class.path"));
+    while (!Files.exists(Path.of("finish"))) Thread.sleep(10);
+    System.out.println("処理完了");
+  }
+}
+`;
+    const { session, request, scratch, prepare, phase } = await fixture(
+      context,
+      code,
+    );
+    const temporary = join(scratch, "temporary");
+    await mkdir(temporary);
+    vi.stubEnv("TMPDIR", temporary);
+    const approval = await prepare();
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const classDirectory = await vi.waitFor(
+      async () => {
+        const directory = await readFile(
+          join(session.cwd, "class-directory"),
+          "utf8",
+        );
+        assert(directory);
+        return directory;
+      },
+      { timeout: 10_000 },
+    );
+    const staging = dirname(classDirectory);
+    assert.equal(dirname(staging), await realpath(temporary));
+    await chmod(temporary, 0o500);
+    try {
+      await writeFile(join(session.cwd, "finish"), "");
+      const finished = await phase("finished");
+      assert.equal(finished.exitCode, 0);
+      assert.equal(finished.stdout, "処理完了\n");
+      assert.equal(finished.error, "process");
+      await access(staging);
+    } finally {
+      await chmod(temporary, 0o700);
+    }
+    assert.notEqual((await prepare()).approval, approval.approval);
+  },
+);
 
 test(
   "例外で停止した JVM が直後に終了しても子孫を回収し、古い停止を操作できない",

@@ -41,6 +41,16 @@ module Permissions {
   pure def check(fault: str): ExplorationResult[State] =
     explore(initialStates, s => successors(s, fault), violations, explorationLimit)
 
+  pure val replyCases = initialStates.map(s => choices.map(choice => {
+    val replies = successors(s, "none").filter(nextState =>
+      nextState.state == "answered" and nextState.decision == choice)
+    val reply = replies.fold(s, (_, nextState) => nextState)
+    List(s.requested.contains("network"), s.requested.contains("files"),
+      s.offered.contains("accept"), s.offered.contains("decline"), choice == "accept",
+      replies.size() == 1, reply.grant.contains("network"),
+      reply.grant.contains("files"), reply.scope == "turn")
+  })).flatten().fold(List(), (rows, row) => rows.append(row))
+
   var permission: State
   action init = {
     nondet initial = initialStates.oneOf()
