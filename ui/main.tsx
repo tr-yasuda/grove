@@ -31,6 +31,7 @@ import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
+import { SpringInitializrPanel } from "./features/springInitializr/SpringInitializrPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
@@ -66,6 +67,7 @@ import {
   type Action,
   compareGitCommits,
   createFlywaySql,
+  createSpringProject,
   restoreBindings,
   scratchNotes,
   shortcuts,
@@ -197,6 +199,7 @@ function App() {
   const [viteSession, setViteSession] = useState<string>();
   const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
+  const [springRepository, setSpringRepository] = useState<string>();
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(
     () => restoreBindings(savedBindings),
@@ -230,6 +233,7 @@ function App() {
       case "New session":
         registration.refresh();
         setDialogName("");
+        setSpringRepository(undefined);
         showModal(command);
         break;
       case "Focus prompt":
@@ -249,7 +253,9 @@ function App() {
 
   const replacementInProgress = useRef(false);
   const flywayWritingSession = useRef<string | undefined>(undefined);
+  const springCreating = useRef(false);
   function closeModal() {
+    if (modal === createSpringProject && springCreating.current) return;
     if (modal === createFlywaySql && flywayWritingSession.current === id)
       return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
@@ -816,6 +822,17 @@ function App() {
                 )}
               </p>
             )
+          ) : modal === createSpringProject ? (
+            <SpringInitializrPanel
+              close={closeModal}
+              onCreating={(creating) => {
+                springCreating.current = creating;
+              }}
+              selectRepository={(path) => {
+                action("New session");
+                setSpringRepository(path);
+              }}
+            />
           ) : modal === "Spring cron preview" ? (
             <SpringCronPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
@@ -977,17 +994,28 @@ function App() {
                     }
                     modal={modal}
                     id={id}
-                    initialRepo={selectedSession?.repo ?? ""}
+                    initialRepo={
+                      springRepository ?? selectedSession?.repo ?? ""
+                    }
                     initialName={name}
                     close={() => showModal("")}
                     created={activateSession}
                     refreshPending={registration.refresh}
                   />
                   {modal === "New session" && (
-                    <SessionRecovery
-                      registration={registration}
-                      created={activateSession}
-                    />
+                    <>
+                      <button
+                        type="button"
+                        className="mt-3"
+                        onClick={() => action(createSpringProject)}
+                      >
+                        {ja(createSpringProject)}
+                      </button>
+                      <SessionRecovery
+                        registration={registration}
+                        created={activateSession}
+                      />
+                    </>
                   )}
                 </>
               ) : modal === "Branch" ? (

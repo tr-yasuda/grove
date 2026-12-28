@@ -1,4 +1,5 @@
 export const compareGitCommits = "Compare Git commits";
+export const createSpringProject = "Create with Spring Initializr";
 export const createFlywaySql = "Create Flyway SQL";
 export const scratchNotes = "Scratch notes";
 
@@ -6,6 +7,7 @@ export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   "Spring cron preview": "",
   [createFlywaySql]: "",
+  [createSpringProject]: "",
   "Docker Compose services": "",
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",

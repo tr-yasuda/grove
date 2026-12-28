@@ -1,9 +1,11 @@
+import type { SpringProjectChoice } from "../../src/modules/springInitializr/requests.ts";
 import type { Api } from "../../src/service.ts";
 import type { VitePreviewApi } from "../../src/modules/vitePreview/contract.ts";
 type Calls = Api &
   VitePreviewApi & {
     pluginCatalog: (location: string) => Promise<string>;
     choose: () => string | undefined;
+    chooseSpringProjectParent: () => SpringProjectChoice | undefined;
     terminal: (
       id: string,
       x: number,

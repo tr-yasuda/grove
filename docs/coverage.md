@@ -108,7 +108,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
-| com.intellij.spring.boot.initializr           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
 | com.intellij.spring.cloud                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.data                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.messaging                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

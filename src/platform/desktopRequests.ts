@@ -1,3 +1,5 @@
+import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
+import { springProjectRequest } from "../modules/springInitializr/request.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
@@ -62,6 +64,7 @@ type DesktopHandlers = Api & {
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
+  chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
   terminal: Shells["attach"];
   input: Shells["input"];
   terminalDrained: Shells["acknowledge"];
@@ -176,6 +179,11 @@ const requestSchemas = {
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
+  chooseSpringProjectParent: z.tuple([]),
+  springProjectStatus: z.tuple([]),
+  dismissSpringProjectResult: z.tuple([]),
+  springInitializrOptions: z.tuple([]),
+  createSpringProject: z.tuple([springProjectRequest]),
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
@@ -619,8 +627,8 @@ const requestSchemas = {
   terminalDrained: z.tuple([sessionId, z.uuid()]),
   input: z.tuple([sessionId, z.string()]),
 } satisfies {
-  [operation in keyof DesktopOperations]: z.ZodType<
-    Parameters<DesktopOperations[operation]>
+  [operation in keyof DesktopOperations]-?: z.ZodType<
+    Parameters<NonNullable<DesktopOperations[operation]>>
   >;
 };
 

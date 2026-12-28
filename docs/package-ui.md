@@ -24,6 +24,8 @@
 
 - [JSON P3](https://jg-rp.github.io/json-p3/) と [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) を JSONPath の Worker に同梱する。JSON P3 の `findIter` から結果を必要な件数まで読み、`location` と `findNodeAtLocation` から編集中の JSON の値の位置を求める。既存の JSON 診断 API はその位置を返さないため、`parseTree` で位置を持つ構文木を作る。更新時は JSONPath Compliance Test Suite と、未保存の JSON への移動、重複キー・数値精度・時間切れの回帰を確認する。
 
+[tar](https://github.com/isaacs/node-tar) の公開 `entries()` API で Spring Initializr のアーカイブをメインプロセスで読み取ります。すでに開発用依存に含まれる 8.1.9 を配布版にも同梱します。更新時は [生成と展開の試験](../test/spring-initializr.test.ts) と [実ブラウザーの操作](../test/spring-initializr.e2e.ts) を確認します。
+
 ## 更新時に注意する箇所
 
 - **Monaco の固定行** は 0.58.0 が配布する ESM エントリー `features/stickyScroll/register` から登録する。このエントリーと内部コントローラーは、`monaco.d.ts` に限られる互換性保証の対象外である。0.58.0 の組み込みメニューは共有設定を変更するため、開いているエディターのオプションと Grove の保存済み設定を揃える切り替えは本文メニューと F1 から提供する。固定行上では組み込みメニューを開かない。固定行にフォーカスしている間も表示中のエディターにキー操作を渡せるよう、エディターごとのアクションから内部のコントローラーを呼ぶ。固定行のフォーカスと移動を個々のエディターに渡せて、組み込みメニューを制御できる公開 API が提供されたら移行する。更新時は[ブラウザー試験](../test/editor-sticky-scroll.e2e.ts)でクリックとキーによる移動、本文と固定行のメニュー、設定の復元、差分画面を確かめる。
