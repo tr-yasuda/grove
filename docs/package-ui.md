@@ -15,6 +15,8 @@
 | [editorconfig](https://github.com/editorconfig/editorconfig-core-js)                                                                                                                             | 作業ツリー内で検査済みの設定だけを `src/modules/editor/indentation.ts` に渡す。互換APIを残した理由は下記を参照。                                                                                                                                                         |
 | [loglevel](https://github.com/pimterry/loglevel#getloggerloggername)・[zod](https://zod.dev/basics)                                                                                              | `src/platform/logger.ts` で名前付きロガーと既定レベルを使用。セッション保存失敗時は例外の種類とIDだけを記録する。`desktopRequests.ts` でIPC引数を `safeParse` してから処理する。                                                                                         |
 
+[JPA の XML 宣言の検索](../src/modules/java/jpaXml.ts) はメインプロセスで実行するため、配布版に `fast-xml-parser` とその実行時依存を含める。
+
 メインプロセスの [prettierTarget.ts](../src/modules/editor/prettierTarget.ts) で `package.yaml` の `prettier` キーを調べるため、配布版に `yaml` を同梱する。 同じく [Kotlin の診断](../src/modules/kotlin/compiler.ts) ではコンパイラが出力する XML を `parseXmlDocument` で解析するため、`slimdom` を同梱する。
 
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
@@ -24,6 +26,7 @@
 ## 更新時に注意する箇所
 
 - **EditorConfig 4.0.3** は [parseFromFilesSync](https://github.com/editorconfig/editorconfig-core-js#parsefromfilessyncfilepath-configs-options) を非推奨としている。`parse(path, {root})` は探索の上限を指定できるが、ファイルを直接開くのでリンクやファイルの差し替えを検査する [Groveの読み込み処理](../src/modules/git/files.ts) を経由できない。`parseBuffer` は単一ファイルの構文解析だけで、階層の継承とパス照合は行わない。現時点では互換APIを1か所に限定する。検査済みのバッファ群を受け取れる公開APIに移行する際は [親設定とリンクの拒否](../src/modules/editor/indentation.test.ts) と [下位設定の継承](../test/tools.test.ts) を再確認する。
+- 型宣言の確認は Monaco に含まれる TypeScript resolver を Electron のワーカーで使う。配布時は resolver とパッケージ情報を main 側にも含める。Monaco の更新時は [型宣言の E2E](../test/dependency-types.e2e.ts)、`tsc --traceResolution` との比較、配布版での読み込みを確認する。
 - **Monaco 0.58.0** では `languages.ts` が表示に必要な機能を選んで読み込み、レビュー専用のTypeScript・JavaScript字句定義も登録する。これらの内部パスは[公式の互換性保証](https://github.com/microsoft/monaco-editor#installing)の範囲外。バージョンを更新する際はビルドに加え、言語診断と左右・統合差分の操作を `pnpm run e2e` で確認する。
   JSX の構造には同梱の TypeScript コンパイラー API を使う。Monaco の既定の `ts.worker.js` も Vite の alias で Grove の Worker に解決し、同じ TypeScript の Worker を二重に配布しない。Monaco や Vite の更新時はビルド結果の TypeScript Worker が1件であることを調べ、`node test/editor-structure-tree.e2e.ts` と `node test/editor-symbols.ts` で構造、定義、参照を確認する。[TypeScript のコンパイラー API](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API)・[Vite の `resolve.alias`](https://vite.dev/config/shared-options.html#resolve-alias)
 - **Monaco に同梱された TypeScript** の内部パスから、構文木の API と、構文エラーで回復した木を識別するための `parseDiagnostics` を後置テンプレートの Worker で使う。Monaco の更新時は、同梱版で [構文の回帰](../ui/features/editor/postfixTemplate.test.ts) と [展開操作](../test/editor-postfix.e2e.ts) を確認する。[TypeScript の構文木 API](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API)

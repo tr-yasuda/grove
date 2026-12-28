@@ -4,6 +4,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     Diagnostic as ServiceDiagnostic,
   } from "monaco-editor/languages/features/typescript/register.js";
 
+  type ResolutionMode = 1 | 99;
   export interface CompilerNode {
     kind: number;
     parent?: CompilerNode;
@@ -42,6 +43,15 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     ): CompilerSymbol | undefined;
   };
   type DirectoryEntries = { files: string[]; directories: string[] };
+  type ResolutionHost = {
+    fileExists(path: string): boolean;
+    readFile(path: string): string | undefined;
+    directoryExists(path: string): boolean;
+    realpath(path: string): string;
+    getCurrentDirectory(): string;
+    getGlobalTypingsCacheLocation(): string;
+    useCaseSensitiveFileNames: boolean;
+  };
   type JsxTag = { tagName: SyntaxNode };
   type Diagnostic = { code: number };
   type ScriptSnapshot = {
@@ -59,11 +69,14 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     pos: number;
     end: number;
     parent: SyntaxNode;
+    getEnd(): number;
     forEachChild(visit: (node: SyntaxNode) => void): void;
     getStart(sourceFile: SyntaxNode): number;
     getChildren(sourceFile: SyntaxNode): readonly SyntaxNode[];
   };
+  type ImportLiteral = SyntaxNode & { parent: SyntaxNode; text: string };
   export type SourceFile = SyntaxNode & {
+    impliedNodeFormat?: ResolutionMode;
     parseDiagnostics: readonly unknown[];
   };
   export type ExpressionStatement = SyntaxNode & {
@@ -97,6 +110,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isJsxOpeningElement(node: SyntaxNode): node is JsxOpeningTag;
     isJsxSelfClosingElement(node: SyntaxNode): node is JsxOpeningTag;
     isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
+    version: string;
     isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
     isStringLiteralLike(
@@ -226,7 +240,66 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isPropertyAccessExpression(
       node: SyntaxNode,
     ): node is PropertyAccessExpression;
+    ModuleKind: { CommonJS: 1; ESNext: 99; NodeNext: number };
     ScriptKind: { JSX: number; TSX: number };
+    getTokenAtPosition(file: SourceFile, position: number): SyntaxNode;
+    isStringLiteralLike(node: SyntaxNode): node is ImportLiteral;
+    isImportDeclaration(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { moduleSpecifier: SyntaxNode };
+    isExportDeclaration(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { moduleSpecifier?: SyntaxNode };
+    isExternalModuleReference(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode };
+    isJSDocImportTag(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { moduleSpecifier: SyntaxNode };
+    isLiteralTypeNode(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { parent: SyntaxNode; literal: SyntaxNode };
+    isImportTypeNode(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { argument: SyntaxNode };
+    isImportCall(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { arguments: SyntaxNode[] };
+    isRequireCall(
+      node: SyntaxNode,
+      requireStringLiteralLikeArgument: boolean,
+    ): node is SyntaxNode & { arguments: SyntaxNode[] };
+    getImpliedNodeFormatForFile(
+      path: string,
+      cache: undefined,
+      host: ResolutionHost,
+      options: CompilerOptions,
+    ): ResolutionMode | undefined;
+    getModeForUsageLocation(
+      file: SourceFile,
+      usage: ImportLiteral,
+      options: CompilerOptions,
+    ): ResolutionMode | undefined;
+    resolveModuleName(
+      specifier: string,
+      path: string,
+      options: CompilerOptions,
+      host: ResolutionHost,
+      cache: undefined,
+      reference: undefined,
+      mode: ResolutionMode | undefined,
+    ): {
+      resolvedModule?: {
+        resolvedFileName: string;
+        originalPath?: string;
+        isExternalLibraryImport?: boolean;
+        packageId?: { name: string; version: string; subModuleName: string };
+      };
+      affectingLocations?: string[];
+    };
+    getSupportedExtensions(
+      options: CompilerOptions,
+    ): readonly (readonly string[])[];
     isJsxElement(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingElement: JsxTag };
