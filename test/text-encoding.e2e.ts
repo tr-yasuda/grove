@@ -201,6 +201,7 @@ test("ファイル一覧から文字コードを指定し、実ファイルの�
           await page.keyboard.press("End");
           await page.keyboard.type("draft");
           await editor.getByText("©draft", { exact: true }).waitFor();
+          await page.getByText(/^未保存(・下書きあり)?$/).waitFor();
           assert(await choice.isDisabled());
           await page.keyboard.press("Control+z");
           await editor.getByText("©", { exact: true }).waitFor();
