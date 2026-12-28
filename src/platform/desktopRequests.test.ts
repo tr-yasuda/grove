@@ -291,6 +291,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       { path: "Order.java", source: "", directory: "../other" },
     ],
+    fxmlReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
+    cancelFxmlReferences: [sessionId, "invalid"],
     searchJpaRepositoryProperties: [
       sessionId,
       crypto.randomUUID(),
@@ -707,6 +709,41 @@ it("Vite の起動確認を対象のセッションに渡す", async () => {
     dispatchDesktopRequest(handlers, "prepareVitePreview", [sessionId]),
   ).resolves.toEqual({ kind: "unavailable" });
   expect(handlers.prepareVitePreview).toHaveBeenCalledWith(sessionId);
+});
+
+it("FXML 参照の移動では Java と FXML の本文の版をそろえて渡す", async () => {
+  const read = vi
+    .spyOn(handlers, "readWorktreeLocation")
+    .mockResolvedValue({ content: "package sample; class Order {}" });
+  const location = {
+    session: sessionId,
+    path: "src/main/java/sample/Order.java",
+    line: 1,
+    version: "a".repeat(64),
+    sourceFile: {
+      path: "src/main/resources/order.fxml",
+      version: "b".repeat(64),
+    },
+    fxmlScope: { controller: "sample.Order", version: "c".repeat(64) },
+  };
+
+  for (const invalid of [
+    { version: undefined },
+    { sourceFile: undefined },
+    { sourceFile: { ...location.sourceFile, path: "src/order.xml" } },
+    { path: "src/main/java/sample/Order.kt" },
+  ]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "readWorktreeLocation", [
+        { ...location, ...invalid },
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（readWorktreeLocation）。"));
+  }
+  expect(read).not.toHaveBeenCalled();
+  await expect(
+    dispatchDesktopRequest(handlers, "readWorktreeLocation", [location]),
+  ).resolves.toEqual({ content: "package sample; class Order {}" });
+  expect(read).toHaveBeenCalledExactlyOnceWith(location);
 });
 
 it("Lombok は小文字の .java 拡張子を持つ通常のソースパスだけを受け付ける", () => {
