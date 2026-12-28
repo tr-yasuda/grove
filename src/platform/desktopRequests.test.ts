@@ -196,6 +196,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     usageHistory: [sessionId, -1],
     history: [-1],
     run: [sessionId, "private prompt", [1]],
+    submitPrompt: [sessionId, "private prompt", "invalid receipt"],
+    promptAccepted: [sessionId, "invalid receipt"],
     retryOutcome: [],
     interrupt: [sessionId, true],
     answer: [sessionId, "approval", { allow: true }],

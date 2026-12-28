@@ -22,6 +22,7 @@ import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
 import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
+import { hasUnsavedPromptDrafts } from "../activity/useSubmission.ts";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
 import {
@@ -227,7 +228,8 @@ export function useWorkspace() {
         );
     });
     const preventLoss = (event: BeforeUnloadEvent) => {
-      if (dirty.current || saving.current) event.preventDefault();
+      if (dirty.current || saving.current || hasUnsavedPromptDrafts())
+        event.preventDefault();
     };
     window.addEventListener("beforeunload", preventLoss);
     return () => {
