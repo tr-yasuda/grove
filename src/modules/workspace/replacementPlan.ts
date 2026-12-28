@@ -11,8 +11,8 @@ import { listSearchPaths, searchTextQuery } from "./searchText.ts";
 
 export const MAX_REPLACEMENT_LINES = 100;
 export const MAX_REPLACEMENT_UNITS = 4096;
-const MAX_PLAN_BYTES = 32 * 1024 * 1024;
-const MAX_PREVIEW_LINE_UNITS = 1024;
+export const MAX_PLAN_BYTES = 32 * 1024 * 1024;
+export const MAX_PREVIEW_LINE_UNITS = 1024;
 // Even one line can contain millions of single-character matches.
 const MATCHES_PER_SLICE = 8192;
 
@@ -46,6 +46,7 @@ export type TextReplacementRequest = z.infer<typeof textReplacementRequest>;
 
 export type LineReplacement = {
   line: number;
+  column?: number;
   before: string;
   after: string;
   count: number;
@@ -60,8 +61,10 @@ export type PlannedReplacement = {
   changes: LineReplacement[];
 };
 
+export class StaleReplacement extends Error {}
+
 export function staleReplacement(path?: string) {
-  return Error(
+  return new StaleReplacement(
     path === undefined
       ? "置換の確認が失効しました。検索結果から差分を確認し直してください。"
       : `ファイルが変わりました。検索し直してください。 ${path}`,

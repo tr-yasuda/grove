@@ -345,6 +345,16 @@ Grove は移動前に、検索時に読んだ設定や現在のファイルか�
 
 設定付き検索では Monaco 0.58 同梱の TypeScript 5.9 の設定パーサーと言語サービスを専用 Worker から使う。設定やソースは Grove が所有権を確認した作業ツリーから読み、Worker には渡された本文だけを参照する仮想ファイルシステムを持たせる。設定が適用されない検索は、従来の Monaco Worker を検索ごとに作り、未エンコードのパスを `extraLibs` に渡す。Grove は現在のモデルと設定・依存ファイルの版を照合してから診断マーカーを表示する。ファイルを開いている間は解析済みのプロジェクトを使い、設定や依存ファイルが変わったときは読み直す。 import の候補が後から作られた場合も、作業ツリーの検索対象に入ったことを確認して解決し直す。Monaco を更新するときは、JSONC と別ディレクトリの継承元、別名と相対 import、日本語のパス、ファイルへの移動、別名経由の型診断を Chromium で確認する。保存形式の変更はないため、以前のビルドに戻す際のデータ移行は不要になる。[Monaco の Worker API](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.MonacoWebWorker.html) · [TypeScript Language Service API](https://github.com/microsoft/TypeScript/wiki/Using-the-Language-Service-API) · [Monaco の診断マーカー](https://microsoft.github.io/monaco-editor/typedoc/functions/editor_editor_api.editor.setModelMarkers.html)
 
+## TypeScript の名前を変更する
+
+1. **ファイル**で TypeScript のファイルを開き、変数、関数、型、または React コンポーネントなどの名前にカーソルを置きます。編集を保存し、**F2** またはエディターの **TypeScript の名前を変更** を押します。
+2. **新しい名前**を入力し、**差分を確認**を押します。表示された `tsconfig.json` と、宣言や import、使用箇所の変更前後を確認します。たとえば `const items = { oldName }` の変数名を変えると、Grove はキーを残して `{ oldName: newName }` に展開します。
+3. **名前を変更**を押すと、表示したすべての変更を作業ツリーに保存します。編集中の本文または下書きがある場合は、該当ファイルを開いて編集内容を確認します。プレビュー後に設定やソースの版が変わった場合は、差分を確認し直してください。
+
+Grove は対象を含む TypeScript プロジェクトの設定を使います。同じ作業ツリーの `tsconfig.json` と `tsconfig.*.json`、プロジェクト参照に登録した設定を調べます。参照先が変わる、型検査エラーが増える、別の設定や設定対象外のファイルに参照が残る場合は適用を止めます。構造的なプロパティやメンバーは、スプレッドなどを経由した使用箇所まで確認できないため対象外です。コメントや名前を表す一般の文字列、外部パッケージ、Git の無視対象、別の作業ツリーにある呼び出し元は解析対象外です。ソース256件、合計2,097,152 UTF-16コード単位、確認する設定などのパス64件、変更する100行・4,096箇所、変更前後のファイル合計32 MiBが上限です。[TypeScript のプロジェクト設定](https://www.typescriptlang.org/tsconfig/) · [TypeScript の言語サービス](https://github.com/microsoft/TypeScript/wiki/Using-the-Language-Service-API)
+
+途中で保存が止まった場合は、同じセッションで **作業ツリー内を検索**を開き、**置換対象を選ぶ**で **前回の置換結果**を確認します。適用されたファイルは、保存後に別の変更が入っていない場合に元へ戻せます。ファイルの版や永続化を確認できない場合は退避した本文を取り出せます。外部プロセスの書き込みは、最終照合から保存までの間も Grove の排他の対象外です。
+
 ## 編集中の JSON を JSONPath で調べる
 
 1. **ファイル** から `.json` ファイルを開き、エディターの **JSONPath** を選びます。Grove は未保存の変更を含む現在の本文を評価します。

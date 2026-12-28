@@ -250,6 +250,21 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshot: [sessionId, "../other.sqlite"],
     sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
+    symbolRenameInventory: [""],
+    previewSymbolRename: [
+      sessionId,
+      {
+        inventory: comment.target,
+        configs: [{ path: "tsconfig.json", version: comment.target }],
+        sources: [{ path: "main.ts", version: comment.target }],
+        files: [
+          {
+            path: "../outside.ts",
+            edits: [{ start: 0, before: "a", after: "b" }],
+          },
+        ],
+      },
+    ],
     previewTextReplacement: [
       sessionId,
       {
@@ -266,6 +281,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     applyTextReplacement: [sessionId, "bad key"],
+    applySymbolRename: [sessionId, "bad key"],
     textReplacementStatus: [""],
     cancelTextReplacementPreview: [sessionId, "bad key"],
     readTextReplacementBackup: [sessionId, "bad batch", "bad file"],
@@ -431,6 +447,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     analyzeJfr: invalidPath,
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
+    previewSymbolRename: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,
