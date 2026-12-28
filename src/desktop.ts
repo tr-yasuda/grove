@@ -103,6 +103,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();
+    service.cancelJpaInspections();
     service.cancelJavaStructureChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
