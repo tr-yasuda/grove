@@ -462,6 +462,42 @@ test("未定義のメソッド・パスと別オリジンからの接続に固�
   }
 });
 
+test("待ち受けに失敗したモックを起動中に照会すると停止中が返り、起動し直せる", async () => {
+  await using fixture = httpMockService();
+  const { api } = fixture.service;
+  await using occupied = createServer();
+  occupied.listen(0, "127.0.0.1");
+  await once(occupied, "listening");
+  const address = occupied.address();
+  assert(address && typeof address !== "string");
+  const route: HttpMockRoute = {
+    method: "GET",
+    path: "/items",
+    status: 200,
+    body: "[]",
+  };
+
+  const listen = Server.prototype.listen;
+  const bindOccupiedPort = vi
+    .spyOn(Server.prototype, "listen")
+    .mockImplementationOnce(function (this: Server) {
+      return listen.call(this, { host: "127.0.0.1", port: address.port });
+    });
+  const starting = api.httpMockStart("orders", route);
+  bindOccupiedPort.mockRestore();
+  const status = api.httpMockStatus("orders");
+
+  await Promise.all([
+    expect(starting).rejects.toMatchObject({ code: "EADDRINUSE" }),
+    expect(status).resolves.toEqual({ kind: "stopped" }),
+  ]);
+  const restarted = await api.httpMockStart("orders", route);
+  expect(await api.httpMockStatus("orders")).toEqual({
+    kind: "running",
+    mock: restarted,
+  });
+});
+
 test("画面の再読み込みで起動途中のリスナーを残さず、再起動できる", async () => {
   await using fixture = httpMockService();
   const { service } = fixture;

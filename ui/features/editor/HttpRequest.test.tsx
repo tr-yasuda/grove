@@ -363,6 +363,69 @@ test("本文を開けないときはプレビューせず、比較画面と拡�
   expect(screen.queryByRole("region", { name: title })).toBeNull();
 });
 
+function connectRequestService(service: Service) {
+  service.store.add({
+    id: session,
+    name: session,
+    repo: "/repo",
+    cwd: "/tree/orders",
+    base: "base",
+    archived: 0,
+    state: "ready",
+  });
+  invoke.mockImplementation(async (operation, ...args) => {
+    const handler: unknown = Reflect.get(service.api, operation);
+    if (typeof handler !== "function")
+      throw Error("試験対象の操作が見つかりません。");
+    return Reflect.apply(handler, service.api, args);
+  });
+}
+
+test.each([
+  {
+    header: "Host",
+    requestSource: (origin: string) =>
+      `GET http://localhost:${new URL(origin).port}/orders`,
+    message:
+      "ファイルのホスト名ではモックが HTTP 403 を返します。送信先でローカル API モックを選んでください。",
+  },
+  {
+    header: "Sec-Fetch-Site",
+    requestSource: (origin: string) =>
+      `GET ${origin}/orders\nSec-Fetch-Site: cross-site`,
+    message:
+      "この Sec-Fetch-Site ではモックが HTTP 403 を返します。Sec-Fetch-Site を削除してください。",
+  },
+])(
+  "$header が拒否されるとき、送信前に原因に合った HTTP 403 の案内を表示する",
+  async ({ requestSource, message }) => {
+    const service = new Service(":memory:", () => {});
+    try {
+      connectRequestService(service);
+      const mock = await service.api.httpMockStart(session, {
+        method: "GET",
+        path: "/orders",
+        status: 503,
+        body: '{"error":"maintenance"}',
+      });
+      attachEditor(requestSource(mock.origin));
+      render(<RequestEditor />);
+      const user = userEvent.setup();
+      await user.click(requestButton());
+      const panel = requestPanel();
+
+      expect(await panel.findByText(message, { exact: true })).toBeDefined();
+      expect(callsFor("httpSend")).toHaveLength(0);
+      await user.click(panel.getByRole("button", { name: "1件を送信" }));
+      expect(await panel.findByText("HTTP 403", { exact: true })).toBeDefined();
+    } finally {
+      cleanup();
+      await service.shutdown();
+      service.store.db.close();
+    }
+  },
+);
+
 test("ローカル API モックの URL を使い、同じ .http の操作で更新前後の JSON 応答を受け取る", async () => {
   const mockTitle = "ローカル API モック";
   const pane = attachEditor(request);
@@ -379,21 +442,7 @@ test("ローカル API モックの URL を使い、同じ .http の操作で更
   const originalUrl = `http://127.0.0.1:${address.port}/orders?page=2`;
   const service = new Service(":memory:", () => {});
   try {
-    service.store.add({
-      id: session,
-      name: session,
-      repo: "/repo",
-      cwd: "/tree/orders",
-      base: "base",
-      archived: 0,
-      state: "ready",
-    });
-    invoke.mockImplementation(async (operation, ...args) => {
-      const handler: unknown = Reflect.get(service.api, operation);
-      if (typeof handler !== "function")
-        throw Error("試験対象の操作が見つかりません。");
-      return Reflect.apply(handler, service.api, args);
-    });
+    connectRequestService(service);
 
     render(<RequestEditor />);
     const user = userEvent.setup();
