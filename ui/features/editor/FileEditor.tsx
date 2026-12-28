@@ -55,6 +55,7 @@ import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
+import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
@@ -381,6 +382,15 @@ export function FileEditor(props: FileEditorProps) {
     path,
     after,
     editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
+  );
+  const thymeleaf = useThymeleafFragment(
+    props.session,
+    path,
+    after,
+    lang === "html" && editable && !checkingDraft && !busy,
     dirty,
     editing,
     props.openLocation,
@@ -1323,6 +1333,7 @@ export function FileEditor(props: FileEditorProps) {
             {springMvc.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
+            {thymeleaf.toolbar}
             {htmlStyle.toolbar}
             {languageServer.toolbar}
           </>
@@ -1549,6 +1560,7 @@ export function FileEditor(props: FileEditorProps) {
       {jpa.panel}
       {fxml.panel}
       {angularRelated.panel}
+      {thymeleaf.panel}
       {htmlStyle.panel}
       {languageServer.panel}
       {languageServer.dialog}
