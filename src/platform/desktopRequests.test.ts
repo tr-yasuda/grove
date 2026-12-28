@@ -227,6 +227,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       { path: "Order.java", source: "", directory: "../other" },
     ],
+    searchJpaRepositoryProperties: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../CustomerRepository.java", source: "" },
+    ],
     cancelJpaInspection: ["invalid"],
     checkKotlin: [
       sessionId,
@@ -487,6 +492,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
+    searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,

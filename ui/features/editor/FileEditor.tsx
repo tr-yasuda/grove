@@ -344,6 +344,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
     props.openLocation,
+    after,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
