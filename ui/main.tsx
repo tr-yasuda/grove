@@ -29,6 +29,7 @@ import {
 } from "./features/workspace/layout.ts";
 import { useWorkspace } from "./features/workspace/useWorkspace.ts";
 import { useWorkspaceKeys } from "./features/workspace/useWorkspaceKeys.ts";
+import { ComposeConfigPanel } from "./features/compose/ComposeConfigPanel.tsx";
 import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
@@ -58,7 +59,7 @@ import {
   TerminalSquare,
 } from "./shared/icons.ts";
 import { english, ja, tr } from "./shared/ja.ts";
-import { Modal } from "./shared/Modal.tsx";
+import { Modal, ModalNoticeContext } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
 import { NextRoutes } from "./features/nextRoutes/NextRoutes.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
@@ -120,6 +121,7 @@ function ScratchLoadStatus({
 const STATUS_HASH_LENGTH = 8;
 
 function App() {
+  const [scratchOpen, setScratchOpen] = useState(false);
   const {
     sessions,
     id,
@@ -128,6 +130,8 @@ function App() {
     showModal,
     error,
     reportError,
+    desktopOpenNotice,
+    clearDesktopOpenNotice,
     archive,
     inbox,
     setInbox,
@@ -168,7 +172,7 @@ function App() {
     worktreeFilesChanged,
     canStageConflict,
     canvas,
-  } = useWorkspace();
+  } = useWorkspace(scratchOpen);
   const plugins = usePlugins(selectedSession?.repo);
   const { actions: pluginCommands } = plugins;
   const pluginResults = useMemo(
@@ -195,7 +199,6 @@ function App() {
     ? tr("Vite プレビュー（実行中）", "Vite preview (running)")
     : tr("Vite プレビュー", "Vite preview");
   const [viteSession, setViteSession] = useState<string>();
-  const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(
@@ -327,7 +330,27 @@ function App() {
       }
     }
   }
-  return (
+  const desktopNotice = desktopOpenNotice ? (
+    <div className="toast flex items-start gap-2">
+      <span role="alert" className="min-w-0">
+        {desktopOpenNotice}
+      </span>
+      <button
+        type="button"
+        className="shrink-0"
+        aria-label={tr("端末の案内を閉じる", "Dismiss terminal notice")}
+        onClick={clearDesktopOpenNotice}
+      >
+        ×
+      </button>
+    </div>
+  ) : null;
+  const operationNotice = error ? (
+    <button type="button" className="toast" onClick={() => reportError("")}>
+      {error} ×
+    </button>
+  ) : null;
+  const workspace = (
     <main className="grid h-screen grid-rows-[auto_minmax(0,1fr)_26px] overflow-hidden">
       <header className="bar relative min-h-[47px] flex-wrap gap-y-1 border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px] max-[800px]:px-2 max-[800px]:py-1">
         <div className="bar max-w-[max(32%,350px)] max-[800px]:w-full max-[800px]:max-w-none">
@@ -712,18 +735,14 @@ function App() {
         </Suspense>
       )}
       {!scratchOpen && modal && (
-        <Modal key={modal} title={ja(modal)} close={closeModal}>
-          {error &&
-            modal !== "Find in worktree" &&
-            modal !== "TODO & FIXME" && (
-              <button
-                type="button"
-                className="toast"
-                onClick={() => reportError("")}
-              >
-                {error} ×
-              </button>
-            )}
+        <Modal
+          key={modal}
+          title={ja(modal)}
+          close={closeModal}
+          showOperationNotice={
+            modal !== "Find in worktree" && modal !== "TODO & FIXME"
+          }
+        >
           {modal === "Plugins" ? (
             <Manager {...plugins} repo={selectedSession?.repo} />
           ) : modal === "Plugin" ? (
@@ -774,6 +793,23 @@ function App() {
                 </button>
               </div>
             </section>
+          ) : modal === "Inspect Docker Compose configuration" ? (
+            selectedSession && !selectedSession.archived ? (
+              <ComposeConfigPanel
+                key={id}
+                session={id}
+                worktree={selectedSession.cwd}
+                files={meta?.files ?? []}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </section>
+            )
           ) : modal === "Docker Compose services" ? (
             selectedSession && !selectedSession.archived ? (
               <ComposeServices
@@ -1006,12 +1042,20 @@ function App() {
           )}
         </Modal>
       )}
-      {error && !modal && (
-        <button type="button" className="toast" onClick={() => reportError("")}>
-          {error} ×
-        </button>
+      {(desktopNotice || (!modal && operationNotice)) && (
+        <div className="toast-stack">
+          {!modal && operationNotice}
+          {desktopNotice}
+        </div>
       )}
     </main>
+  );
+  return (
+    <ModalNoticeContext
+      value={{ operation: operationNotice, desktop: desktopNotice }}
+    >
+      {workspace}
+    </ModalNoticeContext>
   );
 }
 const host = document.getElementById("root");
