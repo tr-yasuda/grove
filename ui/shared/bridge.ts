@@ -1,8 +1,11 @@
 import type { SpringProjectChoice } from "../../src/modules/springInitializr/requests.ts";
+import type { DesktopOpenTarget } from "../../src/platform/desktopOpen.ts";
 import type { Api } from "../../src/service.ts";
 import type { VitePreviewApi } from "../../src/modules/vitePreview/contract.ts";
 type Calls = Api &
   VitePreviewApi & {
+    takeDesktopOpen: () => Promise<DesktopOpenTarget | undefined>;
+    discardDesktopOpen: () => void;
     pluginCatalog: (location: string) => Promise<string>;
     choose: () => string | undefined;
     chooseSpringProjectParent: () => SpringProjectChoice | undefined;
@@ -22,6 +25,7 @@ declare global {
       flushDraftStorage?: () => Promise<void>;
       reloadRenderer?: () => Promise<void>;
       invoke: (key: string, ...args: unknown[]) => Promise<unknown>;
+      onDesktopOpen?: (callback: () => void) => () => void;
       on: (
         cb: (id: string, data?: string, drainToken?: string) => void,
       ) => () => void;

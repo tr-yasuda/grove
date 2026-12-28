@@ -8,6 +8,7 @@ export const shortcuts = {
   "Spring cron preview": "",
   [createFlywaySql]: "",
   [createSpringProject]: "",
+  "Inspect Docker Compose configuration": "",
   "Docker Compose services": "",
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",

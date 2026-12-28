@@ -11,7 +11,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | AngularJS                                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV と追加行](lcov.md)・[JaCoCo](jacoco.md)        |
-| Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
+| Docker                                        | 中核・部分対応 | build と [Compose の構成・状態・ログ](compose.md)    |
 | Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、比較、競合、ステージ、コミット取込   |
 | HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -70,7 +70,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.kubernetes                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize の変更比較](kustomize.md)                 |
 | com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

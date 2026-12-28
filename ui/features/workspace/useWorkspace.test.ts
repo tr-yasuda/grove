@@ -1659,3 +1659,319 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
     { path: "index.ts", line: 1, column: 3, kind: "viewed" },
   ]);
 });
+
+it.each(["セッション", "比較元", "比較先", "受け取り待ち"] as const)(
+  "端末から開く処理が終わる前に手動操作した場合に画面を保つ（%s）",
+  async (manualSelection) => {
+    await openTwoReviews();
+    vi.useRealTimers();
+    const previousInvoke = window.grove.invoke;
+    const watch = deferred<() => void>();
+    window.grove.onDesktopOpen = (listener) => {
+      watch.resolve(listener);
+      return () => {};
+    };
+    const reading = deferred<{ content: string }>();
+    const target = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+    const desktopRequest = { kind: "location" as const, location: target };
+    const receiving = deferred<typeof desktopRequest>();
+    let queued = true;
+    const invoke = vi
+      .spyOn(window.grove, "invoke")
+      .mockImplementation(async (method, ...args) => {
+        if (method === "takeDesktopOpen" && queued) {
+          queued = false;
+          return manualSelection === "受け取り待ち"
+            ? receiving.promise
+            : desktopRequest;
+        }
+        if (method === "takeDesktopOpen" || method === "discardDesktopOpen")
+          return undefined;
+        if (method === "readWorktreeLocation") return reading.promise;
+        return previousInvoke(method, ...args);
+      });
+    cleanup();
+    const { result: workspace } = renderHook(useWorkspace);
+    await watch.promise;
+    const receivingFirst = manualSelection === "受け取り待ち";
+    const requestedOperation = receivingFirst
+      ? "takeDesktopOpen"
+      : "readWorktreeLocation";
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.some(([method]) => method === requestedOperation),
+      ).toBe(true),
+    );
+    await act(async () => {
+      if (
+        manualSelection === "セッション" ||
+        manualSelection === "受け取り待ち"
+      )
+        workspace.current.navigate("alpha");
+      if (manualSelection === "比較元")
+        workspace.current.setBaseRevision("manual-base");
+      if (manualSelection === "比較先")
+        workspace.current.setTargetRevision("manual-target");
+    });
+    if (manualSelection === "受け取り待ち") {
+      await act(async () => receiving.resolve(desktopRequest));
+    } else {
+      await act(async () =>
+        reading.resolve({
+          content: "手動移動の前に依頼した別作業ツリーの本文",
+        }),
+      );
+    }
+    expect(workspace.current.id).toBe(
+      manualSelection === "セッション" || manualSelection === "受け取り待ち"
+        ? "alpha"
+        : "bravo",
+    );
+    expect(workspace.current.baseRevision).toBe(
+      manualSelection === "比較元" ? "manual-base" : "",
+    );
+    expect(workspace.current.target).toBe(
+      manualSelection === "比較先" ? "manual-target" : "",
+    );
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "readWorktreeLocation"),
+    ).toEqual(receivingFirst ? [] : [["readWorktreeLocation", target, true]]);
+    expect(workspace.current.editing).toBe(false);
+    expect(workspace.current.canvas.fileLocation).toBeUndefined();
+    expect(workspace.current.desktopOpenNotice).toContain(
+      "端末で同じコマンドを実行",
+    );
+  },
+);
+
+it("保存中に端末の要求を受け取ったときは保存と選択中の作業ツリーを保つ", async () => {
+  const { unmount } = await openTwoReviews();
+  vi.useRealTimers();
+  unmount();
+  const previousInvoke = window.grove.invoke;
+  const subscription = deferred<() => void>();
+  window.grove.onDesktopOpen = (listener) => {
+    subscription.resolve(listener);
+    return () => {};
+  };
+  const writing = deferred<void>();
+  const target = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+  let queued = false;
+  const invoke = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation(async (method, ...args) => {
+      if (method === "discardDesktopOpen") return undefined;
+      if (method === "readEditorText") return "保存前の本文";
+      if (method === "write") return writing.promise;
+      if (method === "takeDesktopOpen") {
+        if (!queued) return undefined;
+        queued = false;
+        return { kind: "location", location: target };
+      }
+      return previousInvoke(method, ...args);
+    });
+  const { result } = renderHook(useWorkspace);
+  const notify = await subscription.promise;
+  await act(async () => result.current.openView(true, "index.ts"));
+  await waitFor(() =>
+    expect(result.current.canvas.preview?.after).toBe("保存前の本文"),
+  );
+  const save = result.current.canvas.saveFile("保存する本文");
+  expect(invoke).toHaveBeenCalledWith(
+    "write",
+    "bravo",
+    "index.ts",
+    "保存前の本文",
+    "保存する本文",
+  );
+  queued = true;
+  await act(async () => notify());
+  expect(result.current.desktopOpenNotice).toContain("保存が完了してから");
+  expect(invoke).not.toHaveBeenCalledWith("readWorktreeLocation", target, true);
+  await act(async () => {
+    writing.resolve();
+    await save;
+  });
+  expect(result.current.id).toBe("bravo");
+  expect(result.current.canvas.preview?.after).toBe("保存する本文");
+});
+
+it.each([
+  "独立ダイアログ",
+  "Monaco の IME 変換",
+  "入力欄の IME 変換",
+  "手動移動",
+] as const)(
+  "%sが端末からの読み込み中に始まったときは待機中の要求も画面に反映しない",
+  async (foreground) => {
+    const { unmount } = await openTwoReviews();
+    vi.useRealTimers();
+    unmount();
+    const previousInvoke = window.grove.invoke;
+    const subscription = deferred<() => void>();
+    window.grove.onDesktopOpen = (listener) => {
+      subscription.resolve(listener);
+      return () => {};
+    };
+    const reading = deferred<{ content: string }>();
+    const discarding = deferred<void>();
+    const nextTake = deferred<void>();
+    let holdNextTake = false;
+    const first = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+    const later = { ...first, session: "bravo", column: 2 };
+    const queue = [first];
+    const invoke = vi
+      .spyOn(window.grove, "invoke")
+      .mockImplementation(async (method, ...args) => {
+        if (method === "takeDesktopOpen") {
+          if (holdNextTake) {
+            holdNextTake = false;
+            await nextTake.promise;
+          }
+          const location = queue.shift();
+          return location && { kind: "location", location };
+        }
+        if (method === "discardDesktopOpen") {
+          await discarding.promise;
+          queue.length = 0;
+          holdNextTake = true;
+          return undefined;
+        }
+        if (method === "readWorktreeLocation")
+          return args[0] === first ? reading.promise : { content: "古い要求" };
+        return previousInvoke(method, ...args);
+      });
+    const dialog = document.createElement("dialog");
+    const editor = document.createElement("div");
+    const input = document.createElement("textarea");
+    const { result } = renderHook(useWorkspace);
+    const notify = await subscription.promise;
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("readWorktreeLocation", first, true),
+    );
+    queue.push(later);
+    act(() => notify());
+    try {
+      if (foreground === "独立ダイアログ") {
+        dialog.open = true;
+        document.body.append(dialog);
+      } else if (foreground === "Monaco の IME 変換") {
+        editor.dataset.editorComposing = "true";
+        document.body.append(editor);
+      } else if (foreground === "入力欄の IME 変換") {
+        document.body.append(input);
+        input.focus();
+        input.dispatchEvent(
+          new CompositionEvent("compositionstart", { bubbles: true }),
+        );
+      } else {
+        await act(async () => result.current.navigate("alpha"));
+      }
+      await act(async () => reading.resolve({ content: "端末の最初の要求" }));
+      expect(result.current.id).toBe(
+        foreground === "手動移動" ? "alpha" : "bravo",
+      );
+      expect(result.current.editing).toBe(false);
+      expect(invoke).toHaveBeenCalledWith("discardDesktopOpen");
+      expect(result.current.desktopOpenNotice).toBe("");
+      await act(async () => discarding.resolve());
+      expect(result.current.desktopOpenNotice).toContain(
+        "端末で同じコマンドを実行",
+      );
+      expect(
+        invoke.mock.calls.filter(
+          ([method]) => method === "readWorktreeLocation",
+        ),
+      ).toEqual([["readWorktreeLocation", first, true]]);
+    } finally {
+      dialog.remove();
+      editor.remove();
+      input.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+      input.remove();
+    }
+    expect(queue).toEqual([]);
+    queue.push(later);
+    await act(async () => {
+      notify();
+      nextTake.resolve();
+    });
+    await waitFor(() =>
+      expect(result.current.canvas.preview?.after).toBe("古い要求"),
+    );
+    expect(result.current.id).toBe("bravo");
+  },
+);
+
+it.each([
+  {
+    failure: "queue-full",
+    notice: "端末からの要求が多すぎます。必要なコマンドを再実行してください。",
+  },
+  {
+    failure: "unavailable",
+    notice:
+      "端末で指定したファイルを開けません。Grove のセッションの作業ツリー内にあるファイルを指定してください。",
+  },
+  {
+    failure: "ipc",
+    notice:
+      "ファイルを開けませんでした。作業ツリーとテキストファイルを確認してください。",
+  },
+])(
+  "端末の位置を受け取れないときも作業を保ち、再実行できる（$failure）",
+  async ({ failure, notice }) => {
+    const { unmount } = await openTwoReviews();
+    vi.useRealTimers();
+    unmount();
+    const previousInvoke = window.grove.invoke;
+    const listener = deferred<() => void>();
+    window.grove.onDesktopOpen = (notify) => {
+      listener.resolve(notify);
+      return () => {};
+    };
+    const location = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+    const retry = { kind: "location", location };
+    const take = vi.fn().mockResolvedValue(undefined);
+    const invoke = vi
+      .spyOn(window.grove, "invoke")
+      .mockImplementation(async (method, ...args) => {
+        if (method === "takeDesktopOpen") return take();
+        if (method === "readWorktreeLocation")
+          return { content: "端末から開いた本文" };
+        return previousInvoke(method, ...args);
+      });
+    const { result } = renderHook(useWorkspace);
+    const notify = await listener.promise;
+    const review = { before: "original", after: "bravo-1" };
+    await waitFor(() =>
+      expect(result.current.canvas.preview).toMatchObject(review),
+    );
+    act(() => result.current.reportError("作業中の操作の失敗"));
+    take.mockImplementationOnce(async () => {
+      if (failure === "ipc") throw Error("受け取り失敗");
+      return { kind: failure };
+    });
+    await act(async () => notify());
+    await waitFor(() => expect(result.current.desktopOpenNotice).toBe(notice));
+    expect(result.current.id).toBe("bravo");
+    expect(result.current.editing).toBe(false);
+    expect(result.current.canvas.preview).toMatchObject(review);
+    expect(invoke.mock.calls.map(([method]) => method)).not.toContain(
+      "readWorktreeLocation",
+    );
+
+    expect(result.current.error).toBe("作業中の操作の失敗");
+    act(() => result.current.clearDesktopOpenNotice());
+    expect(result.current.desktopOpenNotice).toBe("");
+    expect(result.current.error).toBe("作業中の操作の失敗");
+
+    take.mockResolvedValueOnce(retry);
+    await act(async () => notify());
+    await waitFor(() =>
+      expect(result.current.canvas.preview?.after).toBe("端末から開いた本文"),
+    );
+    expect(result.current.id).toBe("alpha");
+  },
+);

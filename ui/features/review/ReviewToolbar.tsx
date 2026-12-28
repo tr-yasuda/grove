@@ -2,6 +2,7 @@ import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
+import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
 import { clock } from "../../shared/common.tsx";
@@ -151,6 +152,14 @@ export function ReviewToolbar({
       {!editing && (
         <div className="bar revisions">
           <GitCommitHorizontal />
+          {session && fromRevision && !target && (
+            <KustomizeReview
+              key={JSON.stringify([session, fromRevision])}
+              session={session}
+              base={fromRevision}
+              current={current}
+            />
+          )}
           <select
             aria-label={tr("比較元", "From")}
             value={old}
