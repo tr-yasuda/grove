@@ -1660,6 +1660,45 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
   ]);
 });
 
+it("FXML の保存版が変わっていたら再読み込みを案内し、元のエディターに留まる", async () => {
+  const { result, preview } = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "readWorktreeLocation") return undefined;
+      if (method === "readEditorText") return "<Pane/>";
+      return invoke(method, ...args);
+    },
+  );
+  const sourcePath = "order.fxml";
+  await act(async () => result.current.openView(true, sourcePath));
+  const report = vi.fn();
+  const version = "a".repeat(64);
+  await act(async () => {
+    expect(
+      await result.current.openWorktreeLocation(
+        {
+          session: "bravo",
+          path: "src/Order.java",
+          line: 2,
+          version,
+          sourceFile: { path: sourcePath, version },
+          fxmlScope: { controller: "Order", version },
+        },
+        undefined,
+        undefined,
+        report,
+      ),
+    ).toBe(false);
+  });
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("先に「変更を再読み込み」を押してください。"),
+  );
+  expect(result.current.current).toBe(sourcePath);
+  expect(preview()).toBe("<Pane/>");
+  expect(result.current.canvas.fileLocation).toBeUndefined();
+  expect(result.current.recentFiles).toEqual([sourcePath]);
+});
 it.each(["セッション", "比較元", "比較先", "受け取り待ち"] as const)(
   "端末から開く処理が終わる前に手動操作した場合に画面を保つ（%s）",
   async (manualSelection) => {
