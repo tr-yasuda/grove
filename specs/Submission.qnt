@@ -31,6 +31,16 @@ module Submission {
       Set(false,true).map(success =>
         List(returned, edited, success, returned and losePending, success and not(edited))
       ))).flatten().flatten().fold(List(), (rows,row) => rows.append(row))
+  // 送信中の記録と別の版を保存した場合、以前の受付で新しい版を消さない。
+  pure val recoveryCases = Set("current", "previous", "none").map(marker =>
+    Set(false, true).map(accepted => {
+      val expected = if (marker != "current") "draft"
+        else if (accepted) "cleared"
+        else "deliveryUnknown"
+      List(marker, if (accepted) "accepted" else "unconfirmed", expected)
+    })
+  ).flatten().fold(List(), (cases, row) => cases.append(row))
+
   pure def check(fault:str):ExplorationResult[State] =
     explore(initial, s => successors(s,fault), violations, explorationLimit)
   pure def decisions(states:Set[State]):List[List[bool]] =

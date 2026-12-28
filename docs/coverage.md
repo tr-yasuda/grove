@@ -16,7 +16,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
-| JavaScript                                    | 中核・部分対応 | [定義・参照](editor.md)、[循環比較](impact.md)       |
+| JavaScript                                    | 中核・部分対応 | [移動・改名・.if](editor.md)・[循環](impact.md)      |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js の例外停止と変数展開](node-run.md)          |
 | Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | Lombook Plugin                                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -48,7 +48,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.diagram                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.findusages.ml                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.flyway                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.flyway                           | 中核・部分対応 | 作業ツリー内で SQL マイグレーションを新規作成        |
 | com.intellij.gradle                           | 中核・部分対応 | モジュール別タスク、依存経路、採用版の調査           |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.groovy.scripting                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -72,7 +72,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.kubernetes                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバーの接続・構造ツリー](editor.md)          |
+| com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.mermaid                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.micronaut                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -102,7 +102,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.problemsView                     | 中核・部分対応 | 開いているファイルの問題と位置への移動               |
 | com.intellij.properties                       | 中核・部分対応 | Java 翻訳ファイルのキーと継承元を比較                |
 | com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.react                            | 中核・部分対応 | JSX の構造からタグとフラグメントに移動               |
+| com.intellij.react                            | 中核・部分対応 | [JSX の構造表示・React 属性補完](editor.md)          |
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -141,7 +141,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.java.aetherDependencyResolver.plugin | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.javascript.eslint                    | 中核・部分対応 | 未保存の JS・TS の ESLint 検査と修正差分の適用       |
 | intellij.ktor                                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.nextjs                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.nextjs                               | 中核・部分対応 | App Router のルート候補からソースを開く              |
 | intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |
 | intellij.vitejs                               | 中核・部分対応 | [Vite 8 の起動とプレビュー](design.md)               |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |

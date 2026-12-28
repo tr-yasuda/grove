@@ -56,12 +56,26 @@ export function Activity({
     sessionId = session.id;
   const viewingHistory = until !== undefined;
   const agent = session.provider === "claude" ? "Claude Code" : "Codex";
-  const { draft, setDraft, addToDraft, sending, send, failure } = useSubmission(
+  const {
+    draft,
+    setDraft,
+    addToDraft,
+    sending,
+    send,
+    failure,
+    draftSaveState,
+    draftUnavailable,
+    recoveryFailure,
+    conflictingDrafts,
+    retryRestore,
+    chooseDraft,
+  } = useSubmission(
     sessionId,
     detail.initialDraft?.id === sessionId
       ? detail.initialDraft.body
       : undefined,
   );
+  const restoringDraft = draftSaveState === "restoring";
   const activityViewport = useRef<HTMLDivElement>(null),
     followLatest = useRef(true);
   const savedScroll = useRef(0);
@@ -120,12 +134,17 @@ export function Activity({
 
   async function sendFromHere(
     kind: "prompt" | "review",
-    request: () => Promise<unknown>,
+    request: (submissionId?: string) => Promise<unknown>,
   ) {
     const submission = Symbol();
     pendingNavigation.current = submission;
     const sameView = () => pendingNavigation.current === submission;
-    const shouldFollow = await send(kind, request, sameView);
+    const shouldFollow = await send(
+      kind,
+      request,
+      sameView,
+      kind === "prompt" ? draft : undefined,
+    );
     if (!sameView()) return;
     pendingNavigation.current = undefined;
     if (!shouldFollow) return;
@@ -208,6 +227,7 @@ export function Activity({
   }, [events, until, filter, providerPanel]);
   async function submit() {
     if (
+      draftUnavailable ||
       !draft.trim() ||
       isRunning ||
       sending ||
@@ -215,8 +235,17 @@ export function Activity({
       detail.pendingOutcome
     )
       return;
-    await sendFromHere("prompt", () => call("run", sessionId, draft));
+    await sendFromHere("prompt", (submissionId) =>
+      submissionId
+        ? call("submitPrompt", sessionId, draft, submissionId)
+        : call("run", sessionId, draft),
+    );
   }
+  function restoreDraftChoice(text: string) {
+    chooseDraft(text);
+    prompt.current?.focus();
+  }
+
   function trackPosition(
     viewport: HTMLDivElement,
     bottom = viewport.scrollHeight - viewport.clientHeight,
@@ -238,12 +267,20 @@ export function Activity({
     setProviderPanel(provider);
   }
   function appendDraft(text: string, preserveReviewRecords = false) {
-    if (!addToDraft(text, preserveReviewRecords)) return false;
-    returnFocus.current = "prompt";
-    setProviderPanel(undefined);
-    setFilter("Activity");
-    page();
-    return true;
+    const request = Symbol();
+    pendingNavigation.current = request;
+    function finish(added: boolean) {
+      if (pendingNavigation.current !== request) return added;
+      pendingNavigation.current = undefined;
+      if (!added) return false;
+      returnFocus.current = "prompt";
+      setProviderPanel(undefined);
+      setFilter("Activity");
+      page();
+      return true;
+    }
+    const added = addToDraft(text, preserveReviewRecords);
+    return typeof added === "boolean" ? finish(added) : added.then(finish);
   }
 
   if (providerPanel === "gitlab")
@@ -256,7 +293,11 @@ export function Activity({
             returnFocus.current = "gitlab";
             setProviderPanel(undefined);
           }}
-          onDraft={(text) => appendDraft(text, true)}
+          onDraft={
+            draftUnavailable || sending
+              ? undefined
+              : (text) => appendDraft(text, true)
+          }
         />
       </Suspense>
     );
@@ -273,7 +314,7 @@ export function Activity({
             returnFocus.current = "github";
             setProviderPanel(undefined);
           }}
-          onDraft={appendDraft}
+          onDraft={draftUnavailable || sending ? undefined : appendDraft}
         />
       </Suspense>
     );
@@ -484,6 +525,91 @@ export function Activity({
         />
       )}
       {failure && <div role="alert">{failure}</div>}
+      {(draftSaveState === "readFailed" ||
+        draftSaveState === "receiptReadFailed") && (
+        <div role="alert">
+          {draftSaveState === "readFailed"
+            ? tr(
+                "保存済みの依頼文を読み込めませんでした。依頼欄に残っている本文はコピーできます。",
+                "Couldn't load the saved prompt. You can copy any text still shown in the prompt.",
+              )
+            : tr(
+                "前回の送信の受付記録を読み込めませんでした。",
+                "Couldn't read Grove’s acceptance record for the last prompt.",
+              )}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              retryRestore();
+              prompt.current?.focus();
+            }}
+          >
+            {tr("読み込みを再試行", "Retry loading")}
+          </button>
+        </div>
+      )}
+      {draftSaveState !== "readFailed" &&
+        draftSaveState !== "receiptReadFailed" &&
+        recoveryFailure && (
+          <div role="alert">
+            {tr(
+              "依頼の下書きの保存を確認できません。画面を離れる前に本文をコピーし、送信し直す前に履歴を確認してください。",
+              "Couldn't confirm this draft was saved. Copy the text before leaving and check the conversation before sending again.",
+            )}
+          </div>
+        )}
+      {draftSaveState === "deliveryUnknown" && (
+        <div className="grid gap-2 px-3 py-2" role="alert">
+          <p>
+            {tr(
+              "前回の依頼の受付記録が見つかりません。履歴を確認してから、下書きを戻すか破棄してください。",
+              "Grove has no acceptance record for the last prompt. Check the conversation before restoring or discarding it.",
+            )}
+          </p>
+          <button type="button" onClick={() => restoreDraftChoice(draft)}>
+            {tr("確認して下書きを戻す", "Restore after checking")}
+          </button>
+          <button type="button" onClick={() => restoreDraftChoice("")}>
+            {tr("下書きを破棄", "Discard draft")}
+          </button>
+        </div>
+      )}
+      {(draftSaveState === "conflict" ||
+        (draftSaveState === "deliveryUnknown" &&
+          conflictingDrafts.length > 0)) && (
+        <div className="grid gap-2 px-3 py-2">
+          <p>
+            {tr(
+              "保存内容が異なります。依頼欄に戻す本文を選んでください。",
+              "Saved drafts differ. Choose what to restore to the prompt.",
+            )}
+          </p>
+          {conflictingDrafts.map(({ source, text }) => {
+            const label =
+              source === "legacy"
+                ? tr("旧版で保存した本文", "Draft from the older version")
+                : tr("別の保存先に残った本文", "Draft from the other store");
+            return (
+              <div key={source}>
+                <textarea
+                  aria-label={label}
+                  className="w-full"
+                  rows={PROMPT_ROWS}
+                  readOnly
+                  value={text}
+                  placeholder={tr("空欄", "Empty")}
+                />
+                <button type="button" onClick={() => restoreDraftChoice(text)}>
+                  {label}
+                </button>
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => restoreDraftChoice(draft)}>
+            {tr("依頼欄に表示中の本文", "Draft shown in the prompt")}
+          </button>
+        </div>
+      )}
       <div className="composer">
         <textarea
           ref={prompt}
@@ -496,6 +622,13 @@ export function Activity({
             `Ask ${agent} to make a change…`,
           )}
           value={draft}
+          readOnly={draftUnavailable}
+          aria-busy={
+            restoringDraft ||
+            draftSaveState === "saving" ||
+            draftSaveState === "appending"
+          }
+          data-draft-save-state={draftSaveState}
           onChange={(inputEvent) => setDraft(inputEvent.target.value)}
           onKeyDown={(keyEvent) => {
             if (
@@ -537,6 +670,7 @@ export function Activity({
               type="button"
               className="primary"
               disabled={
+                draftUnavailable ||
                 !draft.trim() ||
                 sending ||
                 !!session.archived ||

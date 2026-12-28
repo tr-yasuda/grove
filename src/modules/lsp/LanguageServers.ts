@@ -78,6 +78,7 @@ type Run = {
   approval: Approval;
   peer?: StdioLanguageServer;
   vue?: VueTypeScript;
+  implementationProviders: { primary: boolean; companion: boolean };
   draining?: Promise<void>;
   stop?: Promise<boolean>;
   sync?: 1 | 2;
@@ -270,6 +271,7 @@ export class LanguageServers {
       lspVersion: 0,
       diagnosticRevision: 0,
       requests: new Map(),
+      implementationProviders: { primary: false, companion: false },
     };
     this.runs.set(id, run);
     const serverCwd = approval.angularProject?.cwd ?? approval.cwd;
@@ -323,6 +325,7 @@ export class LanguageServers {
       if (!peer || this.running(id) !== run) return run.status;
       const uri = pathToFileURL(serverCwd).href;
       const workspaceFolders = [{ uri, name: basename(serverCwd) }];
+      let companionImplementation = false;
       if (run.vue) {
         const support = await run.vue.initialize({
           rootUri: uri,
@@ -333,6 +336,7 @@ export class LanguageServers {
           this.fail(id, run, "vueTypeScriptUnsupported");
           return run.status;
         }
+        companionImplementation = support.features.includes("implementation");
       }
       const reply = await peer.request("initialize", {
         processId: process.pid,
@@ -345,6 +349,7 @@ export class LanguageServers {
             publishDiagnostics: { versionSupport: true },
             completion: { completionItem: { snippetSupport: !!run.vue } },
             hover: { contentFormat: ["plaintext"] },
+            implementation: { linkSupport: true },
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
               symbolKind: { valueSet: documentSymbolKinds },
@@ -383,10 +388,17 @@ export class LanguageServers {
         peer.notify("initialized", {});
         run.sync = support.sync;
         run.save = support.save;
+        run.implementationProviders = {
+          primary: support.features.includes("implementation"),
+          companion: companionImplementation,
+        };
         run.status = {
           ...run.status,
           state: "connected",
-          features: support.features,
+          features:
+            companionImplementation && !run.implementationProviders.primary
+              ? [...support.features, "implementation"]
+              : support.features,
         };
       }
     } catch (error) {
@@ -871,18 +883,21 @@ export class LanguageServers {
     const signal = cancellation
       ? AbortSignal.any([doc.controller.signal, cancellation])
       : doc.controller.signal;
-    const primaryReply = peer
-      .request(`textDocument/${feature}`, params, signal)
-      .then((reply) => ({
-        reply,
-        items:
-          feature === "completion"
-            ? completions(reply, doc.lines, query.position, !!run.vue)
-            : undefined,
-      }));
+    const primaryReply =
+      feature === "implementation" && !run.implementationProviders.primary
+        ? undefined
+        : peer
+            .request(`textDocument/${feature}`, params, signal)
+            .then((reply) => ({
+              reply,
+              items:
+                feature === "completion"
+                  ? completions(reply, doc.lines, query.position, !!run.vue)
+                  : undefined,
+            }));
     const hasVueCompletion =
       run.vue && feature === "completion"
-        ? primaryReply.then(
+        ? primaryReply?.then(
             ({ items }) => Boolean(items?.length),
             () => false,
           )
@@ -897,7 +912,7 @@ export class LanguageServers {
     const reply = response?.reply;
     const semantic =
       typescript.status === "fulfilled" ? typescript.value : undefined;
-    if (primary.status === "rejected" && semantic === undefined)
+    if (response === undefined && semantic === undefined)
       return { kind: current() ? "failed" : "stale" };
     if (!current()) return { kind: "stale" };
     try {
@@ -1010,10 +1025,28 @@ export class LanguageServers {
       return { kind: "stale" };
     }
     if (!current()) return { kind: "stale" };
+    const incompleteImplementation =
+      feature === "implementation" &&
+      ((run.implementationProviders.primary && response === undefined) ||
+        (run.implementationProviders.companion && semantic === undefined));
+    if (incompleteImplementation && !targets.length) return { kind: "failed" };
     return {
       kind: feature,
-      targets,
-      excluded: parsed.excluded || targets.length !== parsed.targets.length,
+      targets:
+        feature === "implementation"
+          ? [
+              ...new Map(
+                targets.map((target) => [
+                  JSON.stringify([target.path, target.range.start]),
+                  target,
+                ]),
+              ).values(),
+            ]
+          : targets,
+      excluded:
+        incompleteImplementation ||
+        parsed.excluded ||
+        targets.length !== parsed.targets.length,
       ...(changed && { changed }),
     };
   }

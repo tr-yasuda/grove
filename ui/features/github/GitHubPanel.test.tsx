@@ -47,13 +47,14 @@ function renderPanel(
   invoke: ReturnType<typeof vi.fn>,
   onDraft = vi.fn(),
   onCreated = vi.fn(),
+  canAppend = true,
 ) {
   vi.stubGlobal("grove", { invoke });
   return render(
     <GitHubPanel
       session={session}
       onClose={vi.fn()}
-      onDraft={onDraft}
+      onDraft={canAppend ? onDraft : undefined}
       onCreated={onCreated}
     />,
   );
@@ -240,7 +241,7 @@ it("選択中のリポジトリの URL から PR を開き、確認した版で�
   );
 });
 
-it("差分と一致するスレッドの行と内容を依頼欄へ渡す", async () => {
+async function openReviewedFiles(canAppend: boolean) {
   const invoke = vi
     .fn()
     .mockResolvedValueOnce({ repositories: ["owner/repo"] })
@@ -296,16 +297,23 @@ it("差分と一致するスレッドの行と内容を依頼欄へ渡す", asyn
       incomplete: false,
     });
   const onDraft = vi.fn();
-  renderPanel(invoke, onDraft);
+  renderPanel(invoke, onDraft, vi.fn(), canAppend);
   fireEvent.click(
     await screen.findByRole("button", { name: /#42 Update settings/ }),
   );
   fireEvent.click(
     await screen.findByRole("checkbox", { name: /settings\.ts.*1/ }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "修正依頼の下書きに追加" }),
-  );
+  const append = screen.getByRole<HTMLButtonElement>("button", {
+    name: "修正依頼の下書きに追加",
+  });
+  return { invoke, onDraft, append };
+}
+
+it("差分と一致するスレッドの行と内容を依頼欄へ渡す", async () => {
+  const { invoke, onDraft, append } = await openReviewedFiles(true);
+  expect(append.disabled).toBe(false);
+  fireEvent.click(append);
   expect(onDraft).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining("settings.ts:1 (RIGHT)"),
   );
@@ -320,6 +328,13 @@ it("差分と一致するスレッドの行と内容を依頼欄へ渡す", asyn
     42,
     "session-a",
   );
+});
+
+it("依頼欄への追記ができない間も差分と指摘を閲覧できる", async () => {
+  const { onDraft, append } = await openReviewedFiles(false);
+  expect(append.disabled).toBe(true);
+  fireEvent.click(append);
+  expect(onDraft).not.toHaveBeenCalled();
 });
 
 it("Actions の再実行は対象の版と試行回数を確認してから送る", async () => {

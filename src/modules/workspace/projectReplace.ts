@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Stats } from "node:fs";
+import { constants, type Stats } from "node:fs";
+import { access } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { Store } from "../../store.ts";
 import { logger } from "../../platform/logger.ts";
 import { fileTextVersion } from "../editor/location.ts";
@@ -16,9 +18,16 @@ import {
   prepareReplacement,
   readReplacementFile,
   staleReplacement,
+  StaleReplacement,
   type PlannedReplacement,
   type TextReplacementRequest,
 } from "./replacementPlan.ts";
+import {
+  assertRenameSnapshot,
+  prepareSymbolRename,
+  symbolRenameInventory,
+  type SymbolRenameRequest,
+} from "./symbolRenamePlan.ts";
 import {
   beginReplacement,
   markReplacementFile,
@@ -49,8 +58,15 @@ type BatchResult = {
 };
 export type ReplacementResult = BatchResult & { previous?: BatchResult };
 
+class RenameNotStarted extends Error {}
+
 export class ProjectReplace {
-  private preview?: { id: string; key: string; files: PlannedReplacement[] };
+  private preview?: {
+    id: string;
+    key: string;
+    files: PlannedReplacement[];
+    rename?: SymbolRenameRequest;
+  };
   private previewRequest = 0;
   private readonly store: Store;
   private readonly busy: (id: string) => boolean;
@@ -219,28 +235,38 @@ export class ProjectReplace {
     return result;
   }
 
-  readonly api = {
-    previewTextReplacement: (id: string, input: TextReplacementRequest) => {
-      this.resetPreview();
-      const request = this.previewRequest;
-      return this.locked(id, async (cwd) => {
-        this.available(id);
-        const files = await prepareReplacement(cwd, input);
-        if (request !== this.previewRequest) throw staleReplacement();
-        const key = randomUUID();
-        this.preview = { id, key, files };
-        return {
-          key,
-          files: files.map(({ path, changes }) => ({ path, changes })),
-        };
-      });
-    },
+  private review(
+    id: string,
+    prepare: (cwd: string) => Promise<PlannedReplacement[]>,
+    rename?: SymbolRenameRequest,
+  ) {
+    this.resetPreview();
+    const request = this.previewRequest;
+    return this.locked(id, async (cwd) => {
+      this.available(id);
+      const files = await prepare(cwd);
+      if (request !== this.previewRequest) throw staleReplacement();
+      const key = randomUUID();
+      this.preview = { id, key, files, rename };
+      return {
+        key,
+        files: files.map(({ path, changes }) => ({ path, changes })),
+      };
+    });
+  }
 
-    applyTextReplacement: (id: string, key: string) =>
-      this.locked(id, async (cwd, checkOwner) => {
+  private async apply(id: string, key: string, rename: boolean) {
+    let journaled = false;
+    try {
+      return await this.locked(id, async (cwd, checkOwner) => {
         this.available(id);
         const plan = this.preview;
-        if (plan?.id !== id || plan.key !== key) throw staleReplacement();
+        if (
+          plan?.id !== id ||
+          plan.key !== key ||
+          Boolean(plan.rename) !== rename
+        )
+          throw staleReplacement();
         this.resetPreview();
         await assertSearchScope(
           cwd,
@@ -254,6 +280,13 @@ export class ProjectReplace {
             current.content !== before
           )
             throw staleReplacement(path);
+          if (plan.rename) {
+            const target = join(cwd, path);
+            await Promise.all([
+              access(target, constants.W_OK),
+              access(dirname(target), constants.W_OK | constants.X_OK),
+            ]);
+          }
           originals.push(current.stat);
         }
         const previous = await this.status(cwd, id);
@@ -262,8 +295,10 @@ export class ProjectReplace {
             ({ restoreKey, backupKey }) => !!(restoreKey || backupKey),
           ),
         );
+        if (plan.rename) await assertRenameSnapshot(cwd, plan.rename);
         this.available(id);
         beginReplacement(this.store, id, key, plan.files, recoverable?.key);
+        journaled = true;
         const batch = replacementHistory(this.store, id)[0];
         const staging = await createReplacementStaging(cwd);
         recordStaging(this.store, key, staging);
@@ -291,7 +326,44 @@ export class ProjectReplace {
           }
         }
         return this.result(cwd, id, key, stopped);
-      }),
+      });
+    } catch (error) {
+      if (rename && !journaled && !(error instanceof StaleReplacement)) {
+        if (this.preview?.id === id && this.preview.key === key)
+          this.resetPreview();
+        throw new RenameNotStarted();
+      }
+      throw error;
+    }
+  }
+
+  readonly api = {
+    symbolRenameInventory: (id: string) =>
+      this.locked(id, symbolRenameInventory),
+
+    previewSymbolRename: (id: string, input: SymbolRenameRequest) =>
+      this.review(id, (cwd) => prepareSymbolRename(cwd, input), input),
+
+    previewTextReplacement: (id: string, input: TextReplacementRequest) =>
+      this.review(id, (cwd) => prepareReplacement(cwd, input)),
+
+    applyTextReplacement: (id: string, key: string) =>
+      this.apply(id, key, false),
+
+    applySymbolRename: async (id: string, key: string) => {
+      try {
+        return {
+          status: "recorded" as const,
+          result: await this.apply(id, key, true),
+        };
+      } catch (error) {
+        if (error instanceof StaleReplacement)
+          return { status: "stale" as const };
+        if (error instanceof RenameNotStarted)
+          return { status: "notStarted" as const };
+        throw error;
+      }
+    },
 
     cancelTextReplacementPreview: (id: string, key: string) => {
       if (this.preview?.id === id && this.preview.key === key)
