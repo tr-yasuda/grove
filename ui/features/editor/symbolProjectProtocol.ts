@@ -28,6 +28,7 @@ export type SymbolProjectRequest = {
 } & (
   | { lookup: "definition" | "references"; offset: number }
   | { lookup: "diagnostics" }
+  | { lookup: "jsxAttributes"; offset: number }
 );
 
 export type ProjectDiagnostic = {
@@ -38,6 +39,14 @@ export type ProjectDiagnostic = {
   length?: number;
   unnecessary?: boolean;
   deprecated?: boolean;
+};
+
+export type JsxAttributeCompletion = {
+  name: string;
+  detail: string;
+  documentation: string;
+  sortText: string;
+  replacementSpan?: { start: number; length: number };
 };
 
 export type SymbolLocation = {
@@ -62,6 +71,13 @@ export type SymbolProjectResult =
       sources: SymbolSourceVersion[];
       missingSources: readonly string[];
       diagnostics: ProjectDiagnostic[];
+    }
+  | {
+      status: "jsxAttributes";
+      versions: SymbolConfigVersion[];
+      sources: SymbolSourceVersion[];
+      missingSources: readonly string[];
+      completions: JsxAttributeCompletion[];
     }
   | ((
       | { status: "invalidConfig"; path: string }

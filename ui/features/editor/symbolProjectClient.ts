@@ -56,7 +56,8 @@ export function createSymbolProjectRunner() {
       reset();
     const reuse = Boolean(worker);
     const configs = new Map<string, SymbolReadReply>();
-    if (!worker) {
+    // The JSX worker checks the cursor's syntax before probing the worktree.
+    if (!worker && request.lookup !== "jsxAttributes") {
       const parents = [...parentDirectories(request.path).reverse(), ""];
       for (const parent of parents) {
         signal.throwIfAborted();
@@ -122,6 +123,7 @@ export function createSymbolProjectRunner() {
       reset();
       if (
         completed.status === "complete" ||
+        completed.status === "jsxAttributes" ||
         completed.status === "unconfigured"
       )
         return completed;
