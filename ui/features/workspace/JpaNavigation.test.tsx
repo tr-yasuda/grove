@@ -81,7 +81,6 @@ async function openFile(
   source: string,
   reply: Window["grove"]["invoke"],
 ) {
-  localStorage.setItem("current", JSON.stringify(billingWorkspaceId));
   localStorage.setItem("selected", JSON.stringify(path));
   localStorage.setItem("editing", "true");
   const invoke = vi.fn<Window["grove"]["invoke"]>(
