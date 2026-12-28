@@ -36,7 +36,7 @@ vi.mock("../editor/validate.worker.ts?worker", () => ({
   },
 }));
 
-const session = "billing";
+const billingWorkspaceId = "billing";
 const xmlPath = "active/resources/orm.xml";
 const javaPath = "active/src/store/Order.java";
 const duplicatePath = "archive/src/store/Order.java";
@@ -81,14 +81,14 @@ async function openFile(
   source: string,
   reply: Window["grove"]["invoke"],
 ) {
-  localStorage.setItem("current", JSON.stringify(session));
+  localStorage.setItem("current", JSON.stringify(billingWorkspaceId));
   localStorage.setItem("selected", JSON.stringify(path));
   localStorage.setItem("editing", "true");
   const invoke = vi.fn<Window["grove"]["invoke"]>(
     async (operation, ...args) => {
       switch (operation) {
         case "list":
-          return [{ id: session, base: "head", state: "completed" }];
+          return [{ id: billingWorkspaceId, base: "head", state: "completed" }];
         case "detail":
           return { events: [], asks: [], notes: [], points: [] };
         case "inspect":
@@ -99,7 +99,7 @@ async function openFile(
             trees: [],
           };
         case "read":
-          if (args[0] === session && args[1] === path) return source;
+          if (args[0] === billingWorkspaceId && args[1] === path) return source;
           throw Error("編集中のファイルと異なるパスを読み込みました。");
         case "changes":
           return [];
@@ -383,14 +383,14 @@ it("XML の同名候補をパスで区別し、移動先を読み込めなかっ
   expectCurrentFile(xmlPath, xml);
   expect(activeEditor().getPosition()).toEqual(xmlPosition);
   expect(readLocation.mock.calls).toEqual([
-    [{ session, ...archiveLocation }],
-    [{ session, ...archiveLocation }],
+    [{ session: billingWorkspaceId, ...archiveLocation }],
+    [{ session: billingWorkspaceId, ...archiveLocation }],
   ]);
 
   click("作業ツリーを検索");
   expect(invoke).toHaveBeenCalledWith(
     "searchJpaDeclarations",
-    session,
+    billingWorkspaceId,
     expect.any(String),
     { path: xmlPath, source: xml, directory: undefined },
   );
@@ -401,7 +401,7 @@ it("XML の同名候補をパスで区別し、移動先を読み込めなかっ
   await waitFor(() => expectCurrentFile(duplicatePath, updatedArchiveJava));
   expectPosition(4, 1);
   expect(readLocation).toHaveBeenLastCalledWith({
-    session,
+    session: billingWorkspaceId,
     ...updatedArchiveLocation,
   });
   expect(screen.queryByRole("region", { name: title })).toBeNull();
@@ -446,7 +446,7 @@ it("Java の移動先を読み込み中に XML を追記すると、追記を残
   const candidate = `${duplicatePath} （3 行）`;
   click(candidate);
   expect(readLocation).toHaveBeenCalledExactlyOnceWith({
-    session,
+    session: billingWorkspaceId,
     ...archiveLocation,
   });
   prepend(prefix);
@@ -469,11 +469,17 @@ it("Java の移動先を読み込み中に XML を追記すると、追記を残
 
   click("保存");
   await screen.findByText("保存済み");
-  expect(invoke).toHaveBeenCalledWith("write", session, xmlPath, xml, draft);
+  expect(invoke).toHaveBeenCalledWith(
+    "write",
+    billingWorkspaceId,
+    xmlPath,
+    xml,
+    draft,
+  );
   click("作業ツリーを検索");
   expect(invoke).toHaveBeenCalledWith(
     "searchJpaDeclarations",
-    session,
+    billingWorkspaceId,
     expect.any(String),
     {
       path: xmlPath,
@@ -524,12 +530,12 @@ it("Java を解析できない場合も、検索範囲を修正して XML の宣
   ).toBeTruthy();
   expect(search.mock.calls).toEqual([
     [
-      session,
+      billingWorkspaceId,
       expect.any(String),
       { path, directory: "missing", source: undefined },
     ],
     [
-      session,
+      billingWorkspaceId,
       expect.any(String),
       { path, directory: "active", source: undefined },
     ],
@@ -549,7 +555,7 @@ it("Java を解析できない場合も、検索範囲を修正して XML の宣
   click(/store\.Order.*orm\.xml/);
   await waitFor(() => expectCurrentFile(xmlPath, xml));
   expect(invoke).toHaveBeenCalledWith("readWorktreeLocation", {
-    session,
+    session: billingWorkspaceId,
     path: xmlPath,
     line: 2,
     version: version(xml),
