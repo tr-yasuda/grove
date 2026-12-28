@@ -655,6 +655,7 @@ function App() {
               session={id}
               expanded={viteSession === id}
               onRunningSession={setRunningViteSession}
+              openException={(request) => void openWorktreeLocation(request)}
             />
           )}
           <ActivePlugins value={plugins.extensions}>

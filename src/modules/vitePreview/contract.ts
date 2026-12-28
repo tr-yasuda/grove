@@ -1,3 +1,5 @@
+import type { PreviewSourceLocation } from "./exceptionSource.ts";
+
 export type VitePreviewPhase =
   | "idle"
   | "starting"
@@ -29,6 +31,7 @@ export type VitePreviewFailure =
   | "busy"
   | "startup"
   | "exited"
+  | "socketTimeout"
   | "renderer"
   | "cleanup";
 
@@ -45,10 +48,31 @@ export type VitePreviewStatus = {
   phase: VitePreviewPhase;
   page?: "loading" | "shown" | "failed";
   exceptions: number;
+  exceptionSource?: "checking" | "available" | "changed" | "unavailable";
   httpErrors: number;
   lastHttpStatus?: number;
   failure?: VitePreviewFailure;
 };
+
+export type VitePreviewExceptionRequest = {
+  session: string;
+  previewRun: string;
+  exception: number;
+};
+
+export function canReadVitePreviewException({
+  phase,
+  runMatches,
+  exceptionMatches,
+  currentSource,
+}: {
+  phase: VitePreviewPhase;
+  runMatches: boolean;
+  exceptionMatches: boolean;
+  currentSource: boolean;
+}) {
+  return phase === "ready" && runMatches && exceptionMatches && currentSource;
+}
 
 export type VitePreviewApi = {
   prepareVitePreview: (
@@ -60,6 +84,14 @@ export type VitePreviewApi = {
     token: string,
   ) => VitePreviewStatus | { kind: VitePreviewFailure };
   vitePreviewStatus: (session: string) => VitePreviewStatus | undefined;
+  readVitePreviewException: (
+    session: string,
+    run: string,
+    exception: number,
+  ) => Promise<
+    | { location: PreviewSourceLocation & { session: string }; content: string }
+    | undefined
+  >;
   reloadVitePreview: (session: string, run: string) => boolean;
   stopVitePreview: (session: string, run: string) => void;
 };

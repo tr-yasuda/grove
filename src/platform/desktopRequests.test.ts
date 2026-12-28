@@ -25,6 +25,7 @@ const handlers = {
   cancelVitePreviewApproval: vi.fn(),
   startVitePreview: vi.fn(() => ({ kind: "unavailable" as const })),
   vitePreviewStatus: vi.fn(),
+  readVitePreviewException: vi.fn(),
   reloadVitePreview: vi.fn(() => false),
   stopVitePreview: vi.fn(),
   flushDraftStorage: vi.fn(),
@@ -65,6 +66,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelVitePreviewApproval: [sessionId, "bad"],
     startVitePreview: [sessionId, "bad"],
     vitePreviewStatus: [],
+    readVitePreviewException: [sessionId, sessionId, 0],
     reloadVitePreview: [sessionId, 5173],
     stopVitePreview: [sessionId, "bad"],
     prepareNodeRun: [

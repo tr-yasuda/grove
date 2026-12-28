@@ -220,6 +220,7 @@ const requestSchemas = {
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),
   vitePreviewStatus: sessionRequest,
+  readVitePreviewException: z.tuple([sessionId, z.uuid(), z.int().positive()]),
   reloadVitePreview: z.tuple([sessionId, z.uuid()]),
   stopVitePreview: z.tuple([sessionId, z.uuid()]),
   analyzeJfr: z.tuple([sessionId, checkoutPath, z.uuid()]),
