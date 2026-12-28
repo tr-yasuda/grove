@@ -105,6 +105,7 @@ export async function start() {
     service.resetHttpRequests();
     void service.resetHttpMocks();
     service.resetReplacementPreview();
+    service.resetCherryPickPreview();
     service.resetGradleConfirmation();
     service.cancelReviewCoverage();
     service.cancelComposeRequests();
@@ -119,6 +120,7 @@ export async function start() {
     reloadRenderer: () => {
       service.resetGradleConfirmation();
       service.cancelReviewCoverage();
+      service.resetCherryPickPreview();
       return win.loadURL(url);
     },
     setDialogLanguage: (locale: "en" | "ja") => {
@@ -148,6 +150,8 @@ export async function start() {
         key === "previewTaskRerun" ||
         key === "previewGradleDependencies" ||
         key === "forkSession" ||
+        key === "applyCherryPick" ||
+        key === "previewCherryPick" ||
         key === "recoverSession" ||
         key === "githubCreate" ||
         key === "githubExecute" ||

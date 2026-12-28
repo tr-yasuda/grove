@@ -40,6 +40,9 @@ type Comparison = Awaited<ReturnType<Api["gitRevisionComparison"]>>;
 const before = "a".repeat(40);
 const after = "b".repeat(40);
 const props = {
+  sessionName: "Release",
+  openSession: vi.fn(),
+  openRecovery: vi.fn(),
   session: "release",
   base: before,
   repository: "/repos/release",
@@ -244,6 +247,9 @@ it("比較中に閉じて別の作業先を開いても、先の比較結果が�
   render(
     <GitRevisionComparison
       session="topic"
+      sessionName="Topic"
+      openSession={vi.fn()}
+      openRecovery={vi.fn()}
       base={after}
       repository="/repos/topic"
       close={vi.fn()}
