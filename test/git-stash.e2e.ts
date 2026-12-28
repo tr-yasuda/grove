@@ -150,6 +150,50 @@ try {
       .locator(".work .modified .view-lines")
       .getByText("review session billing rule", { exact: true })
       .waitFor();
+    await page.getByRole("button", { name: /^作成する側/ }).click();
+    await page
+      .locator('button[aria-current="true"]')
+      .filter({ hasText: "作成する側" })
+      .waitFor();
+    await page.getByRole("button", { name: /^確認する側/ }).click();
+    await page
+      .locator(".work .modified .view-lines")
+      .getByText("review session billing rule", { exact: true })
+      .waitFor();
+    const viewport = page.viewportSize();
+    assert(viewport);
+    await page.setViewportSize({ width: 780, height: viewport.height });
+    const heading = page
+      .locator(".work .tabs")
+      .getByText(language("レビュー", "Review"), { exact: true });
+    assert(
+      await heading.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const bounds = element.closest(".tabs")?.getBoundingClientRect();
+        const lines = range.getClientRects();
+        return (
+          bounds &&
+          lines.length === 1 &&
+          lines[0].top >= bounds.top &&
+          lines[0].bottom <= bounds.bottom
+        );
+      }),
+    );
+    const currentFile = page
+      .locator(".work .tabs")
+      .getByText(file, { exact: true });
+    assert(
+      await currentFile.evaluate(
+        (element) =>
+          element.clientWidth > 0 && element.scrollWidth <= element.clientWidth,
+      ),
+    );
+    if (screenshots)
+      await page.screenshot({
+        path: join(screenshots, `toolbar-${runtime}.png`),
+      });
+    await page.setViewportSize(viewport);
     const from = page.getByRole("combobox", {
       name: language("比較元", "From"),
       exact: true,
