@@ -971,7 +971,8 @@ it("Quint のビルド操作から選んだセッションの定義を開き、�
     [worktree],
     async (method) => {
       if (method === "jobs") return [];
-      if (method === "read") throw Error("Quint の定義を読み取れません");
+      if (method === "readEditorText")
+        throw Error("Quint の定義を読み取れません");
       throw Error(method);
     },
     { ...detachedHead, files: [spec] },
@@ -993,7 +994,7 @@ it("Quint のビルド操作から選んだセッションの定義を開き、�
     "Error: Quint の定義を読み取れません",
   );
   expect(failure.getAttribute("role")).toBe("alert");
-  expect(invoke).toHaveBeenCalledWith("read", worktree.id, spec);
+  expect(invoke).toHaveBeenCalledWith("readEditorText", worktree.id, spec);
 });
 
 it("別の同名セッションへ移動してもブックマークの保存失敗を元の作業先付きで知らせる", async () => {

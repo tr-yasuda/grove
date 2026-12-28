@@ -276,6 +276,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     runPrettier: [sessionId, "src/app.js", "invalid", "private source"],
     cancelPrettier: [sessionId, "invalid"],
     read: [sessionId, "../secret"],
+    readEditorText: [sessionId, "../secret"],
+    readWithEncoding: [sessionId, "../secret", "utf-16"],
     dependencyType: [sessionId, "../source.ts", { source: "", offset: 0 }],
     readSymbolConfig: [sessionId, "../tsconfig.json"],
     readSymbolSource: [sessionId, "../source.ts"],
@@ -487,6 +489,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     prepareStylelint: invalidPath,
     read: invalidPath,
+    readEditorText: invalidPath,
+    readWithEncoding: invalidPath,
     angularRelatedFiles: invalidPath,
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
@@ -644,4 +648,23 @@ it("Vite の起動確認を対象のセッションに渡す", async () => {
     dispatchDesktopRequest(handlers, "prepareVitePreview", [sessionId]),
   ).resolves.toEqual({ kind: "unavailable" });
   expect(handlers.prepareVitePreview).toHaveBeenCalledWith(sessionId);
+});
+
+it("文字コードを指定する読み込みは対応する文字コードと作業ツリー内のパスを渡す", async () => {
+  const read = vi.spyOn(handlers, "readWithEncoding").mockResolvedValue("日本");
+  for (const encoding of ["utf-16", "shift_jis"] as const) {
+    const request = [sessionId, "manual.txt", encoding];
+    await expect(
+      dispatchDesktopRequest(handlers, "readWithEncoding", request),
+    ).resolves.toBe("日本");
+    expect(read).toHaveBeenLastCalledWith(...request);
+  }
+  expect(() =>
+    dispatchDesktopRequest(handlers, "readWithEncoding", [
+      sessionId,
+      "manual.txt",
+      "iso-8859-1",
+    ]),
+  ).toThrow(errorWithMessage("引数が不正です（readWithEncoding）。"));
+  expect(read).toHaveBeenCalledTimes(2);
 });
