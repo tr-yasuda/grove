@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -175,12 +176,17 @@ test("比較前または比較後に置換参照を見つけると新規作業�
   assert.deepEqual(await service.api.applyCherryPick(session.id, token), {
     status: "replacements",
   });
+  const blockedToken = randomUUID();
   const replacement = await service.api.previewCherryPick(
     session.id,
     "refs/heads/incoming",
-    randomUUID(),
+    blockedToken,
   );
   assert.deepEqual(replacement, { status: "replacements" });
+  await assert.rejects(
+    service.api.applyCherryPick(session.id, blockedToken),
+    /比較をやり直して/,
+  );
   assert.deepEqual(service.api.pendingSessions(), []);
   assert.equal(service.api.list().length, 1);
   assert.equal(git("replace", "--list"), base);
@@ -228,4 +234,63 @@ test("比較後に Git が別の親を使うようになったら開始点を保
   assert.equal(gitAt(result.session.cwd, "rev-parse", "HEAD"), base);
   assert.equal(gitAt(result.session.cwd, "status", "--porcelain"), "");
   await assert.rejects(fixture.preview(), /親が1つ/);
+});
+
+test("新規作業ツリーの作成中に置換参照が追加されたら、比較した内容の取り込みを停止する", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createCherryPickFixture();
+  onTestFinished(fixture.close);
+  const { git, gitAt, repo, session, base, incoming, parent, service } =
+    fixture;
+  const { token } = await fixture.preview();
+  const hooks = join(repo, ".git/hooks");
+  await mkdir(hooks, { recursive: true });
+  git("config", "core.hooksPath", hooks);
+  await writeFile(
+    join(hooks, "post-checkout"),
+    `#!/bin/sh\ngit replace ${incoming} ${parent}\n`,
+    { mode: 0o755 },
+  );
+
+  const result = await service.api.applyCherryPick(session.id, token);
+
+  assert.equal(git("replace", "--list"), incoming);
+  assert.equal(result.status, "stopped");
+  assert.ok("session" in result);
+  assert.equal(gitAt(result.session.cwd, "rev-parse", "HEAD"), base);
+  assert.equal(gitAt(result.session.cwd, "status", "--porcelain"), "");
+  assert.equal(
+    await readFile(join(result.session.cwd, "rates.txt"), "utf8"),
+    "Base\n",
+  );
+  assert.equal(gitAt(session.cwd, "rev-parse", "HEAD"), base);
+});
+
+test("ヘッダーと本文の区切りがないコミットの比較と取り込みを拒否する", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createCherryPickFixture();
+  onTestFinished(fixture.close);
+  const { git, incoming, repo, service, session } = fixture;
+  const commit = git("cat-file", "commit", incoming);
+  const [header] = commit.split("\n\n");
+  const malformed = execFileSync(
+    "git",
+    ["hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+    { cwd: repo, encoding: "utf8", input: header + "\n" },
+  ).trim();
+  assert.equal(
+    git("rev-parse", "--verify", malformed + "^{commit}"),
+    malformed,
+  );
+  const { token } = await fixture.preview();
+
+  await assert.rejects(fixture.preview(malformed), /コミットヘッダーが無効/);
+  await assert.rejects(
+    service.api.applyCherryPick(session.id, token),
+    /比較をやり直して/,
+  );
+  assert.equal(service.api.list().length, 1);
+  assert.deepEqual(service.api.pendingSessions(), []);
 });
