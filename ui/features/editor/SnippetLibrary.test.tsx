@@ -18,7 +18,11 @@ import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { options } from "./monaco.ts";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { SnippetLibrary } from "./SnippetLibrary.tsx";
-import { profileSnippets } from "./snippetStorage.ts";
+import {
+  importProfileSnippets,
+  profileSnippets,
+  type Snippet,
+} from "./snippetStorage.ts";
 
 type TestRequest = { result?: unknown; onsuccess?: () => void };
 type TestTransaction = {
@@ -203,6 +207,352 @@ function fillDraft(name: string, body: string) {
 function button(name: string) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
+
+it("選択した定型コードだけを Grove JSON v1 として持ち出せる", async () => {
+  const body = 'if ({{1:test}}) {\n\treturn "$CLIPBOARD";\n}{{0}}';
+  snippetDatabase([
+    { name: "check", body },
+    { name: "private", body: "this remains local" },
+  ]);
+  render(
+    <SnippetLibrary>
+      <CodeEditor />
+    </SnippetLibrary>,
+  );
+  const manager = openManager();
+  await manager.findByRole("button", { name: "編集 · check" });
+  const share = manager.getByRole("button", { name: "共有する" });
+  act(() => share.focus());
+  fireEvent.click(share);
+  const sharing = within(
+    screen.getByRole("dialog", { name: "定型コードを共有" }),
+  );
+  const pick = await sharing.findByRole("checkbox", { name: "check" });
+  expect(sharing.queryByRole("textbox", { name: "共有用 JSON" })).toBeNull();
+  fireEvent.click(pick);
+  const output = sharing.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "共有用 JSON",
+  });
+  expect(output.readOnly).toBe(true);
+  act(() => output.focus());
+  expect(output.selectionStart).toBe(0);
+  expect(output.selectionEnd).toBe(output.value.length);
+  expect(JSON.parse(output.value)).toEqual({
+    format: "grove-snippets",
+    version: 1,
+    snippets: [{ name: "check", body }],
+  });
+  fireEvent.click(pick);
+  expect(sharing.queryByRole("textbox", { name: "共有用 JSON" })).toBeNull();
+  fireEvent.click(sharing.getByText("閉じる", { selector: "button" }));
+  expect(screen.queryByRole("dialog", { name: "定型コードを共有" })).toBeNull();
+  expect(document.activeElement).toBe(share);
+});
+
+it("共有画面を開くと、別画面で変更や削除された登録を読み直す", async () => {
+  const edited = { name: "edited", body: "old body" };
+  const deleted = { name: "deleted", body: "removed body" };
+  const latest = { name: "edited", body: "new body" };
+  snippetDatabase([deleted, edited]);
+  render(
+    <SnippetLibrary>
+      <CodeEditor />
+    </SnippetLibrary>,
+  );
+  const manager = openManager();
+  await manager.findByRole("button", { name: "編集 · deleted" });
+  await profileSnippets({ previous: edited, next: latest });
+  await profileSnippets({ previous: deleted });
+  fireEvent.click(manager.getByRole("button", { name: "共有する" }));
+  const sharing = within(
+    screen.getByRole("dialog", { name: "定型コードを共有" }),
+  );
+  fireEvent.click(await sharing.findByRole("checkbox", { name: "edited" }));
+  expect(sharing.queryByRole("checkbox", { name: "deleted" })).toBeNull();
+  const output = sharing.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "共有用 JSON",
+  });
+  expect(JSON.parse(output.value)).toEqual({
+    format: "grove-snippets",
+    version: 1,
+    snippets: [latest],
+  });
+});
+
+it("共有元の読み込みに失敗すると古い内容を表示せず、再試行できる", async () => {
+  const entry = { name: "stale", body: "before deletion" };
+  const storage = snippetDatabase([entry]);
+  render(
+    <SnippetLibrary>
+      <CodeEditor />
+    </SnippetLibrary>,
+  );
+  const manager = openManager();
+  await manager.findByRole("button", { name: "編集 · stale" });
+  await profileSnippets({ previous: entry });
+  storage.setDenied(true);
+  fireEvent.click(manager.getByRole("button", { name: "共有する" }));
+  const sharing = within(
+    screen.getByRole("dialog", { name: "定型コードを共有" }),
+  );
+  expect((await sharing.findByRole("alert")).textContent).toMatch(
+    /読み込めませんでした/,
+  );
+  expect(sharing.queryByRole("checkbox")).toBeNull();
+  storage.setDenied(false);
+  fireEvent.click(sharing.getByRole("button", { name: "再試行" }));
+  await sharing.findByText("定型コードはまだありません。");
+  expect(sharing.queryByRole("alert")).toBeNull();
+  expect(sharing.queryByRole("textbox", { name: "共有用 JSON" })).toBeNull();
+});
+
+function sharedJson(snippets: Snippet[]) {
+  return JSON.stringify({ format: "grove-snippets", version: 1, snippets });
+}
+
+async function openImport() {
+  render(
+    <SnippetLibrary>
+      <CodeEditor />
+    </SnippetLibrary>,
+  );
+  const manager = openManager();
+  fireEvent.click(await manager.findByRole("button", { name: "取り込む" }));
+  const dialog = screen.getByRole("dialog", { name: "定型コードを取り込む" });
+  const modal = within(dialog);
+  const input = modal.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "共有用 JSON",
+  });
+  const review = modal.getByRole("button", { name: "内容を確認" });
+  return { manager, dialog, modal, input, review };
+}
+
+it("貼り付けた新規項目を確認して取り込み、同名同文は重複させない", async () => {
+  const existing = { name: "same", body: "already here" };
+  const received = {
+    name: "fresh",
+    body: "{{1:new}}\t$TM_SELECTED_TEXT${USER}$CLIPBOARD{{0}}",
+  };
+  snippetDatabase([existing]);
+  const { manager, modal, input, review } = await openImport();
+  fireEvent.change(input, {
+    target: { value: sharedJson([existing, received]) },
+  });
+  fireEvent.click(review);
+  const apply = await modal.findByRole("button", { name: "取り込みを実行" });
+  expect(await profileSnippets()).toEqual({ snippets: [existing] });
+  expect(modal.getByText("登録済み（同じ本文）")).toBeDefined();
+  fireEvent.click(apply);
+  await modal.findByText("1 件を取り込みました。");
+  expect(document.activeElement).toBe(input);
+  expect(await profileSnippets()).toEqual({ snippets: [received, existing] });
+  expect(manager.getByRole("button", { name: "編集 · fresh" })).toBeDefined();
+});
+
+it("同名異文の新旧を確認し、明示して選んだ項目だけを上書きする", async () => {
+  const old = [
+    { name: "keep", body: "keep this original" },
+    { name: "replace", body: "previous body" },
+  ];
+  const received = [
+    { name: "keep", body: "never replace this" },
+    { name: "replace", body: "replacement body" },
+  ];
+  snippetDatabase(old);
+  const { modal, input, review } = await openImport();
+  fireEvent.change(input, { target: { value: sharedJson(received) } });
+  fireEvent.click(review);
+  const replace = await modal.findByRole<HTMLInputElement>("checkbox", {
+    name: "replace を上書き",
+  });
+  const keep = modal.getByRole<HTMLInputElement>("checkbox", {
+    name: "keep を上書き",
+  });
+  const apply = modal.getByRole<HTMLButtonElement>("button", {
+    name: "取り込みを実行",
+  });
+  expect(replace.checked).toBe(false);
+  expect(keep.checked).toBe(false);
+  expect(apply.disabled).toBe(true);
+  expect(modal.getByText("previous body")).toBeDefined();
+  expect(modal.getByText("replacement body")).toBeDefined();
+  fireEvent.click(replace);
+  fireEvent.click(apply);
+  await modal.findByText("1 件を取り込みました。");
+  expect(await profileSnippets()).toEqual({ snippets: [old[0], received[1]] });
+});
+
+it("上書きの選択を解除して取り込むと、既存の本文を保って新規項目を登録する", async () => {
+  const existing = { name: "keep", body: "local revision" };
+  const added = { name: "new_entry", body: "new snippet" };
+  snippetDatabase([existing]);
+  const { modal, input, review } = await openImport();
+  fireEvent.change(input, {
+    target: {
+      value: sharedJson([{ ...existing, body: "incoming revision" }, added]),
+    },
+  });
+  fireEvent.click(review);
+  const overwrite = await modal.findByRole<HTMLInputElement>("checkbox", {
+    name: "keep を上書き",
+  });
+  fireEvent.click(overwrite);
+  expect(overwrite.checked).toBe(true);
+  fireEvent.click(overwrite);
+  expect(overwrite.checked).toBe(false);
+  fireEvent.click(modal.getByRole("button", { name: "取り込みを実行" }));
+  await modal.findByText("1 件を取り込みました。");
+  expect(await profileSnippets()).toEqual({ snippets: [existing, added] });
+});
+
+it("別画面で本文が変わると全件を止め、再確認で変わった本文だけ上書きを選び直す", async () => {
+  const retain = { name: "retain", body: "still current" };
+  const previous = { name: "stale", body: "reviewed body" };
+  const concurrent = { name: "stale", body: "saved in another window" };
+  const text = sharedJson([
+    { name: "fresh", body: "first addition" },
+    { name: "retain", body: "independent replacement" },
+    { name: "stale", body: "stale replacement" },
+  ]);
+  snippetDatabase([retain, previous]);
+  const { modal, input, review } = await openImport();
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(review);
+  const first = await modal.findByRole<HTMLInputElement>("checkbox", {
+    name: "retain を上書き",
+  });
+  const stale = modal.getByRole<HTMLInputElement>("checkbox", {
+    name: "stale を上書き",
+  });
+  const apply = modal.getByRole<HTMLButtonElement>("button", {
+    name: "取り込みを実行",
+  });
+  fireEvent.click(first);
+  fireEvent.click(stale);
+  await profileSnippets({ previous, next: concurrent });
+  fireEvent.click(apply);
+  expect((await modal.findByRole("alert")).textContent).toMatch(/別の画面/);
+  expect(await profileSnippets()).toEqual({ snippets: [retain, concurrent] });
+  expect(input.value).toBe(text);
+  expect(first.checked).toBe(true);
+  expect(stale.checked).toBe(true);
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(review);
+  await modal.findByText(concurrent.body);
+  expect(first.checked).toBe(true);
+  expect(stale.checked).toBe(false);
+  expect(apply.disabled).toBe(false);
+});
+
+it("取り込み前に追加予定の名前が別画面で登録されると、一括保存を中止する", async () => {
+  const concurrent = { name: "reserved", body: "registered at the same time" };
+  snippetDatabase([concurrent]);
+  const result = await importProfileSnippets([
+    { received: { name: "fresh", body: "unrelated addition" } },
+    { received: concurrent },
+  ]);
+  expect(result).toEqual({ snippets: [concurrent], conflict: "outdated" });
+  expect(await profileSnippets()).toEqual({ snippets: [concurrent] });
+});
+
+it("取り込みの入力がある間は破棄を確認し、閉じる操作を取り消せる", async () => {
+  snippetDatabase([]);
+  const { dialog, input } = await openImport();
+  fireEvent.change(input, { target: { value: "incomplete text" } });
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  expect(
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+  ).toBe(false);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(input.value).toBe("incomplete text");
+  expect(confirm).toHaveBeenCalledTimes(1);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "定型コードを取り込む" }),
+  ).toBeNull();
+  expect(
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+  ).toBe(true);
+});
+
+it("件数上限の超過やコミット失敗で全件を止め、貼り付けと上書きの選択を保つ", async () => {
+  const saved = Array.from({ length: 63 }, (_, index) => ({
+    name: `local_${String(index).padStart(2, "0")}`,
+    body: `original ${index}`,
+  }));
+  const storage = snippetDatabase(saved);
+  const incoming = [
+    { name: "extra_a", body: "first addition" },
+    { name: "extra_b", body: "second addition" },
+    { name: "local_01", body: "selected replacement" },
+  ];
+  const text = sharedJson(incoming);
+  const { dialog, modal, input, review } = await openImport();
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(review);
+  const overwrite = await modal.findByRole<HTMLInputElement>("checkbox", {
+    name: "local_01 を上書き",
+  });
+  fireEvent.click(overwrite);
+  const apply = modal.getByRole("button", { name: "取り込みを実行" });
+  fireEvent.click(apply);
+  expect((await modal.findByRole("alert")).textContent).toMatch(/64 件まで/);
+  expect(await profileSnippets()).toEqual({ snippets: saved });
+  expect(input.value).toBe(text);
+  expect(overwrite.checked).toBe(true);
+  await profileSnippets({ previous: saved[0] });
+  storage.failOnCommit();
+  fireEvent.click(apply);
+  expect((await modal.findByRole("alert")).textContent).toMatch(
+    /取り込めませんでした/,
+  );
+  expect(await profileSnippets()).toEqual({ snippets: saved.slice(1) });
+  expect(input.value).toBe(text);
+  expect(overwrite.checked).toBe(true);
+  const commit = deferred<void>();
+  storage.holdWrite(commit.promise);
+  fireEvent.click(apply);
+  const pending = await modal.findByRole<HTMLButtonElement>("button", {
+    name: "取り込み中…",
+  });
+  expect(pending.disabled).toBe(true);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(input.value).toBe(text);
+  expect(input.readOnly).toBe(true);
+  await act(async () => commit.resolve());
+  await modal.findByText("3 件を取り込みました。");
+  expect(await profileSnippets()).toEqual({
+    snippets: [...incoming, ...saved.slice(2)],
+  });
+});
+
+it("取り込みの確認中に読み込めなくても JSON が残り、復旧後は確認し直せる", async () => {
+  const storage = snippetDatabase([]);
+  const { modal, input, review } = await openImport();
+  fireEvent.change(input, { target: { value: "not JSON" } });
+  fireEvent.click(review);
+  expect((await modal.findByRole("alert")).textContent).toMatch(
+    /形式、短い名前、本文/,
+  );
+  expect(input.value).toBe("not JSON");
+  const text = sharedJson([{ name: "fresh", body: "body" }]);
+  fireEvent.change(input, { target: { value: text } });
+  storage.setDenied(true);
+  fireEvent.click(review);
+  expect((await modal.findByRole("alert")).textContent).toMatch(
+    /読み込めませんでした/,
+  );
+  expect(input.value).toBe(text);
+  storage.setDenied(false);
+  fireEvent.click(review);
+  expect(await modal.findByRole("heading", { name: "取り込む内容" })).toBe(
+    document.activeElement,
+  );
+  expect(modal.queryByRole("alert")).toBeNull();
+});
 
 it("保存中は閉じられず、登録と削除が次の起動にも反映される", async () => {
   const storage = snippetDatabase();
