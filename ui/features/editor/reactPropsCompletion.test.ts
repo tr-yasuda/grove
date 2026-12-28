@@ -317,6 +317,16 @@ it.each([
     (fixture: ReturnType<typeof editorFixture>) => fixture.startComposition(),
   ],
   [
+    "変更通知なしで選択範囲が空でなくなった",
+    (fixture: ReturnType<typeof editorFixture>) =>
+      (fixture.state.selectionEmpty = false),
+  ],
+  [
+    "開始通知なしで IME が変換中になった",
+    (fixture: ReturnType<typeof editorFixture>) =>
+      (fixture.state.composing = true),
+  ],
+  [
     "エディターの文書を閉じた",
     (fixture: ReturnType<typeof editorFixture>) =>
       (fixture.state.disposed = true),
