@@ -4,6 +4,43 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     Diagnostic as ServiceDiagnostic,
   } from "monaco-editor/languages/features/typescript/register.js";
 
+  export interface CompilerNode {
+    kind: number;
+    parent?: CompilerNode;
+    getStart(source?: CompilerSource): number;
+    getSourceFile(): CompilerSource;
+  }
+  export interface CompilerSource extends CompilerNode {
+    fileName: string;
+  }
+  export interface CompilerSymbol {
+    flags: number;
+    declarations?: readonly CompilerNode[];
+  }
+  export type CompilerType = {
+    flags: number;
+    value?: string;
+    symbol?: CompilerSymbol;
+    isUnion(): this is CompilerType & { types: readonly CompilerType[] };
+    isIntersection(): this is CompilerType & { types: readonly CompilerType[] };
+  };
+  export type TypeChecker = {
+    getAwaitedType(type: CompilerType): CompilerType | undefined;
+    getBaseConstraintOfType(type: CompilerType): CompilerType | undefined;
+    getTypeAtLocation(node: CompilerNode): CompilerType;
+    getPropertyOfType(
+      type: CompilerType,
+      name: string,
+    ): CompilerSymbol | undefined;
+    getSymbolAtLocation(node: CompilerNode): CompilerSymbol | undefined;
+    getShorthandAssignmentValueSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+    getAliasedSymbol(symbol: CompilerSymbol): CompilerSymbol;
+    getExportSpecifierLocalTargetSymbol(
+      node: CompilerNode,
+    ): CompilerSymbol | undefined;
+  };
   type DirectoryEntries = { files: string[]; directories: string[] };
   type SyntaxNode = {
     end: number;
@@ -28,6 +65,103 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
   ) => string;
 
   export const typescript: {
+    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
+    isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
+    isStringLiteralLike(
+      node: CompilerNode,
+    ): node is CompilerNode & { text: string };
+    isShorthandPropertyAssignment(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
+    isExportSpecifier(
+      node: CompilerNode,
+    ): node is CompilerNode & { propertyName?: CompilerNode };
+    forEachChild(
+      node: CompilerNode,
+      visit: (child: CompilerNode) => void,
+    ): void;
+    isElementAccessExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      argumentExpression: CompilerNode;
+    };
+    isPropertyAccessExpression(
+      node: SyntaxNode,
+    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
+    isPropertyAccessExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      name: CompilerNode & { text: string };
+    };
+    isBinaryExpression(node: CompilerNode): node is CompilerNode & {
+      left: CompilerNode;
+      right: CompilerNode;
+      operatorToken: CompilerNode;
+    };
+    isComputedPropertyName(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isObjectBindingPattern(node: CompilerNode): node is CompilerNode & {
+      elements: readonly {
+        name: CompilerNode;
+        propertyName?: CompilerNode;
+        dotDotDotToken?: CompilerNode;
+      }[];
+    };
+    isObjectLiteralExpression(node: CompilerNode): node is CompilerNode & {
+      properties: readonly CompilerNode[];
+    };
+    isPropertyAssignment(node: CompilerNode): node is CompilerNode & {
+      name: CompilerNode;
+    };
+    isVariableDeclaration(node: CompilerNode): node is CompilerNode & {
+      name: CompilerNode;
+      initializer?: CompilerNode;
+    };
+    isArrowFunction(node: CompilerNode): node is CompilerNode & {
+      parameters: readonly { name: CompilerNode }[];
+    };
+    isAsExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isAwaitExpression(node: CompilerNode): boolean;
+    isCallExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+      arguments: readonly CompilerNode[];
+    };
+    isDeclarationName(node: CompilerNode): boolean;
+    isDoStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isExpressionStatement(node: CompilerNode): boolean;
+    isIfStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isSatisfiesExpression(node: CompilerNode): boolean;
+    isTypeAssertionExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isWhileStatement(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
+    isNonNullExpression(node: CompilerNode): boolean;
+    isTypeOfExpression(node: CompilerNode): boolean;
+    isVoidExpression(node: CompilerNode): boolean;
+    isSpreadAssignment(node: CompilerNode): boolean;
+    isParenthesizedExpression(node: CompilerNode): boolean;
+    isExpressionNode(node: CompilerNode): boolean;
+    isInExpressionContext(node: CompilerNode): boolean;
+    SyntaxKind: {
+      InKeyword: number;
+      EqualsToken: number;
+      EqualsEqualsEqualsToken: number;
+      ExclamationEqualsEqualsToken: number;
+    };
+    SymbolFlags: { Alias: number; Module: number };
+    TypeFlags: {
+      Any: number;
+      StringLike: number;
+      StringLiteral: number;
+      TypeParameter: number;
+    };
     ScriptTarget: { Latest: number };
     ScriptKind: { JSX: number; TSX: number };
     createSourceFile(
@@ -48,10 +182,6 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isJsxNamespacedName(
       node: SyntaxNode,
     ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
-    isPropertyAccessExpression(
-      node: SyntaxNode,
-    ): node is SyntaxNode & { expression: SyntaxNode; name: SyntaxNode };
-    isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     getDefaultLibFileName(options: CompilerOptions): string;
     parseConfigFileTextToJson(
       path: string,
@@ -109,10 +239,34 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       readFile(path: string): string | undefined;
       useCaseSensitiveFileNames(): boolean;
     }): {
-      getProgram(): { getSourceFile(path: string): unknown } | undefined;
+      getProgram():
+        | {
+            getSourceFile(path: string): CompilerSource | undefined;
+            getTypeChecker(): TypeChecker;
+          }
+        | undefined;
       getSyntacticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSemanticDiagnostics(path: string): readonly ServiceDiagnostic[];
       getSuggestionDiagnostics(path: string): readonly ServiceDiagnostic[];
+      getRenameInfo(
+        path: string,
+        offset: number,
+        preferences: { allowRenameOfImportPath: boolean },
+      ):
+        | { canRename: false }
+        | { canRename: true; displayName: string; kind: string };
+      findRenameLocations(
+        path: string,
+        offset: number,
+        findInStrings: boolean,
+        findInComments: boolean,
+        preferences: { providePrefixAndSuffixTextForRename: boolean },
+      ):
+        | readonly (SymbolLocation & {
+            prefixText?: string;
+            suffixText?: string;
+          })[]
+        | undefined;
       getDefinitionAtPosition(
         path: string,
         offset: number,

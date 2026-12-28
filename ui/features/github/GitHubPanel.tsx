@@ -14,7 +14,7 @@ import { useGitHubQuery } from "./useGitHubQuery.ts";
 type Props = {
   session: Session;
   onCreated: (id: string) => void;
-  onDraft: (text: string) => void;
+  onDraft?: (text: string) => void;
   onClose: () => void;
 };
 
