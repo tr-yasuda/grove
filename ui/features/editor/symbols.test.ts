@@ -21,7 +21,7 @@ const fallback = vi.hoisted(() => ({
   definitions: vi.fn(),
   references: vi.fn(),
 }));
-vi.mock("monaco-editor/language/typescript/ts.worker.js?worker", () => ({
+vi.mock("./typescript.worker.ts?worker", () => ({
   default: class {
     postMessage = fallback.post;
   },

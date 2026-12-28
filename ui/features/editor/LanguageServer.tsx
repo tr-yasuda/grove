@@ -169,7 +169,9 @@ export function useLanguageServer(
   const [problems, setProblems] = useState<Problems>();
   const [result, showResult] = useState<LanguageResult>();
   const [waiting, setWaiting] = useState<Feature>();
-  const [buffer, setBuffer] = useState<"limit" | "failed">();
+  const [buffer, setBuffer] = useState<
+    "limit" | "failed" | "checking" | "unsupported"
+  >();
   const [configuring, configure] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [preparing, setPreparing] = useState(false);
@@ -185,6 +187,15 @@ export function useLanguageServer(
   }>({ setup: 0, action: 0 });
   const navigation = useRef<AbortController>(undefined);
   const statusPoll = useRef(0);
+  const disableAngularDocument = useCallback((model: editor.ITextModel) => {
+    requestState.current.action++;
+    navigation.current?.abort();
+    setBuffer("unsupported");
+    setWaiting(undefined);
+    showResult(undefined);
+    setProblems(undefined);
+    markLanguageProblems(model, []);
+  }, []);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -240,12 +251,18 @@ export function useLanguageServer(
     };
   }, [session, shown, editable]);
 
+  const angularProject = status?.config.angularProject;
+  const matchingDocument =
+    angularProject === undefined
+      ? status && path.endsWith(status.config.suffix)
+      : (angularProject === "." || path.startsWith(angularProject + "/")) &&
+        (path.endsWith(".ts") || path.endsWith(".html"));
   const connected =
-    editable &&
-    status?.state === "connected" &&
-    path.endsWith(status.config.suffix)
+    editable && status?.state === "connected" && matchingDocument
       ? status
       : undefined;
+  const supportsDocument =
+    connected && buffer !== "checking" && buffer !== "unsupported";
 
   // An already-open structure tree can request symbols from its first effect. Assign its view before then.
   useLayoutEffect(() => {
@@ -267,6 +284,9 @@ export function useLanguageServer(
       !model.isDisposed() &&
       model.getVersionId() === version;
     const connection = connected.id;
+    const angular = connected.config.angularProject !== undefined;
+    let serverOwnsDocument = !angular;
+    let checkingAngularDocument = angular;
 
     async function sync() {
       if (!live) return;
@@ -275,6 +295,10 @@ export function useLanguageServer(
         return;
       }
       syncing = true;
+      if (checkingAngularDocument) {
+        checkingAngularDocument = false;
+        setBuffer("checking");
+      }
       const snapshot = documentSnapshot(model, path, documentView);
       try {
         if (!snapshot) {
@@ -290,9 +314,15 @@ export function useLanguageServer(
             snapshot,
           );
           if (current(snapshot.version)) {
-            setBuffer(
-              outcome === "failed" || outcome === "limit" ? outcome : undefined,
-            );
+            serverOwnsDocument = !angular || outcome === "synced";
+            if (angular && outcome === "unsupported")
+              disableAngularDocument(model);
+            else if (!angular || outcome !== "stale")
+              setBuffer(
+                outcome === "failed" || outcome === "limit"
+                  ? outcome
+                  : undefined,
+              );
           }
         }
       } catch {
@@ -320,6 +350,11 @@ export function useLanguageServer(
           seen,
         );
         if (next && documentView === requestedView && current(version)) {
+          if (next.state.kind === "unsupported") {
+            serverOwnsDocument = false;
+            disableAngularDocument(model);
+            return;
+          }
           seen = next.revision;
           setProblems(next);
           markLanguageProblems(
@@ -354,6 +389,7 @@ export function useLanguageServer(
       async (feature, position, signal: CancellationToken) => {
         if (activePane.inComposition || signal.isCancellationRequested)
           return { kind: "stale" };
+        if (!serverOwnsDocument) return { kind: "unsupported" };
         const snapshot = documentSnapshot(model, path, documentView);
         if (!snapshot) return { kind: "limit" };
         const result = await queryLanguageServer(
@@ -364,9 +400,13 @@ export function useLanguageServer(
           position,
           signal,
         );
-        return current(snapshot.version) && !signal.isCancellationRequested
-          ? result
-          : { kind: "stale" };
+        if (!current(snapshot.version) || signal.isCancellationRequested)
+          return { kind: "stale" };
+        if (angular && result.kind === "unsupported") {
+          serverOwnsDocument = false;
+          disableAngularDocument(model);
+        }
+        return result;
       },
     );
     timer = setTimeout(() => void sync(), 0);
@@ -382,7 +422,7 @@ export function useLanguageServer(
         () => {},
       );
     };
-  }, [session, path, view, connected, pane]);
+  }, [session, path, view, connected, pane, disableAngularDocument]);
 
   const readDocumentSymbols = useCallback(
     async (model: editor.ITextModel, signal: AbortSignal) => {
@@ -452,7 +492,9 @@ export function useLanguageServer(
     )
       return;
     setWaiting(undefined);
-    showResult(answer);
+    if (angularProject !== undefined && answer.kind === "unsupported")
+      disableAngularDocument(model);
+    else showResult(answer);
   }
 
   async function navigate(target: Target) {
@@ -528,10 +570,15 @@ export function useLanguageServer(
     } catch {
       if (mounted.current && requestState.current.setup === request)
         setConfigError(
-          tr(
-            "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
-            "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
-          ),
+          config.angularProject === undefined
+            ? tr(
+                "起動内容を確認できません。実行可能なファイルの絶対パス、引数、言語 ID、拡張子と開いている作業ツリーを確認してください。",
+                "Could not verify the launch. Check the executable absolute path, arguments, language ID, suffix, and the current worktree.",
+              )
+            : tr(
+                "起動内容を確認できません。実行可能なファイルの絶対パス、引数、Angular プロジェクトの相対パスを確認してください。",
+                "Could not verify the launch. Check the executable absolute path, arguments, and Angular project relative path.",
+              ),
         );
     } finally {
       if (mounted.current && requestState.current.setup === request)
@@ -617,11 +664,18 @@ export function useLanguageServer(
   return {
     providesCompletion: connected?.features.includes("completion") ?? false,
     documentSymbols:
-      connected?.features.includes("documentSymbol") && !stopping
+      supportsDocument &&
+      connected.features.includes("documentSymbol") &&
+      !stopping
         ? readDocumentSymbols
         : undefined,
     saved(model: editor.ITextModel, version: number) {
-      if (!connected || model.getVersionId() !== version) return;
+      if (
+        !connected ||
+        buffer === "unsupported" ||
+        model.getVersionId() !== version
+      )
+        return;
       setNavigationError("");
       const snapshot = documentSnapshot(model, path, view.current);
       if (snapshot)
@@ -672,15 +726,35 @@ export function useLanguageServer(
             </button>
           )}
         </div>
-        {status?.state === "connected" && !connected && (
-          <p>
+        {status?.state === "connected" &&
+          angularProject !== undefined &&
+          (!connected || buffer === "unsupported") && (
+            <p>
+              {tr(
+                "このファイルを Angular の対象として確認できません。使用元を変更した場合は開き直してください。",
+                "Angular could not verify this file. Reopen it if its component has changed.",
+              )}
+            </p>
+          )}
+        {status?.state === "connected" &&
+          angularProject === undefined &&
+          !connected && (
+            <p>
+              {tr(
+                `対象は ${status.config.suffix} ファイルです。`,
+                `This server handles ${status.config.suffix} files.`,
+              )}
+            </p>
+          )}
+        {connected && buffer === "checking" && (
+          <output className="block">
             {tr(
-              `対象は ${status.config.suffix} ファイルです。`,
-              `This server handles ${status.config.suffix} files.`,
+              "Angular の対象ファイルか確認しています…",
+              "Checking whether Angular handles this file…",
             )}
-          </p>
+          </output>
         )}
-        {connected && (
+        {supportsDocument && (
           <div>
             <div className="flex flex-wrap gap-x-1">
               {features.map((feature) => (
@@ -743,7 +817,7 @@ export function useLanguageServer(
             navigate={(target) => void navigate(target)}
           />
         )}
-        {connected && (
+        {supportsDocument && (
           <section
             aria-label={tr("言語サーバーの診断", "Language server diagnostics")}
           >

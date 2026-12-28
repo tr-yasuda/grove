@@ -17,6 +17,7 @@ const repo = join(scratch, "repo");
 const service = new Service(join(scratch, "profile.sqlite"), () => {});
 let browser: Browser | undefined;
 const path = "wallet.go";
+const jsxFile = "Wallet.tsx";
 const source =
   "package wallet\n\ntype Wallet struct {\n\tBalance int\n\tTotal int\n}\nfunc run() {}\n";
 const server = fileURLToPath(
@@ -30,6 +31,10 @@ try {
   browser = await launchChromium();
   await mkdir(repo);
   await writeFile(join(repo, path), source);
+  await writeFile(
+    join(repo, jsxFile),
+    "export function Wallet() { return <strong />; }\n",
+  );
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
   git("init", "-q");
   git("add", ".");
@@ -98,13 +103,20 @@ try {
   await firstLine.click();
   await page.keyboard.press("End");
   await page.keyboard.insertText(" // 接続前の編集");
-  await page.getByRole("button", { name: "言語サーバー", exact: true }).click();
+  const showLanguageServer = page.getByRole("button", {
+    name: "言語サーバー",
+    exact: true,
+  });
+  await showLanguageServer.click();
   const serverPanel = page.getByRole("region", {
     name: "言語サーバー",
     exact: true,
   });
 
-  async function connect(args: string[]) {
+  async function connect(
+    args: string[],
+    document?: { language: string; suffix: string },
+  ) {
     await serverPanel
       .getByRole("button", { name: "言語サーバーを設定" })
       .click();
@@ -115,6 +127,14 @@ try {
     await config
       .getByRole("textbox", { name: "引数（JSON 文字列の配列）" })
       .fill(JSON.stringify(args));
+    if (document) {
+      await config
+        .getByRole("textbox", { name: "LSP 言語 ID" })
+        .fill(document.language);
+      await config
+        .getByRole("textbox", { name: "ファイル名の末尾" })
+        .fill(document.suffix);
+    }
     await config.getByRole("button", { name: "実行内容を確認" }).click();
     await page.getByRole("button", { name: "標準入出力で起動" }).click();
     await serverPanel.getByText("接続済み", { exact: true }).waitFor();
@@ -199,6 +219,21 @@ try {
     .filter({ hasText: "checked_Updated int" })
     .waitFor();
   assert(receivedSymbols >= 2);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTitle(jsxFile, { exact: true }).click();
+  await editor.locator(".view-line").filter({ hasText: "<strong" }).waitFor();
+  if ((await showLanguageServer.getAttribute("aria-expanded")) === "false")
+    await showLanguageServer.click();
+  const before = receivedSymbols;
+  await connect([server], { language: "typescript", suffix: ".tsx" });
+  if ((await toggle.getAttribute("aria-expanded")) === "false")
+    await toggle.click();
+  const tag = tree.getByRole("treeitem", { name: "<strong>", exact: true });
+  await tag.click();
+  await tag.and(tree.locator('[aria-current="location"]')).waitFor();
+  await disconnect();
+  await tag.waitFor();
+  assert.equal(receivedSymbols, before);
   assert.deepEqual(errors, []);
 } finally {
   releaseReply.resolve();

@@ -23,7 +23,7 @@ import {
 } from "./useStructureViewport.ts";
 
 export const structureTreeLabel = tr("構造ツリー", "Structure tree");
-const filterLabel = tr("宣言名で絞り込む", "Filter by declaration name");
+const filterLabel = tr("名前で絞り込む", "Filter by name");
 const noSymbols: readonly StructureSymbol[] = [];
 
 type Row = {
@@ -144,7 +144,7 @@ export function FileStructureTree({
     loading: tr("宣言を読み込み中…", "Loading declarations…"),
     failed: tr("構造を取得できません。", "Couldn't load structure."),
     ready: symbols.length
-      ? tr("一致する宣言がありません。", "No matching declarations.")
+      ? tr("一致する項目がありません。", "No matching items.")
       : tr("宣言がありません。", "No declarations."),
   }[state.status];
   const { tree, indices, reveal, setScrollTop } = useStructureViewport(
@@ -384,6 +384,14 @@ export function FileStructureTree({
           })}
         </div>
       </div>
+      {state.status === "ready" && state.jsxLimited && (
+        <output className="shrink-0 px-2 pb-2">
+          {tr(
+            "JSX の構造が表示上限を超えました。",
+            "The JSX structure exceeds display limits.",
+          )}
+        </output>
+      )}
       {!rows.length && (
         <div className="shrink-0 px-2 pb-2">
           <output className="block">{statusMessage}</output>

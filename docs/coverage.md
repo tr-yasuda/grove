@@ -12,7 +12,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV と追加行](lcov.md)・[JaCoCo](jacoco.md)        |
 | Docker                                        | 中核・部分対応 | build と [Compose の状態・ログ](compose.md)          |
-| Git4Idea                                      | 中核・部分対応 | 行の由来、コミット履歴、競合、版比較、ステージ差分   |
+| Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、比較、競合、ステージ、コミット取込   |
 | HtmlTools                                     | 中核・部分対応 | 単一ファイルの Monaco HTML 支援                      |
 | JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
@@ -68,7 +68,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.jpa                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.reverseEngineering        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.jsonpath                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.kubernetes                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -102,7 +102,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.problemsView                     | 中核・部分対応 | 開いているファイルの問題と位置への移動               |
 | com.intellij.properties                       | 中核・部分対応 | Java 翻訳ファイルのキーと継承元を比較                |
 | com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.react                            | 中核・部分対応 | [別ファイルの React 属性補完](editor.md)             |
+| com.intellij.react                            | 中核・部分対応 | [JSX の構造表示・React 属性補完](editor.md)          |
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

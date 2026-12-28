@@ -70,6 +70,16 @@ const models = {
   Reload: {
     faults: { overtake: "ReadAfterSave", discard: "PreserveUndo" },
   },
+  AngularTemplate: {
+    distinct: 48,
+    generated: 111,
+    depth: 5,
+    faults: {
+      late: "CurrentViewOnly",
+      unowned: "ConfirmedLocalOwner",
+      replaced: "ConfirmedLocalOwner",
+    },
+  },
   LanguageServer: {
     distinct: 328,
     generated: 919,

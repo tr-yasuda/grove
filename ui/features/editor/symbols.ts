@@ -10,7 +10,7 @@ import {
   type IExtraLibs,
   type TypeScriptWorker,
 } from "monaco-editor/languages/features/typescript/register.js";
-import TypeScriptWorkerEntry from "monaco-editor/language/typescript/ts.worker.js?worker";
+import TypeScriptWorkerEntry from "./typescript.worker.ts?worker";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import type { SymbolConfigVersion } from "../../../src/modules/editor/symbolConfigFiles.ts";
