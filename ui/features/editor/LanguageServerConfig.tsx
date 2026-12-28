@@ -4,6 +4,16 @@ import { type call } from "../../shared/bridge.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 
+function parseArguments(source: string): string[] {
+  const parsed: unknown = JSON.parse(source);
+  if (
+    !Array.isArray(parsed) ||
+    parsed.some((argument) => typeof argument !== "string")
+  )
+    throw Error("Invalid arguments");
+  return parsed;
+}
+
 type Preview = Awaited<ReturnType<typeof call<"languageServerPrepare">>>;
 export const configurationTitle = () =>
   tr("言語サーバーを設定", "Configure language server");
@@ -29,6 +39,21 @@ export function ConfigureLanguageServer({
   const [args, setArgs] = useState(JSON.stringify(defaults.args));
   const [language, setLanguage] = useState(defaults.language);
   const [suffix, setSuffix] = useState(defaults.suffix);
+  const [tsExecutable, setTsExecutable] = useState(
+    defaults.vueTypeScript?.executable ?? "",
+  );
+  const [tsArgs, setTsArgs] = useState(
+    JSON.stringify(defaults.vueTypeScript?.args ?? ["--stdio"]),
+  );
+  const [tsserver, setTsserver] = useState(
+    defaults.vueTypeScript?.tsserver ?? "",
+  );
+  const [pluginLocation, setPluginLocation] = useState(
+    defaults.vueTypeScript?.pluginLocation ?? "",
+  );
+  const vue = language === "vue" && suffix === ".vue";
+  const vueTypeScript =
+    vue && Boolean(tsExecutable || tsserver || pluginLocation);
   const [invalidArgs, setInvalidArgs] = useState(false);
   const confirmation = tr(
     "言語サーバーの起動を確認",
@@ -46,50 +71,93 @@ export function ConfigureLanguageServer({
   const languageLabel = tr("LSP 言語 ID", "LSP language ID");
   const suffixLabel = tr("ファイル名の末尾", "File suffix");
 
+  const tsExecutableLabel = tr(
+    "TypeScript サーバーの絶対パス",
+    "TypeScript server absolute path",
+  );
+  const tsArgumentsLabel = tr(
+    "TypeScript サーバーの引数（JSON 文字列の配列）",
+    "TypeScript server arguments (JSON array of strings)",
+  );
+  const tsserverLabel = tr(
+    "tsserver.js の絶対パス",
+    "tsserver.js absolute path",
+  );
+  const pluginLabel = tr(
+    "Vue TypeScript プラグインの検索先（絶対パス）",
+    "Vue TypeScript plugin location (absolute path)",
+  );
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const parsed: unknown = JSON.parse(args);
-      if (
-        !Array.isArray(parsed) ||
-        parsed.some((argument) => typeof argument !== "string")
-      )
-        throw Error("Invalid arguments");
+      const configuration = {
+        executable,
+        args: parseArguments(args),
+        language,
+        suffix,
+        ...(vueTypeScript && {
+          vueTypeScript: {
+            executable: tsExecutable,
+            args: parseArguments(tsArgs),
+            pluginLocation,
+            tsserver,
+          },
+        }),
+      };
       setInvalidArgs(false);
-      prepare({ executable, args: parsed, language, suffix });
+      prepare(configuration);
     } catch {
       setInvalidArgs(true);
     }
   }
 
-  if (preview)
+  if (preview) {
+    const companion = preview.config.vueTypeScript;
     return (
       <Modal key="confirm" title={confirmation} close={close}>
-        <section className="dialog max-w-[calc(100vw-1.5rem)]">
-          <h3>{confirmation}</h3>
-          <p>
-            {tr(
-              "対象の編集中の本文を、未保存の分も含めて送ります。このプログラムはローカルユーザーの権限で動き、作業ツリー外のファイルやネットワークにアクセスできます。信頼できるプログラムと引数を指定してください。",
-              "Matching editor buffers, including unsaved changes, are sent to this program. It runs with your local user permissions and can access the network and files outside the worktree. Verify the program and arguments before launching.",
-            )}
-          </p>
-          <dl className="my-3 grid gap-2 wrap-anywhere">
-            {[
-              [tr("作業ツリー", "Worktree"), preview.cwd],
-              [executableLabel, preview.config.executable],
-              [argumentsLabel, JSON.stringify(preview.config.args)],
-              [languageLabel, preview.config.language],
-              [suffixLabel, preview.config.suffix],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-xs text-[#a8b6ae]">{label}</dt>
-                <dd className="m-0">
-                  <code>{value}</code>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <div className="bar flex justify-end gap-2">
+        <section
+          className={`dialog flex max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden! ${companion ? "w-[680px]!" : ""}`}
+        >
+          <h3 className="shrink-0">{confirmation}</h3>
+          <div className="min-h-0 overflow-auto">
+            <p>
+              {companion
+                ? tr(
+                    "対象の編集中の本文を、未保存の分も含めて両方のサーバーに送ります。サーバーはローカルユーザーの権限で動き、作業ツリー外のファイルやネットワークにアクセスできます。実行ファイル、引数、プラグインの検索先を確認してください。",
+                    "Matching editor buffers, including unsaved changes, are sent to both servers. The servers run with your local user permissions and can access the network and files outside the worktree. Verify the executables, arguments, and plugin location before launching.",
+                  )
+                : tr(
+                    "対象の編集中の本文を、未保存の分も含めて送ります。このプログラムはローカルユーザーの権限で動き、作業ツリー外のファイルやネットワークにアクセスできます。信頼できるプログラムと引数を指定してください。",
+                    "Matching editor buffers, including unsaved changes, are sent to this program. It runs with your local user permissions and can access the network and files outside the worktree. Verify the program and arguments before launching.",
+                  )}
+            </p>
+            <dl className="my-3 grid gap-2 wrap-anywhere">
+              {[
+                [tr("作業ツリー", "Worktree"), preview.cwd],
+                [executableLabel, preview.config.executable],
+                [argumentsLabel, JSON.stringify(preview.config.args)],
+                [languageLabel, preview.config.language],
+                [suffixLabel, preview.config.suffix],
+                ...(companion
+                  ? [
+                      [tsExecutableLabel, companion.executable],
+                      [tsArgumentsLabel, JSON.stringify(companion.args)],
+                      [tsserverLabel, companion.tsserver],
+                      [pluginLabel, companion.pluginLocation],
+                    ]
+                  : []),
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-[#a8b6ae]">{label}</dt>
+                  <dd className="m-0">
+                    <code>{value}</code>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <div className="bar flex shrink-0 justify-end gap-2">
             <button type="button" onClick={close}>
               {cancel}
             </button>
@@ -104,6 +172,7 @@ export function ConfigureLanguageServer({
         </section>
       </Modal>
     );
+  }
 
   return (
     <Modal title={configurationTitle()} close={close}>
@@ -147,6 +216,52 @@ export function ConfigureLanguageServer({
               onChange={(event) => setSuffix(event.target.value)}
             />
           </label>
+          {vue && (
+            <fieldset className="grid min-w-0 gap-2">
+              <legend>
+                {tr(
+                  "Vue Language Server 3 の TypeScript 連携",
+                  "TypeScript integration for Vue Language Server 3",
+                )}
+              </legend>
+              <label className="grid min-w-0 gap-1">
+                {tsExecutableLabel}
+                <input
+                  required={vueTypeScript}
+                  disabled={busy}
+                  value={tsExecutable}
+                  onChange={(event) => setTsExecutable(event.target.value)}
+                />
+              </label>
+              <label className="grid min-w-0 gap-1">
+                {tsArgumentsLabel}
+                <input
+                  required={vueTypeScript}
+                  disabled={busy}
+                  value={tsArgs}
+                  onChange={(event) => setTsArgs(event.target.value)}
+                />
+              </label>
+              <label className="grid min-w-0 gap-1">
+                {tsserverLabel}
+                <input
+                  required={vueTypeScript}
+                  disabled={busy}
+                  value={tsserver}
+                  onChange={(event) => setTsserver(event.target.value)}
+                />
+              </label>
+              <label className="grid min-w-0 gap-1">
+                {pluginLabel}
+                <input
+                  required={vueTypeScript}
+                  disabled={busy}
+                  value={pluginLocation}
+                  onChange={(event) => setPluginLocation(event.target.value)}
+                />
+              </label>
+            </fieldset>
+          )}
         </div>
         {(invalidArgs || error) && (
           <p role="alert">

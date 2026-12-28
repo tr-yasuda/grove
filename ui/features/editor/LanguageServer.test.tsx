@@ -48,7 +48,7 @@ vi.mock("monaco-editor/editor/editor.api.js", () => ({
     registerCompletionItemProvider: monaco.completion,
     registerHoverProvider: monaco.hover,
     CompletionItemKind: { Text: 18 },
-    CompletionItemInsertTextRule: { KeepWhitespace: 1 },
+    CompletionItemInsertTextRule: { KeepWhitespace: 1, InsertAsSnippet: 4 },
   },
   MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
 }));
@@ -844,6 +844,7 @@ it("補完候補の置換範囲を反映し、範囲を持たない候補では�
             },
           },
           { label: "Result", text: "Result" },
+          { label: "price", text: 'price="$1"', snippet: true },
         ],
       }),
     },
@@ -885,6 +886,12 @@ it("補完候補の置換範囲を反映し、範囲を持たない候補では�
           startColumn: 9,
           endColumn: 12,
         },
+      },
+
+      {
+        label: "price",
+        insertText: 'price="$1"',
+        insertTextRules: 5,
       },
     ],
   });
@@ -1193,4 +1200,81 @@ it("同期前に本文が上限を超えた時点で検索と補完を止める"
   expect(
     state.invoke.mock.calls.some(([name]) => name === "languageServerQuery"),
   ).toBe(false);
+});
+
+it("Vue の起動前に両方のサーバーとプラグインの検索先を表示する", async () => {
+  const vue: LanguageServerConfig = {
+    executable: "/test/bin/vue-language-server",
+    args: ["--stdio"],
+    language: "vue",
+    suffix: ".vue",
+    vueTypeScript: {
+      executable: "/test/bin/typescript-language-server",
+      args: ["--stdio"],
+      pluginLocation: "/test/node_modules/@vue/language-server",
+      tsserver: "/test/node_modules/typescript/lib/tsserver.js",
+    },
+  };
+  const { invoke } = openEditor({
+    session: "vue-approval",
+    path: "Page.vue",
+    replies: {
+      languageServerPrepare: () => ({ ...preview, config: vue }),
+      languageServerStart: () => ({
+        ...connected,
+        config: vue,
+        state: "failed",
+        reason: "vueTypeScriptRequired",
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const fields = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  const fill = (name: string, value: string) =>
+    fireEvent.change(fields.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  fill("実行ファイルの絶対パス", vue.executable);
+  fill("引数（JSON 文字列の配列）", JSON.stringify(vue.args));
+  fill("TypeScript サーバーの絶対パス", vue.vueTypeScript!.executable);
+  fill("tsserver.js の絶対パス", vue.vueTypeScript!.tsserver);
+  fill(
+    "Vue TypeScript プラグインの検索先（絶対パス）",
+    vue.vueTypeScript!.pluginLocation,
+  );
+  fill("TypeScript サーバーの引数（JSON 文字列の配列）", '["--stdio"]');
+  await click("実行内容を確認", fields);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "vue-approval",
+    vue,
+  );
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText(vue.executable)).toBeTruthy();
+  expect(confirmation.getByText(vue.vueTypeScript!.executable)).toBeTruthy();
+  expect(confirmation.getByText(vue.vueTypeScript!.tsserver)).toBeTruthy();
+  expect(
+    confirmation.getByText(vue.vueTypeScript!.pluginLocation),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "languageServerStart",
+    "vue-approval",
+    preview.token,
+  );
+  await click("標準入出力で起動", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "vue-approval",
+    preview.token,
+  );
+  expect(
+    screen.getByText(
+      "Vue Language Server 3 には TypeScript の連携設定が必要です。",
+    ),
+  ).toBeTruthy();
 });

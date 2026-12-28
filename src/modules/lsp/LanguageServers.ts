@@ -40,9 +40,11 @@ import {
   parseDocumentSymbols,
 } from "./documentSymbols.ts";
 import { RpcFailure, StdioLanguageServer } from "./transport.ts";
+import { requiresVueTypeScript, VueTypeScript } from "./vueTypeScript.ts";
 
 const MAX_CONNECTIONS = 4;
 const MAX_EDITOR_QUERIES = 8;
+const MAX_COMPLETION_ITEMS = 100;
 const MAX_LOCATION_SOURCE_BYTES = 8 * 1024 * 1024;
 type EditorQuery =
   | { feature: Feature; position: Position }
@@ -60,6 +62,8 @@ type Run = {
   status: ConnectionStatus;
   approval: Approval;
   peer?: StdioLanguageServer;
+  vue?: VueTypeScript;
+  draining?: Promise<void>;
   stop?: Promise<boolean>;
   sync?: 1 | 2;
   save?: { includeText: boolean };
@@ -255,17 +259,28 @@ export class LanguageServers {
         if (this.running(id) !== run) throw Error("Stopped");
         await verifyApproval(this.store.get(id), approval);
         if (this.running(id) !== run) throw Error("Stopped");
+        if (approval.config.vueTypeScript) {
+          run.vue = new VueTypeScript(
+            approval.cwd,
+            approval.config.vueTypeScript,
+            (reason) => this.fail(id, run, reason),
+          );
+        }
         run.peer = new StdioLanguageServer(
           approval.cwd,
           approval.config,
           (method, params) => {
+            if (this.running(id) !== run) return;
             const doc = run.document;
-            if (
-              !doc ||
-              this.running(id) !== run ||
-              method !== "textDocument/publishDiagnostics"
-            )
-              return;
+            if (method === "tsserver/request" && run.vue) {
+              void run.vue
+                .relay(params, doc, (response) => {
+                  if (this.running(id) === run)
+                    run.peer?.notify("tsserver/response", [response]);
+                })
+                .catch(() => this.fail(id, run, "protocol"));
+            }
+            if (!doc || method !== "textDocument/publishDiagnostics") return;
             const state = published(
               params,
               approval.cwd,
@@ -288,16 +303,28 @@ export class LanguageServers {
       const peer = run.peer;
       if (!peer || this.running(id) !== run) return run.status;
       const uri = pathToFileURL(approval.cwd).href;
+      const workspaceFolders = [{ uri, name: basename(approval.cwd) }];
+      if (run.vue) {
+        const support = await run.vue.initialize({
+          rootUri: uri,
+          workspaceFolders,
+        });
+        if (this.running(id) !== run) return run.status;
+        if (!support) {
+          this.fail(id, run, "vueTypeScriptUnsupported");
+          return run.status;
+        }
+      }
       const reply = await peer.request("initialize", {
         processId: process.pid,
         clientInfo: { name: "Grove" },
         rootUri: uri,
-        workspaceFolders: [{ uri, name: basename(approval.cwd) }],
+        workspaceFolders,
         capabilities: {
           general: { positionEncodings: ["utf-16"] },
           textDocument: {
             publishDiagnostics: { versionSupport: true },
-            completion: { completionItem: { snippetSupport: false } },
+            completion: { completionItem: { snippetSupport: !!run.vue } },
             hover: { contentFormat: ["plaintext"] },
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
@@ -314,6 +341,10 @@ export class LanguageServers {
         }),
       });
       if (this.running(id) !== run) return run.status;
+      if (!run.vue && requiresVueTypeScript(reply)) {
+        this.fail(id, run, "vueTypeScriptRequired");
+        return run.status;
+      }
       let support;
       try {
         support = capabilities(reply);
@@ -360,7 +391,7 @@ export class LanguageServers {
     run.document?.controller.abort();
     run.document = undefined;
     run.status = { ...run.status, state: "failed", reason };
-    if (run.peer) void this.drain(run.peer, false);
+    void this.drain(run, false);
   }
 
   private async stop(id: string, connection: string) {
@@ -373,15 +404,20 @@ export class LanguageServers {
     const graceful = run.status.state === "connected";
     run.status = { ...run.status, state: "stopping" };
     run.stop = (async () => {
-      if (run.peer) await this.drain(run.peer, graceful);
+      await this.drain(run, graceful);
       if (this.runs.get(id) === run) this.runs.delete(id);
       return true;
     })();
     return run.stop;
   }
 
-  private drain(peer: StdioLanguageServer, graceful: boolean) {
-    const closed = peer.stop(graceful);
+  private drain(run: Run, graceful: boolean) {
+    if (run.draining) return run.draining;
+    const closed = Promise.all([
+      run.peer?.stop(graceful),
+      run.vue?.peer.stop(graceful),
+    ]).then(() => {});
+    run.draining = closed;
     this.stopping.add(closed);
     void closed.then(() => this.stopping.delete(closed));
     return closed;
@@ -418,7 +454,9 @@ export class LanguageServers {
       run.document = undefined;
       controller.abort();
       try {
-        peer.notify("textDocument/didClose", { textDocument: { uri } });
+        const params = { textDocument: { uri } };
+        run.vue?.peer.notify("textDocument/didClose", params);
+        peer.notify("textDocument/didClose", params);
       } catch {
         this.fail(id, run, "protocol");
       }
@@ -483,13 +521,15 @@ export class LanguageServers {
       const textDocument = { uri, version: document.lspVersion };
       try {
         if (previous?.view !== view) {
-          peer.notify("textDocument/didOpen", {
+          const params = {
             textDocument: {
               ...textDocument,
               languageId: status.config.language,
               text,
             },
-          });
+          };
+          run.vue?.peer.notify("textDocument/didOpen", params);
+          peer.notify("textDocument/didOpen", params);
         } else {
           const fullRange = {
             start: { line: 0, character: 0 },
@@ -498,6 +538,7 @@ export class LanguageServers {
               character: previous.lines.at(-1)?.length ?? 0,
             },
           };
+          run.vue?.change(textDocument, text, fullRange);
           peer.notify("textDocument/didChange", {
             textDocument,
             contentChanges: [
@@ -626,25 +667,33 @@ export class LanguageServers {
       !validPosition(doc.lines, query.position)
     )
       return { kind: "stale" };
-    let reply: unknown;
     const requestedAt = Date.now();
-    try {
-      reply = await peer.request(
-        `textDocument/${feature}`,
-        {
-          textDocument: { uri: doc.uri },
-          ...("position" in query && { position: query.position }),
-          ...(feature === "references" && {
-            context: { includeDeclaration: true },
-          }),
-        },
-        cancellation
-          ? AbortSignal.any([doc.controller.signal, cancellation])
-          : doc.controller.signal,
-      );
-    } catch {
+    const params = {
+      textDocument: { uri: doc.uri },
+      ...("position" in query && { position: query.position }),
+      ...(feature === "references" && {
+        context: { includeDeclaration: true },
+      }),
+    };
+    const signal = cancellation
+      ? AbortSignal.any([doc.controller.signal, cancellation])
+      : doc.controller.signal;
+    const primaryReply = peer.request(
+      `textDocument/${feature}`,
+      params,
+      signal,
+    );
+    const [primary, typescript] = await Promise.allSettled([
+      primaryReply,
+      feature === "documentSymbol"
+        ? undefined
+        : run.vue?.query(feature, params, signal, primaryReply),
+    ]);
+    const reply = primary.status === "fulfilled" ? primary.value : undefined;
+    const semantic =
+      typescript.status === "fulfilled" ? typescript.value : undefined;
+    if (primary.status === "rejected" && semantic === undefined)
       return { kind: current() ? "failed" : "stale" };
-    }
     if (!current()) return { kind: "stale" };
     try {
       await this.confirmOwnership(id, run);
@@ -662,13 +711,26 @@ export class LanguageServers {
       });
       return symbols ? { kind: feature, symbols } : { kind: "failed" };
     }
-    if (feature === "completion")
-      return {
-        kind: feature,
-        items: completions(reply, doc.lines, query.position),
-      };
-    if (feature === "hover") return { kind: feature, text: hoverText(reply) };
-    const parsed = locations(reply, status.cwd);
+    if (feature === "completion") {
+      const items = completions(reply, doc.lines, query.position, !!run.vue);
+      if (semantic !== undefined) {
+        const known = new Set(items.map(({ label }) => label));
+        const other = completions(
+          semantic,
+          doc.lines,
+          query.position,
+          true,
+        ).filter(({ label }) => !known.has(label));
+        items.unshift(...other);
+      }
+      return { kind: feature, items: items.slice(0, MAX_COMPLETION_ITEMS) };
+    }
+    if (feature === "hover")
+      return { kind: feature, text: hoverText(semantic) ?? hoverText(reply) };
+    const fromTypeScript = locations(semantic, status.cwd);
+    const parsed = fromTypeScript.targets.length
+      ? fromTypeScript
+      : locations(reply, status.cwd);
     const targets = [];
     const files = new Map<
       string,

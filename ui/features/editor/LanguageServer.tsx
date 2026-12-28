@@ -57,6 +57,16 @@ function connectionLabel(status?: ConnectionStatus) {
             "作業ツリーまたは実行ファイルが変わりました。設定を確認して起動し直してください。",
             "The worktree or executable changed. Review the configuration and launch again.",
           );
+        case "vueTypeScriptRequired":
+          return tr(
+            "Vue Language Server 3 には TypeScript の連携設定が必要です。",
+            "Vue Language Server 3 requires TypeScript integration.",
+          );
+        case "vueTypeScriptUnsupported":
+          return tr(
+            "Vue 連携に対応する TypeScript Language Server を指定してください。",
+            "Select a TypeScript Language Server that supports Vue integration.",
+          );
         case "unsupported":
           return tr(
             "このサーバーは UTF-16 または文書同期に対応していません。",
@@ -797,7 +807,7 @@ export function useLanguageServer(
           status?.config ?? {
             executable: "",
             args: [],
-            language,
+            language: path.endsWith(".vue") ? "vue" : language,
             suffix: path.match(/\.[^./]+$/)?.[0] ?? "",
           }
         }
