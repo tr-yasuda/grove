@@ -86,6 +86,7 @@ import {
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
+import { registerPostfixExpansion } from "./postfixExpansion.ts";
 import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
 import {
   useEditorLineBookmarks,
@@ -181,6 +182,7 @@ export function FileEditor(props: FileEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [postfixFeedback, setPostfixFeedback] = useState("");
   const [bookmarkError, setBookmarkError] = useState("");
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
@@ -389,6 +391,10 @@ export function FileEditor(props: FileEditorProps) {
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    const postfixExpansion =
+      builtInStructure && latest.current.onSave
+        ? registerPostfixExpansion(pane, model, setPostfixFeedback)
+        : undefined;
     const renameAction =
       lang === "typescript" && latest.current.renameWorkspace
         ? pane.addAction({
@@ -711,6 +717,7 @@ export function FileEditor(props: FileEditorProps) {
       textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
+      postfixExpansion?.dispose();
       compositionStart.dispose();
       compositionEnd.dispose();
       compositionBlur.dispose();
@@ -1170,6 +1177,15 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editable && builtInStructure && (
+        <output
+          className={
+            postfixFeedback ? "border-b border-grove-line px-3 py-1" : "sr-only"
+          }
+        >
+          {postfixFeedback}
+        </output>
+      )}
       {rename && props.renameWorkspace && (
         <SymbolRenameDialog
           session={props.session}
