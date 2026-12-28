@@ -70,6 +70,7 @@ export async function* editorLines(
 export async function readWorktreeLocation(
   cwd: string,
   { path, version, line, column = 1, sourceFile, absentPath }: WorktreeLocation,
+  exactColumn = false,
 ) {
   if (!isTextEditorPath(path)) return undefined;
   const content = await read(cwd, path);
@@ -78,6 +79,14 @@ export async function readWorktreeLocation(
   if (line < 1 || column < 1) return undefined;
   const { value: row } = await editorLines(content, line).next();
   if (!row || column > row.end - row.start + 1) return undefined;
+  // Monaco rounds a column inside a surrogate pair to its first code unit.
+  if (
+    exactColumn &&
+    column > 1 &&
+    (content.charCodeAt(row.start + column - 2) & 0xfc00) === 0xd800 &&
+    (content.charCodeAt(row.start + column - 1) & 0xfc00) === 0xdc00
+  )
+    return undefined;
   if (
     sourceFile &&
     fileTextVersion(await read(cwd, sourceFile.path)) !== sourceFile.version
