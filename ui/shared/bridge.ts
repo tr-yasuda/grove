@@ -1,5 +1,7 @@
+import type { DesktopOpenTarget } from "../../src/platform/desktopOpen.ts";
 import type { Api } from "../../src/service.ts";
 type Calls = Api & {
+  takeDesktopOpen: () => Promise<DesktopOpenTarget | undefined>;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => string | undefined;
   terminal: (
@@ -18,6 +20,7 @@ declare global {
       flushDraftStorage?: () => Promise<void>;
       reloadRenderer?: () => Promise<void>;
       invoke: (key: string, ...args: unknown[]) => Promise<unknown>;
+      onDesktopOpen?: (callback: () => void) => () => void;
       on: (
         cb: (id: string, data?: string, drainToken?: string) => void,
       ) => () => void;

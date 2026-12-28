@@ -116,6 +116,7 @@ function ScratchLoadStatus({
 const STATUS_HASH_LENGTH = 8;
 
 function App() {
+  const [scratchOpen, setScratchOpen] = useState(false);
   const {
     sessions,
     id,
@@ -164,7 +165,7 @@ function App() {
     worktreeFilesChanged,
     canStageConflict,
     canvas,
-  } = useWorkspace();
+  } = useWorkspace(scratchOpen);
   const plugins = usePlugins(selectedSession?.repo);
   const { actions: pluginCommands } = plugins;
   const pluginResults = useMemo(
@@ -185,7 +186,6 @@ function App() {
     setPluginRequest(undefined);
   const registration = usePendingSessions(reportError);
   const [showRepoPath, setShowRepoPath] = useState(false);
-  const [scratchOpen, setScratchOpen] = useState(false);
   const [name, setDialogName] = useState("");
   const [savedBindings, setBindings] = usePref("bindings", shortcuts);
   const bindings = useMemo(

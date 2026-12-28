@@ -40,6 +40,7 @@ import {
   languageServerSnapshot,
 } from "../modules/lsp/contracts.ts";
 import { z } from "zod";
+import type { DesktopOpenTarget } from "./desktopOpen.ts";
 import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
@@ -47,6 +48,7 @@ import { revision, validatePath } from "../modules/git/validation.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
 type DesktopHandlers = Api & {
+  takeDesktopOpen?: () => Promise<DesktopOpenTarget | undefined>;
   flushDraftStorage: () => void;
   reloadRenderer: () => Promise<void>;
   setDialogLanguage: (locale: "ja" | "en") => void;
@@ -369,6 +371,7 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelAngularRelatedFiles: z.tuple([sessionId, z.uuid()]),
+  takeDesktopOpen: z.tuple([]),
   readWorktreeLocation: z.tuple([
     z
       .object({
@@ -385,6 +388,7 @@ const requestSchemas = {
         symbolMissingSources: symbolMissingSources.optional(),
       })
       .strict(),
+    z.literal(true).optional(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
   jobs: sessionRequest,
@@ -552,8 +556,8 @@ const requestSchemas = {
   terminalDrained: z.tuple([sessionId, z.uuid()]),
   input: z.tuple([sessionId, z.string()]),
 } satisfies {
-  [operation in keyof DesktopHandlers]: z.ZodType<
-    Parameters<DesktopHandlers[operation]>
+  [operation in keyof DesktopHandlers]-?: z.ZodType<
+    Parameters<NonNullable<DesktopHandlers[operation]>>
   >;
 };
 
@@ -568,8 +572,10 @@ export function dispatchDesktopRequest(
 ) {
   if (!isOperation(key) || !Object.hasOwn(handlers, key))
     throw Error("無効なリクエストです。");
+  const handler = handlers[key];
+  if (typeof handler !== "function") throw Error("無効なリクエストです。");
   const parsed = requestSchemas[key].safeParse(args);
   // Do not include rejected prompt text, code or terminal input in IPC errors.
   if (!parsed.success) throw Error(`引数が不正です（${key}）。`);
-  return Reflect.apply(handlers[key], handlers, parsed.data);
+  return Reflect.apply(handler, handlers, parsed.data);
 }

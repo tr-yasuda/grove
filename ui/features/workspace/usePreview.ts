@@ -67,9 +67,10 @@ export function usePreview({
     path = current,
     oldPath = previous,
     editable = editing,
+    session = id,
   ) =>
     JSON.stringify([
-      id,
+      session,
       path,
       oldPath,
       editable ? fileGeneration : [base, rev],
@@ -219,9 +220,10 @@ export function usePreview({
   useEffect(() => {
     loadPreview();
   }, [key, attempt]);
-  function openTextPreview(path: string, after: string) {
+  function openTextPreview(path: string, after: string, session = id) {
     cancelReload();
     if (
+      session === id &&
       editing &&
       current === path &&
       preview?.key === key &&
@@ -232,7 +234,7 @@ export function usePreview({
     )
       return key;
     const nextGeneration = generation + 1;
-    const nextKey = keyAt(nextGeneration, path, "", true);
+    const nextKey = keyAt(nextGeneration, path, "", true, session);
     setGeneration(nextGeneration);
     setPreview({ key: nextKey, after });
     return nextKey;

@@ -1548,3 +1548,135 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
     { path: "index.ts", line: 1, column: 3, kind: "viewed" },
   ]);
 });
+
+it.each(["セッション", "比較元", "比較先", "受け取り待ち"] as const)(
+  "端末から開く処理が終わる前に手動操作した場合に画面を保つ（%s）",
+  async (manualSelection) => {
+    await openTwoReviews();
+    vi.useRealTimers();
+    const previousInvoke = window.grove.invoke;
+    const watch = deferred<() => void>();
+    window.grove.onDesktopOpen = (listener) => {
+      watch.resolve(listener);
+      return () => {};
+    };
+    const reading = deferred<{ content: string }>();
+    const target = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+    const desktopRequest = { kind: "location" as const, location: target };
+    const receiving = deferred<typeof desktopRequest>();
+    let queued = true;
+    const invoke = vi
+      .spyOn(window.grove, "invoke")
+      .mockImplementation(async (method, ...args) => {
+        if (method === "takeDesktopOpen" && queued) {
+          queued = false;
+          return manualSelection === "受け取り待ち"
+            ? receiving.promise
+            : desktopRequest;
+        }
+        if (method === "takeDesktopOpen") return undefined;
+        if (method === "readWorktreeLocation") return reading.promise;
+        return previousInvoke(method, ...args);
+      });
+    cleanup();
+    const { result: workspace } = renderHook(useWorkspace);
+    await watch.promise;
+    const receivingFirst = manualSelection === "受け取り待ち";
+    const requestedOperation = receivingFirst
+      ? "takeDesktopOpen"
+      : "readWorktreeLocation";
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.some(([method]) => method === requestedOperation),
+      ).toBe(true),
+    );
+    await act(async () => {
+      if (
+        manualSelection === "セッション" ||
+        manualSelection === "受け取り待ち"
+      )
+        workspace.current.navigate("alpha");
+      if (manualSelection === "比較元")
+        workspace.current.setBaseRevision("manual-base");
+      if (manualSelection === "比較先")
+        workspace.current.setTargetRevision("manual-target");
+    });
+    if (manualSelection === "受け取り待ち") {
+      await act(async () => receiving.resolve(desktopRequest));
+    } else {
+      await act(async () =>
+        reading.resolve({
+          content: "手動移動の前に依頼した別作業ツリーの本文",
+        }),
+      );
+    }
+    expect(workspace.current.id).toBe(
+      manualSelection === "セッション" || manualSelection === "受け取り待ち"
+        ? "alpha"
+        : "bravo",
+    );
+    expect(workspace.current.baseRevision).toBe(
+      manualSelection === "比較元" ? "manual-base" : "",
+    );
+    expect(workspace.current.target).toBe(
+      manualSelection === "比較先" ? "manual-target" : "",
+    );
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "readWorktreeLocation"),
+    ).toEqual(receivingFirst ? [] : [["readWorktreeLocation", target, true]]);
+    expect(workspace.current.editing).toBe(false);
+    expect(workspace.current.canvas.fileLocation).toBeUndefined();
+    expect(workspace.current.error).toContain("端末で同じコマンドを実行");
+  },
+);
+
+it("保存中に端末の要求を受け取ったときは保存と選択中の作業ツリーを保つ", async () => {
+  const { unmount } = await openTwoReviews();
+  vi.useRealTimers();
+  unmount();
+  const previousInvoke = window.grove.invoke;
+  const subscription = deferred<() => void>();
+  window.grove.onDesktopOpen = (listener) => {
+    subscription.resolve(listener);
+    return () => {};
+  };
+  const writing = deferred<void>();
+  const target = { session: "alpha", path: "index.ts", line: 1, column: 1 };
+  let queued = false;
+  const invoke = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation(async (method, ...args) => {
+      if (method === "read") return "保存前の本文";
+      if (method === "write") return writing.promise;
+      if (method === "takeDesktopOpen") {
+        if (!queued) return undefined;
+        queued = false;
+        return { kind: "location", location: target };
+      }
+      return previousInvoke(method, ...args);
+    });
+  const { result } = renderHook(useWorkspace);
+  const notify = await subscription.promise;
+  await act(async () => result.current.openView(true, "index.ts"));
+  await waitFor(() =>
+    expect(result.current.canvas.preview?.after).toBe("保存前の本文"),
+  );
+  const save = result.current.canvas.saveFile("保存する本文");
+  expect(invoke).toHaveBeenCalledWith(
+    "write",
+    "bravo",
+    "index.ts",
+    "保存前の本文",
+    "保存する本文",
+  );
+  queued = true;
+  await act(async () => notify());
+  expect(result.current.error).toContain("保存が完了してから");
+  expect(invoke).not.toHaveBeenCalledWith("readWorktreeLocation", target, true);
+  await act(async () => {
+    writing.resolve();
+    await save;
+  });
+  expect(result.current.id).toBe("bravo");
+  expect(result.current.canvas.preview?.after).toBe("保存する本文");
+});

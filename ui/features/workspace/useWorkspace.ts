@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Session } from "../../../src/store.ts";
 import { call, type Change, type Meta } from "../../shared/bridge.ts";
 import { usePref } from "../../shared/common.tsx";
@@ -24,6 +25,7 @@ import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
 import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
+import { useDesktopOpen } from "./useDesktopOpen.ts";
 import {
   useLineBookmarks,
   type LineBookmark,
@@ -81,9 +83,29 @@ const recentLocationErrors = {
     "Could not verify the saved location. The file changed or the line is missing. Open the current file or search again.",
   ),
 };
-export function useWorkspace() {
-  const [sessions, setSessions] = useState<Session[]>([]),
+const desktopOpenErrors = {
+  cancelled: tr(
+    "画面または編集状態が変わったため移動しませんでした。端末で同じコマンドを実行してください。",
+    "The view or edit state changed before opening. Run the same command again.",
+  ),
+  unsaved: tr(
+    "編集中のファイルを保存してから、端末で同じコマンドを実行してください。",
+    "Save the current file, then run the same command again.",
+  ),
+  unreadable: tr(
+    "ファイルを開けませんでした。作業ツリーとテキストファイルを確認してください。",
+    "Could not open the file. Check the worktree and that the file contains text.",
+  ),
+  stale: tr(
+    "指定した位置を開けませんでした。ファイルと行・列を確認してください。",
+    "Could not open the requested position. Check the file, line, and column.",
+  ),
+};
+
+export function useWorkspace(scratchOpen = false) {
+  const [loadedSessions, setSessions] = useState<Session[]>(),
     [id, selectSession] = usePref("current", "");
+  const sessions = loadedSessions ?? [];
   const selectedSession = sessions.find((session) => session.id === id);
   const { recentFiles, recentLocations, rememberFile, rememberLocation } =
     useRecentFiles(id);
@@ -439,7 +461,18 @@ export function useWorkspace() {
     () => () => {
       pendingLocation.current++;
     },
-    [id, editing, file, editedFileKey, modal],
+    [
+      id,
+      editing,
+      file,
+      editedFileKey,
+      modal,
+      scratchOpen,
+      baseRevision,
+      target,
+      historyCursor,
+      dir,
+    ],
   );
 
   const pendingLocationRecords = useRef(new Map<string, Promise<void>>());
@@ -449,21 +482,22 @@ export function useWorkspace() {
   function recordLocation(
     location: Omit<RecentLocation, "version">,
     version: string | (() => Promise<string | undefined>),
+    session = id,
   ) {
     const records = pendingLocationRecords.current;
-    const recording = (records.get(id) ?? Promise.resolve())
+    const recording = (records.get(session) ?? Promise.resolve())
       .then(async () => {
         const verifiedVersion =
           typeof version === "string" ? version : await version();
         if (verifiedVersion !== undefined)
-          rememberLocation({ ...location, version: verifiedVersion });
+          rememberLocation({ ...location, version: verifiedVersion }, session);
       })
       .catch(() => {
         // History requires an exact version. A failed hash leaves it unrecorded.
       });
-    records.set(id, recording);
+    records.set(session, recording);
     void recording.then(() => {
-      if (records.get(id) === recording) records.delete(id);
+      if (records.get(session) === recording) records.delete(session);
     });
   }
   function recordCurrentLocation() {
@@ -517,9 +551,16 @@ export function useWorkspace() {
     signal?: AbortSignal,
     report: (message: string) => void = reportError,
     errors = searchLocationErrors,
+    fromDesktop = false,
   ) {
-    if (!selectedSession || location.session !== id || signal?.aborted)
+    const destination = fromDesktop
+      ? sessions.find((session) => session.id === location.session)
+      : selectedSession;
+    if (signal?.aborted) return false;
+    if (!destination || (!fromDesktop && location.session !== id)) {
+      if (fromDesktop) report(errors.unreadable);
       return false;
+    }
     const canJump = () => {
       if (saving.current) {
         report(saveInProgress);
@@ -532,16 +573,22 @@ export function useWorkspace() {
     if (!canJump()) return false;
     setBookmarkJump(undefined);
     const request = ++pendingLocation.current;
-    const isCurrent = () =>
-      request === pendingLocation.current && !signal?.aborted;
-    let opened;
-    try {
-      opened = await call("readWorktreeLocation", location);
-    } catch {
-      if (isCurrent()) report(errors.unreadable);
+    function canContinue() {
+      if (signal?.aborted) return false;
+      if (request === pendingLocation.current) return true;
+      if (fromDesktop) report(desktopOpenErrors.cancelled);
       return false;
     }
-    if (!isCurrent()) return false;
+    let opened;
+    try {
+      opened = fromDesktop
+        ? await call("readWorktreeLocation", location, true)
+        : await call("readWorktreeLocation", location);
+    } catch {
+      if (canContinue()) report(errors.unreadable);
+      return false;
+    }
+    if (!canContinue()) return false;
     if (!opened) {
       report(errors.stale);
       return false;
@@ -566,37 +613,86 @@ export function useWorkspace() {
     }
     if (!canJump()) return false;
 
-    recordCurrentLocation();
-    dirty.current = false;
-    setBookmarkJump(undefined);
-    requestedFileOpen.current = undefined;
-    setDirectory(parentDirectory(location.path));
-    setEditing(true);
-    selectFile(location.path);
-    setFileLocation({
-      key: openTextPreview(location.path, opened.content),
-      line: location.line,
-      column: location.column,
-      excerpt,
-    });
-    rememberFile(location.path);
-    recordLocation(
-      {
-        path: location.path,
+    const showLocation = () => {
+      if (location.session !== id) navigate(location.session);
+      else recordCurrentLocation();
+      dirty.current = false;
+      setBookmarkJump(undefined);
+      requestedFileOpen.current = undefined;
+      setDirectory(parentDirectory(location.path));
+      setEditing(true);
+      selectFile(location.path);
+      setFileLocation({
+        key: openTextPreview(location.path, opened.content, location.session),
         line: location.line,
-        column: location.column ?? 1,
-        kind: "viewed",
-      },
-      location.version ?? (() => textVersion(opened.content)),
-    );
-    if (!meta?.files.includes(location.path)) {
-      requestedInspection.current = { sessionId: id };
-      invalidateGit((version) => version + 1);
-    }
-    report("");
-    showModal("");
+        column: location.column,
+        excerpt,
+      });
+      rememberFile(location.path, true, location.session);
+      recordLocation(
+        {
+          path: location.path,
+          line: location.line,
+          column: location.column ?? 1,
+          kind: "viewed",
+        },
+        location.version ?? (() => textVersion(opened.content)),
+        location.session,
+      );
+      if (location.session !== id || !meta?.files.includes(location.path)) {
+        requestedInspection.current = { sessionId: location.session };
+        invalidateGit((version) => version + 1);
+      }
+      report("");
+      showModal("");
+    };
+    if (fromDesktop) flushSync(showLocation);
+    else showLocation();
     return true;
   }
+  async function takeDesktopOpen(signal: AbortSignal) {
+    const request = pendingLocation.current;
+    const target = await call("takeDesktopOpen");
+    if (!target || signal.aborted) return false;
+    if (request !== pendingLocation.current) {
+      reportError(desktopOpenErrors.cancelled);
+      return true;
+    }
+    if (target.kind === "location" && (modal || scratchOpen)) {
+      reportError(
+        tr(
+          "開いている画面を閉じてから、端末で同じコマンドを実行してください。",
+          "Close the open dialog, then run the same command again.",
+        ),
+      );
+      return true;
+    }
+    if (target.kind === "location")
+      await openWorktreeLocation(
+        target.location,
+        undefined,
+        signal,
+        reportError,
+        desktopOpenErrors,
+        true,
+      );
+    else
+      reportError(
+        target.kind === "queue-full"
+          ? tr(
+              "端末からの要求が多すぎます。必要なコマンドを再実行してください。",
+              "There were too many terminal requests. Run your command again.",
+            )
+          : tr(
+              "端末で指定したファイルを開けません。Grove のセッションの作業ツリー内にあるファイルを指定してください。",
+              "Could not open the file from the terminal. Specify a file in a Grove session worktree.",
+            ),
+      );
+    return true;
+  }
+  useDesktopOpen(loadedSessions !== undefined, takeDesktopOpen, () =>
+    reportError(desktopOpenErrors.unreadable),
+  );
   function openRecentLocation(
     { path, line, column, version }: RecentLocation,
     report: (message: string) => void,
