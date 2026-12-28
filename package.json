@@ -30,8 +30,8 @@
     "test:ui": "vitest run ui",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "test:coverage": "vitest run --maxWorkers=4 --coverage && node scripts/check-coverage.ts",
-    "test:coverage:strict": "vitest run --maxWorkers=4 --coverage --coverage.thresholds.100 && node scripts/check-coverage.ts",
+    "test:coverage": "vitest run --maxWorkers=2 --coverage && node scripts/check-coverage.ts",
+    "test:coverage:strict": "vitest run --maxWorkers=2 --coverage --coverage.thresholds.100 && node scripts/check-coverage.ts",
     "test:mutation": "stryker run"
   },
   "keywords": [],
