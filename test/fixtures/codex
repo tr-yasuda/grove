@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { closeSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 
 assert.equal(process.env.GROVE_FAKE, '1')
@@ -39,7 +39,8 @@ for await (const line of createInterface({input:process.stdin})) {
     if(resume) assert.equal(params.threadId,threadId)
     else assert.equal(method,'thread/start')
     if(process.env.GROVE_FIXTURE_HANDSHAKE==='change tree') writeFileSync('code.ts','changed during setup\n',{flag:'a'})
-    send({id,result:{thread:{id:threadId},cwd:process.cwd()}})
+    const cwd=process.env.GROVE_FIXTURE_HANDSHAKE==='different checkout'?'/':process.cwd()
+    send({id,result:{thread:{id:threadId},cwd}})
     phase='turn/start'
   }else if(phase==='turn/start'){
     assert.equal(method,phase)
@@ -68,6 +69,22 @@ for await (const line of createInterface({input:process.stdin})) {
     if(text==='duplicate turn response'){
       send({id,result:{turn:{id:turnId,status:'inProgress'}}})
       send({id,result:{turn:{id:turnId,status:'completed'}}})
+      continue
+    }
+    if(text==='missing turn id'){
+      send({id,result:{}})
+      continue
+    }
+    if(text==='late frames after result'){
+      const params={threadId,turnId}
+      const output=[
+        {id,result:{turn:{id:turnId,status:'inProgress'}}},
+        {method:'item/agentMessage/delta',params:{...params,itemId:'rendered',delta:'表示する本文'}},
+        {method:'turn/completed',params:{...params,turn:{id:turnId,status:'completed'}}},
+        {method:'item/commandExecution/requestApproval',id:'after-turn',params:{...params,command:'承認しない操作'}},
+        {method:'item/agentMessage/delta',params:{...params,itemId:'late',delta:'結果確定後の本文'}},
+      ]
+      process.stdout.write(output.map(frame=>JSON.stringify(frame)).join('\n')+'\n')
       continue
     }
     if(text==='disconnect') process.exit(7)
@@ -114,10 +131,16 @@ for await (const line of createInterface({input:process.stdin})) {
       finish()
       continue
     }
-    if(text==='final without newline'){
-      const completion = {method:'turn/completed',params:{threadId,turnId,turn:{id:turnId,status:'completed'}}}
-      process.stdout.end(JSON.stringify(completion))
-      break
+    if(text==='final without newline'||text==='failure without newline'){
+      const succeeded=text==='final without newline'
+      notify('item/agentMessage/delta',{itemId:'last',delta:'最後まで受信'})
+      const turn=succeeded
+        ? {id:turnId,status:'completed'}
+        : {id:turnId,status:'failed',error:{message:'最後の結果は失敗'}}
+      writeFileSync(1,JSON.stringify({method:'turn/completed',params:{threadId,turnId,turn}}))
+      closeSync(1)
+      phase=succeeded?'eof-success':'eof-failure'
+      continue
     }
     if(text==='excessive frame'){
       // No LF or EOF: the reader must fail before a full record is available.
@@ -144,8 +167,12 @@ for await (const line of createInterface({input:process.stdin})) {
     }
     if(text==='pipe-success'||text==='pipe-crash'){
       spawn(process.execPath,['-e','setTimeout(()=>{}, 8000)'],{stdio:['ignore','inherit','inherit']}).unref()
-      if(text==='pipe-crash') process.exit(23)
-      finish()
+      if(text==='pipe-crash'){
+        writeFileSync(1,JSON.stringify({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'last',delta:'切断前に受信'}})+'\n')
+        process.exit(23)
+      }
+      notify('item/tool/requestUserInput',{questions:[{id:'choice',question:'どの版？'}]},'final-question')
+      phase='pipe-reply'
       continue
     }
     notify('item/agentMessage/delta',{itemId:'m',delta:'Working…'})
@@ -238,5 +265,12 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.equal(id,'unknown')
     assert.equal(error.code,-32601)
     finish()
+  }else if(phase==='pipe-reply'){
+    assert.equal(id,'final-question')
+    assert.deepEqual(result,{answers:{choice:{answers:['安定版']}}})
+    notify('item/agentMessage/delta',{itemId:'last',delta:'回答を受信'})
+    finish()
+    phase='pipe-eof'
   }
 }
+if(phase==='pipe-eof'||phase==='eof-success'||phase==='eof-failure') writeFileSync(`${phase}.txt`,'stdin closed')

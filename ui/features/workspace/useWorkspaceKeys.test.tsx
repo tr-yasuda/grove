@@ -35,18 +35,158 @@ it("エディタが処理したShift選択の直後に検索を開かない", ()
   const action = vi.fn();
   render(<Harness action={action} />);
   const editor = screen.getByRole("textbox");
-  vi.spyOn(Date, "now").mockReturnValue(0);
-  function shift(select: boolean) {
+  function shift(select: boolean, timeStamp: number) {
     fireEvent.keyDown(editor, { key: "Shift" });
     if (select)
       fireEvent.keyDown(editor, { key: "ArrowRight", shiftKey: true });
-    fireEvent.keyUp(editor, { key: "Shift" });
+    const release = new KeyboardEvent("keyup", { key: "Shift", bubbles: true });
+    Object.defineProperty(release, "timeStamp", { value: timeStamp });
+    fireEvent(editor, release);
   }
-  shift(true);
-  shift(false);
+  shift(true, 100);
+  shift(false, 200);
   expect(action).not.toHaveBeenCalled();
-  shift(false);
+  shift(false, 300);
   expect(action).toHaveBeenCalledExactlyOnceWith("Search everywhere");
+});
+
+it("確認ダイアログを操作中はワークスペースのショートカットが割り込まない", () => {
+  const action = vi.fn(),
+    cycleSession = vi.fn(),
+    dismiss = vi.fn();
+  renderHook(() =>
+    useWorkspaceKeys({
+      modal: "",
+      action,
+      bindings: shortcuts,
+      dismiss,
+      cycleSession,
+    }),
+  );
+  const pane = render(
+    <dialog open aria-label="操作の確認">
+      <button>取り消す</button>
+    </dialog>,
+  );
+  const cancel = screen.getByRole("button", { name: "取り消す" });
+  cancel.focus();
+  for (const key of [
+    { key: "F6" },
+    { key: "Tab", ctrlKey: true },
+    { key: "Escape" },
+    { key: "P", ctrlKey: true, shiftKey: true },
+    { key: "Shift" },
+  ]) {
+    expect(fireEvent.keyDown(cancel, key)).toBe(true);
+    fireEvent.keyUp(cancel, key);
+  }
+  expect(document.activeElement).toBe(cancel);
+  expect(action).not.toHaveBeenCalled();
+  expect(dismiss).not.toHaveBeenCalled();
+  expect(cycleSession).not.toHaveBeenCalled();
+  pane.rerender(<button>セッション</button>);
+  const session = screen.getByRole("button", { name: "セッション" });
+  expect(
+    fireEvent.keyDown(session, { key: "Tab", ctrlKey: true, shiftKey: true }),
+  ).toBe(false);
+  expect(cycleSession).toHaveBeenCalledExactlyOnceWith(true);
+  fireEvent.keyDown(session, { key: "Escape" });
+  expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it("F6で操作のないペインを飛ばし、承認待ちのペインでは拒否にフォーカスする", () => {
+  render(
+    <>
+      <Harness action={vi.fn()} />
+      <section className="sessions" aria-label="セッション一覧" />
+      <section className="activity" aria-label="履歴">
+        <div className="ask">
+          <button data-decision="accept">許可</button>
+          <button data-decision="decline">拒否</button>
+        </div>
+        <textarea id="prompt" aria-label="依頼" />
+      </section>
+    </>,
+  );
+  for (const name of ["セッション一覧", "履歴"])
+    Object.defineProperty(
+      screen.getByRole("region", { name }),
+      "getClientRects",
+      {
+        value: () => [new DOMRect()],
+      },
+    );
+  const outside = screen.getByRole("textbox", { name: "editor" });
+  outside.focus();
+  expect(fireEvent.keyDown(outside, { key: "F6" })).toBe(false);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "拒否" }),
+  );
+});
+
+it("埋め込み検索欄の複数カーソル操作とエディター内IME中の操作を遮断する", () => {
+  const action = vi.fn();
+  const receiver = vi.fn();
+  renderHook(() =>
+    useWorkspaceKeys({
+      modal: "",
+      action,
+      bindings: shortcuts,
+      dismiss: vi.fn(),
+      cycleSession: vi.fn(),
+    }),
+  );
+  const pane = render(
+    <div className="gc-host gc-file-host">
+      <div className="find-widget">
+        <input aria-label="本文内検索" onKeyDown={receiver} />
+      </div>
+      <textarea aria-label="本文" onKeyDown={receiver} />
+    </div>,
+  );
+  const occurrence = { key: "d", ctrlKey: true };
+  const find = screen.getByRole("textbox", { name: "本文内検索" });
+  expect(fireEvent.keyDown(find, occurrence)).toBe(false);
+  const body = screen.getByRole("textbox", { name: "本文" });
+  pane.rerender(
+    <div className="gc-host gc-file-host" data-editor-composing>
+      <div className="find-widget">
+        <input aria-label="本文内検索" onKeyDown={receiver} />
+      </div>
+      <textarea aria-label="本文" onKeyDown={receiver} />
+    </div>,
+  );
+  expect(fireEvent.keyDown(body, occurrence)).toBe(true);
+  expect(receiver).not.toHaveBeenCalled();
+  expect(action).not.toHaveBeenCalled();
+});
+
+it("エディターでファイル構造のショートカットを押し続けても一度だけ表示を開く", () => {
+  const show = vi.fn();
+  renderHook(() =>
+    useWorkspaceKeys({
+      modal: "",
+      action: vi.fn(),
+      bindings: shortcuts,
+      dismiss: vi.fn(),
+      cycleSession: vi.fn(),
+    }),
+  );
+  render(
+    <div className="grove-code">
+      <button type="button" data-file-outline onClick={show}>
+        ファイル構造
+      </button>
+      <div className="gc-host gc-file-host">
+        <textarea aria-label="本文" />
+      </div>
+    </div>,
+  );
+  const body = screen.getByRole("textbox", { name: "本文" });
+  const shortcut = { key: "O", ctrlKey: true, shiftKey: true };
+  fireEvent.keyDown(body, shortcut);
+  expect(fireEvent.keyDown(body, { ...shortcut, repeat: true })).toBe(false);
+  expect(show).toHaveBeenCalledOnce();
 });
 
 it("非表示の別セッションがあってもペイン外からShift+F6で現在の端末に移動できる", () => {

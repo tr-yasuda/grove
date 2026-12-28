@@ -1,0 +1,1128 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { editor, Selection } from "monaco-editor/editor/editor.api.js";
+import { createRef } from "react";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
+import { deferred } from "../../../test/deferred.ts";
+import {
+  FileEditor,
+  type EditorPoint,
+  type FileEditorProps,
+} from "./FileEditor.tsx";
+import { getDraft, putDraft } from "./drafts.ts";
+import { saveBuffer } from "./saveBuffer.ts";
+import { SnippetLibrary } from "./SnippetLibrary.tsx";
+import type { EditorLineBookmarkActions } from "./useEditorLineBookmarks.ts";
+
+vi.mock("./drafts.ts", () => ({ getDraft: vi.fn(), putDraft: vi.fn() }));
+
+const initial = "first\nsecond\n";
+const path = "work.txt";
+const session = "first";
+const draftKey = JSON.stringify([session, path]);
+
+beforeEach(() => {
+  vi.mocked(getDraft).mockResolvedValue(undefined);
+  vi.mocked(putDraft).mockResolvedValue(false);
+  vi.stubGlobal("grove", {
+    invoke: vi.fn().mockResolvedValue({}),
+    on: () => () => {},
+  });
+  stubMonacoEnvironment();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  localStorage.clear();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function renderEditor(overrides: Partial<FileEditorProps> = {}) {
+  let props: FileEditorProps = {
+    session,
+    path,
+    after: initial,
+    onSave: vi.fn().mockResolvedValue(undefined),
+    openLocation: async () => false,
+    structureTreeOpen: false,
+    setStructureTreeOpen: () => {},
+    ...overrides,
+  };
+  const fileEditor = () => (
+    <SnippetLibrary>
+      <FileEditor
+        key={JSON.stringify([props.session, props.path])}
+        {...props}
+      />
+    </SnippetLibrary>
+  );
+  const view = render(fileEditor());
+  return {
+    unmount: view.unmount,
+    update(next: Partial<FileEditorProps>) {
+      props = { ...props, ...next };
+      view.rerender(fileEditor());
+    },
+  };
+}
+
+function pane() {
+  const [active] = editor.getEditors();
+  if (!active) throw Error("エディターを開けませんでした。");
+  return active;
+}
+
+function type(text: string) {
+  act(() => pane().trigger("keyboard", "type", { text }));
+}
+
+function clickSave() {
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+}
+
+it("保存中の追記を残し、次の保存でその追記を反映する", async () => {
+  const committed = deferred<void>();
+  const save = vi
+    .fn<NonNullable<FileEditorProps["onSave"]>>()
+    .mockReturnValueOnce(committed.promise)
+    .mockResolvedValue(undefined);
+  const view = renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+
+  act(() => pane().setPosition({ lineNumber: 2, column: 1 }));
+  type("A");
+  clickSave();
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    "first\nAsecond\n",
+    { line: 2, column: 1 },
+    undefined,
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "保存中…" }).disabled,
+  ).toBe(true);
+
+  type("B");
+  await act(() => {
+    view.update({ after: "first\nAsecond\n" });
+    committed.resolve();
+  });
+  expect(screen.getByText("未保存")).toBeDefined();
+  expect(save).toHaveBeenCalledOnce();
+
+  clickSave();
+  expect(save).toHaveBeenNthCalledWith(
+    2,
+    "first\nABsecond\n",
+    { line: 2, column: 2 },
+    undefined,
+  );
+  await screen.findByText("保存済み");
+});
+
+it("編集の元になった本文が再読み込みで変わった場合は、保存を止めて編集を残す", async () => {
+  const save = vi.fn();
+  const view = renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  const external = "someone else changed this\n";
+  view.update({ after: external });
+
+  clickSave();
+  expect(
+    screen.getByText(/編集中にファイルが再読み込みされました/),
+  ).toBeDefined();
+  expect(pane().getValue()).toBe("Afirst\nsecond\n");
+  expect(save).not.toHaveBeenCalled();
+  view.unmount();
+  expect(vi.mocked(putDraft).mock.lastCall?.slice(0, 4)).toEqual([
+    draftKey,
+    initial,
+    "Afirst\nsecond\n",
+    undefined,
+  ]);
+});
+
+it("保存結果が分からないまま元に戻した編集を、書き込み済みの本文から復元できる", async () => {
+  const save = vi.fn().mockRejectedValueOnce(Error("書き込み結果が不明です"));
+  vi.mocked(putDraft).mockResolvedValue(true);
+  const view = renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  clickSave();
+  await screen.findByText(/書き込み結果が不明です/);
+  await act(() => pane().getModel()?.undo());
+  await screen.findByText("未保存・下書きあり");
+  expect(save).toHaveBeenCalledOnce();
+  expect(pane().getValue()).toBe(initial);
+  const written = "Afirst\nsecond\n";
+  expect(vi.mocked(putDraft).mock.lastCall?.slice(0, 4)).toEqual([
+    draftKey,
+    initial,
+    initial,
+    written,
+  ]);
+  view.unmount();
+
+  vi.mocked(getDraft).mockResolvedValueOnce({
+    key: draftKey,
+    text: initial,
+    base: initial,
+    pendingBase: written,
+    time: 1,
+  });
+  save.mockResolvedValueOnce(undefined);
+  renderEditor({ after: written, onSave: save });
+  fireEvent.click(await screen.findByRole("button", { name: "下書きを復元" }));
+  expect(pane().getValue()).toBe(initial);
+  expect(screen.getByText("未保存")).toBeDefined();
+  clickSave();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.lastCall?.[0]).toBe(initial);
+  await screen.findByText("保存済み");
+});
+
+it("別セッションで同名ファイルを開くと、前のセッションの遅れた下書きを表示しない", async () => {
+  const oldDraft = deferred<Awaited<ReturnType<typeof getDraft>>>();
+  vi.mocked(getDraft).mockReturnValueOnce(oldDraft.promise);
+  const view = renderEditor();
+  expect(screen.getByText("下書きを確認中…")).toBeDefined();
+  const newerText = "different worktree\n";
+  view.update({ session: "new session", after: newerText });
+  await screen.findByText("保存済み");
+  type("B");
+
+  await act(() =>
+    oldDraft.resolve({
+      key: draftKey,
+      text: "draft in the first worktree\n",
+      base: initial,
+      time: 1,
+    }),
+  );
+  expect(screen.queryByText("未保存の下書きがあります。")).toBeNull();
+  expect(screen.queryByText(/ディスクの内容が変わりました/)).toBeNull();
+  expect(pane().getValue()).toBe(`B${newerText}`);
+  expect(screen.getByText("未保存")).toBeDefined();
+  view.unmount();
+  expect(vi.mocked(putDraft).mock.lastCall?.slice(0, 3)).toEqual([
+    JSON.stringify(["new session", path]),
+    newerText,
+    `B${newerText}`,
+  ]);
+});
+
+it("下書きの確認に失敗したときは書き込めず、再確認後に元の下書きを復元できる", async () => {
+  const savedDraft = "\uFEFFdraft\r\nsecond\r\n";
+  const savedFile = "\uFEFFfirst\nsecond\n";
+  vi.mocked(getDraft)
+    .mockRejectedValueOnce(Error("下書きにアクセスできません"))
+    .mockResolvedValueOnce({
+      key: draftKey,
+      text: savedDraft,
+      base: savedFile,
+      time: 1,
+    });
+  const save = vi.fn().mockResolvedValue(undefined);
+  renderEditor({ after: savedFile, onSave: save });
+  await screen.findByText(/下書きの確認に失敗しました/);
+  type("A");
+  expect(pane().getValue()).toBe("first\nsecond\n");
+  expect(save).not.toHaveBeenCalled();
+  expect(putDraft).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "下書きを再確認" }));
+  const restore = await screen.findByRole("button", { name: "下書きを復元" });
+  expect(document.activeElement).toBe(screen.getByText("下書きの内容"));
+  fireEvent.click(restore);
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "改行コード" })
+      .value,
+  ).toBe("CRLF");
+  expect(save).not.toHaveBeenCalled();
+  clickSave();
+  expect(save.mock.lastCall?.[0]).toBe(savedDraft);
+  await screen.findByText("保存済み");
+});
+
+it("ディスクが変わっていないと確認できた保存失敗は、元に戻すと未編集に戻る", async () => {
+  vi.mocked(window.grove.invoke).mockImplementation(async (operation) => {
+    if (operation === "write") throw Error("ENOSPC");
+    if (operation === "read") return initial;
+    return {};
+  });
+  const save = vi.fn(async (text: string) => {
+    await saveBuffer(session, path, initial, text);
+  });
+  renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  clickSave();
+  await screen.findByText(/保存先の空き容量が不足しています/);
+  expect(pane().getValue()).toBe("Afirst\nsecond\n");
+  expect(screen.getByText("未保存")).toBeDefined();
+
+  await act(() => pane().getModel()?.undo());
+  expect(pane().getValue()).toBe(initial);
+  expect(screen.getByText("保存済み")).toBeDefined();
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it("保存した変更を元に戻して保存すると、BOM を残して変更箇所を記録する", async () => {
+  const original = "\uFEFFfirst\r\nsecond\r\n";
+  const edited = "\uFEFFfirst\r\nAsecond\r\n";
+  const save = vi.fn().mockResolvedValue(undefined);
+  const view = renderEditor({ after: original, onSave: save });
+  await screen.findByText("保存済み");
+  act(() => pane().setPosition({ lineNumber: 2, column: 1 }));
+  type("A");
+  clickSave();
+  await screen.findByText("保存済み");
+  view.update({ after: edited });
+
+  await act(() => pane().getModel()?.undo());
+  expect(screen.getByText("未保存")).toBeDefined();
+  clickSave();
+  expect(save).toHaveBeenNthCalledWith(
+    2,
+    original,
+    { line: 2, column: 1 },
+    undefined,
+  );
+  await screen.findByText("保存済み");
+});
+
+it("改行コードの変更を保存でき、同じ編集を元に戻せる", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  const endings = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "改行コード",
+  });
+  fireEvent.change(endings, { target: { value: "CRLF" } });
+  expect(screen.getByText("未保存")).toBeDefined();
+  expect(endings.value).toBe("CRLF");
+  await act(() => pane().getModel()?.undo());
+  expect(screen.getByText("保存済み")).toBeDefined();
+  expect(endings.value).toBe("LF");
+  await act(() => pane().getModel()?.redo());
+  clickSave();
+  expect(save.mock.lastCall?.[0]).toBe("first\r\nsecond\r\n");
+  await screen.findByText("保存済み");
+});
+
+it.each([
+  ["first\r\nsecond\n", "改行混在"],
+  ["first\rsecond\r", "CR"],
+])(
+  "元の改行コードが %s のファイルを正常に保存されたと表示しない",
+  async (original, label) => {
+    const save = vi.fn();
+    renderEditor({ after: original, onSave: save });
+    await screen.findByText("保存済み");
+    expect(screen.getByText(label)).toBeDefined();
+    type("A");
+    clickSave();
+    expect(
+      screen.getByText(/元の改行を保つには外部エディターで保存してください/),
+    ).toBeDefined();
+    expect(screen.getByText("未保存")).toBeDefined();
+    expect(pane().getValue()).toMatch(/^Afirst/);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it("外部で変わった本文を保ったまま、利用者が確認した下書きだけを破棄する", async () => {
+  const external = "external edit\n";
+  const savedDraft = "my local edit\n";
+  vi.mocked(getDraft).mockResolvedValueOnce({
+    key: draftKey,
+    base: initial,
+    text: savedDraft,
+    time: 1,
+  });
+  const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const save = vi.fn();
+  renderEditor({ after: external, onSave: save });
+  await screen.findByText(/ディスクの内容が変わりました/);
+  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "下書きの内容",
+  });
+  expect(draft.value).toBe(savedDraft);
+  expect(screen.queryByRole("button", { name: "下書きを復元" })).toBeNull();
+  type("A");
+  expect(pane().getValue()).toBe(external);
+
+  fireEvent.click(screen.getByRole("button", { name: "下書きを破棄" }));
+  await screen.findByText("保存済み");
+  expect(confirmation).toHaveBeenCalledOnce();
+  expect(putDraft).toHaveBeenCalledExactlyOnceWith(
+    draftKey,
+    external,
+    external,
+  );
+  expect(pane().getValue()).toBe(external);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(["書き込み前", "書き込み後"])(
+  "行ブックマークの処理が%sに失敗しても保存結果を伝える",
+  async (when) => {
+    const complete = vi.fn().mockImplementation(async () => {
+      if (when === "書き込み後") throw Error("bookmark storage failed");
+    });
+    const prepare = vi.fn().mockImplementation(async () => {
+      if (when === "書き込み前") throw Error("bookmark storage failed");
+      return complete;
+    });
+    const store = {
+      entries: [],
+      loading: false,
+      loadFailed: false,
+      reload: vi.fn(),
+      add: vi.fn().mockResolvedValue(true),
+      isAvailable: () => true,
+      prepareSave: prepare,
+      rename: vi.fn(),
+      remove: vi.fn(),
+    } satisfies EditorLineBookmarkActions["store"];
+    const write = vi.fn();
+    const view = renderEditor({
+      lineBookmarks: { store, finishJump: vi.fn(), recordJump: vi.fn() },
+      onSave: async (text, _position, prepareBookmarks) => {
+        const confirm = await prepareBookmarks?.();
+        write(text);
+        await confirm?.();
+      },
+    });
+    await screen.findByText("保存済み");
+    act(() => pane().setPosition({ lineNumber: 2, column: 1 }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "現在行をブックマーク" }),
+    );
+    await act(async () => {});
+    expect(store.add).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      path,
+      initial,
+      2,
+    );
+    act(() => pane().setPosition({ lineNumber: 1, column: 1 }));
+    act(() => pane().trigger("keyboard", "paste", { text: "new line\n" }));
+    clickSave();
+    const changed = "new line\nfirst\nsecond\n";
+    const message =
+      when === "書き込み前"
+        ? /行ブックマークの位置を記録できませんでした/
+        : /行ブックマークの位置を確定できませんでした/;
+    expect(await screen.findByText(message)).toBeDefined();
+    await screen.findByText("保存済み");
+    expect(write).toHaveBeenCalledExactlyOnceWith(changed);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
+      path,
+      changed,
+      new Map([[store.add.mock.lastCall?.[0], 3]]),
+    );
+    view.unmount();
+  },
+);
+
+it("行ブックマークが長く読み込まれない場合でも、了承して編集を再開できる", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const store = {
+    entries: undefined,
+    loading: true,
+    loadFailed: false,
+    reload: vi.fn(),
+    add: vi.fn(),
+    isAvailable: () => false,
+    prepareSave: vi.fn(),
+    rename: vi.fn(),
+    remove: vi.fn(),
+  } satisfies EditorLineBookmarkActions["store"];
+  renderEditor({
+    lineBookmarks: { store, finishJump: vi.fn(), recordJump: vi.fn() },
+    onSave: save,
+  });
+  await screen.findByText("行ブックマークを読み込み中…");
+  expect(
+    screen.getByText(
+      /読み込み前に編集すると、登録した行を追跡できないことがあります/,
+    ),
+  ).toBeDefined();
+  type("A");
+  expect(pane().getValue()).toBe(initial);
+  fireEvent.click(
+    screen.getByRole("button", { name: "ブックマークを待たずに編集" }),
+  );
+  await screen.findByText("保存済み");
+  type("B");
+  clickSave();
+  expect(save.mock.lastCall?.[0]).toBe(`B${initial}`);
+  await screen.findByText("保存済み");
+});
+
+it("読み取り専用の長い行では検索結果の抜粋を表示し、カーソルを動かすと閉じる", () => {
+  renderEditor({
+    onSave: undefined,
+    after: `${"字".repeat(15_000)}対象\n`,
+    location: {
+      line: 1,
+      column: 15_001,
+      excerpt: { before: "字", match: "対象", after: "" },
+    },
+  });
+  expect(screen.getByText("読み取り専用")).toBeDefined();
+  expect(screen.getByText(/エディターの表示範囲外の一致/)).toBeDefined();
+  expect(screen.getByText("対象", { selector: "mark" })).toBeDefined();
+  expect(pane().getPosition()).toMatchObject({ lineNumber: 1, column: 15_001 });
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  act(() => pane().setPosition({ lineNumber: 1, column: 1 }));
+  expect(screen.queryByText(/エディターの表示範囲外の一致/)).toBeNull();
+});
+
+it("複数のカーソルで編集すると、保存される本文に両方の変更が入る", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  renderEditor({ after: "first match\nsecond match\n", onSave: save });
+  await screen.findByText("保存済み");
+  act(() => pane().setSelection(new Selection(1, 7, 1, 12)));
+  fireEvent.click(screen.getByRole("button", { name: "複数カーソル" }));
+  fireEvent.click(screen.getByRole("button", { name: "すべての一致を選択" }));
+  expect(screen.getByText("カーソル 2 個")).toBeDefined();
+  type("A");
+  clickSave();
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    "first A\nsecond A\n",
+    { line: 1, column: 7 },
+    undefined,
+  );
+  await screen.findByText("保存済み");
+});
+
+const checkpoint = { rev: "123456789", label: "過去の編集", time: 1 };
+
+function stubCheckpoint(historical: string, diskCheck: () => unknown) {
+  vi.mocked(window.grove.invoke).mockImplementation(async (operation) => {
+    if (operation === "checkpointFile")
+      return { exists: true, text: historical };
+    if (operation === "checkCheckpointReplacement") return diskCheck();
+    return {};
+  });
+}
+
+async function replaceWithCheckpoint() {
+  fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "過去の本文で置き換え" }),
+  );
+}
+
+it("履歴の本文は照合が成功してから編集中の本文に取り込み、元に戻せる", async () => {
+  const historical = "committed\n";
+  stubCheckpoint(historical, () => ({ transformed: false, disk: initial }));
+  const save = vi.fn().mockResolvedValue(undefined);
+  renderEditor({ onSave: save, historyPoints: [checkpoint] });
+  await screen.findByText("保存済み");
+  type("A");
+  const originalEditor = pane();
+  await replaceWithCheckpoint();
+  await screen.findByText("未保存");
+  expect(
+    screen.queryByRole("dialog", { name: "ファイルの変更履歴" }),
+  ).toBeNull();
+  expect(originalEditor.getValue()).toBe(historical);
+  expect(window.grove.invoke).toHaveBeenCalledWith(
+    "checkCheckpointReplacement",
+    session,
+    checkpoint.rev,
+    path,
+  );
+  expect(save).not.toHaveBeenCalled();
+  await act(() => originalEditor.getModel()?.undo());
+  expect(originalEditor.getValue()).toBe(`A${initial}`);
+});
+
+it.each([
+  {
+    reason: "Git の変換設定を確認できない",
+    historical: "committed\n",
+    diskCheck: () => ({ disk: initial }),
+    message: /Git の変換設定を確認できないため/,
+  },
+  {
+    reason: "Git の変換設定が変わった",
+    historical: "committed\n",
+    diskCheck: () => ({ disk: initial, transformed: true }),
+    message: /Git の変換設定があるため/,
+  },
+  {
+    reason: "ディスクの本文が変わった",
+    historical: "committed\n",
+    diskCheck: () => ({ disk: "external edit\n", transformed: false }),
+    message: /ディスク上の内容を照合できません/,
+  },
+  {
+    reason: "履歴の本文の BOM を保てない",
+    historical: "\uFEFFcommitted\n",
+    diskCheck: () => ({ disk: initial, transformed: false }),
+    message: /改行コードや BOM を保ったまま取り込めません/,
+  },
+  {
+    reason: "照合サービスに接続できない",
+    historical: "committed\n",
+    diskCheck: () => Promise.reject(Error("IPC unavailable")),
+    message: /ディスク上の内容を照合できません/,
+  },
+])(
+  "$reason 場合は履歴の比較を続けられ、編集中の本文が残る",
+  async ({ historical, diskCheck, message }) => {
+    stubCheckpoint(historical, diskCheck);
+    const save = vi.fn();
+    renderEditor({ onSave: save, historyPoints: [checkpoint] });
+    await screen.findByText("保存済み");
+    type("A");
+    const originalEditor = pane();
+    await replaceWithCheckpoint();
+    expect(await screen.findByText(message)).toBeDefined();
+    expect(
+      screen.getByRole("dialog", { name: "ファイルの変更履歴" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "コピーする過去の本文",
+      }).value,
+    ).toBe(historical);
+    expect(originalEditor.getValue()).toBe(`A${initial}`);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it("履歴の本文を照合している間に比較画面を閉じると、後から照合が成功しても置き換えない", async () => {
+  const check = deferred<{ disk: string; transformed: boolean }>();
+  stubCheckpoint("committed\n", () => check.promise);
+  renderEditor({ historyPoints: [checkpoint] });
+  await screen.findByText("保存済み");
+  type("A");
+  const originalEditor = pane();
+  await replaceWithCheckpoint();
+  const dialog = screen.getByRole("dialog", { name: "ファイルの変更履歴" });
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "確認中…" }).disabled,
+  ).toBe(true);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(
+    screen.queryByRole("dialog", { name: "ファイルの変更履歴" }),
+  ).toBeNull();
+  await act(() => check.resolve({ disk: initial, transformed: false }));
+  expect(originalEditor.getValue()).toBe(`A${initial}`);
+});
+
+it("保存した応答が別セッションの同名ファイルを開いた後に届いても、そちらの本文と下書きに混ざらない", async () => {
+  const committed = deferred<void>();
+  const save = vi.fn().mockReturnValue(committed.promise);
+  const view = renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  clickSave();
+  expect(screen.getByRole("button", { name: "保存中…" })).toBeDefined();
+
+  const next = "second worktree\n";
+  const saveNext = vi.fn().mockResolvedValue(undefined);
+  view.update({ session: "next", after: next, onSave: saveNext });
+  await screen.findByText("保存済み");
+  type("B");
+  vi.mocked(putDraft).mockClear();
+  await act(() => committed.resolve());
+  expect(screen.getByText("未保存")).toBeDefined();
+  expect(save).toHaveBeenCalledOnce();
+  expect(saveNext).not.toHaveBeenCalled();
+  expect(vi.mocked(putDraft).mock.calls.some(([key]) => key === draftKey)).toBe(
+    false,
+  );
+  clickSave();
+  expect(saveNext.mock.lastCall?.[0]).toBe(`B${next}`);
+  await screen.findByText("保存済み");
+});
+
+it("下書きの書き込みに失敗しても、編集中の本文を明示的に保存できる", async () => {
+  vi.mocked(putDraft).mockRejectedValueOnce(
+    Error("下書き用の空き容量がありません"),
+  );
+  const save = vi.fn().mockResolvedValue(undefined);
+  renderEditor({ onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  await screen.findByText(/下書き用の空き容量がありません/);
+  expect(screen.getByText("未保存")).toBeDefined();
+  expect(pane().getValue()).toBe(`A${initial}`);
+  expect(save).not.toHaveBeenCalled();
+  clickSave();
+  expect(save.mock.lastCall?.[0]).toBe(`A${initial}`);
+  await screen.findByText("保存済み");
+});
+
+it("従来版が改行だけを正規化して残した下書きを、編集として復元しない", async () => {
+  const original = "first\r\nsecond\n";
+  vi.mocked(getDraft).mockResolvedValueOnce({
+    key: draftKey,
+    base: original,
+    text: "first\nsecond\n",
+    time: 1,
+  });
+  const save = vi.fn();
+  renderEditor({ after: original, onSave: save });
+  await screen.findByText("保存済み");
+  expect(screen.getByText("改行混在")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "下書きを復元" })).toBeNull();
+  expect(vi.mocked(putDraft).mock.lastCall?.slice(0, 4)).toEqual([
+    draftKey,
+    original,
+    original,
+    undefined,
+  ]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("開いた直後にファイルを離れても閲覧位置を残さず、カーソルを置いた後は位置を記録できる", async () => {
+  const viewPosition = createRef<() => EditorPoint | undefined>();
+  renderEditor({ viewPosition });
+  await screen.findByText("保存済み");
+  expect(viewPosition.current?.()).toBeUndefined();
+  act(() => {
+    pane().layout({ width: 800, height: 600 });
+    pane().focus();
+    pane().setPosition({ lineNumber: 2, column: 3 });
+  });
+  expect(viewPosition.current?.()).toEqual({ line: 2, column: 3 });
+});
+
+it("照合を待つ間に別の編集が入ると、履歴の本文を取り込まず新しい編集を残す", async () => {
+  const check = deferred<{ disk: string; transformed: boolean }>();
+  stubCheckpoint("committed\n", () => check.promise);
+  renderEditor({ historyPoints: [checkpoint] });
+  await screen.findByText("保存済み");
+  type("A");
+  const originalEditor = pane();
+  await replaceWithCheckpoint();
+  await act(() => {
+    originalEditor.trigger("keyboard", "type", { text: "B" });
+    check.resolve({ disk: initial, transformed: false });
+  });
+  expect(
+    await screen.findByText(/エディターの状態が変わりました/),
+  ).toBeDefined();
+  expect(originalEditor.getValue()).toBe(`AB${initial}`);
+});
+
+it.each([
+  { file: "pnpm-lock.yaml", tool: "依存経路", label: "パッケージ名" },
+  { file: "sample.xml", tool: "XPath", label: "XPath 3.1 の式" },
+])(
+  "$file で $tool を閉じると、本文の編集へ戻れる",
+  async ({ file, tool, label }) => {
+    renderEditor({ path: file });
+    await screen.findByText("保存済み");
+    fireEvent.click(screen.getByRole("button", { name: tool }));
+    const panel = screen.getByRole("region", { name: tool });
+    expect(document.activeElement).toBe(
+      within(panel).getByRole("textbox", { name: label }),
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "閉じる" }));
+    expect(screen.queryByRole("region", { name: tool })).toBeNull();
+    expect(pane().hasTextFocus()).toBe(true);
+    type("A");
+    expect(pane().getValue()).toBe(`A${initial}`);
+  },
+);
+
+it.each([
+  {
+    file: "run.js",
+    text: "console.log('hello');\n",
+    label: "Node.js を実行またはデバッグ",
+  },
+  {
+    file: "Main.java",
+    text: "class Main {}\n",
+    label: "Java を実行またはデバッグ",
+  },
+])(
+  "$file は保存が完了するまで実行またはデバッグを開始できない",
+  async ({ file, text, label }) => {
+    const finish = deferred<void>();
+    const save = vi.fn().mockReturnValue(finish.promise);
+    renderEditor({
+      path: file,
+      after: text,
+      onSave: save,
+      onNodeRunChange: vi.fn(),
+      onJavaRunChange: vi.fn(),
+    });
+    await screen.findByText("保存済み");
+    const launch = screen.getByRole<HTMLButtonElement>("button", {
+      name: label,
+    });
+    expect(launch.disabled).toBe(false);
+    type("A");
+    expect(launch.disabled).toBe(true);
+    clickSave();
+    expect(launch.disabled).toBe(true);
+    await act(() => finish.resolve());
+    expect(launch.disabled).toBe(false);
+  },
+);
+
+it("先に書き込んだ下書きの応答が追記後に届いても、追記が退避されたとは表示しない", async () => {
+  const firstDraft = deferred<boolean>();
+  const nextDraft = deferred<boolean>();
+  vi.mocked(putDraft)
+    .mockReturnValueOnce(firstDraft.promise)
+    .mockReturnValueOnce(nextDraft.promise);
+  renderEditor();
+  await screen.findByText("保存済み");
+  type("A");
+  await waitFor(() => expect(putDraft).toHaveBeenCalledOnce());
+  expect(vi.mocked(putDraft).mock.lastCall?.[2]).toBe(`A${initial}`);
+  type("B");
+  await act(() => firstDraft.resolve(true));
+  expect(screen.getByText("未保存")).toBeDefined();
+  expect(screen.queryByText("未保存・下書きあり")).toBeNull();
+  await waitFor(() => expect(putDraft).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(putDraft).mock.lastCall?.[2]).toBe(`AB${initial}`);
+  await act(() => nextDraft.resolve(true));
+  expect(screen.getByText("未保存・下書きあり")).toBeDefined();
+});
+
+it("TypeScript の構造ツリーを閉じると、編集中だった本文へフォーカスが戻る", async () => {
+  const view = renderEditor({
+    path: "main.ts",
+    after: "const initial = 1;\n",
+    setStructureTreeOpen: (open) => view.update({ structureTreeOpen: open }),
+  });
+  await screen.findByText("保存済み");
+  type("A");
+  fireEvent.click(screen.getByRole("button", { name: "構造ツリー" }));
+  const tree = screen.getByRole("region", { name: "構造ツリー" });
+  expect(document.activeElement).toBe(
+    within(tree).getByRole("searchbox", { name: "宣言名で絞り込む" }),
+  );
+  fireEvent.click(within(tree).getByRole("button", { name: "閉じる" }));
+  expect(screen.queryByRole("region", { name: "構造ツリー" })).toBeNull();
+  expect(pane().hasTextFocus()).toBe(true);
+  expect(pane().getValue()).toBe("Aconst initial = 1;\n");
+  expect(screen.getByText("未保存")).toBeDefined();
+});
+
+it("次の一致を追加すると、同じ単語だけを選び一周しても重ねて選ばない", async () => {
+  renderEditor({ after: "item items Item\nitem\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setPosition({ lineNumber: 1, column: 2 }));
+
+  fireEvent.click(screen.getByRole("button", { name: "複数カーソル" }));
+  for (let step = 0; step < 3; step++) {
+    fireEvent.click(screen.getByRole("button", { name: "次の一致を追加" }));
+    expect(pane().getSelections()).toEqual(
+      step === 0
+        ? [new Selection(1, 1, 1, 5)]
+        : [new Selection(1, 1, 1, 5), new Selection(2, 1, 2, 5)],
+    );
+  }
+
+  type("entry");
+  expect(pane().getValue()).toBe("entry items Item\nentry\n");
+});
+
+it("部分文字列をすべて選ぶと、重なる先行候補より利用者の選択を維持する", async () => {
+  renderEditor({ after: "aaaaa\naaa\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setSelection(new Selection(1, 5, 1, 2)));
+  fireEvent.click(screen.getByRole("button", { name: "複数カーソル" }));
+  fireEvent.click(screen.getByRole("button", { name: "すべての一致を選択" }));
+
+  expect(pane().getSelections()).toEqual([
+    new Selection(1, 5, 1, 2),
+    new Selection(2, 1, 2, 4),
+  ]);
+  type("x");
+  expect(pane().getValue()).toBe("axa\nx\n");
+});
+
+it("チェックポイントを切り替えると、遅れて届いた前の本文を表示しない", async () => {
+  const slow = deferred<{ exists: boolean; text: string }>();
+  const selected = { rev: "abcd0123456", label: "選んだ版", time: 2 };
+  vi.mocked(window.grove.invoke).mockImplementation(
+    async (operation, _session, revision) => {
+      if (operation !== "checkpointFile") return {};
+      if (revision === checkpoint.rev) return slow.promise;
+      return { exists: true, text: "selected\n" };
+    },
+  );
+  renderEditor({ historyPoints: [checkpoint, selected] });
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+  expect(screen.getByText("読み込み中…")).toBeDefined();
+  fireEvent.change(screen.getByRole("combobox", { name: "チェックポイント" }), {
+    target: { value: "1" },
+  });
+  const comparison = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "コピーする過去の本文",
+  });
+  await act(() => slow.resolve({ exists: true, text: "late\n" }));
+
+  expect(comparison.value).toBe("selected\n");
+  expect(window.grove.invoke).toHaveBeenCalledWith(
+    "checkpointFile",
+    session,
+    selected.rev,
+    path,
+  );
+});
+
+it.each([
+  {
+    result: { exists: false },
+    message: "この時点に同じパスのファイルがありません。",
+  },
+  {
+    result: { exists: true, symlink: true },
+    message: "この時点のパスはシンボリックリンクです。",
+  },
+  { result: undefined, message: "この時点のファイルを読み込めませんでした。" },
+])("$message と表示し履歴から置き換えられない", async ({ result, message }) => {
+  vi.mocked(window.grove.invoke).mockImplementation(async (operation) => {
+    if (operation !== "checkpointFile") return {};
+    if (!result) throw Error("read failed");
+    return result;
+  });
+  renderEditor({ historyPoints: [checkpoint] });
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+  expect(
+    (
+      await within(
+        screen.getByRole("dialog", { name: "ファイルの変更履歴" }),
+      ).findByRole("alert")
+    ).textContent,
+  ).toBe(message);
+  expect(
+    screen.queryByRole("button", { name: "過去の本文で置き換え" }),
+  ).toBeNull();
+});
+
+it.each([
+  { historical: initial, notice: "本文に差分はありません。" },
+  {
+    historical: "first\r\nsecond\r\n",
+    notice: "本文の違いは改行コードだけです。",
+  },
+])(
+  "履歴と編集中の本文を比べて $notice と表示する",
+  async ({ historical, notice }) => {
+    stubCheckpoint(historical, () => ({ transformed: false, disk: initial }));
+    renderEditor({ historyPoints: [checkpoint] });
+    await screen.findByText("保存済み");
+    fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+    expect(await screen.findByText(notice)).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "過去の本文で置き換え" }),
+    ).toBeNull();
+  },
+);
+
+it.each([
+  { blocked: "lfs", notice: /Git LFS のポインタ/ },
+  { blocked: "unchecked", notice: /Git の変換設定を確認できないため/ },
+  { blocked: "transformed", notice: /Git の変換設定があるため/ },
+])(
+  "置き換えが $blocked で拒否されてもチェックポイントの本文をコピーできる",
+  async ({ blocked, notice }) => {
+    vi.mocked(window.grove.invoke).mockImplementation(async (operation) =>
+      operation === "checkpointFile"
+        ? { exists: true, text: "snapshot\n", blocked }
+        : {},
+    );
+    renderEditor({ historyPoints: [checkpoint] });
+    await screen.findByText("保存済み");
+    fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+    expect(await screen.findByText(notice)).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "過去の本文で置き換え" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "コピーする過去の本文",
+      }).value,
+    ).toBe("snapshot\n");
+  },
+);
+
+it("ページを離れる直前に置いたカーソルを復元し、最初の入力で既存の行を書き換えない", async () => {
+  const view = renderEditor({ after: "first\nsecond\nthird\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setSelection(new Selection(3, 1, 3, 5)));
+  window.dispatchEvent(new Event("pagehide"));
+  view.unmount();
+
+  renderEditor({ after: "first\nse\n" });
+  await screen.findByText("保存済み");
+  expect(pane().getSelection()?.isEmpty()).toBe(true);
+  expect(pane().getPosition()).toMatchObject({ lineNumber: 3, column: 1 });
+  type("text");
+  expect(pane().getValue()).toBe("first\nse\ntext");
+});
+
+it("描画上限より後ろの位置はサロゲートを分断せず抜粋で示し、次の移動で取り除く", async () => {
+  const padding = "x".repeat(12_000);
+  const location = { line: 1, column: padding.length + 1 };
+  const view = renderEditor({ after: `${padding}💡 tail\n`, location });
+  await screen.findByText("保存済み");
+  expect(screen.getByText(/エディターの表示範囲外の位置/)).toBeDefined();
+  expect(screen.getByText("💡", { selector: "mark" })).toBeDefined();
+  expect(pane().getPosition()).toMatchObject({
+    lineNumber: 1,
+    column: location.column,
+  });
+  view.update({ location: { line: 1, column: 1 } });
+  expect(screen.queryByText(/エディターの表示範囲外の位置/)).toBeNull();
+  expect(pane().getPosition()).toMatchObject({ lineNumber: 1, column: 1 });
+});
+
+it("チェックポイントがまだない場合は、読み込みや置き換えを行わず空の履歴を示す", async () => {
+  const invoke = vi.mocked(window.grove.invoke);
+  renderEditor({ historyPoints: [] });
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: "ファイルの変更履歴" }));
+  const history = within(
+    screen.getByRole("dialog", { name: "ファイルの変更履歴" }),
+  );
+  expect(
+    history.getByText("このセッションにチェックポイントがありません。"),
+  ).toBeDefined();
+  expect(history.queryByRole("combobox")).toBeNull();
+  expect(
+    history.queryByRole("button", { name: "過去の本文で置き換え" }),
+  ).toBeNull();
+  fireEvent.click(history.getByText("閉じる", { selector: "button" }));
+  expect(
+    invoke.mock.calls.some(
+      ([operation]) =>
+        operation === "checkpointFile" ||
+        operation === "checkCheckpointReplacement",
+    ),
+  ).toBe(false);
+  expect(
+    screen.queryByRole("dialog", { name: "ファイルの変更履歴" }),
+  ).toBeNull();
+  expect(pane().getValue()).toBe(initial);
+});
+
+it.each(["{", "{}", '[null,{"key":"irrelevant","lineNumber":0,"column":1}]'])(
+  "保存されたカーソル位置が無効な場合も、初回の入力を本文に追加できる",
+  async (saved) => {
+    localStorage.setItem("grove.editor.positions", saved);
+    renderEditor();
+    await screen.findByText("保存済み");
+    expect(pane().getPosition()).toMatchObject({ lineNumber: 1, column: 1 });
+    type("text ");
+    expect(pane().getValue()).toBe("text first\nsecond\n");
+  },
+);
+
+it("空白では一致を追加せず、単語にカーソルを移すとその単語を選択できる", async () => {
+  renderEditor({ after: "first   \nsecond\n" });
+  await screen.findByText("保存済み");
+  act(() => pane().setPosition({ lineNumber: 1, column: 8 }));
+  fireEvent.click(screen.getByRole("button", { name: "複数カーソル" }));
+  fireEvent.click(screen.getByRole("button", { name: "次の一致を追加" }));
+  expect(pane().getSelections()).toEqual([new Selection(1, 8, 1, 8)]);
+
+  act(() => pane().setPosition({ lineNumber: 2, column: 3 }));
+  fireEvent.click(screen.getByRole("button", { name: "すべての一致を選択" }));
+  expect(pane().getSelections()).toEqual([new Selection(2, 1, 2, 7)]);
+  expect(pane().getValue()).toBe("first   \nsecond\n");
+});
+
+it("下書きの復元が一度失敗しても本文と下書きを保ち、もう一度復元できる", async () => {
+  const draft = "local changes\n";
+  vi.mocked(getDraft).mockResolvedValueOnce({
+    key: draftKey,
+    base: initial,
+    text: draft,
+    time: 1,
+  });
+  const save = vi.fn();
+  renderEditor({ onSave: save });
+  const restore = await screen.findByRole("button", { name: "下書きを復元" });
+  const active = pane();
+  vi.spyOn(active, "executeEdits").mockReturnValueOnce(false);
+
+  fireEvent.click(restore);
+  expect(screen.getByText("復元に失敗しました。")).toBeDefined();
+  expect(active.getValue()).toBe(initial);
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "下書きの内容" })
+      .value,
+  ).toBe(draft);
+  type("X");
+  expect(active.getValue()).toBe(initial);
+  expect(putDraft).not.toHaveBeenCalled();
+
+  vi.mocked(putDraft).mockRejectedValueOnce(
+    Error("下書きの保存領域が不足しています。"),
+  );
+  fireEvent.click(restore);
+  expect(screen.queryByRole("button", { name: "下書きを復元" })).toBeNull();
+  expect(active.getValue()).toBe(draft);
+  expect(screen.queryByText("復元に失敗しました。")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(
+    await screen.findByText(/下書きの保存領域が不足しています/),
+  ).toBeDefined();
+  expect(active.getValue()).toBe(draft);
+});
+
+it("履歴による置き換えをエディターが拒否した場合は編集中の本文を保ち、比較から再試行できる", async () => {
+  const previous = "checked in\n";
+  stubCheckpoint(previous, () => ({ transformed: false, disk: initial }));
+  const save = vi.fn();
+  renderEditor({ historyPoints: [checkpoint], onSave: save });
+  await screen.findByText("保存済み");
+  type("A");
+  const active = pane();
+  vi.spyOn(active, "executeEdits").mockReturnValueOnce(false);
+  await replaceWithCheckpoint();
+  const comparison = within(
+    screen.getByRole("dialog", { name: "ファイルの変更履歴" }),
+  );
+  expect(
+    await comparison.findByText("本文を取り込めませんでした。"),
+  ).toBeDefined();
+  expect(active.getValue()).toBe(`A${initial}`);
+  fireEvent.click(
+    comparison.getByRole("button", { name: "過去の本文で置き換え" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "ファイルの変更履歴" }),
+    ).toBeNull(),
+  );
+  expect(active.getValue()).toBe(previous);
+  expect(save).not.toHaveBeenCalled();
+});

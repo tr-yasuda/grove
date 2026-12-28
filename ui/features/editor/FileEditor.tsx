@@ -146,6 +146,7 @@ export function FileEditor(props: FileEditorProps) {
     apply?: ApplyCheckpoint;
   }>();
   const [backup, recover] = useState<Draft>();
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [skipBookmarkWait, setSkipBookmarkWait] = useState(false);
   const [bookmarkListChecked, setBookmarkListChecked] = useState(false);
@@ -160,6 +161,7 @@ export function FileEditor(props: FileEditorProps) {
   const [checkingDraft, setCheckingDraft] = useState(!!onSave);
   const [recoveryFailure, setRecoveryFailure] = useState("");
   const [locationExcerpt, showExcerpt] = useState<VisibleLocationExcerpt>();
+  const excerptHighlight = useRef<HTMLElement>(null);
   const visibleExcerpt =
     locationExcerpt?.requestedLocation &&
     locationExcerpt.requestedLocation !== location
@@ -232,10 +234,16 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const mixedOrCr = endings === "mixed" || endings === "CR";
-  const tools = useInspection(props.session, path, editing, {
-    mixedOrCr,
-    allowFix: editable && !checkingDraft,
-  });
+  const tools = useInspection(
+    props.session,
+    path,
+    editing,
+    {
+      mixedOrCr,
+      allowFix: editable && !checkingDraft,
+    },
+    props.projectFiles,
+  );
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -724,6 +732,20 @@ export function FileEditor(props: FileEditorProps) {
     }
     return () => cancelLocationReveal.current?.();
   }, [location, clearSymbols, jumpToLocation]);
+  useLayoutEffect(() => {
+    if (!visibleExcerpt) return;
+    const highlight = excerptHighlight.current;
+    const viewport = highlight?.parentElement;
+    const firstLine = highlight?.getClientRects()[0];
+    if (!viewport || !firstLine) return;
+    const bottomWithoutScrolling = firstLine.bottom + viewport.scrollTop;
+    viewport.scrollTop = Math.max(
+      0,
+      Math.ceil(
+        bottomWithoutScrolling - viewport.getBoundingClientRect().bottom,
+      ),
+    );
+  }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
   const addLineBookmark = useEditorLineBookmarks(
     path,
@@ -1057,7 +1079,7 @@ export function FileEditor(props: FileEditorProps) {
               const restored = restoreEditorText(pane, model, backup.text);
               if (!restored) {
                 pane.updateOptions({ readOnly: true });
-                setError(tr("復元に失敗しました。", "Restore failed."));
+                setRestoreFailed(true);
                 return;
               }
               if (model.getValue(undefined, true) === backup.text) {
@@ -1068,6 +1090,7 @@ export function FileEditor(props: FileEditorProps) {
                 );
               }
               setRestoredDraft(!backup.unverifiedBookmarkPositions?.length);
+              setRestoreFailed(false);
               recover(undefined);
               cursor.current?.restore();
               pane.focus();
@@ -1075,13 +1098,14 @@ export function FileEditor(props: FileEditorProps) {
           }}
           onDiscard={async () => {
             await putDraft(backup.key, after, after);
+            setRestoreFailed(false);
             recover(undefined);
           }}
         />
       )}
       {visibleExcerpt && (
-        <output className="block max-h-[30%] overflow-auto border-b border-grove-line bg-[#1a211e] px-3 py-2">
-          <span className="mb-1 block">
+        <output className="flex max-h-[30%] flex-col border-b border-grove-line bg-[#1a211e] px-3 py-2">
+          <span className="mb-1 shrink-0">
             <strong>
               {tr(
                 `${visibleExcerpt.position.lineNumber} 行・${visibleExcerpt.position.column} 列`,
@@ -1091,9 +1115,12 @@ export function FileEditor(props: FileEditorProps) {
             {" · "}
             {visibleExcerpt.caption}
           </span>
-          <code className="wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
+          <code className="min-h-0 overflow-auto wrap-anywhere whitespace-pre-wrap text-[#d7dfdb]">
             {visibleExcerpt.text.before}
-            <mark className="rounded-sm bg-[#bad99d] text-[#142015]">
+            <mark
+              ref={excerptHighlight}
+              className="rounded-sm bg-[#bad99d] text-[#142015]"
+            >
               {visibleExcerpt.text.match}
             </mark>
             {visibleExcerpt.text.after}
@@ -1179,6 +1206,11 @@ export function FileEditor(props: FileEditorProps) {
         <p role="alert" className={editorError}>
           {bookmarkError}
         </p>
+      )}
+      {restoreFailed && (
+        <div role="alert" className={editorError}>
+          {tr("復元に失敗しました。", "Restore failed.")}
+        </div>
       )}
       {error && (
         <div role="alert" className={editorError}>

@@ -1,0 +1,351 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assert, expect, it, vi, type TestContext } from "vitest";
+import * as diskUsage from "../src/platform/diskUsage.ts";
+import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+async function checkout(context: TestContext, initial: Record<string, string>) {
+  const root = mkdtempSync(join(tmpdir(), "grove-workspace-api-"));
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+  vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+  const service = new Service(join(root, "sessions.db"), () => {});
+  context.onTestFinished(async () => {
+    await service.shutdown();
+    service.store.db.close();
+    vi.unstubAllEnvs();
+    rmSync(root, { force: true, recursive: true });
+  });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  for (const [path, content] of Object.entries(initial))
+    writeFileSync(join(repo, path), content);
+  git("add", ".");
+  git(...testGitIdentity, "commit", "-qm", "初期版");
+  return { api: service.api, session: await service.api.create(repo, "確認") };
+}
+
+it("定義へ移動する前に、設定と依存ソースの版、以前なかった候補を照合する", async (context) => {
+  const source = "export const answer = 42;\n";
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "tsconfig.json": '{"include":["*.ts"]}',
+    "source.ts": source,
+    ".gitignore": "ignored.ts\n",
+  });
+  const config = await api.readSymbolConfig(id, "tsconfig.json");
+  const symbol = await api.readSymbolSource(id, "source.ts");
+  assert(config.status === "file");
+  assert(symbol.status === "file");
+  expect(symbol.content).toBe(source);
+  const symbolConfigs = [{ path: "tsconfig.json", version: config.version }];
+  const symbols = [{ path: "source.ts", version: symbol.version }];
+  const symbolMissingSources = ["new.ts", "ignored.ts"];
+  const location = {
+    session: id,
+    path: "source.ts",
+    line: 1,
+    column: 14,
+    symbolConfigs,
+  };
+  expect(await api.readWorktreeLocation(location)).toEqual({ content: source });
+  expect(
+    await api.readWorktreeLocation({ ...location, line: 0 }),
+  ).toBeUndefined();
+  expect(
+    await api.readWorktreeLocation({ ...location, column: 0 }),
+  ).toBeUndefined();
+  expect(
+    await api.readWorktreeLocation({ ...location, column: source.length + 1 }),
+  ).toBeUndefined();
+  expect(await api.verifySymbolConfigs(id, symbolConfigs)).toBe(true);
+  expect(
+    await api.verifySymbolProject(
+      id,
+      symbolConfigs,
+      symbols,
+      symbolMissingSources,
+    ),
+  ).toEqual({
+    current: true,
+    added: [],
+    removed: [],
+  });
+  writeFileSync(join(cwd, "ignored.ts"), "export {};");
+  expect(
+    await api.readWorktreeLocation({ ...location, symbolMissingSources }),
+  ).toEqual({ content: source });
+  writeFileSync(join(cwd, "new.ts"), "export {};");
+  expect(
+    await api.verifySymbolConfigs(id, symbolConfigs, symbolMissingSources),
+  ).toBe(false);
+  expect(
+    await api.readWorktreeLocation({ ...location, symbolMissingSources }),
+  ).toEqual({ symbolScopeChanged: true });
+  rmSync(join(cwd, "source.ts"));
+  expect(
+    await api.verifySymbolProject(
+      id,
+      symbolConfigs,
+      symbols,
+      symbolMissingSources,
+    ),
+  ).toEqual({
+    current: false,
+    added: ["new.ts"],
+    removed: ["source.ts"],
+  });
+  writeFileSync(join(cwd, "source.ts"), source);
+  writeFileSync(join(cwd, "tsconfig.json"), '{"include":["src/*.ts"]}');
+  expect(await api.verifySymbolConfigs(id, symbolConfigs, [])).toBe(false);
+  expect(
+    await api.readWorktreeLocation({ ...location, symbolMissingSources }),
+  ).toEqual({ symbolConfigChanged: true });
+});
+
+it("チェックポイントで通常本文、変換設定、LFS、リンクを区別し、診断元は記録済みの版で開く", async (context) => {
+  const text = "export const count = 1;\n";
+  const pointer =
+    "version https://git-lfs.github.com/spec/v1\noid sha256:" +
+    "a".repeat(64) +
+    "\nsize 4096\n";
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "source.ts": text,
+    "pointer.ts": pointer,
+  });
+  symlinkSync("source.ts", join(cwd, "link.ts"));
+  const { rev } = await api.inspect(id);
+  const selection = { kind: "supplied" as const, revision: rev };
+  writeFileSync(join(cwd, "source.ts"), "// 現在のディスク本文\n");
+  expect(await api.checkpointFile(id, rev, "source.ts")).toMatchObject({
+    text,
+    blocked: undefined,
+  });
+  expect(await api.checkpointFile(id, rev, "pointer.ts")).toMatchObject({
+    blocked: "lfs",
+  });
+  expect(await api.checkpointFile(id, rev, "link.ts")).toMatchObject({
+    symlink: true,
+  });
+  expect(await api.sarifSource(id, "source.ts", selection)).toEqual({ text });
+  expect(await api.sarifSource(id, "link.ts", selection)).toEqual({
+    unavailable: "symlink",
+  });
+  expect(await api.sarifSource(id, "pointer.ts", selection)).toEqual({
+    unavailable: "lfs",
+  });
+  expect(await api.sarifSource(id, "missing.ts", selection)).toEqual({
+    unavailable: "missing",
+  });
+  expect(
+    await api.sarifSource(id, "source.ts", {
+      ...selection,
+      revision: "b".repeat(40),
+    }),
+  ).toEqual({ unavailable: "revision" });
+  writeFileSync(join(cwd, ".gitattributes"), "source.ts ident\n");
+  expect(await api.checkpointFile(id, rev, "source.ts")).toMatchObject({
+    text,
+    blocked: "transformed",
+  });
+  expect(await api.checkCheckpointReplacement(id, rev, "source.ts")).toEqual({
+    transformed: true,
+    disk: "// 現在のディスク本文\n",
+  });
+  expect(await api.sarifSource(id, "source.ts", selection)).toEqual({ text });
+});
+
+it("画像はエディターの本文として開かず、拡張子と内容が一致する画像だけをプレビューする", async (context) => {
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "wrong.png": "PNG ではない本文",
+    "invalid.class": "Java クラスではない本文",
+  });
+  const onePixelPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgWMUAAAFYAKtetXYTAAAAAElFTkSuQmCC";
+  writeFileSync(join(cwd, "preview.png"), Buffer.from(onePixelPng, "base64"));
+  expect(await api.image(id, "preview.png")).toBe(
+    "data:image/png;base64," + onePixelPng,
+  );
+  expect(
+    await api.readWorktreeLocation({
+      session: id,
+      path: "preview.png",
+      line: 1,
+    }),
+  ).toBeUndefined();
+  await expect(api.image(id, "wrong.png")).rejects.toThrow(
+    errorWithMessage("内容が一致しません"),
+  );
+  await expect(api.bytecode(id, "invalid.class")).rejects.toThrow(
+    errorWithMessage("無効な Java"),
+  );
+});
+
+it("変更の影響範囲は失敗後に再解析でき、最初のソースが追加された場合も両版を区別する", async (context) => {
+  const {
+    api,
+    session: { id, cwd, base },
+  } = await checkout(context, {
+    "config.json": '{"mode":"preview"}',
+  });
+  writeFileSync(join(cwd, "config.json"), '{"mode":"live"}');
+  writeFileSync(join(cwd, "app.ts"), 'import "./config.json";');
+  const { rev } = await api.inspect(id);
+  const invalid = api.impact(id, base, "a".repeat(40));
+  await Promise.all([
+    expect(invalid).rejects.toMatchObject({ code: 128 }),
+    expect(api.impact(id, base, rev)).rejects.toThrow(
+      errorWithMessage("解析中"),
+    ),
+  ]);
+  const report = await api.impact(id, base, rev);
+  expect(report.changed).toBe(2);
+  expect(report.previous).toMatchObject({ parsed: 0, omitted: 0, results: [] });
+  // app.ts も変更対象なので、別ファイルへの影響には数えない。
+  expect(report.current).toMatchObject({
+    parsed: 1,
+    omitted: 0,
+    unresolved: 0,
+    results: [],
+  });
+  expect(report.cycles.introduced.total).toBe(0);
+});
+
+it("使用量の計測枠を超えた要求には再試行を案内し、容量が読めなかった作業先も状態を確認できる", async (context) => {
+  const { api, session } = await checkout(context, {
+    "tracked.txt": "元の本文\n",
+  });
+  const second = await api.create(session.repo, "並行する計測");
+  const third = await api.create(session.repo, "待機する計測");
+  const fourth = await api.create(session.repo, "別の待機する計測");
+  const fifth = await api.create(session.repo, "上限後の計測");
+  writeFileSync(join(session.cwd, "tracked.txt"), "保存済みの変更\n");
+  const releaseFirstWave = deferred<void>();
+  const diskRead = vi
+    .spyOn(diskUsage, "diskUsageKiB")
+    .mockImplementation(async (cwd) => {
+      if (cwd === session.cwd || cwd === second.cwd)
+        await releaseFirstWave.promise;
+      if (cwd === session.cwd) throw Error("一時的に容量情報が読めない");
+      return 64;
+    });
+  const firstRequest = api.worktreeUsage(session.id);
+  const secondRequest = api.worktreeUsage(second.id);
+  const queued = api.worktreeUsage(third.id);
+  const fourthRequest = api.worktreeUsage(fourth.id);
+  try {
+    expect(api.worktreeUsage(third.id)).toBe(queued);
+    await expect(api.worktreeUsage(fifth.id)).rejects.toThrow(
+      errorWithMessage("しばらく待って"),
+    );
+    await vi.waitFor(() => expect(diskRead).toHaveBeenCalledTimes(2));
+    expect(diskRead.mock.calls.map(([cwd]) => cwd).sort()).toEqual(
+      [session.cwd, second.cwd].sort(),
+    );
+    releaseFirstWave.resolve();
+    const [failedUsage, otherUsage] = await Promise.all([
+      firstRequest,
+      secondRequest,
+    ]);
+    expect(failedUsage).toMatchObject({
+      usageKiB: null,
+      dirty: true,
+      untracked: false,
+    });
+    expect(otherUsage).toMatchObject({ usageKiB: 64, dirty: false });
+    await Promise.all([queued, fourthRequest]);
+    expect(await api.worktreeUsage(fifth.id)).toMatchObject({
+      usageKiB: 64,
+      dirty: false,
+    });
+  } finally {
+    releaseFirstWave.resolve();
+    await Promise.allSettled([
+      firstRequest,
+      secondRequest,
+      queued,
+      fourthRequest,
+    ]);
+    diskRead.mockRestore();
+  }
+});
+
+it("バンドル比較で記録された改名前のパスだけを使い、別の版やパスを拒否する", async (context) => {
+  const oldPath = "messages.properties";
+  const path = "labels.properties";
+  const unchanged = "subject=Invoice\nhelp=Open the latest invoice\n";
+  const {
+    api,
+    session: { id, cwd, base },
+  } = await checkout(context, {
+    [oldPath]: unchanged + "greeting=Hello\n",
+    "other.properties": "role=Administrator\n",
+  });
+  renameSync(join(cwd, oldPath), join(cwd, path));
+  writeFileSync(join(cwd, path), unchanged + "greeting=Welcome\n");
+  const { rev: target } = await api.inspect(id);
+  writeFileSync(join(cwd, path), "greeting=After the checkpoint\n");
+  const review = { base, target, oldPath };
+  const actual = await api.resourceBundle(id, { path, review });
+  expect(actual).toMatchObject({
+    root: path,
+    rows: expect.arrayContaining([
+      {
+        key: "greeting",
+        base: expect.objectContaining({
+          value: "Welcome",
+          file: expect.objectContaining({ path, revision: target }),
+        }),
+        priorBase: expect.objectContaining({
+          value: "Hello",
+          file: expect.objectContaining({ path: oldPath, revision: base }),
+        }),
+        translationUnchanged: false,
+        otherDuplicates: [],
+        explicit: undefined,
+        effective: undefined,
+      },
+    ]),
+  });
+  await expect(
+    api.resourceBundle(id, {
+      path,
+      review: { ...review, oldPath: "other.properties" },
+    }),
+  ).rejects.toThrow(errorWithMessage("改名前"));
+  await expect(
+    api.resourceBundle(id, {
+      path,
+      review: { ...review, target: "a".repeat(40) },
+    }),
+  ).rejects.toThrow(errorWithMessage("チェックポイント"));
+  expect(await api.resourceBundle(id, { path })).toMatchObject({
+    rows: [
+      expect.objectContaining({
+        key: "greeting",
+        base: expect.objectContaining({ value: "After the checkpoint" }),
+      }),
+    ],
+  });
+});

@@ -207,7 +207,16 @@ it("要対応に切り替えた後のアーカイブ応答では一覧を切り�
   const first = deferred<void>();
   invoke.mockReturnValueOnce(first.promise);
   await user.click(archiveButton());
-  await user.click(screen.getByRole("button", { name: /要対応/ }));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("archive", "first", true);
+  expect(archiveButton().disabled).toBe(true);
+  const inbox = screen.getByRole("button", { name: "要対応 2" });
+  await user.click(inbox);
+  expect(inbox.getAttribute("aria-pressed")).toBe("true");
   await act(async () => first.resolve());
   expect(showArchive).not.toHaveBeenCalled();
+  expect(inbox.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { current: true }).textContent).toContain(
+    "first",
+  );
+  expect(archiveButton().disabled).toBe(false);
 });

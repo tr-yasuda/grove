@@ -278,15 +278,51 @@ test("多数のパスが同じ長い参照列を共有しても各パスの操�
 });
 
 test("参照を展開したパラメーターと操作数は文書全体で制限する", () => {
-  const parse = (paths: number, parameters: number) =>
+  const exactLimit = openApiSharedParameters(128, 128);
+  const expanded = listing(exactLimit);
+  expect(expanded.unresolvedPaths).toEqual([]);
+  expect(
+    expanded.operations.map(({ path, parameters }) => [
+      path,
+      parameters?.length,
+    ]),
+  ).toEqual(Object.keys(exactLimit.paths).map((path) => [path, 128]));
+  const exceeding = {
+    ...exactLimit,
+    paths: {
+      ...exactLimit.paths,
+      "/one-extra-parameter": {
+        get: {
+          parameters: [
+            {
+              name: "q",
+              in: "query",
+              required: true,
+              schema: { type: "string" },
+            },
+          ],
+        },
+      },
+    },
+  };
+  expect(readOpenApi("openapi.json", JSON.stringify(exceeding))).toEqual({
+    kind: "tooComplex",
+    limit: "parameters",
+  });
+
+  const exactOperationLimit = openApiSharedParameters(2_048, 0);
+  expect(
+    listing(exactOperationLimit).operations.map(({ path }) => path),
+  ).toEqual(Object.keys(exactOperationLimit.paths));
+  expect(
     readOpenApi(
       "openapi.json",
-      JSON.stringify(openApiSharedParameters(paths, parameters)),
-    );
-  expect(parse(163, 100)).toMatchObject({ kind: "operations" });
-  expect(parse(164, 100)).toEqual({ kind: "tooComplex", limit: "parameters" });
-  expect(parse(2_048, 0)).toMatchObject({ kind: "operations" });
-  expect(parse(2_049, 0)).toEqual({ kind: "tooComplex", limit: "operations" });
+      JSON.stringify(openApiSharedParameters(2_049, 0)),
+    ),
+  ).toEqual({
+    kind: "tooComplex",
+    limit: "operations",
+  });
 });
 
 test("参照の追加フィールドを無視し、未入力と明示した空のクエリ値を区別する", () => {
@@ -319,5 +355,175 @@ test("参照の追加フィールドを無視し、未入力と明示した空�
   );
   expect(httpDraft(operation, base, ["all"])).toBe(
     "GET http://127.0.0.1:4040/api/search?search=all",
+  );
+});
+
+test("パスを省略した仕様やベンダー拡張だけの仕様には操作がない", () => {
+  const empty = { kind: "operations", operations: [], unresolvedPaths: [] };
+  expect(readOpenApi("openapi.JSON", '\uFEFF{"openapi":"3.1.0"}')).toEqual(
+    empty,
+  );
+  expect(
+    readOpenApi("openapi.yml", "openapi: 3.1.0\npaths:\n  x-docs: {get: {}}\n"),
+  ).toEqual(empty);
+});
+
+test("構文が壊れた JSON と展開量を超えた YAML のアンカーは無効にする", () => {
+  expect(readOpenApi("openapi.json", '{"openapi":"3.1.0"')).toEqual({
+    kind: "invalid",
+  });
+  const aliases = [
+    "openapi: 3.1.0",
+    "x-shared: &shared {get: {}}",
+    "paths:",
+    ...Array.from({ length: 51 }, (_, index) => `  /item-${index}: *shared`),
+  ].join("\n");
+  expect(readOpenApi("openapi.yaml", aliases)).toEqual({ kind: "invalid" });
+});
+
+test("壊れた参照は一覧に残し、正常な配列参照からは下書きを作れる", () => {
+  const { operations, unresolvedPaths } = listing({
+    components: {
+      "項目~版": [{ get: {} }, "not a path item"],
+    },
+    paths: {
+      "/catalog": { $ref: "#/components/%E9%A0%85%E7%9B%AE~0%E7%89%88/0" },
+      "/bad-escape": { $ref: "#/components/%XZ" },
+      "/bad-pointer": { $ref: "#/components/項目~2版" },
+      "/scalar": { $ref: "#/components/項目~0版/1" },
+      "/property-of-scalar": { $ref: "#/components/項目~0版/1/length" },
+      "/missing-key": { $ref: "#/components/missing" },
+      "/invalid-item": false,
+      "/invalid-operation": { get: false, post: {} },
+      "/missing-body": { post: { requestBody: { $ref: "#/missing" } } },
+      "/optional-body": {
+        post: { requestBody: { required: false, content: {} } },
+      },
+    },
+  });
+  expect(unresolvedPaths).toEqual([
+    "/bad-escape",
+    "/bad-pointer",
+    "/scalar",
+    "/property-of-scalar",
+    "/missing-key",
+    "/invalid-item",
+  ]);
+  expect(operations).toEqual([
+    { path: "/catalog", method: "GET", parameters: [] },
+    { path: "/invalid-operation", method: "GET", problem: "reference" },
+    { path: "/invalid-operation", method: "POST", parameters: [] },
+    { path: "/missing-body", method: "POST", problem: "reference" },
+    { path: "/optional-body", method: "POST", parameters: [] },
+  ]);
+});
+
+test("未解決のパスも一覧の上限に含め、上限までは失敗箇所を特定できる", () => {
+  const paths = Object.fromEntries([
+    ["/ok", { get: {} }],
+    ...Array.from({ length: 2_047 }, (_, index) => [
+      `/unresolved/${index}`,
+      { $ref: "#/missing" },
+    ]),
+  ]);
+  const { operations, unresolvedPaths } = listing({ paths });
+  expect(operations).toEqual([{ path: "/ok", method: "GET", parameters: [] }]);
+  expect(unresolvedPaths).toEqual(Object.keys(paths).slice(1));
+  expect(
+    readOpenApi(
+      "openapi.json",
+      JSON.stringify({
+        openapi: "3.1.0",
+        paths: { ...paths, "/one-more": { $ref: "#/missing" } },
+      }),
+    ),
+  ).toEqual({ kind: "tooComplex", limit: "operations" });
+});
+
+const requiredQuery = {
+  name: "q",
+  in: "query",
+  required: true,
+  schema: { type: "string" },
+};
+test.each([
+  ["配列以外のパラメーター一覧", "/items", { q: requiredQuery }],
+  ["名前がないパラメーター", "/items", [{ ...requiredQuery, name: undefined }]],
+  ["空欄の名前", "/items", [{ ...requiredQuery, name: "" }]],
+  ["不正なUnicodeの名前", "/items", [{ ...requiredQuery, name: "\uD800" }]],
+  [
+    "指定場所がないパラメーター",
+    "/items",
+    [{ ...requiredQuery, in: undefined }],
+  ],
+  ["未対応の指定場所", "/items", [{ ...requiredQuery, in: "body" }]],
+  ["真偽値以外の必須指定", "/items", [{ ...requiredQuery, required: "true" }]],
+  ["閉じ括弧がないパス", "/items/{id", []],
+  [
+    "任意扱いのパス変数",
+    "/items/{q}",
+    [{ ...requiredQuery, in: "path", required: false }],
+  ],
+  [
+    "対応する変数がパスにない定義",
+    "/items/{id}",
+    [{ ...requiredQuery, in: "path" }],
+  ],
+  [
+    "別のスキーマを参照するパラメーター",
+    "/items",
+    [{ ...requiredQuery, schema: { $ref: "#/components/schemas/Query" } }],
+  ],
+  [
+    "配列のパラメーター",
+    "/items",
+    [
+      {
+        ...requiredQuery,
+        schema: { type: "array", items: { type: "string" } },
+      },
+    ],
+  ],
+  [
+    "contentによるパラメーター",
+    "/items",
+    [{ ...requiredQuery, content: { "text/plain": {} } }],
+  ],
+  ["未対応のstyle", "/items", [{ ...requiredQuery, style: "deepObject" }]],
+  [
+    "エンコードしないクエリ",
+    "/items",
+    [{ ...requiredQuery, allowReserved: true }],
+  ],
+])("%sを手動で入力する必要がある操作として表示する", (_, path, parameters) => {
+  const { operations, unresolvedPaths } = listing({
+    paths: { [path]: { get: { parameters } } },
+  });
+  expect(operations).toEqual([{ method: "GET", path, problem: "parameters" }]);
+  expect(unresolvedPaths).toEqual([]);
+  expect(httpDraft(operations[0], base, ["book"])).toBeUndefined();
+});
+
+test("OpenAPI が無視するヘッダーの宣言で公開操作の下書きを妨げない", () => {
+  const names = ["Accept", "Content-Type", "AUTHORIZATION"];
+  const { operations } = listing({
+    paths: {
+      "/public": {
+        get: {
+          parameters: names.map((name) => ({
+            name,
+            in: "header",
+            required: true,
+            schema: { type: "string" },
+          })),
+        },
+      },
+    },
+  });
+  expect(operations).toEqual([
+    { path: "/public", method: "GET", parameters: [] },
+  ]);
+  expect(httpDraft(operations[0], base)).toBe(
+    "GET http://127.0.0.1:4040/api/public",
   );
 });

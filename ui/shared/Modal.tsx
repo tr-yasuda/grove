@@ -43,8 +43,17 @@ export function Modal({
       aria-label={title}
       ref={holder}
       className="veil"
+      onKeyDown={(e) => {
+        if (
+          e.key === "Escape" &&
+          e.currentTarget.parentElement?.closest("dialog[open]")
+        )
+          e.stopPropagation();
+      }}
       onCancel={(e) => {
         e.preventDefault();
+        // React propagates cancel to ancestor dialogs even though the native event does not bubble.
+        e.stopPropagation();
         close();
       }}
     >

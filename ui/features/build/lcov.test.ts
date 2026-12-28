@@ -42,14 +42,52 @@ it.each([
   "SF:file.ts\nDA:1,0",
   "SF:file.ts\nSF:another.ts\nDA:1,0\nend_of_record",
   "SF:file.ts\nDA:0,0\nend_of_record",
+  "SF:file.ts\nDA:9007199254740992,1\nend_of_record",
   "SF:file.ts\nDA:1,-1\nend_of_record",
   "SF:file.ts\nDA:bad\nend_of_record",
+  "SF:file.ts\nDA:1,0\nDA:1,1\nend_of_record",
   "SF:\nDA:1,0\nend_of_record",
+  "SF:invalid\tpath.ts\nend_of_record",
+  "SF:file.ts\nDA:1,1\nend_of_record\nTN:next test",
+  "SF:file.ts\nDA:1,1\nTN:unexpected test\nend_of_record",
+  "TN:first\nTN:second\nSF:file.ts\nend_of_record",
+  "SF:file.ts\nVER:\nend_of_record",
+  "SF:file.ts\nunrecognized text\nend_of_record",
   "SF:file.ts\nDA:1,0\nend_of_record\nSF:truncated.ts",
   "SF:file.ts\nVER:first\nDA:1,0\nend_of_record\nSF:file.ts\nVER:second\nDA:1,1\nend_of_record",
   "SF:file.ts\nDA:1,0,ABC\nend_of_record\nSF:file.ts\nDA:1,1,XYZ\nend_of_record",
 ])("集計できないレポートは部分結果を返さない (%j)", (report) => {
   expect(parseLcov(report)).toEqual({ error: "invalid" });
+});
+
+it("関数・分岐の記録があっても同じ版の行別記録だけを集計する", () => {
+  const report = [
+    "\uFEFFTN:first",
+    "SF:src/calc.ts",
+    "VER:revision",
+    "FN:2,calculate",
+    "BRDA:2,0,0,0",
+    "DA:2,1,checksum",
+    "LF:1",
+    "LH:1",
+    "end_of_record",
+    "TN:second",
+    "SF:src/calc.ts",
+    "VER:revision",
+    "DA:2,0,checksum",
+    "DA:3,0",
+    "end_of_record",
+  ].join("\n");
+  expect(parseLcov(report)).toEqual({
+    files: [
+      {
+        path: "src/calc.ts",
+        lineCount: 2,
+        missedCount: 1,
+        missedRanges: ["3"],
+      },
+    ],
+  });
 });
 
 it("上限を超えるレポートは部分結果を返さない", () => {

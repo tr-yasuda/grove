@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { afterEach, it, expect, vi } from "vitest";
 import { readPreference, writePreference } from "./preferenceStorage.ts";
 import {
   REVIEW_BYTES,
   REVIEW_RECORDS,
   readReview,
+  readReviewPoint,
   writeReview,
   pruneReviews,
   storeDraft,
@@ -184,7 +186,7 @@ it("コメント下書きは必要な分だけ解放し、権限エラーでは�
   set.mockImplementationOnce(() => {
     throw new DOMException("denied", "SecurityError");
   });
-  expect(() => storeDraft("note", "text")).toThrow("denied");
+  expect(() => storeDraft("note", "text")).toThrow(errorWithMessage("denied"));
   expect(localStorage.length).toBe(2);
   set.mockImplementationOnce(() => {
     throw new DOMException("full", "QuotaExceededError");
@@ -208,4 +210,69 @@ it("完了地点の上書き失敗で、前回の地点や古いセッション�
   expect(writeReview("grove.lastReview.new", "d".repeat(40))).toBe(false);
   expect(localStorage.length).toBe(REVIEW_RECORDS);
   expect(readReview(key)).toBe("a".repeat(40));
+});
+
+it("ストレージへの権限を失っても起動時の整理が続き、保存済みの版を誤って表示しない", () => {
+  const key = "grove.lastReview.invoice";
+  writeReview(key, "4".repeat(64));
+  expect(readReviewPoint("invoice")).toBe("4".repeat(64));
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new DOMException("denied", "SecurityError");
+  });
+  expect(() => pruneReviews()).not.toThrow();
+  expect(readReviewPoint("invoice")).toBe("");
+  expect(readPreference("current")).toBeUndefined();
+  vi.restoreAllMocks();
+  expect(readReviewPoint("invoice")).toBe("4".repeat(64));
+});
+
+it("容量不足で確認状況を書き換えられない場合は古い確認済み表示だけを外す", () => {
+  const viewed = 'grove.viewed.["invoice","base"]';
+  const reviewPoint = "grove.lastReview.invoice";
+  writeReview(viewed, [["invoice.ts", "old"]]);
+  writeReview(reviewPoint, "4".repeat(40));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(writeReview(viewed, [["invoice.ts", "new"]])).toBe(false);
+  expect(localStorage.getItem(viewed)).toBeNull();
+  expect(readReviewPoint("invoice")).toBe("4".repeat(40));
+});
+
+it("依頼下書きのディスク書き込み失敗は警告し、保存に成功した後の失敗も通知する", async () => {
+  const unavailable = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValue(Error("flush failed"));
+  const warn = vi.fn();
+  vi.stubGlobal("grove", { flushDraftStorage: unavailable });
+  vi.stubGlobal("alert", warn);
+  const key = "draftinvoice";
+  expect(writePreference(key, "請求額を確認する")).toBe(true);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining("入力内容をコピーしてください"),
+  );
+
+  expect(writePreference(key, "請求額を確認する")).toBe(true);
+  expect(unavailable).toHaveBeenCalledTimes(1);
+  unavailable.mockResolvedValueOnce(undefined);
+  expect(writePreference(key, "請求書を合計する")).toBe(true);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(writePreference(key, "請求書を一覧にする")).toBe(true);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+  expect(readPreference(key)).toBe("請求書を一覧にする");
+});
+
+it("最近開いたファイルのディスク書き込みに失敗しても、依頼の保存失敗として警告しない", async () => {
+  const unavailable = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValue(Error("flush failed"));
+  const warn = vi.fn();
+  vi.stubGlobal("grove", { flushDraftStorage: unavailable });
+  vi.stubGlobal("alert", warn);
+  expect(writePreference("grove.recentFiles", [])).toBe(true);
+  await expect(unavailable.mock.results[0].value).rejects.toThrow(
+    errorWithMessage("flush failed"),
+  );
+  expect(warn).not.toHaveBeenCalled();
 });

@@ -1,10 +1,10 @@
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import { fc, test } from "@fast-check/vitest";
 import { propertySettings } from "../../../test/properties/settings.ts";
-import { restoreBindings, shortcuts } from "./keyboard.ts";
+import { restoreBindings, shortcuts, type Action } from "./keyboard.ts";
 
 const reserved = ["Ctrl+S", "Alt+C", "Ctrl+Tab", "Ctrl+Shift+Tab"];
-const commands = Object.keys(shortcuts);
+const commands = Object.keys(shortcuts) as Action[];
 const savedBinding = fc.constantFrom(
   ...reserved,
   ...Object.values(shortcuts),
@@ -18,7 +18,7 @@ test.prop(
   "以前の設定に予約キーや重複が混ざっていても復元後の割り当ては一意で再起動しても変わらない",
   (saved) => {
     const restored = restoreBindings(saved);
-    expect(Object.keys(restored)).toEqual(commands);
+    expect(new Set(Object.keys(restored))).toEqual(new Set(commands));
     for (const [action, binding] of Object.entries(shortcuts))
       if (binding)
         expect(restored).toHaveProperty(
@@ -46,13 +46,28 @@ test.prop(
   },
 );
 
-it("既定キーがない検索操作は個別に復元し、衝突したキーは一つの操作にだけ残す", () => {
-  const saved = {
-    "Find in worktree": "Ctrl+Alt+Y",
-    "TODO & FIXME": "Ctrl+Shift+L",
-  };
-  expect(restoreBindings(saved)).toMatchObject(saved);
-  expect(
-    restoreBindings({ ...saved, "Find in worktree": "Ctrl+Shift+L" }),
-  ).toMatchObject({ "Find in worktree": "", "TODO & FIXME": "Ctrl+Shift+L" });
-});
+test.prop(
+  [
+    fc.shuffledSubarray(
+      commands.filter((command) => shortcuts[command] !== ""),
+      { minLength: 4, maxLength: 4 },
+    ),
+    fc.constantFrom(...reserved, "Enter", "Shift+Y"),
+  ],
+  propertySettings(100),
+)(
+  "予約キーや無効な割り当てを戻すとき、連鎖して競合する操作の既定値と無関係なカスタムキーを保つ",
+  ([first, second, third, unrelated], invalid) => {
+    const custom = "Ctrl+Alt+Y";
+    const saved = {
+      [first]: invalid,
+      [second]: shortcuts[first],
+      [third]: shortcuts[second],
+      [unrelated]: custom,
+    };
+    expect(restoreBindings(saved)).toEqual({
+      ...shortcuts,
+      [unrelated]: custom,
+    });
+  },
+);

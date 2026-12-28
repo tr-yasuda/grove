@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it } from "vitest";
 import { DecodeError, decodeMessage } from "./decode.ts";
 import { ServerRequests } from "./requests.ts";
@@ -19,6 +20,7 @@ it("不正な受信データを拒否し、エラーに受信フレームや依�
     "[]",
     "{}",
     '{"id":1,"error":{"message":"error"},"result":{}}',
+    '{"id":1,"method":"warning","error":{"message":"error"}}',
     '{"method":"warning","id":1,"params":{"message":"warning"}}',
     '{"id":1e900,"result":{}}',
     '{"id":2,"result":{"thread":{"id":false}}}',
@@ -54,7 +56,7 @@ it("セッション全体のファイル操作許可を単一のパッチに対�
   const fileRequest = "item/fileChange/requestApproval";
   expect(() =>
     decodeMessage(request(fileRequest, { grantRoot: "/work" })),
-  ).toThrow(/セッション全体/);
+  ).toThrow(errorWithMessage(/セッション全体/));
   expect(
     decodeMessage(request(fileRequest, { grantRoot: null })).params?.itemId,
   ).toBe("item");
@@ -161,3 +163,33 @@ it("非表示のツール引数は解釈せず、表示するパッチのサイ�
     ),
   ).toThrow(DecodeError);
 });
+
+it.each([
+  "item/agentMessage/delta",
+  "item/fileChange/patchUpdated",
+  "item/started",
+  "item/completed",
+  "turn/completed",
+  "serverRequest/resolved",
+])("結果の表示や要求の撤回に必要な情報がない通知を拒否する %s", (method) => {
+  expect(() =>
+    decodeMessage(
+      JSON.stringify({ method, params: { threadId: "t", turnId: "u" } }),
+    ),
+  ).toThrow(DecodeError);
+});
+
+it("権限の詳細を受け取っていない要求を許可の候補にしない", () => {
+  expect(() => decodeMessage(request(permission, {}))).toThrow(DecodeError);
+});
+
+it.each(["1e900", '"\\ud800"'])(
+  "表示した値と返信で使う値が食い違う承認の詳細を拒否する %s",
+  (value) => {
+    expect(() =>
+      decodeMessage(
+        `{"id":0,"method":"${command}","params":{"threadId":"t","turnId":"u","context":{"value":${value}}}}`,
+      ),
+    ).toThrow(DecodeError);
+  },
+);

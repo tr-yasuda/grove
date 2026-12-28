@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -95,6 +96,148 @@ it("作業中のリポジトリの PR を一覧で確認できる", async () => 
     ["githubLocal", "session-a"],
     ["githubOverview", "owner/repo"],
   ]);
+});
+
+it("選択中のリポジトリの URL から PR を開き、確認した版で別のセッションを作る", async () => {
+  const headSha = "f".repeat(40);
+  const summary = {
+    repo: "owner/repo",
+    number: 42,
+    ci: "failure",
+    unresolved: 0,
+  };
+  const details = {
+    ...pull,
+    draft: true,
+    baseSha: "a".repeat(40),
+    headSha,
+    baseRef: "main",
+    headRef: "feature",
+    headRepo: "owner/repo",
+    diff: "",
+    threads: [],
+    checks: [
+      { name: "Unit tests", conclusion: "failure", status: "completed" },
+      { name: "Browser tests", conclusion: null, status: "in_progress" },
+    ],
+    runs: [{ ...run, status: "in_progress", conclusion: null }],
+    reviews: [
+      {
+        author: { login: "reviewer" },
+        state: "APPROVED",
+        body: "設定の復旧を確認",
+        submittedAt: "2026-01-01",
+        commit: { oid: headSha },
+      },
+      {
+        author: null,
+        state: "COMMENTED",
+        body: "既に削除されたアカウントの確認",
+        submittedAt: null,
+        commit: null,
+      },
+    ],
+    incomplete: true,
+    summary,
+  };
+  let link: typeof summary | null = null;
+  const invoke = vi.fn(
+    async (key: string, _session: string, value?: typeof summary | null) => {
+      if (key === "githubLocal")
+        return {
+          repositories: ["owner/repo"],
+          link,
+          branch: "feature",
+          head: headSha,
+        };
+      if (key === "githubOverview")
+        return {
+          pulls: [{ ...pull, draft: true }],
+          issues: [],
+          runs: [],
+          incomplete: false,
+        };
+      if (key === "githubPull") return details;
+      if (key === "githubLink") {
+        link = value ?? null;
+        return;
+      }
+      if (key === "githubCreate") return { id: "new-pr-session" };
+      throw Error(key);
+    },
+  );
+  const onCreated = vi.fn();
+  renderPanel(invoke, vi.fn(), onCreated);
+  expect(
+    (await screen.findByRole("button", { name: /#42 Update settings/ }))
+      .textContent,
+  ).toContain("Draft");
+  const input = screen.getByRole("textbox", { name: "PR の番号または URL" });
+  for (const url of [
+    "https://github.com/other/repo/pull/42",
+    "https://github.com/owner/repo/issues/42",
+    "https://fake@github.com/owner/repo/pull/42",
+    "9007199254740992",
+  ]) {
+    fireEvent.change(input, { target: { value: url } });
+    fireEvent.click(screen.getByRole("button", { name: "開く" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "選択したリポジトリの番号または GitHub.com の URL",
+    );
+  }
+  expect(invoke.mock.calls.filter(([key]) => key === "githubPull")).toEqual([]);
+  fireEvent.change(input, {
+    target: { value: "https://github.com/OWNER/REPO/pull/42/files" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "開く" }));
+  const heading = await screen.findByRole("heading", {
+    name: "#42 Update settings",
+  });
+  expect(document.activeElement).toBe(heading);
+  expect(screen.getByText("取得できた範囲を表示しています。")).toBeDefined();
+  expect(screen.getByText("表示できる差分がありません。")).toBeDefined();
+  expect(screen.getByText("表示できるスレッドがありません。")).toBeDefined();
+  fireEvent.click(screen.getByText(/レビュー履歴/));
+  expect(screen.getByText("reviewer · APPROVED")).toBeDefined();
+  expect(screen.getByText("— · COMMENTED")).toBeDefined();
+  expect(screen.getByText("設定の復旧を確認")).toBeDefined();
+  fireEvent.click(screen.getByText("チェックと Actions"));
+  expect(screen.getByText("Unit tests · failure")).toBeDefined();
+  expect(screen.getByText("Browser tests · in_progress")).toBeDefined();
+  expect(screen.getByRole("heading", { name: run.name })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "再実行の確認" })).toBeNull();
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "セッションに PR を紐付ける" }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "PR の紐付け情報を更新" }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "PR の紐付けを解除" }));
+  });
+  await screen.findByRole("button", { name: "セッションに PR を紐付ける" });
+  expect(invoke.mock.calls.filter(([key]) => key === "githubLink")).toEqual([
+    ["githubLink", session.id, summary],
+    ["githubLink", session.id, summary],
+    ["githubLink", session.id, null],
+  ]);
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "PR から新規セッション" }),
+    );
+  });
+  expect(onCreated.mock.calls).toEqual([["new-pr-session"]]);
+  expect(invoke.mock.calls.filter(([key]) => key === "githubCreate")).toEqual([
+    ["githubCreate", session.id, "owner/repo", "pull", 42, headSha],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "一覧に戻る" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "PR" }),
+  );
 });
 
 it("差分と一致するスレッドの行と内容を依頼欄へ渡す", async () => {
@@ -464,6 +607,9 @@ it("パネルを離れてから Issue セッションが作成された場合は
   fireEvent.click(
     await screen.findByRole("button", { name: "Issue から新規セッション" }),
   );
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "githubCreate"),
+  ).toEqual([["githubCreate", session.id, "owner/repo", "issue", 11]]);
   panel.unmount();
   await act(async () => {
     creation.resolve({ id: "session-issue" });
@@ -471,41 +617,82 @@ it("パネルを離れてから Issue セッションが作成された場合は
   expect(onCreated).not.toHaveBeenCalled();
 });
 
-it("結果確認時に同じ PR の返信先と解決対象を識別できる", async () => {
-  const invoke = vi.fn(async (key) => {
-    if (key === "githubLocal")
-      return {
-        repositories: ["owner/repo"],
-        uncertain: "owner/repo #42 · thread T42 · resolve",
-      };
-    if (key === "githubOverview")
-      return { pulls: [pull], issues: [], runs: [], incomplete: false };
-    if (key === "githubPull")
-      return {
-        ...pull,
-        headSha: run.headSha,
-        baseSha: session.base,
-        diff: "",
-        checks: [],
-        runs: [],
-        threads: [
-          {
-            id: "T42",
-            path: "settings.ts",
-            line: null,
-            side: "RIGHT",
-            comments: [{ id: 91, author: "reviewer", body: "comment" }],
-          },
-        ],
-      };
-    throw Error(key);
-  });
-  renderPanel(invoke);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /#42 Update settings/ }),
-  );
-  expect(await screen.findByText("thread T42 · discussion_r91")).toBeTruthy();
-});
+it.each(["discussion_r91 · reply", "thread T42 · resolve"])(
+  "結果確認時に同じ PR の別スレッドと区別できる（%s）",
+  async (target) => {
+    const receipt = `owner/repo #42 · ${target}`;
+    const invoke = vi.fn(async (key) => {
+      if (key === "githubLocal")
+        return {
+          repositories: ["owner/repo"],
+          uncertain: receipt,
+        };
+      if (key === "githubOverview")
+        return { pulls: [pull], issues: [], runs: [], incomplete: false };
+      if (key === "githubPull")
+        return {
+          ...pull,
+          headSha: run.headSha,
+          baseSha: session.base,
+          diff: "",
+          checks: [],
+          runs: [],
+          threads: [
+            {
+              id: "T42",
+              path: "settings.ts",
+              line: null,
+              side: "RIGHT",
+              comments: [
+                { id: 91, author: "reviewer", body: "送信対象の会話" },
+                { id: 94, author: "contributor", body: "同じ会話の返信" },
+              ],
+            },
+            {
+              id: "T43",
+              path: "settings.ts",
+              line: 4,
+              side: "RIGHT",
+              comments: [
+                { id: 102, author: "reviewer", body: "別の会話" },
+                { id: 103, author: "contributor", body: "別の会話への返信" },
+              ],
+            },
+            {
+              id: "T44",
+              path: "settings.ts",
+              line: 8,
+              side: "RIGHT",
+              comments: [],
+            },
+          ],
+        };
+      throw Error(key);
+    });
+    renderPanel(invoke);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /#42 Update settings/ }),
+    );
+    expect(await screen.findByText(receipt)).toBeDefined();
+    const wanted = (await screen.findByText("送信対象の会話")).closest("li");
+    const other = screen.getByText("別の会話").closest("li");
+    expect(wanted).not.toBe(other);
+    expect(
+      within(wanted!).getByText("thread T42 · discussion_r91"),
+    ).toBeDefined();
+    expect(within(wanted!).getByText("同じ会話の返信")).toBeDefined();
+    expect(
+      within(other!).getByText("thread T43 · discussion_r102"),
+    ).toBeDefined();
+    expect(screen.getByText("thread T44")).toBeDefined();
+    expect(screen.queryByText(/discussion_r94|discussion_r103/)).toBeNull();
+    expect(invoke.mock.calls).toEqual([
+      ["githubLocal", session.id],
+      ["githubOverview", "owner/repo"],
+      ["githubPull", "owner/repo", 42, session.id],
+    ]);
+  },
+);
 
 it("送信中に開き直しても完了まで待ち、応答消失後は結果確認を求める", async () => {
   const result = deferred<void>();

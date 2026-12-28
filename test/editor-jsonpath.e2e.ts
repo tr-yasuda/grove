@@ -221,9 +221,27 @@ try {
   await englishPanel
     .getByRole("button", { name: new RegExp(`Line 1, column ${hiddenColumn}`) })
     .click();
-  await english
-    .getByText(/Location beyond the editor’s rendered text/)
-    .waitFor();
+  const excerpt = english.getByRole("status").filter({
+    hasText: "Location beyond the editor’s rendered text",
+  });
+  await excerpt.waitFor();
+  assert(
+    await excerpt.locator("mark").evaluate((mark) => {
+      const viewport = mark.closest("code");
+      if (!viewport) return false;
+      const bounds = mark.getBoundingClientRect();
+      const viewportBounds = viewport.getBoundingClientRect();
+      const excerptBounds = viewport.closest("output")?.getBoundingClientRect();
+      return (
+        mark.textContent === '"' &&
+        !!excerptBounds &&
+        bounds.top >= viewportBounds.top &&
+        bounds.bottom <= viewportBounds.bottom &&
+        bounds.bottom <= excerptBounds.bottom
+      );
+    }),
+    "狭いエディターで抜粋の最初の表示に移動先が収まる",
+  );
   if (screenshots)
     await english.screenshot({ path: `${screenshots}-en-long-location.png` });
   await english.close();

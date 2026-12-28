@@ -9,9 +9,9 @@ import type {
 import { call } from "../../shared/bridge.ts";
 import { Run, Square, SquareStack } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
-import { Modal } from "../../shared/Modal.tsx";
+import { LintConfirmation } from "./LintConfirmation.tsx";
 import { EditPreview } from "./EditPreview.tsx";
-import { EslintIssues } from "./EslintIssues.tsx";
+import { LintIssues } from "./LintIssues.tsx";
 import { editorAction } from "./editorStyles.ts";
 import { applyPreviewEdits } from "./formattingEdits.ts";
 import { originalEndings } from "./lineEndings.ts";
@@ -47,6 +47,7 @@ type EslintRun = {
 function explainFailure(kind: EslintFailure["kind"]) {
   switch (kind) {
     case "unavailable":
+    case "unsupportedVersion":
       return tr(
         "作業ツリーの node_modules/.bin/eslint を実行できません。依存関係を確認してから再試行してください。",
         "Cannot run node_modules/.bin/eslint in this worktree. Check its dependencies, then retry.",
@@ -321,61 +322,25 @@ export function useEslintCheck(
     : tr("ESLint を実行", "Run ESLint");
   const confirmation =
     view?.kind === "confirm" ? (
-      <Modal title={confirmLabel} close={clear}>
-        <section className="dialog relative max-w-[calc(100vw-1.5rem)]">
-          <h3>{confirmLabel}</h3>
-          <p>
-            {fixConfirmation
-              ? tr(
-                  "現在の本文で自動修正を計算します。差分を確認してからエディターに適用できます。",
-                  "Compute automatic fixes for the current buffer. Review the changes before applying them in the editor.",
-                )
-              : tr(
-                  "現在の本文を検査します。",
-                  "Check the current buffer.",
-                )}{" "}
-            {tr(
-              "ESLint と、設定が読み込むプラグインや依存関係はローカルユーザーの権限で動き、作業ツリーの外にもアクセスできます。信頼できるものだけ実行してください。",
-              "ESLint and the plugins and dependencies loaded by its configuration run with your local user permissions and can access files outside the worktree. Only proceed if you trust them.",
-            )}
-          </p>
-          <dl className="my-3 grid gap-2 wrap-anywhere">
-            {[
-              [tr("作業ツリー", "Worktree"), view.target.cwd],
-              ...(view.target.executionDirectory !== view.target.cwd
-                ? [
-                    [
-                      tr("実行ディレクトリ", "Working directory"),
-                      view.target.executionDirectory,
-                    ],
-                  ]
-                : []),
-              [tr("ファイル", "File"), path],
-              [tr("設定ファイル", "Configuration"), view.target.config],
-              [tr("実行ファイル", "Executable"), view.target.executable],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-xs text-[#a8b6ae]">{label}</dt>
-                <dd className="m-0">
-                  <code>{value}</code>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <div className="bar flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={clear}>
-              {tr("キャンセル", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void run()}
-            >
-              {confirmLabel}
-            </button>
-          </div>
-        </section>
-      </Modal>
+      <LintConfirmation
+        title={confirmLabel}
+        target={view.target}
+        path={path}
+        description={
+          fixConfirmation
+            ? tr(
+                "現在の本文で自動修正を計算します。差分を確認してからエディターに適用できます。",
+                "Compute automatic fixes for the current buffer. Review the changes before applying them in the editor.",
+              )
+            : tr("現在の本文を検査します。", "Check the current buffer.")
+        }
+        permissionNotice={tr(
+          "ESLint と、設定が読み込むプラグインや依存関係はローカルユーザーの権限で動き、作業ツリーの外にもアクセスできます。信頼できるものだけ実行してください。",
+          "ESLint and the plugins and dependencies loaded by its configuration run with your local user permissions and can access files outside the worktree. Only proceed if you trust them.",
+        )}
+        close={clear}
+        run={run}
+      />
     ) : view?.kind === "preview" ? (
       <EditPreview
         title={tr("ESLint の修正差分", "ESLint fixes")}
@@ -393,7 +358,11 @@ export function useEslintCheck(
           {tr("修正後に残る指摘", "Issues remaining after fixes")}
         </h4>
         <div className="max-h-[16vh] overflow-y-auto wrap-anywhere">
-          <EslintIssues total={view.result.total} issues={view.result.issues} />
+          <LintIssues
+            empty={tr("指摘はありません。", "No ESLint issues.")}
+            total={view.result.total}
+            issues={view.result.issues}
+          />
         </div>
       </EditPreview>
     ) : undefined;
@@ -435,7 +404,12 @@ export function useEslintCheck(
                 )}
               </output>
             )}
-            <EslintIssues total={view.total} issues={view.issues} pane={pane} />
+            <LintIssues
+              empty={tr("指摘はありません。", "No ESLint issues.")}
+              total={view.total}
+              issues={view.issues}
+              pane={pane}
+            />
           </>
         ) : view.kind === "lineEndings" ? (
           <p role="alert">

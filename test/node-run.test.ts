@@ -25,6 +25,28 @@ import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const filename = "src/実行 sample.mjs";
 
+function shellArgument(argument: string) {
+  return "'" + argument.replaceAll("'", "'\"'\"'") + "'";
+}
+
+async function launchProfiledNodeWithCoverage(temporary: string) {
+  const coverageDirectory = process.env.NODE_V8_COVERAGE;
+  if (!coverageDirectory) return;
+  const bin = join(temporary, "coverage-bin");
+  await mkdir(bin);
+  // Grove passes a restricted environment to the inspected executable.
+  // The test launcher opts the child into V8 coverage without changing it.
+  await writeFile(
+    join(bin, "node"),
+    `#!/bin/sh
+export NODE_V8_COVERAGE=${shellArgument(coverageDirectory)}
+exec ${shellArgument(process.execPath)} "$@"
+`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+}
+
 async function setup(context: TestContext, source: string, script = filename) {
   const temporary = await mkdtemp(join(tmpdir(), "grove-node-run-"));
   const repository = join(temporary, "repo");
@@ -108,7 +130,8 @@ test("保存した JavaScript を計測し、実行時の版で上位フレー�
     "console.log(calculate());",
     "await delay(250);",
   ].join("\n");
-  const { api, id, cwd, version } = await setup(context, source);
+  const { api, id, cwd, version, temporary } = await setup(context, source);
+  await launchProfiledNodeWithCoverage(temporary);
   const preview = await api.prepareNodeRun(id, filename, {
     version,
     mode: "cpu",
@@ -141,6 +164,51 @@ test("保存した JavaScript を計測し、実行時の版で上位フレー�
       encoding: "utf8",
     }),
   ).toBe("");
+});
+
+test("CPU 計測では作業ツリー外の処理や行番号を照合できないソースをリンクにしない", async (context) => {
+  const source = [
+    'import { externalLines } from "./line-separators.mjs";',
+    "const { externalFile } = await import(process.argv[2]);",
+    "externalLines();",
+    "externalFile();",
+  ].join("\n");
+  const { api, id, cwd, version, temporary } = await setup(context, source);
+  await launchProfiledNodeWithCoverage(temporary);
+  const outside = join(temporary, "outside.mjs");
+  const inside = "src/line-separators.mjs";
+  await writeFile(
+    join(cwd, inside),
+    "export function externalLines() { const until = Date.now() + 140;\u2028while (Date.now() < until) {} }",
+  );
+  await writeFile(
+    outside,
+    "export function externalFile() { const until = Date.now() + 140; while (Date.now() < until) {} }",
+  );
+
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "cpu",
+    args: [outside],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(api.startNodeRun(id, preview.token).kind).toBe("started");
+  const result = await nextDebugPauseOrExit(api, id);
+  expect(result).toMatchObject({ phase: "finished", exitCode: 0 });
+  if (result.cpuProfile?.kind !== "ready")
+    throw Error("CPU 計測結果がありません。");
+  for (const [functionName, label] of [
+    ["externalLines", inside],
+    ["externalFile", "outside.mjs"],
+  ]) {
+    const frame = result.cpuProfile.frames.find(
+      (entry) => entry.functionName === functionName,
+    );
+    expect(frame).toMatchObject({ label, line: 1 });
+    expect(frame?.samples).toBeGreaterThan(10);
+    expect(frame?.location).toBeUndefined();
+  }
 });
 
 test("別セッションの同名ファイルの計測を強制停止し、完了した側の結果だけを保持する", async (context) => {
@@ -359,6 +427,170 @@ test("確認した保存版を作業ツリー直下から引数配列で実行�
     { timeout: 5000 },
   );
 }, 10000);
+
+test("長い出力の末尾を保持し、絵文字や端末の制御シーケンスの断片を表示しない", async (context) => {
+  const { api, id, version } = await setup(
+    context,
+    [
+      'process.stdout.write("🌲" + "x".repeat(32_766) + "\\n");',
+      'process.stderr.write("\\u001b[31mwarning\\u001b[0m\\n");',
+    ].join("\n"),
+  );
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "run",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    id: run.id,
+    phase: "finished",
+    exitCode: 0,
+    stdout: "x".repeat(32_766) + "\n",
+    stderr: "warning\n",
+    clipped: true,
+  });
+});
+
+test("作業ツリーを待っている開始を取り消し、同じ作業ツリーで新しい承認から実行できる", async (context) => {
+  const { api, id, cwd, service, version } = await setup(
+    context,
+    'import { writeFileSync } from "node:fs"; writeFileSync("started", process.argv[2]);',
+  );
+  const options = {
+    version,
+    mode: "run" as const,
+    args: ["cancelled"],
+    breakpoints: [],
+  };
+  const preview = await api.prepareNodeRun(id, filename, options);
+  if (preview.kind !== "ready") throw Error(preview.kind);
+
+  await withWorktreeLock(cwd, async () => {
+    const run = api.startNodeRun(id, preview.token);
+    if (run.kind !== "started") throw Error(run.kind);
+    expect(service.hasActiveNodeRuns).toBe(true);
+    expect(await api.prepareNodeRun(id, filename, options)).toEqual({
+      kind: "busy",
+    });
+    api.stopNodeRun(id, run.id);
+  });
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    phase: "finished",
+    stopped: true,
+    stdout: "",
+    stderr: "",
+  });
+  expect(service.hasActiveNodeRuns).toBe(false);
+  await expect(access(join(cwd, "started"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(api.startNodeRun(id, preview.token)).toEqual({ kind: "changed" });
+
+  const retry = await api.prepareNodeRun(id, filename, {
+    ...options,
+    args: ["retried"],
+  });
+  if (retry.kind !== "ready") throw Error(retry.kind);
+  expect(api.startNodeRun(id, retry.token).kind).toBe("started");
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    phase: "finished",
+    exitCode: 0,
+  });
+  expect(await readFile(join(cwd, "started"), "utf8")).toBe("retried");
+});
+
+test("画面を離れたとき、作業ツリー待ちの確認も既に表示した確認も無効になる", async (context) => {
+  const { api, id, cwd, service, version } = await setup(
+    context,
+    'console.log("confirmed");',
+  );
+  const options = { version, mode: "run" as const, args: [], breakpoints: [] };
+  const shown = await api.prepareNodeRun(id, filename, options);
+  if (shown.kind !== "ready") throw Error(shown.kind);
+  api.cancelNodeRunPreview(id, shown.token);
+  expect(api.startNodeRun(id, shown.token)).toEqual({ kind: "changed" });
+
+  const beforeReload = await api.prepareNodeRun(id, filename, options);
+  if (beforeReload.kind !== "ready") throw Error(beforeReload.kind);
+  service.cancelNodeRuns();
+  expect(api.startNodeRun(id, beforeReload.token)).toEqual({ kind: "changed" });
+
+  let waiting: ReturnType<typeof api.prepareNodeRun> | undefined;
+  await withWorktreeLock(cwd, async () => {
+    waiting = api.prepareNodeRun(id, filename, options);
+    service.cancelNodeRuns();
+  });
+  expect(await waiting).toEqual({ kind: "changed" });
+  expect(api.nodeRunState(id)).toBeUndefined();
+
+  const reopened = await api.prepareNodeRun(id, filename, options);
+  if (reopened.kind !== "ready") throw Error(reopened.kind);
+  api.cancelNodeRunPreview(id, shown.token);
+  expect(api.startNodeRun(id, reopened.token).kind).toBe("started");
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    phase: "finished",
+    stdout: "confirmed\n",
+    exitCode: 0,
+  });
+});
+
+test("アーカイブされたセッションは古い承認で開始できず、復元後も再確認を求める", async (context) => {
+  const { api, id, version } = await setup(context, 'console.log("restored");');
+  const options = {
+    version,
+    mode: "run" as const,
+    args: [],
+    breakpoints: [],
+  };
+  const preview = await api.prepareNodeRun(id, filename, options);
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  api.archive(id, true);
+  expect(api.startNodeRun(id, preview.token)).toEqual({ kind: "changed" });
+  expect(await api.prepareNodeRun(id, filename, options)).toEqual({
+    kind: "changed",
+  });
+  expect(api.nodeRunState(id)).toBeUndefined();
+
+  api.archive(id, false);
+  expect(api.startNodeRun(id, preview.token)).toEqual({ kind: "changed" });
+  const restored = await api.prepareNodeRun(id, filename, options);
+  if (restored.kind !== "ready") throw Error(restored.kind);
+  expect(api.startNodeRun(id, restored.token).kind).toBe("started");
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    phase: "finished",
+    stdout: "restored\n",
+    exitCode: 0,
+  });
+});
+
+test("通常実行や CPU 計測へのデバッグ設定の混入を起動確認で拒否する", async (context) => {
+  const { api, id, version } = await setup(
+    context,
+    'console.log("unreachable");',
+  );
+  const options = { version, args: [] };
+  expect(
+    await api.prepareNodeRun(id, filename, {
+      ...options,
+      mode: "run",
+      breakpoints: [1],
+    }),
+  ).toEqual({ kind: "changed" });
+  expect(
+    await api.prepareNodeRun(id, filename, {
+      ...options,
+      mode: "cpu",
+      breakpoints: [],
+      pauseOnExceptions: "all",
+    }),
+  ).toEqual({ kind: "changed" });
+  expect(api.nodeRunState(id)).toBeUndefined();
+});
 
 test(
   "未捕捉の例外だけで停止し、再開後に実際の終了コードを返す",
@@ -688,6 +920,76 @@ test(
     );
   },
 );
+
+test("関数にステップインして引数を読み、ステップアウトで呼び出し元に戻る", async (context) => {
+  const source = [
+    "function calculate(input) {",
+    "  return input * 3;",
+    "}",
+    "function createReport() {",
+    "  const total = calculate(7);",
+    "  console.log(total);",
+    "}",
+    "createReport();",
+  ].join("\n");
+  const { api, id, version } = await setup(context, source);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "debug",
+    args: [],
+    breakpoints: [5],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  const entry = await nextDebugPauseOrExit(api, id);
+  if (!entry.pause) throw Error("起動時に停止しませんでした。");
+  expect(await api.moveNodeRun(id, run.id, entry.pause.id, "resume")).toBe(
+    true,
+  );
+  const caller = await nextDebugPauseOrExit(api, id, entry.pause.id);
+  if (!caller.pause) throw Error("呼び出し元で停止しませんでした。");
+  expect(caller.pause.frames[0]).toMatchObject({
+    functionName: "createReport",
+    location: { session: id, path: filename, line: 5, version },
+  });
+  expect(await api.moveNodeRun(id, run.id, caller.pause.id, "stepInto")).toBe(
+    true,
+  );
+
+  const called = await nextDebugPauseOrExit(api, id, caller.pause.id);
+  if (!called.pause) throw Error("呼び出された関数で停止しませんでした。");
+  expect(called.pause.frames[0]).toMatchObject({
+    functionName: "calculate",
+    location: { session: id, path: filename, line: 2, version },
+  });
+  expect(await api.inspectNodeFrame(id, run.id, called.pause.id, 0)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "input", value: "7" }),
+    ]),
+  );
+  expect(await api.moveNodeRun(id, run.id, called.pause.id, "stepOut")).toBe(
+    true,
+  );
+
+  const returned = await nextDebugPauseOrExit(api, id, called.pause.id);
+  if (!returned.pause) throw Error("呼び出し元に戻りませんでした。");
+  expect(returned.pause.frames[0]).toMatchObject({
+    functionName: "createReport",
+    location: { session: id, path: filename, version },
+  });
+  expect(
+    await api.inspectNodeFrame(id, run.id, called.pause.id, 0),
+  ).toBeUndefined();
+  expect(await api.moveNodeRun(id, run.id, returned.pause.id, "resume")).toBe(
+    true,
+  );
+  expect(await nextDebugPauseOrExit(api, id, returned.pause.id)).toMatchObject({
+    phase: "finished",
+    stdout: "21\n",
+    exitCode: 0,
+  });
+}, 10000);
 
 test("停止中のフレームでオブジェクトと配列を一段ずつ展開する", async (context) => {
   const { api, id, run } = await startDebug(
@@ -1083,6 +1385,141 @@ test("組み込み値の要約は差し替えた getter やメソッドを使わ
   );
 });
 
+test("停止中の特殊な数値を識別し、先頭60件まで展開して続きがあることを返す", async (context) => {
+  const { api, id, run } = await startDebug(
+    context,
+    [
+      "function inspect(values) { debugger; return values; }",
+      "const large = Object.fromEntries(Array.from({ length: 61 }, (_, i) => ['item' + i, i]));",
+      "inspect({ negativeZero: -0, infinite: Infinity, unknown: NaN, missing: undefined, nothing: null,",
+      "  small: -12n, huge: 10n ** 1000n, negativeHuge: -(10n ** 1000n),",
+      "  label: Symbol('value'), empty: Object.create(null), fn() {}, large });",
+      "console.log('finished');",
+    ].join("\n"),
+  );
+  const pause = await vi.waitFor(() => {
+    const current = api.nodeRunState(id)?.pause;
+    expect(current?.frames[0]?.functionName).toBe("inspect");
+    return current!;
+  });
+  const vars = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+  const values = vars?.find(({ name }) => name === "values")?.handle;
+  expect(values).toEqual(expect.any(String));
+  const expand = (handle: string) =>
+    api.inspectNodeValue(id, run.id, pause.id, 0, handle);
+  const properties = await expand(values!);
+  expect(
+    properties?.properties.map(({ name, value }) => [name, value]),
+  ).toEqual([
+    ["negativeZero", "-0"],
+    ["infinite", "Infinity"],
+    ["unknown", "NaN"],
+    ["missing", "undefined"],
+    ["nothing", "null"],
+    ["small", "-12n"],
+    ["huge", "BigInt(…)"],
+    ["negativeHuge", "BigInt(…)"],
+    ["label", "Symbol(value)"],
+    ["empty", "Object"],
+    ["fn", "Function"],
+    ["large", "Object"],
+  ]);
+  const empty = properties?.properties.find(({ name }) => name === "empty");
+  const large = properties?.properties.find(({ name }) => name === "large");
+  expect(empty?.handle).toEqual(expect.any(String));
+  expect(large?.handle).toEqual(expect.any(String));
+  expect(await expand(empty!.handle!)).toEqual({
+    properties: [],
+    truncated: false,
+  });
+  expect(await expand(large!.handle!)).toEqual({
+    properties: Array.from({ length: 60 }, (_, index) => ({
+      name: `item${index}`,
+      value: String(index),
+    })),
+    truncated: true,
+  });
+
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  expect(await nextDebugPauseOrExit(api, id, pause.id)).toMatchObject({
+    phase: "finished",
+    stdout: "finished\n",
+    exitCode: 0,
+  });
+});
+
+test("多数の変数を展開して参照上限に達しても既に開ける値を確認して再開できる", async (context) => {
+  const source = [
+    "function makeGroups(count) {",
+    "  return Array.from({ length: count }, () => Array.from({ length: 60 }, () => ({ total: 7 })));",
+    "}",
+    "function inspect(first, second) {",
+    "  debugger;",
+    "  console.log(first.length + second.length);",
+    "}",
+    "inspect(makeGroups(60), makeGroups(10));",
+  ].join("\n");
+  const { api, id, run, initial } = await startDebug(context, source);
+  const state = await nextDebugPauseOrExit(api, id, initial.id);
+  const pause = state.pause;
+  expect(pause?.frames[0]?.functionName).toBe("inspect");
+  if (!pause) throw Error("変数を展開する場所で停止しませんでした。");
+  const variables = await api.inspectNodeFrame(id, run.id, pause.id, 0);
+
+  const expand = async (handle: string) => {
+    const result = await api.inspectNodeValue(id, run.id, pause.id, 0, handle);
+    if (!result) throw Error("変数の展開結果がありません。");
+    return result;
+  };
+  async function expandGroups(name: string, count: number) {
+    const parent = variables?.find(
+      (variable) => variable.name === name,
+    )?.handle;
+    if (!parent) throw Error(`${name} の参照がありません。`);
+    const { properties } = await expand(parent);
+    const groups = properties.filter((property) => property.name !== "length");
+    expect(groups).toHaveLength(count);
+    return (
+      await Promise.all(
+        groups.map(({ handle }) => {
+          if (!handle) throw Error("要素の配列を開けません。");
+          return expand(handle);
+        }),
+      )
+    ).flatMap((group) => group.properties);
+  }
+
+  const first = await expandGroups("first", 60);
+  expect(first).toHaveLength(3600);
+  expect(
+    first.every(
+      ({ handle, unavailable }) => !!handle && unavailable === undefined,
+    ),
+  ).toBe(true);
+  const second = await expandGroups("second", 10);
+  expect(second).toHaveLength(600);
+  const beyondLimit = second.filter(
+    ({ unavailable }) => unavailable === "referenceLimit",
+  );
+  expect(beyondLimit.length).toBeGreaterThan(0);
+  expect(beyondLimit.length).toBeLessThan(second.length);
+  expect(
+    beyondLimit.every(
+      ({ handle, value }) => handle === undefined && value === "Object",
+    ),
+  ).toBe(true);
+  expect(await expand(first[0]!.handle!)).toEqual({
+    properties: [{ name: "total", value: "7" }],
+    truncated: false,
+  });
+  expect(await api.moveNodeRun(id, run.id, pause.id, "resume")).toBe(true);
+  expect(await nextDebugPauseOrExit(api, id, pause.id)).toMatchObject({
+    phase: "finished",
+    stdout: "70\n",
+    exitCode: 0,
+  });
+}, 10000);
+
 test("別の実行コンテキストで停止しても、呼び出し元の変数を読んで再開できる", async (context) => {
   const { api, id, run } = await startDebug(
     context,
@@ -1121,6 +1558,69 @@ test("別の実行コンテキストで停止しても、呼び出し元の変�
     }),
   );
 });
+
+test("変数を読み取れない Node.js でも、呼び出し元を確認してデバッグを続けられる", async (context) => {
+  const request = InspectorConnection.prototype.request;
+  const requests = vi.spyOn(InspectorConnection.prototype, "request");
+  requests.mockImplementation(async function (
+    this: InspectorConnection,
+    method,
+    params,
+  ) {
+    if (method === "Runtime.evaluate") {
+      await request.call(this, "Runtime.evaluate", {
+        expression: "delete process.getBuiltinModule",
+      });
+    }
+    return request.call(this, method, params);
+  });
+  try {
+    const { api, id, run, initial } = await startDebug(
+      context,
+      [
+        "function calculate(input) {",
+        "  debugger;",
+        "  return input * 3;",
+        "}",
+        "console.log(calculate(7));",
+      ].join("\n"),
+    );
+
+    const paused = await nextDebugPauseOrExit(api, id, initial.id);
+    if (!paused.pause) throw Error("関数の中で停止しませんでした。");
+    expect(paused.pause.frames[0]).toMatchObject({
+      functionName: "calculate",
+      valuesUnavailable: "readerUnavailable",
+      location: { path: filename, line: 2 },
+    });
+    expect(paused.pause.frames[1]?.location).toMatchObject({
+      path: filename,
+      line: 5,
+    });
+    expect(
+      await api.inspectNodeFrame(id, run.id, paused.pause.id, 0),
+    ).toBeUndefined();
+    expect(await api.moveNodeRun(id, run.id, paused.pause.id, "stepOver")).toBe(
+      true,
+    );
+    const next = await nextDebugPauseOrExit(api, id, paused.pause.id);
+    if (!next.pause) throw Error("次の行で停止しませんでした。");
+    expect(next.pause.frames[0]).toMatchObject({
+      functionName: "calculate",
+      location: { path: filename, line: 3 },
+    });
+    expect(await api.moveNodeRun(id, run.id, next.pause.id, "resume")).toBe(
+      true,
+    );
+    expect(await nextDebugPauseOrExit(api, id, next.pause.id)).toMatchObject({
+      phase: "finished",
+      stdout: "21\n",
+      exitCode: 0,
+    });
+  } finally {
+    requests.mockRestore();
+  }
+}, 10000);
 
 test("版変更で実行を拒否し、古い停止要求と承認を次の実行に使わない", async (context) => {
   const source = "console.log('ready'); setInterval(() => {}, 1000);\n";
@@ -1179,7 +1679,7 @@ test("Node.js の起動名と引数を保ち、親から preload 環境変数を
   const bin = join(temporary, "bin");
   await mkdir(bin);
   const shim = join(bin, "runtime-shim");
-  const node = "'" + process.execPath.replaceAll("'", "'\"'\"'") + "'";
+  const node = shellArgument(process.execPath);
   await writeFile(
     shim,
     `#!/bin/sh
@@ -1216,6 +1716,234 @@ exec ${node} "$@"
     }),
   );
 });
+
+test("PATH から Node.js が見つからないときは起動せず、利用可能になった後に確認できる", async (context) => {
+  const { api, id, version, temporary } = await setup(
+    context,
+    'console.log("recovered");',
+  );
+  const bin = join(temporary, "bin");
+  await mkdir(bin);
+  const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  await symlink(git, join(bin, "git"));
+  await mkdir(join(bin, "node"));
+  vi.stubEnv("PATH", bin);
+  const options = { version, mode: "run" as const, args: [], breakpoints: [] };
+
+  expect(await api.prepareNodeRun(id, filename, options)).toEqual({
+    kind: "unavailable",
+  });
+  expect(api.nodeRunState(id)).toBeUndefined();
+
+  await rm(join(bin, "node"), { recursive: true });
+  await symlink(process.execPath, join(bin, "node"));
+  const preview = await api.prepareNodeRun(id, filename, options);
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(preview.executable).toBe(join(bin, "node"));
+  expect(api.startNodeRun(id, preview.token).kind).toBe("started");
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    phase: "finished",
+    stdout: "recovered\n",
+    exitCode: 0,
+  });
+});
+
+test("確認できた実行ファイルでも OS がプログラムを起動できない場合は失敗として終了する", async (context) => {
+  const { api, id, version, temporary } = await setup(
+    context,
+    'console.log("must not run");',
+  );
+  const bin = join(temporary, "bin");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "node"),
+    `#!${join(bin, "missing-interpreter")}\n`,
+    {
+      mode: 0o700,
+    },
+  );
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "run",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(preview.executable).toBe(join(bin, "node"));
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    id: run.id,
+    phase: "finished",
+    error: "failed",
+    stdout: "",
+    stderr: "",
+  });
+});
+
+test("Inspector のアドレスの代わりに起動エラーが返る場合は、標準エラーを残して終了する", async (context) => {
+  const { api, id, version, temporary } = await setup(
+    context,
+    'console.log("must not run");',
+  );
+  const bin = join(temporary, "bin");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "node"),
+    '#!/bin/sh\nprintf "Inspector is unavailable in this runtime\\n" >&2\nexit 21\n',
+    { mode: 0o700 },
+  );
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "debug",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(preview.executable).toBe(join(bin, "node"));
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+
+  const state = await nextDebugPauseOrExit(api, id);
+  expect(state).toMatchObject({
+    id: run.id,
+    phase: "finished",
+    error: "inspector",
+    stdout: "",
+    stderr: "Inspector is unavailable in this runtime\n",
+  });
+  expect(state.pause).toBeUndefined();
+});
+
+test("起動確認後に PATH 上の実行ファイルが置き換わったら、新旧どちらの実行ファイルも起動しない", async (context) => {
+  const { api, id, cwd, version, temporary } = await setup(
+    context,
+    'console.log("confirmed source");',
+  );
+  const bin = join(temporary, "bin");
+  await mkdir(bin);
+  const executable = join(bin, "node");
+  await symlink(process.execPath, executable);
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "run",
+    args: [],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  expect(preview.executable).toBe(executable);
+
+  await rm(executable);
+  await writeFile(executable, '#!/bin/sh\nprintf "ran" > unexpected-run\n', {
+    mode: 0o700,
+  });
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    id: run.id,
+    phase: "finished",
+    error: "changed",
+    stdout: "",
+    stderr: "",
+  });
+  await expect(access(join(cwd, "unexpected-run"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+test("Node.js が確認と異なるソースを読み込んだ場合は、最初の命令を実行する前に停止する", async (context) => {
+  const { api, id, cwd, version, temporary } = await setup(
+    context,
+    'console.log("confirmed source");',
+  );
+  const bin = join(temporary, "bin");
+  await mkdir(bin);
+  const node = shellArgument(process.execPath);
+  const changedSource =
+    'import { writeFileSync } from "node:fs"; writeFileSync("started", "unexpected");';
+  await writeFile(
+    join(bin, "node"),
+    `#!/bin/sh
+printf '%s\\n' '${changedSource}' > '${filename}'
+exec ${node} "$@"
+`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "debug",
+    args: [],
+    breakpoints: [1],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  expect(await nextDebugPauseOrExit(api, id)).toMatchObject({
+    id: run.id,
+    phase: "finished",
+    error: "sourceChanged",
+    exitSignal: "SIGKILL",
+    stdout: "",
+  });
+  expect(await readFile(join(cwd, filename), "utf8")).toBe(
+    changedSource + "\n",
+  );
+  await expect(access(join(cwd, "started"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+test.for([
+  ["サンプルを送らなかった", ""],
+  ["不完全な JSON を返した", "printf '{' >&3"],
+  [
+    "サンプル集計が一致しない",
+    `printf '%s' '{"totalSamples":2,"frames":[{"functionName":"work","label":"example.mjs","line":1,"samples":3}]}' >&3`,
+  ],
+])(
+  "CPU 計測で Node.js が%s場合も実行結果を保持する",
+  async ([description, response], context) => {
+    const { api, id, version, temporary } = await setup(
+      context,
+      'console.log("confirmed source");',
+    );
+    const bin = join(temporary, "bin");
+    await mkdir(bin);
+    await writeFile(
+      join(bin, "node"),
+      `#!/bin/sh
+printf 'runtime done\\n'
+${response}
+exit 17
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+    const preview = await api.prepareNodeRun(id, filename, {
+      version,
+      mode: "cpu",
+      args: [],
+      breakpoints: [],
+    });
+    if (preview.kind !== "ready") throw Error(preview.kind);
+    expect(preview.executable).toBe(join(bin, "node"));
+    expect(api.startNodeRun(id, preview.token).kind).toBe("started");
+    expect(await nextDebugPauseOrExit(api, id), description).toMatchObject({
+      phase: "finished",
+      exitCode: 17,
+      stdout: "runtime done\n",
+      stderr: "",
+      cpuProfile: { kind: "unavailable" },
+    });
+  },
+);
 
 test("Inspector ポートが起動子と別の PID に属する場合は照合を拒否する", async () => {
   const server = createServer();

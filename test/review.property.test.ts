@@ -56,19 +56,49 @@ test.prop(
     const store = databaseWithDrafts(count);
     try {
       const drafts = store.notes(sessionId);
+      const otherDrafts = store.notes("other");
       const claimed = selected.map((index) => drafts[index]);
       store.transition(sessionId, "start");
       store.beginReview(sessionId, claimed, [], revision, "apply");
       const before = store.notes(sessionId);
       const noteIds = claimed.map((note) => note.id);
-      assert.throws(() => store.finish(sessionId, outcome, noteIds.slice(1)));
-      const foreignId = store.notes("other")[0].id;
-      assert.throws(() =>
-        store.finish(sessionId, outcome, [foreignId, ...noteIds.slice(1)]),
-      );
-      assert.equal(store.get(sessionId).state, "running");
-      assert.deepEqual(store.notes(sessionId), before);
-      store.finish(sessionId, outcome, noteIds);
+      const bufferedOutput = { kind: "delta", text: "変更しました。" } as const;
+      const finish = (ids: string[]) =>
+        store.finish(sessionId, outcome, ids, undefined, bufferedOutput);
+      const eventsBefore = store.events(sessionId);
+      for (const ids of [
+        noteIds.slice(1),
+        [otherDrafts[0].id, ...noteIds.slice(1)],
+        [...noteIds, otherDrafts[0].id],
+      ]) {
+        assert.throws(() => finish(ids));
+        assert.equal(store.get(sessionId).state, "running");
+        assert.deepEqual(store.notes(sessionId), before);
+        assert.deepEqual(store.notes("other"), otherDrafts);
+        assert.deepEqual(store.events(sessionId), eventsBefore);
+      }
+      finish(noteIds);
+      assert.equal(store.get(sessionId).state, outcome);
+      assert.deepEqual(store.notes("other"), otherDrafts);
+      const { kind, text } = store.events(sessionId).at(-1)!;
+      assert.deepEqual({ kind, text }, bufferedOutput);
+      assert.equal(store.events(sessionId).length, eventsBefore.length + 1);
+      const after = store.notes(sessionId);
+      assert.equal(after.length, drafts.length);
+      for (const [index, note] of after.entries()) {
+        if (!selected.includes(index)) assert.deepEqual(note, drafts[index]);
+        else {
+          const completed = outcome === "completed";
+          assert.deepEqual(note, {
+            ...drafts[index],
+            delivery: completed ? "sent" : "uncertain",
+            sent: note.sent,
+            retryToken: note.retryToken,
+          });
+          assert.equal(note.sent > 0, completed);
+          assert.equal(Boolean(note.retryToken), !completed);
+        }
+      }
     } finally {
       store.db.close();
     }
