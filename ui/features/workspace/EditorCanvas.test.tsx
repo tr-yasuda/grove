@@ -57,6 +57,9 @@ function Harness() {
   const { canvas, openView } = useWorkspace();
   return (
     <>
+      <button type="button" onClick={() => openView(true, "legacy.txt")}>
+        Open legacy text
+      </button>
       <button type="button" onClick={() => openView(true, "icon.png")}>
         Open image
       </button>
@@ -107,6 +110,129 @@ function renderWorkspace(
   };
   return within(render(<Harness />).container);
 }
+
+it("通常の読み込みに失敗した本文を Shift_JIS で読み取り専用表示する", async () => {
+  const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
+    if (method === "readEditorText") return undefined;
+    if (method === "readWithEncoding") return "髙島";
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
+  await screen.findByRole("alert");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Shift_JIS (Windows-31J)" }),
+  );
+  await screen.findByText("髙島");
+  expect(screen.getByText("読み取り専用")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^保存$/ })).toBeNull();
+  expect(invoke).toHaveBeenCalledWith(
+    "readWithEncoding",
+    "alpha",
+    "legacy.txt",
+    "shift_jis",
+  );
+});
+
+it("指定した文字コードで開いた後、ディスクの UTF-8 本文で開き直せる", async () => {
+  let updated = false;
+  const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
+    if (method === "readEditorText")
+      return updated ? "UTF-8 updated" : undefined;
+    if (method === "readWithEncoding") return "日本";
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "UTF-16（BOM 付き）" }),
+  );
+  await screen.findByText("日本");
+  updated = true;
+  fireEvent.click(screen.getByRole("button", { name: "UTF-8 で開く" }));
+  await screen.findByText("UTF-8 updated");
+  expect(await screen.findByRole("button", { name: /^保存$/ })).toBeTruthy();
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "readEditorText"),
+  ).toHaveLength(2);
+});
+
+it("UTF-8 として開ける Windows-31J を通常のエディターから読み直せる", async () => {
+  vi.spyOn(drafts, "getDraft").mockResolvedValue(undefined);
+  const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
+    if (method === "readEditorText") return "©";
+    if (method === "readWithEncoding") return "ﾂｩ";
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
+  await screen.findByText("©");
+  await screen.findByText("保存済み");
+  fireEvent.change(screen.getByRole("combobox", { name: "文字コード" }), {
+    target: { value: "shift_jis" },
+  });
+  await screen.findByText("ﾂｩ");
+  expect(screen.getByText("読み取り専用")).toBeTruthy();
+});
+
+it("保存済みの下書きを確認中と復元待ちの間は文字コードを切り替えない", async () => {
+  const pendingDraft = deferred<drafts.Draft>();
+  vi.spyOn(drafts, "getDraft").mockReturnValue(pendingDraft.promise);
+  const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
+    if (method === "readEditorText") return "original";
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
+  const choice = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "文字コード",
+  });
+  expect(choice.disabled).toBe(true);
+  await act(async () =>
+    pendingDraft.resolve({
+      key: JSON.stringify(["alpha", "legacy.txt"]),
+      base: "original",
+      text: "draft",
+      time: 1,
+    }),
+  );
+  await screen.findByRole("button", { name: "下書きを復元" });
+  expect(choice.disabled).toBe(true);
+  expect(
+    invoke.mock.calls.some(([method]) => method === "readWithEncoding"),
+  ).toBe(false);
+});
+
+it("指定した文字コードで開くファイルが消えたら復元を案内し、同じ文字コードで再試行できる", async () => {
+  let missing = true;
+  const invoke = vi.fn<Window["grove"]["invoke"]>(async (method) => {
+    if (method === "readEditorText") return undefined;
+    if (method === "readWithEncoding")
+      return missing ? { kind: "missing" } : "日本";
+  });
+  renderWorkspace(checkout, undefined, invoke);
+  fireEvent.click(screen.getByRole("button", { name: "Open legacy text" }));
+  const choice = await screen.findByRole("button", {
+    name: "Shift_JIS (Windows-31J)",
+  });
+  choice.focus();
+  fireEvent.click(choice);
+  await screen.findByText(
+    "ファイルが見つかりません。元の場所に戻してから再試行してください。",
+  );
+  const retry = screen.getByRole("button", { name: "再試行" });
+  expect(document.activeElement).toBe(retry);
+  expect(
+    screen.queryByRole("button", { name: "Shift_JIS (Windows-31J)" }),
+  ).toBeNull();
+
+  missing = false;
+  fireEvent.click(retry);
+  await screen.findByText("日本");
+  expect(screen.getByText("読み取り専用")).toBeTruthy();
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "readWithEncoding"),
+  ).toEqual([
+    ["readWithEncoding", "alpha", "legacy.txt", "shift_jis"],
+    ["readWithEncoding", "alpha", "legacy.txt", "shift_jis"],
+  ]);
+});
 
 it("画像のデコードを再試行するたびに読み直し、読み込み中は古い画像を表示しない", async () => {
   const nextImage = deferred<string>();
@@ -253,7 +379,7 @@ it("翻訳差分から記録の版を照合して定義行へ移動し、失敗�
           return { ...checkout, files: ["messages.properties", localeFile] };
         case "changes":
           return [];
-        case "read":
+        case "readEditorText":
           return "hello=Hello\n";
         case "resourceBundle":
           return Reflect.apply(compare, undefined, args);
@@ -401,7 +527,7 @@ it.each([
             return { events: [], asks: [], notes: [], points: [] };
           case "changes":
             return [];
-          case "read":
+          case "readEditorText":
             return run.source;
           case "readWorktreeLocation":
             open(...args);
