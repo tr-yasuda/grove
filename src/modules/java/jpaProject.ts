@@ -1,29 +1,16 @@
-import { lstat, realpath } from "node:fs/promises";
-import { posix, resolve } from "node:path";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { fileTextVersion } from "../editor/location.ts";
-import { git, nulFields } from "../git/cli.ts";
-import { checked, readCheckedBytes } from "../git/files.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
-import { text, validatePath } from "../git/validation.ts";
 import { javaJpaProjectDeclarations } from "./java.ts";
+import { type JpaDeclaration, type JpaResult } from "./jpaDeclarations.ts";
 import {
-  jpaSourceName,
-  MAX_JPA_SOURCE_BYTES,
-  type JpaDeclaration,
-  type JpaResult,
-} from "./jpaDeclarations.ts";
+  collectJpaSources,
+  type JpaProjectRequest,
+  type JpaSource,
+} from "./jpaSources.ts";
 import { xmlJpaDeclarations } from "./jpaXml.ts";
 
-const MAX_PROJECT_SOURCE_FILES = 1024;
-const MAX_PROJECT_SOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_PROJECT_DECLARATIONS = 1024;
 const MAX_PROJECT_JAVA_LINKS = 2048;
-export type JpaProjectRequest = {
-  path: string;
-  source?: string;
-  directory?: string;
-};
 export type JpaProjectLocation = {
   path: string;
   line: number;
@@ -42,107 +29,6 @@ export type JpaProjectResult =
     }
   | { kind: "projectTooLarge" | "projectTooMany" | "projectMissingDirectory" };
 
-type JpaSource = {
-  path: string;
-  content: string;
-  fileName: string;
-  version: string;
-};
-
-type ProjectSources =
-  | { kind: "sources"; sources: JpaSource[]; skipped: number }
-  | { kind: "projectTooLarge" | "projectMissingDirectory" };
-
-async function collectProjectSources(
-  cwd: string,
-  { path: activePath, source, directory }: JpaProjectRequest,
-  signal?: AbortSignal,
-): Promise<ProjectSources> {
-  validatePath(activePath);
-  if (directory !== undefined) {
-    validatePath(directory);
-    const target = resolve(cwd, directory);
-    const stat = await lstat(target).catch(() => undefined);
-    if (
-      !stat?.isDirectory() ||
-      (await realpath(target).catch(() => undefined)) !== target
-    )
-      return { kind: "projectMissingDirectory" };
-  }
-  const files = new Set(
-    nulFields(
-      await git(
-        cwd,
-        [
-          "ls-files",
-          "--cached",
-          "--others",
-          "--exclude-standard",
-          "--deduplicate",
-          "-z",
-          ...(directory ? ["--", `${directory}/`] : []),
-        ],
-        undefined,
-        undefined,
-        signal,
-      ),
-    ),
-  );
-  if (!directory || activePath.startsWith(`${directory}/`))
-    files.add(activePath);
-  const filePaths = [...files].sort().filter((path) => {
-    const name = posix.basename(path);
-    return (
-      !/^(?:module|package)-info\.java$/i.test(name) &&
-      jpaSourceName.safeParse(name).success
-    );
-  });
-  if (filePaths.length > MAX_PROJECT_SOURCE_FILES)
-    return { kind: "projectTooLarge" };
-
-  const sources: JpaSource[] = [];
-  let bytes = 0;
-  let skipped = 0;
-  for (const path of filePaths) {
-    signal?.throwIfAborted();
-    let content: string;
-    try {
-      if (path === activePath) {
-        if (source === undefined) {
-          skipped++;
-          continue;
-        }
-        content = source;
-      } else {
-        const target = await checked(cwd, path);
-        if (target.stat.size > MAX_JPA_SOURCE_BYTES) {
-          skipped++;
-          continue;
-        }
-        content = text(await readCheckedBytes(target));
-      }
-    } catch {
-      skipped++;
-      continue;
-    }
-    const size = Buffer.byteLength(content);
-    if (size > MAX_JPA_SOURCE_BYTES) {
-      skipped++;
-      continue;
-    }
-    bytes += size;
-    if (bytes > MAX_PROJECT_SOURCE_BYTES) return { kind: "projectTooLarge" };
-    sources.push({
-      path,
-      content,
-      fileName: posix.basename(path),
-      version: fileTextVersion(content),
-    });
-  }
-
-  return { kind: "sources", sources, skipped };
-}
-
 export async function searchJpaProject(
   cwd: string,
   request: JpaProjectRequest,
@@ -152,7 +38,7 @@ export async function searchJpaProject(
   const snapshot = await withWorktreeLock(cwd, async () => {
     signal?.throwIfAborted();
     await verifyOwnership?.();
-    return collectProjectSources(cwd, request, signal);
+    return collectJpaSources(cwd, request, "jpa", signal);
   });
   if (snapshot.kind !== "sources") return { kind: snapshot.kind };
   const { sources } = snapshot;
