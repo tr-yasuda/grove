@@ -37,8 +37,7 @@ const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");
 try {
   mkdirSync(join(scratch, "test"));
-  const localEntries = ["prompt-delivery.mjs", "perf-window.mjs"];
-  const entries = ["desktop.mjs", ...localEntries];
+  const entries = ["desktop.mjs", "prompt-delivery.mjs", "perf-window.mjs"];
   for (const name of [...entries, "loadTestApp.mjs"])
     copyFileSync(join(import.meta.dirname, name), join(scratch, "test", name));
   const checkStartupFailure = (
@@ -83,9 +82,9 @@ try {
   writeFileSync(desktop, 'import "./grove-missing-package.js";');
   checkStartupFailure(/ERR_MODULE_NOT_FOUND.*grove-missing-package/);
   writeFileSync(desktop, 'throw Error("startup fixture");');
-  checkStartupFailure(/startup fixture[\s\S]*desktop\.js:1:/, localEntries);
+  checkStartupFailure(/startup fixture[\s\S]*desktop\.js:1:/);
   writeFileSync(desktop, "throw Object.create(null);");
-  checkStartupFailure(/例外を文字列に変換できません/, localEntries);
+  checkStartupFailure(/例外を文字列に変換できません/);
   writeFileSync(desktop, "export function start() {}");
   checkStartupFailure(/ERR_MODULE_NOT_FOUND.*logger\.js/);
   writeFileSync(logger, "export {};");
