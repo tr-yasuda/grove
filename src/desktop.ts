@@ -99,7 +99,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   function resetRendererRequests() {
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
-    service.cancelAngularScans();
+    service.cancelEditorScans();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.cancelSpringMvcChecks();

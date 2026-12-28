@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { read } from "../git/files.ts";
+import { checkoutEntryStat, read } from "../git/files.ts";
 import type { SymbolConfigVersion } from "./symbolConfigFiles.ts";
 
 export type WorktreeLocation = {
@@ -10,6 +10,7 @@ export type WorktreeLocation = {
   column?: number;
   version?: string;
   sourceFile?: { path: string; version: string };
+  absentPath?: string;
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
 };
@@ -67,7 +68,7 @@ export async function* editorLines(
 
 export async function readWorktreeLocation(
   cwd: string,
-  { path, version, line, column = 1, sourceFile }: WorktreeLocation,
+  { path, version, line, column = 1, sourceFile, absentPath }: WorktreeLocation,
   exactColumn = false,
 ) {
   if (!isTextEditorPath(path)) return undefined;
@@ -89,6 +90,8 @@ export async function readWorktreeLocation(
     sourceFile &&
     fileTextVersion(await read(cwd, sourceFile.path)) !== sourceFile.version
   )
+    return undefined;
+  if (absentPath && (await checkoutEntryStat(cwd, absentPath)))
     return undefined;
   return { content };
 }

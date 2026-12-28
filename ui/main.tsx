@@ -60,6 +60,7 @@ import {
 import { english, ja, tr } from "./shared/ja.ts";
 import { Modal, ModalNoticeContext } from "./shared/Modal.tsx";
 import { Palette } from "./features/search/Palette.tsx";
+import { NextRoutes } from "./features/nextRoutes/NextRoutes.tsx";
 import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
@@ -880,6 +881,35 @@ function App() {
               showFiles={() => showModal("Recent files")}
               close={closeModal}
             />
+          ) : modal === "Open Next.js file routes" ? (
+            selectedSession ? (
+              <NextRoutes
+                key={id}
+                session={id}
+                scope={selectedSession.name}
+                close={closeModal}
+                open={(location, signal, report) =>
+                  openWorktreeLocation(location, undefined, signal, report, {
+                    unsaved: tr(
+                      "一覧を閉じて編集中のファイルを保存してから、候補を選び直してください。",
+                      "Close this list, save the current file, and choose a candidate again.",
+                    ),
+                    unreadable: tr(
+                      "ソースを読み込めませんでした。作業ツリーを確認して一覧を再読み込みしてください。",
+                      "Could not read the source. Check the worktree and refresh the list.",
+                    ),
+                    stale: tr(
+                      "候補の条件が変更されました。再読み込みして選び直してください。",
+                      "The candidate changed. Refresh the list and choose it again.",
+                    ),
+                  })
+                }
+              />
+            ) : (
+              <section className="dialog">
+                {tr("セッションを選んでください", "Choose a session")}
+              </section>
+            )
           ) : modal === "Find in worktree" || modal === "TODO & FIXME" ? (
             selectedSession ? (
               <WorktreeSearch
