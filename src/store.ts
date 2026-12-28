@@ -93,6 +93,20 @@ export class Store {
   state(id: string, state: Session["state"]) {
     this.db.prepare("UPDATE sessions SET state=? WHERE id=?").run(state, id);
   }
+  recordPromptAcceptance(sessionId: string, submissionId: string) {
+    this.db
+      .prepare("INSERT INTO prompt_submissions(sid,submission_id) VALUES(?,?)")
+      .run(sessionId, submissionId);
+  }
+
+  promptAccepted(sessionId: string, submissionId: string) {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM prompt_submissions WHERE sid=? AND submission_id=?",
+      )
+      .get(sessionId, submissionId);
+  }
+
   log(sessionId: string, kind: string, text: string) {
     return this.activity.log(sessionId, kind, text);
   }

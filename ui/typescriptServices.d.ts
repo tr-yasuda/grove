@@ -61,7 +61,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     parent: SyntaxNode;
     forEachChild(visit: (node: SyntaxNode) => void): void;
     getStart(sourceFile: SyntaxNode): number;
-    getChildren(sourceFile: SourceFile): readonly SyntaxNode[];
+    getChildren(sourceFile: SyntaxNode): readonly SyntaxNode[];
   };
   export type SourceFile = SyntaxNode & {
     parseDiagnostics: readonly unknown[];
@@ -74,12 +74,29 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     expression: SyntaxNode;
   };
 
+  type JsxAttribute = SyntaxNode & { name: SyntaxNode };
+  type JsxOpeningTag = SyntaxNode & {
+    tagName: SyntaxNode;
+    attributes: SyntaxNode & { pos: number; properties: readonly SyntaxNode[] };
+  };
+  type CompletionEntry = {
+    name: string;
+    kind: string;
+    sortText: string;
+    source?: string;
+    replacementSpan?: { start: number; length: number };
+  };
+  type DisplayPart = { text: string };
+
   export const flattenDiagnosticMessageText: (
     message: ServiceDiagnostic["messageText"],
     newLine: string,
   ) => string;
 
   export const typescript: {
+    isJsxOpeningElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxSelfClosingElement(node: SyntaxNode): node is JsxOpeningTag;
+    isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
     isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
     isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
     isStringLiteralLike(
@@ -170,6 +187,8 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     };
     ScriptTarget: { Latest: number };
     SyntaxKind: {
+      SlashToken: number;
+      GreaterThanToken: number;
       InKeyword: number;
       EqualsToken: number;
       EqualsEqualsEqualsToken: number;
@@ -211,11 +230,9 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isJsxElement(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingElement: JsxTag };
-    isJsxSelfClosingElement(node: SyntaxNode): node is SyntaxNode & JsxTag;
     isJsxFragment(
       node: SyntaxNode,
     ): node is SyntaxNode & { openingFragment: SyntaxNode };
-    isJsxAttribute(node: SyntaxNode): node is SyntaxNode & { name: SyntaxNode };
     isJsxNamespacedName(
       node: SyntaxNode,
     ): node is SyntaxNode & { namespace: SyntaxNode; name: SyntaxNode };
@@ -278,7 +295,9 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     }): {
       getProgram():
         | {
-            getSourceFile(path: string): CompilerSource | undefined;
+            getSourceFile(
+              path: string,
+            ): (CompilerSource & SyntaxNode) | undefined;
             getTypeChecker(): TypeChecker;
           }
         | undefined;
@@ -312,6 +331,30 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
         path: string,
         offset: number,
       ): readonly SymbolLocation[] | undefined;
+      getCompletionsAtPosition(
+        path: string,
+        offset: number,
+        options: Record<string, never>,
+      ):
+        | {
+            entries: readonly CompletionEntry[];
+            isMemberCompletion: boolean;
+            optionalReplacementSpan?: { start: number; length: number };
+          }
+        | undefined;
+      getCompletionEntryDetails(
+        path: string,
+        offset: number,
+        name: string,
+        formatOptions: undefined,
+        source: string | undefined,
+        preferences: Record<string, never>,
+      ):
+        | {
+            displayParts: readonly DisplayPart[];
+            documentation: readonly DisplayPart[];
+          }
+        | undefined;
       dispose(): void;
     };
   };

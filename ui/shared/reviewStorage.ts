@@ -1,3 +1,8 @@
+import {
+  ProtectedPromptCopyQuotaError,
+  setItemProtectingDrafts,
+  storageQuotaExceeded,
+} from "./promptCopyStorage.ts";
 export const RECENT_FILES_KEY = "grove.recentFiles";
 
 // Viewed files and review points share a budget. Count keys and serialized
@@ -121,7 +126,8 @@ export function writeReview(key: string, value: unknown): boolean {
       return false;
     }
     storeWithRecentFilesEviction(key, raw);
-  } catch {
+  } catch (error) {
+    if (error instanceof ProtectedPromptCopyQuotaError) return false;
     // An old mark can falsely indicate that a file was reviewed. A previous
     // completed checkpoint, by contrast, is still a valid comparison base.
     if (key.startsWith("grove.viewed.")) {
@@ -138,16 +144,12 @@ export function writeReview(key: string, value: unknown): boolean {
   return true;
 }
 
-function quotaExceeded(error: unknown) {
-  return error instanceof DOMException && error.name === "QuotaExceededError";
-}
-
 export function storeWithRecentFilesEviction(key: string, raw: string) {
   try {
-    localStorage.setItem(key, raw);
+    setItemProtectingDrafts(key, raw);
   } catch (error) {
     if (
-      !quotaExceeded(error) ||
+      !storageQuotaExceeded(error) ||
       localStorage.getItem(RECENT_FILES_KEY) === null
     )
       throw error;
@@ -164,7 +166,7 @@ export function storeDraft(key: string, raw: string) {
       storeWithRecentFilesEviction(key, raw);
       return;
     } catch (error) {
-      if (!quotaExceeded(error)) throw error;
+      if (!storageQuotaExceeded(error)) throw error;
       candidates ??= records();
       const oldest = candidates.shift();
       if (!oldest) throw error;
