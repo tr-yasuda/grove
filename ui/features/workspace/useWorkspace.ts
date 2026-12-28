@@ -193,7 +193,10 @@ export function useWorkspace() {
           dir,
           lastTurn,
           preview:
-            comparisonReady && preview?.key === key && !preview.sqlite
+            comparisonReady &&
+            preview?.key === key &&
+            !preview.sqlite &&
+            !preview.encoding
               ? preview
               : undefined,
         });
@@ -401,6 +404,10 @@ export function useWorkspace() {
     isJfr,
     readingSnapshot,
     warning,
+    canChooseEncoding,
+    encodingError,
+    openWithEncoding,
+    reopenAttempt,
     setWarning,
     retryPreview,
     reloadPreview,
@@ -440,7 +447,18 @@ export function useWorkspace() {
       warning
     )
       setBookmarkJump(undefined);
-    else if (preview?.key === key && (preview.sqlite || isImage || compiled)) {
+    else if (preview?.key === key && preview.encoding) {
+      setBookmarkJump(undefined);
+      reportError(
+        tr(
+          "行ブックマークを開くには、ファイルを UTF-8 で開いてください。",
+          "Open the file as UTF-8 to use a line bookmark.",
+        ),
+      );
+    } else if (
+      preview?.key === key &&
+      (preview.sqlite || isImage || compiled)
+    ) {
       setBookmarkJump(undefined);
       reportError(
         tr(
@@ -494,7 +512,8 @@ export function useWorkspace() {
       isImage ||
       compiled ||
       preview?.key !== key ||
-      preview.after === undefined
+      preview.after === undefined ||
+      preview.encoding
     )
       return;
     const position = readEditorPosition.current?.();
@@ -657,7 +676,8 @@ export function useWorkspace() {
       setComparison(undefined);
       invalidateGit((version) => version + 1);
     } else {
-      if (editing && warning) requestedFileOpen.current = current;
+      if (editing && (warning || preview?.encoding))
+        requestedFileOpen.current = current;
       retryPreview();
     }
   }
@@ -671,7 +691,8 @@ export function useWorkspace() {
       !editing ||
       !current ||
       preview?.key !== key ||
-      preview.after === undefined
+      preview.after === undefined ||
+      preview.encoding
     )
       throw new Error(
         tr("現在のファイルを保存できません。", "Cannot save the current file."),
@@ -879,7 +900,10 @@ export function useWorkspace() {
       projectRevision: editing ? meta?.rev : undefined,
       historyPoints: editing && known ? detail.points : undefined,
       renameWorkspace:
-        editing && selectedSession && !selectedSession.archived
+        editing &&
+        !preview?.encoding &&
+        selectedSession &&
+        !selectedSession.archived
           ? {
               worktree: selectedSession.cwd,
               editedPath,
@@ -934,7 +958,7 @@ export function useWorkspace() {
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       lineBookmarks:
-        editing && !compiled
+        editing && !compiled && !preview?.encoding
           ? {
               store: lineBookmarks,
               recordJump: recordBookmarkJump,
@@ -957,6 +981,10 @@ export function useWorkspace() {
       comparing: comparing || (!!id && !meta && !target && !inspectionFailure),
       warning: reviewFailure || warning,
       retryCanvas,
+      canChooseEncoding,
+      encodingError,
+      openWithEncoding,
+      reopenAttempt,
       setWarning,
       anchor:
         anchor?.base === base &&

@@ -71,7 +71,7 @@ try {
         await hold.release.promise;
       }
       if (
-        operation === "read" &&
+        operation === "readEditorText" &&
         args[0] === session.id &&
         args[1] === "notes.txt" &&
         delayedRead
