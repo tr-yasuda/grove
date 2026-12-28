@@ -153,3 +153,21 @@ it("収まらないセル・ソース・出力を省略した位置に案内を�
   expect(panel.getByText("出力の件数上限に達しました。")).toBeTruthy();
   expect(panel.getByText("セルの件数上限に達しました。")).toBeTruthy();
 });
+
+it("編集中のモデルが外れたら更新を止め、再接続後に新しい内容を読む", async () => {
+  const { panel, pane } = await openNotebook(notebook([code("before")]));
+  const refresh = panel.getByRole("button", { name: "表示を更新" });
+  const original = pane.getModel();
+  act(() => pane.setModel(null));
+  fireEvent.click(refresh);
+  expect(panel.queryByText("before")).toBeNull();
+  expect(panel.getByRole("status").textContent).toBe(
+    "エディターの本文を読み取れません。",
+  );
+  act(() => {
+    pane.setModel(original);
+    pane.setValue(notebook([code("after")]));
+  });
+  fireEvent.click(refresh);
+  expect(panel.getByText("after")).toBeTruthy();
+});
