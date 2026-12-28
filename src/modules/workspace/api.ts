@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
-import { angularRelatedFiles } from "../angular/relatedFiles.ts";
+import {
+  angularRelatedFiles,
+  type AngularRelatedFiles,
+} from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
@@ -79,6 +82,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     requestId?: string;
     controller: AbortController;
   };
+  let closingAngularScans = false;
+  const pendingAngularScans = new Set<Promise<AngularRelatedFiles>>();
   const activeScans = {
     text: new Map<string, ReadScan>(),
     angular: new Map<string, ReadScan>(),
@@ -138,7 +143,15 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     if (active?.id === id && active.requestId === requestId)
       active.controller.abort();
   }
-  return {
+  function cancelAngularScans() {
+    for (const scan of activeScans.angular.values()) scan.controller.abort();
+  }
+  async function shutdownAngularScans() {
+    closingAngularScans = true;
+    cancelAngularScans();
+    await Promise.allSettled(pendingAngularScans);
+  }
+  const api = {
     diagnose,
     impact: impactApi(store),
     ...partialApi(store, busy),
@@ -278,15 +291,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
-    angularRelatedFiles: (
+    angularRelatedFiles: async (
       id: string,
       path: string,
       version: string,
       requestId: string,
-    ) =>
-      scan("angular", id, requestId, (cwd, signal) =>
+    ) => {
+      if (closingAngularScans) throw Error("終了中です。");
+      const result = scan("angular", id, requestId, (cwd, signal) =>
         angularRelatedFiles(cwd, id, path, version, signal),
-      ),
+      );
+      pendingAngularScans.add(result);
+      try {
+        return await result;
+      } finally {
+        pendingAngularScans.delete(result);
+      }
+    },
     cancelAngularRelatedFiles: (id: string, requestId: string) =>
       cancelScan("angular", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation) =>
@@ -462,4 +483,5 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return { before, after };
     },
   };
+  return { api, cancelAngularScans, shutdownAngularScans };
 }

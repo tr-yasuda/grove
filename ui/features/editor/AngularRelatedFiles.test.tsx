@@ -227,3 +227,33 @@ it("未保存の編集がある間は関連ファイルの検索を始めない"
   act(() => pane.getModel()?.undo());
   expect(toolbar().disabled).toBe(false);
 });
+
+it("検索元の版を計算している間に一覧を閉じると、遅れて検索を開始しない", async () => {
+  search.mockResolvedValue({
+    kind: "results",
+    files: [receipt],
+    incomplete: false,
+  });
+  renderEditor();
+  await screen.findByText("保存済み");
+  const version = deferred<ArrayBuffer>();
+  vi.spyOn(crypto.subtle, "digest").mockReturnValueOnce(version.promise);
+
+  fireEvent.click(toolbar());
+  fireEvent.click(within(panel()).getByRole("button", { name: "閉じる" }));
+  await act(() => version.resolve(new ArrayBuffer(32)));
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+  expect(search).not.toHaveBeenCalled();
+  expect(cancel).not.toHaveBeenCalled();
+
+  fireEvent.click(toolbar());
+  await within(panel()).findByRole("button", {
+    name: "コンポーネント src/receipt.ts Receipt",
+  });
+  expect(search).toHaveBeenCalledExactlyOnceWith(
+    session,
+    path,
+    sourceVersion,
+    expect.any(String),
+  );
+});

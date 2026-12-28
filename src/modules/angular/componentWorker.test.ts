@@ -29,6 +29,11 @@ async function scan(request: AngularSyntaxRequest) {
 it("解析できない構文と該当なしを区別し、失敗後も次の宣言を解析する", async () => {
   const path = "src/receipt.ts";
   expect(await scan({ path, content: "const = ;" })).toBeUndefined();
+  const duplicate = `import { Component } from '@angular/core';
+export @Component({ templateUrl: './receipt.html' }) class Receipt {}
+const duplicate = 1;
+const duplicate = 2;`;
+  expect(await scan({ path, content: duplicate })).toBeUndefined();
   expect(await scan({ path, content: "export class Receipt {}" })).toEqual([]);
 
   const content = `import { Component } from '@angular/core';

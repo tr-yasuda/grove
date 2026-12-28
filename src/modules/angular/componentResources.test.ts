@@ -77,3 +77,60 @@ class Receipt {}`,
     { kind: "style", path: "single.css" },
   ]);
 });
+
+test("名前空間の計算アクセスや型専用 import をコンポーネントに数えない", () => {
+  const components = angularComponents(
+    "receipt.ts",
+    `import type { Component as TypeOnly } from '@angular/core';
+import { type Component as InlineType } from '@angular/core';
+import * as core from '@angular/core';
+@TypeOnly({templateUrl: './type.html'}) class Type {}
+@InlineType({templateUrl: './inline-type.html'}) class Inline {}
+@core['Component']({templateUrl: './computed.html'}) class Computed {}
+@core.Component({"templateUrl": \`./receipt.html\`})
+export default class {}`,
+  );
+  expect(
+    components.map(({ name, resources, unresolved }) => ({
+      name,
+      resources,
+      unresolved,
+    })),
+  ).toEqual([
+    {
+      name: "default",
+      resources: [{ kind: "template", path: "receipt.html" }],
+      unresolved: false,
+    },
+  ]);
+});
+
+test("同じリソース項目の重複を拒否し、計算が必要な参照と明示的な参照を区別する", () => {
+  const components = angularComponents(
+    "src/receipt.ts",
+    `import { Component } from '@angular/core';
+@Component(metadata) class Dynamic {}
+@Component({styleUrl: './style.css', styleUrls: ['./new.css']}) class Conflicting {}
+@Component({templateUrl: './other.html', templateUrl: './replaced.html'}) class Duplicate {}
+@Component({
+  get templateUrl() { return './getter.html'; },
+  styleUrls: ['./local.css', \`./\${name}.css\`, '/absolute.css', 'https://example.test/style.css', ...extra]
+}) class Partial {}`,
+  );
+  expect(
+    components.map(({ name, resources, unresolved }) => ({
+      name,
+      resources,
+      unresolved,
+    })),
+  ).toEqual([
+    { name: "Dynamic", resources: [], unresolved: true },
+    { name: "Conflicting", resources: [], unresolved: true },
+    { name: "Duplicate", resources: [], unresolved: true },
+    {
+      name: "Partial",
+      resources: [{ kind: "style", path: "src/local.css" }],
+      unresolved: true,
+    },
+  ]);
+});
