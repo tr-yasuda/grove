@@ -1,11 +1,55 @@
 import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { expect, it } from "vitest";
+import { jsxStructure } from "./jsxStructure.ts";
 import {
   currentStructurePath,
   filterStructureTree,
   parseStructureTree,
   structureFromDocumentSymbols,
 } from "./structureTree.ts";
+
+it("map のコールバック宣言を残し、同名 JSX の位置までたどる", () => {
+  const text =
+    "export const View = () => <List>{items.map((item) => <><Row/><Row/></>)}</List>;";
+  const callback = "(item) => <><Row/><Row/></>";
+  const offset = text.indexOf(callback);
+  const symbols = parseStructureTree(
+    {
+      text: "View.tsx",
+      kind: "module",
+      spans: [{ start: 0, length: text.length }],
+      childItems: [
+        {
+          text: "View",
+          kind: "const",
+          spans: [{ start: text.indexOf("View"), length: text.length - 13 }],
+          childItems: [
+            {
+              text: "items.map() callback",
+              kind: "function",
+              spans: [{ start: offset, length: callback.length }],
+            },
+          ],
+        },
+      ],
+    },
+    text.length,
+    jsxStructure("View.tsx", text),
+  );
+  const paths = [text.indexOf("Row"), text.lastIndexOf("Row")].map((cursor) =>
+    currentStructurePath(symbols, cursor),
+  );
+  for (const path of paths) {
+    expect(path.map(({ name }) => name)).toEqual([
+      "View",
+      "<List>",
+      "items.map() callback",
+      "<>",
+      "<Row>",
+    ]);
+  }
+  expect(paths[0].at(-1)?.id).not.toBe(paths[1].at(-1)?.id);
+});
 
 it("オーバーロードの各範囲を調べ、重なる宣言では内側の名前を現在地にする", () => {
   const top = parseStructureTree(
