@@ -60,8 +60,28 @@ const item = z.object({
   insertText: z.string().optional(),
   insertTextFormat: z.int().optional(),
   textEdit: edit.optional(),
+  textEditText: z.string().optional(),
   additionalTextEdits: z.array(z.unknown()).optional(),
   command: z.unknown().optional(),
+});
+const tailwindSuggestAgain = z
+  .object({
+    title: z.string(),
+    command: z.literal("editor.action.triggerSuggest"),
+    arguments: z.tuple([]).optional(),
+  })
+  .strict();
+const completionList = z.object({
+  items: z.array(z.unknown()),
+  itemDefaults: z.unknown().optional(),
+});
+const completionDefaults = z.object({
+  editRange: z.union([
+    languageServerRange,
+    z
+      .object({ insert: languageServerRange, replace: languageServerRange })
+      .transform(({ replace }) => replace),
+  ]),
 });
 const marked = z.union([
   z.string(),
@@ -232,23 +252,41 @@ export function completions(
   value: unknown,
   lines: readonly string[],
   position: Position,
-  snippets = false,
+  { snippets = false, tailwind = false } = {},
 ) {
-  const entries = Array.isArray(value)
-    ? value
-    : (z.object({ items: z.array(z.unknown()) }).safeParse(value).data?.items ??
-      []);
+  const list = completionList.safeParse(value).data;
+  const entries = Array.isArray(value) ? value : (list?.items ?? []);
+  const sharedRange = tailwind
+    ? completionDefaults.safeParse(list?.itemDefaults).data?.editRange
+    : undefined;
   const items: Completion[] = [];
-  for (const candidate of entries.slice(0, MAX_RESULTS)) {
+  // Tailwind language-server sends its full catalog even for a typed prefix.
+  const candidates = tailwind ? entries : entries.slice(0, MAX_RESULTS);
+  for (const candidate of candidates) {
     const parsed = item.safeParse(candidate);
+    if (!parsed.success || parsed.data.additionalTextEdits?.length) continue;
+    const { label, detail, insertText, textEdit, textEditText, command } =
+      parsed.data;
+    const suggestAgain =
+      tailwind && tailwindSuggestAgain.safeParse(command).success;
+    if (command && !suggestAgain) continue;
+    const replacement = textEdit?.range ?? sharedRange;
+    let text =
+      textEdit?.newText ??
+      (sharedRange ? (textEditText ?? label) : (insertText ?? label));
+    let range = replacement && alignedRange(lines, replacement);
+    let prefixEnd = position.character;
+    // Tailwind excludes a trailing important marker from the edit range.
     if (
-      !parsed.success ||
-      parsed.data.additionalTextEdits?.length ||
-      parsed.data.command
-    )
-      continue;
-    const { label, detail, insertText, textEdit } = parsed.data;
-    const text = textEdit?.newText ?? insertText ?? label;
+      tailwind &&
+      range?.end.line === position.line &&
+      range.end.character === position.character - 1 &&
+      lines[position.line][range.end.character] === "!"
+    ) {
+      prefixEnd = range.end.character;
+      range = { ...range, end: position };
+      if (!text.endsWith("!")) text += "!";
+    }
     const snippet = parsed.data.insertTextFormat === 2;
     if (
       !label ||
@@ -258,14 +296,21 @@ export function completions(
     )
       continue;
     if (snippet && (!snippets || !inlineSnippet.test(text))) continue;
-    const range = textEdit && alignedRange(lines, textEdit.range);
     if (
-      textEdit &&
+      replacement &&
       (!range ||
         range.start.line !== position.line ||
         range.end.line !== position.line ||
         range.start.character > position.character ||
         range.end.character < position.character)
+    )
+      continue;
+    if (
+      tailwind &&
+      (!range ||
+        !text.startsWith(
+          lines[position.line].slice(range.start.character, prefixEnd),
+        ))
     )
       continue;
     items.push({
@@ -274,7 +319,9 @@ export function completions(
       text,
       range,
       ...(snippet && { snippet }),
+      ...(suggestAgain && { suggestAgain }),
     });
+    if (items.length === MAX_RESULTS) break;
   }
   return items;
 }
