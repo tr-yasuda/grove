@@ -49,6 +49,8 @@ assert.equal(result.provider.version, "1.2.3");
 assert.equal(result.declarationPath, "node_modules/widget/index.d.ts");
 JS
 echo "PASS 配布版のワーカーで型宣言を解決"
+node test/staged-thymeleaf.ts ./app/resources/app
+echo "PASS 配布版の Worker で Thymeleaf のフラグメントを解決"
 timeout 5 ./app/grove --ozone-platform=headless --no-sandbox --disable-gpu --user-data-dir="$dir/profile" > "$dir/packlog" 2>&1 || test $? = 124
 test -f profile/grove.sqlite
 echo "PASS 配布用ディレクトリからの起動"
