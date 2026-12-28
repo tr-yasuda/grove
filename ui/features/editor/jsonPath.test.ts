@@ -154,6 +154,11 @@ describe("編集中の JSON に対する JSONPath", () => {
     ],
     ["末尾のカンマ", '{"orders":[],}', "json"],
     ["単独のサロゲート", '"\\ud800"', "unicode"],
+    [
+      "丸めずに読めても安全な整数の範囲外にある値",
+      "9007199254740992",
+      "document-number",
+    ],
     ["安全な整数を超える値", '{"id":9007199254740993}', "document-number"],
     ["入力時に丸められる小数", "0.10000000000000001", "document-number"],
     ["有限範囲を超える値", "1e800", "document-number"],
@@ -167,6 +172,18 @@ describe("編集中の JSON に対する JSONPath", () => {
   ])("%s がある JSON の結果を返さない", (_, text, error) => {
     expect(evaluateJsonPath({ text, expression: "$" })).toEqual({ error });
   });
+
+  it.each(["-0.00E+9", "-0.0012300", "1.2300e-4", "-42", "9007199254740991"])(
+    "値の変わらない数値 %s は元の表記と位置を返す",
+    (literal) => {
+      expect(
+        evaluateJsonPath({ text: "[" + literal + "]", expression: "$[0]" }),
+      ).toEqual({
+        matches: [{ offset: 1, path: "$[0]", value: literal }],
+        limited: false,
+      });
+    },
+  );
 
   it("式の数値が丸められる場合は結果を返さず、名前と文字列内の数字は評価する", () => {
     const text = '[{"id1e300": "1e300", "price": 0.1}]';
