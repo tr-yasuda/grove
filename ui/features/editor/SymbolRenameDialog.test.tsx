@@ -148,6 +148,25 @@ function requestPreview(dialog: ReturnType<typeof within>) {
   fireEvent.click(dialog.getByRole("button", { name: "差分を確認" }));
 }
 
+it("改名差分が初めて表示された時点で見出しにフォーカスがある", async () => {
+  const { dialog, baseElement } = showRename();
+  let firstFocus: Element | null = null;
+  const heading = { name: "名前を変更する差分" };
+  const observer = new MutationObserver(() => {
+    if (!dialog.queryByRole("heading", heading)) return;
+    firstFocus = document.activeElement;
+    observer.disconnect();
+  });
+  observer.observe(baseElement, { childList: true, subtree: true });
+  try {
+    requestPreview(dialog);
+    const review = await dialog.findByRole("heading", heading);
+    expect(firstFocus).toBe(review);
+  } finally {
+    observer.disconnect();
+  }
+});
+
 it("長い行の各改名箇所を見せ、適用後の再読込まで閉じる操作と二重適用を防ぐ", async () => {
   const { dialog, close, filesChanged } = showRename();
   const writing = deferred<Receipt>();
