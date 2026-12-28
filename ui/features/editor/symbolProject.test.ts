@@ -504,8 +504,14 @@ describe("TypeScript プロジェクトのシンボル検索", () => {
   test("編集中の本文だけを差し替えて明示したローカル型を再利用する", async () => {
     const text = "export const value: string = GROVE_ENV;";
     const files = {
-      "app/tsconfig.json":
-        '{"compilerOptions":{"typeRoots":["./types"],"types":["env"]}}',
+      "app/tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          lib: ["es5"],
+          typeRoots: ["./types"],
+          types: ["env"],
+        },
+        files: ["src/main.ts"],
+      }),
       "app/types/env/index.d.ts": "declare const GROVE_ENV: string;",
       [mainPath]: text,
     };
