@@ -1,3 +1,5 @@
+import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
+import { springProjectRequest } from "../modules/springInitializr/request.ts";
 import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
@@ -6,6 +8,10 @@ import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
 import { composeLogTarget } from "../modules/compose/docker.ts";
 import { LINT_INPUT_MAX_BYTES } from "../modules/editor/lintProcess.ts";
+import {
+  fxmlControllerName,
+  MAX_FXML_SOURCE_BYTES,
+} from "../modules/java/fxml/document.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -69,6 +75,7 @@ type DesktopHandlers = Api & {
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
+  chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
   terminal: Shells["attach"];
   input: Shells["input"];
   terminalDrained: Shells["acknowledge"];
@@ -184,6 +191,11 @@ const requestSchemas = {
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
+  chooseSpringProjectParent: z.tuple([]),
+  springProjectStatus: z.tuple([]),
+  dismissSpringProjectResult: z.tuple([]),
+  springInitializrOptions: z.tuple([]),
+  createSpringProject: z.tuple([springProjectRequest]),
   pendingSessions: z.tuple([]),
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
@@ -372,6 +384,25 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  fxmlReferences: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => /\.fxml$/i.test(path)),
+    z.uuid(),
+    z.string().max(MAX_FXML_SOURCE_BYTES),
+  ]),
+  cancelFxmlReferences: z.tuple([sessionId, z.uuid()]),
+  searchJpaRepositoryProperties: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: z
+        .string()
+        .regex(/\.java$/i)
+        .pipe(checkoutPath),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+      directory: checkoutPath.optional(),
+    }),
+  ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
@@ -468,10 +499,37 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        fxmlScope: z
+          .strictObject({
+            controller: z
+              .string()
+              .max(MAX_FXML_SOURCE_BYTES)
+              .regex(fxmlControllerName),
+            version: fileVersion,
+          })
+          .optional(),
+        javaSnapshot: z
+          .strictObject({
+            path: z
+              .string()
+              .regex(/\.java$/i)
+              .pipe(checkoutPath),
+            directory: checkoutPath.optional(),
+            version: fileVersion,
+          })
+          .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (location) =>
+          !location.fxmlScope ||
+          (!!location.version &&
+            !!location.sourceFile &&
+            /\.fxml$/i.test(location.sourceFile.path) &&
+            location.path.endsWith(".java")),
+      ),
     z.literal(true).optional(),
   ]),
   write: z.tuple([sessionId, checkoutPath, z.string(), z.string()]),
