@@ -121,7 +121,12 @@ const requestSchemas = {
   httpMockUpdate: z.tuple([sessionId, z.uuid(), httpMockResponseSchema]),
   httpMockStatus: sessionRequest,
   httpMockStop: z.tuple([sessionId, z.uuid()]),
-  httpSend: z.tuple([sessionId, checkoutPath, z.uuid()]),
+  httpSend: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.literal("mock").optional(),
+  ]),
   httpCancel: z.tuple([sessionId, checkoutPath, z.uuid()]),
   gitlabProjects: sessionRequest,
   gitlabReview: z.tuple([sessionId, gitLabProject, gitLabMrNumber]),

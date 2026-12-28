@@ -6,7 +6,10 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Store } from "../../store.ts";
+import type { HttpRequest } from "./request.ts";
+import { loopbackEndpoint, sendHttp, type HttpResult } from "./transport.ts";
 import {
+  rejectedMockHeader,
   validateMockResponse,
   validateMockRoute,
   type HttpMock,
@@ -31,22 +34,36 @@ function sendMockJson(response: ServerResponse, status: number, body: string) {
     .end(body);
 }
 
+type MockAddress = { hostname: string; port: number; origin: string };
+
 type RunningHttpMock = {
   id: string;
   server: Server;
   route: HttpMockRoute;
-  origin: Promise<string>;
+  starting: Promise<MockAddress>;
+  address?: MockAddress;
+  stopSending: AbortController;
+  pendingSends: Set<Promise<HttpResult>>;
   closing?: Promise<void>;
 };
+
+function mockAddress(server: Server): MockAddress | undefined {
+  const address = server.address();
+  if (address && typeof address !== "string")
+    return {
+      hostname: address.address,
+      port: address.port,
+      origin: `http://${LOOPBACK}:${address.port}`,
+    };
+}
 
 async function listen(server: Server) {
   const listening = once(server, "listening");
   server.listen(0, LOOPBACK);
   await listening;
-  const address = server.address();
-  if (!address || typeof address === "string")
-    throw Error("モックを起動できませんでした。");
-  return `http://${LOOPBACK}:${address.port}`;
+  const address = mockAddress(server);
+  if (!address) throw Error("モックを起動できませんでした。");
+  return address;
 }
 
 export class HttpMocks {
@@ -70,17 +87,64 @@ export class HttpMocks {
   async stopSession(session: string) {
     const mock = this.mocks.get(session);
     if (!mock) return;
-    mock.closing ??= mock.origin
+    mock.closing ??= mock.starting
       .then(
-        () =>
-          new Promise<void>((resolve) => {
+        async () => {
+          // Releasing the port before cancellation could deliver a pending request to its next owner.
+          mock.stopSending.abort();
+          await Promise.all(mock.pendingSends);
+          await new Promise<void>((resolve) => {
             mock.server.close(() => resolve());
             mock.server.closeAllConnections();
-          }),
+          });
+        },
         () => {},
       )
       .finally(() => this.mocks.delete(session));
     await mock.closing;
+  }
+
+  previewDestination(session: string) {
+    const mock = this.mocks.get(session);
+    if (!mock) return;
+    // A direct URL preview taken during shutdown must stay bound to this mock.
+    const address = mock.address ?? mockAddress(mock.server);
+    if (address)
+      return {
+        id: mock.id,
+        ...address,
+        available: !mock.closing && mock.server.listening,
+      };
+  }
+
+  async send(
+    session: string,
+    mockId: string,
+    request: HttpRequest,
+    signal: AbortSignal,
+  ): Promise<HttpResult> {
+    const mock = this.mocks.get(session);
+    const address = mock && mockAddress(mock.server);
+    const endpoint = loopbackEndpoint(new URL(request.url));
+    if (
+      !mock ||
+      mock.id !== mockId ||
+      mock.closing ||
+      address?.hostname !== endpoint.hostname ||
+      address.port !== endpoint.port
+    )
+      return { kind: "mockChanged" };
+
+    const sending = sendHttp(
+      request,
+      AbortSignal.any([signal, mock.stopSending.signal]),
+    );
+    mock.pendingSends.add(sending);
+    try {
+      return await sending;
+    } finally {
+      mock.pendingSends.delete(sending);
+    }
   }
 
   private current(session: string, id: string) {
@@ -103,13 +167,13 @@ export class HttpMocks {
       validateMockRoute(route);
       function serve(request: IncomingMessage, response: ServerResponse) {
         const host = `${LOOPBACK}:${request.socket.localPort}`;
-        const origin = request.headers.origin;
-        const site = request.headers["sec-fetch-site"];
         if (
           request.headers.host !== host ||
-          (origin !== undefined && origin !== `http://${host}`) ||
-          site === "cross-site" ||
-          site === "same-site"
+          rejectedMockHeader(
+            `http://${host}`,
+            request.headers.origin,
+            request.headers["sec-fetch-site"],
+          )
         ) {
           sendMockJson(response, 403, '{"error":"Request rejected"}');
           return;
@@ -134,12 +198,17 @@ export class HttpMocks {
       const mock: RunningHttpMock = {
         id: crypto.randomUUID(),
         server,
-        origin: listen(server),
+        starting: listen(server).then((address) => {
+          mock.address = address;
+          return address;
+        }),
         route: { ...route },
+        stopSending: new AbortController(),
+        pendingSends: new Set(),
       };
       this.mocks.set(session, mock);
       try {
-        const origin = await mock.origin;
+        const { origin } = await mock.starting;
         if (mock.closing) throw Error("モックの起動を取り消しました。");
         return { id: mock.id, origin, route: { ...mock.route } };
       } catch (error) {
@@ -151,13 +220,13 @@ export class HttpMocks {
       if (this.store.get(session).archived) return { kind: "archived" };
       const mock = this.mocks.get(session);
       if (!mock) return { kind: "stopped" };
-      const origin = await mock.origin.catch(() => undefined);
+      const address = await mock.starting.catch(() => undefined);
       if (mock.closing) await mock.closing;
       if (this.store.get(session).archived) return { kind: "archived" };
-      if (!origin || mock.closing) return { kind: "stopped" };
+      if (!address || mock.closing) return { kind: "stopped" };
       return {
         kind: "running",
-        mock: { id: mock.id, origin, route: { ...mock.route } },
+        mock: { id: mock.id, origin: address.origin, route: { ...mock.route } },
       };
     },
     httpMockUpdate: async (

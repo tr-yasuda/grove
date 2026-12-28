@@ -123,8 +123,9 @@ it("未保存の名前空間つき XML を評価し、ノード・数値・真�
     expression: query,
     namespaces: "c=urn:catalog",
   });
-  expect(evaluate.disabled).toBe(true);
+  expect(evaluate.getAttribute("aria-disabled")).toBe("true");
   expect(panel.getByText("XPath を評価しています…")).toBeTruthy();
+  fireEvent.click(evaluate);
   fireEvent.submit(expression.closest("form")!);
   expect(xpathWorkers).toHaveLength(1);
 
