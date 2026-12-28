@@ -13,8 +13,11 @@ import { test } from "node:test";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+
+const operationTimeoutMs = 9_000;
 
 test(
   "コミット比較とファイルの変更履歴から過去の差分を開き、下書きと作業先を保つ",
@@ -120,28 +123,36 @@ test(
               ? { width: 1280, height: 800 }
               : { width: 560, height: 720 },
           });
-          page.setDefaultTimeout(9_000);
+          page.setDefaultTimeout(operationTimeoutMs);
           page.on("pageerror", (error) => errors.push(error.message));
-          const replyHeld = deferred<void>();
+          const replyHeld = browserSignal("Git 履歴の応答", operationTimeoutMs);
           const releaseReply = deferred<void>();
-          const cancelled = deferred<void>();
+          const cancelled = browserSignal(
+            "Git 履歴の取得の取消要求",
+            operationTimeoutMs,
+          );
           let pendingRequest: unknown;
           let holdReply = false;
           await page.exposeFunction(
             "invoke",
             async (method: string, ...args: unknown[]) => {
+              const dispatch = async () =>
+                dispatchDesktopRequest(handlers, method, args);
+              const hold = method === "gitCommitHistory" && holdReply;
               if (
                 method === "gitCommitHistoryCancel" &&
+                args[0] === session.id &&
                 args[1] === pendingRequest
-              )
+              ) {
+                const result = await dispatch().catch(cancelled.fail);
                 cancelled.resolve();
-              const result: unknown = await dispatchDesktopRequest(
-                handlers,
-                method,
-                args,
-              );
-              if (method === "gitCommitHistory" && holdReply) {
-                holdReply = false;
+                return result;
+              }
+              if (hold) holdReply = false;
+              const result = await (hold
+                ? dispatch().catch(replyHeld.fail)
+                : dispatch());
+              if (hold) {
                 pendingRequest = args[3];
                 replyHeld.resolve();
                 await releaseReply.promise;
@@ -303,17 +314,20 @@ test(
           );
           assert.equal(await search.inputValue(), release.slice(0, 10));
 
-          holdReply = true;
-          await history
-            .getByRole("button", {
-              name: label("履歴を読み込む", "Load history"),
-            })
-            .click();
-          await replyHeld.promise;
-          await page.keyboard.press("Escape");
-          await history.waitFor({ state: "hidden" });
-          await cancelled.promise;
-          releaseReply.resolve();
+          try {
+            holdReply = true;
+            await history
+              .getByRole("button", {
+                name: label("履歴を読み込む", "Load history"),
+              })
+              .click();
+            await replyHeld.wait();
+            await page.keyboard.press("Escape");
+            await history.waitFor({ state: "hidden" });
+            await cancelled.wait();
+          } finally {
+            releaseReply.resolve();
+          }
           assert.equal(
             await entry.evaluate((button) => button === document.activeElement),
             true,
