@@ -442,9 +442,21 @@ Go では、[公式の gopls](https://go.dev/gopls/) と Go を事前に導入�
 
 Grove の接続はセッションごとに1件で、同時に4件までです。現在編集中の通常ファイルを同期します。本文は1 MiBまで、LSPの1メッセージは7 MiBまでです。診断は本文の版が含まれている場合に先頭100件まで表示します。定義と参照は同じ作業ツリー内で通常のテキストファイルとして開ける場所を表示します。別のファイルへ移動するには編集中の変更を保存してください。移動先のファイルが検索中に変わった場合は再検索してください。操作の可否はサーバーが初期化時に通知する機能に従います。LSPの文書同期はUTF-16の位置で、全体更新および範囲更新に対応します。
 
-接続はプロファイルに保存しません。Grove は標準入出力で通信します。gopls の起動時は Go モジュールやツールチェーンの自動取得、テレメトリー、脆弱性スキャンを無効にします。Grove はサーバーのリンク、コマンド、ワークスペース編集要求を実行しません。補完を選ぶと現在の本文だけを編集します。gopls の関数名候補を確定した後、呼び出しに必要な括弧と引数は入力してください。インポート追加などの別の編集やコマンドを要求する候補は表示しません。ファイルに保存するにはエディターの **保存** を使います。
+接続はプロファイルに保存しません。Grove は標準入出力で通信します。gopls の起動時は Go モジュールやツールチェーンの自動取得、テレメトリー、脆弱性スキャンを無効にします。Grove はサーバーから提示されたリンクを開かず、補完などに含まれるコマンドやワークスペース編集要求を実行しません。補完を選ぶと現在の本文だけを編集します。gopls の関数名候補を確定した後、呼び出しに必要な括弧と引数は入力してください。インポート追加などの別の編集やコマンドを要求する候補は表示しません。ファイルに保存するにはエディターの **保存** を使います。
 
 Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
+
+### Vue 3 の単一ファイルコンポーネントを補完する
+
+1. 作業ツリーでプロジェクトの Vue 3 と TypeScript の依存を導入します。Vue Language Server 3 と TypeScript Language Server を用意します。Vue Language Server 3.4.5、TypeScript Language Server 6.1.0、TypeScript 5.9.3 で動作を確認しました。
+2. `.vue` ファイルを開き、**言語サーバー** → **言語サーバーを設定** を選びます。Vue Language Server の `vue-language-server` の絶対パスと引数 `["--stdio"]` を入力します。LSP 言語 ID は `vue`、ファイル名の末尾は `.vue` です。
+3. **Vue Language Server 3 の TypeScript 連携** に `typescript-language-server` の絶対パスと引数 `["--stdio"]` を入力します。**tsserver.js の絶対パス** には、使用する TypeScript パッケージの `lib/tsserver.js` を指定します。**Vue TypeScript プラグインの検索先（絶対パス）** には、`@vue/typescript-plugin` を解決できる `@vue/language-server` のパッケージディレクトリを指定します。例えば、同じ場所に npm でインストールした場合は `/absolute/path/to/node_modules/@vue/language-server` です。
+4. **実行内容を確認** を押し、作業ツリー、両方の実行ファイルと引数、`tsserver.js`、プラグインの検索先を確認して **標準入出力で起動** を押します。編集中の本文は両方のサーバーへ送ります。
+5. `<template>` に書いた子コンポーネントの属性や `#` に続く名前付きスロットで、**補完を表示** を押すか補完を起動するキーを押します。候補を選び、値を入力します。ハイフン区切りの属性を使うテンプレートでは、Vue Language Server がその記法に合わせて候補を返します。子コンポーネントのタグで **定義を検索** を押し、移動先を選べます。別のファイルへ移動する前には編集中の変更を保存してください。
+
+TypeScript サーバーが起動しない場合は実行ファイルと引数を、子コンポーネントの候補が出ない場合はプラグインの検索先と作業ツリーの依存を確認します。設定を修正する前に **言語サーバーを停止** を押します。この操作で両方のサーバーが停止します。`tsconfig.json` を変更した後は、停止してから接続し直してください。候補の適用は現在のファイルの補完位置に限られます。Vue Language Server が現在の位置に挿入できる候補を先に返した場合、Grove は TypeScript 側の候補をさらに最大500ミリ秒待ち、取得できた候補を表示します。[Vue Language Tools の連携仕様](https://github.com/vuejs/language-tools/discussions/5456)
+
+実サーバーと Chromium で確認するには、Grove をビルドし、Vue、TypeScript、両方のサーバーを導入した `node_modules` の絶対パスを `GROVE_VUE_NODE_MODULES` に指定して `pnpm run e2e:lsp:vue` を実行します。`GROVE_VUE_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
 
