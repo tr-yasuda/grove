@@ -589,7 +589,10 @@ describe("同じ作業ツリーの JSX 属性補完", () => {
     configOptions: object = {},
     extraProps = "",
   ) {
-    const text = `import { Badge } from "@/Badge";\nimport * as UI from "@/Badge";\nexport const preview = ${markup.replace("|", "")};`;
+    const parts = markup.split("|");
+    expect(parts).toHaveLength(2);
+    const prefix = `import { Badge } from "@/Badge";\nimport * as UI from "@/Badge";\nexport const preview = ${parts[0]}`;
+    const text = `${prefix}${parts[1]};`;
     const files = {
       [path]: text,
       "src/Badge.tsx": `export function Badge<T = unknown>(props: {
@@ -615,10 +618,7 @@ describe("同じ作業ツリーの JSX 属性補完", () => {
         lookup: "jsxAttributes",
         path,
         text,
-        offset:
-          text.indexOf("preview = ") +
-          "preview = ".length +
-          markup.indexOf("|"),
+        offset: prefix.length,
         files: Object.keys(files),
         conflictingPaths: new Set(),
       },
