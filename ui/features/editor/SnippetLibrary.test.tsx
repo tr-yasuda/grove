@@ -221,7 +221,9 @@ it("選択した定型コードだけを Grove JSON v1 として持ち出せる"
   );
   const manager = openManager();
   await manager.findByRole("button", { name: "編集 · check" });
-  fireEvent.click(manager.getByRole("button", { name: "共有する" }));
+  const share = manager.getByRole("button", { name: "共有する" });
+  act(() => share.focus());
+  fireEvent.click(share);
   const sharing = within(
     screen.getByRole("dialog", { name: "定型コードを共有" }),
   );
@@ -232,6 +234,9 @@ it("選択した定型コードだけを Grove JSON v1 として持ち出せる"
     name: "共有用 JSON",
   });
   expect(output.readOnly).toBe(true);
+  act(() => output.focus());
+  expect(output.selectionStart).toBe(0);
+  expect(output.selectionEnd).toBe(output.value.length);
   expect(JSON.parse(output.value)).toEqual({
     format: "grove-snippets",
     version: 1,
@@ -239,6 +244,9 @@ it("選択した定型コードだけを Grove JSON v1 として持ち出せる"
   });
   fireEvent.click(pick);
   expect(sharing.queryByRole("textbox", { name: "共有用 JSON" })).toBeNull();
+  fireEvent.click(sharing.getByText("閉じる", { selector: "button" }));
+  expect(screen.queryByRole("dialog", { name: "定型コードを共有" })).toBeNull();
+  expect(document.activeElement).toBe(share);
 });
 
 it("共有画面を開くと、別画面で変更や削除された登録を読み直す", async () => {
@@ -372,6 +380,29 @@ it("同名異文の新旧を確認し、明示して選んだ項目だけを上�
   fireEvent.click(apply);
   await modal.findByText("1 件を取り込みました。");
   expect(await profileSnippets()).toEqual({ snippets: [old[0], received[1]] });
+});
+
+it("上書きの選択を解除して取り込むと、既存の本文を保って新規項目を登録する", async () => {
+  const existing = { name: "keep", body: "local revision" };
+  const added = { name: "new_entry", body: "new snippet" };
+  snippetDatabase([existing]);
+  const { modal, input, review } = await openImport();
+  fireEvent.change(input, {
+    target: {
+      value: sharedJson([{ ...existing, body: "incoming revision" }, added]),
+    },
+  });
+  fireEvent.click(review);
+  const overwrite = await modal.findByRole<HTMLInputElement>("checkbox", {
+    name: "keep を上書き",
+  });
+  fireEvent.click(overwrite);
+  expect(overwrite.checked).toBe(true);
+  fireEvent.click(overwrite);
+  expect(overwrite.checked).toBe(false);
+  fireEvent.click(modal.getByRole("button", { name: "取り込みを実行" }));
+  await modal.findByText("1 件を取り込みました。");
+  expect(await profileSnippets()).toEqual({ snippets: [existing, added] });
 });
 
 it("別画面で本文が変わると全件を止め、再確認で変わった本文だけ上書きを選び直す", async () => {
