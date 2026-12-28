@@ -85,6 +85,10 @@ import {
   editorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
+import {
+  readStickyLinesPreference,
+  registerStickyLineActions,
+} from "./stickyLines.ts";
 import { registerOccurrenceActions } from "./occurrenceSelection.ts";
 import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
 import {
@@ -377,11 +381,15 @@ export function FileEditor(props: FileEditorProps) {
       lang,
       Uri.from({ scheme: "file", path: modelPath }),
     );
+    const canSave = !!latest.current.onSave;
     const pane = editor.create(host.current, {
       ...options,
       model,
-      readOnly: !latest.current.onSave,
+      readOnly: !canSave,
       multiCursorLimit: MAX_EDITOR_CURSORS,
+      stickyScroll: {
+        enabled: canSave && readStickyLinesPreference(),
+      },
     });
     editing.current = pane;
     const bookmarks = trackLineBookmarks(model);
@@ -389,6 +397,9 @@ export function FileEditor(props: FileEditorProps) {
     viewed.current = false;
     const textFocus = pane.onDidFocusEditorText(markViewed);
     const unregisterOccurrenceActions = registerOccurrenceActions(pane);
+    const unregisterStickyLines = canSave
+      ? registerStickyLineActions(pane)
+      : undefined;
     const renameAction =
       lang === "typescript" && latest.current.renameWorkspace
         ? pane.addAction({
@@ -711,6 +722,7 @@ export function FileEditor(props: FileEditorProps) {
       textFocus.dispose();
       selectionListener.dispose();
       unregisterOccurrenceActions();
+      unregisterStickyLines?.();
       compositionStart.dispose();
       compositionEnd.dispose();
       compositionBlur.dispose();
