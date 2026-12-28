@@ -13,6 +13,7 @@ export {
   MdVerticalSplit as Columns2,
   MdHorizontalSplit as Rows2,
   MdOutlineDescription as FileCode2,
+  MdCode as Code,
   MdOutlineAccountTree as AccountTree,
   MdChevronRight as ChevronRight,
   MdOutlineArchive as Archive,
