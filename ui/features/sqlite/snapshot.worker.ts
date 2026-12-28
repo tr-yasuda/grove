@@ -4,8 +4,14 @@ import {
   displayNames,
   readTable,
   readTables,
+  snapshotTableId,
   type SnapshotTable,
 } from "./snapshotData.ts";
+import {
+  compareSnapshotRowBytes,
+  type RowComparisonReply,
+  type RowComparisonRequest,
+} from "./snapshotRowComparison.ts";
 import type { SnapshotFilter } from "./snapshotFilter.ts";
 import {
   readParentRow,
@@ -50,6 +56,7 @@ export type SnapshotReply =
 export type SnapshotWorkerReply =
   | SnapshotReply
   | { kind: "schemaCompared"; comparison: SchemaReply }
+  | { kind: "rowsCompared"; comparison: RowComparisonReply }
   | { kind: "parentRow"; result: ParentRowReply };
 
 const sqliteOptions = { useOldExtensionFunctions: false };
@@ -78,23 +85,15 @@ function tryReadTable(
   }
 }
 
-async function tableId(name: string) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(name),
-  );
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
 function reply(message: SnapshotWorkerReply) {
   self.postMessage(message);
 }
 
 self.onmessage = async ({
   data,
-}: MessageEvent<SnapshotRequest | SchemaRequest | ParentRowRequest>) => {
+}: MessageEvent<
+  SnapshotRequest | SchemaRequest | RowComparisonRequest | ParentRowRequest
+>) => {
   if (data.kind === "findParentRow") {
     let snapshot: Database | undefined;
     try {
@@ -121,6 +120,18 @@ self.onmessage = async ({
     }
     return;
   }
+  if (data.kind === "compareRows") {
+    try {
+      const sqlite = await init(sqliteOptions);
+      reply({
+        kind: "rowsCompared",
+        comparison: await compareSnapshotRowBytes(sqlite, data),
+      });
+    } catch {
+      reply({ kind: "rowsCompared", comparison: { kind: "failed" } });
+    }
+    return;
+  }
   if (data.kind === "open") {
     try {
       const sqlite = await init(sqliteOptions);
@@ -132,7 +143,7 @@ self.onmessage = async ({
       const choices = await Promise.all(
         names.map(async (name, index) => ({
           label: labels[index],
-          id: await tableId(name),
+          id: await snapshotTableId(name),
         })),
       );
       const selected = Math.max(

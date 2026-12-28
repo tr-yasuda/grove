@@ -418,6 +418,33 @@ console.log(JSON.stringify([{ filePath: resolve("src/not-the-requested-file.js")
   },
 );
 
+test.skipIf(process.platform === "win32")(
+  "ESLint が報告した対象なしと、不正な文字コード・異常終了を区別する",
+  async (context) => {
+    const {
+      session: { id, cwd },
+      service: { api },
+    } = await fixture(context);
+    for (const [script, kind] of [
+      ['process.stdout.write("[]");', "ignored"],
+      ["process.stdout.write(Buffer.from([0xff]));", "invalidOutput"],
+      ["process.exitCode = 3;", "failed"],
+    ]) {
+      await installEslintFixture(cwd, `#!${process.execPath}\n${script}\n`);
+      const prepared = await api.prepareEslint(id, lintPath);
+      assert.ok("token" in prepared);
+      assert.deepEqual(
+        await api.runEslint(id, lintPath, prepared.token, lintDraft),
+        { kind },
+      );
+      assert.equal(
+        await readFile(join(cwd, lintPath), "utf8"),
+        savedLintSource,
+      );
+    }
+  },
+);
+
 async function waitForFixture(file: string) {
   for (let attempt = 0; attempt < 250; attempt++) {
     try {

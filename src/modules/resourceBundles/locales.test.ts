@@ -67,3 +67,25 @@ it("言語なしでスクリプトだけの候補は国だけの候補より先�
   expect(candidates("_Latn_CN")).toEqual([["_Latn_CN"], [""], ["_CN"], [""]]);
   expect(parseBundleLocale("_Latn")).toBeUndefined();
 });
+
+it.for(["", "en_", "en_us", "en_US_bad.variant"])(
+  "不完全または無効なロケール接尾辞 %j を候補にしない",
+  (suffix) => {
+    expect(parseBundleLocale(suffix)).toBeUndefined();
+  },
+);
+
+it("中国語の未知の地域に勝手に簡体字や繁体字を割り当てない", () => {
+  expect(candidates("zh_US")).toEqual([["zh_US"], ["zh"], [""]]);
+  expect(candidates("zh_Latn")).toEqual([["zh_Latn"], ["zh"], [""]]);
+});
+
+it("ノルウェー語の旧ファイルを開くと地域を維持した同義語を次に調べる", () => {
+  expect(candidates("no_NO")).toEqual([
+    ["no_NO"],
+    ["nb_NO"],
+    ["no"],
+    ["nb"],
+    [""],
+  ]);
+});

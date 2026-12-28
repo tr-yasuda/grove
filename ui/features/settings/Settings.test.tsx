@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { restoreBindings, shortcuts } from "./keyboard.ts";
 import { Settings } from "./Settings.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 it("重複したショートカットを拒否し、未使用のキーの組み合わせは受け付ける", async () => {
   const user = userEvent.setup();
   const fail = vi.fn(),
@@ -200,4 +210,53 @@ it("空の実行キーは初期値に戻し、本文検索へのキーの付け�
     ...shortcuts,
     ...moved,
   });
+});
+
+it.each([false, true])(
+  "端末を開く前の言語変更は設定を書いてから再読み込みを求める（再読み込み失敗＝%s）",
+  async (rejectReload) => {
+    const localeAtReload: (string | null)[] = [];
+    const reloadRenderer = vi.fn(async () => {
+      localeAtReload.push(localStorage.getItem("grove.locale"));
+      if (rejectReload) throw Error("renderer unavailable");
+    });
+    vi.stubGlobal("grove", { reloadRenderer });
+    const fail = vi.fn();
+    render(
+      <Settings
+        dirty={false}
+        bindings={shortcuts}
+        fail={fail}
+        bind={vi.fn()}
+      />,
+    );
+    await userEvent.setup().selectOptions(screen.getByRole("combobox"), "en");
+    expect(localeAtReload).toEqual(["en"]);
+    const failureMessages = rejectReload
+      ? [["画面を再読み込みできませんでした。"]]
+      : [];
+    await waitFor(() => expect(fail.mock.calls).toEqual(failureMessages));
+  },
+);
+
+it("キーを押し続けた場合と修飾のない文字入力を割り当てず、初期設定に戻せる", async () => {
+  const bind = vi.fn();
+  const fail = vi.fn();
+  render(
+    <Settings
+      dirty={false}
+      bindings={{ ...shortcuts, "Search everywhere": "Ctrl+Y" }}
+      bind={bind}
+      fail={fail}
+    />,
+  );
+  const search = screen.getByRole("textbox", { name: "すべてを検索" });
+  fireEvent.keyDown(search, { key: "x", ctrlKey: true, repeat: true });
+  fireEvent.keyDown(search, { key: "x" });
+  expect(bind).not.toHaveBeenCalled();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "初期設定に戻す" }));
+  expect(bind).toHaveBeenCalledExactlyOnceWith(shortcuts);
+  expect(fail).toHaveBeenCalledExactlyOnceWith("");
 });

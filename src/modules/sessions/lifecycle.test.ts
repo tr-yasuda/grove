@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { logger, logSessionFailure } from "../../platform/logger.ts";
 import { Store } from "../../store.ts";
@@ -70,7 +71,7 @@ it.each(["failed", "interrupted"] as const)(
       store.finish(sessionId, terminal, [], "original error");
       expect(() =>
         store.finish(sessionId, terminal, [], "duplicate error"),
-      ).toThrow("セッションは実行中ではありません。");
+      ).toThrow(errorWithMessage("セッションは実行中ではありません。"));
       expect(store.get(sessionId).state).toBe(terminal);
       expect(store.events(sessionId)).toMatchObject([
         { kind: "error", text: "original error" },
@@ -120,7 +121,7 @@ it("レビューの一部だけが確定した場合は元に戻し、成功時�
     store.beginReview(sessionId, notes, [], "snapshot", "Review");
     expect(() =>
       store.finish(sessionId, "completed", [noteId, "missing-note"]),
-    ).toThrow("レビュー送信の確定に失敗しました。");
+    ).toThrow(errorWithMessage("レビュー送信の確定に失敗しました。"));
     expect(store.get(sessionId).state).toBe("running");
     expect(store.notes(sessionId)).toMatchObject([
       { id: noteId, delivery: "sending", sent: 0 },
@@ -130,7 +131,7 @@ it("レビューの一部だけが確定した場合は元に戻し、成功時�
     const confirmed = store.notes(sessionId);
     expect(confirmed[0].delivery).toBe("sent");
     expect(() => store.finish(sessionId, "completed", [])).toThrow(
-      "セッションは実行中ではありません。",
+      errorWithMessage("セッションは実行中ではありません。"),
     );
     expect(store.notes(sessionId)).toEqual(confirmed);
   } finally {

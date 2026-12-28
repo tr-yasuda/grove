@@ -30,11 +30,12 @@ test.prop(
     serverChoices,
     fc.array(patchLength, { minLength: 1, maxLength: 6 }),
     fc.boolean(),
+    fc.constantFrom("accept", "cancel", "decline"),
   ],
   propertySettings(100),
 )(
   "保存失敗や承認要求の撤回後もファイル変更の判断は表示した版にのみ適用する",
-  (requestId, choices, lengths, withdraw) => {
+  (requestId, choices, lengths, withdraw, preferredDecision) => {
     const patches = new Map<string, PendingPatch>();
     const prompts: AgentEvent[] = [];
     const replies: object[] = [];
@@ -48,11 +49,13 @@ test.prop(
     // Keep decline available so even an unavailable patch has a safe resolution.
     const availableDecisions = [...new Set([...choices, "decline"])];
     const obsolete: string[] = [];
+    let latestOptions: string[] = [];
     for (const [revision, length] of lengths.entries()) {
       const patch = String(revision).repeat(length);
+      const changes = [{ path: "file", diff: patch }];
       patches.set("file", {
         json: patch,
-        changes: [{ path: "file", diff: patch }],
+        changes,
       });
       if (!revision)
         assert.equal(
@@ -70,11 +73,20 @@ test.prop(
       assert.ok(keyForRevision);
       for (const key of obsolete)
         assert.throws(() => requests.answer(key, "accept"), /終了/);
-      const canAccept =
-        choices.includes("accept") && length > 0 && length <= patchLimit;
-      assert.equal(current.options?.includes("accept"), canAccept);
-      if (canAccept) assert.ok(current.text.endsWith(patch));
-      else
+      const canReview = length > 0 && length <= patchLimit;
+      const canAccept = choices.includes("accept") && canReview;
+      latestOptions = [
+        "decline",
+        ...(canAccept ? ["accept"] : []),
+        ...(choices.includes("cancel") ? ["cancel"] : []),
+      ];
+      assert.deepEqual(new Set(current.options), new Set(latestOptions));
+      assert.deepEqual(
+        current.fileApproval?.changes,
+        canReview ? changes : undefined,
+      );
+      if (canReview) assert.ok(current.text.endsWith("\n" + patch));
+      if (!canAccept)
         assert.throws(() => requests.answer(keyForRevision, "accept"), /無効/);
       assert.throws(
         () => requests.answer(keyForRevision, "acceptForSession"),
@@ -94,8 +106,8 @@ test.prop(
     assert.ok(latest);
     if (withdraw) requests.resolve(requestId);
     else {
-      const decision = prompts.at(-1)?.options?.includes("accept")
-        ? "accept"
+      const decision = latestOptions.includes(preferredDecision)
+        ? preferredDecision
         : "decline";
       requests.answer(latest, decision);
       assert.deepEqual(replies, [{ id: requestId, result: { decision } }]);

@@ -1,9 +1,11 @@
+import { errorWithMessage } from "../../../test/errorWithMessage.ts";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { gitReadLocalText } from "../git/cli.ts";
 import { resourceBundleReport } from "./report.ts";
+import * as sources from "./sources.ts";
 
 async function withWorktree(run: (cwd: string) => Promise<void>) {
   const cwd = await mkdtemp(join(tmpdir(), "grove-translation-report-"));
@@ -332,6 +334,298 @@ it("改名前がプロパティファイルでなければ旧バンドル名を�
     ).toMatchObject({
       locales: ["fr"],
       rows: [{ key: "key", explicit: { value: "Bonjour" } }],
+    });
+  });
+});
+
+it("対象が別形式か消えたファイルかを区別する", async () => {
+  await withWorktree(async (cwd) => {
+    await expect(
+      resourceBundleReport(cwd, { path: "src/messages.txt" }),
+    ).rejects.toThrow(errorWithMessage("対象は .properties です。"));
+    await expect(
+      resourceBundleReport(cwd, { path: "src/messages.properties" }),
+    ).resolves.toEqual({ issue: "changed", path: "src/messages.properties" });
+  });
+});
+
+it("単独のファイルを基準バンドルとして読み、別の基準や不正なロケールは読み込まない", async () => {
+  await withWorktree(async (cwd) => {
+    const path = "src/labels.properties";
+    await writeFile(join(cwd, path), "key=Text\n");
+    await writeFile(join(cwd, "src/labels_invalid!.properties"), "key=Other\n");
+    await expect(resourceBundleReport(cwd, { path })).resolves.toMatchObject({
+      root: "labels.properties",
+      roots: ["labels.properties"],
+      rootPresent: true,
+      localePresent: false,
+      locales: [],
+      rows: [{ key: "key", base: { value: "Text" } }],
+    });
+    await expect(
+      resourceBundleReport(cwd, { path, root: "other.properties" }),
+    ).resolves.toMatchObject({ issue: "unreadable", path });
+    await expect(
+      resourceBundleReport(cwd, { path, locale: "Invalid!" }),
+    ).resolves.toMatchObject({ issue: "unreadable", path });
+  });
+});
+
+it("基準ファイルがなくてもロケールを読み、エディターで表示できない定義は区別する", async () => {
+  await withWorktree(async (cwd) => {
+    const path = "src/messages_fr.properties";
+    await writeFile(join(cwd, path), "key=Bonjour\0\n");
+    await expect(resourceBundleReport(cwd, { path })).resolves.toMatchObject({
+      root: "messages.properties",
+      rootPresent: false,
+      locale: "fr",
+      localePresent: true,
+      rows: [
+        {
+          key: "key",
+          explicit: {
+            value: "Bonjour\0",
+            file: { editorCompatible: false, encoding: "utf-8" },
+          },
+        },
+      ],
+    });
+  });
+});
+
+it("基準ファイルの改名を両版で比較し、原文へのフォールバックが変わった行を改訳対象と区別する", async () => {
+  await withWorktree(async (cwd) => {
+    await gitReadLocalText(cwd, ["init", "-q"]);
+    await writeFile(
+      join(cwd, "src/labels.properties"),
+      "same=Before\nfallback=Before\ndisappeared=Old\n",
+    );
+    await writeFile(
+      join(cwd, "src/labels_fr.properties"),
+      "same=Bonjour\nfallback=Bonjour\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const base = await gitReadLocalText(cwd, ["write-tree"]);
+    await rm(join(cwd, "src"), { recursive: true });
+    await writeFile(
+      join(cwd, "other/messages.properties"),
+      "same=After\nfallback=After\nadded=Added\n",
+    );
+    await writeFile(
+      join(cwd, "other/messages_fr.properties"),
+      "same=Bonjour\n",
+    );
+    await gitReadLocalText(cwd, ["add", "-A"]);
+    const target = await gitReadLocalText(cwd, ["write-tree"]);
+    expect(
+      await resourceBundleReport(cwd, {
+        path: "other/messages.properties",
+        review: { base, target, oldPath: "src/labels.properties" },
+      }),
+    ).toMatchObject({
+      rows: [
+        { key: "added", base: { value: "Added" }, translationUnchanged: false },
+        {
+          key: "disappeared",
+          priorBase: { value: "Old" },
+          translationUnchanged: false,
+        },
+        {
+          key: "fallback",
+          effective: { value: "After" },
+          translationUnchanged: false,
+        },
+        {
+          key: "same",
+          priorBase: { file: { path: "src/labels.properties" } },
+          translationUnchanged: true,
+        },
+      ],
+    });
+  });
+});
+
+it("レビューの Git ツリーにある大きすぎるファイルとリンクは区別して報告する", async () => {
+  await withWorktree(async (cwd) => {
+    await gitReadLocalText(cwd, ["init", "-q"]);
+    await writeFile(join(cwd, "src/messages.properties"), "key=Base\n");
+    await gitReadLocalText(cwd, ["add", "."]);
+    const base = await gitReadLocalText(cwd, ["write-tree"]);
+    const path = "src/messages_fr.properties";
+    await writeFile(join(cwd, path), Buffer.alloc(8 * 1024 * 1024 + 1, "x"));
+    await gitReadLocalText(cwd, ["add", "."]);
+    const oversized = await gitReadLocalText(cwd, ["write-tree"]);
+    const request = {
+      path: "src/messages.properties",
+      review: { base, target: oversized },
+    };
+    await expect(resourceBundleReport(cwd, request)).resolves.toMatchObject({
+      issue: "limit",
+      path,
+    });
+    await rm(join(cwd, path));
+    await symlink("messages.properties", join(cwd, path));
+    await gitReadLocalText(cwd, ["add", "."]);
+    const linked = await gitReadLocalText(cwd, ["write-tree"]);
+    await expect(
+      resourceBundleReport(cwd, {
+        ...request,
+        review: { base, target: linked },
+      }),
+    ).resolves.toMatchObject({ issue: "unreadable", path });
+  });
+});
+
+it("改名前の基準候補が複数なら同じロケールを表す基準を使う", async () => {
+  await withWorktree(async (cwd) => {
+    await gitReadLocalText(cwd, ["init", "-q"]);
+    await writeFile(join(cwd, "src/labels.properties"), "key=Previous base\n");
+    await writeFile(
+      join(cwd, "src/labels_en_.properties"),
+      "key=Wrong base for en__posix\n",
+    );
+    await writeFile(
+      join(cwd, "src/labels_en__posix.properties"),
+      "key=Translation\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const base = await gitReadLocalText(cwd, ["write-tree"]);
+    await writeFile(
+      join(cwd, "other/messages.properties"),
+      "key=Current base\n",
+    );
+    await writeFile(
+      join(cwd, "other/messages_en__posix.properties"),
+      "key=Translation\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const target = await gitReadLocalText(cwd, ["write-tree"]);
+    await expect(
+      resourceBundleReport(cwd, {
+        path: "other/messages_en__posix.properties",
+        review: { base, target, oldPath: "src/labels_en__posix.properties" },
+      }),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          key: "key",
+          priorBase: { value: "Previous base" },
+          translationUnchanged: true,
+        },
+      ],
+    });
+  });
+});
+
+it("基準名だけが変わったロケールファイルは基準ファイルが消えても記録版の訳を照合する", async () => {
+  await withWorktree(async (cwd) => {
+    await gitReadLocalText(cwd, ["init", "-q"]);
+    await writeFile(join(cwd, "src/labels_fr.properties"), "key=Old French\n");
+    await gitReadLocalText(cwd, ["add", "."]);
+    const base = await gitReadLocalText(cwd, ["write-tree"]);
+    await writeFile(
+      join(cwd, "other/messages.properties"),
+      "key=Current base\n",
+    );
+    await writeFile(
+      join(cwd, "other/messages_fr.properties"),
+      "key=Current French\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const target = await gitReadLocalText(cwd, ["write-tree"]);
+    await expect(
+      resourceBundleReport(cwd, {
+        path: "other/messages_fr.properties",
+        review: { base, target, oldPath: "src/labels_fr.properties" },
+      }),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          key: "key",
+          base: { value: "Current base" },
+          explicit: { value: "Current French" },
+          translationUnchanged: false,
+        },
+      ],
+    });
+  });
+});
+
+it("改名前の名前を複数に解釈でき、ロケールも違う場合は古い基準文を推測しない", async () => {
+  await withWorktree(async (cwd) => {
+    await gitReadLocalText(cwd, ["init", "-q"]);
+    await writeFile(join(cwd, "src/labels.properties"), "key=Old base\n");
+    await writeFile(
+      join(cwd, "src/labels_en_.properties"),
+      "key=Other old base\n",
+    );
+    await writeFile(
+      join(cwd, "src/labels_en__posix.properties"),
+      "key=Translation\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const base = await gitReadLocalText(cwd, ["write-tree"]);
+    await writeFile(
+      join(cwd, "other/messages.properties"),
+      "key=Current base\n",
+    );
+    await writeFile(
+      join(cwd, "other/messages_fr.properties"),
+      "key=Translation\n",
+    );
+    await gitReadLocalText(cwd, ["add", "."]);
+    const target = await gitReadLocalText(cwd, ["write-tree"]);
+    await expect(
+      resourceBundleReport(cwd, {
+        path: "other/messages_fr.properties",
+        review: { base, target, oldPath: "src/labels_en__posix.properties" },
+      }),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          key: "key",
+          priorBase: undefined,
+          explicit: { value: "Translation" },
+          translationUnchanged: false,
+        },
+      ],
+    });
+  });
+});
+
+it("比較中に選んだロケールが保存し直されたら古い値を返さず再読み込みを促す", async () => {
+  await withWorktree(async (cwd) => {
+    const path = "src/messages.properties";
+    const translated = "src/messages_fr.properties";
+    await writeFile(join(cwd, path), "key=Base\n");
+    await writeFile(join(cwd, translated), "key=Before\n");
+    const openSource = sources.worktreeProperties;
+    const interceptVerification = vi
+      .spyOn(sources, "worktreeProperties")
+      .mockImplementationOnce(async (root, folder) => {
+        const source = await openSource(root, folder);
+        return {
+          ...source,
+          async verify(selected) {
+            await writeFile(
+              join(cwd, translated),
+              "key=Saved during comparison\n",
+            );
+            await source.verify(selected);
+          },
+        };
+      });
+    try {
+      await expect(resourceBundleReport(cwd, { path })).resolves.toMatchObject({
+        issue: "changed",
+        path,
+        choices: { root: "messages.properties", locale: "fr" },
+      });
+    } finally {
+      interceptVerification.mockRestore();
+    }
+    await expect(resourceBundleReport(cwd, { path })).resolves.toMatchObject({
+      rows: [{ key: "key", explicit: { value: "Saved during comparison" } }],
     });
   });
 });

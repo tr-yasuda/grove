@@ -4,6 +4,10 @@ import { call } from "../../shared/bridge.ts";
 import { english, ja, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { editorError } from "./editorStyles.ts";
+import {
+  GitCommitHistory,
+  commitHistoryTitle,
+} from "../review/GitCommitHistory.tsx";
 import { ReadOnlyDiff } from "./ReadOnlyDiff.tsx";
 
 export const fileHistoryTitle = tr("ファイルの変更履歴", "File history");
@@ -44,6 +48,7 @@ export function FileHistory({
   close: () => void;
 }) {
   const [selected, select] = useState(0);
+  const [history, showHistory] = useState(false);
   const selectId = useId();
   const point = points[selected];
   return (
@@ -99,9 +104,21 @@ export function FileHistory({
             )}
           </output>
         )}
-        <button type="button" className="self-end" onClick={close}>
-          {tr("閉じる", "Close")}
-        </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => showHistory(true)}>
+            {commitHistoryTitle}
+          </button>
+          <button type="button" onClick={close}>
+            {tr("閉じる", "Close")}
+          </button>
+        </div>
+        {history && (
+          <GitCommitHistory
+            session={session}
+            path={path}
+            close={() => showHistory(false)}
+          />
+        )}
       </section>
     </Modal>
   );

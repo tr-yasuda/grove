@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { Activity, type Detail } from "./Activity.tsx";
@@ -15,7 +16,104 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+});
+
+it("承認前に対象ファイルの差分・理由・要求番号を照合できる", async () => {
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  const change = {
+    path: "src/orders.ts",
+    diff: "-before\n+after",
+    kind: "update",
+  };
+  render(
+    waitingFor({
+      id: "patch-9",
+      kind: "approval",
+      text: "注文計算を修正するプロバイダー要求",
+      approvalSeq: 9,
+      options: ["accept", "decline"],
+      fileApproval: {
+        reason: "税率の境界値を修正する",
+        changes: [change],
+      },
+    }),
+  );
+  expect(screen.getByText("承認依頼 #9")).toBeDefined();
+  expect(screen.getByText("税率の境界値を修正する")).toBeDefined();
+  expect(
+    within(screen.getByRole("region", { name: "src/orders.ts" })).getByText(
+      /-before\s+\+after/,
+    ),
+  ).toBeDefined();
+  expect(
+    within(screen.getByRole("region", { name: "src/orders.ts" })).getByText(
+      '{"kind":"update"}',
+    ),
+  ).toBeDefined();
+  fireEvent.click(screen.getByText("承認要求の全文"));
+  expect(screen.getByText("注文計算を修正するプロバイダー要求")).toBeDefined();
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "拒否" })),
+  );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "answer",
+    "session",
+    "patch-9",
+    "decline",
+  );
+});
+
+it("回答の保存領域を使えなくても編集内容を保持し、復旧後に同じ質問に復元する", async () => {
+  const invoke = vi.fn().mockRejectedValueOnce("");
+  vi.stubGlobal("grove", { invoke });
+  HTMLElement.prototype.scrollTo = vi.fn();
+  const request = {
+    id: "draft-storage",
+    kind: "input",
+    text: "どの注文を確認しますか？",
+  };
+  const originalRead = Storage.prototype.getItem;
+  const read = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockImplementation(function (this: Storage, key) {
+      if (this === sessionStorage) throw Error("storage unavailable");
+      return originalRead.call(this, key);
+    });
+  const view = render(waitingFor(request));
+  read.mockRestore();
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw Error("storage unavailable");
+    });
+  const field = () =>
+    screen.getByRole<HTMLInputElement>("textbox", { name: "回答" });
+  fireEvent.change(field(), { target: { value: "注文 1" } });
+  expect(field().value).toBe("注文 1");
+  expect(screen.getByRole("alert").textContent).toMatch(
+    /回答の下書きを保存できません/,
+  );
+  write.mockRestore();
+  fireEvent.change(field(), { target: { value: "注文 2" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.unmount();
+  render(waitingFor(request));
+  expect(field().value).toBe("注文 2");
+  await act(async () => fireEvent.submit(field().form!));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "answer",
+    "session",
+    "draft-storage",
+    "注文 2",
+  );
+  expect(screen.getByRole("alert").textContent).toBe("回答できませんでした。");
+  expect(field().value).toBe("注文 2");
+  expect(field().readOnly).toBe(false);
 });
 
 function waitingFor(request: Detail["asks"][number]) {

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "../../test/errorWithMessage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -218,7 +219,7 @@ it("終了の保存が失敗したときは画像も戻り、同じ画像で確�
         { command, revision: target, locations: [] },
         outcome,
       );
-    expect(finish).toThrow("終了状態の保存に失敗");
+    expect(finish).toThrow(errorWithMessage("終了状態の保存に失敗"));
     expect(readComparisonScreenshots(store.db, child, child)).toEqual([
       { side: 0, status: "requested" },
     ]);
@@ -233,6 +234,89 @@ it("終了の保存が失敗したときは画像も戻り、同じ画像で確�
         height: 1,
         url: "data:image/png;base64,CQ==",
       },
+    ]);
+  } finally {
+    store.db.close();
+  }
+});
+
+it("指定していない比較の画像を登録せず、上限外の旧画像には表示用URLを作らない", () => {
+  const store = new Store(":memory:");
+  const revision = "a".repeat(40);
+  const command = "make test";
+  const path = "output/order.png";
+  try {
+    for (const id of ["source", "left", "right"]) {
+      store.add({
+        id,
+        name: id,
+        cwd: id,
+        repo: "/repo",
+        base: revision,
+        archived: 0,
+        state: "running",
+      });
+    }
+    const insert = store.db
+      .prepare(`INSERT INTO job_comparisons(child,source,batch,side,target,command,created)
+      VALUES(?,'source','batch',?,?,?,0)`);
+    insert.run("left", 0, revision, command);
+    insert.run("right", 1, revision, command);
+    const request = store.db.prepare(
+      "INSERT INTO job_comparison_screenshots(child,path) VALUES(?,?)",
+    );
+    request.run("left", path);
+    request.run("right", path);
+
+    store.finish(
+      "left",
+      "completed",
+      [],
+      undefined,
+      undefined,
+      { command, revision, locations: [] },
+      {
+        batch: "another-batch",
+        path,
+        capture: {
+          status: "saved",
+          width: 1,
+          height: 1,
+          png: Uint8Array.of(1),
+        },
+      },
+    );
+    store.finish(
+      "right",
+      "completed",
+      [],
+      undefined,
+      undefined,
+      { command, revision, locations: [] },
+      {
+        batch: "batch",
+        path: "output/other.png",
+        capture: {
+          status: "saved",
+          width: 1,
+          height: 1,
+          png: Uint8Array.of(2),
+        },
+      },
+    );
+    expect(readComparisonScreenshots(store.db, "source", "batch")).toEqual([
+      { side: 0, status: "requested" },
+      { side: 1, status: "requested" },
+    ]);
+
+    store.db
+      .prepare(
+        "UPDATE job_comparison_screenshots SET status='saved',width=1,height=1,png=zeroblob(?) WHERE child='right'",
+      )
+      .run(2 * 1024 * 1024 + 1);
+    expect(readComparisonScreenshots(store.db, "source", "batch")).toEqual([
+      { side: 0, status: "requested" },
+      { side: 1, status: "invalid" },
     ]);
   } finally {
     store.db.close();

@@ -1,3 +1,4 @@
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { expect, it, vi, type TestContext } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
@@ -129,11 +130,11 @@ it(
       await setup(context);
     await expect(
       service.api.compareJobs(source.id, before, before, job.key),
-    ).rejects.toThrow(/異なる2つ/);
+    ).rejects.toThrow(errorWithMessage(/異なる2つ/));
     const run = service.api.compareJobs(source.id, before, after, job.key);
     await expect(
       service.api.compareJobs(source.id, before, after, job.key),
-    ).rejects.toThrow(/進行中/);
+    ).rejects.toThrow(errorWithMessage(/進行中/));
     const batch = await run;
     await vi.waitFor(() => expect(service.tasks.size).toBe(0), {
       timeout: 20000,
