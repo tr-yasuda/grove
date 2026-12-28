@@ -17,6 +17,10 @@ import {
   readJavaStructure,
   type JavaStructureResult,
 } from "./javaStructureParser.ts";
+import {
+  readSpringRepositoryUnit,
+  springRepositoryParser,
+} from "./springRepositoryParser.ts";
 import { beanValidationParser } from "./beanValidationParser.ts";
 
 import {
@@ -43,7 +47,8 @@ type JavaParseMode =
   | "spring-mvc"
   | "structure"
   | "jpa"
-  | "fxml";
+  | "fxml"
+  | "spring-repository";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -66,6 +71,10 @@ const inspectFxml = String.raw`
       ${rejectSyntaxErrors}
       var controller = Files.readString(Path.of("Controller.txt"));
       for (var unit : units) new FxmlControllerParser(unit, Trees.instance(task).getSourcePositions(), controller).printDeclarations();
+`;
+const inspectSpringRepository = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) new SpringRepositoryParser(unit, Trees.instance(task).getSourcePositions(), source).printUnit();
 `;
 const inspectStructure = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -102,6 +111,7 @@ const inspectJava = {
   "spring-mvc": inspectSpringMvc,
   jpa: inspectJpa,
   fxml: inspectFxml,
+  "spring-repository": inspectSpringRepository,
   structure: inspectStructure,
 };
 
@@ -159,6 +169,7 @@ ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
+${mode === "spring-repository" ? springRepositoryParser : ""}
 `;
 }
 
@@ -279,7 +290,7 @@ async function parseJava(
   text: string,
   fileName: string,
   locale: "ja" | "en",
-  mode: Exclude<JavaParseMode, "fxml">,
+  mode: Exclude<JavaParseMode, "fxml" | "spring-repository">,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
@@ -304,7 +315,9 @@ async function parseJava(
 }
 
 type JavaProjectSource = { content: string; fileName: string };
-type JavaProjectCheck = { mode: "jpa" } | { mode: "fxml"; controller: string };
+type JavaProjectCheck =
+  | { mode: "jpa" | "spring-repository" }
+  | { mode: "fxml"; controller: string };
 
 async function parseJavaProject(
   sources: readonly JavaProjectSource[],
@@ -346,6 +359,15 @@ export async function javaJpaProjectDeclarations(
   return (await parseJavaProject(sources, { mode: "jpa" }, signal)).map(
     readJpaDeclarations,
   );
+}
+
+export async function javaSpringRepositorySources(
+  sources: readonly JavaProjectSource[],
+  signal?: AbortSignal,
+) {
+  return (
+    await parseJavaProject(sources, { mode: "spring-repository" }, signal)
+  ).map(readSpringRepositoryUnit);
 }
 
 export async function findJavaFxmlDeclarations(

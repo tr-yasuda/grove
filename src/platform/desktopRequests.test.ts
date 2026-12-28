@@ -293,6 +293,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     fxmlReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
     cancelFxmlReferences: [sessionId, "invalid"],
+    searchJpaRepositoryProperties: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../CustomerRepository.java", source: "" },
+    ],
     cancelJpaInspection: ["invalid"],
     checkKotlin: [
       sessionId,
@@ -564,6 +569,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
+    searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { checkoutEntryStat, read } from "../git/files.ts";
+import type { JavaSourceSnapshot } from "../java/jpaSources.ts";
 import type { SymbolConfigVersion } from "./symbolConfigFiles.ts";
 
 export type WorktreeLocation = {
@@ -12,6 +13,7 @@ export type WorktreeLocation = {
   sourceFile?: { path: string; version: string };
   fxmlScope?: { controller: string; version: string };
   absentPath?: string;
+  javaSnapshot?: JavaSourceSnapshot;
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
 };

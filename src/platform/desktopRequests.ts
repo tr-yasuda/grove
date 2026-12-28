@@ -380,6 +380,18 @@ const requestSchemas = {
     z.string().max(MAX_FXML_SOURCE_BYTES),
   ]),
   cancelFxmlReferences: z.tuple([sessionId, z.uuid()]),
+  searchJpaRepositoryProperties: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: z
+        .string()
+        .regex(/\.java$/i)
+        .pipe(checkoutPath),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+      directory: checkoutPath.optional(),
+    }),
+  ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
@@ -482,6 +494,16 @@ const requestSchemas = {
               .string()
               .max(MAX_FXML_SOURCE_BYTES)
               .regex(fxmlControllerName),
+            version: fileVersion,
+          })
+          .optional(),
+        javaSnapshot: z
+          .strictObject({
+            path: z
+              .string()
+              .regex(/\.java$/i)
+              .pipe(checkoutPath),
+            directory: checkoutPath.optional(),
             version: fileVersion,
           })
           .optional(),
