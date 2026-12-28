@@ -1,4 +1,8 @@
 import { resolve } from "node:path";
+import {
+  angularRelatedFiles,
+  type AngularRelatedFiles,
+} from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
@@ -73,10 +77,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     string,
     { tree: string; head: string }
   >();
-  const activeTextSearches = new Map<
-    string,
-    { id: string; requestId?: string; controller: AbortController }
-  >();
+  type ReadScan = {
+    id: string;
+    requestId?: string;
+    controller: AbortController;
+  };
+  let closingAngularScans = false;
+  const pendingAngularScans = new Set<Promise<AngularRelatedFiles>>();
+  const activeScans = {
+    text: new Map<string, ReadScan>(),
+    angular: new Map<string, ReadScan>(),
+  };
   async function ownedCwd(id: string, signal?: AbortSignal) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo, undefined, undefined, signal);
@@ -102,14 +113,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     });
   }
   async function scan<T>(
+    kind: keyof typeof activeScans,
     id: string,
     requestId: string | undefined,
     read: (cwd: string, signal: AbortSignal) => Promise<T>,
   ) {
     const worktree = resolve(store.get(id).cwd);
-    activeTextSearches.get(worktree)?.controller.abort();
+    const scans = activeScans[kind];
+    scans.get(worktree)?.controller.abort();
     const controller = new AbortController();
-    activeTextSearches.set(worktree, { id, requestId, controller });
+    scans.set(worktree, { id, requestId, controller });
     try {
       return await queuedRead(
         id,
@@ -117,11 +130,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         controller.signal,
       );
     } finally {
-      if (activeTextSearches.get(worktree)?.controller === controller)
-        activeTextSearches.delete(worktree);
+      if (scans.get(worktree)?.controller === controller)
+        scans.delete(worktree);
     }
   }
-  return {
+  function cancelScan(
+    kind: keyof typeof activeScans,
+    id: string,
+    requestId: string,
+  ) {
+    const active = activeScans[kind].get(resolve(store.get(id).cwd));
+    if (active?.id === id && active.requestId === requestId)
+      active.controller.abort();
+  }
+  function cancelAngularScans() {
+    for (const scan of activeScans.angular.values()) scan.controller.abort();
+  }
+  async function shutdownAngularScans() {
+    closingAngularScans = true;
+    cancelAngularScans();
+    await Promise.allSettled(pendingAngularScans);
+  }
+  const api = {
     diagnose,
     impact: impactApi(store),
     ...partialApi(store, busy),
@@ -245,7 +275,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       cursor?: SearchTextCursor,
       requestId?: string,
     ) =>
-      scan(id, requestId, (cwd, signal) =>
+      scan("text", id, requestId, (cwd, signal) =>
         searchText(cwd, id, query, cursor, signal),
       ),
     searchTodos: (
@@ -255,15 +285,31 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       requestId?: string,
     ) => {
       const { base } = store.get(id);
-      return scan(id, requestId, (cwd, signal) =>
+      return scan("text", id, requestId, (cwd, signal) =>
         searchTodos(cwd, id, base, filters, cursor, signal),
       );
     },
-    cancelTextSearch: (id: string, requestId: string) => {
-      const active = activeTextSearches.get(resolve(store.get(id).cwd));
-      if (active?.id === id && active.requestId === requestId)
-        active.controller.abort();
+    cancelTextSearch: (id: string, requestId: string) =>
+      cancelScan("text", id, requestId),
+    angularRelatedFiles: async (
+      id: string,
+      path: string,
+      version: string,
+      requestId: string,
+    ) => {
+      if (closingAngularScans) throw Error("終了中です。");
+      const result = scan("angular", id, requestId, (cwd, signal) =>
+        angularRelatedFiles(cwd, id, path, version, signal),
+      );
+      pendingAngularScans.add(result);
+      try {
+        return await result;
+      } finally {
+        pendingAngularScans.delete(result);
+      }
     },
+    cancelAngularRelatedFiles: (id: string, requestId: string) =>
+      cancelScan("angular", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation) =>
       queuedRead(location.session, async (cwd) => {
         const result = await readWorktreeLocation(cwd, location);
@@ -437,4 +483,5 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return { before, after };
     },
   };
+  return { api, cancelAngularScans, shutdownAngularScans };
 }

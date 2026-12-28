@@ -14,9 +14,18 @@
 ## 構造ツリーから定義へ移動する
 
 1. **ファイル**から JavaScript または TypeScript のファイルを開き、エディターの **構造ツリー** を押します。Go などのファイルでは、対象ファイルの [言語サーバーに接続](#ローカルの言語サーバーを接続する)し、サーバーがファイル構造に対応しているとボタンが表示されます。宣言は本文に現れる順に並びます。内蔵の解析やサーバーから親子関係を取得できる場合は、所属する宣言の下に子を表示します。
-2. 名前で絞り込むと、一致する宣言とその親が表示されます。ツリーにフォーカスを移し、上下キーで見ていきます。左右キーで子の表示を切り替え、**Enter** で定義名に移動します。マウスでは宣言の名前を選び、子の表示を切り替えるには左の矢印を押します。定義名がエディターの描画上限より後ろにあるときは、本文の上に行・列と抜粋を表示します。
-3. 定義に移動してもツリーは開いたままです。本文のカーソルを移動すると、該当する宣言を強調します。枝を折りたたんでいる場合は、表示されている親を強調します。未保存の編集や整形の適用後は、現在の本文から宣言を読み直します。読み込み中は新しい結果を待ってから移動してください。同じ親に同名の宣言がある場合は、行・列や `static`、`get`、`set` の表示で区別できます。
-4. 構造の読み込みに失敗した場合は **再試行** を押します。言語サーバーの接続が切れた場合は、実行内容を確認して接続し直してください。**閉じる** を押すか、ツリー内で **Esc** を押すと本文の編集に戻れます。
+2. JSX を含む JavaScript や `.tsx` では、タグやフラグメントを入れ子に沿って表示します。props の値に JSX がある場合は、その props 名の下にタグを表示します。たとえば `<Card heading={<Title />} />` では `<Card>`、`heading`、`<Title>` の順に辿れます。
+3. **名前で絞り込む** に宣言名やタグ名を入力すると、一致する項目とその親が表示されます。ツリーにフォーカスを移し、上下キーで項目を選びます。左右キーで子の表示を切り替え、**Enter** で宣言名や開始タグに移動します。マウスでは項目名を選び、子の表示を切り替えるには左の矢印を押します。移動先がエディターの描画上限より後ろにあるときは、本文の上に行・列と抜粋を表示します。
+4. 移動してもツリーは開いたままです。本文のカーソルを移動すると、該当する項目を強調します。枝を折りたたんでいる場合は、表示されている親を強調します。未保存の編集や整形の適用後は、現在の本文から構造を読み直します。読み込み中は新しい結果を待ってから移動してください。同じ親に同名の項目がある場合は、行・列や `static`、`get`、`set` の表示で区別できます。
+5. JSX の構造が表示上限を超えた場合は、取得できた宣言を表示します。構造の読み込みに失敗した場合は **再試行** を押します。言語サーバーの接続が切れた場合は、実行内容を確認して接続し直してください。**閉じる** を押すか、ツリー内で **Esc** を押すと本文の編集に戻れます。
+
+## Angular の関連ファイルを開く
+
+1. **ファイル**から Angular のコンポーネント宣言、HTML テンプレート、またはスタイルシートを開きます。編集中の変更があれば保存します。
+2. エディターの **Angular の関連ファイル** を押します。コンポーネントを開いている場合は `templateUrl`、`styleUrl`、`styleUrls` に書かれたテンプレートとスタイルを表示します。テンプレートやスタイルを開いている場合は、そのファイルを指定したコンポーネントを表示します。複数のコンポーネントが同じファイルを指定していれば、パスとクラス名で選べます。
+3. 候補を選びます。テンプレートやスタイルではファイルの先頭を、コンポーネントではクラス名の位置を開きます。ファイルが選択前に変わった場合は一覧を開き直します。元のファイルが外部で変わった場合は **変更を再読み込み** してから操作します。**閉じる** または **Esc** でエディターに戻ります。
+
+Grove は `@angular/core` から直接読み込んだ `Component` デコレーターを解析します。名前付き import の別名と名前空間の import に対応します。パスはコンポーネントファイルを基準に解決します。インラインのテンプレートやスタイルには別ファイルへの候補がありません。変数などから計算したパス、作業ツリー外へのパス、シンボリックリンクなどは候補から外します。AngularJS の `angular.module().component()` は対象外です。[Angular のコンポーネント](https://angular.dev/guide/components/anatomy-of-components) · [Component メタデータ](https://angular.dev/api/core/Component)
 
 ## スクラッチを書く
 
@@ -298,6 +307,8 @@ JavaScript と TypeScript では、ツリーを開いた間、Monaco の公開 T
 
 他の言語では、対象のファイル名の末尾と接続設定が一致し、サーバーが `documentSymbolProvider` を通知した場合に `textDocument/documentSymbol` を使います。階層がある応答では `selectionRange` の先頭に移動します。一覧形式ではURI が現在のファイルを指す応答を使い、`location.range` の先頭に移動します。異なる形式が混ざっていたり、選択範囲が宣言範囲の外にあったりすると読み込みが失敗します。JavaScript と TypeScript では接続中も内蔵の解析を使います。[LSP 3.17 Document Symbols Request](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol)
 
+JSX は同じ TypeScript Worker が未保存の本文から構文木を取り出し、宣言と JSX の位置関係を使って表示順を決めます。画面は条件分岐や `map` の中に書かれたタグも表示します。タグの実際の表示や並びを確認するときはアプリを実行してください。ツリーの深さが64を超えるか、行ごとに繰り返す親の名前を含めた表示データが上限を超えると、JSX の表示を省いて取得できた宣言を表示します。[TypeScript のコンパイラー API](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API)
+
 ### ESLint の実行先と終了
 
 実行のたびに、対象ファイルと作業ツリー、解決した設定と実行ファイルを確認します。承認は検査または自動修正のどちらか1回に使えます。実行直前の所有権確認と起動は、ファイルの保存と同じ作業ツリーのロック内で行います。実行中はロックを解放するため、下書きの編集や別の作業ツリーでの実行を続けられます。同じ作業ツリーの別の検査やビルド、エージェントの実行がある場合は、その終了を待ってから再試行します。
@@ -397,7 +408,7 @@ Grove は v9 形式の最後の YAML 文書から、選んだプロジェクト�
 
 定義・参照だけを確認する場合は、ビルド後に `node test/editor-symbols.ts` を使う。`GROVE_SYMBOL_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の結果画面と移動先のエディターを保存する。
 
-構造ツリーだけを確認する場合は、ビルド後に `node test/editor-structure-tree.e2e.ts` を使います。`GROVE_STRUCTURE_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の画面と英語の狭い画面を保存します。
+構造ツリーだけを確認する場合は、ビルド後に `node test/editor-structure-tree.e2e.ts` を使います。`GROVE_STRUCTURE_SCREENSHOTS` にファイル名の接頭辞を指定すると、宣言と JSX の構造を日本語の画面と英語の狭い画面で保存します。
 
 ファイルの変更履歴だけを確認する場合は、ビルド後に `node test/file-history.ts` を使います。`GROVE_FILE_HISTORY_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の結果画面と英語の狭い画面を保存できます。
 
@@ -438,6 +449,20 @@ Grove の接続はセッションごとに1件で、同時に4件までです。
 Linux で同じ経路を確認するには、Go と gopls を導入し、Grove をビルドした後に `GROVE_GOPLS=/absolute/path/to/gopls pnpm run e2e:lsp` を実行します。試験は一時リポジトリで日英の確認画面、未保存の診断、定義、参照、補完、ドキュメント、構造ツリー、停止と再接続を操作します。`GROVE_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると画面を保存します。[gopls の Document symbol](https://go.dev/gopls/features/navigation#document-symbol)
 
 通常の CI では `pnpm test` が、テスト用の標準入出力サーバー、実 Git、SQLite、デスクトップの IPC 引数検証で回帰を検査します。`pnpm run e2e` でも `GROVE_GOPLS` を設定すると実 gopls のブラウザー試験を実行します。未設定の場合はこの実機試験をスキップしたことがログに出ます。構造ツリーで編集中に古い応答が届く場合は `node test/language-server-structure.e2e.ts` で再現できます。
+
+## Angular テンプレートを補完して定義・参照を調べる
+
+Angular と TypeScript を導入済みのプロジェクトで、対応する [Angular Language Service](https://angular.dev/tools/language-service) の `@angular/language-server` を用意します。Grove を起動する環境の PATH に Node.js を入れてください。[Angular の対応バージョン](https://angular.dev/reference/versions)
+
+1. 作業ツリーの外部テンプレート `.html` またはインラインテンプレートを含む `.ts` を開き、**言語サーバー** → **言語サーバーを設定** → **Angular Language Service** を選びます。
+2. **Angular プロジェクトの相対パス** に、作業ツリーから見たプロジェクトのディレクトリーを入力します。作業ツリーのルートを使う場合は `.` を入力します。
+3. `ngserver` の絶対パスを入力します。**引数（JSON 文字列の配列）** には、たとえば `["--stdio", "--tsProbeLocations", "/work/project/node_modules", "--ngProbeLocations", "/work/project/node_modules"]` を入力します。2つの場所には、導入した TypeScript と `@angular/language-service` をそれぞれ解決できるディレクトリーの絶対パスを指定します。[Angular Language Service の起動オプション](https://github.com/angular/angular/blob/main/vscode-ng-language-service/server/src/cmdline_utils.ts)
+4. **実行内容を確認** を選びます。作業ツリー、Angular プロジェクト、実行ファイルと引数を確認し、対象とプログラムを信頼できる場合は **標準入出力で起動** を選びます。
+5. テンプレート内の式にカーソルを置いて **補完を表示**、**定義を検索**、**参照を検索** を選びます。移動先が別ファイルの場合は現在の本文を保存してから結果を選びます。
+
+外部 HTML では、選択したプロジェクト内のコンポーネントが `templateUrl` で使っているとサーバーが回答したファイルの本文を同期します。選択したディレクトリーの外と、配下にある別の `package.json` で始まるパッケージは、同期と移動先の対象外です。HTML を開いている間に使用元の TypeScript ファイルが変更された場合は、Grove が本文の同期を止めます。対象を確認できないと表示された場合は、選んだプロジェクトと `tsconfig.json` を確認し、テンプレートを開き直してください。文書の版が含まれない診断では、版が付いていない旨を表示し、診断の位置は表示しません。
+
+実サーバーで画面を検証するには、Grove をビルドした後、`GROVE_NGSERVER=/absolute/path/to/ngserver GROVE_ANGULAR_NODE_MODULES=/absolute/path/to/node_modules node --test test/angular-language-server.e2e.ts` を実行します。ディレクトリーには Angular Core、Angular Language Service と TypeScript が必要です。22.3.4 の `ngserver` と Angular Core、6.0.3 の TypeScript で検証しています。環境変数 `GROVE_ANGULAR_LSP_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存します。
 
 ## Spring Boot の設定を補完する
 
