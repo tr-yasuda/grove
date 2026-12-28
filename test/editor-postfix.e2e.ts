@@ -63,7 +63,8 @@ try {
       { session: session.id, file, locale },
     );
     await page.goto(new URL("../dist/index.html", import.meta.url).href);
-    const host = page.locator('.gc-file-host[aria-busy="false"]');
+    const hostSelector = '.gc-file-host[aria-busy="false"]';
+    const host = page.locator(hostSelector);
     const lines = host.locator(".view-line");
     const target = lines.nth(2);
     const suffix = ja ? ".if" : ".ifnot";
@@ -114,12 +115,15 @@ try {
     }
     if (ja) await page.keyboard.press("Escape");
     const started = performance.now();
-    if (ja) await page.keyboard.press("ControlOrMeta+Alt+Enter");
-    else await action.click();
+    if (ja) {
+      await page.keyboard.press("ControlOrMeta+Alt+Enter");
+    } else {
+      // Monaco 0.58 enables mouseup 100 ms after rendering the menu.
+      await action.click({ delay: 100 });
+    }
 
     const condition = ja ? "if (ready()) {" : "if (!(ready())) {";
-    const conditionLine = lines.filter({ hasText: condition });
-    await conditionLine.waitFor();
+    await lines.filter({ hasText: condition }).waitFor();
     elapsed.push(Math.round(performance.now() - started));
     if (screenshots)
       await page.screenshot({
@@ -132,15 +136,30 @@ try {
     );
     await page.keyboard.insertText("return");
     const body = lines.filter({ hasText: /^\s*return$/u });
-    await body.waitFor();
-    assert.match(
-      ((await body.textContent()) ?? "").replaceAll("\u00a0", " "),
-      /^ {4}return/,
+    await page.waitForFunction(
+      ({ hostSelector, condition }) => {
+        const lines = Array.from(
+          document.querySelectorAll(`${hostSelector} .view-line`),
+        );
+        const text = (line: Element) =>
+          line.textContent?.replaceAll("\u00a0", " ") ?? "";
+        const conditionLine = lines.find(
+          (line) => text(line).trim() === condition,
+        );
+        const bodyLine = lines.find((line) =>
+          /^ {4}return\s*$/u.test(text(line)),
+        );
+        if (!conditionLine || !bodyLine) return false;
+        const conditionBounds = conditionLine.getBoundingClientRect();
+        const bodyBounds = bodyLine.getBoundingClientRect();
+        return (
+          conditionBounds.height > 0 &&
+          bodyBounds.height > 0 &&
+          bodyBounds.y === conditionBounds.bottom
+        );
+      },
+      { hostSelector, condition },
     );
-    const conditionBounds = await conditionLine.boundingBox();
-    const bodyBounds = await body.boundingBox();
-    assert(conditionBounds && bodyBounds);
-    assert.equal(bodyBounds.y, conditionBounds.y + conditionBounds.height);
     await page.keyboard.press("ControlOrMeta+z");
     await body.waitFor({ state: "hidden" });
     await page.keyboard.press("ControlOrMeta+z");

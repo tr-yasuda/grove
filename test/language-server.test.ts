@@ -222,6 +222,475 @@ async function connect(
 }
 
 test.skipIf(process.platform === "win32")(
+  "Angular のコンポーネントが使う HTML で未保存の式を補完する",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    await mkdir(join(session.cwd, "client"));
+    await writeFile(join(session.cwd, "client/package.json"), "{}");
+    await writeFile(
+      join(session.cwd, "client/widget.ts"),
+      "export class Widget {}",
+    );
+    const template = "client/widget.html";
+    await writeFile(join(session.cwd, template), "<p>{{ }}</p>");
+    const { config } = await installServer(
+      root,
+      `
+        if (method === "textDocument/didOpen") document = params.textDocument;
+        if (method === "angular/getComponentsWithTemplateFile") {
+          answer(id, [{ uri: pathToFileURL(path.join(process.cwd(), "widget.ts")).href, range }]);
+        }
+        if (method === "textDocument/didChange")
+          document = { ...params.textDocument, languageId: document.languageId, text: params.contentChanges[0].text };
+        if (method === "textDocument/completion")
+          answer(id, document.languageId === "html" && document.text === "<p>{{ tot }}</p>"
+            ? [{ label: "total", detail: "property", textEdit: { range: {
+                start: { line: 0, character: 6 }, end: { line: 0, character: 9 },
+              }, newText: "total" } }]
+            : []);
+      `,
+      { capabilities: { textDocumentSync: 2, completionProvider: {} } },
+    );
+    const id = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    });
+    assert.deepEqual(
+      await service.api.languageServerQuery(
+        session.id,
+        id,
+        { path: template, text: "<p>{{ tot }}</p>", view: 1, version: 1 },
+        "completion",
+        { line: 0, character: 9 },
+      ),
+      {
+        kind: "completion",
+        items: [
+          {
+            label: "total",
+            detail: "property",
+            text: "total",
+            range: {
+              start: { line: 0, character: 6 },
+              end: { line: 0, character: 9 },
+            },
+          },
+        ],
+      },
+    );
+    assert.equal(
+      await readFile(join(session.cwd, template), "utf8"),
+      "<p>{{ }}</p>",
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Angular テンプレートの照合中に同じビューの別ファイルは同期せず、移動後に古い本文を送らない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    await writeFile(join(session.cwd, "widget.ts"), "export class Widget {}");
+    await writeFile(join(session.cwd, "widget.html"), "<p>{{ }}</p>");
+    const { config } = await installServer(
+      root,
+      String.raw`
+      if (method === "textDocument/didOpen" || method === "textDocument/didClose")
+        fs.appendFileSync(marker, JSON.stringify({ method, params }) + "\n");
+      if (method === "angular/getComponentsWithTemplateFile") {
+        delayed = id;
+        fs.writeFileSync(marker + "-checking", "pending");
+      }
+      if (method === "$/cancelRequest" && params.id === delayed)
+        answer(delayed, [{ uri: pathToFileURL(path.join(process.cwd(), "widget.ts")).href, range }]);
+    `,
+    );
+    const id = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: ".",
+    });
+    const api = service.api;
+    const draft = {
+      path: "widget.html",
+      text: "<p>{{ secretDraft }}</p>",
+      view: 1,
+      version: 1,
+    };
+    const waiting = api.languageServerSync(session.id, id, draft);
+    await vi.waitFor(async () =>
+      assert.equal(
+        await readFile(config.args[0] + "-checking", "utf8"),
+        "pending",
+      ),
+    );
+    const component = {
+      path: "widget.ts",
+      text: "export class Widget { renamed = true; }",
+      view: 1,
+      version: 1,
+    };
+    assert.equal(
+      await api.languageServerSync(session.id, id, component),
+      "stale",
+    );
+    assert.equal(
+      await api.languageServerSync(session.id, id, { ...component, view: 2 }),
+      "synced",
+    );
+    assert.equal(await waiting, "stale");
+    await vi.waitFor(async () => {
+      const notifications = (await readFile(config.args[0], "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(
+        notifications.map(({ method, params }) => [
+          method,
+          params.textDocument.uri.split("/").at(-1),
+          params.textDocument.languageId,
+          params.textDocument.text,
+        ]),
+        [
+          ["textDocument/didOpen", "widget.html", "html", ""],
+          ["textDocument/didClose", "widget.html", undefined, undefined],
+          ["textDocument/didOpen", "widget.ts", "typescript", component.text],
+        ],
+      );
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Quint のテンプレート照合を作業ツリーと標準入出力に再生する",
+  async (context) => {
+    const rows = z
+      .array(
+        z.tuple([
+          z.enum(["external", "plain", "foreign", "switched", "stopped"]),
+          z.enum(["synced", "unsupported", "stale"]),
+        ]),
+      )
+      .length(5)
+      .parse(
+        JSON.parse(
+          quintLines(
+            "specs/AngularTemplate.qnt::AngularTemplate",
+            'receipts(check("none").seen)',
+          ).join("\n"),
+        ),
+      );
+    const { root, service, session } = await fixture(context);
+    await mkdir(join(session.cwd, "client", "separate"), { recursive: true });
+    await writeFile(
+      join(session.cwd, "client/widget.ts"),
+      "export class Widget {}",
+    );
+    await writeFile(
+      join(session.cwd, "client/separate/widget.ts"),
+      "export class Other {}",
+    );
+    await writeFile(join(session.cwd, "client/separate/package.json"), "{}");
+    await writeFile(
+      join(session.cwd, "client/separate/widget.html"),
+      "<p>{{ }}</p>",
+    );
+    for (const [scenario] of rows)
+      await writeFile(
+        join(session.cwd, "client", scenario + ".html"),
+        "<p>{{ }}</p>",
+      );
+    const { config } = await installServer(
+      root,
+      String.raw`
+      if (method === "textDocument/didOpen" || method === "textDocument/didClose")
+        fs.appendFileSync(marker, JSON.stringify({ method, params }) + "\n");
+      if (method === "angular/getComponentsWithTemplateFile") {
+        const scenario = params.textDocument.uri.split("/").at(-1);
+        const owner = scenario === "foreign.html" ? "separate/widget.ts" : "widget.ts";
+        const result = scenario === "plain.html" ? null
+          : [{ uri: pathToFileURL(path.join(process.cwd(), owner)).href, range }];
+        if (scenario === "switched.html" || scenario === "stopped.html") {
+          delayed = { id, result };
+          fs.writeFileSync(marker + "-" + scenario, "received");
+        } else answer(id, result);
+      }
+      if (method === "$/cancelRequest" && params.id === delayed?.id)
+        answer(delayed.id, delayed.result);
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    });
+    let view = 0;
+    for (const [scenario, expected] of rows) {
+      const snapshot = {
+        path: `client/${scenario}.html`,
+        text: "draft for " + scenario,
+        view: ++view,
+        version: 1,
+      };
+      const outcome = api.languageServerSync(session.id, connection, snapshot);
+      if (scenario === "switched" || scenario === "stopped") {
+        await vi.waitFor(async () =>
+          assert.equal(
+            await readFile(config.args[0] + "-" + scenario + ".html", "utf8"),
+            "received",
+          ),
+        );
+        if (scenario === "switched") {
+          assert.equal(
+            await api.languageServerSync(session.id, connection, {
+              path: "client/separate/widget.html",
+              text: "other package draft",
+              view: ++view,
+              version: 1,
+            }),
+            "unsupported",
+          );
+        } else await api.languageServerStop(session.id, connection);
+      }
+      assert.equal(await outcome, expected, scenario);
+    }
+    const notifications = await readFile(config.args[0], "utf8");
+    assert.match(notifications, /draft for external/);
+    assert.doesNotMatch(
+      notifications,
+      /draft for (plain|foreign|switched|stopped)|other package draft|separate\/widget.html/,
+    );
+  },
+);
+
+test.for(["照合中", "同期後"] as const)(
+  "Angular HTML の使用元を%sに変更したら同じビューで下書きを送らない",
+  { skip: process.platform === "win32" },
+  async (when, context) => {
+    const { root, service, session } = await fixture(context);
+    const component = join(session.cwd, "widget.ts");
+    await writeFile(
+      component,
+      '@Component({templateUrl: "./widget.html"}) export class Widget {}',
+    );
+    await writeFile(join(session.cwd, "widget.html"), "<p>saved</p>");
+    const { config } = await installServer(
+      root,
+      String.raw`
+      if (method === "textDocument/didOpen" || method === "textDocument/didChange")
+        fs.appendFileSync(marker, JSON.stringify(params) + "\n");
+      if (method === "angular/getComponentsWithTemplateFile") {
+        const reply = () => answer(id, [{ uri: pathToFileURL(path.join(process.cwd(), "widget.ts")).href, range }]);
+        if (process.argv[3] === "wait-owner") {
+          fs.writeFileSync(marker + "-checking", "received");
+          const timer = setInterval(() => {
+            if (!fs.existsSync(marker + "-reply")) return;
+            clearInterval(timer);
+            reply();
+          }, 10);
+        } else reply();
+      }
+    `,
+    );
+    if (when === "照合中") config.args.push("wait-owner");
+    const api = service.api;
+    const connection = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: ".",
+    });
+    const first = {
+      path: "widget.html",
+      text: "<p>first</p>",
+      view: 1,
+      version: 1,
+    };
+    const next = { ...first, version: 2, text: "<p>private draft</p>" };
+    const initial = api.languageServerSync(
+      session.id,
+      connection,
+      when === "照合中" ? next : first,
+    );
+    if (when === "照合中") {
+      await vi.waitFor(async () =>
+        assert.equal(
+          await readFile(config.args[0] + "-checking", "utf8"),
+          "received",
+        ),
+      );
+    } else assert.equal(await initial, "synced");
+    await writeFile(
+      component,
+      '@Component({templateUrl: "./replacement.html"}) export class Widget {}',
+    );
+    if (when === "照合中")
+      await writeFile(config.args[0] + "-reply", "continue");
+    assert.equal(
+      await (when === "照合中"
+        ? initial
+        : api.languageServerSync(session.id, connection, next)),
+      "unsupported",
+    );
+    assert.equal(await api.languageServerStop(session.id, connection), true);
+    assert.doesNotMatch(
+      await readFile(config.args[0], "utf8"),
+      /private draft/,
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Angular プロジェクトを確認後に差し替えると起動を拒否する",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const project = join(session.cwd, "client");
+    await mkdir(project);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "initialized") fs.writeFileSync(marker, "launched");
+    `,
+    );
+    const api = service.api;
+    const approved = await api.languageServerPrepare(session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    });
+    assert.equal(approved.config.angularProject, "client");
+    await rename(project, join(session.cwd, "previous-client"));
+    await mkdir(project);
+    const started = await api.languageServerStart(session.id, approved.token);
+    assert.equal(started.state === "failed" && started.reason, "changed");
+    await assert.rejects(readFile(config.args[0]), { code: "ENOENT" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "確認済み Angular の使用元が変わると同じ版の診断を無効にする",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const component = join(session.cwd, "widget.ts");
+    await writeFile(component, "export class Widget {}");
+    await writeFile(join(session.cwd, "widget.html"), "<p>saved</p>");
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "angular/getComponentsWithTemplateFile")
+        answer(id, [{ uri: pathToFileURL(path.join(process.cwd(), "widget.ts")).href, range }]);
+      if (method === "textDocument/didOpen" && params.textDocument.text)
+        send({ method: "textDocument/publishDiagnostics", params: {
+          uri: params.textDocument.uri, version: params.textDocument.version,
+          diagnostics: [{ range, message: "Template issue" }],
+        } });
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: ".",
+    });
+    const snapshot = {
+      path: "widget.html",
+      text: "<p>draft</p>",
+      view: 1,
+      version: 1,
+    };
+    assert.equal(
+      await api.languageServerSync(session.id, connection, snapshot),
+      "synced",
+    );
+    const revision = await vi.waitFor(async () => {
+      const diagnostics = await api.languageServerDiagnostics(
+        session.id,
+        connection,
+        1,
+        1,
+        0,
+      );
+      assert.equal(diagnostics?.state.kind, "results");
+      return diagnostics!.revision;
+    });
+    await writeFile(component, "export class DifferentWidget {}");
+    const unavailable = await api.languageServerDiagnostics(
+      session.id,
+      connection,
+      1,
+      1,
+      revision,
+    );
+    assert.equal(unavailable?.state.kind, "unsupported");
+    assert.equal(
+      await api.languageServerSync(session.id, connection, {
+        ...snapshot,
+        version: 2,
+      }),
+      "unsupported",
+    );
+  },
+);
+
+test.for(["html", "ts"] as const)(
+  "Angular の参照を待つ間に別パッケージへ移った .%s の応答を捨てる",
+  { skip: process.platform === "win32" },
+  async (extension, context) => {
+    const { root, service, session } = await fixture(context);
+    await mkdir(join(session.cwd, "section"));
+    await writeFile(join(session.cwd, "widget.ts"), "export class Widget {}");
+    const snapshot = {
+      path: "section/widget." + extension,
+      text: extension === "html" ? "<p>draft</p>" : "export class Item {}",
+      view: 1,
+      version: 1,
+    };
+    await writeFile(join(session.cwd, snapshot.path), snapshot.text);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "angular/getComponentsWithTemplateFile")
+        answer(id, [{ uri: pathToFileURL(path.join(process.cwd(), "widget.ts")).href, range }]);
+      if (method === "textDocument/references") {
+        fs.writeFileSync(marker, "received");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(marker + "-reply")) return;
+          clearInterval(timer);
+          answer(id, [{ uri: params.textDocument.uri, range }]);
+        }, 10);
+      }
+    `,
+    );
+    const api = service.api;
+    const connection = await connect(service, session.id, {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: ".",
+    });
+    const references = api.languageServerQuery(
+      session.id,
+      connection,
+      snapshot,
+      "references",
+      { line: 0, character: 0 },
+    );
+    await vi.waitFor(async () =>
+      assert.equal(await readFile(config.args[0], "utf8"), "received"),
+    );
+    await writeFile(join(session.cwd, "section/package.json"), "{}");
+    await writeFile(config.args[0] + "-reply", "continue");
+    assert.deepEqual(await references, { kind: "unsupported" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "接続は4件までに制限し、期限切れの確認を片付けてから再試行できる",
   async (context) => {
     const { root, repo, service, session } = await fixture(context);

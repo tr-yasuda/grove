@@ -218,6 +218,7 @@ function App() {
         refreshChanges();
         break;
       case "New session":
+        registration.refresh();
         setDialogName("");
         showModal(command);
         break;
@@ -702,8 +703,11 @@ function App() {
                 key={id}
                 session={id}
                 base={selectedSession.base}
+                sessionName={selectedSession.name}
                 repository={selectedSession.repo}
                 close={closeModal}
+                openSession={activateSession}
+                openRecovery={() => action("New session")}
               />
             ) : (
               <section className="dialog">
