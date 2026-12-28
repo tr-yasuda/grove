@@ -17,6 +17,7 @@ import {
   readJavaStructure,
   type JavaStructureResult,
 } from "./javaStructureParser.ts";
+import { beanValidationParser } from "./beanValidationParser.ts";
 
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
@@ -25,7 +26,7 @@ const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
 const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してください。";
 
 // Only this constant source is launched. Input.java is passed to javac as data.
-type JavaParseMode = "syntax" | "types" | "spring-mvc" | "structure";
+type JavaParseMode = JavaInspectionMode | "spring-mvc" | "structure";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -56,9 +57,19 @@ const inspectDiagnostics = String.raw`
       }
 `;
 
+const inspectBeanValidation = String.raw`
+      if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+        ${inspectDiagnostics}
+      } else {
+        var positions = Trees.instance(task).getSourcePositions();
+        for (var unit : units) new BeanValidationParser(unit, positions, locale).printFindings();
+      }
+`;
+
 const inspectJava = {
   syntax: inspectDiagnostics,
   types: inspectDiagnostics,
+  "bean-validation": inspectBeanValidation,
   "spring-mvc": inspectSpringMvc,
   structure: inspectStructure,
 };
@@ -100,6 +111,7 @@ class GroveParser {
   }
 }
 ${mode === "spring-mvc" ? springMvcParser : ""}
+${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 `;
 }
@@ -167,8 +179,9 @@ export const javaSourceName = z
 export const javaInspection = z.strictObject({
   fileName: javaSourceName,
   locale: z.enum(["ja", "en"]),
-  mode: z.enum(["syntax", "types"]),
+  mode: z.enum(["syntax", "types", "bean-validation"]),
 });
+export type JavaInspectionMode = z.infer<typeof javaInspection>["mode"];
 export async function diagnose(
   text: string,
   options?: z.infer<typeof javaInspection>,
