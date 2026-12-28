@@ -19,6 +19,14 @@
 4. 移動してもツリーは開いたままです。本文のカーソルを移動すると、該当する項目を強調します。枝を折りたたんでいる場合は、表示されている親を強調します。未保存の編集や整形の適用後は、現在の本文から構造を読み直します。読み込み中は新しい結果を待ってから移動してください。同じ親に同名の項目がある場合は、行・列や `static`、`get`、`set` の表示で区別できます。
 5. JSX の構造が表示上限を超えた場合は、取得できた宣言を表示します。構造の読み込みに失敗した場合は **再試行** を押します。言語サーバーの接続が切れた場合は、実行内容を確認して接続し直してください。**閉じる** を押すか、ツリー内で **Esc** を押すと本文の編集に戻れます。
 
+## Next.js のファイルルートを開く
+
+1. Next.js を含むセッションを選び、**コマンドパレット**（Ctrl/Cmd+Shift+P）から **Next.js のファイルルートを開く** を選びます。
+2. `/orders` や `apps/shop` を入力し、ルートの表記または作業ツリーからの相対パスで候補を絞ります。同じルートを持つパッケージが複数ある場合は、表示されるファイルのパスで見分けます。
+3. 候補を選ぶとページやルートハンドラーのソースが開きます。未保存の編集がある場合は、一覧を閉じてエディターに戻れます。候補を表示した後にファイルやパッケージ定義が変わった場合は、**再読み込み**して選び直します。
+
+Grove は `dependencies`、`devDependencies` または `optionalDependencies` に `next` を宣言するパッケージを調べます。`app`（なければ `src/app`）の `page` と `route` を探します。対象の拡張子は既定の `.js`、`.jsx`、`.ts`、`.tsx` です。Route Groups はパターンに含めず、`[id]`、`[...slug]`、`[[...slug]]` は残します。Private Folders、Parallel Routes、Intercepting Routes、Pages Router は対象外です。候補はファイル配置を表します。設定した URL の接頭辞、書き換え、独自の拡張子、配信結果は Next.js の設定と開発サーバーで確認してください。[Next.js のファイル規約](https://nextjs.org/docs/app/getting-started/project-structure) · [src フォルダー](https://nextjs.org/docs/app/api-reference/file-conventions/src-folder)
+
 ## Angular の関連ファイルを開く
 
 1. **ファイル**から Angular のコンポーネント宣言、HTML テンプレート、またはスタイルシートを開きます。編集中の変更があれば保存します。
@@ -403,6 +411,8 @@ Grove は v9 形式の最後の YAML 文書から、選んだプロジェクト�
 ファイルの変更履歴だけを確認する場合は、ビルド後に `node test/file-history.ts` を使います。`GROVE_FILE_HISTORY_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語の結果画面と英語の狭い画面を保存できます。
 
 TODO・FIXME の操作だけを確認する場合は、ビルド後に `node test/todo-journey.ts` を実行します。`GROVE_TODO_SCREENSHOTS` に保存先のディレクトリを指定すると、日本語・英語の画面を保存します。
+
+Next.js の一覧を確認する場合は Grove をビルドし、`node test/next-routes.e2e.ts` を実行します。`GROVE_NEXT_ROUTES_SCREENSHOTS` を指定すると日英の画面を保存します。実際の Next.js が返すルートと照合する場合は、Next.js と React を別ディレクトリーに導入し、`GROVE_NEXT_NODE_MODULES` にその `node_modules` を指定して `node test/next-routes-runtime.ts` を実行します。
 
 HTTP リクエストだけを確認する場合は、ビルド後に `node test/http-request-browser.ts` を使う。テストは管理下のループバックサーバーで実際の受信を確認する。Electron の Reload と Force Reload で接続を閉じることは、画面を利用できる環境で `node test/http-request-native.ts` を実行すると確認できる。
 

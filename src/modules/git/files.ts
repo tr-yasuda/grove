@@ -28,6 +28,21 @@ export async function checkedRegularFile(cwd: string, path: string) {
   return { file, stat };
 }
 
+export async function checkoutPathAbsent(cwd: string, path: string) {
+  validatePath(path);
+  const target = join(resolve(cwd), path);
+  if ((await realpath(dirname(target))) !== dirname(target))
+    throw Error("作業ツリー内のディレクトリーを確認できませんでした。");
+  try {
+    await lstat(target);
+    return false;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return true;
+    throw error;
+  }
+}
+
 export async function checked(cwd: string, path: string) {
   const target = await checkedRegularFile(cwd, path);
   assertEditorSize(target.stat.size);
