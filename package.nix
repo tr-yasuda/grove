@@ -90,7 +90,7 @@ stdenv.mkDerivation (final: {
     cp -r release/app-only "$out/lib/grove"
     makeWrapper ${electron_45}/bin/electron "$out/bin/grove" \
       --add-flag "$out/lib/grove/resources/app" \
-      --suffix PATH : "${lib.makeBinPath [ git ]}"
+      --suffix PATH : "${lib.makeBinPath [ git python3 ]}"
     runHook postInstall
   '';
   meta.mainProgram = "grove";
