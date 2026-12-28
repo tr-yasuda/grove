@@ -142,7 +142,9 @@ export function FileStructureTree({
   const currentIndex = current ? rowIndices.get(current) : undefined;
   const statusMessage = {
     loading: tr("宣言を読み込み中…", "Loading declarations…"),
-    failed: tr("構造を取得できません。", "Couldn't load structure."),
+    failed:
+      (state.status === "failed" && state.message) ||
+      tr("構造を取得できません。", "Couldn't load structure."),
     ready: symbols.length
       ? tr("一致する宣言がありません。", "No matching declarations.")
       : tr("宣言がありません。", "No declarations."),

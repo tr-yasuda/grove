@@ -28,7 +28,11 @@ type StructureSnapshot = {
   symbols: readonly StructureSymbol[];
   readDocumentSymbols?: DocumentSymbolReader;
 };
-type StructureState = { status: "loading" | "failed" } | StructureSnapshot;
+export class StructureReadError extends Error {}
+type StructureState =
+  | { status: "loading" }
+  | { status: "failed"; message?: string }
+  | StructureSnapshot;
 
 export function useStructureTree(
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>,
@@ -137,8 +141,13 @@ export function useStructureTree(
         };
         setState(snapshot);
         followCursor();
-      } catch {
-        if (isCurrent()) setState({ status: "failed" });
+      } catch (error) {
+        if (isCurrent())
+          setState({
+            status: "failed",
+            message:
+              error instanceof StructureReadError ? error.message : undefined,
+          });
       } finally {
         clearTimeout(timeout);
       }

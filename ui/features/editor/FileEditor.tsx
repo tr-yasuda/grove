@@ -25,6 +25,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -48,6 +49,7 @@ import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
+import { javaStructureReader } from "./javaStructure.ts";
 import { FileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
@@ -138,6 +140,18 @@ export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
   const builtInStructure = lang === "typescript" || lang === "javascript";
+  const isJava = lang === "java";
+  const [javaStructureOpen, setJavaStructureOpen] = useState(false);
+  const setStructureTreeOpen = isJava
+    ? setJavaStructureOpen
+    : props.setStructureTreeOpen;
+  const javaStructure = useMemo(
+    () =>
+      isJava
+        ? javaStructureReader(path.slice(path.lastIndexOf("/") + 1))
+        : undefined,
+    [isJava, path],
+  );
   const structureTreeId = useId();
   const structureTreeTrigger = useRef<HTMLButtonElement>(null);
   const [history, setHistory] = useState<{
@@ -208,7 +222,7 @@ export function FileEditor(props: FileEditorProps) {
     ReturnType<typeof trackLineBookmarks> | undefined
   >(undefined);
   function closeStructure() {
-    props.setStructureTreeOpen(false);
+    setStructureTreeOpen(false);
     editing.current?.focus();
   }
   const viewed = useRef(false);
@@ -273,9 +287,19 @@ export function FileEditor(props: FileEditorProps) {
 
   const readDocumentSymbols = builtInStructure
     ? undefined
-    : languageServer.documentSymbols;
+    : (languageServer.documentSymbols ?? javaStructure?.read);
   const hasStructureTree = builtInStructure || !!readDocumentSymbols;
-  const structureOpen = hasStructureTree && props.structureTreeOpen;
+  const structureOpen =
+    hasStructureTree && (isJava ? javaStructureOpen : props.structureTreeOpen);
+
+  useLayoutEffect(() => {
+    if (
+      structureOpen &&
+      javaStructure &&
+      readDocumentSymbols === javaStructure.read
+    )
+      return javaStructure.cancel;
+  }, [structureOpen, readDocumentSymbols, javaStructure]);
 
   const notifyLanguageServerSaved = useRef(languageServer.saved);
   useLayoutEffect(() => {
@@ -905,7 +929,7 @@ export function FileEditor(props: FileEditorProps) {
               if (structureOpen) closeStructure();
               else {
                 event.currentTarget.focus();
-                props.setStructureTreeOpen(true);
+                setStructureTreeOpen(true);
               }
             }}
           >
