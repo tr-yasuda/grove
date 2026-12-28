@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { app } from "electron";
-import { logger } from "../out/platform/logger.js";
+import { loadTestApp } from "./loadTestApp.mjs";
 
 const tmp = process.env.GROVE_BENCH;
 assert(tmp);
-const { start } = await import(
-  pathToFileURL(join(process.env.BENCH_ROOT, "out/desktop.js"))
+const { start, logger } = await loadTestApp(
+  pathToFileURL(join(process.env.BENCH_ROOT, "out/desktop.js")),
 );
 app.setPath("userData", join(tmp, "profile"));
 const file = join(tmp, "result.json"),

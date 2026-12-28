@@ -23,6 +23,7 @@ for (const journey of [
   "http-request-native.ts",
   "sqlite-snapshot-native.ts",
   "java-run-native.ts",
+  "cli-open-native.ts",
   "flyway-migrations-native.ts",
   "prompt-delivery-native.ts",
   ...(process.platform === "linux" ? ["vite-preview-native.ts"] : []),
@@ -36,28 +37,44 @@ for (const journey of [
 const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");
 try {
-  const probe = join(scratch, "test", "desktop.mjs");
   mkdirSync(join(scratch, "test"));
-  copyFileSync(join(import.meta.dirname, "desktop.mjs"), probe);
-  const checkStartupFailure = (expected: RegExp) => {
-    const run = spawnSync(
-      electron,
-      [
-        probe,
-        "--user-data-dir=" + join(scratch, "probe-profile"),
-        ...process.argv.slice(2),
-      ],
-      {
-        timeout: PHASE_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        encoding: "utf8",
-        env: { ...process.env, GROVE_TEST_DIR: scratch, GROVE_FAKE: "1" },
-      },
-    );
-    if (run.error) throw run.error;
-    assert.equal(run.status, 1, run.stderr);
-    assert.match(run.stderr, /試験アプリの読み込みに失敗しました。/);
-    assert.match(run.stderr, expected);
+  const entries = ["desktop.mjs", "prompt-delivery.mjs", "perf-window.mjs"];
+  for (const name of [...entries, "loadTestApp.mjs"])
+    copyFileSync(join(import.meta.dirname, name), join(scratch, "test", name));
+  const checkStartupFailure = (
+    expected: RegExp,
+    probes = entries,
+    benchmarkRoot = scratch,
+  ) => {
+    for (const entry of probes) {
+      const run: SpawnSyncReturns<string> = spawnSync(
+        electron,
+        [
+          join(scratch, "test", entry),
+          "--user-data-dir=" + join(scratch, "probe-profile"),
+          ...process.argv.slice(2),
+        ],
+        {
+          timeout: PHASE_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GROVE_TEST_DIR: scratch,
+            GROVE_FAKE: "1",
+            BENCH_ROOT: benchmarkRoot,
+            GROVE_BENCH: scratch,
+          },
+        },
+      );
+      if (run.error)
+        throw Error(`${entry} の起動試験に失敗しました。\n${run.stderr}`, {
+          cause: run.error,
+        });
+      assert.equal(run.status, 1, run.stderr);
+      assert.match(run.stderr, /試験アプリの読み込みに失敗しました。/);
+      assert.match(run.stderr, expected);
+    }
   };
   const desktop = join(scratch, "out", "desktop.js");
   const logger = join(scratch, "out", "platform", "logger.js");
@@ -65,6 +82,10 @@ try {
   writeFileSync(join(scratch, "package.json"), '{"type":"module"}');
   writeFileSync(desktop, 'import "./grove-missing-package.js";');
   checkStartupFailure(/ERR_MODULE_NOT_FOUND.*grove-missing-package/);
+  writeFileSync(desktop, 'throw Error("startup fixture");');
+  checkStartupFailure(/startup fixture[\s\S]*desktop\.js:1:/);
+  writeFileSync(desktop, "throw Object.create(null);");
+  checkStartupFailure(/例外を文字列に変換できません/);
   writeFileSync(desktop, "export function start() {}");
   checkStartupFailure(/ERR_MODULE_NOT_FOUND.*logger\.js/);
   writeFileSync(logger, "export {};");
@@ -72,6 +93,18 @@ try {
   writeFileSync(logger, "export const logger = console;");
   writeFileSync(desktop, "export {};");
   checkStartupFailure(/desktop\.js に start がありません/);
+
+  const benchmark = join(scratch, "benchmark");
+  mkdirSync(join(benchmark, "out"), { recursive: true });
+  writeFileSync(
+    join(benchmark, "out", "desktop.js"),
+    'throw Symbol("benchmark fixture");',
+  );
+  checkStartupFailure(
+    /Symbol\(benchmark fixture\)/,
+    ["perf-window.mjs"],
+    benchmark,
+  );
 
   mkdirSync(cwd);
   const git = (...args: string[]) => execFileSync("git", args, { cwd });

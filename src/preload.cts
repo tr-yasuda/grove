@@ -5,6 +5,11 @@ contextBridge.exposeInMainWorld("grove", {
   reloadRenderer: () => ipcRenderer.invoke("grove", "reloadRenderer"),
   invoke: (key: string, ...args: unknown[]) =>
     ipcRenderer.invoke("grove", key, ...args),
+  onDesktopOpen: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on("desktop-open", listener);
+    return () => ipcRenderer.removeListener("desktop-open", listener);
+  },
   on: (cb: (id: string, data?: string, drainToken?: string) => void) => {
     const listener = (
       _: unknown,

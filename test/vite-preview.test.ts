@@ -3,9 +3,12 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { request } from "node:http";
@@ -21,6 +24,7 @@ import { createVitePreviewWindow } from "../src/platform/vitePreviewWindow.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { installVite } from "./fixtures/vitePreviewInstallation.ts";
+import { vitePreviewException } from "./fixtures/vitePreviewException.ts";
 import { browser, type HeaderDecision } from "./fixtures/vitePreviewBrowser.ts";
 
 vi.mock("electron", async () =>
@@ -133,12 +137,259 @@ function upgradeStatus(url: URL, headers?: Record<string, string>) {
 }
 
 it.runIf(process.platform === "linux")(
+  "Vite の記述子が枯渇して受領通知が途絶えたら停止し、同じセッションで起動し直せる",
+  { timeout: 30_000 },
+  async (context) => {
+    const { id, cwd, previews } = await worktree(context);
+    installVite(cwd);
+    const bin = join(cwd, "fixture-bin");
+    mkdirSync(bin);
+    const node = process.execPath.replaceAll("'", "'\"'\"'");
+    writeFileSync(
+      join(bin, "node"),
+      `#!/bin/sh\nulimit -n 64\nexec '${node}' "$@"\n`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+    writeFileSync(join(cwd, "index.html"), "<h1>socket receipt fixture</h1>");
+    const exhaustion = join(cwd, "fd-limit-state");
+    writeFileSync(
+      join(cwd, "vite.config.mjs"),
+      `
+import { openSync, writeSync } from "node:fs";
+export default { plugins: [{
+  name: "socket-receipt-fixture",
+  configureServer(server) {
+    server.middlewares.use("/exhaust", (_request, response) => {
+      response.once("finish", () => {
+        const marker = openSync("fd-limit-state", "w");
+        for (let count = 0; count < 64; count++) {
+          try { openSync("/dev/null", "r"); }
+          catch (error) { writeSync(marker, error.code); break; }
+        }
+      });
+      response.end("fixture");
+    });
+  },
+}]};`,
+    );
+
+    async function start() {
+      const run = await approveAndLaunch(previews, id);
+      await vi.waitFor(() => {
+        expect(previews.api.vitePreviewStatus(id)).toMatchObject({
+          id: run,
+          phase: "ready",
+        });
+      }, startTimeout);
+      const [url] = browser.load.mock.lastCall!;
+      const reply = vi.fn<(result: HeaderDecision) => void>();
+      browser.beforeHeaders.mock.lastCall![0](
+        { url, id: 1, resourceType: "mainFrame", requestHeaders: {} },
+        reply,
+      );
+      return {
+        run,
+        url: new URL(url),
+        headers: reply.mock.lastCall?.[0]?.requestHeaders,
+      };
+    }
+
+    const first = await start();
+    const before = await fetch(first.url, {
+      headers: first.headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(await before.text()).toContain("socket receipt fixture");
+    const pressured = await fetch(new URL("exhaust", first.url), {
+      headers: first.headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(await pressured.text()).toBe("fixture");
+    await vi.waitFor(() => {
+      expect(readFileSync(exhaustion, "utf8")).toBe("EMFILE");
+    });
+
+    const sockets = Array.from({ length: 2 }, () =>
+      connect(Number(first.url.port), first.url.hostname),
+    );
+    context.onTestFinished(() => sockets.forEach((socket) => socket.destroy()));
+    const closed = sockets.map(
+      (socket) =>
+        new Promise<void>((resolve) => {
+          socket.on("error", () => undefined);
+          socket.once("close", () => resolve());
+        }),
+    );
+    await Promise.all(sockets.map((socket) => once(socket, "connect")));
+    await vi.waitFor(
+      () => {
+        expect(previews.api.vitePreviewStatus(id)).toMatchObject({
+          id: first.run,
+          phase: "finished",
+          failure: "socketTimeout",
+        });
+      },
+      { timeout: 15_000 },
+    );
+    await Promise.all(closed);
+    expect(browser.destroyed).toHaveBeenCalledOnce();
+
+    const vacant = connect({
+      host: first.url.hostname,
+      port: Number(first.url.port),
+      signal: AbortSignal.timeout(5_000),
+    });
+    try {
+      await expect(once(vacant, "connect")).rejects.toMatchObject({
+        code: "ECONNREFUSED",
+      });
+    } finally {
+      vacant.destroy();
+    }
+    const next = await start();
+    expect(next.run).not.toBe(first.run);
+    const recovered = await fetch(next.url, {
+      headers: next.headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(await recovered.text()).toContain("socket receipt fixture");
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "同じ実行の例外をディスクの版と照合し、別の実行とリンクを拒否する",
+  { timeout: 30_000 },
+  async (context) => {
+    const { id, cwd, previews } = await worktree(context);
+    installVite(cwd);
+    const run = await approveAndLaunch(previews, id);
+    await vi.waitFor(() => {
+      expect(previews.api.vitePreviewStatus(id)?.phase).toBe("ready");
+    }, startTimeout);
+
+    const [url] = browser.load.mock.lastCall!;
+    const fixture = vitePreviewException(new URL("main.ts", url).href);
+    const path = join(cwd, "main.ts");
+    writeFileSync(path, fixture.original);
+    const [events] = browser.debugger.mock.lastCall!;
+    fixture.register(events);
+    browser.debugCommand.mockResolvedValueOnce({
+      scriptSource: fixture.scriptSource,
+    });
+    events.emit("message", {}, "Runtime.exceptionThrown", fixture.exception);
+    expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBe(
+      "checking",
+    );
+    await vi.waitFor(() => {
+      expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBe(
+        "available",
+      );
+    });
+    expect(previews.api.vitePreviewStatus(id)).toMatchObject({
+      id: run,
+      exceptions: 1,
+    });
+
+    await expect(
+      previews.api.readVitePreviewException("another-session", run, 1),
+    ).resolves.toBeUndefined();
+    await expect(
+      previews.api.readVitePreviewException(id, "previous-run", 1),
+    ).resolves.toBeUndefined();
+    await expect(
+      previews.api.readVitePreviewException(id, run, 2),
+    ).resolves.toBeUndefined();
+    expect(
+      browser.debugCommand.mock.calls.filter(
+        ([method]) => method === "Debugger.getScriptSource",
+      ),
+    ).toHaveLength(1);
+    await expect(
+      previews.api.readVitePreviewException(id, run, 1),
+    ).resolves.toMatchObject({
+      location: { session: id, path: "main.ts", line: 2, column: 1 },
+      content: fixture.original,
+    });
+
+    writeFileSync(path, `\n${fixture.original}`);
+    await expect(
+      previews.api.readVitePreviewException(id, run, 1),
+    ).resolves.toBeUndefined();
+    expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBe("changed");
+
+    writeFileSync(path, fixture.original);
+    const delayed = deferred<{ scriptSource: string }>();
+    const getSourceCalls = () =>
+      browser.debugCommand.mock.calls.filter(
+        ([method]) => method === "Debugger.getScriptSource",
+      );
+    browser.debugCommand.mockReturnValueOnce(delayed.promise);
+    events.emit("message", {}, "Runtime.exceptionThrown", fixture.exception);
+    events.emit("message", {}, "Runtime.exceptionThrown", fixture.exception);
+    expect(getSourceCalls()).toHaveLength(2);
+    expect(previews.api.vitePreviewStatus(id)).toMatchObject({
+      exceptions: 3,
+      exceptionSource: "checking",
+    });
+    browser.debugCommand.mockResolvedValueOnce({
+      scriptSource: fixture.scriptSource,
+    });
+    delayed.resolve({ scriptSource: fixture.scriptSource });
+    await vi.waitFor(() => {
+      expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBe(
+        "available",
+      );
+    });
+    expect(getSourceCalls()).toHaveLength(3);
+    await expect(
+      previews.api.readVitePreviewException(id, run, 2),
+    ).resolves.toBeUndefined();
+    await expect(
+      previews.api.readVitePreviewException(id, run, 3),
+    ).resolves.toMatchObject({
+      location: { session: id, path: "main.ts", line: 2 },
+    });
+
+    // 同じ版でも実ファイルが別の作業先にある場合は開けない。
+    const outside = join(cwd, "..", "main.ts");
+    writeFileSync(path, fixture.original);
+    renameSync(path, outside);
+    symlinkSync(outside, path);
+    browser.debugCommand.mockResolvedValueOnce({
+      scriptSource: fixture.scriptSource,
+    });
+    events.emit("message", {}, "Runtime.exceptionThrown", fixture.exception);
+    await vi.waitFor(() => {
+      expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBe(
+        "changed",
+      );
+    });
+    await expect(
+      previews.api.readVitePreviewException(id, run, 4),
+    ).resolves.toBeUndefined();
+
+    expect(previews.api.reloadVitePreview(id, run)).toBe(true);
+    expect(previews.api.vitePreviewStatus(id)?.exceptionSource).toBeUndefined();
+    await expect(
+      previews.api.readVitePreviewException(id, run, 4),
+    ).resolves.toBeUndefined();
+  },
+);
+
+it.runIf(process.platform === "linux")(
   "承認後に変わった設定を拒み、確認し直したプレビューを表示して停止できる",
   { timeout: 30_000 },
   async (context) => {
     const { id, cwd, previews } = await worktree(context);
     installVite(cwd);
     writeFileSync(join(cwd, "index.html"), "<h1>Vite worktree page</h1>");
+    const scriptBefore =
+      '\uFEFFimport "./helper.js";\nthrow Error("fixture");\n';
+    writeFileSync(join(cwd, "exception.js"), scriptBefore);
+    writeFileSync(join(cwd, "helper.js"), "export const fixture = true;\n");
+    const simpleScript = 'throw Error("fixture plain");\n';
+    writeFileSync(join(cwd, "plain.js"), simpleScript);
 
     const configuration = join(cwd, "vite.config.mjs");
     const marker = join(cwd, "configuration-loaded");
@@ -231,6 +482,57 @@ export default { base: "/worktree/" };`,
     });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("<h1>Vite worktree page</h1>");
+
+    const javascript = await fetch(new URL("exception.js", url), {
+      headers: { ...headers, connection: "close" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(javascript.status).toBe(200);
+    const body = await javascript.text();
+    const [script, encodedMap] = body.split(
+      "\n//# sourceMappingURL=data:application/json;base64,",
+    );
+    expect(script).toContain('import "/worktree/helper.js"');
+    expect(
+      JSON.parse(Buffer.from(encodedMap, "base64").toString("utf8")),
+    ).toMatchObject({
+      sources: ["exception.js"],
+      sourcesContent: [scriptBefore],
+      x_groveViteIdentity: true,
+    });
+    const plainInBrowser = await fetch(new URL("plain.js", url), {
+      headers: { ...headers, connection: "close" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(plainInBrowser.status).toBe(200);
+    const [, plainMap] = (await plainInBrowser.text()).split(
+      "\n//# sourceMappingURL=data:application/json;base64,",
+    );
+    expect(
+      JSON.parse(Buffer.from(plainMap, "base64").toString("utf8")),
+    ).toMatchObject({
+      sources: ["plain.js"],
+      sourcesContent: [simpleScript],
+    });
+
+    const parallel = await Promise.all(
+      Array.from({ length: 8 }, async (_, moduleNumber) => {
+        const response = await fetch(
+          new URL(`plain.js?fixture=${moduleNumber}`, url),
+          {
+            headers: { ...headers, connection: "close" },
+            signal: AbortSignal.timeout(5_000),
+          },
+        );
+        return {
+          status: response.status,
+          served: (await response.text()).startsWith(simpleScript),
+        };
+      }),
+    );
+    expect(parallel).toEqual(
+      Array.from({ length: 8 }, () => ({ status: 200, served: true })),
+    );
 
     const client = await fetch(new URL("@vite/client", url), {
       headers: { ...headers, connection: "close" },
