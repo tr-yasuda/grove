@@ -85,9 +85,18 @@ export function ReviewToolbar({
     <>
       <div className="tabs">
         <SquareStack />
-        {editing ? tr("エディター", "Editor") : tr("レビュー", "Review")}
+        <span className="shrink-0 whitespace-nowrap">
+          {editing ? tr("エディター", "Editor") : tr("レビュー", "Review")}
+        </span>
         <ChevronRight />
-        <span className="ellipsis">{current || sessionName}</span>
+        <span
+          className="ellipsis max-w-1/3 shrink-0"
+          title={
+            current ? tr("ファイル", "File") + " · " + current : sessionName
+          }
+        >
+          {current || sessionName}
+        </span>
         <div className="push" />
         {children}
         {!editing && session && (
