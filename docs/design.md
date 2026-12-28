@@ -237,6 +237,12 @@ LCOV を手動で取り込む方法は、生成元の作業ツリーとソース
 
 利用者が入力したループバック URL とパス変数に、OpenAPI 用の URL 検査、エンコード、コピーを共用する。通信はコピー先の `.http` で内容を確認して送信する既存の入口を使う。保存形式の移行は不要で、旧版に戻す場合も貼り付けた `.http` ファイルを使える。[JetBrains のエンドポイント表示](https://www.jetbrains.com/help/idea/endpoints-tool-window.html) · [Spring Framework のマッピング仕様](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
+## JPA の宣言一覧と移動先の照合
+
+アノテーションから永続化ユニットの実効マッピングを組み立てるには、XML の優先規則に加えてプロバイダーのクラスパスや命名設定が必要になる。Grove は Java の構文木と XML の名前空間から、本文に書かれた名前と宣言位置を取得する。`metadata-complete` は XML の指定として表示し、適用範囲の異なるモジュールや永続化ユニットのアノテーションを検索結果から消さない。例えば2つのモジュールに同じ完全修飾名のクラスがある場合は、実行時の選択を推測せず両方の相対パスを提示する。
+
+現在のファイルは Monaco の本文で解析し、結果表示と移動には同じモデルと版を使う。作業ツリー検索の別ファイルへ移動するときは、既存の位置移動と同様に読み取った本文のハッシュを確認する。検索後に別ファイルの先頭へ行が追加されても、古い位置を適用せず再検索を案内する。永続化データはなく、旧版に戻すための移行は不要。[Jakarta Persistence の XML マッピング仕様](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)
+
 ## ステージ済みの差分の参照先
 
 ステージ後に作業ファイルを元に戻した場合も、コミットに含まれる内容を確認できるよう、専用の画面を開いたときだけセッションの HEAD と実際のインデックスを比較します。インデックスから tree を作る案では、未解決の競合が1件でもあると他のステージ済み変更を表示できず、オブジェクトへの書き込みも伴います。Git の `diff-index --cached` で変更前後のオブジェクト ID、モード、パスを取得し、競合パスも表示します。Git が split index を使う場合、読み取りで共有インデックスの更新時刻が延長されることがあります。[Git の比較](https://git-scm.com/docs/git-diff-index) · [split index の期限管理](https://git-scm.com/docs/git-update-index)
