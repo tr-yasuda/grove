@@ -228,6 +228,238 @@ async function reviewLaunch() {
   await click("実行内容を確認");
 }
 
+it("Angular の作業範囲を確認画面で示し、許可後にだけ接続する", async () => {
+  const angular = {
+    executable: "/test/bin/ngserver",
+    args: ["--stdio"],
+    language: "typescript",
+    suffix: ".ts",
+    angularProject: "packages/client",
+  };
+  const { invoke } = openEditor({
+    session: "angular-confirmation",
+    path: "packages/client/main.html",
+    replies: { languageServerPrepare: () => ({ ...preview, config: angular }) },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: angular.executable },
+    },
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "引数（JSON 文字列の配列）" }),
+    {
+      target: { value: JSON.stringify(angular.args) },
+    },
+  );
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "Angular Language Service" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "Angular プロジェクトの相対パス" }),
+    {
+      target: { value: angular.angularProject },
+    },
+  );
+  await click("実行内容を確認", form);
+  const confirmation = within(
+    screen.getByRole("dialog", { name: "言語サーバーの起動を確認" }),
+  );
+  expect(confirmation.getByText("packages/client")).toBeTruthy();
+  expect(
+    confirmation.getByText("TypeScript (.ts) / HTML (.html)"),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerPrepare",
+    "angular-confirmation",
+    angular,
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "languageServerStart",
+    "angular-confirmation",
+    preview.token,
+  );
+  await click("標準入出力で起動", confirmation);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerStart",
+    "angular-confirmation",
+    preview.token,
+  );
+});
+
+it("通常の HTML に Angular の操作を表示しない", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  const { invoke } = openEditor({
+    session: "ordinary-html",
+    path: "client/index.html",
+    initialStatus: status,
+    replies: { languageServerSync: () => "unsupported" },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerSync",
+    "ordinary-html",
+    status.id,
+    expect.objectContaining({ path: "client/index.html" }),
+  );
+  expect(
+    screen.getByText(
+      "このファイルを Angular の対象として確認できません。使用元を変更した場合は開き直してください。",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "定義を検索" })).toBeNull();
+});
+
+it("Angular の参照を検索した時点で使用元が失効したら開き直しを案内する", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  openEditor({
+    session: "angular-owner-changed",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: { languageServerQuery: () => ({ kind: "unsupported" }) },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  await click("参照を検索");
+  expect(
+    screen.getByText(/使用元を変更した場合は開き直してください/),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "参照を検索" })).toBeNull();
+});
+
+it("Angular の使用元が失効すると古い診断のマーカーを消す", async () => {
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  let expired = false;
+  const { model } = openEditor({
+    session: "angular-diagnostics-stale",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: {
+      languageServerDiagnostics: () => ({
+        revision: 1,
+        state: expired
+          ? { kind: "unsupported" }
+          : {
+              kind: "results",
+              total: 1,
+              issues: [{ range, message: "Template issue", severity: 1 }],
+            },
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(screen.getByRole("button", { name: /Template issue/ })).toBeTruthy();
+  expired = true;
+  await advance(500);
+  expect(screen.queryByRole("button", { name: /Template issue/ })).toBeNull();
+  expect(
+    screen.getByText(/使用元を変更した場合は開き直してください/),
+  ).toBeTruthy();
+  expect(monaco.markers).toHaveBeenLastCalledWith(
+    model,
+    "grove.languageServer",
+    [],
+  );
+});
+
+it("Angular の照合中に保存した本文をサーバー側で通知対象か判定できる", async () => {
+  const waiting = deferred<string>();
+  const status: ConnectionStatus = {
+    ...connected,
+    config: {
+      ...config,
+      language: "typescript",
+      suffix: ".ts",
+      angularProject: "client",
+    },
+  };
+  const { invoke, saved } = openEditor({
+    session: "angular-save",
+    path: "client/widget.html",
+    initialStatus: status,
+    replies: { languageServerSync: () => waiting.promise },
+  });
+  await click("言語サーバー");
+  await advance(5);
+  expect(
+    screen.getByText("Angular の対象ファイルか確認しています…"),
+  ).toBeTruthy();
+  saved();
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerSaved",
+    "angular-save",
+    status.id,
+    expect.objectContaining({ path: "client/widget.html", version: 1 }),
+  );
+  await act(async () => waiting.resolve("synced"));
+});
+
+it("存在しない Angular プロジェクトを指定すると修正する入力欄を案内する", async () => {
+  openEditor({
+    session: "angular-invalid-project",
+    path: "not-present/widget.html",
+    replies: {
+      languageServerPrepare: () => Promise.reject(new Error("missing project")),
+    },
+  });
+  await click("言語サーバー");
+  await click("言語サーバーを設定");
+  const form = within(
+    screen.getByRole("dialog", { name: "言語サーバーを設定" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "実行ファイルの絶対パス" }),
+    {
+      target: { value: "/test/bin/ngserver" },
+    },
+  );
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "Angular Language Service" }),
+  );
+  fireEvent.change(
+    form.getByRole("textbox", { name: "Angular プロジェクトの相対パス" }),
+    {
+      target: { value: "not-present" },
+    },
+  );
+  await click("実行内容を確認", form);
+  expect(form.getByRole("alert").textContent).toContain(
+    "Angular プロジェクトの相対パスを確認してください",
+  );
+});
+
 it("作業ツリーと実行内容を確認してから起動し、停止後はもう一度確認する", async () => {
   const { invoke, editorPane } = openEditor({ session: "approval" });
   await click("言語サーバー");
