@@ -22,6 +22,7 @@ const service = new Service(join(scratch, "sessions.sqlite"), () => {});
 const browser = await launchChromium();
 const modifier = process.platform === "darwin" ? "Meta" : "Control";
 const screenshots = process.env.GROVE_XPATH_SCREENSHOTS;
+const actionTimeoutMs = 5_000;
 
 try {
   mkdirSync(repository);
@@ -47,7 +48,7 @@ try {
     expireOnXPathReply = false,
   ) {
     const page = await browser.newPage({ viewport: { width, height: 780 } });
-    page.setDefaultTimeout(5_000);
+    page.setDefaultTimeout(actionTimeoutMs);
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
       if (message.text().includes("xpath-private-trace"))
@@ -111,18 +112,34 @@ try {
     await page.keyboard.insertText(text);
   }
 
-  async function assertVisibleInPanel(value: Locator) {
+  async function assertVisibleInPanel(
+    value: Locator,
+    message = "補足を展開したパネルで最初の結果の値を読める",
+  ) {
     await value.waitFor();
     assert.equal(
-      await value.evaluate((element) => {
-        const panel = element.closest('section[aria-label="XPath"]');
-        if (!panel) return false;
-        const bounds = element.getBoundingClientRect();
-        const viewport = panel.getBoundingClientRect();
-        return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
-      }),
+      await value.evaluate(
+        (element, timeoutMs) =>
+          new Promise<boolean>((resolve) => {
+            const observer = new IntersectionObserver(
+              ([entry]) => {
+                if (entry?.intersectionRatio !== 1) return;
+                window.clearTimeout(deadline);
+                observer.disconnect();
+                resolve(true);
+              },
+              { threshold: 1 },
+            );
+            const deadline = window.setTimeout(() => {
+              observer.disconnect();
+              resolve(false);
+            }, timeoutMs);
+            observer.observe(element);
+          }),
+        actionTimeoutMs,
+      ),
       true,
-      "補足を展開したパネルで最初の結果の値を読める",
+      message,
     );
   }
 
@@ -177,6 +194,43 @@ try {
     .waitFor();
   await assertVisibleInPanel(xpath.getByText("二冊目", { exact: true }));
   if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
+
+  await page.setViewportSize({ width: 1280, height: 660 });
+  await expression.fill("//c:item[@id='1']");
+  await expression.press("Enter");
+  for (const text of [
+    "名前空間",
+    "1 件",
+    "/Q{urn:catalog}catalog[1]/Q{urn:catalog}item[1]",
+    "一冊目",
+  ]) {
+    await assertVisibleInPanel(
+      xpath.getByText(text, { exact: true }),
+      `補足を開いて再実行した後に「${text}」が見える`,
+    );
+  }
+  await assertVisibleInPanel(
+    expression,
+    "最初の結果と一緒に式の入力欄が見える",
+  );
+  assert.equal(
+    await expression.evaluate((input) => document.activeElement === input),
+    true,
+  );
+  if (screenshots)
+    await page.screenshot({ path: `${screenshots}-ja-short.png` });
+
+  await expression.fill("//*[");
+  await expression.press("Enter");
+  await assertVisibleInPanel(
+    xpath
+      .getByRole("alert")
+      .getByText("XPath 式を評価できません。式と名前空間を確認してください。", {
+        exact: true,
+      }),
+    "評価の失敗理由が補足を開いた状態でも見える",
+  );
+  await page.setViewportSize({ width: 1280, height: 780 });
 
   const bindings = xpath.getByRole("textbox", {
     name: "接頭辞=URI（1行に1件）",
@@ -263,10 +317,21 @@ try {
 
   await expression.fill("1 to 1000000000");
   await expression.press("Enter");
-  await xpath
-    .getByText("先頭 100 件を表示しています。式を絞り込めます。")
-    .waitFor();
+  const resultLimit = xpath.getByText(
+    "先頭 100 件を表示しています。式を絞り込めます。",
+  );
+  await assertVisibleInPanel(resultLimit, "結果の件数と表示上限が見える");
   assert.equal(await xpath.getByRole("listitem").count(), 100);
+  await resultLimit.click();
+  await page.keyboard.press("End");
+  await assertVisibleInPanel(
+    xpath.getByText("100", { exact: true }),
+    "結果をスクロールすると末尾の値が見える",
+  );
+  await assertVisibleInPanel(
+    expression,
+    "結果をスクロールしても入力欄が見える",
+  );
 
   await expression.fill(
     "count(for $i in 1 to 1000000000 return if ($i mod 2 = 0) then $i else ())",
@@ -331,9 +396,10 @@ try {
     .getByText("/Q{}catalog[1]/Q{}item[1]", { exact: true })
     .waitFor();
   await englishXPath.getByText("1 result", { exact: true }).waitFor();
-  await englishXPath
-    .getByText("Evaluation scope and limits", { exact: true })
-    .click();
+  const scope = englishXPath.getByText("Evaluation scope and limits", {
+    exact: true,
+  });
+  await scope.click();
   await englishXPath
     .getByText("Results display as nodes, text, numbers, or booleans.", {
       exact: false,
@@ -343,6 +409,36 @@ try {
     englishXPath.getByText("保存済み", { exact: true }),
   );
   if (screenshots) await english.screenshot({ path: `${screenshots}-en.png` });
+
+  await scope.click();
+  await english.setViewportSize({ width: 820, height: 660 });
+  await scope.click();
+  await assertVisibleInPanel(scope, "補足を開いても見出しが見える");
+  for (const text of ["1 result", "/Q{}catalog[1]/Q{}item[1]", "保存済み"]) {
+    await assertVisibleInPanel(
+      englishXPath.getByText(text, { exact: true }),
+      `補足を開いたまま「${text}」が見える`,
+    );
+  }
+  if (screenshots)
+    await english.screenshot({ path: `${screenshots}-en-short.png` });
+  await english.keyboard.press("End");
+  await assertVisibleInPanel(
+    englishXPath.getByText('//*[@xml:id="foo"]', { exact: true }),
+    "補足をスクロールすると末尾の例まで読める",
+  );
+  await assertVisibleInPanel(
+    englishXPath.getByText("保存済み", { exact: true }),
+    "補足をスクロールしても結果が見える",
+  );
+  await english.keyboard.press("Home");
+  await assertVisibleInPanel(scope, "補足の先頭に戻ると見出しを操作できる");
+  await scope.click();
+  await englishXPath.getByText('//*[@xml:id="foo"]', { exact: true }).waitFor({
+    state: "hidden",
+  });
+  await english.setViewportSize({ width: 820, height: 780 });
+
   await english.keyboard.press("Shift");
   await english.keyboard.press("Shift");
   await english.getByTestId("search").fill("other.xml");
@@ -358,8 +454,40 @@ try {
     .waitFor();
   await english.getByRole("button", { name: "XPath", exact: true }).click();
   assert.equal(await englishExpression.inputValue(), "");
-  await englishExpression.fill("//item");
-  await englishExpression.press("Enter");
+  await english.keyboard.insertText("//*[");
+  await english.keyboard.press("Tab");
+  const evaluateButton = englishXPath.getByRole("button", { name: "Evaluate" });
+  assert.equal(
+    await evaluateButton.evaluate(
+      (button) => document.activeElement === button,
+    ),
+    true,
+    "Tab で実行ボタンに移動する",
+  );
+  await english.keyboard.press("Enter");
+  await englishXPath
+    .getByRole("alert")
+    .getByText(
+      "Could not evaluate the XPath expression. Check its syntax and namespaces.",
+      { exact: true },
+    )
+    .waitFor();
+  assert.equal(
+    await evaluateButton.evaluate(
+      (button) => document.activeElement === button,
+    ),
+    true,
+    "評価後も実行ボタンにフォーカスが残る",
+  );
+  await english.keyboard.press("Escape");
+  await englishXPath.waitFor({ state: "hidden" });
+  await english
+    .locator(".gc-file-host :focus")
+    .first()
+    .waitFor({ state: "attached" });
+  await english.getByRole("button", { name: "XPath", exact: true }).click();
+  await english.keyboard.insertText("//item");
+  await english.keyboard.press("Enter");
   await englishXPath.getByText("Separate file", { exact: true }).waitFor();
   await english.close();
 
