@@ -8,6 +8,7 @@ const englishDialogs = {
   選択: "Open",
   "未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。":
     "Some results are still in memory. Go back and save them before quitting. Once you quit, you won’t be able to retry.",
+  "先に Vite プレビューを停止してください。": "Stop the Vite preview first.",
   "実行中のタスクを中断して終了しますか？": "Stop running tasks and quit?",
   "実行結果を保存せずに終了しますか？": "Quit without saving results?",
   中断して終了: "Stop and quit",
@@ -24,6 +25,8 @@ const englishDialogs = {
   保存を再試行: "Retry save",
   "Java のプロセスグループが終了したか確認できませんでした。":
     "Could not verify that the Java process group exited.",
+  "Vite のプロセスグループが終了したか確認できませんでした。":
+    "Could not verify that the Vite process group exited.",
   終了を再確認: "Check exit again",
   確認せずに終了: "Quit without verification",
 } as const;
