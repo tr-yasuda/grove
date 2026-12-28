@@ -4,6 +4,12 @@ const englishDialogs = {
   作業に戻る: "Keep working",
   保存せずに離れる: "Leave without saving",
   "Git リポジトリを選択": "Choose a Git repository",
+  "Spring プロジェクトの親フォルダーを選択":
+    "Choose a parent folder for the Spring project",
+  "Spring プロジェクトの作成結果を確認してから終了してください。":
+    "Wait for the Spring project result before quitting.",
+  "Spring プロジェクトを作成中です。画面を再読み込みして、作成結果を確認してください。":
+    "Spring project creation is in progress. Reload the window to check the result.",
   "JFR 記録を選択": "Choose a JFR recording",
   選択: "Open",
   "未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。":
