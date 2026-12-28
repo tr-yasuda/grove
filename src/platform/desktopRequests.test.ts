@@ -125,6 +125,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     choose: [false],
     pluginCatalog: ["file:///catalog.json"],
     list: [""],
+    composeConfig: [
+      sessionId,
+      crypto.randomUUID(),
+      { files: ["../outside.yaml"], profiles: [] },
+    ],
     composeStatus: [sessionId, "not-a-request-id"],
     composeCancel: [sessionId],
     composeLogs: [
