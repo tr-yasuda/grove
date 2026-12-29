@@ -46,6 +46,8 @@ export async function runKotlinPsi(
       "java",
       [
         "-Xmx512m",
+        // Each JVM handles one PSI request, so C1 avoids profiling and C2 startup costs.
+        "-XX:TieredStopAtLevel=1",
         "-Dfile.encoding=UTF-8",
         "-Djava.awt.headless=true",
         "-cp",

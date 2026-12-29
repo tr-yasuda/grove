@@ -190,6 +190,7 @@ assert.equal(request.toString("utf8", 8, 8 + size), "val a = 42");
 assert.equal(request.toString("utf8", 8 + size), "42");
 assert.deepEqual(process.argv.slice(2), [
   "-Xmx512m",
+  "-XX:TieredStopAtLevel=1",
   "-Dfile.encoding=UTF-8",
   "-Djava.awt.headless=true",
   "-cp",
