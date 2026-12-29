@@ -23,7 +23,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
-| Tomcat                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Tomcat                                        | 中核・部分対応 | ローカル WAR を Tomcat 10.1 で起動・停止             |
 | XPathView                                     | 中核・部分対応 | [編集中の XML を XPath で検索](editor.md)            |
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.deadlock.scsyntax                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -116,7 +116,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring.mvc                       | 中核・部分対応 | Java のマッピング候補から HTTP 下書きを作成          |
 | com.intellij.spring.security                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.structuralSearch                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.structuralSearch                 | 中核・部分対応 | [Java の式を構文で検索・置換](java.md)               |
 | com.intellij.structureView                    | 中核・部分対応 | ファイル構造から移動、JS・TS の階層表示              |
 | com.intellij.stylelint                        | 中核・部分対応 | [未保存の CSS を検査](editor.md)                     |
 | com.intellij.swagger                          | 中核・部分対応 | [OpenAPI から HTTP の下書きを作成](editor.md)        |
@@ -157,7 +157,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
-| org.jetbrains.java.decompiler                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.java.decompiler                 | 中核・部分対応 | [Vineflower で Java の復元結果を読む](java.md)       |
 | org.jetbrains.kotlin                          | 中核・部分対応 | 未保存の .kt を kotlinc で単体検査し、診断位置に移動 |
 | org.jetbrains.plugins.docker.gateway          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |

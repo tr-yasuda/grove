@@ -120,12 +120,11 @@ it("表示中のデータベースを更新しても同じ表示を保ち、後�
   });
 });
 
-it("デコードに失敗した画像だけを読み直し、Java クラスは専用の読み込みを使う", async () => {
+it("デコードに失敗した画像だけを読み直し、専用画面の Java クラスをテキストとして読まない", async () => {
   const invoke = vi
     .fn()
     .mockResolvedValueOnce("data:image/png;base64,old")
-    .mockResolvedValueOnce("data:image/png;base64,new")
-    .mockResolvedValueOnce("class Example");
+    .mockResolvedValueOnce("data:image/png;base64,new");
   const { result, select, opened } = previewWorkspace(invoke, "icon.PNG");
   await waitFor(() =>
     expect(result.current.preview?.after).toBe("data:image/png;base64,old"),
@@ -137,18 +136,29 @@ it("デコードに失敗した画像だけを読み直し、Java クラスは�
   expect(result.current.warning).toBe("");
   act(() => result.current.setWarning("別ファイルへ移動する前の警告"));
   select("Example.CLASS");
-  await waitFor(() =>
-    expect(result.current.preview?.after).toBe("class Example"),
-  );
+  expect(result.current.preview?.key).not.toBe(result.current.key);
   expect(result.current.warning).toBe("");
   expect(result.current.compiled).toBe(true);
   expect(result.current.isImage).toBe(false);
   expect(invoke.mock.calls).toEqual([
     ["image", "session", "icon.PNG"],
     ["image", "session", "icon.PNG"],
-    ["bytecode", "session", "Example.CLASS"],
   ]);
 });
+
+it.each(["Sample.class", "library.jar"])(
+  "%s を文字コード指定や通常テキストの読み込みに渡さず再読み込みする",
+  (path) => {
+    const invoke = vi.fn();
+    const { result } = previewWorkspace(invoke, path);
+    expect(result.current.canChooseEncoding).toBe(false);
+    expect(result.current.openWithEncoding).toBeUndefined();
+    const key = result.current.key;
+    act(() => result.current.reloadPreview(undefined, "shift_jis"));
+    expect(result.current.key).not.toBe(key);
+    expect(invoke).not.toHaveBeenCalled();
+  },
+);
 
 it("ファイル選択前は読み込まず、ファイルが開けない場合は選択を保って再試行できる", async () => {
   const invoke = vi
