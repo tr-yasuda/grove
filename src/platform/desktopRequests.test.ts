@@ -438,6 +438,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     indentation: [sessionId, ".git/index"],
     image: [sessionId, false],
     bytecode: [sessionId, []],
+    cancelJavaBinaryView: [sessionId, "invalid request"],
+    javaBinaryView: [
+      sessionId,
+      "library.jar",
+      {
+        mode: "source",
+        archive: { entry: "Sample.class", archiveVersion: "invalid version" },
+      },
+      sessionId,
+    ],
     prepareJavaRun: [
       sessionId,
       "Example.java",

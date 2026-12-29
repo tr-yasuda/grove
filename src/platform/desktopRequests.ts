@@ -1,3 +1,4 @@
+import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
 import { springProjectRequest } from "../modules/springInitializr/request.ts";
 import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
@@ -346,6 +347,13 @@ const requestSchemas = {
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
+  javaBinaryView: z.tuple([
+    sessionId,
+    checkoutPath,
+    javaBinaryRequest,
+    z.uuid(),
+  ]),
+  cancelJavaBinaryView: z.tuple([sessionId, z.uuid()]),
   lombokSource: z.tuple([
     sessionId,
     checkoutPath.refine(
