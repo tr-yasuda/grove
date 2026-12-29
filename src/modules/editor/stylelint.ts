@@ -215,7 +215,7 @@ export class StylelintChecks extends EditorLintChecks<
 > {
   constructor(store: Store, isBusy: (id: string) => boolean) {
     super(store, isBusy, {
-      supported: (path) => /\.css$/i.test(path),
+      supported: (path) => /\.(?:css|pcss|postcss)$/i.test(path),
       executable: findExecutable,
       configuration: findConfiguration,
       run: runStylelintProcess,
