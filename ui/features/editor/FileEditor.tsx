@@ -66,6 +66,7 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
+import { useCustomMediaNavigation } from "./CustomMediaNavigation.tsx";
 import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import {
   JavaCodePatternPanel,
@@ -1007,6 +1008,16 @@ export function FileEditor(props: FileEditorProps) {
     },
     [],
   );
+  const customMedia = useCustomMediaNavigation(
+    props.session,
+    path,
+    editable &&
+      !checkingDraft &&
+      !busy &&
+      /\.(?:css|pcss|postcss)$/i.test(path),
+    editing,
+    jumpToLocation,
+  );
   useLayoutEffect(() => {
     if (location) {
       clearSymbols();
@@ -1327,6 +1338,7 @@ export function FileEditor(props: FileEditorProps) {
                 {htmlStyle.toolbar}
               </FileAction>
               {htmlRegistrations.toolbar}
+              {customMedia.toolbar}
             </>
           )}
         </FileActionGroup>
@@ -1921,6 +1933,7 @@ export function FileEditor(props: FileEditorProps) {
       {thymeleaf.panel}
       {htmlStyle.panel}
       {htmlRegistrations.panel}
+      {customMedia.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (
