@@ -159,6 +159,12 @@ const reviewComment = commentSchema
       note.start > 0 && note.end >= note.start && note.text.trim().length > 0,
   );
 
+const javaHttpSourceRequest = z.tuple([
+  z.uuid(),
+  z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
+  javaSourceName,
+]);
+
 // Every operation, including methods with no arguments, needs an exact
 // envelope. Authorization, ownership and size limits remain in the handlers.
 const requestSchemas = {
@@ -446,24 +452,14 @@ const requestSchemas = {
   javaCodePattern: z.tuple([z.uuid(), javaSourceName, javaCodePatternQuery]),
   cancelJavaCodePattern: z.tuple([z.uuid()]),
   cancelJavaFileStructure: z.tuple([z.uuid()]),
-  springMvcEndpoints: z.tuple([
-    z.uuid(),
-    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
-    javaSourceName,
-  ]),
+  springMvcEndpoints: javaHttpSourceRequest,
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
-  openFeignEndpoints: z.tuple([
-    z.uuid(),
-    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
-    javaSourceName,
-  ]),
+  openFeignEndpoints: javaHttpSourceRequest,
   cancelOpenFeignEndpoints: z.tuple([z.uuid()]),
-  jakartaRestEndpoints: z.tuple([
-    z.uuid(),
-    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
-    javaSourceName,
-  ]),
+  jakartaRestEndpoints: javaHttpSourceRequest,
   cancelJakartaRestEndpoints: z.tuple([z.uuid()]),
+  micronautHttpEndpoints: javaHttpSourceRequest,
+  cancelMicronautHttpEndpoints: z.tuple([z.uuid()]),
   springKafkaTopics: z.tuple([
     sessionId,
     checkoutPath.refine((path) => path.endsWith(".java")),

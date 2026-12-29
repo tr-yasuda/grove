@@ -9,6 +9,7 @@ import {
 } from "react";
 import type {
   JakartaRestCheckResult,
+  MicronautHttpCheckResult,
   OpenFeignCheckResult,
   SpringMvcCheckResult,
 } from "../../../src/modules/java/javaHttpChecks.ts";
@@ -44,11 +45,42 @@ const sources = {
         "No client methods can be drafted. Check the explicit FeignClient and mapping imports and paths.",
       ),
   },
+  micronaut: {
+    inspect: "micronautHttpEndpoints",
+    cancel: "cancelMicronautHttpEndpoints",
+    names: ["Micronaut の HTTP 下書き", "Micronaut HTTP drafts"],
+    compact: "Micronaut",
+    tooMany: () =>
+      tr(
+        "照合できるルートの URI は 256 件までです。",
+        "At most 256 route URIs can be checked.",
+      ),
+    baseHint: () =>
+      tr(
+        "実際のポートと micronaut.server.context-path のパスを含めます。",
+        "Include the actual port and the micronaut.server.context-path prefix.",
+      ),
+    empty: () =>
+      tr(
+        "下書きにできる宣言が見つかりません。Micronaut の明示インポートとパスの指定を確認してください。",
+        "No declarations can be drafted. Check the explicit Micronaut imports and paths.",
+      ),
+  },
   jakartaRest: {
     inspect: "jakartaRestEndpoints",
     cancel: "cancelJakartaRestEndpoints",
     names: ["Jakarta REST の HTTP 下書き", "Jakarta REST HTTP drafts"],
     compact: "Jakarta REST",
+    tooMany: () =>
+      tr(
+        "下書きにできるか調べる宣言は 256 件までです。",
+        "At most 256 declarations can be checked for drafts.",
+      ),
+    baseHint: () =>
+      tr(
+        "ポートと配備先のパスを含めます。処理先の宣言はサーバーが決めます。",
+        "Include the port and deployment path. The server chooses the handler.",
+      ),
     empty: () =>
       tr(
         "下書きにできる宣言が見つかりません。jakarta.ws.rs の明示インポートと公開メソッド、@Path を確認してください。役割を判定できないメソッド注釈がある場合は .http に直接記述できます。",
@@ -57,6 +89,12 @@ const sources = {
   },
 } as const;
 type Source = keyof typeof sources;
+const sourceOrder = [
+  "mvc",
+  "openFeign",
+  "jakartaRest",
+  "micronaut",
+] as const satisfies readonly Source[];
 function sourceTitle(source: Source) {
   const [ja, en] = sources[source].names;
   return tr(ja, en);
@@ -101,6 +139,7 @@ type Inspection = {
 };
 type State =
   | JakartaRestCheckResult
+  | MicronautHttpCheckResult
   | SpringMvcCheckResult
   | OpenFeignCheckResult
   | { kind: "loading" | "failed" };
@@ -230,11 +269,13 @@ export function useJavaHttpDrafts(
 
   if (!offered) return {};
   const title = openPanel && sourceTitle(openPanel.source);
+  const activeSource = openPanel && sources[openPanel.source];
   const state = openPanel?.state;
   const feign = openPanel?.source === "openFeign";
   const jakartaRest = openPanel?.source === "jakartaRest";
+  const scrollable = jakartaRest || openPanel?.source === "micronaut";
   return {
-    toolbar: (["mvc", "openFeign", "jakartaRest"] as const).map((source) => {
+    toolbar: sourceOrder.map((source) => {
       const action = sources[source];
       const label = sourceTitle(source);
       return (
@@ -267,7 +308,7 @@ export function useJavaHttpDrafts(
         aria-label={title}
         tabIndex={-1}
         ref={panel}
-        className={`${editorPanel} @container max-h-[62%]! focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#84ba96] ${jakartaRest ? "flex flex-col overflow-hidden!" : ""}`}
+        className={`${editorPanel} @container max-h-[62%]! focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#84ba96] ${scrollable ? "flex flex-col overflow-hidden!" : ""}`}
       >
         <div className="mb-2 flex flex-none items-center justify-between gap-2">
           <h2 className="m-0 text-[13px] font-semibold text-[#dceae2]">
@@ -281,7 +322,7 @@ export function useJavaHttpDrafts(
             {tr("閉じる", "Close")}
           </button>
         </div>
-        <div className={jakartaRest ? "min-h-0 overflow-auto" : "contents"}>
+        <div className={scrollable ? "min-h-0 overflow-auto" : "contents"}>
           {state.kind === "loading" && (
             <output>
               {tr("宣言を調べています…", "Reading declarations…")}
@@ -293,12 +334,10 @@ export function useJavaHttpDrafts(
             ) : (
               <RequestDraftForm
                 key={openPanel?.source}
+                fitDraftToContent={openPanel.source === "micronaut"}
                 baseHint={
-                  jakartaRest
-                    ? tr(
-                        "ポートと配備先のパスを含めます。処理先の宣言はサーバーが決めます。",
-                        "Include the port and deployment path. The server chooses the handler.",
-                      )
+                  activeSource && "baseHint" in activeSource
+                    ? activeSource.baseHint()
                     : undefined
                 }
                 label={
@@ -338,6 +377,10 @@ export function useJavaHttpDrafts(
                       method,
                       path,
                       parameters,
+                      overlappingPaths:
+                        "overlappingPaths" in endpoint
+                          ? endpoint.overlappingPaths
+                          : undefined,
                       expansion:
                         "declaration" in endpoint
                           ? "jakartaRest"
@@ -368,11 +411,8 @@ export function useJavaHttpDrafts(
           )}
           {state.kind === "tooMany" && (
             <p role="alert" className="m-0">
-              {jakartaRest
-                ? tr(
-                    "下書きにできるか調べる宣言は 256 件までです。",
-                    "At most 256 declarations can be checked for drafts.",
-                  )
+              {activeSource && "tooMany" in activeSource
+                ? activeSource.tooMany()
                 : tr(
                     "エンドポイントは 256 件まで表示できます。",
                     "The panel supports up to 256 endpoints.",

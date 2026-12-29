@@ -143,3 +143,18 @@ test("OpenFeign の空のパスを接続先のパスに追加せず、明示ル�
     "GET http://localhost:4040/",
   );
 });
+
+test("別の変数付きルートにも届く値で Micronaut の下書きを作らない", () => {
+  const target: RequestDraftTarget = {
+    method: "GET",
+    path: "/orders/{id}/view",
+    parameters: [{ name: "id", location: "path", type: "string" }],
+    overlappingPaths: ["/orders/latest/{action}"],
+  };
+  expect(
+    httpDraft(target, "http://localhost:4040/api", ["latest"]),
+  ).toBeUndefined();
+  expect(httpDraft(target, "http://localhost:4040/api", ["42"])).toBe(
+    "GET http://localhost:4040/api/orders/42/view",
+  );
+});

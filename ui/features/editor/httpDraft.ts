@@ -12,6 +12,7 @@ export type RequestDraftTarget = {
   path: string;
   parameters?: readonly RequestDraftParameter[];
   expansion?: "openFeign" | "jakartaRest";
+  overlappingPaths?: readonly string[];
 };
 
 const LOOPBACK_BASE =
@@ -56,11 +57,39 @@ function validInput(type: RequestDraftParameter["type"], value: string) {
   }
 }
 
+function matchesOtherPath(path: string, templates: readonly string[]) {
+  const pathSegments = path.split("/");
+  return templates.some((template) => {
+    const templateSegments = template.split("/");
+    return (
+      templateSegments.length === pathSegments.length &&
+      templateSegments.every(
+        (segment, index) =>
+          segment.startsWith("{") || segment === pathSegments[index],
+      )
+    );
+  });
+}
+
+type HttpDraftPreview =
+  | { kind: "ready"; draft: string }
+  | { kind: "overlappingPath" }
+  | undefined;
+
 export function httpDraft(
   operation: RequestDraftTarget,
   base: string,
   values: readonly (string | undefined)[] = [],
 ) {
+  const preview = inspectHttpDraft(operation, base, values);
+  return preview?.kind === "ready" ? preview.draft : undefined;
+}
+
+export function inspectHttpDraft(
+  operation: RequestDraftTarget,
+  base: string,
+  values: readonly (string | undefined)[] = [],
+): HttpDraftPreview {
   if (
     !operation.parameters ||
     !LOOPBACK_BASE.test(base) ||
@@ -108,9 +137,17 @@ export function httpDraft(
   )
     return undefined;
 
+  if (
+    operation.overlappingPaths &&
+    matchesOtherPath(path, operation.overlappingPaths)
+  )
+    return { kind: "overlappingPath" };
+
   const target = new URL(
     server.origin + server.pathname.replace(/\/$/, "") + path,
   );
   const draft = `${operation.method} ${target.href}${query.length ? `?${query.join("&")}` : ""}`;
-  return draft.length <= MAX_HTTP_DRAFT_BYTES ? draft : undefined;
+  return draft.length <= MAX_HTTP_DRAFT_BYTES
+    ? { kind: "ready", draft }
+    : undefined;
 }

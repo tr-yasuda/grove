@@ -1,14 +1,17 @@
 import {
   jakartaRestEndpoints,
+  micronautHttpEndpoints,
   openFeignEndpoints,
   springMvcEndpoints,
 } from "./java.ts";
 import type { JakartaRestResult } from "./jakartaRestParser.ts";
+import type { MicronautHttpResult } from "./micronautHttpParser.ts";
 import type { SpringMvcResult } from "./springMvcParser.ts";
 
 const MAX_CONCURRENT_JAVA_HTTP_CHECKS = 2;
 type UnavailableCheck = { kind: "busy" | "cancelled" };
 export type JakartaRestCheckResult = JakartaRestResult | UnavailableCheck;
+export type MicronautHttpCheckResult = MicronautHttpResult | UnavailableCheck;
 export type SpringMvcCheckResult = SpringMvcResult | UnavailableCheck;
 export type OpenFeignCheckResult =
   | Awaited<ReturnType<typeof openFeignEndpoints>>
@@ -47,6 +50,15 @@ export class JavaHttpChecks {
       this.start(requestId, (signal) =>
         jakartaRestEndpoints(text, fileName, signal),
       ),
+    micronautHttpEndpoints: (
+      requestId: string,
+      text: string,
+      fileName: string,
+    ): Promise<MicronautHttpCheckResult> =>
+      this.start(requestId, (signal) =>
+        micronautHttpEndpoints(text, fileName, signal),
+      ),
+    cancelMicronautHttpEndpoints: (requestId: string) => this.cancel(requestId),
     cancelJakartaRestEndpoints: (requestId: string) => this.cancel(requestId),
     cancelSpringMvcEndpoints: (requestId: string) => this.cancel(requestId),
     cancelOpenFeignEndpoints: (requestId: string) => this.cancel(requestId),
