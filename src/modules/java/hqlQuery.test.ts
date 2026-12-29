@@ -3,6 +3,9 @@ import { singleRootHql } from "./hqlQuery.ts";
 
 it.each([
   ["from CatalogBook", []],
+  ["from CatalogBook where limit > 0 and where.title = :title", []],
+  ["from CatalogBook where where is not null and where.title = :title", []],
+  ["from CatalogBook where select = 1 and where.title = :title", []],
   ["from CatalogBook as b", []],
   ["select b.title FROM CatalogBook b where b.title = :pattern", ["title"]],
   [

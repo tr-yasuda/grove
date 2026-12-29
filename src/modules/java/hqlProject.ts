@@ -69,7 +69,9 @@ function hqlDeclarations(output: string, sources: readonly JpaSource[]) {
   const [header, ...rows] = output.replace(/\r?\n$/u, "").split(/\r?\n/u);
   if (header !== "hql")
     return {
-      kind: z.enum(["syntax", "hqlIncomplete", "hqlTooMany"]).parse(header),
+      kind: z
+        .enum(["syntax", "hqlIncomplete", "hqlUnknownEntityName", "hqlTooMany"])
+        .parse(header),
     };
 
   const entities = new Map<string, Declaration[]>();

@@ -2,6 +2,7 @@ export const hqlJavaScan = String.raw`
 class HqlJavaScan {
   static final String HIBERNATE = "org.hibernate.annotations.";
   static final String JPA = JpaSourceScan.JPA;
+  static final String UNRESOLVED_ENTITY_NAME = "unresolvedEntityName";
   enum AnnotationMatch { EXACT, POSSIBLE, NONE }
 
   static final Map<String, String> API = Map.ofEntries(
@@ -38,8 +39,9 @@ class HqlJavaScan {
         int index = support.indices.get(unit.getSourceFile().toUri());
         if (index == active) {
           for (var annotation : tree.getModifiers().getAnnotations()) {
-            if (annotationMatch(annotation, unit, HIBERNATE + "NamedQuery", support) != AnnotationMatch.EXACT &&
-                annotationMatch(annotation, unit, JPA + "NamedQuery", support) != AnnotationMatch.EXACT) continue;
+            if (support.invalid(unit, annotation) ||
+                (annotationMatch(annotation, unit, HIBERNATE + "NamedQuery", support) != AnnotationMatch.EXACT &&
+                 annotationMatch(annotation, unit, JPA + "NamedQuery", support) != AnnotationMatch.EXACT)) continue;
             var name = literal(annotation, "name");
             var query = literal(annotation, "query");
             long line = support.line(unit, annotation);
@@ -59,6 +61,10 @@ class HqlJavaScan {
       System.out.println("hqlTooMany");
       return;
     }
+    if (models.contains(UNRESOLVED_ENTITY_NAME)) {
+      System.out.println("hqlUnknownEntityName");
+      return;
+    }
     System.out.println("hql");
     queries.forEach(System.out::println);
     models.forEach(System.out::println);
@@ -73,17 +79,19 @@ class HqlJavaScan {
     var match = annotationMatch(annotation, unit, JPA + "Entity", support);
     if (match == AnnotationMatch.NONE) return;
     var name = support.value(entity);
-    if (name != null && !(name instanceof String)) return;
+    if (support.invalid(unit, annotation) || (name != null && !(name instanceof String))) {
+      models.add(UNRESOLVED_ENTITY_NAME);
+      return;
+    }
     var declared = name instanceof String text && !text.isEmpty() ? text : type.getSimpleName().toString();
     var encodedEntity = JpaSourceScan.encoded(declared);
-    if (match == AnnotationMatch.POSSIBLE) {
+    var line = typeLine(tree, unit, support.projectSources.get(index), support);
+    if (match == AnnotationMatch.POSSIBLE || line < 1) {
       models.add("possibleEntity\t" + encodedEntity);
       return;
     }
-    var line = typeLine(tree, unit, support.projectSources.get(index), support);
-    if (line < 1) return;
     models.add("entity\t" + index + "\t" + line + "\t" + encodedEntity);
-    for (var field : support.findPersistentFields(type).entrySet()) {
+    for (var field : support.findPersistentFields(type, Comparator.naturalOrder()).entrySet()) {
       models.add("attribute\t" + index + "\t" + field.getValue().line() + "\t" +
           encodedEntity + "\t" + JpaSourceScan.encoded(field.getKey()));
     }
@@ -161,7 +169,7 @@ class HqlJavaScan {
       String qualified, JpaSourceScan.Scanner support) {
     var name = declaration.getAnnotationType();
     var annotationType = support.trees.getElement(TreePath.getPath(unit, name));
-    if (!support.isApiAnnotation(annotationType, qualified) || support.invalid(unit, declaration) ||
+    if (!support.isApiAnnotation(annotationType, qualified) ||
         support.usesUnresolvedImport(unit, name)) return AnnotationMatch.NONE;
     if (name instanceof IdentifierTree && support.importErrors(unit).wildcard() &&
         unit.getImports().stream().noneMatch(declared -> !declared.isStatic() &&
@@ -188,7 +196,10 @@ class HqlJavaScan {
     long start = Math.max(positions.getStartPosition(unit, type), positions.getEndPosition(unit, type.getModifiers()));
     if (start < 0 || start >= source.length()) return 0;
     int offset = JavaFieldPosition.nextToken(source, (int) start);
-    return offset < 0 || offset >= source.length() ? 0 : unit.getLineMap().getLineNumber(offset);
+    // Unicode escapes can change comment boundaries before Javac finds the class.
+    if (offset < 0 || offset >= source.length() || source.startsWith("\\u", offset) ||
+        source.substring((int) start, offset).contains("\\u")) return 0;
+    return unit.getLineMap().getLineNumber(offset);
   }
 }
 `;

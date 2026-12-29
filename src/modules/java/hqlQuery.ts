@@ -86,11 +86,14 @@ function parseRoot(tokens: string[], index: number) {
   const explicitAlias = tokens[index]?.toLowerCase() === "as";
   if (explicitAlias) index++;
   const next = tokens[index];
+  // 「where limit > 0」の limit は属性でもあるため、句の名前が続くだけでは別名と確定できない。
+  const qualifiedAfterClause =
+    startsClause(tokens, index + 1) &&
+    tokens[index + 2] === next &&
+    tokens[index + 3] === ".";
   const alias =
     isIdentifier(next) &&
-    (explicitAlias ||
-      !startsClause(tokens, index) ||
-      startsClause(tokens, index + 1))
+    (explicitAlias || !startsClause(tokens, index) || qualifiedAfterClause)
       ? next
       : undefined;
   if (explicitAlias && !alias) return undefined;

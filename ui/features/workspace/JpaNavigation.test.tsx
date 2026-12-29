@@ -958,3 +958,21 @@ it("名前付き HQL の宣言先が見つからない場合に候補の範囲�
   ).toContain("依存 JAR や XML のマッピングは確認していません。");
   expectCurrentFile(path, java);
 });
+
+it("エンティティ名が未解決なら宣言候補を出さず名前の定義場所を案内する", async () => {
+  const path = "catalog/src/main/java/BookQueries.java";
+  await openFile(path, java, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchHqlDeclarations")
+      return { kind: "hqlUnknownEntityName" };
+    throw Error(operation);
+  });
+  click(title);
+  click("名前付き HQL の宣言先を調べる");
+  expect(
+    (await declarationPanel().findByText(/@Entity の name を確認できません/u))
+      .textContent,
+  ).toContain("src/main/java");
+  expectCurrentFile(path, java);
+});

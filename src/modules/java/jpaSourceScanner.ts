@@ -234,7 +234,7 @@ class JpaSourceScan {
       if (invalid(methodUnit, node) || usesUnresolvedImport(methodUnit, node)) return null;
       var entity = returnedEntity(method.getReturnType());
       if (entity == null) return null;
-      var fields = entityFields.computeIfAbsent(entity, this::findPersistentFields);
+      var fields = entityFields.computeIfAbsent(entity, type -> findPersistentFields(type, String.CASE_INSENSITIVE_ORDER));
       if (fields.isEmpty()) return null;
       long methodLine = line(methodUnit, node.getReturnType());
       if (methodLine < 1) return null;
@@ -253,7 +253,7 @@ class JpaSourceScan {
       return null;
     }
 
-    Map<String, Field> findPersistentFields(TypeElement entity) {
+    Map<String, Field> findPersistentFields(TypeElement entity, Comparator<String> nameOrder) {
       var entityPath = trees.getPath(entity);
       if (entityPath == null || !(entityPath.getLeaf() instanceof ClassTree entityTree)) return Map.of();
       var unit = entityPath.getCompilationUnit();
@@ -261,8 +261,8 @@ class JpaSourceScan {
       if (index == null || !canInspectDirectAttributes(entity, entityPath) || !fieldAccess(entity, unit)) return Map.of();
 
       var fields = new HashMap<String, Field>();
-      var namesIgnoringCase = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-      var ambiguousNames = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+      var seenNames = new TreeSet<String>(nameOrder);
+      var ambiguousNames = new TreeSet<String>(nameOrder);
       var positions = trees.getSourcePositions();
       VariableTree previous = null;
       for (var member : entityTree.getMembers()) {
@@ -272,7 +272,7 @@ class JpaSourceScan {
         if (!(trees.getElement(new TreePath(entityPath, declaration)) instanceof VariableElement field) ||
             !persistentField(field)) continue;
         String name = field.getSimpleName().toString();
-        if (!namesIgnoringCase.add(name)) ambiguousNames.add(name);
+        if (!seenNames.add(name)) ambiguousNames.add(name);
         if (offset < 0 || invalid(unit, declaration) || usesUnresolvedImport(unit, declaration)) continue;
         long line = unit.getLineMap().getLineNumber(Math.max(offset, positions.getStartPosition(unit, declaration.getType())));
         fields.put(name, new Field(field, index, line));

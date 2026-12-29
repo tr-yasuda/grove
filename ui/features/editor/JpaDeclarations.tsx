@@ -610,6 +610,11 @@ function message(
         "作業ツリー内に対象ディレクトリが見つかりません。",
         "The directory was not found in this worktree.",
       );
+    case "hqlUnknownEntityName":
+      return tr(
+        "@Entity の name を確認できません。同じモジュールの src/main/java で名前の定義を確認して再検索してください。",
+        "Could not resolve an @Entity name. Check its definition in this module’s src/main/java, then search again.",
+      );
     case "hqlIncomplete":
     case "jakartaFindIncomplete":
       return tr(
