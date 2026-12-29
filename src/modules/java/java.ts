@@ -24,6 +24,12 @@ import {
   type JavaCodePatternQuery,
   type JavaCodePatternResult,
 } from "./javaCodePatternContract.ts";
+import {
+  javaBundleReferenceParser,
+  MAX_JAVA_BUNDLE_SOURCE_BYTES,
+  readJavaBundleLiteral,
+  type JavaBundleLiteral,
+} from "./javaBundleReferenceParser.ts";
 import { javaCodePatternParser } from "./javaCodePatternParser.ts";
 import {
   readSpringRepositoryUnit,
@@ -62,7 +68,8 @@ type JavaParseMode =
   | "code-pattern"
   | "fxml"
   | "spring-repository"
-  | "spring-modulith";
+  | "spring-modulith"
+  | "bundle-reference";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -104,6 +111,12 @@ const inspectStructure = String.raw`
         new JavaStructureParser(unit, Trees.instance(task).getSourcePositions(), source.length()).printDeclarations();
       }
 `;
+const inspectBundleReference = String.raw`
+      ${rejectSyntaxErrors}
+      var offset = Integer.parseInt(Files.readString(Path.of("Offset.txt")));
+      task.analyze();
+      for (var unit : units) new JavaBundleReferenceParser(unit, task, offset).printReference();
+`;
 const inspectCodePattern = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
         System.out.println("source-syntax");
@@ -140,14 +153,16 @@ const inspectJava = {
   "spring-modulith": inspectSpringModulith,
   structure: inspectStructure,
   "code-pattern": inspectCodePattern,
+  "bundle-reference": inspectBundleReference,
 };
 
 function parser(mode: JavaParseMode) {
-  // javac folds constant String concatenation during parse() by default, which
-  // hides boundaries used by structural search and makes nonliteral annotation
-  // arguments indistinguishable from source literals.
+  // javac の文字列連結の定数畳み込みで、構文検索の範囲や、注釈の引数・翻訳キーが
+  // 単一のリテラルかどうかの区別が失われる。
   const preserveStringExpressions =
-    mode === "code-pattern" || mode === "spring-modulith"
+    mode === "code-pattern" ||
+    mode === "spring-modulith" ||
+    mode === "bundle-reference"
       ? ', "-XDallowStringFolding=false"'
       : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
@@ -166,6 +181,7 @@ function parser(mode: JavaParseMode) {
   return String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
+${mode === "bundle-reference" ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
 import javax.tools.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -220,6 +236,7 @@ ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
 ${mode === "code-pattern" ? javaCodePatternParser : ""}
+${mode === "bundle-reference" ? javaBundleReferenceParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
 ${mode === "spring-repository" ? springRepositoryParser : ""}
 ${mode === "spring-modulith" ? springModulithParser : ""}
@@ -363,7 +380,11 @@ async function parseJava(
     await stage?.(dir);
     signal?.throwIfAborted();
     const args = ["GroveParser.java", locale, mode];
-    if (mode !== "structure" && mode !== "code-pattern")
+    if (
+      mode !== "structure" &&
+      mode !== "code-pattern" &&
+      mode !== "bundle-reference"
+    )
       return runJavaAnalysis(dir, args, signal);
 
     try {
@@ -542,6 +563,36 @@ export async function javaFileStructure(
     return readJavaStructure(output, text.length);
   } catch (error) {
     if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    throw error;
+  }
+}
+
+export async function inspectJavaBundleLiteral(
+  text: string,
+  fileName: string,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<JavaBundleLiteral> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_JAVA_BUNDLE_SOURCE_BYTES)
+    return { kind: "limit" };
+  try {
+    return readJavaBundleLiteral(
+      await parseJava(
+        text,
+        name,
+        "en",
+        "bundle-reference",
+        signal,
+        async (directory) => {
+          await writeFile(join(directory, "Offset.txt"), String(offset));
+        },
+      ),
+    );
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    if (error instanceof JavaProcessFailed)
+      throw Error("Java の翻訳参照を解析できませんでした。");
     throw error;
   }
 }
