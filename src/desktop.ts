@@ -108,7 +108,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.resetJavaRunRequests();
     service.tomcatWars.resetRequests();
     service.cancelLombokSources();
-    service.cancelSpringHttpChecks();
+    service.cancelJavaHttpChecks();
     service.cancelSpringKafkaTopics();
     service.cancelFxmlInspections();
     service.cancelJpaInspections();
@@ -118,6 +118,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelJfrAnalysis();
     service.cancelKubernetesReads();
     service.cancelPrettierFormats();
+    service.cancelShfmtFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
     void service.resetHttpMocks();
@@ -332,6 +333,12 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
       ...pendingMutations,
     ]).then(async () => {
       const processExitChecks = [
+        {
+          pending: () => service.hasActiveNodeRuns,
+          message:
+            "スクリプトのプロセスグループが終了したか確認できませんでした。",
+          retry: () => service.retryScriptRunShutdown(),
+        },
         {
           pending: () => service.hasUnconfirmedJavaExit,
           message: "Java のプロセスグループが終了したか確認できませんでした。",

@@ -1016,3 +1016,69 @@ it("pnpm の検索中に Worker が停止すると、古い結果を捨てて読
   });
   expect(model.getValue()).toBe(lockfile);
 });
+
+it.each([
+  { stage: "確認", kind: "unavailable", message: /Grove の起動時の PATH/ },
+  {
+    stage: "確認",
+    kind: "configuration",
+    message: /\.editorconfig を確認できません/,
+  },
+  {
+    stage: "確認",
+    kind: "metadataLimit",
+    message: /\.editorconfig の合計が確認の上限/,
+  },
+  { stage: "実行", kind: "unsupportedVersion", message: /shfmt 3\.14\.1 以上/ },
+  { stage: "実行", kind: "syntax", message: /シェルの構文と \.editorconfig/ },
+])(
+  "shfmt の $stage で $kind の場合、本文を保持して失敗理由を表示する",
+  async ({ stage, kind, message }) => {
+    const script = "#!/usr/bin/env bash\nif true;then\n  echo test\nfi\n";
+    const { model, save } = await openFile(script, "script");
+    invoke.mockImplementation(async (method) => {
+      if (method === "prepareShfmt") {
+        if (stage === "確認") return { kind };
+        return {
+          cwd,
+          token: "approved-shfmt",
+          entry: "/bin/shfmt",
+          configPaths: [],
+          inputLimitBytes: 1024 ** 2,
+        };
+      }
+      if (method === "runShfmt") return { kind };
+      return undefined;
+    });
+    click("shfmt で整形");
+    if (stage === "実行") {
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "shfmt を実行" }),
+      );
+      await dialog.findByText("shfmt の設定ファイルなし");
+      fireEvent.click(dialog.getByRole("button", { name: "shfmt を実行" }));
+    }
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "整形の差分" })).toBeNull();
+    expect(model.getValue()).toBe(script);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it("片方の整形を確認している間にもう片方の整形確認を開かない", async () => {
+  const { model } = await openFile("#!/bin/sh\ntrue\n", "tool.sh");
+  const pending = deferred<typeof prettier.target>();
+  invoke.mockImplementation(async (method) =>
+    method === prettier.prepare ? pending.promise : undefined,
+  );
+  click(prettier.start);
+  click("shfmt で整形");
+  expect(invoke.mock.calls.some(([method]) => method === "prepareShfmt")).toBe(
+    false,
+  );
+  await act(async () => pending.resolve(prettier.target));
+  expect(
+    await screen.findByRole("dialog", { name: prettier.approve }),
+  ).toBeTruthy();
+  expect(model.getValue()).toBe("#!/bin/sh\ntrue\n");
+});

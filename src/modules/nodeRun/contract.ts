@@ -4,18 +4,28 @@ import type { WorktreeLocation } from "../editor/location.ts";
 const nodeExceptionPauseMode = z.enum(["none", "uncaught", "all"]);
 export type NodeExceptionPauseMode = z.infer<typeof nodeExceptionPauseMode>;
 
+const scriptVersion = z.string().regex(/^[a-f0-9]{64}$/);
+const scriptArgs = z
+  .array(
+    z
+      .string()
+      .max(1024)
+      .refine((arg) => !/[\0\uD800-\uDFFF]/u.test(arg)),
+  )
+  .max(64);
+
+export type ShellInterpreter = "sh" | "bash";
+export const shellRunOptions = z.strictObject({
+  version: scriptVersion,
+  args: scriptArgs,
+});
+export type ShellRunOptions = z.input<typeof shellRunOptions>;
+
 export const nodeRunOptions = z
   .strictObject({
-    version: z.string().regex(/^[a-f0-9]{64}$/),
+    version: scriptVersion,
     mode: z.enum(["run", "debug", "cpu"]),
-    args: z
-      .array(
-        z
-          .string()
-          .max(1024)
-          .refine((arg) => !arg.includes("\0")),
-      )
-      .max(64),
+    args: scriptArgs,
     breakpoints: z.array(z.int().positive()).max(32),
     pauseOnExceptions: nodeExceptionPauseMode.default("none"),
   })
@@ -34,7 +44,9 @@ export type NodeRunFailure =
   | "inspector"
   | "exceptionSettings"
   | "sourceChanged"
-  | "lineSeparators";
+  | "lineSeparators"
+  | "shellShebang"
+  | "shellBom";
 export type NodeRunPreview = Pick<
   z.output<typeof nodeRunOptions>,
   "mode" | "args" | "breakpoints" | "pauseOnExceptions"
@@ -44,6 +56,7 @@ export type NodeRunPreview = Pick<
   path: string;
   cwd: string;
   executable: string;
+  interpreter?: ShellInterpreter;
 };
 
 export type NodeRunPhase =
@@ -131,6 +144,7 @@ export type NodeRunState = {
   id: string;
   path: string;
   mode: NodeRunOptions["mode"];
+  interpreter?: ShellInterpreter;
   phase: NodeRunPhase;
   stdout: string;
   stderr: string;
@@ -138,12 +152,26 @@ export type NodeRunState = {
   breakpoints?: NodeBreakpoint[];
   pause?: NodeDebugPause;
   stopped?: boolean;
+  stopFailed?: "signal" | "confirmation";
   cpuProfile?: NodeCpuProfile;
   cpuProfileDiscardRequested?: boolean;
   exitCode?: number | null;
   exitSignal?: string | null;
   error?: NodeRunFailure;
 };
+
+export type ScriptGroupSignal = "untried" | "denied" | "complete";
+export type ScriptStopTrigger = "request" | "exit";
+
+export function canSignalScriptGroup(
+  leaderExited: boolean,
+  signal: ScriptGroupSignal,
+  trigger: ScriptStopTrigger,
+) {
+  if (trigger === "exit") return leaderExited && signal === "untried";
+  // A group number can be reused after the leader's exit.
+  return !leaderExited && signal !== "complete";
+}
 
 export function advanceNodeRun(
   phase: NodeRunPhase,

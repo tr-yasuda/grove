@@ -234,6 +234,17 @@ Grove は作業ツリーの `node_modules/prettier` にある Prettier 3.2.0 以
 
 LF または CRLF と UTF-8 BOM を維持します。改行が混在するファイルや CR のファイルはエディターの保存と同じ制約があるため、端末で元の改行を確認してください。本文、各 `package.json`・`package.yaml`、作業ツリー内の `.editorconfig` の合計は、それぞれ 1 MiB までです。整形結果は 2 MiB までです。15 秒で実行を停止します。
 
+## shfmt で整形する
+
+1. [shfmt の配布ページ](https://github.com/mvdan/sh/releases/tag/v3.14.1)から 3.14.1 以上の 3 系を用意し、Grove を起動する環境の `PATH` に入れます。
+2. 「ファイル」からシェルスクリプトを開き、**このファイルの操作**で **shfmt で整形** を選びます。
+3. ファイル、作業ツリー、実行ファイルと `.editorconfig` の候補を確認します。表示された実行ファイルを信頼できる場合は **shfmt を実行** を押します。途中で止めるには **shfmt を中止** を押します。
+4. 整形前後を比較し、反映する場合は **適用** を押します。エディターで Undo すると整形前の本文に戻せます。作業ツリーのファイルに書き込むには **保存** を押します。
+
+`.sh`、`.bash`、`.dash`、`.mksh`、`.bats`、`.zsh`、`.bashrc` や `.zshrc` などのシェル設定ファイルを整形できます。`#!/bin/sh` や `#!/usr/bin/env bash` など、shfmt が対応する shebang で開いたファイルも対象です。方言は shfmt がファイル名と編集中の shebang から判断します。作業ツリー内の `.editorconfig` に `shell_variant` やインデントを指定できます。対応する構文と設定は shfmt の版に従います。[shfmt のマニュアル](https://github.com/mvdan/sh/blob/v3.14.1/cmd/shfmt/shfmt.1.scd)
+
+LF、CRLF、UTF-8 BOM を保持します。改行が混在する本文や、構文・設定のエラーがある場合は差分を表示せず、編集を続けられます。整形中に本文を変更したり、別のファイルに切り替えたりした場合は、整形するファイルで **shfmt で整形** を選び直してください。設定で無視するファイルや差分がない場合は、エディターに結果を表示します。
+
 ## ローカル API に HTTP リクエストを送る
 
 起動済みの開発サーバーを試す場合は、セッションの **ファイル** から `.http` ファイルを開きます。リクエストの中にカーソルを置いて **HTTP リクエスト** を押すと、送信先、ヘッダー、本文が表示されます。未保存の編集もプレビューに反映されます。内容を確認して **1件を送信** を押すと、そのリクエストを1回送ります。
@@ -636,6 +647,8 @@ pnpm の依存経路だけを確認する場合は、ビルド後に `node test/
 ESLint の自動修正は、ビルド後に `node --test test/eslint-fix.e2e.ts` で確認できます。`GROVE_ESLINT_FIX_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の実行確認と差分を保存します。ローカルに導入した ESLint で試すには、`GROVE_TEST_ESLINT_CLI` に ESLint の CLI スクリプトへの絶対パスを指定します。
 
 Prettier の操作だけを確認する場合は、ビルド後に `node test/editor-prettier.ts` を実行します。`GROVE_PRETTIER_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の実行確認と差分を保存します。
+
+実 shfmt で確かめる場合は、ビルド後に `GROVE_TEST_SHFMT=/path/to/shfmt node --test test/shfmt.e2e.ts` を実行します。`GROVE_SHFMT_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の実行確認と差分を保存します。
 
 ## ローカルの言語サーバーを接続する
 
