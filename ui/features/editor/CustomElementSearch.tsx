@@ -168,7 +168,9 @@ export function useCustomElementSearch(
         onClick={() => (view ? close() : void search())}
       >
         <Code size={14} aria-hidden="true" />
-        <span className="@max-[640px]:sr-only">{title}</span>
+        <span data-file-action-label className="@max-[640px]:sr-only">
+          {title}
+        </span>
       </button>
     ),
     panel: view && (

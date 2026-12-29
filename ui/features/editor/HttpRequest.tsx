@@ -1,3 +1,4 @@
+import { FileAction, restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -303,7 +304,7 @@ export function useHttpRequest(
   const mockOpener = useRef<HTMLButtonElement>(null);
   function closeMock(focus: boolean) {
     if (mockOpen) setMockPanel({ session });
-    if (focus) mockOpener.current?.focus();
+    if (focus) restoreFileActionFocus(mockOpener.current);
   }
   const view = state?.context === context ? state.view : undefined;
   function showView(view: View) {
@@ -328,7 +329,7 @@ export function useHttpRequest(
     (focus: boolean) => {
       releaseAttempt();
       setState(undefined);
-      if (focus) opener.current?.focus();
+      if (focus) restoreFileActionFocus(opener.current);
     },
     [releaseAttempt],
   );
@@ -422,36 +423,40 @@ export function useHttpRequest(
   return {
     toolbar: (
       <>
-        <button
-          ref={opener}
-          type="button"
-          className={editorAction}
-          aria-expanded={!!view}
-          onClick={() => {
-            closeMock(false);
-            if (view) dismiss(true);
-            else void preview();
-          }}
-        >
-          <Preview size={14} aria-hidden="true" />
-          {label}
-        </button>
-        <button
-          ref={mockOpener}
-          type="button"
-          className={editorAction}
-          aria-expanded={mockOpen}
-          onClick={() => {
-            if (mockOpen) closeMock(true);
-            else {
-              dismiss(false);
-              setMockPanel({ session, context });
-            }
-          }}
-        >
-          <Run size={14} aria-hidden="true" />
-          {mockLabel}
-        </button>
+        <FileAction terms="HTTP リクエスト HTTP request">
+          <button
+            ref={opener}
+            type="button"
+            className={editorAction}
+            aria-expanded={!!view}
+            onClick={() => {
+              closeMock(false);
+              if (view) dismiss(true);
+              else void preview();
+            }}
+          >
+            <Preview size={14} aria-hidden="true" />
+            {label}
+          </button>
+        </FileAction>
+        <FileAction terms="ローカル API モック Local API mock">
+          <button
+            ref={mockOpener}
+            type="button"
+            className={editorAction}
+            aria-expanded={mockOpen}
+            onClick={() => {
+              if (mockOpen) closeMock(true);
+              else {
+                dismiss(false);
+                setMockPanel({ session, context });
+              }
+            }}
+          >
+            <Run size={14} aria-hidden="true" />
+            {mockLabel}
+          </button>
+        </FileAction>
       </>
     ),
     panel: (

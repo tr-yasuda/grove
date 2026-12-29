@@ -105,7 +105,9 @@ export function NodeRunLaunch({
         onClick={() => setFile({ session, path, source, line: selectedLine() })}
       >
         <Run aria-hidden="true" />
-        <span className="@max-[340px]:sr-only">Node.js</span>
+        <span data-file-action-label className="@max-[340px]:sr-only">
+          Node.js
+        </span>
       </button>
       {file &&
         !disabled &&

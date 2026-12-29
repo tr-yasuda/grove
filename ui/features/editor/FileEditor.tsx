@@ -38,6 +38,12 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
+import {
+  FileAction,
+  FileActionBar,
+  FileActionGroup,
+  restoreFileActionFocus,
+} from "./FileActionBar.tsx";
 import { useInspection } from "./Inspection.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
@@ -47,6 +53,7 @@ import {
   History,
   Pencil,
   Save,
+  Search,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
@@ -68,6 +75,7 @@ import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
   symbolRenameLabel,
+  symbolRenameNames,
   type SymbolRenameWorkspace,
 } from "./SymbolRenameDialog.tsx";
 import { LombokPreview } from "./LombokPreview.tsx";
@@ -101,7 +109,6 @@ import {
   editorError,
   editorFrame,
   editorHost,
-  fileEditorToolbar,
 } from "./editorStyles.ts";
 import { language, options } from "./monaco.ts";
 import {
@@ -160,10 +167,13 @@ export type FileEditorProps = {
   openLocation: OpenEditorLocation;
   structureTreeOpen: boolean;
   setStructureTreeOpen: (open: boolean) => void;
-  sourceEncoding?: { label: string; reopenUtf8: () => void };
+  sourceEncoding?: {
+    names: readonly [string, string];
+    reopenUtf8: () => void;
+  };
   encodingChoices?: readonly {
     encoding: string;
-    label: string;
+    names: readonly [string, string];
     open: () => void;
   }[];
   encodingError?: string;
@@ -193,7 +203,7 @@ export function FileEditor(props: FileEditorProps) {
     lang === "java" && path.toLowerCase().endsWith(".java");
   const closeJavaCodePattern = () => {
     setJavaCodePatternOpen(false);
-    javaCodePatternTrigger.current?.focus();
+    restoreFileActionFocus(javaCodePatternTrigger.current);
   };
   const setStructureTreeOpen = isJava
     ? setJavaStructureOpen
@@ -1026,71 +1036,517 @@ export function FileEditor(props: FileEditorProps) {
     return () => status.removeEventListener("focus", onReturn);
   }, [checkingDraft, checkingBookmarks]);
   return (
-    <div className={editorFrame}>
-      <div className={fileEditorToolbar}>
-        <span
-          ref={draftStatus}
-          tabIndex={-1}
-          data-pane-entry={checkingDraft || checkingBookmarks || undefined}
-        >
-          {checkingDraft
-            ? tr("下書きを確認中…", "Checking draft…")
-            : checkingBookmarks
-              ? tr("行ブックマークを読み込み中…", "Loading line bookmarks…")
-              : dirty
-                ? written
-                  ? tr("未保存・下書きあり", "Modified · backed up")
-                  : tr("未保存", "Modified")
-                : editable
-                  ? tr("保存済み", "Saved")
-                  : tr("読み取り専用", "Read only")}
-        </span>
-        {props.sourceEncoding && (
-          <>
-            <span>{props.sourceEncoding.label}</span>
-            <button
-              type="button"
-              className={editorAction}
-              onClick={props.sourceEncoding.reopenUtf8}
-            >
-              {tr("UTF-8 で開く", "Open as UTF-8")}
-            </button>
-          </>
-        )}
-        {props.encodingChoices && (
-          <select
-            aria-label={tr("文字コード", "Encoding")}
-            className="w-[76px]! text-xs"
-            disabled={!editable || checkingDraft || dirty || busy}
-            value="utf-8"
-            onChange={(event) => {
-              const pane = editing.current;
-              if (
-                !pane ||
-                pane.getDomNode()?.closest("[data-editor-composing]")
-              )
-                return;
-              props.encodingChoices
-                ?.find(({ encoding }) => encoding === event.currentTarget.value)
-                ?.open();
-            }}
+    <div className={`${editorFrame} gc-file-editor`}>
+      <FileActionBar
+        status={
+          <span
+            ref={draftStatus}
+            tabIndex={-1}
+            data-pane-entry={checkingDraft || checkingBookmarks || undefined}
           >
-            <option value="utf-8">UTF-8</option>
-            {props.encodingChoices.map(({ encoding, label }) => (
-              <option key={encoding} value={encoding}>
-                {label}
-              </option>
-            ))}
-          </select>
-        )}
-        {checkingBookmarks && !checkingDraft && (
-          <>
-            <span className="min-w-0 basis-full whitespace-normal text-xs text-amber-300">
-              {tr(
-                "読み込み前に編集すると、登録した行を追跡できないことがあります。",
-                "Editing before bookmarks load can lose track of bookmarked lines.",
+            {checkingDraft
+              ? tr("下書きを確認中…", "Checking draft…")
+              : checkingBookmarks
+                ? tr("行ブックマークを読み込み中…", "Loading line bookmarks…")
+                : dirty
+                  ? written
+                    ? tr("未保存・下書きあり", "Modified · backed up")
+                    : tr("未保存", "Modified")
+                  : editable
+                    ? tr("保存済み", "Saved")
+                    : tr("読み取り専用", "Read only")}
+          </span>
+        }
+        save={
+          onSave && (
+            <button
+              className={`${editorAction} enabled:bg-grove-sel enabled:text-grove-green`}
+              type="button"
+              disabled={!dirty || busy}
+              title={busy ? tr("保存中…", "Saving…") : tr("保存", "Save")}
+              onClick={() => save.current()}
+            >
+              <Save size={14} aria-hidden="true" />
+              <span className="gc-file-save-label">
+                {busy ? tr("保存中…", "Saving…") : tr("保存", "Save")}
+              </span>
+            </button>
+          )
+        }
+      >
+        <FileActionGroup label={tr("検索と移動", "Find and navigate")}>
+          <FileAction terms="ファイル構造 File structure outline">
+            <FileOutline language={lang} editorRef={editing} />
+          </FileAction>
+          <FileAction terms="構造ツリー Structure tree">
+            {hasStructureTree && (
+              <button
+                className={editorAction}
+                type="button"
+                ref={structureTreeTrigger}
+                title={structureTreeLabel}
+                aria-expanded={structureOpen}
+                aria-controls={structureOpen ? structureTreeId : undefined}
+                onClick={(event) => {
+                  if (structureOpen) closeStructure();
+                  else {
+                    event.currentTarget.focus();
+                    setStructureTreeOpen(true);
+                  }
+                }}
+              >
+                <AccountTree size={14} aria-hidden="true" />
+                <span data-file-action-label className="@max-[560px]:sr-only">
+                  {structureTreeLabel}
+                </span>
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="構文検索 Code pattern search">
+            {builtInStructure && (
+              <button
+                className={editorAction}
+                title={codePatternLabel()}
+                type="button"
+                aria-expanded={codePatternOpen}
+                aria-controls={codePatternOpen ? codePatternPanelId : undefined}
+                disabled={waitingForDraft}
+                onClick={() => {
+                  if (codePatternOpen) closeCodePattern();
+                  else setCodePatternOpen(true);
+                }}
+              >
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  data-file-action-abbreviation
+                  className="@min-[540px]:hidden"
+                />
+                <span data-file-action-label className="@max-[540px]:sr-only">
+                  {codePatternLabel()}
+                </span>
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="構文検索 Code pattern search">
+            {javaCodePatternAvailable && !waitingForDraft && (
+              <button
+                ref={javaCodePatternTrigger}
+                type="button"
+                className={editorAction}
+                title={javaCodePatternLabel()}
+                aria-expanded={javaCodePatternOpen}
+                aria-controls={
+                  javaCodePatternOpen ? javaCodePatternId : undefined
+                }
+                onClick={() => setJavaCodePatternOpen(!javaCodePatternOpen)}
+              >
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  data-file-action-abbreviation
+                  className="@min-[540px]:hidden"
+                />
+                <span data-file-action-label className="@max-[540px]:sr-only">
+                  {javaCodePatternLabel()}
+                </span>
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="JSONPath">
+            {isJsonFile && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={jsonPathOpen}
+                disabled={waitingForDraft}
+                onClick={() => setJsonPathOpen((open) => !open)}
+              >
+                JSONPath
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="XPath">
+            {lang === "xml" && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={xpathOpen}
+                onClick={() => setXPathOpen((open) => !open)}
+              >
+                XPath
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="依存経路 Dependency paths pnpm">
+            {isPnpmLockfile && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={pnpmPathsOpen}
+                onClick={() => setPnpmPathsOpen((open) => !open)}
+              >
+                {pnpmPathsLabel()}
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="ファイルの変更履歴 File history チェックポイント checkpoint">
+            {onSave && props.historyPoints && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-label={fileHistoryTitle}
+                title={fileHistoryTitle}
+                disabled={busy}
+                onClick={() => {
+                  const pane = editing.current;
+                  const model = pane?.getModel();
+                  if (!model || !pane || !props.historyPoints) return;
+                  const version = model.getVersionId();
+                  const apply = applyCheckpoint.current;
+                  setHistory({
+                    current: model.getValue(undefined, true),
+                    points: props.historyPoints,
+                    apply:
+                      apply && !pane.getOption(editor.EditorOption.readOnly)
+                        ? (revision, text, signal) =>
+                            apply(revision, text, version, signal)
+                        : undefined,
+                  });
+                }}
+              >
+                <History size={14} aria-hidden="true" />
+                <span
+                  data-file-action-label
+                  className="hidden @min-[540px]:inline"
+                >
+                  {tr("変更履歴", "History")}
+                </span>
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="現在行をブックマーク Bookmark current line">
+            {props.lineBookmarks && (
+              <button
+                className={editorAction}
+                type="button"
+                disabled={!props.lineBookmarks.store.entries || waitingForDraft}
+                onClick={addLineBookmark}
+              >
+                <Bookmark aria-hidden="true" />
+                {tr("現在行をブックマーク", "Bookmark current line")}
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="FXML の参照 FXML references">
+            {fxml.toolbar}
+          </FileAction>
+          {editable && (
+            <>
+              {symbols.toolbar}
+              <FileAction terms="依存の型宣言 Dependency type declaration">
+                {builtInStructure && dependencyTypes.toolbar}
+              </FileAction>
+              <FileAction terms="Angular の関連ファイル Angular related files">
+                {angularRelated.toolbar}
+              </FileAction>
+              <FileAction terms="Thymeleaf フラグメントを探す Find Thymeleaf fragment">
+                {thymeleaf.toolbar}
+              </FileAction>
+              <FileAction terms="CSS セレクターを探す Find CSS selectors">
+                {htmlStyle.toolbar}
+              </FileAction>
+              <FileAction terms="カスタム要素の登録を探す Find custom element registrations">
+                {customElements.toolbar}
+              </FileAction>
+            </>
+          )}
+        </FileActionGroup>
+        <FileActionGroup label={tr("編集", "Edit")}>
+          <FileAction
+            terms={`文字コード Encoding UTF-8 ${props.encodingChoices?.flatMap(({ names }) => names).join(" ") ?? ""}`}
+          >
+            {props.encodingChoices && (
+              <select
+                aria-label={tr("文字コード", "Encoding")}
+                className="w-[76px]! text-xs"
+                disabled={!editable || checkingDraft || dirty || busy}
+                value="utf-8"
+                onChange={(event) => {
+                  const pane = editing.current;
+                  if (
+                    !pane ||
+                    pane.getDomNode()?.closest("[data-editor-composing]")
+                  )
+                    return;
+                  props.encodingChoices
+                    ?.find(
+                      ({ encoding }) => encoding === event.currentTarget.value,
+                    )
+                    ?.open();
+                }}
+              >
+                <option value="utf-8">UTF-8</option>
+                {props.encodingChoices.map(({ encoding, names }) => (
+                  <option key={encoding} value={encoding}>
+                    {tr(...names)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </FileAction>
+          <FileAction
+            terms={`UTF-8 で開く Open as UTF-8 文字コード Encoding ${props.sourceEncoding?.names.join(" ") ?? ""}`}
+          >
+            {props.sourceEncoding && (
+              <>
+                <span>{tr(...props.sourceEncoding.names)}</span>
+                <button
+                  type="button"
+                  className={editorAction}
+                  onClick={props.sourceEncoding.reopenUtf8}
+                >
+                  {tr("UTF-8 で開く", "Open as UTF-8")}
+                </button>
+              </>
+            )}
+          </FileAction>
+          <FileAction terms="改行コード Line endings LF CRLF">
+            {editable &&
+              (endings === "LF" || endings === "CRLF" ? (
+                <select
+                  aria-label={tr("改行コード", "Line endings")}
+                  value={endings}
+                  className="w-auto! text-xs"
+                  disabled={busy || checkingDraft}
+                  onChange={(event) => {
+                    const pane = editing.current;
+                    const model = pane?.getModel();
+                    if (
+                      !pane ||
+                      !model ||
+                      pane.getOption(editor.EditorOption.readOnly)
+                    )
+                      return;
+                    changeEndings(model, event.currentTarget.value);
+                    pane.focus();
+                  }}
+                >
+                  <option value="LF">LF</option>
+                  <option value="CRLF">CRLF</option>
+                </select>
+              ) : (
+                <span className="text-grove-dim">
+                  {endings === "mixed"
+                    ? tr("改行混在", "Mixed EOL")
+                    : endings === "CR"
+                      ? "CR"
+                      : tr("改行なし", "No line breaks")}
+                </span>
+              ))}
+          </FileAction>
+          <FileAction terms="複数カーソル Multiple cursors">
+            {editable && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={multiCursorOpen}
+                aria-controls={multiCursorOpen ? multiCursorPanel : undefined}
+                onClick={() => setMultiCursorOpen((open) => !open)}
+              >
+                {tr("複数カーソル", "Multiple cursors")}
+                <ChevronDown
+                  size={14}
+                  aria-hidden="true"
+                  className={multiCursorOpen ? "rotate-180" : undefined}
+                />
+              </button>
+            )}
+            {editable && cursorCount >= 2 && (
+              <output>
+                {tr(
+                  `カーソル ${cursorCount.toLocaleString("ja")} 個`,
+                  `${cursorCount.toLocaleString("en")} cursors`,
+                )}
+                {cursorCount === MAX_EDITOR_CURSORS &&
+                  tr("（上限）", " (limit)")}
+              </output>
+            )}
+          </FileAction>
+          {editable && (
+            <>
+              <FileAction terms={`${symbolRenameNames.join(" ")} (F2)`}>
+                {renameAvailable && (
+                  <button
+                    type="button"
+                    className={editorAction}
+                    title={`${symbolRenameLabel} (F2)`}
+                    aria-label={symbolRenameLabel}
+                    onClick={() => requestRename.current()}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                    <span
+                      data-file-action-label
+                      className="hidden @min-[700px]:inline"
+                    >
+                      {tr("名前を変更", "Rename")}
+                    </span>
+                  </button>
+                )}
+              </FileAction>
+              {!checkingDraft && (
+                <>
+                  {formatting.toolbar}
+                  <FileAction terms="選択範囲を囲む Wrap selection">
+                    {(lang === "javascript" || lang === "typescript") && (
+                      <SurroundStatements
+                        path={path}
+                        language={lang}
+                        available={!busy && !mixedOrCr}
+                        diskText={after}
+                        editorRef={editing}
+                      />
+                    )}
+                  </FileAction>
+                  <FileAction terms="定型コード Snippets">
+                    <FileSnippets editorRef={editing} />
+                  </FileAction>
+                  <FileAction terms="著作権通知 Copyright notice">
+                    {copyrightCommentPrefix(path) && (
+                      <CopyrightNotice
+                        key={JSON.stringify([props.session, path])}
+                        path={path}
+                        editorRef={editing}
+                        disabled={busy}
+                        mixedOrCr={mixedOrCr}
+                      />
+                    )}
+                  </FileAction>
+                  <FileAction terms="編集マクロ Edit macros">
+                    {editMacros.toolbar}
+                  </FileAction>
+                  <FileAction terms="Spring Boot 設定候補 Spring Boot suggestions properties">
+                    {/^application[^/]*\.properties$/.test(
+                      path.split("/").at(-1) ?? "",
+                    ) && (
+                      <SpringProperties
+                        key={JSON.stringify([props.session, path])}
+                        session={props.session}
+                        path={path}
+                        editorRef={editing}
+                      />
+                    )}
+                  </FileAction>
+                </>
               )}
-            </span>
+            </>
+          )}
+        </FileActionGroup>
+        <FileActionGroup label={tr("検査とプレビュー", "Inspect and preview")}>
+          <FileAction terms="ノートブックを表示 Show notebook">
+            {isNotebook && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={notebookOpen}
+                disabled={waitingForDraft}
+                onClick={() => setNotebookOpen((open) => !open)}
+              >
+                {tr("ノートブックを表示", "Show notebook")}
+              </button>
+            )}
+          </FileAction>
+          <FileAction terms="Helm の変更を比較 Compare Helm changes">
+            {isHelmChart && editable && (
+              <button
+                ref={helmReviewOpener}
+                className={editorAction}
+                type="button"
+                aria-expanded={helmReviewOpen}
+                onClick={() => setHelmReviewOpen((open) => !open)}
+              >
+                {helmReviewTitle}
+              </button>
+            )}
+          </FileAction>
+          {editable && (
+            <>
+              {tools.toolbar}
+              <FileAction terms="OpenAPI の操作 OpenAPI operations">
+                {openApi.toolbar}
+              </FileAction>
+              <FileAction terms="Lombok の生成結果 Lombok generated source">
+                {path.endsWith(".java") &&
+                  !/(?:^|\/)(?:module|package)-info\.java$/.test(path) &&
+                  !checkingDraft &&
+                  !busy && (
+                    <LombokPreview
+                      key={JSON.stringify([props.session, path])}
+                      session={props.session}
+                      path={path}
+                      saved={after}
+                      dirty={dirty}
+                      editing={editing}
+                    />
+                  )}
+              </FileAction>
+              <FileAction terms="Spring MVC のエンドポイント Spring MVC endpoints">
+                {springMvc.toolbar}
+              </FileAction>
+              <FileAction terms="JPA の宣言 JPA declarations">
+                {jpa.toolbar}
+              </FileAction>
+            </>
+          )}
+        </FileActionGroup>
+        <FileActionGroup label={tr("実行と接続", "Run and connect")}>
+          {editable && (
+            <>
+              <FileAction terms="Java を実行またはデバッグ Run or debug Java">
+                {props.onJavaRunChange &&
+                  path.endsWith(".java") &&
+                  !/(?:^|\/)(?:module|package)-info\.java$/.test(path) && (
+                    <JavaRunLaunch
+                      session={props.session}
+                      path={path}
+                      source={after}
+                      selectedLine={() =>
+                        editing.current?.getPosition()?.lineNumber ?? 1
+                      }
+                      disabled={checkingDraft || dirty || busy}
+                      refresh={props.onJavaRunChange}
+                    />
+                  )}
+              </FileAction>
+              <FileAction terms="Node.js を実行またはデバッグ Run or debug Node.js">
+                {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
+                  <NodeRunLaunch
+                    session={props.session}
+                    path={path}
+                    source={after}
+                    selectedLine={() =>
+                      editing.current?.getPosition()?.lineNumber ?? 1
+                    }
+                    disabled={checkingDraft || dirty || busy}
+                    onRunChange={props.onNodeRunChange}
+                  />
+                )}
+              </FileAction>
+              {http.toolbar}
+              <FileAction terms="言語サーバー Language server LSP">
+                {languageServer.toolbar}
+              </FileAction>
+            </>
+          )}
+        </FileActionGroup>
+      </FileActionBar>
+      {checkingBookmarks && !checkingDraft && (
+        <>
+          <div className="border-b border-grove-line px-2 py-1 text-amber-300">
+            {tr(
+              "読み込み前に編集すると、登録した行を追跡できないことがあります。",
+              "Editing before bookmarks load can lose track of bookmarked lines.",
+            )}
             <button
               className={editorAction}
               type="button"
@@ -1104,323 +1560,9 @@ export function FileEditor(props: FileEditorProps) {
                 "Edit without waiting for bookmarks",
               )}
             </button>
-          </>
-        )}
-        {props.lineBookmarks && (
-          <button
-            className={editorAction}
-            type="button"
-            disabled={!props.lineBookmarks.store.entries || waitingForDraft}
-            onClick={addLineBookmark}
-          >
-            <Bookmark aria-hidden="true" />
-            {tr("現在行をブックマーク", "Bookmark current line")}
-          </button>
-        )}
-        {editable && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={multiCursorOpen}
-            aria-controls={multiCursorOpen ? multiCursorPanel : undefined}
-            onClick={() => setMultiCursorOpen((open) => !open)}
-          >
-            {tr("複数カーソル", "Multiple cursors")}
-            <ChevronDown
-              size={14}
-              aria-hidden="true"
-              className={multiCursorOpen ? "rotate-180" : undefined}
-            />
-          </button>
-        )}
-        <output hidden={!editable || cursorCount < 2}>
-          {tr(
-            `カーソル ${cursorCount.toLocaleString("ja")} 個`,
-            `${cursorCount.toLocaleString("en")} cursors`,
-          )}
-          {cursorCount === MAX_EDITOR_CURSORS && tr("（上限）", " (limit)")}
-        </output>
-        {editable &&
-          (endings === "LF" || endings === "CRLF" ? (
-            <select
-              aria-label={tr("改行コード", "Line endings")}
-              value={endings}
-              className="w-auto! text-xs"
-              disabled={busy || checkingDraft}
-              onChange={(event) => {
-                const pane = editing.current;
-                const model = pane?.getModel();
-                if (
-                  !pane ||
-                  !model ||
-                  pane.getOption(editor.EditorOption.readOnly)
-                )
-                  return;
-                changeEndings(model, event.currentTarget.value);
-                pane.focus();
-              }}
-            >
-              <option value="LF">LF</option>
-              <option value="CRLF">CRLF</option>
-            </select>
-          ) : (
-            <span className="text-grove-dim">
-              {endings === "mixed"
-                ? tr("改行混在", "Mixed EOL")
-                : endings === "CR"
-                  ? "CR"
-                  : tr("改行なし", "No line breaks")}
-            </span>
-          ))}
-        <span className="gc-spacer flex-1" />
-        <FileOutline language={lang} editorRef={editing} />
-        {hasStructureTree && (
-          <button
-            className={editorAction}
-            type="button"
-            ref={structureTreeTrigger}
-            title={structureTreeLabel}
-            aria-expanded={structureOpen}
-            aria-controls={structureOpen ? structureTreeId : undefined}
-            onClick={(event) => {
-              if (structureOpen) closeStructure();
-              else {
-                event.currentTarget.focus();
-                setStructureTreeOpen(true);
-              }
-            }}
-          >
-            <AccountTree size={14} aria-hidden="true" />
-            <span className="@max-[560px]:sr-only">{structureTreeLabel}</span>
-          </button>
-        )}
-        {isPnpmLockfile && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={pnpmPathsOpen}
-            onClick={() => setPnpmPathsOpen((open) => !open)}
-          >
-            {pnpmPathsLabel()}
-          </button>
-        )}
-        {onSave && props.historyPoints && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-label={fileHistoryTitle}
-            title={fileHistoryTitle}
-            disabled={busy}
-            onClick={() => {
-              const pane = editing.current;
-              const model = pane?.getModel();
-              if (!model || !pane || !props.historyPoints) return;
-              const version = model.getVersionId();
-              const apply = applyCheckpoint.current;
-              setHistory({
-                current: model.getValue(undefined, true),
-                points: props.historyPoints,
-                apply:
-                  apply && !pane.getOption(editor.EditorOption.readOnly)
-                    ? (revision, text, signal) =>
-                        apply(revision, text, version, signal)
-                    : undefined,
-              });
-            }}
-          >
-            <History size={14} aria-hidden="true" />
-            <span className="hidden @min-[540px]:inline">
-              {tr("変更履歴", "History")}
-            </span>
-          </button>
-        )}
-        {isNotebook && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={notebookOpen}
-            disabled={waitingForDraft}
-            onClick={() => setNotebookOpen((open) => !open)}
-          >
-            {tr("ノートブックを表示", "Show notebook")}
-          </button>
-        )}
-        {builtInStructure && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={codePatternOpen}
-            aria-controls={codePatternOpen ? codePatternPanelId : undefined}
-            disabled={waitingForDraft}
-            onClick={() => {
-              if (codePatternOpen) closeCodePattern();
-              else setCodePatternOpen(true);
-            }}
-          >
-            {codePatternLabel()}
-          </button>
-        )}
-        {isJsonFile && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={jsonPathOpen}
-            disabled={waitingForDraft}
-            onClick={() => setJsonPathOpen((open) => !open)}
-          >
-            JSONPath
-          </button>
-        )}
-        {fxml.toolbar}
-        {lang === "xml" && (
-          <button
-            className={editorAction}
-            type="button"
-            aria-expanded={xpathOpen}
-            onClick={() => setXPathOpen((open) => !open)}
-          >
-            XPath
-          </button>
-        )}
-        {javaCodePatternAvailable && !waitingForDraft && (
-          <button
-            ref={javaCodePatternTrigger}
-            type="button"
-            className={editorAction}
-            aria-expanded={javaCodePatternOpen}
-            aria-controls={javaCodePatternOpen ? javaCodePatternId : undefined}
-            onClick={() => setJavaCodePatternOpen(!javaCodePatternOpen)}
-          >
-            {javaCodePatternLabel()}
-          </button>
-        )}
-        {isHelmChart && editable && (
-          <button
-            ref={helmReviewOpener}
-            className={editorAction}
-            type="button"
-            aria-expanded={helmReviewOpen}
-            onClick={() => setHelmReviewOpen((open) => !open)}
-          >
-            {helmReviewTitle}
-          </button>
-        )}
-        {editable && (
-          <>
-            {symbols.toolbar}
-            {builtInStructure && dependencyTypes.toolbar}
-            {renameAvailable && (
-              <button
-                type="button"
-                className={editorAction}
-                title={`${symbolRenameLabel} (F2)`}
-                aria-label={symbolRenameLabel}
-                onClick={() => requestRename.current()}
-              >
-                <Pencil size={14} aria-hidden="true" />
-                <span className="hidden @min-[700px]:inline">
-                  {tr("名前を変更", "Rename")}
-                </span>
-              </button>
-            )}
-            {tools.toolbar}
-            {!checkingDraft && (
-              <>
-                {formatting.toolbar}
-                {(lang === "javascript" || lang === "typescript") && (
-                  <SurroundStatements
-                    path={path}
-                    language={lang}
-                    available={!busy && !mixedOrCr}
-                    diskText={after}
-                    editorRef={editing}
-                  />
-                )}
-                <FileSnippets editorRef={editing} />
-                {copyrightCommentPrefix(path) && (
-                  <CopyrightNotice
-                    key={JSON.stringify([props.session, path])}
-                    path={path}
-                    editorRef={editing}
-                    disabled={busy}
-                    mixedOrCr={mixedOrCr}
-                  />
-                )}
-                {editMacros.toolbar}
-                {/^application[^/]*\.properties$/.test(
-                  path.split("/").at(-1) ?? "",
-                ) && (
-                  <SpringProperties
-                    key={JSON.stringify([props.session, path])}
-                    session={props.session}
-                    path={path}
-                    editorRef={editing}
-                  />
-                )}
-              </>
-            )}
-            {props.onJavaRunChange &&
-              path.endsWith(".java") &&
-              !/(?:^|\/)(?:module|package)-info\.java$/.test(path) && (
-                <JavaRunLaunch
-                  session={props.session}
-                  path={path}
-                  source={after}
-                  selectedLine={() =>
-                    editing.current?.getPosition()?.lineNumber ?? 1
-                  }
-                  disabled={checkingDraft || dirty || busy}
-                  refresh={props.onJavaRunChange}
-                />
-              )}
-            {http.toolbar}
-            {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
-              <NodeRunLaunch
-                session={props.session}
-                path={path}
-                source={after}
-                selectedLine={() =>
-                  editing.current?.getPosition()?.lineNumber ?? 1
-                }
-                disabled={checkingDraft || dirty || busy}
-                onRunChange={props.onNodeRunChange}
-              />
-            )}
-            {openApi.toolbar}
-            {path.endsWith(".java") &&
-              !/(?:^|\/)(?:module|package)-info\.java$/.test(path) &&
-              !checkingDraft &&
-              !busy && (
-                <LombokPreview
-                  key={JSON.stringify([props.session, path])}
-                  session={props.session}
-                  path={path}
-                  saved={after}
-                  dirty={dirty}
-                  editing={editing}
-                />
-              )}
-            {springMvc.toolbar}
-            {jpa.toolbar}
-            {angularRelated.toolbar}
-            {thymeleaf.toolbar}
-            {htmlStyle.toolbar}
-            {customElements.toolbar}
-            {languageServer.toolbar}
-          </>
-        )}
-        {onSave && (
-          <button
-            className={editorAction}
-            type="button"
-            disabled={!dirty || busy}
-            onClick={() => save.current()}
-          >
-            <Save size={14} />
-            {busy ? tr("保存中…", "Saving…") : tr("保存", "Save")}
-          </button>
-        )}
-      </div>
+          </div>
+        </>
+      )}
 
       {editMacros.panel}
       {props.encodingError && (
@@ -1590,7 +1732,7 @@ export function FileEditor(props: FileEditorProps) {
           blocked={dirty || waitingForDraft || busy}
           close={() => {
             setHelmReviewOpen(false);
-            helmReviewOpener.current?.focus();
+            restoreFileActionFocus(helmReviewOpener.current);
           }}
         />
       )}

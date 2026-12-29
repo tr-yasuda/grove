@@ -98,7 +98,9 @@ export function FileOutline({
         }}
       >
         <FileCode2 size={14} aria-hidden="true" />
-        <span className="@max-[560px]:sr-only">{label}</span>
+        <span data-file-action-label className="@max-[560px]:sr-only">
+          {label}
+        </span>
       </button>
       <output
         hidden={!status}

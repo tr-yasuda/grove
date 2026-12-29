@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -49,7 +50,7 @@ export function useSpringMvcEndpoints(
     (restoreFocus: boolean) => {
       cancelInspection();
       setState(undefined);
-      if (restoreFocus) opener.current?.focus();
+      if (restoreFocus) restoreFileActionFocus(opener.current);
     },
     [cancelInspection],
   );
@@ -150,8 +151,12 @@ export function useSpringMvcEndpoints(
           aria-hidden="true"
           className="hidden @min-[700px]:inline"
         />
-        <span className="@min-[700px]:hidden">Spring MVC</span>
-        <span className="hidden @min-[700px]:inline">{title}</span>
+        <span data-file-action-abbreviation className="@min-[700px]:hidden">
+          Spring MVC
+        </span>
+        <span data-file-action-label className="hidden @min-[700px]:inline">
+          {title}
+        </span>
       </button>
     ),
     panel: visible && (

@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { LintFailure } from "../../../src/modules/editor/lintProcess.ts";
@@ -167,27 +168,32 @@ export function useStylelintCheck(
   }
 
   const running = view?.kind === "running";
-  const label = running
-    ? tr("Stylelint を中止", "Stop Stylelint")
-    : tr("Stylelint で検査", "Check with Stylelint");
+  const names: readonly [string, string] = running
+    ? ["Stylelint を中止", "Stop Stylelint"]
+    : ["Stylelint で検査", "Check with Stylelint"];
+  const label = tr(...names);
   const Icon = running ? Square : Run;
   const toolbar = /\.css$/i.test(path) && (
-    <button
-      type="button"
-      className={editorAction}
-      title={label}
-      aria-label={label}
-      aria-disabled={view?.kind === "confirm" || view?.kind === "preparing"}
-      onClick={() => {
-        if (running) {
-          stop();
-          setView({ kind: "cancelled" });
-        } else void prepare();
-      }}
-    >
-      <Icon aria-hidden="true" />
-      <span className="@max-[340px]:sr-only">Stylelint</span>
-    </button>
+    <FileAction terms={names.join(" ")}>
+      <button
+        type="button"
+        className={editorAction}
+        title={label}
+        aria-label={label}
+        aria-disabled={view?.kind === "confirm" || view?.kind === "preparing"}
+        onClick={() => {
+          if (running) {
+            stop();
+            setView({ kind: "cancelled" });
+          } else void prepare();
+        }}
+      >
+        <Icon aria-hidden="true" />
+        <span data-file-action-label className="@max-[340px]:sr-only">
+          Stylelint
+        </span>
+      </button>
+    </FileAction>
   );
   const confirmation = view?.kind === "confirm" && (
     <LintConfirmation

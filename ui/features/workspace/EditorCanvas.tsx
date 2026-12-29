@@ -17,10 +17,12 @@ const Code = lazy(async () => {
   return { default: (await import("./Code.tsx")).Code };
 });
 
-const encodingLabels = {
-  "utf-16": tr("UTF-16（BOM 付き）", "UTF-16 (with BOM)"),
-  shift_jis: "Shift_JIS (Windows-31J)",
-} as const;
+const shiftJisName = "Shift_JIS (Windows-31J)";
+const encodingNames: Record<"utf-16" | "shift_jis", readonly [string, string]> =
+  {
+    "utf-16": ["UTF-16（BOM 付き）", "UTF-16 (with BOM)"],
+    shift_jis: [shiftJisName, shiftJisName],
+  };
 
 const editorCanvasClass =
   "canvas flex flex-col [&>:first-child]:min-h-0 [&>:first-child]:flex-1";
@@ -67,7 +69,7 @@ export function EditorCanvas({
   const encodingChoices = openWithEncoding
     ? (["utf-16", "shift_jis"] as const).map((encoding) => ({
         encoding,
-        label: encodingLabels[encoding],
+        names: encodingNames[encoding],
         open: () => openWithEncoding(encoding),
       }))
     : undefined;
@@ -167,7 +169,7 @@ export function EditorCanvas({
                 )}
               </span>
               <div className="flex flex-wrap justify-center gap-2">
-                {encodingChoices?.map(({ encoding, label, open }) => (
+                {encodingChoices?.map(({ encoding, names, open }) => (
                   <button
                     key={encoding}
                     type="button"
@@ -178,7 +180,7 @@ export function EditorCanvas({
                         : undefined
                     }
                   >
-                    {label}
+                    {tr(...names)}
                   </button>
                 ))}
               </div>
@@ -272,7 +274,7 @@ export function EditorCanvas({
               sourceEncoding={
                 preview.encoding
                   ? {
-                      label: encodingLabels[preview.encoding],
+                      names: encodingNames[preview.encoding],
                       reopenUtf8: retryCanvas,
                     }
                   : undefined

@@ -52,14 +52,16 @@ const debugAndExceptionSource = javaDebugSource
 
 function toolbarControlFocusedInView(control: Locator) {
   return control.evaluate((element) => {
-    const bar = element.closest(".gc-bar");
+    const bar = element.closest(".gc-file-action-groups");
     if (!bar) return false;
     const bounds = element.getBoundingClientRect();
-    const top = bar.getBoundingClientRect().top + bar.clientTop;
+    const viewport = bar.getBoundingClientRect();
     return (
       document.activeElement === element &&
-      bounds.top >= top - 1 &&
-      bounds.bottom <= top + bar.clientHeight + 1
+      bounds.left >= viewport.left - 1 &&
+      bounds.right <= viewport.left + bar.clientWidth + 1 &&
+      bounds.top >= viewport.top - 1 &&
+      bounds.bottom <= viewport.top + bar.clientHeight + 1
     );
   });
 }
@@ -263,29 +265,27 @@ test(
           name: text("言語サーバー", "Language server"),
           exact: true,
         });
-        await encoding.focus();
         if (!ja) {
-          const toolbar = page.locator(".grove-code .gc-bar");
-          const beforeWheel = await toolbar.evaluate((bar) => bar.scrollTop);
-          await toolbar.hover();
+          const actions = page.getByRole("button", {
+            name: "Actions for this file",
+            exact: true,
+          });
+          await actions.click();
+          const list = page.locator(".gc-file-action-groups");
+          const beforeWheel = await list.evaluate((bar) => bar.scrollTop);
+          await list.hover();
           await page.mouse.wheel(0, 80);
-          await page
-            .waitForFunction(
-              (initial) =>
-                (document.querySelector(".grove-code .gc-bar")?.scrollTop ??
-                  initial) > initial,
-              beforeWheel,
-              { timeout: 3000 },
-            )
-            .catch((cause: unknown) => {
-              throw Error(
-                "ホイールでツールバーを縦にスクロールできませんでした",
-                { cause },
-              );
-            });
+          await page.waitForFunction(
+            (initial) =>
+              (document.querySelector(".gc-file-action-groups")?.scrollTop ??
+                initial) > initial,
+            beforeWheel,
+          );
           if (screenshot)
             await page.screenshot({ path: `${screenshot}-toolbar-wheel.png` });
+          await actions.click();
         }
+        await encoding.focus();
         await tabToEditorAction(page, languageServer, "Tab");
         if (screenshot)
           await page.screenshot({

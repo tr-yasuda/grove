@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { KotlinFailure } from "../../../src/modules/kotlin/compiler.ts";
@@ -137,27 +138,30 @@ export function useKotlinCheck(
   }
 
   const running = status?.kind === "running";
-  const label = running
-    ? tr("Kotlin 検査を中止", "Stop Kotlin check")
-    : tr("Kotlin で検査", "Check with Kotlin");
+  const names: readonly [string, string] = running
+    ? ["Kotlin 検査を中止", "Stop Kotlin check"]
+    : ["Kotlin で検査", "Check with Kotlin"];
+  const label = tr(...names);
   const toolbar = path.endsWith(".kt") && (
-    <button
-      className={editorAction}
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={() => {
-        if (cancel()) setStatus({ kind: "cancelled" });
-        else void inspect();
-      }}
-    >
-      {running ? (
-        <Square aria-hidden="true" className="@max-[490px]:hidden" />
-      ) : (
-        <Run aria-hidden="true" className="@max-[490px]:hidden" />
-      )}
-      {label}
-    </button>
+    <FileAction terms={names.join(" ")}>
+      <button
+        className={editorAction}
+        type="button"
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          if (cancel()) setStatus({ kind: "cancelled" });
+          else void inspect();
+        }}
+      >
+        {running ? (
+          <Square aria-hidden="true" className="@max-[490px]:hidden" />
+        ) : (
+          <Run aria-hidden="true" className="@max-[490px]:hidden" />
+        )}
+        {label}
+      </button>
+    </FileAction>
   );
   const result =
     status &&
