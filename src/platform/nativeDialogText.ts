@@ -51,6 +51,8 @@ const englishDialogs = {
     "Could not verify that the Java process group exited.",
   "Vite のプロセスグループが終了したか確認できませんでした。":
     "Could not verify that the Vite process group exited.",
+  "Quarkus の開発プロセスが終了したか確認できませんでした。":
+    "Could not confirm that the Quarkus dev process stopped.",
   "Tomcat のプロセスと一時ファイルが片付いたか確認できませんでした。":
     "Could not verify that Tomcat stopped and its temporary files were removed.",
   終了を再確認: "Check exit again",

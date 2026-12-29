@@ -1,3 +1,4 @@
+import { registerGroovyLanguage } from "./groovyLanguage.ts";
 import { registerPostcssLanguage } from "./postcssLanguage.ts";
 import {
   javascriptDefaults,
@@ -63,6 +64,7 @@ import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQu
 
 import { languages } from "monaco-editor/editor/editor.api.js";
 registerPostcssLanguage();
+registerGroovyLanguage();
 
 // Reviewing two snapshots must not spin up semantic analysis for either one.
 for (const id of ["grove-ts", "grove-js"]) {

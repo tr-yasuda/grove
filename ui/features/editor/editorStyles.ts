@@ -12,3 +12,5 @@ export const editorError =
   "gc-error wrap-anywhere px-[12px] py-[6px] text-[#ffaaa2]";
 export const editorPanel =
   "max-h-[40%] overflow-auto wrap-anywhere border-0 border-t border-solid border-[#3c4d45] bg-[#141b18] px-[14px] py-[9px]";
+
+export const editorLocationRow = `${editorAction} block! h-auto! min-h-[25px] w-full min-w-0 py-0.5 text-left! whitespace-normal! wrap-anywhere`;
