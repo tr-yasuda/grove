@@ -61,6 +61,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useCdiNavigation } from "./CdiNavigation.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
@@ -186,6 +187,7 @@ export type FileEditorProps = {
   }[];
   encodingError?: string;
   focusAfterReopen?: boolean;
+  claimOpenFocus?: () => boolean;
   onSave?: (
     text: string,
     position?: EditorPoint,
@@ -422,6 +424,15 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft && !busy,
     dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
+  const cdi = useCdiNavigation(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    after,
+    dirty,
     editing,
     props.openLocation,
   );
@@ -1051,12 +1062,16 @@ export function FileEditor(props: FileEditorProps) {
     editing.current?.updateOptions({ readOnly: !editable || checkingDraft });
   }, [editable, checkingDraft]);
 
+  const { claimOpenFocus, focusAfterReopen } = props;
   useLayoutEffect(() => {
-    if (!props.focusAfterReopen || document.activeElement !== document.body)
+    if (
+      !claimOpenFocus?.() &&
+      !(focusAfterReopen && document.activeElement === document.body)
+    )
       return;
     if (checkingDraft || checkingBookmarks) draftStatus.current?.focus();
     else editing.current?.focus();
-  }, [props.focusAfterReopen, checkingDraft, checkingBookmarks]);
+  }, [claimOpenFocus, focusAfterReopen, checkingDraft, checkingBookmarks]);
   useLayoutEffect(() => {
     const status = draftStatus.current;
     if (!status || checkingDraft || checkingBookmarks) return;
@@ -1325,6 +1340,9 @@ export function FileEditor(props: FileEditorProps) {
               {symbols.toolbar}
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入">
                 {springBeans.toolbar}
+              </FileAction>
+              <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
+                {cdi.toolbar}
               </FileAction>
               <FileAction terms="依存の型宣言 Dependency type declaration">
                 {builtInStructure && dependencyTypes.toolbar}
@@ -1930,6 +1948,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {jpa.panel}
       {fxml.panel}
+      {cdi.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}

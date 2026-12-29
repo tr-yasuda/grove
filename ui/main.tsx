@@ -15,6 +15,7 @@ import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
 import { sessionContexts } from "./features/sessions/sessionContext.ts";
 import { Settings } from "./features/settings/Settings.tsx";
+import { NearbyFiles } from "./features/workspace/NearbyFiles.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
@@ -38,7 +39,15 @@ import { SpringInitializrPanel } from "./features/springInitializr/SpringInitial
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { Activity } from "./features/activity/Activity.tsx";
 import { BranchComparison } from "./features/review/BranchComparison.tsx";
@@ -71,6 +80,7 @@ import {
   compareGitCommits,
   createFlywaySql,
   createSpringProject,
+  nearbyFiles,
   restoreBindings,
   scratchNotes,
   shortcuts,
@@ -178,6 +188,29 @@ function App() {
     canStageConflict,
     canvas,
   } = useWorkspace(scratchOpen);
+  const [nearbyDestination, setNearbyDestination] = useState<{
+    session: string;
+    path: string;
+  }>();
+  const focusAfterNearbyOpen = useRef<Element | null>(null);
+  if (
+    nearbyDestination &&
+    (!editing ||
+      id !== nearbyDestination.session ||
+      current !== nearbyDestination.path)
+  )
+    setNearbyDestination(undefined);
+  useLayoutEffect(() => {
+    focusAfterNearbyOpen.current = nearbyDestination
+      ? document.activeElement
+      : null;
+  }, [nearbyDestination]);
+  const claimNearbyFocus = useCallback(() => {
+    const origin = focusAfterNearbyOpen.current;
+    focusAfterNearbyOpen.current = null;
+    return origin !== null && document.activeElement === origin;
+  }, []);
+
   const plugins = usePlugins(selectedSession?.repo);
   const { actions: pluginCommands } = plugins;
   const pluginResults = useMemo(
@@ -683,6 +716,7 @@ function App() {
             tip={tip}
             points={detail.points}
             open={(path) => openView(true, path)}
+            browseNearby={selectedSession && (() => action(nearbyFiles))}
             openLiquibaseLocation={(location, signal, report) =>
               openWorktreeLocation(location, undefined, signal, report, {
                 unsaved: tr(
@@ -733,6 +767,9 @@ function App() {
                 split={split}
                 canvas={canvas}
                 gradleRevision={gradleRevision}
+                claimOpenFocus={
+                  nearbyDestination ? claimNearbyFocus : undefined
+                }
               />
             </SnippetLibrary>
           </ActivePlugins>
@@ -956,6 +993,20 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
+          ) : modal === nearbyFiles ? (
+            <NearbyFiles
+              key={id}
+              session={selectedSession}
+              current={selectedSession && editing ? current : undefined}
+              files={selectedSession && meta?.files}
+              checking={updating || canvas.comparing}
+              open={(path) => {
+                if (editing && current === path) closeModal();
+                else if (openView(true, path))
+                  setNearbyDestination({ session: id, path });
+              }}
+              close={closeModal}
+            />
           ) : modal === "Recent files" ? (
             <RecentFilesList
               paths={recentFiles}

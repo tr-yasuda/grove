@@ -397,6 +397,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "",
       0,
     ],
+    searchCdiInjection: [
+      sessionId,
+      "../Consumer.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
+    cancelCdiInjection: [sessionId, "invalid"],
     cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
       "ef1b9182-dba3-4c89-be11-b02980232ea9",
@@ -784,6 +792,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     springBeanCandidates: invalidPath,
+    searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,
     prepareShfmt: invalidPath,
     checkShell: invalidPath,

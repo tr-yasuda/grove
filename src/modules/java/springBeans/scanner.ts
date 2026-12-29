@@ -1,7 +1,4 @@
-import {
-  springAnnotationNames,
-  springAnnotationSources,
-} from "./annotations.ts";
+import { springAnnotationNames, springAnalysisSources } from "./annotations.ts";
 
 export const springBeanScanner = String.raw`
 import com.sun.source.tree.*;
@@ -36,7 +33,7 @@ class SpringBeanScan {
       project.put(file.toUri(), index);
     }
     var definitions = Map.ofEntries(
-      ${springAnnotationSources}
+      ${springAnalysisSources}
     );
     var spring = new HashMap<String, URI>();
     for (var entry : definitions.entrySet()) {
@@ -362,7 +359,8 @@ class SpringBeanScan {
       var element = declaration.element();
       var bean = declaration.bean();
       var type = boxed(declaration.type());
-      if (!knownType(type, false) || !knownSupertypes(type, new HashSet<>()) || !types.isSubtype(type, wanted)) return null;
+      if ((bean != null && !knownType(type, false)) || !knownSupertypes(type, new HashSet<>())
+          || !types.isSubtype(type, wanted)) return null;
       List<String> names;
       if (bean != null) {
         if (!(Boolean) value(bean, "autowireCandidate") || (qualifiers.isEmpty() && !(Boolean) value(bean, "defaultCandidate"))) return null;

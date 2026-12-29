@@ -40,9 +40,19 @@ Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 1
 2. **このファイルの操作** から **Spring Bean の候補** を押します。Grove は同じモジュールの `src/main/java` で、型が合うコンポーネントと `@Configuration` の `@Bean` メソッドを探します。`@Qualifier("history")` を指定した場合は、宣言の修飾子、Bean 名、または `@Bean(name = {"auditPort", "history"})` のような別名で一致した候補を表示します。
 3. 名前、相対パスと行・列を確認して候補を選ぶと、その宣言を開けます。検索後に同じ範囲の Java ファイルが追加、削除、変更された場合は **再検索** してください。現在のファイルを外部で変更していた場合は、先に **変更を再読み込み** してください。
 
-Grove は直接宣言された Spring の `@Component`、`@Service`、`@Repository`、`@Controller`、`@RestController`、`@Configuration` を調べます。`@Bean(autowireCandidate = false)` の宣言は候補から外します。`@Primary`、`@Fallback`、`@Profile`、`@Conditional` は宣言の情報として表示します。実際に注入される Bean は、アプリケーションのコンテキストや有効なプロファイルによって決まります。
+Grove は直接宣言された Spring の `@Component`、`@Service`、`@Repository`、`@Controller`、`@RestController`、`@Configuration` を調べます。`@Lazy` が付いた注入点や、`@Transactional` が付いたコンポーネントと `@Bean` メソッドも照合します。`@Bean(autowireCandidate = false)` の宣言は候補から外します。`@Primary`、`@Fallback`、`@Profile`、`@Conditional` は宣言の情報として表示します。実際に注入される Bean は、アプリケーションのコンテキストや有効なプロファイルによって決まります。
 
 Grove が調べるのは、Git が認識するソースで型と注釈を確認できる単一の注入点です。`Optional<Port>` の場合は `Port` の宣言候補を表示します。`@Bean` メソッドに修飾子がなければ、宣言された戻り値の型の修飾子も照合します。合成アノテーションで指定する候補、複数 Bean を集める配列・コレクション、`ObjectProvider`、生成ソース、依存 JAR、XML やコードによる登録は実際のプロジェクトで確かめてください。JDK 17 以降の `java` と `jdk.compiler` が必要です。上限は 1 ファイル 512 KiB、同一ルート内で 1,024 ファイルかつ合計 16 MiB、候補 512 件です。[Spring の @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html) · [Spring の修飾子](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
+
+## Jakarta CDI の注入先を探す
+
+1. JDK 17 以降を Grove の PATH に入れ、ファイル一覧から `src/main/java` の Java ファイルを開きます。Jakarta CDI の `@Inject` フィールド、または `@Inject` を付けたコンストラクター・初期化メソッドの引数にカーソルを置きます。未保存の編集があれば保存します。
+2. **このファイルの操作** から **CDI の注入先** を選びます。必要な型と qualifier（`@Named` は照合した値も表示）、検索した `src/main/java`、Bean クラスと `@Produces` メソッド・フィールドの候補を確認します。候補のボタンを選ぶと、同じセッションで宣言を開きます。
+3. 候補を選んだときに Java ファイルの変更が通知されたら、**再検索** で現在の版を調べます。開いているファイルを Grove の外で編集した場合は、先に **変更を再読み込み** します。
+
+Grove は同一モジュールの保存済みソースの型と継承関係を調べます。`@Default`、`@Any`、`@Named`、同じ検索範囲に宣言されたメンバーを持たない qualifier を照合します。`@Typed` は公開型を絞り、`@Vetoed` のクラスやパッケージは候補から外します。Bean を定義する注釈がないクラスや、そのクラスにある producer は発見方式に依存すると表示します。Spring の stereotype だけを付けたクラスも、この発見条件で扱います。`@Alternative` の候補には有効化の条件も表示します。
+
+ランタイムの設定、プロファイル、依存 JAR、他モジュールやテストルートは検索範囲に含まれません。値付き・繰り返しの独自 qualifier と、注入点のジェネリクスは照合範囲外です。必要な型や qualifier を確認できない場合と、検索範囲に一致する候補がない場合は表示を区別します。[Jakarta CDI 4.1 の型と qualifier の照合](https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1#typesafe_resolution)
 
 ## Spring Kafka の送信・受信箇所へ移動する
 

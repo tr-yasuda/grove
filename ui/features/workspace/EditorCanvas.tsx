@@ -32,10 +32,12 @@ export function EditorCanvas({
   canvas,
   split,
   gradleRevision = 0,
+  claimOpenFocus,
 }: {
   canvas: Canvas;
   split: boolean;
   gradleRevision?: number;
+  claimOpenFocus?: () => boolean;
 }) {
   const {
     id,
@@ -284,6 +286,7 @@ export function EditorCanvas({
               encodingChoices={preview.encoding ? undefined : encodingChoices}
               encodingError={encodingError}
               focusAfterReopen={!!reopenAttempt}
+              claimOpenFocus={claimOpenFocus}
               onSave={compiled || preview.encoding ? undefined : saveFile}
               onJavaRunChange={() => refreshJavaRun((revision) => revision + 1)}
               onNodeRunChange={(started) =>

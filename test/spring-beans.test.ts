@@ -596,3 +596,112 @@ class Generic<T> implements Port<T> {}
     );
   },
 );
+
+const lazyInjection = `import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+@Component class Consumer {
+  @Autowired @Lazy Port deferred;
+  Consumer(Port constructorPort, @Lazy Other other) {}
+}
+interface Port {}
+class Other {}
+`;
+
+test.skipIf(noJdk).each([
+  ["遅延プロキシを注入するフィールド", "deferred"],
+  ["別の引数に Lazy があるコンストラクター", "constructorPort"],
+])("%s は型が合う Spring の宣言候補を表示する", async (_label, site) => {
+  await withRepository(
+    {
+      [originPath]: lazyInjection,
+      [candidatePath]: `import org.springframework.stereotype.Component;
+@Component class Store implements Port {}
+`,
+    },
+    async ({ api }, { id }) => {
+      const result = await api.springBeanCandidates(
+        id,
+        originPath,
+        crypto.randomUUID(),
+        lazyInjection,
+        lazyInjection.indexOf(site),
+      );
+      if (result.kind !== "matches")
+        throw Error(`候補がありません ${result.kind}`);
+      expect(result.candidates.map(({ name }) => name)).toEqual(["store"]);
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "トランザクション属性を指定したコンポーネントと Bean メソッドを照合する",
+  async () => {
+    const source = `import org.springframework.beans.factory.annotation.Autowired;
+class Consumer { @Autowired Port storage; }
+interface Port {}
+`;
+    const declarations = `import org.springframework.context.annotation.*;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.*;
+@Component @Transactional(
+  propagation = Propagation.REQUIRES_NEW,
+  isolation = Isolation.READ_COMMITTED,
+  rollbackFor = IllegalStateException.class)
+class Store implements Port {}
+@Configuration(proxyBeanMethods = false)
+class Factories {
+  @Transactional(readOnly = true) @Bean Port archive() { return null; }
+  @Transactional(timeout = UNKNOWN) @Bean Port malformed() { return null; }
+}
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: declarations },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("storage"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        expect(result.candidates.map(({ name }) => name)).toEqual([
+          "store",
+          "archive",
+        ]);
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "型変数が注入型に影響しないコンポーネントだけを候補に含める",
+  async () => {
+    const source = `import org.springframework.beans.factory.annotation.Autowired;
+class Consumer { @Autowired Port storage; }
+interface Port {}
+`;
+    const declarations = `import org.springframework.stereotype.Component;
+@Component class Store<T> implements Port {}
+@Component class Broken<T extends Missing> implements Port {}
+@Component class Unrelated<T> {}
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: declarations },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("storage"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        expect(result.candidates.map(({ name }) => name)).toEqual(["store"]);
+      },
+    );
+  },
+);

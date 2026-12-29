@@ -1,6 +1,7 @@
 export const compareGitCommits = "Compare Git commits";
 export const createSpringProject = "Create with Spring Initializr";
 export const createFlywaySql = "Create Flyway SQL";
+export const nearbyFiles = "Open nearby files";
 export const scratchNotes = "Scratch notes";
 
 export const shortcuts = {
@@ -16,6 +17,7 @@ export const shortcuts = {
   "Find in worktree": "",
   "Open Next.js file routes": "",
   "Recent locations": "",
+  [nearbyFiles]: "",
   "TODO & FIXME": "",
   Commands: "Ctrl+Shift+P",
   "New session": "Ctrl+Alt+N",

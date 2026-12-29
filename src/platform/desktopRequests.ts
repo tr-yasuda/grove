@@ -40,6 +40,7 @@ import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
+import { MAX_CDI_SOURCE_BYTES } from "../modules/java/cdi/navigation.ts";
 import { MAX_JAVA_HTTP_SOURCE_BYTES } from "../modules/java/javaHttpSyntax.ts";
 import { MAX_SPRING_BEAN_SOURCE_BYTES } from "../modules/java/springBeans/navigation.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
@@ -479,6 +480,14 @@ const requestSchemas = {
     ])
     .refine(([, , , source, offset]) => offset <= source.length),
   cancelSpringBeanCandidates: z.tuple([sessionId, z.uuid()]),
+  searchCdiInjection: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => path.endsWith(".java")),
+    z.uuid(),
+    z.string().max(MAX_CDI_SOURCE_BYTES),
+    z.int().nonnegative().max(MAX_CDI_SOURCE_BYTES),
+  ]),
+  cancelCdiInjection: z.tuple([sessionId, z.uuid()]),
   cancelSpringKafkaTopics: z.tuple([sessionId, z.uuid()]),
   jpaDeclarations: z.tuple([
     z.uuid(),
@@ -706,7 +715,7 @@ const requestSchemas = {
               .pipe(checkoutPath),
             directory: checkoutPath.optional(),
             version: fileVersion,
-            purpose: z.enum(["kafkaTopics", "springBeans"]).optional(),
+            purpose: z.enum(["kafkaTopics", "cdi", "springBeans"]).optional(),
           })
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),

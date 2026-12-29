@@ -20,7 +20,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "springBeans";
+  purpose?: "kafkaTopics" | "cdi" | "springBeans";
 };
 
 export type JpaSource = {
@@ -42,7 +42,7 @@ export function mainJavaRoot(path: string) {
 export async function collectJpaSources(
   cwd: string,
   { path: activePath, source, directory, mainJavaOnly }: JpaProjectRequest,
-  mode: "jpa" | "java",
+  mode: "jpa" | "java" | "cdi",
   signal?: AbortSignal,
 ): Promise<ProjectSources> {
   validatePath(activePath);
@@ -81,14 +81,15 @@ export async function collectJpaSources(
   let filePaths = [...files].sort().filter((path) => {
     const name = posix.basename(path);
     return (
-      !/^(?:module|package)-info\.java$/i.test(name) &&
+      !/^module-info\.java$/i.test(name) &&
+      (mode === "cdi" || !/^package-info\.java$/i.test(name)) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
       (!mainJavaOnly ||
         (path.endsWith(".java") && mainJavaRoot(path) === directory)) &&
       jpaSourceName.safeParse(name).success
     );
   });
-  if (mode === "java" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
+  if (mode !== "jpa" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
     const deleted = new Set(
       nulFields(
         await git(
@@ -132,7 +133,7 @@ export async function collectJpaSources(
     } catch (error) {
       // Deleted tracked files stay in ls-files until their deletion is staged.
       if (
-        mode === "java" &&
+        mode !== "jpa" &&
         error instanceof Error &&
         "code" in error &&
         error.code === "ENOENT"
@@ -177,7 +178,7 @@ export async function verifyJavaSourceSnapshot(
   const snapshot = await collectJpaSources(
     cwd,
     { path, directory, mainJavaOnly: purpose === "springBeans" || undefined },
-    "java",
+    purpose === "cdi" ? "cdi" : "java",
   );
   return (
     snapshot.kind === "sources" &&
