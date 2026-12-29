@@ -47,6 +47,7 @@ import {
   History,
   Pencil,
   Save,
+  Search,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
@@ -84,6 +85,10 @@ import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
+import {
+  KotlinCodePatternPanel,
+  kotlinCodePatternLabel,
+} from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
@@ -258,6 +263,8 @@ export function FileEditor(props: FileEditorProps) {
   const codePatternPanelId = useId();
   const [codePatternOpen, setCodePatternOpen] = useState(false);
   const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const [kotlinCodePatternOpen, setKotlinCodePatternOpen] = useState(false);
+  const isKotlinSource = path.endsWith(".kt");
   const [notebookOpen, setNotebookOpen] = useState(false);
   const isNotebook = /\.ipynb$/i.test(path);
   const isJsonFile = /\.json$/i.test(path);
@@ -1324,6 +1331,21 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
             {tools.toolbar}
+            {isKotlinSource && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={kotlinCodePatternOpen}
+                disabled={waitingForDraft}
+                onClick={() => {
+                  if (kotlinCodePatternOpen) editing.current?.focus();
+                  setKotlinCodePatternOpen(!kotlinCodePatternOpen);
+                }}
+              >
+                <Search size={14} aria-hidden="true" />
+                {kotlinCodePatternLabel}
+              </button>
+            )}
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
@@ -1422,6 +1444,19 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editable &&
+        isKotlinSource &&
+        kotlinCodePatternOpen &&
+        !waitingForDraft && (
+          <KotlinCodePatternPanel
+            sessionId={props.session}
+            editorRef={editing}
+            close={() => {
+              setKotlinCodePatternOpen(false);
+              editing.current?.focus();
+            }}
+          />
+        )}
       {editMacros.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>
