@@ -101,6 +101,10 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
 
+## web.xml の Servlet マッピングから移動する
+
+[Chromium の試験](../test/servlet-mappings.e2e.ts)では、`WEB-INF/web.xml` で URL パターン、Servlet 名、クラス名、JSP の指定を検索し、選んだ XML の行へ移動できることを確かめます。JDK が使える場合は同じモジュールで見つけた Java の行も開き、観測後に同名の型を追加すると古い候補からの移動が拒否されることを確かめます。`GROVE_SERVLET_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の確認画面を保存します。[IPC の試験](../test/servlet-mappings.test.ts)では別セッションへの移動、記述子と Java の版の変化、解析の取消も確かめます。
+
 ## Ktor のルートから HTTP リクエストを下書きする
 
 `GROVE_TEST_KOTLINC=1 pnpm exec vitest run test/ktor-routes.test.ts ui/features/editor/httpDraft.test.ts` では、Kotlin/JVM 2.4.21 と JDK 21 の解析結果を固定した本文位置と照合します。別名、引数内のラムダ、ルートの入れ子、末尾スラッシュと IgnoreTrailingSlash、固定ルートと変数の競合、無効なパス、制限を検査します。実サーバーとの照合には、依存を一時領域へ導入した Ktor 3.6.3 を使います。
