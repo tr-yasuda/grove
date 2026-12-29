@@ -110,6 +110,21 @@ Grove は Spring のアノテーションを明示インポートまたは完全
 
 Java 本文を編集すると、以前の候補と入力値は閉じます。変更後の本文で **Spring MVC のエンドポイント** を開き直してください。構文エラーを報告した場合は **構文検査** で行を調べられます。解析には JDK 17 以降の `java` が必要です。本文は 512 KiB、展開する候補は 256 件までです。[Spring Framework のマッピング仕様](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
+## OpenFeign のクライアントメソッドから HTTP リクエストを下書きする
+
+1. セッションでクライアントの `.java` ファイルを開き、**OpenFeign の HTTP 下書き**（狭い画面では **OpenFeign**）を選びます。Grove は未保存の本文から候補を表示します。
+2. **クライアントメソッド**を HTTP メソッド、パス、行番号で選びます。ソースを確認するには **宣言へ移動** を選びます。
+3. **ローカルサーバー URL** に `http://localhost`、`http://127.0.0.1` または `http://[::1]` の接続先を入力します。ポートやコンテキストパスもここに含めます。パスとクエリの入力欄に値を入れ、展開後の URL を確認します。例えばパス変数に `a/b` を入れると、下書きでは `a` と `b` が別の区間になります。エンコード済みのパス値 `a%2Fb` も2区間に展開します。空の区間、`.`、`..` を作る値では下書きが表示されません。文字列のクエリで空文字を選ぶと `?q` のようにキーだけを出力します。
+4. **下書きをコピー** を選び、`.http` ファイルに貼り付けます。必要な認証やヘッダー、本文を加え、対象行にカーソルを置いて **HTTP リクエスト** を開きます。宛先と内容を確認して **1件を送信** を選ぶと、Grove が接続します。
+
+Grove は `@FeignClient` を付けた、継承や型パラメーターのないトップレベルのインターフェースを調べます。Spring のアノテーションは明示インポートまたは完全修飾名で記述します。`@FeignClient(path = "…")` の固定プレフィックスと、抽象メソッドの `@GetMapping`、`@PostMapping`、`@PutMapping`、`@PatchMapping`、`@DeleteMapping` または `@RequestMapping` の単一パスを使います。例えばメソッドの固定パスに書いた `|` は下書きで `%7C` になります。パス指定を省略した場合は接続先と固定プレフィックスのパスを使い、`/` を明示した場合は末尾にスラッシュを付けます。`@RequestMapping` の `method` を省略するか空配列にすると GET の下書きになります。HTTP メソッドを指定する場合は、`RequestMethod.GET` のように書きます。名前を明示した `@PathVariable` と `@RequestParam` には、文字列、真偽値、整数の引数を使えます。整数欄で Grove が検査するのは十進整数の書式です。Java から呼び出す場合は、宣言の `byte`、`short`、`int`、`long` または対応するラッパー型の範囲に収まる値を使ってください。
+
+候補に出ない場合は、パスがリテラルで、各 `{変数}` に対応する引数があるか確認してください。継承、独自の注釈、クラスの `@RequestMapping`、設定で変わるパス、複数の HTTP メソッドやパス、ヘッダーや本文を要求する宣言などは、対応するリクエストを `.http` に直接書いてください。
+
+Grove の下書きは、Java の宣言と利用者が入力した値からローカル確認用に作ります。実際の Feign 呼び出しを照合する場合は、`@FeignClient(url = …)` やサービス検出による宛先、インターセプターが追加する値、`spring.cloud.openfeign.client.decode-slash` などの実行設定を確認してください。Java を編集した場合はパネルを開き直します。解析には JDK 17 以降の `java` が必要で、本文は 512 KiB、候補は 256 件までです。[Spring Cloud OpenFeign の公式ガイド](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html)
+
+ビルド後に `node --test test/openfeign-draft.e2e.ts` を実行すると、下書きからローカルサーバーまでを Chromium で確認できます。`GROVE_OPENFEIGN_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存できます。
+
 ## JPA の宣言と Java ソースを開く
 
 1. セッションのエディターで **JPA の宣言**（幅が狭いときは **JPA**）を選びます。Java または XML を開いている場合は、保存前の本文から見つかった宣言が先に表示されます。宣言を選ぶと、その行へ移動します。

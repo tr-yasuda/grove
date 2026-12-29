@@ -32,7 +32,7 @@ import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaCodePatternChecks } from "./modules/java/javaCodePatternChecks.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
-import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
+import { SpringHttpChecks } from "./modules/java/springHttpChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
@@ -63,7 +63,7 @@ export class Service {
   private readonly fxml: FxmlInspections;
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
-  private readonly springMvc = new SpringMvcChecks();
+  private readonly springHttp = new SpringHttpChecks();
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
@@ -185,8 +185,8 @@ export class Service {
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
-  cancelSpringMvcChecks() {
-    this.springMvc.cancelAll();
+  cancelSpringHttpChecks() {
+    this.springHttp.cancelAll();
   }
   cancelJavaCodePatternChecks() {
     this.javaCodePatterns.cancelAll();
@@ -256,7 +256,7 @@ export class Service {
       this.javaRuns.shutdown(),
       this.tomcatWars.shutdown(),
       this.lombok.shutdown(),
-      this.springMvc.shutdown(),
+      this.springHttp.shutdown(),
       this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
@@ -343,7 +343,7 @@ export class Service {
       ...this.javaRuns.api,
       ...this.tomcatWars.api,
       ...this.lombok.api,
-      ...this.springMvc.api,
+      ...this.springHttp.api,
       ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,

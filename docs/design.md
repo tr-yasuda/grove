@@ -332,6 +332,14 @@ Grove 内で getter や builder の生成規則を再実装する案では、ア
 
 利用者が入力したループバック URL とパス変数に、OpenAPI 用の URL 検査、エンコード、コピーを共用する。通信はコピー先の `.http` で内容を確認して送信する既存の入口を使う。保存形式の移行は不要で、旧版に戻す場合も貼り付けた `.http` ファイルを使える。[JetBrains のエンドポイント表示](https://www.jetbrains.com/help/idea/endpoints-tool-window.html) · [Spring Framework のマッピング仕様](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
+## OpenFeign の宣言から作るリクエストの下書き
+
+コントローラーと OpenFeign クライアントでは、注釈の意味やパスを組み立てる条件が異なる。例えば、クライアントの型に `@RequestMapping` を付けた場合、現在の Spring Cloud OpenFeign はその型を拒否する。Grove は隔離した JDK の構文解析と明示インポートの照合を共用し、クライアントの固定プレフィックス、単一のメソッドマッピング、明示された引数を OpenFeign の規則で取り出す。[Spring Cloud OpenFeign の公式ガイド](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html#spring-cloud-feign-inheritance)
+
+`@FeignClient(url = …)` やアプリの設定から宛先を自動入力すると、利用者が送信先の環境を取り違えるおそれがある。Grove は入力されたループバック URL と Java の宣言からローカル確認用の下書きを作る。パス変数の `a/b` は Feign の既定と同じ2区間に展開する。展開後にドット区間があると URL 解析で別のパスに送られるため、下書きを表示しない。実行環境のクライアント設定やインターセプターは利用者が確認する。
+
+Spring MVC と OpenFeign の解析は合計2件までとし、ファイルを編集したり別の解析に切り替えたりした時点で古い要求を取り消す。エディターのモデルと版が一致するときにだけ結果を表示する。下書き自体の保存データはなく、旧版でも貼り付け済みの `.http` を開ける。
+
 ## JPA の宣言一覧と移動先の照合
 
 アノテーションから永続化ユニットの実効マッピングを組み立てるには、XML の優先規則に加えてプロバイダーのクラスパスや命名設定が必要になる。Grove は Java の構文木と XML の名前空間から、本文に書かれた名前と宣言位置を取得する。`metadata-complete` は XML の指定として表示し、適用範囲の異なるモジュールや永続化ユニットのアノテーションを検索結果から消さない。例えば2つのモジュールに同じ完全修飾名のクラスがある場合は、実行時の選択を推測せず両方の相対パスを提示する。

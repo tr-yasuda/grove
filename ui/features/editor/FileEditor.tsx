@@ -64,7 +64,7 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
-import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
+import { useSpringEndpoints } from "./SpringEndpoints.tsx";
 import {
   SymbolRenameDialog,
   symbolRenameLabel,
@@ -379,7 +379,7 @@ export function FileEditor(props: FileEditorProps) {
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
-  const springMvc = useSpringMvcEndpoints(
+  const springEndpoints = useSpringEndpoints(
     path,
     editable && !checkingDraft,
     editing,
@@ -1400,7 +1400,7 @@ export function FileEditor(props: FileEditorProps) {
                   editing={editing}
                 />
               )}
-            {springMvc.toolbar}
+            {springEndpoints.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
             {thymeleaf.toolbar}
@@ -1649,7 +1649,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
-      {springMvc.panel}
+      {springEndpoints.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
           key={JSON.stringify([props.session, path])}
