@@ -91,6 +91,7 @@ try {
   await writeFile(join(repo, "checks.css"), "body { color: green; }\n");
   await writeFile(join(repo, "Checks.kt"), "fun checks() = true\n");
   await writeFile(join(repo, "preview.md"), "# Preview fixture\n");
+  await writeFile(join(repo, "preview.sql"), "SELECT 7 AS total;\n");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
   git("init", "-q");
   git("add", ".");
@@ -444,22 +445,68 @@ try {
   await english.getByTitle("preview.md", { exact: true }).click();
   await english.locator('.gc-file-host[aria-busy="false"]').waitFor();
   await englishToggle.click();
-  await englishSearch.fill("Preview");
-  await english
+  const closePreview = english
     .locator(".gc-bar")
-    .getByRole("button", { name: "Preview", exact: true })
-    .click();
+    .getByRole("button", { name: "Close", exact: true });
+  const openMarkdown = english.getByRole("button", {
+    name: "Preview",
+    exact: true,
+  });
+  await englishSearch.fill("プレビュー");
+  await openMarkdown.press("Enter");
   const markdown = english
     .locator(".document-preview")
     .getByRole("heading", { name: "Preview fixture", exact: true });
   await markdown.waitFor();
-  await englishSearch.fill("Close");
-  await english
-    .locator(".gc-bar")
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
-  await english.getByText("No matching actions.", { exact: true }).waitFor();
+  await assertFocused(closePreview);
+  await english.keyboard.press("Enter");
   await markdown.waitFor({ state: "hidden" });
+  await assertFocused(openMarkdown);
+  assert.equal(await englishSearch.inputValue(), "プレビュー");
+
+  await english.getByTitle("preview.sql", { exact: true }).click();
+  await english.locator('.gc-file-host[aria-busy="false"]').waitFor();
+  await englishToggle.click();
+  await englishSearch.fill("Run in memory");
+  const runInMemory = english.getByRole("button", {
+    name: "Run in memory",
+    exact: true,
+  });
+  await runInMemory.press("Enter");
+  const sqlResult = english
+    .locator(".document-preview")
+    .getByRole("cell", { name: "7", exact: true });
+  await sqlResult.waitFor();
+  await assertFocused(closePreview);
+  await english.keyboard.press("Enter");
+  await sqlResult.waitFor({ state: "hidden" });
+  await assertFocused(runInMemory);
+
+  await englishSearch.fill("Try migration");
+  const tryMigration = english.getByRole("button", {
+    name: "Try migration",
+    exact: true,
+  });
+  await tryMigration.press("Enter");
+  const migration = english.getByRole("region", {
+    name: "Try a SQLite migration",
+    exact: true,
+  });
+  await assertFocused(migration.getByRole("combobox", { name: "Snapshot" }));
+  if (screenshots)
+    await english.screenshot({ path: `${screenshots}-migration.png` });
+  await closePreview.press("Enter");
+  await migration.waitFor({ state: "hidden" });
+  await assertFocused(tryMigration);
+  assert.equal(await englishSearch.inputValue(), "Try migration");
+
+  await tryMigration.press("Enter");
+  await migration.waitFor();
+  await englishSearch.fill("Close");
+  await closePreview.press("Enter");
+  await migration.waitFor({ state: "hidden" });
+  await english.getByText("No matching actions.", { exact: true }).waitFor();
+  await assertFocused(englishSearch);
   assert.deepEqual(errors, []);
 } catch (error) {
   const page = browser.contexts().at(-1)?.pages().at(-1);

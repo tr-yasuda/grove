@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -162,4 +163,36 @@ it("Tab で移動した操作の名前が操作帯の端からはみ出すと表
   bounds.mockReturnValue(new DOMRect(31.5, 0, 81, 25));
   fireEvent.focusIn(action);
   expect(strip.scrollLeft).toBe(4);
+});
+
+it("実行中の名前で絞り込んだ操作が終わり、ボタンが消えたら検索欄へ戻る", () => {
+  function PreviewAction() {
+    const [showing, setShowing] = useState(true);
+    return (
+      <FileAction terms={showing ? "プレビュー 閉じる" : "プレビュー"}>
+        <button onClick={() => setShowing(false)}>
+          {showing ? "閉じる" : "プレビュー"}
+        </button>
+      </FileAction>
+    );
+  }
+  render(
+    <FileActionBar status="保存済み" save={null}>
+      <FileActionGroup label="検査とプレビュー">
+        <PreviewAction />
+      </FileActionGroup>
+    </FileActionBar>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "このファイルの操作" }));
+  const search = screen.getByRole("searchbox", {
+    name: "ファイルの操作を検索",
+  });
+  fireEvent.change(search, { target: { value: "閉じる" } });
+  const close = screen.getByRole("button", { name: "閉じる" });
+  close.focus();
+  fireEvent.click(close);
+  expect(screen.queryByRole("button", { name: "閉じる" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "プレビュー" })).toBeNull();
+  expect(document.activeElement).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("閉じる");
 });

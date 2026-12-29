@@ -168,13 +168,13 @@ export function useStylelintCheck(
   }
 
   const running = view?.kind === "running";
-  const names: readonly [string, string] = running
-    ? ["Stylelint を中止", "Stop Stylelint"]
-    : ["Stylelint で検査", "Check with Stylelint"];
-  const label = tr(...names);
+  const startNames = ["Stylelint で検査", "Check with Stylelint"] as const;
+  const stopNames = ["Stylelint を中止", "Stop Stylelint"] as const;
+  const label = running ? tr(...stopNames) : tr(...startNames);
+  const searchNames = running ? [...startNames, ...stopNames] : startNames;
   const Icon = running ? Square : Run;
   const toolbar = /\.css$/i.test(path) && (
-    <FileAction terms={names.join(" ")}>
+    <FileAction terms={searchNames.join(" ")}>
       <button
         type="button"
         className={editorAction}

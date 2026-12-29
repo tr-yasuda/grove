@@ -28,11 +28,17 @@ export function FileAction({
 }) {
   const filters = useContext(ActionSearch);
   const searchable = normalize(terms);
+  const hidden = !filters.every((filter) => searchable.includes(filter));
+  const actionWrapper = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const wrapper = actionWrapper.current;
+    if (!hidden || !wrapper) return;
+    const focused = wrapper.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && wrapper.contains(focused))
+      restoreFileActionFocus(focused);
+  }, [hidden]);
   return (
-    <div
-      className="gc-file-action"
-      hidden={!filters.every((filter) => searchable.includes(filter))}
-    >
+    <div className="gc-file-action" ref={actionWrapper} hidden={hidden}>
       {children}
     </div>
   );
@@ -53,7 +59,7 @@ export function FileActionGroup({
   );
 }
 
-export function restoreFileActionFocus(opener: HTMLButtonElement | null) {
+export function restoreFileActionFocus(opener: HTMLElement | null) {
   if (!opener?.isConnected) return;
   if (!opener.closest("[hidden]")) {
     opener.focus();

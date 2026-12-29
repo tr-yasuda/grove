@@ -159,18 +159,21 @@ export function useInspection(
       {providers.map((provider) => {
         const plugin =
           typeof provider === "string" ? undefined : provider.plugin;
-        const names: readonly [string, string] =
-          visiblePreview?.provider === provider
-            ? ["閉じる", "Close"]
-            : provider === "sql"
-              ? ["一時DBで実行", "Run in memory"]
-              : provider === "migration"
-                ? ["移行を試す", "Try migration"]
-                : provider.plugin.id === markdown.id
-                  ? ["プレビュー", "Preview"]
-                  : [provider.plugin.name, provider.plugin.name];
-        const label = tr(...names);
-        const terms = `${names.join(" ")} ${plugin?.name ?? (provider === "sql" ? "SQL" : "migration")}`;
+        const startNames: readonly [string, string] =
+          provider === "sql"
+            ? ["一時DBで実行", "Run in memory"]
+            : provider === "migration"
+              ? ["移行を試す", "Try migration"]
+              : provider.plugin.id === markdown.id
+                ? ["プレビュー", "Preview"]
+                : [provider.plugin.name, provider.plugin.name];
+        const showing = visiblePreview?.provider === provider;
+        const closeNames = ["閉じる", "Close"] as const;
+        const label = showing ? tr(...closeNames) : tr(...startNames);
+        const searchNames = showing
+          ? [...startNames, ...closeNames]
+          : startNames;
+        const terms = `${searchNames.join(" ")} ${plugin?.name ?? (provider === "sql" ? "SQL" : "migration")}`;
         return (
           <FileAction
             key={typeof provider === "string" ? provider : provider.plugin.id}
@@ -178,11 +181,7 @@ export function useInspection(
           >
             <button
               ref={provider === "migration" ? migrationOpener : undefined}
-              aria-expanded={
-                provider === "migration"
-                  ? visiblePreview?.provider === provider
-                  : undefined
-              }
+              aria-expanded={provider === "migration" ? showing : undefined}
               type="button"
               className={editorAction}
               title={plugin?.name}

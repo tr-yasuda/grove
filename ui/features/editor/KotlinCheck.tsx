@@ -138,12 +138,12 @@ export function useKotlinCheck(
   }
 
   const running = status?.kind === "running";
-  const names: readonly [string, string] = running
-    ? ["Kotlin 検査を中止", "Stop Kotlin check"]
-    : ["Kotlin で検査", "Check with Kotlin"];
-  const label = tr(...names);
+  const startNames = ["Kotlin で検査", "Check with Kotlin"] as const;
+  const stopNames = ["Kotlin 検査を中止", "Stop Kotlin check"] as const;
+  const label = running ? tr(...stopNames) : tr(...startNames);
+  const searchNames = running ? [...startNames, ...stopNames] : startNames;
   const toolbar = path.endsWith(".kt") && (
-    <FileAction terms={names.join(" ")}>
+    <FileAction terms={searchNames.join(" ")}>
       <button
         className={editorAction}
         type="button"
