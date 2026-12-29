@@ -103,11 +103,13 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelEditorScans();
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
+    service.tomcatWars.resetRequests();
     service.cancelLombokSources();
     service.cancelSpringMvcChecks();
     service.cancelFxmlInspections();
     service.cancelJpaInspections();
     service.cancelJavaStructureChecks();
+    service.cancelJavaCodePatternChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
     service.cancelPrettierFormats();
@@ -229,6 +231,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   const hasRunningTasks = () =>
     service.tasks.size > 0 ||
     service.hasJavaRuns ||
+    service.tomcatWars.active ||
     service.hasActiveNodeRuns ||
     vitePreviews.active ||
     service.hasActiveReviewCoverage;
@@ -324,6 +327,12 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
           pending: () => service.hasUnconfirmedJavaExit,
           message: "Java のプロセスグループが終了したか確認できませんでした。",
           retry: () => service.retryJavaRunCleanup(),
+        },
+        {
+          pending: () => service.tomcatWars.hasUnconfirmedExit,
+          message:
+            "Tomcat のプロセスと一時ファイルが片付いたか確認できませんでした。",
+          retry: () => service.tomcatWars.retryUnconfirmedExit(),
         },
         {
           pending: () => vitePreviews.hasUnconfirmedExit,

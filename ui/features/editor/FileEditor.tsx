@@ -59,6 +59,10 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
+import {
+  JavaCodePatternPanel,
+  javaCodePatternLabel,
+} from "./JavaCodePatternPanel.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -184,6 +188,15 @@ export function FileEditor(props: FileEditorProps) {
   const builtInStructure = lang === "typescript" || lang === "javascript";
   const isJava = lang === "java";
   const [javaStructureOpen, setJavaStructureOpen] = useState(false);
+  const [javaCodePatternOpen, setJavaCodePatternOpen] = useState(false);
+  const javaCodePatternId = useId();
+  const javaCodePatternTrigger = useRef<HTMLButtonElement>(null);
+  const javaCodePatternAvailable =
+    lang === "java" && path.toLowerCase().endsWith(".java");
+  const closeJavaCodePattern = () => {
+    setJavaCodePatternOpen(false);
+    javaCodePatternTrigger.current?.focus();
+  };
   const setStructureTreeOpen = isJava
     ? setJavaStructureOpen
     : props.setStructureTreeOpen;
@@ -1237,6 +1250,18 @@ export function FileEditor(props: FileEditorProps) {
             XPath
           </button>
         )}
+        {javaCodePatternAvailable && !waitingForDraft && (
+          <button
+            ref={javaCodePatternTrigger}
+            type="button"
+            className={editorAction}
+            aria-expanded={javaCodePatternOpen}
+            aria-controls={javaCodePatternOpen ? javaCodePatternId : undefined}
+            onClick={() => setJavaCodePatternOpen(!javaCodePatternOpen)}
+          >
+            {javaCodePatternLabel()}
+          </button>
+        )}
         {editable && (
           <>
             {symbols.toolbar}
@@ -1587,6 +1612,16 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {springMvc.panel}
+      {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
+        <JavaCodePatternPanel
+          key={JSON.stringify([props.session, path])}
+          id={javaCodePatternId}
+          path={path}
+          editorRef={editing}
+          canReplace={editable && !busy && !checkingDraft && !mixedOrCr}
+          close={closeJavaCodePattern}
+        />
+      )}
       {jpa.panel}
       {fxml.panel}
       {angularRelated.panel}
