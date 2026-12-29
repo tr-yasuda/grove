@@ -12,9 +12,13 @@ import { findModuleJob, jobs, type Job } from "./jobs.ts";
 import { buildModuleVersion } from "./moduleTarget.ts";
 import { VitestFailures } from "./vitestFailures.ts";
 import {
-  findGradleDependencyJob,
-  type GradleDependencyQuery,
-} from "./gradleDependencies.ts";
+  findSelectedGradleJob,
+  type GradleSelection,
+} from "./gradleSelection.ts";
+import {
+  createGradleTaskInit,
+  GRADLE_TASK_PATH_ENV,
+} from "./gradleTaskInit.ts";
 import { GradleDependencyCapture } from "./gradleDependencyOutput.ts";
 import { KARMA_JUNIT_DIRECTORY, KarmaOutput } from "./karmaOutput.ts";
 import type { KarmaTest } from "./karmaReport.ts";
@@ -52,6 +56,7 @@ export class LocalJob {
   private modulePath?: string;
   private readonly moduleVersion?: string;
   private quint?: JobResult["quint"];
+  private readonly gradleSelection?: GradleSelection;
   private readonly gradleDependencies?: GradleDependencyCapture;
   private readonly karmaRun?: KarmaRun;
   private karma?: JobResult["karma"];
@@ -65,6 +70,9 @@ export class LocalJob {
       ...(testFailures && { testFailures }),
       ...(this.karma && { karma: this.karma }),
       ...(this.quint && { quint: { ...this.quint } }),
+      ...(this.gradleSelection?.kind === "task" && {
+        gradleTask: this.gradleSelection.query,
+      }),
       ...(this.gradleDependencies && {
         gradleDependencies: { ...this.gradleDependencies.result },
       }),
@@ -85,7 +93,7 @@ export class LocalJob {
     key: string,
     log: (kind: string, text: string) => void,
     moduleVersion?: string,
-    gradleDependency?: GradleDependencyQuery,
+    gradleSelection?: GradleSelection,
     karmaRun?: KarmaRun,
   ) {
     this.cwd = cwd;
@@ -95,8 +103,11 @@ export class LocalJob {
     this.log = log;
     this.moduleVersion = moduleVersion;
     this.karmaRun = karmaRun;
-    if (gradleDependency)
-      this.gradleDependencies = new GradleDependencyCapture(gradleDependency);
+    this.gradleSelection = gradleSelection;
+    if (gradleSelection?.kind === "dependencies")
+      this.gradleDependencies = new GradleDependencyCapture(
+        gradleSelection.query,
+      );
   }
   get isQuint() {
     return isQuintJob(this.key);
@@ -109,11 +120,8 @@ export class LocalJob {
     };
   }
   async findSelectedTask() {
-    const job = this.gradleDependencies
-      ? await findGradleDependencyJob(
-          this.cwd,
-          this.gradleDependencies.result.query,
-        )
+    const job = this.gradleSelection
+      ? await findSelectedGradleJob(this.cwd, this.gradleSelection)
       : this.moduleVersion
         ? await findModuleJob(this.cwd, this.key)
         : (await jobs(this.cwd)).find(
@@ -187,6 +195,14 @@ export class LocalJob {
       throw new DOMException("実行を中断しました", "AbortError");
     const karmaRun = this.karmaRun;
     const karmaOutput = karmaRun ? new KarmaOutput() : undefined;
+    const gradleTaskPath =
+      this.gradleSelection?.kind === "task"
+        ? this.gradleSelection.query.taskPath
+        : undefined;
+    const gradleTaskInit = gradleTaskPath ? createGradleTaskInit() : undefined;
+    const args = gradleTaskInit
+      ? ["--init-script", gradleTaskInit.path, ...job.args]
+      : job.args;
     let exitCode: number | null = null;
     const completion = new Promise<void>((resolve, reject) => {
       const environment = worktreeEnvironment(cwd);
@@ -200,7 +216,7 @@ export class LocalJob {
         // pnpm 10 and earlier use the npm_config namespace.
         environment.npm_config_manage_package_manager_versions = "false";
       }
-      const child = spawn(job.exe, job.args, {
+      const child = spawn(job.exe, args, {
         cwd,
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
@@ -208,12 +224,18 @@ export class LocalJob {
         env: {
           ...environment,
           ...job.env,
+          ...(gradleTaskPath && {
+            [GRADLE_TASK_PATH_ENV]: Buffer.from(
+              gradleTaskPath,
+              "utf8",
+            ).toString("base64"),
+          }),
           ...(karmaOutput && { [KARMA_JUNIT_DIRECTORY]: karmaOutput.path }),
           NO_COLOR: "1",
         },
       });
       this.child = child;
-      if (this.gradleDependencies)
+      if (this.gradleSelection)
         this.gradleWorkers = GradleWorkers.track(child.pid);
       this.command = job.command;
       this.modulePath = job.modulePath;
@@ -240,7 +262,7 @@ export class LocalJob {
         const collect = this.diagnostics.stream();
         const stream = pipe === child.stdout ? "stdout" : "stderr";
         const readsVitest =
-          stream === "stdout" && !this.quint && !this.gradleDependencies;
+          stream === "stdout" && !this.quint && !this.gradleSelection;
         const appendOutput = (chunk: string) => {
           if (!chunk) return;
           collect(chunk);
@@ -311,11 +333,19 @@ export class LocalJob {
         clearTimeout(inheritedPipes);
         if (this.gradleWorkers)
           void this.gradleWorkers
-            .drain()
+            .drain(() => {
+              if (this.stopped) return;
+              try {
+                this.log("gradleWorkersRunning", "");
+              } catch (error) {
+                failed(error);
+              }
+            })
             .then(() => finish(code, signal), reject);
         else finish(code, signal);
       });
     });
+    if (gradleTaskInit) return completion.finally(gradleTaskInit.remove);
     if (!karmaOutput || !karmaRun) return completion;
     return completion.finally(async () => {
       const capture =

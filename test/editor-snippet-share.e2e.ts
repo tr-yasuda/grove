@@ -85,7 +85,9 @@ async function connect(
     },
     { id, path, locale },
   );
-  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href, {
+    waitUntil: "commit",
+  });
 }
 
 async function openManager(page: Page, locale: "ja" | "en") {
@@ -289,7 +291,7 @@ try {
     .waitFor();
   assert.equal(await input.inputValue(), json);
   assert.equal(await overwrite.isChecked(), true);
-  await other.reload();
+  await other.reload({ waitUntil: "commit" });
   await openManager(other, "en");
   await otherManager
     .getByRole("button", { name: "Edit · replace", exact: true })

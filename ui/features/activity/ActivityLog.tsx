@@ -56,6 +56,15 @@ function LogText({ event }: { event: Entry }) {
     return <pre>{taskModuleTreeChangedMessage()}</pre>;
   if (kind === "taskModuleChanged" || kind === "taskRerunDefinitionChanged")
     return <pre>{taskDefinitionChangedMessage()}</pre>;
+  if (kind === "gradleWorkersRunning")
+    return (
+      <pre>
+        {tr(
+          "Gradle の起動プロセスは終了しました。子プロセスの終了を待っています。「中断」で追跡中の子プロセスを終了できます。追跡前に切り離されたプロセスは残る場合があります。",
+          "The Gradle launcher has exited. Waiting for its child processes to finish. Select Stop to end tracked processes. A process detached before tracking began may remain.",
+        )}
+      </pre>
+    );
   if (kind === "karmaTaskExited")
     return (
       <pre>

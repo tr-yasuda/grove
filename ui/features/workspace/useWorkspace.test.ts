@@ -2014,3 +2014,34 @@ it.each([
     expect(result.current.id).toBe("alpha");
   },
 );
+
+it("型階層から宣言への移動を待つ間にアーカイブに切り替えたら古い応答を適用しない", async () => {
+  const { result, preview } = await openTwoReviews();
+  const read = deferred<{ content: string }>();
+  const invoke = window.grove.invoke;
+  const lookup = vi
+    .spyOn(window.grove, "invoke")
+    .mockImplementation((method, ...args) =>
+      method === "readWorktreeLocation"
+        ? read.promise
+        : invoke(method, ...args),
+    );
+  const request = {
+    session: "bravo",
+    path: "src/main/java/Payment.java",
+    line: 1,
+    version: "a".repeat(64),
+    javaSnapshot: {
+      path: "src/main/java/Payment.java",
+      directory: "src/main/java",
+      version: "b".repeat(64),
+      purpose: "hierarchy" as const,
+    },
+  };
+  const opened = result.current.openWorktreeLocation(request);
+  expect(lookup).toHaveBeenCalledWith("readWorktreeLocation", request);
+  act(() => result.current.showArchive(true));
+  await act(async () => read.resolve({ content: "interface Payment {}" }));
+  expect(await opened).toBe(false);
+  expect(preview()).toBe("bravo-1");
+});

@@ -1,5 +1,40 @@
 import { it, expect } from "vitest";
 import { analyze } from "./graph.ts";
+
+it("TSとRustの複数行宣言で開始行と解決に使った名前の行を返す", async () => {
+  const sources = new Map([
+    ["core.ts", "export const a = 1, b = 2, c = 3;"],
+    ["bridge.ts", 'import {\r\n a,\u2028 b,\u2029 c,\n} from "./core.js";'],
+    ["src/lib.rs", "mod\napi;"],
+    ["src/api.rs", "use crate::\r\nleaf::\nValue;"],
+    ["src/leaf.rs", "pub struct Value;"],
+  ]);
+  const report = await analyze(
+    new Set(sources.keys()),
+    sources,
+    new Set(["core.ts", "src/leaf.rs"]),
+  );
+  expect(report.links).toMatchObject([
+    { path: "bridge.ts", via: "core.ts", line: 1, referenceLine: 5 },
+    { path: "src/api.rs", via: "src/leaf.rs", line: 1, referenceLine: 2 },
+    { path: "src/lib.rs", via: "src/api.rs", line: 1, referenceLine: 2 },
+  ]);
+});
+
+it("JSの相対パスが続く行継続は参照先のファイル名が始まる行を返す", async () => {
+  const source = ['import "./\\', "\\", "\\", 'core.js";'].join("\r\n");
+  const report = await analyze(
+    new Set(["entry.js", "core.js"]),
+    new Map([
+      ["entry.js", source],
+      ["core.js", "export {};"],
+    ]),
+    new Set(["core.js"]),
+  );
+  expect(report.links).toMatchObject([
+    { path: "entry.js", via: "core.js", line: 1, referenceLine: 4 },
+  ]);
+});
 function report(contents: Record<string, string>, seed: string) {
   const sources = new Map(Object.entries(contents));
   return analyze(new Set(sources.keys()), sources, new Set([seed]));
@@ -157,4 +192,16 @@ it("表示上限を超えても影響を受ける総数を返し、末尾で見�
     distance: 2,
     test: true,
   });
+  expect(report.results.some(({ path }) => path === "consumer-104.ts")).toBe(
+    false,
+  );
+  const route = report.links.filter(
+    ({ path }) =>
+      path.startsWith("consumer-104") || path === "consumer.test.ts",
+  );
+  expect(route).toMatchObject([
+    { path: "consumer.test.ts", via: "consumer-104.ts", line: 1 },
+    { path: "consumer-104.ts", via: "core.ts", line: 1 },
+  ]);
+  expect(report.links).toHaveLength(101);
 });

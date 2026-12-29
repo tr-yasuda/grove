@@ -4,7 +4,12 @@ import { call } from "../../shared/bridge.ts";
 import { Run } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
-import { taskDefinitionChangedMessage } from "./taskMessages.ts";
+import {
+  gradleTaskExecutionMessage,
+  gradleTaskStopScopeMessage,
+  taskDefinitionChangedMessage,
+  taskSnapshotScopeMessage,
+} from "./taskMessages.ts";
 
 type Preview = NonNullable<
   Awaited<ReturnType<typeof call<"previewTaskRerun">>>
@@ -165,7 +170,7 @@ function RerunConfirmation({
               )}
               <dt>{tr("コマンド", "Command")}</dt>
               <dd>
-                <pre>
+                <pre className="whitespace-pre-wrap wrap-anywhere">
                   {preview.job.command}
                   {preview.job.script ? "\n" + preview.job.script : ""}
                 </pre>
@@ -180,17 +185,15 @@ function RerunConfirmation({
               </p>
             )}
             <p>
-              {tr(
-                "ローカルユーザーの権限で実行します。フックやビルド定義も確認してください。",
-                "Runs with your local user permissions. Check the build files and hooks too.",
-              )}
+              {preview.gradleTask
+                ? gradleTaskExecutionMessage()
+                : tr(
+                    "ローカルユーザーの権限で実行します。フックやビルド定義も確認してください。",
+                    "Runs with your local user permissions. Check the build files and hooks too.",
+                  )}
             </p>
-            <p>
-              {tr(
-                "作業ツリーの変更は Git のスナップショットに含まれる範囲で検査します。Git の無視対象や外部の依存関係の変更は照合対象外です。",
-                "Changes are checked for files in the Git snapshot. Ignored files and external dependencies are outside this check.",
-              )}
-            </p>
+            <p>{taskSnapshotScopeMessage()}</p>
+            {preview.gradleTask && <p>{gradleTaskStopScopeMessage()}</p>}
           </>
         )}
         <div className="flex flex-wrap justify-end gap-2">

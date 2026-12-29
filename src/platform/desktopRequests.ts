@@ -43,13 +43,10 @@ import {
 } from "../modules/java/jpaDeclarations.ts";
 import { MAX_CDI_SOURCE_BYTES } from "../modules/java/cdi/navigation.ts";
 import { MAX_JAVA_HTTP_SOURCE_BYTES } from "../modules/java/javaHttpSyntax.ts";
-import { MAX_SPRING_BEAN_SOURCE_BYTES } from "../modules/java/springBeans/navigation.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
-import {
-  KOTLIN_PATTERN_MAX_QUERY_BYTES,
-  KOTLIN_PATTERN_MAX_SOURCE_BYTES,
-} from "../modules/kotlin/codePatternContract.ts";
+import { KOTLIN_PATTERN_MAX_QUERY_BYTES } from "../modules/kotlin/codePatternContract.ts";
+import { KOTLIN_PSI_MAX_SOURCE_BYTES } from "../modules/kotlin/psiSource.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -72,7 +69,9 @@ import { invariantName } from "../modules/build/quint.ts";
 import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
+import { gradleTaskQuerySchema } from "../modules/build/gradleTask.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import { MAX_IMPACT_SOURCE_BYTES } from "../modules/impact/api.ts";
 import {
   httpMockResponseSchema,
   httpMockRouteSchema,
@@ -159,6 +158,16 @@ const reviewComment = commentSchema
     (note) =>
       note.start > 0 && note.end >= note.start && note.text.trim().length > 0,
   );
+
+const javaSourcePositionRequest = z
+  .tuple([
+    sessionId,
+    checkoutPath.refine((path) => path.endsWith(".java")),
+    z.uuid(),
+    z.string().max(MAX_JPA_SOURCE_BYTES),
+    z.int().nonnegative().max(MAX_JPA_SOURCE_BYTES),
+  ])
+  .refine(([, , , source, offset]) => offset <= source.length);
 
 const javaHttpSourceRequest = z.tuple([
   z.uuid(),
@@ -257,6 +266,16 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
+  impactSource: z.tuple([
+    sessionId,
+    gitRevision,
+    checkoutPath,
+    z
+      .int()
+      .min(1)
+      .max(MAX_IMPACT_SOURCE_BYTES + 1),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   compareJobs: z.tuple([
     sessionId,
     gitRevision,
@@ -319,10 +338,16 @@ const requestSchemas = {
   searchKotlinCodePattern: z.tuple([
     sessionId,
     z.uuid(),
-    z.string().max(KOTLIN_PATTERN_MAX_SOURCE_BYTES),
+    z.string().max(KOTLIN_PSI_MAX_SOURCE_BYTES),
     z.string().max(KOTLIN_PATTERN_MAX_QUERY_BYTES),
   ]),
   cancelKotlinCodePattern: z.tuple([z.uuid()]),
+  inspectKtorRoutes: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().max(KOTLIN_PSI_MAX_SOURCE_BYTES),
+  ]),
+  cancelKtorRoutes: z.tuple([z.uuid()]),
   prepareVitePreview: sessionRequest,
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),
@@ -475,15 +500,9 @@ const requestSchemas = {
     z.uuid(),
     z.string().max(MAX_KAFKA_SOURCE_BYTES),
   ]),
-  springBeanCandidates: z
-    .tuple([
-      sessionId,
-      checkoutPath.refine((path) => path.endsWith(".java")),
-      z.uuid(),
-      z.string().max(MAX_SPRING_BEAN_SOURCE_BYTES),
-      z.int().nonnegative().max(MAX_SPRING_BEAN_SOURCE_BYTES),
-    ])
-    .refine(([, , , source, offset]) => offset <= source.length),
+  javaHierarchy: javaSourcePositionRequest,
+  cancelJavaHierarchy: z.tuple([sessionId, z.uuid()]),
+  springBeanCandidates: javaSourcePositionRequest,
   cancelSpringBeanCandidates: z.tuple([sessionId, z.uuid()]),
   searchCdiInjection: z.tuple([
     sessionId,
@@ -525,6 +544,14 @@ const requestSchemas = {
         .pipe(checkoutPath),
       source: z.string().max(MAX_JPA_SOURCE_BYTES),
       directory: checkoutPath.optional(),
+    }),
+  ]),
+  searchHqlDeclarations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath.refine((path) => path.endsWith(".java")),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
     }),
   ]),
   searchJakartaFindFields: z.tuple([
@@ -735,7 +762,14 @@ const requestSchemas = {
             directory: checkoutPath.optional(),
             version: fileVersion,
             purpose: z
-              .enum(["kafkaTopics", "cdi", "springBeans", "jakartaFind"])
+              .enum([
+                "kafkaTopics",
+                "cdi",
+                "springBeans",
+                "jakartaFind",
+                "hierarchy",
+                "hql",
+              ])
               .optional(),
           })
           .optional(),
@@ -780,6 +814,8 @@ const requestSchemas = {
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
+  previewGradleTask: z.tuple([sessionId, gradleTaskQuerySchema]),
+  runGradleTask: z.tuple([sessionId, z.uuid()]),
   cancelGradleConfirmation: z.tuple([sessionId, z.uuid()]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([

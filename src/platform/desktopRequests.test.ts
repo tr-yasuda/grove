@@ -337,6 +337,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     forgetPendingSession: [],
     create: ["", "empty path"],
     impact: [sessionId, comment.target, false],
+    impactSource: [sessionId, comment.target, "app.ts", 0, "a".repeat(64)],
     compareJobs: [
       sessionId,
       comment.target,
@@ -396,6 +397,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     micronautHttpEndpoints: [crypto.randomUUID(), "", "../Products.java"],
     cancelMicronautHttpEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    javaHierarchy: [sessionId, "../Payment.java", crypto.randomUUID(), "", 0],
+    cancelJavaHierarchy: [sessionId, "invalid"],
     cancelSpringBeanCandidates: [sessionId, "invalid"],
     springBeanCandidates: [
       sessionId,
@@ -439,6 +442,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       sessionId,
       crypto.randomUUID(),
       { path: "../CustomerRepository.java", source: "" },
+    ],
+    searchHqlDeclarations: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../BookQueries.java", source: "" },
     ],
     searchJakartaFindFields: [
       sessionId,
@@ -484,6 +492,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "1",
     ],
     cancelKotlinCodePattern: ["invalid request ID"],
+    inspectKtorRoutes: [sessionId, "invalid request ID", "private source"],
+    cancelKtorRoutes: ["invalid request ID"],
     analyzeJfr: [sessionId, "../outside.jfr", "invalid request ID"],
     chooseJfr: [sessionId, "invalid request ID", "/outside.jfr"],
     cancelJfrAnalysis: [sessionId, "invalid request ID"],
@@ -666,6 +676,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelReviewCoverage: [sessionId, "not-a-coverage-run"],
     previewGradleDependencies: [sessionId, { modulePath: "../outside" }],
     runGradleDependencies: [sessionId, "not-a-confirmation"],
+    previewGradleTask: [sessionId, { taskPath: ":app:verify\ud800" }],
+    runGradleTask: [sessionId, "not-a-confirmation"],
     cancelGradleConfirmation: [sessionId, "not-a-confirmation"],
     previewTaskRerun: [sessionId, 0],
     rerunTask: [sessionId, 1, "not-a-job", comment.base],
@@ -808,7 +820,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
+    javaHierarchy: invalidPath,
     springBeanCandidates: invalidPath,
+    searchHqlDeclarations: invalidPath,
     searchJakartaFindFields: invalidPath,
     searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,

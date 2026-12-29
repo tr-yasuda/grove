@@ -862,3 +862,117 @@ it("@By の候補を開く時点で別の Java ファイルが変わったら、
   await waitFor(() => expectCurrentFile(duplicatePath, java));
   expectPosition(2, 1);
 });
+
+it("名前付き HQL の移動先を表示し、本文への入力で古いパネルを閉じる", async () => {
+  const path = "catalog/src/main/java/BookQueries.java";
+  const fieldPath = "catalog/src/main/java/Book.java";
+  const source =
+    '@org.hibernate.annotations.NamedQuery(name="Book.search", query="from Book b where b.title like :q")\nclass BookQueries {}\n';
+  const snapshot = {
+    path,
+    directory: "catalog/src/main/java",
+    version: version("HQL scope"),
+    purpose: "hql",
+  };
+  const invoke = await openFile(path, source, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchHqlDeclarations")
+      return {
+        kind: "hql",
+        snapshot,
+        queries: [
+          {
+            name: "Book.search",
+            line: 1,
+            entity: {
+              name: "Book",
+              path: fieldPath,
+              line: 1,
+              version: version(java),
+            },
+            attributes: [
+              {
+                name: "title",
+                path: fieldPath,
+                line: 2,
+                version: version(java),
+              },
+            ],
+          },
+        ],
+      };
+    if (operation === "readWorktreeLocation") return undefined;
+    throw Error(operation);
+  });
+  click(title);
+  click("名前付き HQL の宣言先を調べる");
+  await declarationPanel().findByText(/Book\.search.*1 行/u);
+  expect(invoke).toHaveBeenCalledWith(
+    "searchHqlDeclarations",
+    billingWorkspaceId,
+    expect.any(String),
+    { path, source },
+  );
+  click(/title.*Book\.java.*2 行/u);
+  expect((await declarationPanel().findByRole("alert")).textContent).toContain(
+    "名前付き HQL の宣言先を調べ直してください。",
+  );
+  expect(invoke).toHaveBeenCalledWith("readWorktreeLocation", {
+    session: billingWorkspaceId,
+    path: fieldPath,
+    line: 2,
+    version: version(java),
+    javaSnapshot: snapshot,
+  });
+  prepend("// draft\n");
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+  expectCurrentFile(path, "// draft\n" + source);
+});
+
+it("名前付き HQL の宣言先が見つからない場合に候補の範囲と検索結果を表示する", async () => {
+  const path = "catalog/src/main/java/BookQueries.java";
+  await openFile(path, java, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchHqlDeclarations")
+      return {
+        kind: "hql",
+        queries: [],
+        snapshot: {
+          path,
+          directory: "catalog/src/main/java",
+          version: version(java),
+          purpose: "hql",
+        },
+      };
+    throw Error(operation);
+  });
+  click(title);
+  click("名前付き HQL の宣言先を調べる");
+  await declarationPanel().findByText(
+    "Java の宣言先を特定できる名前付き HQL がありません。",
+  );
+  expect(
+    declarationPanel().getByText(/依存 JAR や XML/u).textContent,
+  ).toContain("依存 JAR や XML のマッピングは確認していません。");
+  expectCurrentFile(path, java);
+});
+
+it("エンティティ名が未解決なら宣言候補を出さず名前の定義場所を案内する", async () => {
+  const path = "catalog/src/main/java/BookQueries.java";
+  await openFile(path, java, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchHqlDeclarations")
+      return { kind: "hqlUnknownEntityName" };
+    throw Error(operation);
+  });
+  click(title);
+  click("名前付き HQL の宣言先を調べる");
+  expect(
+    (await declarationPanel().findByText(/@Entity の name を確認できません/u))
+      .textContent,
+  ).toContain("src/main/java");
+  expectCurrentFile(path, java);
+});
