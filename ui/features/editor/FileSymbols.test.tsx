@@ -6,12 +6,15 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
+import { webcrypto } from "node:crypto";
 import { editor, Position } from "monaco-editor/editor/editor.api.js";
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
+import { textVersion } from "./textVersion.ts";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { findSymbols, type SymbolResults } from "./symbols.ts";
 
@@ -48,6 +51,7 @@ const disposeModels = new Set<() => void>();
 
 beforeEach(() => {
   vi.stubGlobal("grove", { invoke });
+  vi.stubGlobal("crypto", webcrypto);
   invoke.mockResolvedValue(true);
   search.mockResolvedValue(found);
   HTMLElement.prototype.scrollIntoView = () => {};
@@ -76,11 +80,14 @@ function openEditor({
   open?: ReturnType<typeof vi.fn<OpenEditorLocation>>;
 } = {}) {
   const model = editor.createModel(text, "plaintext");
+  const savedText = { current: text };
   disposeModels.add(() => model.dispose());
+  const host = document.createElement("div");
   const pane = {
     getModel: () => model,
     getPosition: () => position,
     getOption: () => readOnly,
+    getDomNode: () => host,
     focus: vi.fn(),
     setPosition: vi.fn(),
     revealPositionInCenterIfOutsideViewport: vi.fn(),
@@ -88,13 +95,20 @@ function openEditor({
   const editorRef = {
     current: pane as unknown as editor.IStandaloneCodeEditor,
   };
-  function Symbols({ files }: { files: readonly string[] | undefined }) {
+  function Symbols({
+    files,
+    session = "worktree-a",
+  }: {
+    files: readonly string[] | undefined;
+    session?: string;
+  }) {
     const { toolbar, panel, clear } = useFileSymbols(
-      "worktree-a",
+      session,
       file,
       files,
       editorRef,
       open,
+      savedText,
     );
     useEffect(() => {
       const edits = model.onDidChangeContent(clear);
@@ -107,11 +121,15 @@ function openEditor({
       </>
     );
   }
-  const view = render(<Symbols files={[file, external]} />);
+  const files = [file, external];
+  const view = render(<Symbols files={files} />);
   return {
     open,
     pane,
     model,
+    host,
+    changeSession: (session: string) =>
+      view.rerender(<Symbols files={files} session={session} />),
     changeFiles: (files: readonly string[] | undefined) =>
       view.rerender(<Symbols files={files} />),
   };
@@ -392,4 +410,173 @@ it("下書きの確認中などで読み取り専用になっている間は、�
   expect(
     screen.queryByRole("region", { name: "シンボルの検索結果" }),
   ).toBeNull();
+});
+
+const webpackSource = 'import { title } from "@/title";\n';
+const webpackConfigPath = "app/webpack.config.cjs";
+const webpackResult = {
+  status: "found",
+  specifier: "@/title",
+  configPath: webpackConfigPath,
+  configVersion: "webpack-config-v1",
+  sourceVersion: "webpack-source-v1",
+  path: external,
+  version: "webpack-file-v1",
+} as const;
+
+function openWebpackSource(options: Parameters<typeof openEditor>[0] = {}) {
+  return openEditor({
+    text: webpackSource,
+    position: new Position(1, 25),
+    ...options,
+  });
+}
+
+it("Webpack の別名から移動するとき、検索に使った設定と移動元と移動先の版を渡す", async () => {
+  invoke.mockResolvedValueOnce(webpackResult);
+  const { open } = openWebpackSource();
+  startLookup();
+  await screen.findByText(`Webpack 設定 · ${webpackConfigPath}`);
+  fireEvent.click(
+    screen.getByRole("button", { name: "app/title.ts:1:1 の行へ移動" }),
+  );
+  expect(search).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "webpackImport",
+    "worktree-a",
+    path,
+    {
+      source: webpackSource,
+      offset: 24,
+      sourceVersion: await textVersion(webpackSource),
+    },
+    expect.any(String),
+  );
+  expect(open).toHaveBeenCalledExactlyOnceWith(
+    {
+      session: "worktree-a",
+      path: external,
+      line: 1,
+      column: 1,
+      version: webpackResult.version,
+      sourceFile: { path, version: webpackResult.sourceVersion },
+      webpackAlias: {
+        requestId: expect.any(String),
+        specifier: webpackResult.specifier,
+        configPath: webpackConfigPath,
+        configVersion: webpackResult.configVersion,
+      },
+    },
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+});
+
+it.each(["selection", "unconfigured", "unmatched"])(
+  "Webpack の結果が %s のときは既存の定義検索を使う",
+  async (status) => {
+    invoke.mockResolvedValueOnce({ status });
+    openWebpackSource({ position: new Position(1, 29) });
+    startLookup();
+    await screen.findByRole("button", { name: "app/title.ts:2:14 の行へ移動" });
+    expect(search).toHaveBeenCalledOnce();
+  },
+);
+
+it("Webpack の解析結果を待つ間に本文を変更すると、遅い移動先を表示しない", async () => {
+  const waiting = deferred<typeof webpackResult>();
+  invoke.mockReturnValueOnce(waiting.promise);
+  const { model } = openWebpackSource();
+  startLookup();
+  expect(within(results()).getByText("検索中…")).toBeDefined();
+  await waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  act(() => model.setValue('import { title } from "@/replacement";\n'));
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelWebpackImport",
+    "worktree-a",
+    invoke.mock.calls[0][4],
+  );
+  await act(() => waiting.resolve(webpackResult));
+  expect(
+    screen.queryByRole("region", { name: "シンボルの検索結果" }),
+  ).toBeNull();
+  expect(search).not.toHaveBeenCalled();
+});
+
+it("Webpack の別名を確定できなければ移動先を表示しない", async () => {
+  invoke.mockResolvedValueOnce({ status: "ambiguous" });
+  openWebpackSource();
+  startLookup();
+  await screen.findByText("同じフォルダーに Webpack の設定が複数あります。");
+  expect(
+    within(results()).queryByRole("button", { name: /の行へ移動/ }),
+  ).toBeNull();
+  expect(search).not.toHaveBeenCalled();
+});
+
+it("同じファイル一覧でセッションを切り替えた場合も、古い Webpack の結果を隠す", async () => {
+  invoke.mockResolvedValueOnce(webpackResult);
+  const { changeSession, open } = openWebpackSource();
+  startLookup();
+  await screen.findByRole("button", { name: "app/title.ts:1:1 の行へ移動" });
+  changeSession("worktree-b");
+  expect(
+    screen.queryByRole("region", { name: "シンボルの検索結果" }),
+  ).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("IME の変換中は Webpack の検索や移動を始めない", async () => {
+  invoke.mockResolvedValueOnce(webpackResult);
+  const { host, open } = openWebpackSource();
+  host.dataset.editorComposing = "true";
+  startLookup();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("region", { name: "シンボルの検索結果" }),
+  ).toBeNull();
+  delete host.dataset.editorComposing;
+  startLookup();
+  const destination = await screen.findByRole("button", {
+    name: "app/title.ts:1:1 の行へ移動",
+  });
+  host.dataset.editorComposing = "true";
+  fireEvent.click(destination);
+  expect(open).not.toHaveBeenCalled();
+  delete host.dataset.editorComposing;
+  fireEvent.click(destination);
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it("コメントに引用符があってもカーソル下の import を解析に渡す", async () => {
+  const text = '/* " */ import title from "@/title";';
+  invoke.mockResolvedValueOnce(webpackResult);
+  openWebpackSource({
+    text,
+    position: new Position(1, text.lastIndexOf("title") + 2),
+  });
+  startLookup();
+  await screen.findByRole("button", { name: "app/title.ts:1:1 の行へ移動" });
+  expect(search).not.toHaveBeenCalled();
+});
+
+it("Webpack の移動を閉じると照合要求を取り消す", async () => {
+  invoke.mockResolvedValueOnce(webpackResult);
+  const pending = deferred<boolean>();
+  const open = vi.fn<OpenEditorLocation>().mockReturnValue(pending.promise);
+  openWebpackSource({ open });
+  startLookup();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "app/title.ts:1:1 の行へ移動" }),
+  );
+  const [location, , signal] = open.mock.calls[0];
+  fireEvent.keyDown(results(), { key: "Escape" });
+  expect(signal.aborted).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelWebpackImport",
+    "worktree-a",
+    location.webpackAlias?.requestId,
+  );
+  await act(() => pending.resolve(false));
 });

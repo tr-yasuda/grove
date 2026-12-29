@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { lookupDependencyType } from "./dependencyTypeLookup.ts";
+import { runBoundedLookup } from "./boundedLookup.ts";
 
 const { Worker } = vi.hoisted(() => ({ Worker: vi.fn() }));
 vi.mock("node:worker_threads", () => ({ Worker }));
@@ -55,4 +56,21 @@ it("ワーカーを起動できないときも呼び出しを解決する", asyn
     throw new Error("OS が起動を拒否");
   });
   expect(await lookupDependencyType(lookup)).toEqual({ status: "unreadable" });
+});
+
+it("エディターが要求を取り消したら解析ワーカーを停止する", async () => {
+  vi.useFakeTimers();
+  const worker = controllableWorker();
+  const controller = new AbortController();
+  const response = runBoundedLookup(
+    new URL("./dependencyTypeWorker.ts", import.meta.url),
+    lookup,
+    5_000,
+    controller.signal,
+  );
+  controller.abort();
+  worker.emit("message", { status: "found" });
+  expect(await response).toEqual({ status: "unreadable" });
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

@@ -145,7 +145,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.prettierJS                           | 中核・部分対応 | [Prettier の整形差分を確認して適用](editor.md)       |
 | intellij.vitejs                               | 中核・部分対応 | [Vite 8 の起動とプレビュー](design.md)               |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
-| intellij.webpack                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.webpack                              | 中核・部分対応 | [別名からファイルへ移動](editor.md)                  |
 | jshint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
 | org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

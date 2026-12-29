@@ -4,6 +4,12 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
+import {
+  cancelWebpackLookupOnAbort,
+  mightSelectModule,
+  webpackImportDefinition,
+} from "./webpackImportDefinition.ts";
+import type { WebpackAliasResult } from "../../../src/modules/webpack/contracts.ts";
 import { editorAction, editorError, editorPanel } from "./editorStyles.ts";
 import {
   findSymbols,
@@ -13,9 +19,17 @@ import {
   type SymbolResults,
 } from "./symbols.ts";
 
+type WebpackMatch = Extract<WebpackAliasResult, { status: "found" }>;
+
 type Lookup = { kind: SymbolLookup; word: string } & (
   | { status: "pending" }
   | { status: "failed"; message: string }
+  | {
+      status: "webpack";
+      result: WebpackMatch;
+      version: number;
+      movementError?: string;
+    }
   | {
       status: "complete";
       result: SymbolResults;
@@ -28,6 +42,10 @@ const label = {
   definition: tr("定義", "Definition"),
   references: tr("参照", "References"),
 };
+const cursorHint = tr(
+  "調べたい名前にカーソルを置いてください。",
+  "Place the cursor on the name to look up.",
+);
 
 export function useFileSymbols(
   session: string,
@@ -35,12 +53,18 @@ export function useFileSymbols(
   files: readonly string[] | undefined,
   pane: React.RefObject<editor.IStandaloneCodeEditor | null>,
   openLocation: OpenEditorLocation,
+  savedText: React.RefObject<string>,
 ) {
   const [state, setState] = useState<{
+    session: string;
+    path: string;
     files: readonly string[];
     lookup: Lookup;
   }>();
-  const lookup = state && state.files === files ? state.lookup : undefined;
+  const lookup =
+    state?.session === session && state.path === path && state.files === files
+      ? state.lookup
+      : undefined;
   const request = useRef<AbortController | undefined>(undefined);
   const movement = useRef<AbortController | undefined>(undefined);
   const resultsPanel = useRef<HTMLElement>(null);
@@ -54,7 +78,7 @@ export function useFileSymbols(
     clear();
     pane.current?.focus();
   }, [clear, pane]);
-  useLayoutEffect(() => () => request.current?.abort(), [files]);
+  useLayoutEffect(() => () => request.current?.abort(), [files, path, session]);
   useLayoutEffect(() => {
     const panel = resultsPanel.current;
     if (!panel) return;
@@ -81,31 +105,70 @@ export function useFileSymbols(
       !model ||
       !position ||
       !files ||
+      codeEditor.getDomNode()?.closest("[data-editor-composing]") ||
       codeEditor.getOption(editor.EditorOption.readOnly)
     )
       return;
-    const setLookup = (lookup: Lookup) => setState({ files, lookup });
+    const setLookup = (lookup: Lookup) =>
+      setState({ session, path, files, lookup });
     request.current?.abort();
     const pending = new AbortController();
     request.current = pending;
     const symbol = model.getWordAtPosition(position);
     focusResults.current = true;
-    if (!symbol) {
+    const checkWebpack =
+      kind === "definition" && mightSelectModule(model, position);
+    if (!symbol && !checkWebpack) {
       setLookup({
         kind,
         word: "",
         status: "failed",
-        message: tr(
-          "調べたい名前にカーソルを置いてください。",
-          "Place the cursor on the name to look up.",
-        ),
+        message: cursorHint,
       });
       return;
     }
-    const word = symbol.word;
+    const word = symbol?.word ?? "";
     const version = model.getVersionId();
     setLookup({ kind, word, status: "pending" });
     try {
+      if (checkWebpack) {
+        const webpack = await webpackImportDefinition(
+          session,
+          path,
+          model,
+          position,
+          savedText.current,
+          pending.signal,
+        );
+        if (
+          pending.signal.aborted ||
+          codeEditor.getModel() !== model ||
+          model.getVersionId() !== version
+        )
+          return;
+        if (webpack) {
+          if (webpack.status === "error")
+            setLookup({
+              kind,
+              word,
+              status: "failed",
+              message: webpack.message,
+            });
+          else
+            setLookup({
+              kind,
+              word: webpack.specifier,
+              status: "webpack",
+              result: webpack,
+              version,
+            });
+          return;
+        }
+      }
+      if (!symbol) {
+        setLookup({ kind, word, status: "failed", message: cursorHint });
+        return;
+      }
       const result = await findSymbols({
         lookup: kind,
         session,
@@ -130,8 +193,8 @@ export function useFileSymbols(
   }
 
   async function reveal(
-    match: SymbolMatch,
-    lookup: Extract<Lookup, { status: "complete" }>,
+    lookup: Extract<Lookup, { status: "complete" | "webpack" }>,
+    symbolMatch?: SymbolMatch,
   ) {
     const codeEditor = pane.current;
     const searchSignal = request.current?.signal;
@@ -144,6 +207,7 @@ export function useFileSymbols(
     const isCurrent = () =>
       !signal.aborted &&
       pane.current === codeEditor &&
+      !codeEditor.getDomNode()?.closest("[data-editor-composing]") &&
       codeEditor.getModel() === model &&
       model.getVersionId() === lookup.version;
     if (!isCurrent()) return;
@@ -155,6 +219,33 @@ export function useFileSymbols(
           : current,
       );
     };
+    if (lookup.status === "webpack") {
+      const target = lookup.result;
+      const requestId = crypto.randomUUID();
+      const stop = cancelWebpackLookupOnAbort(session, requestId, signal);
+      await openLocation(
+        {
+          session,
+          path: target.path,
+          line: 1,
+          column: 1,
+          version: target.version,
+          sourceFile: { path, version: target.sourceVersion },
+          webpackAlias: {
+            requestId,
+            specifier: target.specifier,
+            configPath: target.configPath,
+            configVersion: target.configVersion,
+          },
+        },
+        undefined,
+        signal,
+        reportStaleResult,
+      ).finally(stop);
+      return;
+    }
+    const match = symbolMatch;
+    if (!match) return;
     const symbolConfigs = lookup.result.configVersions;
     const symbolMissingSources = lookup.result.missingSources;
     if (match.path !== path) {
@@ -236,23 +327,45 @@ export function useFileSymbols(
     >
       <div className="flex min-w-0 items-start justify-between gap-[8px]">
         <h3 className="m-0 min-w-0 py-[4px] text-[12px] font-semibold text-[#d7dfdb]">
-          {label[lookup.kind]} {lookup.word && <code>{lookup.word}</code>}
+          {label[lookup.kind]}{" "}
+          {lookup.word && <code className="wrap-anywhere">{lookup.word}</code>}
         </h3>
         <button className={editorAction} type="button" onClick={close}>
           {tr("閉じる", "Close")}
         </button>
       </div>
-      {lookup.status === "complete" && lookup.movementError && (
-        <p className={`m-0 ${editorError}`} ref={movementAlert} role="alert">
-          {lookup.movementError}
-        </p>
-      )}
+      {(lookup.status === "complete" || lookup.status === "webpack") &&
+        lookup.movementError && (
+          <p className={`m-0 ${editorError}`} ref={movementAlert} role="alert">
+            {lookup.movementError}
+          </p>
+        )}
       {lookup.status === "complete" ? (
         <MatchList
           result={lookup.result}
           currentPath={path}
-          onReveal={(match) => void reveal(match, lookup)}
+          onReveal={(match) => void reveal(lookup, match)}
         />
+      ) : lookup.status === "webpack" ? (
+        <>
+          <output className="mb-[6px] block wrap-anywhere">
+            {tr("Webpack 設定", "Webpack configuration")} ·{" "}
+            {lookup.result.configPath}
+          </output>
+          <div className="flex flex-wrap items-center justify-between gap-x-[8px] rounded-[4px] bg-[#1b241f] px-[8px] py-[5px] text-[#9fcbb5]">
+            <code className="min-w-0 wrap-anywhere">
+              {lookup.result.path}:1:1
+            </code>
+            <button
+              type="button"
+              aria-label={lineLabel(lookup.result.path + ":1:1")}
+              className={editorAction}
+              onClick={() => void reveal(lookup)}
+            >
+              {tr("行へ移動", "Go to line")}
+            </button>
+          </div>
+        </>
       ) : (
         <output className="my-[4px] block">
           {lookup.status === "failed"
@@ -263,6 +376,10 @@ export function useFileSymbols(
     </section>
   );
   return { toolbar, panel, clear };
+}
+
+function lineLabel(location: string) {
+  return tr(`${location} の行へ移動`, `Go to ${location}`);
 }
 
 function MatchList({
@@ -338,7 +455,7 @@ function MatchList({
                 <code>{location}</code>
                 <button
                   type="button"
-                  aria-label={tr(`${location} の行へ移動`, `Go to ${location}`)}
+                  aria-label={lineLabel(location)}
                   className={editorAction}
                   onClick={() => onReveal(match)}
                 >
