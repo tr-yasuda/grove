@@ -1,9 +1,15 @@
+import {
+  kubernetesLogSelection,
+  kubernetesTarget,
+} from "../modules/kubernetes/contracts.ts";
+import { isAbsolute } from "node:path";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
 import { springProjectRequest } from "../modules/springInitializr/request.ts";
 import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
+import { MAX_CUSTOM_ELEMENT_SOURCE_BYTES } from "../modules/editor/customElementContract.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
@@ -13,8 +19,15 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
-import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
+import {
+  javaMove,
+  javaRunOptions,
+  javaValueReference,
+  javaValueOffset,
+} from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
+import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import {
@@ -23,6 +36,10 @@ import {
 } from "../modules/java/jpaDeclarations.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
+import {
+  KOTLIN_PATTERN_MAX_QUERY_BYTES,
+  KOTLIN_PATTERN_MAX_SOURCE_BYTES,
+} from "../modules/kotlin/codePatternContract.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -62,6 +79,7 @@ import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
+import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { flywayReviewRequest } from "../modules/flyway/reviewContract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
@@ -123,6 +141,14 @@ const reviewComment = commentSchema
 const requestSchemas = {
   list: z.tuple([]),
   composeConfig: z.tuple([sessionId, z.uuid(), composeConfigSelection]),
+  kubernetesCancel: z.tuple([sessionId, z.uuid()]),
+  kubernetesPodStatus: z.tuple([sessionId, z.uuid(), kubernetesTarget]),
+  kubernetesPodLogs: z.tuple([
+    sessionId,
+    z.uuid(),
+    kubernetesTarget,
+    kubernetesLogSelection,
+  ]),
   composeStatus: z.tuple([sessionId, z.uuid()]),
   composeCancel: z.tuple([sessionId, z.uuid()]),
   composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
@@ -253,6 +279,13 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  searchKotlinCodePattern: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().max(KOTLIN_PATTERN_MAX_SOURCE_BYTES),
+    z.string().max(KOTLIN_PATTERN_MAX_QUERY_BYTES),
+  ]),
+  cancelKotlinCodePattern: z.tuple([z.uuid()]),
   prepareVitePreview: sessionRequest,
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),
@@ -342,6 +375,8 @@ const requestSchemas = {
   ]),
   cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
+  compareHelmChart: z.tuple([sessionId, z.uuid(), helmReviewRequest]),
+  cancelHelmChartComparison: z.tuple([sessionId, z.uuid()]),
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,
@@ -369,6 +404,8 @@ const requestSchemas = {
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
     javaSourceName,
   ]),
+  javaCodePattern: z.tuple([z.uuid(), javaSourceName, javaCodePatternQuery]),
+  cancelJavaCodePattern: z.tuple([z.uuid()]),
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
@@ -410,10 +447,41 @@ const requestSchemas = {
     }),
   ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
+  findCustomElementRegistrations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      source: z.string().max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+      cursor: z.int().min(0).max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+    }),
+  ]),
+  cancelCustomElementSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareTomcatWar: z.tuple([
+    sessionId,
+    checkoutPath,
+    z
+      .string()
+      .max(4096)
+      .refine((path) => !/[\0\uD800-\uDFFF]/u.test(path) && isAbsolute(path)),
+  ]),
+  cancelTomcatWar: z.tuple([sessionId, z.uuid()]),
+  startTomcatWar: z.tuple([sessionId, z.uuid()]),
+  tomcatWarStatus: sessionRequest,
+  probeTomcatWar: z.tuple([sessionId, z.uuid()]),
+  stopTomcatWar: z.tuple([sessionId, z.uuid()]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
+  inspectJavaRunValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    javaValueReference,
+    javaValueOffset,
+  ]),
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,
@@ -463,11 +531,31 @@ const requestSchemas = {
   cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
   readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
   restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  javaBundleReference: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      line: z.int().positive(),
+      column: z.int().positive(),
+    }),
+    z.uuid(),
+  ]),
+  cancelJavaBundleReference: z.tuple([sessionId, z.uuid()]),
   resourceBundle: z.tuple([
     sessionId,
     z.strictObject({
       path: checkoutPath,
       root: checkoutPath.optional(),
+      reference: z
+        .strictObject({
+          key: z.string().max(MAX_JAVA_BUNDLE_SOURCE_BYTES),
+          sourceFile: z.strictObject({
+            path: checkoutPath,
+            version: fileVersion,
+          }),
+        })
+        .optional(),
       locale: z
         .string()
         .regex(/^[A-Za-z0-9_-]+$/)

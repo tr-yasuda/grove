@@ -18,6 +18,20 @@ import {
   type JavaStructureResult,
 } from "./javaStructureParser.ts";
 import {
+  JAVA_CODE_PATTERN_MAX_EXPRESSION_BYTES,
+  JAVA_CODE_PATTERN_MAX_SOURCE_BYTES,
+  readJavaCodePattern,
+  type JavaCodePatternQuery,
+  type JavaCodePatternResult,
+} from "./javaCodePatternContract.ts";
+import {
+  javaBundleReferenceParser,
+  MAX_JAVA_BUNDLE_SOURCE_BYTES,
+  readJavaBundleLiteral,
+  type JavaBundleLiteral,
+} from "./javaBundleReferenceParser.ts";
+import { javaCodePatternParser } from "./javaCodePatternParser.ts";
+import {
   readSpringRepositoryUnit,
   springRepositoryParser,
 } from "./springRepositoryParser.ts";
@@ -47,8 +61,10 @@ type JavaParseMode =
   | "spring-mvc"
   | "structure"
   | "jpa"
+  | "code-pattern"
   | "fxml"
-  | "spring-repository";
+  | "spring-repository"
+  | "bundle-reference";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -86,6 +102,19 @@ const inspectStructure = String.raw`
         new JavaStructureParser(unit, Trees.instance(task).getSourcePositions(), source.length()).printDeclarations();
       }
 `;
+const inspectBundleReference = String.raw`
+      ${rejectSyntaxErrors}
+      var offset = Integer.parseInt(Files.readString(Path.of("Offset.txt")));
+      task.analyze();
+      for (var unit : units) new JavaBundleReferenceParser(unit, task, offset).printReference();
+`;
+const inspectCodePattern = String.raw`
+      if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+        System.out.println("source-syntax");
+        return;
+      }
+      for (var unit : units) JavaCodePatternParser.print(unit, Trees.instance(task).getSourcePositions(), source, directory);
+`;
 const inspectDiagnostics = String.raw`
       if (args[1].equals("types")) task.analyze();
       for (var d : diagnostics.getDiagnostics()) {
@@ -113,12 +142,35 @@ const inspectJava = {
   fxml: inspectFxml,
   "spring-repository": inspectSpringRepository,
   structure: inspectStructure,
+  "code-pattern": inspectCodePattern,
+  "bundle-reference": inspectBundleReference,
 };
 
 function parser(mode: JavaParseMode) {
+  // javac folds constant String concatenation during parse() by default, which
+  // hides the operand spans used by structural search and turns a bundle
+  // name or key assembled with + into a string literal.
+  const preserveStringExpressions =
+    mode === "code-pattern" || mode === "bundle-reference"
+      ? ', "-XDallowStringFolding=false"'
+      : "";
+  const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
+  const boundedInspect =
+    mode === "code-pattern"
+      ? String.raw`
+      try {
+        ${inspect}
+      } catch (RuntimeException | StackOverflowError error) {
+        // Some javac versions wrap parser stack exhaustion in RuntimeException.
+        if (!(error instanceof StackOverflowError) && !(error.getCause() instanceof StackOverflowError)) throw error;
+        System.out.println("depth-limit");
+      }
+`
+      : inspect;
   return String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
+${mode === "bundle-reference" ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
 import javax.tools.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -142,32 +194,38 @@ class GroveParser {
     var compiler = ToolProvider.getSystemJavaCompiler();
     var diagnostics = new DiagnosticCollector<JavaFileObject>();
     try (var files = compiler.getStandardFileManager(diagnostics, locale, StandardCharsets.UTF_8)) {
-      files.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
-      files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
-      var uri = new java.net.URI("memory", null, "/" + Files.readString(directory.resolve("Name.txt")), null);
       var source = Files.readString(directory.resolve("Input.java"));
-      var input = new SimpleJavaFileObject(uri, JavaFileObject.Kind.SOURCE) {
-        public CharSequence getCharContent(boolean ignoreEncodingErrors) { return source; }
-      };
-      // For module-info.java, javac checks source membership via contains().
-      // The standard file manager cannot convert the in-memory input to a Path.
-      var manager = new ForwardingJavaFileManager<>(files) {
-        @Override public boolean contains(Location location, FileObject file) throws java.io.IOException {
-          if (uri.equals(file.toUri())) return location == StandardLocation.SOURCE_PATH;
-          return super.contains(location, file);
-        }
-      };
-      var task = (JavacTask) compiler.getTask(null, manager, diagnostics,
-          List.of("-proc:none", "-Xmaxerrs", "100"), null, List.of(input));
-      var units = task.parse();
-      ${inspectJava[mode]}
+      var task = task(compiler, files, diagnostics, Files.readString(directory.resolve("Name.txt")), source);
+      ${boundedInspect}
     }
+  }
+
+  static JavacTask task(JavaCompiler compiler, StandardJavaFileManager files,
+      DiagnosticCollector<JavaFileObject> diagnostics, String name, String source) throws Exception {
+    files.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
+    files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
+    var uri = new java.net.URI("memory", null, "/" + name, null);
+    var input = new SimpleJavaFileObject(uri, JavaFileObject.Kind.SOURCE) {
+      public CharSequence getCharContent(boolean ignoreEncodingErrors) { return source; }
+    };
+    // For module-info.java, javac checks source membership via contains().
+    // The standard file manager cannot convert the in-memory input to a Path.
+    var manager = new ForwardingJavaFileManager<>(files) {
+      @Override public boolean contains(Location location, FileObject file) throws java.io.IOException {
+        if (uri.equals(file.toUri())) return location == StandardLocation.SOURCE_PATH;
+        return super.contains(location, file);
+      }
+    };
+    return (JavacTask) compiler.getTask(null, manager, diagnostics,
+        List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
   }
 }
 ${mode === "spring-mvc" ? springMvcParser : ""}
 ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
+${mode === "code-pattern" ? javaCodePatternParser : ""}
+${mode === "bundle-reference" ? javaBundleReferenceParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
 ${mode === "spring-repository" ? springRepositoryParser : ""}
 `;
@@ -298,21 +356,28 @@ async function parseJava(
   locale: "ja" | "en",
   mode: Exclude<JavaParseMode, "fxml" | "spring-repository">,
   signal?: AbortSignal,
+  stage?: (dir: string) => Promise<void>,
 ) {
   signal?.throwIfAborted();
   return inJavaScratchDirectory(async (dir) => {
     await writeFile(join(dir, "GroveParser.java"), parser(mode));
     await stageJavaInput(dir, text, fileName);
+    await stage?.(dir);
     signal?.throwIfAborted();
     const args = ["GroveParser.java", locale, mode];
-    if (mode !== "structure") return runJavaAnalysis(dir, args, signal);
+    if (
+      mode !== "structure" &&
+      mode !== "code-pattern" &&
+      mode !== "bundle-reference"
+    )
+      return runJavaAnalysis(dir, args, signal);
 
     try {
       return await runJavaAnalysis(dir, ["--source", "17", ...args], signal);
     } catch (error) {
       if (
         error instanceof JavaProcessFailed &&
-        !(await hasJavaStructureCompiler(dir, signal))
+        !(await hasSourceCompiler(dir, signal))
       )
         throw new JavaUnavailable(JAVA_REQUIRED);
       throw error;
@@ -386,7 +451,7 @@ export async function findJavaFxmlDeclarations(
   ).map(readFxmlDeclarations);
 }
 
-async function hasJavaStructureCompiler(dir: string, signal?: AbortSignal) {
+async function hasSourceCompiler(dir: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   try {
     const description = await runJavaAnalysis(
@@ -445,6 +510,87 @@ export async function javaFileStructure(
     return readJavaStructure(output, text.length);
   } catch (error) {
     if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    throw error;
+  }
+}
+
+export async function inspectJavaBundleLiteral(
+  text: string,
+  fileName: string,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<JavaBundleLiteral> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_JAVA_BUNDLE_SOURCE_BYTES)
+    return { kind: "limit" };
+  try {
+    return readJavaBundleLiteral(
+      await parseJava(
+        text,
+        name,
+        "en",
+        "bundle-reference",
+        signal,
+        async (directory) => {
+          await writeFile(join(directory, "Offset.txt"), String(offset));
+        },
+      ),
+    );
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    if (error instanceof JavaProcessFailed)
+      throw Error("Java の翻訳参照を解析できませんでした。");
+    throw error;
+  }
+}
+
+export async function inspectJavaCodePattern(
+  fileName: string,
+  query: JavaCodePatternQuery,
+  signal?: AbortSignal,
+): Promise<JavaCodePatternResult> {
+  const name = javaSourceName.parse(fileName);
+  const { text, pattern, replace } = query;
+  if (
+    Buffer.byteLength(text) > JAVA_CODE_PATTERN_MAX_SOURCE_BYTES ||
+    Buffer.byteLength(pattern) > JAVA_CODE_PATTERN_MAX_EXPRESSION_BYTES ||
+    (replace &&
+      Buffer.byteLength(replace.expression) >
+        JAVA_CODE_PATTERN_MAX_EXPRESSION_BYTES)
+  ) {
+    return { kind: "limit" };
+  }
+  const loneSurrogate = /[\uD800-\uDFFF]/u;
+  if (loneSurrogate.test(text)) return { kind: "source-syntax" };
+  if (loneSurrogate.test(pattern)) return { kind: "pattern-syntax" };
+  if (replace && loneSurrogate.test(replace.expression))
+    return { kind: "replacement-syntax" };
+  try {
+    const output = await parseJava(
+      text,
+      name,
+      "en",
+      "code-pattern",
+      signal,
+      async (directory) => {
+        await writeFile(join(directory, "Pattern.txt"), pattern.trim());
+        if (replace) {
+          await writeFile(
+            join(directory, "Replacement.txt"),
+            replace.expression.trim(),
+          );
+          const selection = replace.ranges
+            .map(({ start, end }) => `${start}\t${end}`)
+            .join("\n");
+          await writeFile(join(directory, "Selection.txt"), selection);
+        }
+      },
+    );
+    return readJavaCodePattern(output, query);
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    if (error instanceof JavaProcessFailed)
+      throw Error("Java の構文検索を実行できませんでした。");
     throw error;
   }
 }

@@ -6,6 +6,7 @@ import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
+  fileTextVersion,
   readWorktreeLocation,
   type WorktreeLocation,
 } from "../editor/location.ts";
@@ -45,6 +46,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
 import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
@@ -69,10 +71,17 @@ import {
   readSymbolSource,
   type SymbolSourceVersion,
 } from "../editor/symbolSourceFiles.ts";
+import { javaBundleReferenceApi } from "../resourceBundles/javaReference.ts";
 import { resourceBundleReport } from "../resourceBundles/report.ts";
-import type { BundleRequest } from "../resourceBundles/contracts.ts";
+import type {
+  BundleIssue,
+  BundleReport,
+  BundleRequest,
+} from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
+import { findCustomElementRegistrations } from "../editor/customElementSearch.ts";
+import type { CustomElementQuery } from "../editor/customElementContract.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
@@ -84,6 +93,7 @@ import type {
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
+import { helmReviewApi } from "../helm/review.ts";
 import {
   decodeEditorUtf8,
   decodeWorktreeText,
@@ -106,6 +116,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const pendingEditorScans = new Set<Promise<unknown>>();
   const editorScans = {
     angular: new Map<string, ReadScan>(),
+    customElement: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
     flyway: new Map<string, ReadScan>(),
@@ -159,6 +170,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const javaBinary = javaBinaryApi(queuedRead);
+  const bundleReference = javaBundleReferenceApi(queuedRead);
+  const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -189,13 +202,20 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     kustomize.cancelAll();
+    helmReview.cancelAll();
+    bundleReference.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
   }
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled([...pendingEditorScans, kustomize.shutdown()]);
+    await Promise.allSettled([
+      ...pendingEditorScans,
+      kustomize.shutdown(),
+      helmReview.shutdown(),
+      bundleReference.shutdown(),
+    ]);
   }
   const api = {
     diagnose,
@@ -272,13 +292,27 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         ),
       ),
     ...flyway.api,
+    ...helmReview.api,
     jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
     sqliteSnapshot: (id: string, path: string) =>
       queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
+    ...bundleReference.api,
     resourceBundle: (id: string, request: BundleRequest) =>
-      queuedRead(id, async (cwd) => {
+      queuedRead<BundleReport | BundleIssue>(id, async (cwd) => {
+        if (request.reference) {
+          if (request.root !== undefined || request.review)
+            throw Error(
+              "Java の翻訳参照は保存済みの基準バンドルから確認してください。",
+            );
+          const { path, version } = request.reference.sourceFile;
+          const source = await git
+            .read(cwd, path, MAX_JAVA_BUNDLE_SOURCE_BYTES)
+            .catch(() => undefined);
+          if (source === undefined || fileTextVersion(source) !== version)
+            return { issue: "source-changed", path };
+        }
         if (request.review) {
           const sessionStart = store.get(id).base;
           for (const rev of new Set([
@@ -428,6 +462,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelAngularRelatedFiles: (id: string, requestId: string) =>
       cancelScan("angular", id, requestId),
+    findCustomElementRegistrations: (
+      id: string,
+      requestId: string,
+      query: CustomElementQuery,
+    ) =>
+      editorScan("customElement", id, requestId, (cwd, signal) =>
+        findCustomElementRegistrations(cwd, id, query, signal),
+      ),
+    cancelCustomElementSearch: (id: string, requestId: string) =>
+      cancelScan("customElement", id, requestId),
     nextRoutes: (id: string, requestId?: string) =>
       editorScan("next", id, requestId, (cwd, signal) =>
         nextRoutes(cwd, id, signal),

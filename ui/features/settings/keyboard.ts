@@ -10,6 +10,7 @@ export const shortcuts = {
   [createSpringProject]: "",
   "Inspect Docker Compose configuration": "",
   "Docker Compose services": "",
+  "Kubernetes Pod": "",
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
   "Find in worktree": "",

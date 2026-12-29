@@ -26,6 +26,7 @@ for (const journey of [
   "cli-open-native.ts",
   "flyway-migrations-native.ts",
   "prompt-delivery-native.ts",
+  "kubernetes-pods-native.ts",
   ...(process.platform === "linux" ? ["vite-preview-native.ts"] : []),
 ]) {
   execFileSync(
