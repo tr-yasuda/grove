@@ -210,6 +210,30 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     composeStatus: [sessionId, "not-a-request-id"],
     composeCancel: [sessionId],
+    kubernetesCancel: [sessionId, "stale"],
+    kubernetesPodStatus: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        server: "https://kubernetes.invalid",
+        namespace: "Payments",
+        pod: "receipts_7",
+        token: "",
+        ca: "",
+      },
+    ],
+    kubernetesPodLogs: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        server: "https://kubernetes.invalid",
+        namespace: "payments",
+        pod: "receipts-7",
+        token: "",
+        ca: "",
+      },
+      { container: "../another-container", kind: "previous", uid: "fixture" },
+    ],
     composeLogs: [
       sessionId,
       crypto.randomUUID(),
