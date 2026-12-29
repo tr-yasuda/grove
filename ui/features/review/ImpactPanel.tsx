@@ -4,6 +4,7 @@ import type { ImpactReport } from "../../../src/modules/impact/api.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
+import { ImpactRoute } from "./ImpactRoute.tsx";
 import { SourceCycles } from "./SourceCycles.tsx";
 
 type Props = { session: string; base: string; target: string };
@@ -14,12 +15,15 @@ function Results({
   report,
   revision,
   label,
+  session,
 }: {
   report: ImpactReport["current"];
   revision: string;
   label: string;
+  session: string;
 }) {
   const [tests, setTests] = useState(false);
+  const [route, setRoute] = useState<string>();
   const visible = tests
     ? report.results.filter((result) => result.test)
     : report.results;
@@ -69,9 +73,16 @@ function Results({
             key={item.path}
             className="border-t border-grove-line py-2 wrap-anywhere"
           >
-            <code>
-              {item.path}:{item.line}
-            </code>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="max-w-full text-left whitespace-normal wrap-anywhere"
+              onClick={() => setRoute(item.path)}
+            >
+              <code>
+                {item.path}:{item.line}
+              </code>
+            </button>
             <div className="text-xs">
               {item.test && tr("テスト候補 · ", "Test candidate · ")}
               {item.distance === 1
@@ -87,6 +98,16 @@ function Results({
           </li>
         ))}
       </ol>
+      {route && (
+        <ImpactRoute
+          session={session}
+          revision={revision}
+          revisionLabel={label}
+          start={route}
+          links={report.links}
+          close={() => setRoute(undefined)}
+        />
+      )}
     </section>
   );
 }
@@ -137,11 +158,13 @@ function Report({ session, base, target }: Props) {
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <Results
+          session={session}
           report={result.previous}
           revision={result.base}
           label={tr("比較元", "Before")}
         />
         <Results
+          session={session}
           report={result.current}
           revision={result.target}
           label={tr("比較先", "After")}

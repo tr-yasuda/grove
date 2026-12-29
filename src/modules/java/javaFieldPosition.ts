@@ -10,20 +10,8 @@ class JavaFieldPosition {
     if (previousEnd <= start || previousEnd >= source.length()) return Diagnostic.NOPOS;
     int offset = (int) previousEnd;
     if (source.charAt(offset) == ',') offset++;
-    while (offset < source.length()) {
-      if (Character.isWhitespace(source.charAt(offset))) {
-        offset++;
-      } else if (source.startsWith("/*", offset)) {
-        int end = source.indexOf("*/", offset + 2);
-        if (end < 0) return Diagnostic.NOPOS;
-        offset = end + 2;
-      } else if (source.startsWith("//", offset)) {
-        while (offset < source.length()
-            && source.charAt(offset) != '\r' && source.charAt(offset) != '\n') offset++;
-      } else {
-        break;
-      }
-    }
+    offset = nextToken(source, offset);
+    if (offset < 0) return Diagnostic.NOPOS;
     // Unicode escapes can change comment and identifier boundaries before tokenization.
     String name = field.getName().toString();
     if (source.substring((int) previousEnd, offset).contains("\\u") || !source.startsWith(name, offset))
@@ -32,6 +20,24 @@ class JavaFieldPosition {
     if (nameEnd < source.length()
         && (Character.isJavaIdentifierPart(source.codePointAt(nameEnd)) || source.charAt(nameEnd) == '\\'))
       return Diagnostic.NOPOS;
+    return offset;
+  }
+
+  static int nextToken(String source, int offset) {
+    while (offset < source.length()) {
+      if (Character.isWhitespace(source.charAt(offset))) {
+        offset++;
+      } else if (source.startsWith("/*", offset)) {
+        int end = source.indexOf("*/", offset + 2);
+        if (end < 0) return -1;
+        offset = end + 2;
+      } else if (source.startsWith("//", offset)) {
+        while (offset < source.length()
+            && source.charAt(offset) != '\r' && source.charAt(offset) != '\n') offset++;
+      } else {
+        break;
+      }
+    }
     return offset;
   }
 }

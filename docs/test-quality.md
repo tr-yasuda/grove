@@ -16,6 +16,19 @@
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
+## 指定した Gradle タスクの実行を確かめる
+
+通常の試験では、IPC で完全修飾タスクパスを検査し、確認時点の作業先と引数を使って起動し、結果を履歴に保存することを確かめます。Linux、JDK 21、展開済みの Gradle 8.14.4 がある場合は、同じ試験で実 Gradle を起動します。タスクの判定を確かめる試験は、専用の Gradle User Home でデーモンを事前に起動します。Chromium の試験では Grove が指定する `--no-daemon` で起動し、子プロセスの終了まで確かめます。設定が評価されても、略称で選ばれるタスクや実行直前に差し替えられたタスクがファイルを書き出さないことを確かめます。
+
+```sh
+export GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle
+pnpm exec vitest run test/gradle-task.test.ts
+pnpm run build
+node --test test/gradle-task.e2e.ts
+```
+
+Chromium から、作業ツリーを変更した後の起動拒否、依存タスクと指定タスクの実行、履歴からの再実行、略称の拒否、中断後の Gradle プロセス終了を確かめます。`GROVE_GRADLE_TASK_SCREENSHOTS` を指定すると日英の確認画面を保存します。
+
 ## Gradle のテストデバッグを確かめる
 
 通常の試験では、JUnit の失敗記録と指定行の照合、起動承認、応答消失時の実行 ID の照合を確認します。実 Gradle を使う試験は、Linux で JDI を含む JDK と Gradle 8.14.4 の展開済み配布物を用意した環境で実行します。テストには Gradle の配布物にある JUnit 4.13.2 を使います。
@@ -87,6 +100,12 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [Java の型階層](../test/java-hierarchy.e2e.ts)は Chromium と実 Git・JDK を使い、直接の関係の表示、中心の切り替え、宣言行への移動を確かめる。解析後に Java ファイルを増やし、古い図からは移動できないことを確認する。[型解決の試験](../test/java-hierarchy.test.ts)では、未解決の import を同じパッケージの同名型に結び付けないことも確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
+
+## Ktor のルートから HTTP リクエストを下書きする
+
+`GROVE_TEST_KOTLINC=1 pnpm exec vitest run test/ktor-routes.test.ts ui/features/editor/httpDraft.test.ts` では、Kotlin/JVM 2.4.21 と JDK 21 の解析結果を固定した本文位置と照合します。別名、引数内のラムダ、ルートの入れ子、末尾スラッシュと IgnoreTrailingSlash、固定ルートと変数の競合、無効なパス、制限を検査します。実サーバーとの照合には、依存を一時領域へ導入した Ktor 3.6.3 を使います。
+
+`pnpm run build` の後に `GROVE_TEST_KOTLINC=1 node --test test/ktor-http-draft.e2e.ts` を実行します。日英の Chromium で未保存の本文を編集し、古い解析結果の破棄、宣言への移動、競合時にコピーできないこと、マウント先を含む `.http` の明示送信を確かめます。`GROVE_KTOR_SCREENSHOTS` に既存のディレクトリーを指定すると、操作の検索、下書き、応答の画面を保存します。
 
 ## Karma のテスト結果を確かめる
 

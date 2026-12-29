@@ -632,3 +632,274 @@ it("今回の取り込みを明示した Node タスクだけを承認し、選�
   fireEvent.click(screen.getByRole("button", { name: /^実行する$/ }));
   expect(invoke).toHaveBeenLastCalledWith("runKarmaTask", "first", "browser");
 });
+
+it("ビルド・テストで Gradle タスクの作業先と実行内容を確認してから開始する", async () => {
+  const command =
+    "../gradlew --init-script '<Grove init script>' :app:verifyRules";
+  const job = {
+    key: "module-task",
+    group: "Gradle",
+    command: "../gradlew tasks",
+    modulePath: "app",
+  };
+  const done = vi.fn();
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+    if (key === "jobs") return [job];
+    if (key === "previewGradleTask")
+      return {
+        cwd: "/worktree",
+        tree: "revision",
+        job: { ...job, command },
+        confirmation: "confirmed",
+      };
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} done={done} />);
+  fireEvent.change(await screen.findByRole("combobox", { name: "作業先" }), {
+    target: { value: "app" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Gradle タスク" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "完全修飾タスクパス" }),
+    {
+      target: { value: ":app:verifyRules" },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  expect(await screen.findByText(command)).toBeTruthy();
+  expect(screen.getByText("/worktree")).toBeTruthy();
+  expect(screen.getByText(/依存タスク/)).toBeTruthy();
+  expect(
+    screen.getByText(/選んだ Gradle ビルドのルートとサブプロジェクト/u),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(/Git の無視対象の追加設定や外部の依存関係/u),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("previewGradleTask", "first", {
+    modulePath: "app",
+    taskPath: ":app:verifyRules",
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "runGradleTask",
+    expect.anything(),
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Gradle タスクを実行" }));
+  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  expect(invoke).toHaveBeenCalledWith("runGradleTask", "first", "confirmed");
+});
+
+it.each([
+  ["Gradle タスク", "Gradle の依存関係"],
+  ["Gradle の依存関係", "Gradle タスク"],
+])(
+  "「%s」の確認後に「%s」を開くと先の承認を破棄する",
+  async (first, second) => {
+    const job = { key: "task", group: "Gradle", command: "./gradlew tasks" };
+    const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+      if (key === "jobs") return [job];
+      if (key === "previewGradleTask" || key === "previewGradleDependencies")
+        return {
+          cwd: "/worktree",
+          tree: "revision",
+          job: {
+            ...job,
+            command:
+              key === "previewGradleTask"
+                ? "./gradlew :check"
+                : "./gradlew dependencies",
+          },
+          confirmation: "first-confirmation",
+        };
+    });
+    vi.stubGlobal("grove", { invoke });
+    render(<RunTasks {...props} />);
+    const firstPanel = await screen.findByRole("button", {
+      name: first,
+    });
+    fireEvent.click(firstPanel);
+    if (first === "Gradle タスク") {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "完全修飾タスクパス" }),
+        {
+          target: { value: ":check" },
+        },
+      );
+    }
+    fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+    const run =
+      first === "Gradle タスク" ? "Gradle タスクを実行" : "Gradle を実行する";
+    expect(await screen.findByRole("button", { name: run })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: second }));
+    expect(screen.queryByRole("button", { name: run })).toBeNull();
+    expect(invoke).toHaveBeenCalledWith(
+      "cancelGradleConfirmation",
+      props.id,
+      "first-confirmation",
+    );
+  },
+);
+
+it("Gradle タスクの確認中に依存関係を確認すると遅い応答を表示しない", async () => {
+  const job = { key: "task", group: "Gradle", command: "./gradlew tasks" };
+  const first = {
+    cwd: "/worktree",
+    tree: "revision",
+    job: { ...job, command: "./gradlew :check" },
+    confirmation: "old",
+  };
+  const second = {
+    ...first,
+    job: { ...job, command: "./gradlew dependencies" },
+    confirmation: "new",
+  };
+  const pending = deferred<typeof first>();
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+    if (key === "jobs") return [job];
+    if (key === "previewGradleTask") return pending.promise;
+    if (key === "previewGradleDependencies") return second;
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Gradle タスク" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "完全修飾タスクパス" }),
+    {
+      target: { value: ":check" },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gradle の依存関係" }));
+  fireEvent.click(
+    within(
+      screen.getByRole("textbox", { name: "Configuration" }).closest("form")!,
+    ).getByRole("button", { name: "実行内容を確認" }),
+  );
+  expect(await screen.findByText("./gradlew dependencies")).toBeTruthy();
+  await act(async () => pending.resolve(first));
+  expect(screen.queryByText("./gradlew :check")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelGradleConfirmation",
+    props.id,
+    "old",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Gradle を実行する" }));
+  expect(invoke).toHaveBeenCalledWith("runGradleDependencies", props.id, "new");
+});
+
+it("IME の変換を実行確認にせず、確認エラーから入力した Gradle タスクを確認し直せる", async () => {
+  const job = { key: "task", group: "Gradle", command: "./gradlew tasks" };
+  const command = "./gradlew :check";
+  let previews = 0;
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+    if (key === "jobs") return [job];
+    if (key === "previewGradleTask") {
+      previews++;
+      if (previews === 1) return;
+      if (previews === 2) throw Error("invalid path");
+      return {
+        cwd: "/worktree",
+        tree: "revision",
+        job: { ...job, command },
+        confirmation: "checked",
+      };
+    }
+    if (key === "runGradleTask") throw Error("lost acknowledgement");
+  });
+  const done = vi.fn();
+  vi.stubGlobal("grove", { invoke });
+  const view = render(<RunTasks {...props} done={done} />);
+  const disclosure = await screen.findByRole("button", {
+    name: "Gradle タスク",
+  });
+  fireEvent.click(disclosure);
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "完全修飾タスクパス",
+  });
+  const confirm = screen.getByRole<HTMLButtonElement>("button", {
+    name: "実行内容を確認",
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(input, { target: { value: ":check" } });
+  expect(fireEvent.keyDown(input, { key: "Enter", isComposing: true })).toBe(
+    false,
+  );
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+  expect(previews).toBe(0);
+  fireEvent.click(confirm);
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /Gradle Wrapper または Grove の PATH/u,
+  );
+  fireEvent.click(confirm);
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /入力と作業ツリー/u,
+  );
+  fireEvent.click(confirm);
+  expect(await screen.findByText(command)).toBeTruthy();
+
+  view.rerender(<RunTasks {...props} done={done} busy />);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Gradle タスクを実行",
+    }).disabled,
+  ).toBe(true);
+  view.rerender(<RunTasks {...props} done={done} />);
+  fireEvent.click(screen.getByRole("button", { name: "Gradle タスクを実行" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /履歴で実行状況/u,
+  );
+  expect(done).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelGradleConfirmation",
+    props.id,
+    "checked",
+  );
+
+  fireEvent.click(disclosure);
+  fireEvent.click(disclosure);
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", {
+      name: "完全修飾タスクパス",
+    }).value,
+  ).toBe(":check");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("Gradle タスクの開始応答を待つ間に表示を切り替えても依存関係の画面を閉じない", async () => {
+  const job = { key: "task", group: "Gradle", command: "./gradlew tasks" };
+  const started = deferred<void>();
+  const done = vi.fn();
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) => {
+    if (key === "jobs") return [job];
+    if (key === "previewGradleTask")
+      return {
+        cwd: "/worktree",
+        tree: "revision",
+        job: { ...job, command: "./gradlew :check" },
+        confirmation: "confirmed",
+      };
+    if (key === "runGradleTask") return started.promise;
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} done={done} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Gradle タスク" }));
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "完全修飾タスクパス" }),
+    {
+      target: { value: ":check" },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "実行内容を確認" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Gradle タスクを実行" }),
+  );
+  const dependencies = screen.getByRole("button", {
+    name: "Gradle の依存関係",
+  });
+  fireEvent.click(dependencies);
+  await act(async () => started.resolve());
+  expect(screen.getByRole("textbox", { name: "Configuration" })).toBeTruthy();
+  expect(done).not.toHaveBeenCalled();
+  fireEvent.click(dependencies);
+  expect(screen.queryByRole("textbox", { name: "Configuration" })).toBeNull();
+});

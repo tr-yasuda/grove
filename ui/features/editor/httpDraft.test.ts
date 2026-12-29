@@ -164,3 +164,109 @@ test("別の変数付きルートにも届く値で Micronaut の下書きを作
     "GET http://localhost:4040/api/orders/other/view",
   );
 });
+
+test("Ktor の展開済みパスが同じメソッドの別ルートに一致すると下書きを作らない", () => {
+  const target = {
+    method: "GET",
+    path: "/items/{id}",
+    parameters: [{ location: "path", name: "id", type: "string" }],
+    expansion: "ktor",
+    overlappingPaths: {
+      paths: [
+        "/items/café",
+        "/items/latest",
+        "/items/jp/",
+        "/items/latest!",
+        "/items/日本%20語",
+      ],
+      indexes: [0, 1, 2, 3, 4],
+    },
+  } as const;
+  const base = "http://127.0.0.1:8080/mount/";
+  expect(httpDraft(target, base, ["café"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest!"])).toBeUndefined();
+  expect(httpDraft(target, base, ["日本 語"])).toBeUndefined();
+  expect(httpDraft(target, base, ["jp"])).toBe(
+    "GET http://127.0.0.1:8080/mount/items/jp",
+  );
+  expect(httpDraft(target, base, ["日本 語+%"])).toBe(
+    "GET http://127.0.0.1:8080/mount/items/%E6%97%A5%E6%9C%AC%20%E8%AA%9E%2B%25",
+  );
+  for (const unsafe of [
+    "",
+    ".",
+    "..",
+    "folder/file",
+    "folder\\file",
+    "a\u0000b",
+  ])
+    expect(httpDraft(target, base, [unsafe])).toBeUndefined();
+  for (const unsafe of [
+    "https://127.0.0.1:8080",
+    "http://example.com:8080",
+    "http://localhost:8080/base%2fpath",
+    "http://localhost:8080/path//mount",
+    "http://localhost:8080/path/%2e%2e",
+  ])
+    expect(httpDraft(target, unsafe, ["12"])).toBeUndefined();
+});
+
+test("Ktor のパス指定なしと末尾スラッシュをマウント先に適用する", () => {
+  const root = {
+    method: "GET",
+    path: "",
+    parameters: [],
+    expansion: "ktor",
+  } as const;
+  const origin = "http://127.0.0.1:8080";
+  const distinct = { paths: ["", "/"], indexes: [1] };
+  expect(httpDraft(root, origin)).toBe("GET http://127.0.0.1:8080/");
+  expect(
+    httpDraft({ ...root, overlappingPaths: distinct }, origin),
+  ).toBeUndefined();
+  expect(
+    httpDraft({ ...root, overlappingPaths: distinct }, `${origin}/mount/`),
+  ).toBe("GET http://127.0.0.1:8080/mount");
+  expect(
+    httpDraft(
+      { ...root, path: "/", overlappingPaths: { ...distinct, indexes: [0] } },
+      `${origin}/mount`,
+    ),
+  ).toBe("GET http://127.0.0.1:8080/mount/");
+  expect(httpDraft({ ...root, path: "/" }, origin)).toBe(
+    "GET http://127.0.0.1:8080/",
+  );
+});
+
+test("Ktor が同じ固定区間として読む値なら表記の違いがあっても可変ルートを下書きできない", () => {
+  const target = {
+    method: "POST",
+    path: "/users/{id}",
+    parameters: [{ location: "path", name: "id", type: "string" }],
+    expansion: "ktor",
+    overlappingPaths: {
+      paths: [
+        "/users/latest*",
+        "/users/latest%5Bstable%5D",
+        "/users/日本%20語",
+        "/users/%7Bliteral%7D",
+        "/users/cat%3Fdog%23bird",
+      ],
+      indexes: [0, 1, 2, 3, 4],
+    },
+  } as const;
+  const base = "http://127.0.0.1:8080";
+  for (const value of [
+    "latest*",
+    "latest[stable]",
+    "日本 語",
+    "{literal}",
+    "cat?dog#bird",
+  ])
+    expect(httpDraft(target, base, [value])).toBeUndefined();
+  expect(httpDraft(target, base, ["\uFFFD"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest%5Bstable%5D"])).toBe(
+    "POST http://127.0.0.1:8080/users/latest%255Bstable%255D",
+  );
+});

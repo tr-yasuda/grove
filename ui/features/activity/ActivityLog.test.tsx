@@ -136,6 +136,18 @@ it.each([
   },
 );
 
+it("Gradle の起動プロセス終了後も子プロセスを中断できると案内する", () => {
+  render(
+    <ActivityLog
+      events={[entry(1, "gradleWorkersRunning", "")]}
+      filter="Activity"
+    />,
+  );
+  expect(
+    screen.getByText(/子プロセスの終了を待っています。.*「中断」/u),
+  ).toBeTruthy();
+});
+
 it("空の履歴では依頼先を示し、ツールに絞ったときは該当なしと表示する", () => {
   const view = render(
     <ActivityLog events={[]} filter="Activity" agent="Claude Code" />,

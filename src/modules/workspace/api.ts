@@ -10,7 +10,7 @@ import {
   readWorktreeLocation,
   type WorktreeLocation,
 } from "../editor/location.ts";
-import { impactApi } from "../impact/api.ts";
+import { impactApi, impactSourceApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import {
   checkCheckpointReplacement,
@@ -48,8 +48,8 @@ import {
 import { bytecode, diagnose } from "../java/java.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
+import { mainJavaRoot, verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
-import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
@@ -256,6 +256,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
+    impactSource: impactSourceApi(store),
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
@@ -539,9 +540,19 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       cancelScan("next", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
+        const snapshot = location.javaSnapshot;
+        if (
+          snapshot?.purpose === "hql" &&
+          (!location.version ||
+            !snapshot.directory ||
+            snapshot.directory !== mainJavaRoot(snapshot.path) ||
+            snapshot.directory !== mainJavaRoot(location.path))
+        )
+          return undefined;
         const needsActiveSession =
-          location.javaSnapshot?.purpose === "springBeans" ||
-          location.javaSnapshot?.purpose === "hierarchy";
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springBeans" ||
+          snapshot?.purpose === "hierarchy";
         if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         if (
@@ -549,7 +560,20 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
         )
           return undefined;
-        const result = await readWorktreeLocation(cwd, location, exactColumn);
+        const result = await readWorktreeLocation(
+          cwd,
+          location,
+          exactColumn,
+        ).catch((error: unknown) => {
+          if (
+            snapshot?.purpose === "hql" &&
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "ENOENT"
+          )
+            return undefined;
+          throw error;
+        });
         signal?.throwIfAborted();
         if (result && location.webpackAlias && signal) {
           const { sourceFile, webpackAlias: expected } = location;

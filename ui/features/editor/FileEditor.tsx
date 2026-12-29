@@ -74,6 +74,7 @@ import {
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
+import { useKtorHttpDrafts } from "./KtorHttpDrafts.tsx";
 import { useSpringBeanCandidates } from "./SpringBeanCandidates.tsx";
 import { useJavaHierarchy } from "./JavaHierarchy.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
@@ -413,6 +414,11 @@ export function FileEditor(props: FileEditorProps) {
   const javaHttpDrafts = useJavaHttpDrafts(
     path,
     editable && !checkingDraft,
+    editing,
+  );
+  const ktorHttpDrafts = useKtorHttpDrafts(
+    props.session,
+    isKotlinSource && editable && !checkingDraft,
     editing,
   );
   const javaHierarchy = useJavaHierarchy(
@@ -1643,6 +1649,7 @@ export function FileEditor(props: FileEditorProps) {
                   )}
               </FileAction>
               {javaHttpDrafts.toolbar}
+              {ktorHttpDrafts.toolbar}
               <FileAction terms="Kafka トピック Kafka topics">
                 {springKafka.toolbar}
               </FileAction>
@@ -1981,6 +1988,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {javaHttpDrafts.panel}
+      {ktorHttpDrafts.panel}
       {javaHierarchy.panel}
       {springBeans.panel}
       {springKafka.panel}
