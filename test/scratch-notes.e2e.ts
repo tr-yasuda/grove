@@ -6,7 +6,9 @@ import { chromium, type Page } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { browserSelection } from "./chromium.ts";
+import { waitWithin } from "./fixtures/waitWithin.ts";
 
+const operationTimeoutMs = 8_000;
 const profile = await mkdtemp(join(tmpdir(), "grove-scratch-notes-"));
 const service = new Service(join(profile, "grove.sqlite"), () => {});
 const screenshots = process.env.GROVE_SCRATCH_SCREENSHOTS;
@@ -34,7 +36,7 @@ try {
     terminalDrained: () => {},
   };
   async function connectPage(target: Page) {
-    target.setDefaultTimeout(8_000);
+    target.setDefaultTimeout(operationTimeoutMs);
     target.on("pageerror", (error) => errors.push(error.message));
     await target.exposeFunction("invoke", (key: string, ...args: unknown[]) => {
       requests.add(key);
@@ -523,7 +525,7 @@ try {
     .locator("section")
     .getByRole("button", { name: "Close", exact: true })
     .click();
-  await page.evaluate(async () => {
+  const seedNotes = page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open("grove-scratch-notes", 1);
       request.onsuccess = () => resolve(request.result);
@@ -564,6 +566,11 @@ try {
       return getAll.apply(this, args);
     };
   });
+  await waitWithin(
+    seedNotes,
+    operationTimeoutMs,
+    "スクラッチ512件の準備が完了しませんでした。",
+  );
   await holdScratchTransaction(page, "readonly");
   await page
     .getByRole("button", { name: "Scratch notes", exact: true })
