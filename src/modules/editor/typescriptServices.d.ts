@@ -170,6 +170,8 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       expression: CompilerNode;
       arguments: readonly CompilerNode[];
     };
+    isSpreadElement(node: CompilerNode): boolean;
+    isWithStatement(node: CompilerNode): boolean;
     isDeclarationName(node: CompilerNode): boolean;
     isDoStatement(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
@@ -178,20 +180,28 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isIfStatement(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
     };
-    isSatisfiesExpression(node: CompilerNode): boolean;
+    isSatisfiesExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
     isTypeAssertionExpression(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
     };
     isWhileStatement(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
     };
-    isNonNullExpression(node: CompilerNode): boolean;
+    isNonNullExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
     isTypeOfExpression(node: CompilerNode): boolean;
     isVoidExpression(node: CompilerNode): boolean;
     isSpreadAssignment(node: CompilerNode): boolean;
-    isParenthesizedExpression(node: CompilerNode): boolean;
+    isParenthesizedExpression(node: CompilerNode): node is CompilerNode & {
+      expression: CompilerNode;
+    };
     isExpressionNode(node: CompilerNode): boolean;
     isInExpressionContext(node: CompilerNode): boolean;
+    getCombinedModifierFlags(node: CompilerNode): number;
+    ModifierFlags: { Ambient: number };
     SymbolFlags: { Alias: number; Module: number };
     TypeFlags: {
       Any: number;
@@ -370,7 +380,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
         | {
             getSourceFile(
               path: string,
-            ): (CompilerSource & SyntaxNode) | undefined;
+            ): (CompilerSource & SourceFile) | undefined;
             getTypeChecker(): TypeChecker;
           }
         | undefined;

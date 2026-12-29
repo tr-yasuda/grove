@@ -35,6 +35,7 @@ test -s "$dir/app/notices/monaco-editor/"*/ThirdPartyNotices.txt
 test -f "$dir/app/notices/@one-ini/wasm/"*/version.txt
 cp -r test "$dir/"
 cd "$dir"
+node test/staged-custom-elements.mjs app/resources/app
 mkdir -p lookup/node_modules/widget
 printf '%s\n' 'export {};' >lookup/main.cts
 printf '%s\n' '{"name":"widget","version":"1.2.3","types":"index.d.ts"}' >lookup/node_modules/widget/package.json
