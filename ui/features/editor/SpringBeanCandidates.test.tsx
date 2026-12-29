@@ -322,7 +322,7 @@ it("保存の完了後、表示中の本文と検索元がまだ一致しない�
   await screen.findByText("保存済み");
   const edited = "class Consumer { Port changed; }";
   act(() => editor.getEditors()[0]?.getModel()?.setValue(edited));
-  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   const { controls } = await inspect();
   expect(controls.getByText(/表示中の本文と保存版が一致しません/)).toBeTruthy();
   expect(search).not.toHaveBeenCalled();
@@ -335,26 +335,27 @@ it("保存の完了後、表示中の本文と検索元がまだ一致しない�
   expect(search.mock.calls[0][3]).toBe(edited);
 });
 
-it.each([512 * 1024, 512 * 1024 + 1])(
-  "検索元が ASCII %i バイトのとき上限を超えた本文を送らない",
-  async (bytes) => {
-    const search = vi.fn().mockResolvedValue(results);
-    bridge(search);
-    const openLocation = vi.fn<OpenEditorLocation>();
-    const content = "class Consumer { Port audit; }".padEnd(bytes);
-    render(file(openLocation, session, content));
-    const { controls } = await inspect();
-    if (bytes === 512 * 1024) {
-      expect(
-        await controls.findByRole("button", { name: /^auditPort/ }),
-      ).toBeTruthy();
-      expect(search.mock.calls[0][3]).toBe(content);
-    } else {
-      expect(controls.getByText(/512 KiB を超えています/)).toBeTruthy();
-      expect(search).not.toHaveBeenCalled();
-    }
-  },
-);
+it("検索元が ASCII 512 KiB ちょうどなら保存版を送る", async () => {
+  const search = vi.fn().mockResolvedValue(results);
+  bridge(search);
+  const content = "class Consumer { Port audit; }".padEnd(512 * 1024);
+  render(file(vi.fn<OpenEditorLocation>(), session, content));
+  const { controls } = await inspect();
+  expect(
+    await controls.findByRole("button", { name: /^auditPort/ }),
+  ).toBeTruthy();
+  expect(search.mock.calls[0][3]).toBe(content);
+});
+
+it("検索元が ASCII 512 KiB を1バイト超えたら送信せず理由を表示する", async () => {
+  const search = vi.fn().mockResolvedValue(results);
+  bridge(search);
+  const content = "class Consumer { Port audit; }".padEnd(512 * 1024 + 1);
+  render(file(vi.fn<OpenEditorLocation>(), session, content));
+  const { controls } = await inspect();
+  expect(controls.getByText(/512 KiB を超えています/)).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
+});
 
 it("モデル切替後に中止の通知が失敗しても遅れた候補に移動させない", async () => {
   const pending = deferred<typeof results>();

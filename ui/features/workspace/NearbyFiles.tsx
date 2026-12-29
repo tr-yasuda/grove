@@ -43,7 +43,7 @@ export function NearbyFiles({
   }>(() => ({ directory: parentDirectory(current ?? "") }));
   const { entries, indexes } = useMemo(() => {
     const children = directoryEntries(files ?? [], directory);
-    const entries = directory ? [parentEntry, ...children] : children;
+    const entries = directory && files ? [parentEntry, ...children] : children;
     return {
       entries,
       indexes: new Map(entries.map((name, index) => [name, index])),
