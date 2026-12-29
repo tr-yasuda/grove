@@ -137,7 +137,26 @@ test("編集マクロの記録、別ファイルでの再生、再読込と削�
         await lines.nth(2).click();
         await page.keyboard.press("Home");
         await page.keyboard.insertText("> ");
+        const actions = page.getByRole("button", {
+          name: ja ? "このファイルの操作" : "Actions for this file",
+          exact: true,
+        });
+        const search = page.getByRole("searchbox", {
+          name: ja ? "ファイルの操作を検索" : "Search file actions",
+        });
+        await actions.click();
+        await search.fill("Bookmark");
+        await macros.waitFor({ state: "hidden" });
+        const recording = page.getByText(ja ? "記録中" : "Recording", {
+          exact: true,
+        });
+        await recording.waitFor();
+        if (screenshots)
+          await page.screenshot({
+            path: join(screenshots, "recording-" + locale + ".png"),
+          });
         await stop.press("Enter");
+        await recording.waitFor({ state: "hidden" });
         const name = panel.getByRole("textbox", {
           name: ja ? "マクロ名" : "Macro name",
         });
@@ -169,6 +188,10 @@ test("編集マクロの記録、別ファイルでの再生、再読込と削�
           });
         await name.press("Enter");
         await play.waitFor();
+        assert(
+          await search.evaluate((input) => input === document.activeElement),
+        );
+        await actions.click();
         if (ja) {
           const savedMacro = await page.evaluate(() =>
             localStorage.getItem("grove.editor.editMacros"),

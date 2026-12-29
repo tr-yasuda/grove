@@ -585,7 +585,7 @@ test.for(["再試行", "自力で終了"] as const)(
       service.api.stopNodeRun(id, run.id);
       expect(service.api.nodeRunState(id)).toMatchObject({
         phase: "stopping",
-        stopFailed: true,
+        stopFailed: "signal",
       });
       expect(kill(pid, 0)).toBe(true);
       if (outcome === "再試行") service.api.stopNodeRun(id, run.id);
@@ -595,6 +595,7 @@ test.for(["再試行", "自力で終了"] as const)(
           ? { exitSignal: "SIGKILL", stopped: true, stopFailed: undefined }
           : { exitCode: 23, stopped: undefined, stopFailed: undefined },
       );
+      expect(attempts).toBe(outcome === "再試行" ? 2 : 1);
     } finally {
       signal.mockRestore();
       await writeFile(join(cwd, "release"), "");
@@ -631,7 +632,7 @@ test("Grove の終了を妨げているプロセスを保持し、権限を直�
     expect(service.hasActiveNodeRuns).toBe(true);
     expect(service.api.nodeRunState(id)).toMatchObject({
       phase: "stopping",
-      stopFailed: true,
+      stopFailed: "signal",
     });
     expect(kill(pid, 0)).toBe(true);
   } finally {
@@ -698,7 +699,10 @@ test("シェル終了後のグループ確認が失敗したら再確認まで�
     await writeFile(join(cwd, "release"), "");
     await vi.waitFor(() => {
       const state = service.api.nodeRunState(id);
-      expect(state).toMatchObject({ phase: "stopping", stopFailed: true });
+      expect(state).toMatchObject({
+        phase: "stopping",
+        stopFailed: "confirmation",
+      });
       expect(state?.exitCode).toBeUndefined();
     });
   } finally {
@@ -729,4 +733,65 @@ test("保存版の照合待ちに同じセッションの実行枠が埋まっ�
   expect(scripts.api.nodeRunState(id)).toBeUndefined();
   occupied = false;
   expect(await prepare()).toMatchObject({ kind: "ready" });
+});
+
+test("リーダー終了後の停止を OS が拒んだときは同じ PGID に停止信号を再送せず終了状態を確認する", async (context) => {
+  const source = [
+    'printf "%s\\n" "$$"',
+    'attempts=0; while [ ! -f release ]; do [ "$attempts" -lt 100 ] || exit 79; attempts=$((attempts + 1)); sleep 0.05; done',
+    "exit 29",
+  ].join("\n");
+  const { service, cwd, id, confirm, finished } = await setup(context, source);
+  const { token } = await confirm();
+  const run = service.api.startNodeRun(id, token);
+  if (run.kind !== "started") throw Error(run.kind);
+  const pid = await vi.waitFor(() => {
+    const stdout = service.api.nodeRunState(id)?.stdout ?? "";
+    expect(stdout).toMatch(/^[0-9]+\n$/);
+    return Number(stdout);
+  });
+
+  const kill = process.kill;
+  let attempts = 0;
+  let probes = 0;
+  let groupReassigned = false;
+  let signalsToReassignedGroup = 0;
+  const signals = vi
+    .spyOn(process, "kill")
+    .mockImplementation((target, signal) => {
+      if (target !== -pid) return kill(target, signal);
+      if (signal === "SIGKILL") {
+        if (groupReassigned) signalsToReassignedGroup++;
+        else attempts++;
+      }
+      if (signal === 0) probes++;
+      throw Object.assign(new Error("プロセスグループの操作を拒否"), {
+        code: "EPERM",
+      });
+    });
+  try {
+    await writeFile(join(cwd, "release"), "");
+    await vi.waitFor(() =>
+      expect(service.api.nodeRunState(id)).toMatchObject({
+        phase: "stopping",
+        stopFailed: "confirmation",
+      }),
+    );
+    expect(() => kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
+    expect(attempts).toBe(1);
+    groupReassigned = true;
+    const previousProbes = probes;
+    service.api.stopNodeRun(id, run.id);
+    await vi.waitFor(() => expect(probes).toBeGreaterThan(previousProbes));
+    expect(signalsToReassignedGroup).toBe(0);
+  } finally {
+    signals.mockRestore();
+    service.api.stopNodeRun(id, run.id);
+  }
+  expect(await finished()).toMatchObject({
+    exitCode: 29,
+    stopFailed: undefined,
+  });
 });

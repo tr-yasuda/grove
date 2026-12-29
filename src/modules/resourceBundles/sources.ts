@@ -9,30 +9,37 @@ export class BundleSizeError extends Error {}
 export class BundleChangedError extends Error {}
 export const propertiesSuffix = ".properties";
 
-export async function worktreeProperties(
+export async function worktreeBundleNames(
   cwd: string,
   folder: string,
   allowMissingFolder = false,
 ) {
   const directory = resolve(cwd, folder);
-  const list = async () => {
-    try {
-      if ((await realpath(directory)) !== directory)
-        throw Error("Directory moved");
-    } catch (error) {
-      if (
-        allowMissingFolder &&
-        (error as NodeJS.ErrnoException).code === "ENOENT"
-      )
-        return new Set<string>();
-      throw error;
-    }
-    return new Set(
-      (await readdir(directory)).filter((name) =>
-        name.endsWith(propertiesSuffix),
+  try {
+    if ((await realpath(directory)) !== directory)
+      throw Error("Directory moved");
+    return await readdir(directory);
+  } catch (error) {
+    if (
+      allowMissingFolder &&
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+    )
+      return [];
+    throw error;
+  }
+}
+
+export async function worktreeProperties(
+  cwd: string,
+  folder: string,
+  allowMissingFolder = false,
+) {
+  const list = async () =>
+    new Set(
+      (await worktreeBundleNames(cwd, folder, allowMissingFolder)).filter(
+        (name) => name.endsWith(propertiesSuffix),
       ),
     );
-  };
   const names = await list();
   const versions = new Map<
     string,

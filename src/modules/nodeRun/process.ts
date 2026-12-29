@@ -4,7 +4,14 @@ import { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { ownsLocalInspector } from "../../platform/inspectorOwner.ts";
 import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
-import type { NodeDebugMove, NodeRunFailure } from "./contract.ts";
+import {
+  canSignalScriptGroup,
+  type NodeDebugMove,
+  type NodeRunFailure,
+  type NodeRunState,
+  type ScriptGroupSignal,
+  type ScriptStopTrigger,
+} from "./contract.ts";
 import { NodeDebugger, type NodeDebugSettings } from "./debugger.ts";
 import { nodeSearchPath } from "./target.ts";
 import { captureNodeCpuProfile } from "./cpuProfile.ts";
@@ -88,7 +95,7 @@ export function spawnScript({
   onStart: () => void;
   onExit: () => void;
   onError: (kind: NodeRunFailure) => void;
-  onStopFailure: (failed: boolean) => void;
+  onStopFailure: (failure?: NodeRunState["stopFailed"]) => void;
 }) {
   const flags = debug
     ? ["--inspect-brk=127.0.0.1:0", "--inspect-publish-uid=stderr"]
@@ -119,7 +126,8 @@ export function spawnScript({
   const profileFd = child.stdio[NODE_CPU_PROFILE_FD];
   const profileStream = profileFd instanceof Readable ? profileFd : undefined;
   const profileData = profileStream && captureNodeCpuProfile(profileStream);
-  let groupSignalled = false;
+  let groupSignal: ScriptGroupSignal = "untried";
+  let leaderExited = false;
   let stopping = false;
   let checkClosedGroup: (() => void) | undefined;
   let reportedFirstPause = false;
@@ -128,26 +136,33 @@ export function spawnScript({
   const startup = debug
     ? setTimeout(() => fail("inspector"), INSPECTOR_START_MS)
     : undefined;
-  function stop() {
+  function stop(trigger: ScriptStopTrigger) {
     stopping = true;
     clearTimeout(startup);
     const pid = child.pid;
-    if (pid && pid > 1 && !groupSignalled) {
+    if (
+      pid &&
+      pid > 1 &&
+      canSignalScriptGroup(leaderExited, groupSignal, trigger)
+    ) {
       try {
         process.kill(-pid, "SIGKILL");
-        groupSignalled = true;
-        onStopFailure(false);
+        groupSignal = "complete";
       } catch (error) {
-        const absent = (error as NodeJS.ErrnoException).code === "ESRCH";
-        groupSignalled = absent;
-        onStopFailure(!absent);
+        groupSignal =
+          (error as NodeJS.ErrnoException).code === "ESRCH"
+            ? "complete"
+            : "denied";
       }
     }
+    onStopFailure(
+      !leaderExited && groupSignal === "denied" ? "signal" : undefined,
+    );
     checkClosedGroup?.();
   }
   function fail(kind: NodeRunFailure) {
     onError(kind);
-    stop();
+    stop("request");
   }
 
   async function attachDebugger(
@@ -227,8 +242,9 @@ export function spawnScript({
   child.once("error", () => fail("failed"));
   child.once("spawn", onStart);
   child.once("exit", () => {
+    leaderExited = true;
     onExit();
-    stop();
+    stop("exit");
     // Disconnecting a live debuggee resumes it. Wait until its exit.
     debugSession?.close();
     // A descendant in another process group can hold an inherited pipe.
@@ -260,7 +276,7 @@ export function spawnScript({
             : Promise.resolve(true);
         void confirmed.then((exited) => {
           checking = false;
-          onStopFailure(!exited);
+          onStopFailure(exited ? undefined : "confirmation");
           if (exited) {
             checkClosedGroup = undefined;
             resolve(result);
@@ -271,7 +287,7 @@ export function spawnScript({
     });
   });
   return {
-    stop,
+    stop: () => stop("request"),
     completion,
     move: async (pauseId: string, action: NodeDebugMove) => {
       try {

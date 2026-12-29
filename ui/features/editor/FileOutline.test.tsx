@@ -9,8 +9,24 @@ import {
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
-import { FileOutline } from "./FileOutline.tsx";
+import { useFileOutline } from "./FileOutline.tsx";
 import { options } from "./monaco.ts";
+
+function FileOutline({
+  language,
+  editorRef,
+}: {
+  language: string;
+  editorRef: React.RefObject<editor.IStandaloneCodeEditor | null>;
+}) {
+  const outline = useFileOutline(language, editorRef);
+  return (
+    <>
+      {outline.toolbar}
+      {outline.notice}
+    </>
+  );
+}
 
 beforeEach(stubMonacoEnvironment);
 

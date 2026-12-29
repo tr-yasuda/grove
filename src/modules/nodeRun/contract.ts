@@ -152,13 +152,26 @@ export type NodeRunState = {
   breakpoints?: NodeBreakpoint[];
   pause?: NodeDebugPause;
   stopped?: boolean;
-  stopFailed?: boolean;
+  stopFailed?: "signal" | "confirmation";
   cpuProfile?: NodeCpuProfile;
   cpuProfileDiscardRequested?: boolean;
   exitCode?: number | null;
   exitSignal?: string | null;
   error?: NodeRunFailure;
 };
+
+export type ScriptGroupSignal = "untried" | "denied" | "complete";
+export type ScriptStopTrigger = "request" | "exit";
+
+export function canSignalScriptGroup(
+  leaderExited: boolean,
+  signal: ScriptGroupSignal,
+  trigger: ScriptStopTrigger,
+) {
+  if (trigger === "exit") return leaderExited && signal === "untried";
+  // A group number can be reused after the leader's exit.
+  return !leaderExited && signal !== "complete";
+}
 
 export function advanceNodeRun(
   phase: NodeRunPhase,

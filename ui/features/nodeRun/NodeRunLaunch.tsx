@@ -120,7 +120,7 @@ export function NodeRunLaunch({
         }
       >
         <Run aria-hidden="true" />
-        <span className="@max-[340px]:sr-only">
+        <span data-file-action-label className="@max-[340px]:sr-only">
           {shell ? tr("シェル", "Shell") : "Node.js"}
         </span>
       </button>

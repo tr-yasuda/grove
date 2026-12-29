@@ -3,10 +3,13 @@ import { logger } from "../src/platform/logger.ts";
 import { replayScriptConfirmations } from "./nodeRunApprovals.ts";
 import {
   advanceNodeRun,
+  canSignalScriptGroup,
   profileOnClose,
   type NodeRunOptions,
   type NodeRunEvent,
   type NodeRunPhase,
+  type ScriptGroupSignal,
+  type ScriptStopTrigger,
 } from "../src/modules/nodeRun/contract.ts";
 import {
   typecheckQuint,
@@ -111,8 +114,37 @@ const confirmationReplay = quintLines(
   'confirmationReply("none", 1, 1)',
   'confirmationReply("pending", 1, 2)',
   'confirmationReply("pending", 2, 2)',
+  'confirmationReply("pending", 4, 5)',
+  'confirmationReply("pending", 5, 5)',
 ).map((reply) => JSON.parse(reply) as unknown);
 await replayScriptConfirmations(confirmationReplay);
 logger.info(
   `実作業ツリーでスクリプトの確認に対する応答 ${confirmationReplay.length} 通りが一致`,
+);
+
+const stopReplay = ([false, true] as const).flatMap((leaderExited) =>
+  (["untried", "denied", "complete"] satisfies ScriptGroupSignal[]).flatMap(
+    (signal) =>
+      (["request", "exit"] satisfies ScriptStopTrigger[]).map((trigger) => ({
+        leaderExited,
+        signal,
+        trigger,
+      })),
+  ),
+);
+const stopReplayExpected = quintLines(
+  spec + "::NodeRun",
+  ...stopReplay.map(
+    ({ leaderExited, signal, trigger }) =>
+      `canSignalScriptGroup(${leaderExited}, "${signal}", "${trigger}")`,
+  ),
+);
+assert.deepEqual(
+  stopReplay.map(({ leaderExited, signal, trigger }) =>
+    JSON.stringify(canSignalScriptGroup(leaderExited, signal, trigger)),
+  ),
+  stopReplayExpected,
+);
+logger.info(
+  `スクリプトの停止信号と終了再確認の条件 ${stopReplay.length} 通りが一致`,
 );

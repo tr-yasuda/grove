@@ -261,6 +261,7 @@ export class Service {
     await Promise.all([
       this.turns.shutdown(),
       this.gitHistory.shutdown(),
+      this.replacements.shutdown(),
       this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
       this.stylelint.shutdown(),

@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -72,7 +73,7 @@ export function useSpringKafkaTopics(
       cancel();
       setView(undefined);
       setOpening(false);
-      if (restoreFocus) opener.current?.focus();
+      if (restoreFocus) restoreFileActionFocus(opener.current);
     },
     [cancel],
   );
@@ -222,8 +223,12 @@ export function useSpringKafkaTopics(
         aria-expanded={visible}
         onClick={() => (visible ? close(true) : void search())}
       >
-        <span className="@min-[700px]:hidden">Kafka</span>
-        <span className="hidden @min-[700px]:inline">{title}</span>
+        <span data-file-action-abbreviation className="@min-[700px]:hidden">
+          Kafka
+        </span>
+        <span data-file-action-label className="hidden @min-[700px]:inline">
+          {title}
+        </span>
       </button>
     ),
     panel: result && (

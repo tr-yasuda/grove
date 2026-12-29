@@ -19,17 +19,23 @@ module NodeRun {
     else if (captured) "ready"
     else "unavailable"
 
+  pure def canSignalScriptGroup(leaderExited: bool, signal: str, trigger: str): bool =
+    if (trigger == "exit") leaderExited and signal == "untried"
+    else not(leaderExited) and signal != "complete"
+
   type State = { phase: str, generation: int, pauseId: int, group: bool,
                  owner: int, target: int, stamp: int, event: str, previous: str,
                  mode: str, cancelled: bool, captured: bool, profile: str, profileOwner: int,
-                 preparation: int, approval: str, approvalOwner: int }
+                 preparation: int, approval: str, approvalOwner: int,
+                 leaderExited: bool, groupSignal: str, signalIssued: bool }
   var state: State
 
   action init = state' = {
     phase: "idle", generation: 0, pauseId: 0, group: false,
     owner: 0, target: 0, stamp: 0, event: "", previous: "idle",
     mode: "run", cancelled: false, captured: false, profile: "none", profileOwner: 0,
-    preparation: 0, approval: "none", approvalOwner: 0
+    preparation: 0, approval: "none", approvalOwner: 0,
+    leaderExited: false, groupSignal: "untried", signalIssued: false
   }
 
   action applyEvent(event: str, oldRun: bool, oldPause: bool): bool = {
@@ -37,16 +43,26 @@ module NodeRun {
     val stamp = if (oldPause) state.pauseId - 1 else state.pauseId
     val requiresGroup = event.in(Set("ready", "pause", "resume"))
     val current = target == state.generation and (not(requiresGroup) or state.group)
+    val exitNotification = event.in(Set("exit", "exitDenied"))
+    val stopRequest = event.in(Set("stop", "stopDenied", "kill"))
     val transition =
       if (event == "startCpu") "start"
-      else if (event.in(Set("stop", "exit", "kill"))) "stop"
+      else if (exitNotification or stopRequest or event == "groupUnconfirmed") "stop"
       else event
     val nextPhase = advance(state.phase, current, stamp == state.pauseId, transition)
     val acceptedStart = nextPhase == "starting" and state.phase != "starting"
     val spawned = event == "spawn" and state.phase == "starting" and not(oldRun)
     val closed = nextPhase == "finished" and state.phase == "stopping"
+    val leaderExited = not(acceptedStart) and (state.leaderExited or (current and state.group and exitNotification))
+    val trigger = if (exitNotification) "exit" else "request"
+    val signalIssued = current and state.group and (exitNotification or stopRequest)
+      and canSignalScriptGroup(leaderExited, state.groupSignal, trigger)
+    val groupSignal =
+      if (acceptedStart) "untried"
+      else if (signalIssued) (if (event.in(Set("stopDenied", "exitDenied"))) "denied" else "complete")
+      else state.groupSignal
     val mode = if (acceptedStart) (if (event == "startCpu") "cpu" else "run") else state.mode
-    val cancelled = (state.cancelled or (current and event.in(Set("stop", "kill")) and nextPhase == "stopping")) and not(acceptedStart)
+    val cancelled = (state.cancelled or (current and stopRequest and nextPhase == "stopping")) and not(acceptedStart)
     val captured = (state.captured or (current and event == "capture" and state.group and state.mode == "cpu")) and not(acceptedStart)
     val profile =
       if (acceptedStart) "none"
@@ -61,7 +77,8 @@ module NodeRun {
       target: target, stamp: stamp, event: event, previous: state.phase,
       mode: mode, cancelled: cancelled, captured: captured, profile: profile,
       profileOwner: if (closed and profile == "ready") state.generation else state.profileOwner,
-      preparation: state.preparation, approval: state.approval, approvalOwner: state.approvalOwner
+      preparation: state.preparation, approval: state.approval, approvalOwner: state.approvalOwner,
+      leaderExited: leaderExited, groupSignal: groupSignal, signalIssued: signalIssued
     }
   }
 
@@ -86,7 +103,7 @@ module NodeRun {
   }
 
   action step = {
-    nondet event = Set("start", "startCpu", "spawn", "ready", "pause", "move", "resume", "stop", "exit", "kill", "capture", "close", "prepareConfirmation", "publishConfirmation", "invalidateConfirmation").oneOf()
+    nondet event = Set("start", "startCpu", "spawn", "ready", "pause", "move", "resume", "stop", "stopDenied", "exit", "exitDenied", "groupUnconfirmed", "kill", "capture", "close", "prepareConfirmation", "publishConfirmation", "invalidateConfirmation").oneOf()
     nondet oldRun = Set(false, true).oneOf()
     nondet oldPause = Set(false, true).oneOf()
     if (event == "prepareConfirmation") requestConfirmation
@@ -103,6 +120,8 @@ module NodeRun {
     state.event == "move" and state.stamp != state.pauseId implies state.phase == state.previous,
     state.event == "close" and state.target != state.generation implies state.phase == state.previous,
     state.event == "resume" and state.previous == "stopping" implies state.phase == "stopping",
+    state.leaderExited and state.event.in(Set("stop", "stopDenied", "kill")) implies not(state.signalIssued),
+    state.event == "groupUnconfirmed" and state.previous == "stopping" implies state.phase == "stopping",
     state.approval == "ready" implies (state.approvalOwner == state.preparation and state.preparation > 0),
     state.approval != "ready" implies state.approvalOwner == 0,
     state.profile == "ready" implies
@@ -127,6 +146,27 @@ module NodeRun {
     .expect(state.approval == "pending")
     .then(publishConfirmation(2))
     .expect(state.approval == "ready")
+
+  run stopRetryAfterLeaderExitTest = init
+    .then(applyEvent("start", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("ready", false, false))
+    .then(applyEvent("exitDenied", false, false))
+    .expect(state.signalIssued and state.leaderExited and state.groupSignal == "denied")
+    .then(applyEvent("groupUnconfirmed", false, false))
+    .then(applyEvent("stop", false, false))
+    .expect(not(state.signalIssued) and state.phase == "stopping" and state.group)
+    .then(applyEvent("close", false, false))
+    .expect(state.phase == "finished" and not(state.group))
+
+  run stopRetryWhileLeaderLivesTest = init
+    .then(applyEvent("start", false, false))
+    .then(applyEvent("spawn", false, false))
+    .then(applyEvent("ready", false, false))
+    .then(applyEvent("stopDenied", false, false))
+    .expect(state.signalIssued and not(state.leaderExited) and state.groupSignal == "denied")
+    .then(applyEvent("stop", false, false))
+    .expect(state.signalIssued and state.groupSignal == "complete")
 
   run stalePauseTest = init
     .then(applyEvent("start", false, false))

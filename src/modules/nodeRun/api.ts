@@ -214,8 +214,8 @@ export class NodeRuns {
               this.advance(run, "stop");
             },
             onExit: () => this.advance(run, "stop"),
-            onStopFailure: (failed) =>
-              this.advance(run, "stop", { stopFailed: failed || undefined }),
+            onStopFailure: (stopFailed) =>
+              this.advance(run, "stop", { stopFailed }),
           });
         } finally {
           await snapshot?.close();
@@ -347,6 +347,8 @@ export class NodeRuns {
         };
         return preview;
       } catch (error) {
+        if (this.preparations.get(id) !== preparation)
+          return { kind: "changed" };
         return {
           kind:
             error instanceof AmbiguousNodeLines

@@ -52,6 +52,7 @@ import {
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
 import { todoSearchFilters } from "../modules/workspace/searchTodos.ts";
+import { javaExternalizationRequest } from "../modules/workspace/javaExternalizationPlan.ts";
 import { symbolRenameRequest } from "../modules/workspace/symbolRenamePlan.ts";
 import { textReplacementRequest } from "../modules/workspace/replacementPlan.ts";
 import { planOperation } from "../modules/planning/plan.ts";
@@ -89,6 +90,7 @@ import { revision, validatePath } from "../modules/git/validation.ts";
 import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { flywayReviewRequest } from "../modules/flyway/reviewContract.ts";
+import { liquibaseRequest } from "../modules/liquibase/contract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
@@ -565,6 +567,13 @@ const requestSchemas = {
   ]),
   cancelTextSearch: z.tuple([sessionId, z.uuid()]),
   symbolRenameInventory: sessionRequest,
+  previewJavaExternalization: z.tuple([
+    sessionId,
+    javaExternalizationRequest,
+    z.uuid().optional(),
+  ]),
+  cancelJavaExternalizationPreview: z.tuple([sessionId, z.uuid()]),
+  applyJavaExternalization: z.tuple([sessionId, z.uuid()]),
   previewSymbolRename: z.tuple([sessionId, symbolRenameRequest]),
   applySymbolRename: z.tuple([sessionId, z.uuid()]),
   previewTextReplacement: z.tuple([sessionId, textReplacementRequest]),
@@ -725,6 +734,8 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  compareLiquibase: z.tuple([sessionId, liquibaseRequest, z.uuid()]),
+  cancelLiquibase: z.tuple([sessionId, z.uuid()]),
   compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
   cancelKustomize: z.tuple([sessionId, z.uuid()]),
   compareFlywayMigrations: z.tuple([sessionId, flywayReviewRequest, z.uuid()]),

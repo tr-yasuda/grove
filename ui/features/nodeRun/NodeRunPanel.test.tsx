@@ -653,44 +653,65 @@ it("CPU サンプルの破棄を送れなかった場合は再試行でき、受
   expect(screen.queryByRole("button", { name: "計測結果を破棄" })).toBeNull();
 });
 
-it("シェルの停止を確認できないときに理由を表示して同じ実行の停止を再試行できる", async () => {
-  const user = userEvent.setup();
-  let state: NodeRunState = {
-    id: "shell-run",
-    path: "report.sh",
-    mode: "run",
-    interpreter: "sh",
-    phase: "stopping",
-    stopped: true,
-    stopFailed: true,
-    stdout: "途中まで処理しました\n",
-    stderr: "",
-    clipped: false,
-  };
-  const invoke = vi.fn().mockImplementation((operation: string) => {
-    if (operation === "stopNodeRun") {
-      state = { ...state, stopFailed: undefined, phase: "finished" };
-      return Promise.resolve();
-    }
-    return Promise.resolve(state);
-  });
-  vi.stubGlobal("grove", { invoke });
-  render(
-    <NodeRunPanel
-      session={session}
-      launch={{ started: state }}
-      openLocation={openLocation}
-    />,
-  );
-  const panel = within(
-    screen.getByRole("region", { name: "シェルスクリプトの実行" }),
-  );
-  expect(panel.getByRole("alert").textContent).toBe(
+it.each([
+  [
+    "signal",
+    "停止を再試行",
     "プロセスグループの終了を確認できませんでした。",
-  );
-  await user.click(panel.getByRole("button", { name: "停止を再試行" }));
-  expect(invoke).toHaveBeenCalledWith("stopNodeRun", session, "shell-run");
-  await panel.findByText("停止しました");
-  expect(panel.queryByRole("alert")).toBeNull();
-  expect(panel.getByText("途中まで処理しました")).toBeDefined();
-});
+    undefined,
+    "停止しました",
+  ],
+  [
+    "confirmation",
+    "終了を再確認",
+    "起動したプロセスは終了しました。子プロセスの終了を確認できませんでした。",
+    29,
+    "終了コード 29",
+  ],
+] as const)(
+  "シェルの停止失敗 %s の状態に応じて操作を切り替え、終了結果を表示する",
+  async (stopFailed, action, explanation, exitCode, result) => {
+    const user = userEvent.setup();
+    let state: NodeRunState = {
+      id: "shell-run",
+      path: "report.sh",
+      mode: "run",
+      interpreter: "sh",
+      phase: "stopping",
+      stopped: stopFailed === "signal",
+      stopFailed,
+      stdout: "途中まで処理しました\n",
+      stderr: "",
+      clipped: false,
+    };
+    const invoke = vi.fn().mockImplementation((operation: string) => {
+      if (operation === "stopNodeRun") {
+        state = {
+          ...state,
+          stopFailed: undefined,
+          exitCode,
+          phase: "finished",
+        };
+        return Promise.resolve();
+      }
+      return Promise.resolve(state);
+    });
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <NodeRunPanel
+        session={session}
+        launch={{ started: state }}
+        openLocation={openLocation}
+      />,
+    );
+    const panel = within(
+      screen.getByRole("region", { name: "シェルスクリプトの実行" }),
+    );
+    expect(panel.getByRole("alert").textContent).toBe(explanation);
+    await user.click(panel.getByRole("button", { name: action }));
+    expect(invoke).toHaveBeenCalledWith("stopNodeRun", session, "shell-run");
+    await panel.findByText(result);
+    expect(panel.queryByRole("alert")).toBeNull();
+    expect(panel.getByText("途中まで処理しました")).toBeDefined();
+  },
+);

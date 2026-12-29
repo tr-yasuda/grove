@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Browser } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
@@ -34,8 +35,9 @@ test("保存済みのシェルスクリプトを確認して実行し、失敗�
   );
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const service = new Service(join(scratch, "grove.sqlite"), () => {});
-  const browser = await launchChromium();
+  let browser: Browser | undefined;
   try {
+    browser = await launchChromium();
     const repo = join(scratch, "repository");
     await mkdir(join(repo, "scripts"), { recursive: true });
     await writeFile(join(repo, path), source);
@@ -141,6 +143,20 @@ test("保存済みのシェルスクリプトを確認して実行し、失敗�
         );
       }
 
+      const actions = page.getByRole("button", {
+        name: text("このファイルの操作", "Actions for this file"),
+        exact: true,
+      });
+      await actions.click();
+      const search = page.getByRole("searchbox", {
+        name: text("ファイルの操作を検索", "Search file actions"),
+      });
+      await search.fill("Node.js");
+      await launcher.waitFor({ state: "hidden" });
+      await search.fill(text("Run shell script", "シェルスクリプトを実行"));
+      await launcher.waitFor();
+      if (screenshot)
+        await page.screenshot({ path: `${screenshot}-${locale}-actions.png` });
       await confirm(["two  words", ""]);
       assert.equal(await dialog.getByRole("combobox").count(), 0);
       assert.equal(service.api.nodeRunState(session.id), undefined);
@@ -159,6 +175,7 @@ test("保存済みのシェルスクリプトを確認して実行し、失敗�
       );
       assert.equal(service.api.nodeRunState(session.id), undefined);
 
+      await actions.click();
       await confirm(["two  words", ""]);
       await start.click();
       await panel
@@ -251,7 +268,7 @@ test("保存済みのシェルスクリプトを確認して実行し、失敗�
     }
     assert.deepEqual(errors, []);
   } finally {
-    await browser.close();
+    await browser?.close();
     await service.shutdown();
     service.store.db.close();
     await rm(scratch, { recursive: true, force: true });

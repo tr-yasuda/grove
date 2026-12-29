@@ -486,6 +486,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     symbolRenameInventory: [""],
+    previewJavaExternalization: [
+      sessionId,
+      {
+        path: "../Example.java",
+        version: comment.target,
+        start: 0,
+        end: 1,
+        key: "screen.title",
+      },
+    ],
+    applyJavaExternalization: [sessionId, "invalid"],
+    cancelJavaExternalizationPreview: [sessionId, "invalid"],
     previewSymbolRename: [
       sessionId,
       {
@@ -619,6 +631,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    compareLiquibase: [
+      sessionId,
+      { base: comment.base, changelog: "../outside.xml", searchRoot: "." },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelLiquibase: [sessionId, "not-a-request"],
     compareKustomize: [
       sessionId,
       { base: comment.base, root: "../outside", overlay: "." },
@@ -746,6 +764,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
     previewSymbolRename: invalidPath,
+    previewJavaExternalization: invalidPath,
     javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
@@ -766,6 +785,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     findAngularJsControllers: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
+    compareLiquibase: invalidPath,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,

@@ -179,7 +179,7 @@ export function useDependencyTypes(
         onClick={() => void inspect()}
       >
         <Code size={14} aria-hidden="true" />
-        <span className="@max-[540px]:sr-only">
+        <span data-file-action-label className="@max-[540px]:sr-only">
           {tr("型宣言", "Type declaration")}
         </span>
       </button>

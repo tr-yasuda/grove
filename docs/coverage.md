@@ -57,7 +57,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
 | com.intellij.java                             | 中核・部分対応 | [検査・実行・デバッグ](java.md)・[構造](editor.md)   |
-| com.intellij.java-i18n                        | 中核・部分対応 | [Java から翻訳キーの定義を確認](java.md)             |
+| com.intellij.java-i18n                        | 中核・部分対応 | [Java の翻訳定義と文字列の外部化](java.md)           |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -71,7 +71,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize]・[Helm]・[Pod のログ](kubernetes.md)     |
-| com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.liquibase                        | 中核・部分対応 | [変更セットの比較](liquibase-review.md)              |
 | com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.mermaid                          | 中核・部分対応 | [Markdown の Mermaid 図](editor.md)                  |

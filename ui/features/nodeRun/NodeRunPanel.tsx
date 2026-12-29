@@ -205,11 +205,13 @@ export function NodeRunPanel({
               }
               onClick={() => void stop()}
             >
-              {run.stopFailed
-                ? tr("停止を再試行", "Retry stop")
-                : collectingCpuProfile
-                  ? tr("計測結果を破棄", "Discard profile")
-                  : tr("停止", "Stop")}
+              {run.stopFailed === "confirmation"
+                ? tr("終了を再確認", "Recheck exit")
+                : run.stopFailed === "signal"
+                  ? tr("停止を再試行", "Retry stop")
+                  : collectingCpuProfile
+                    ? tr("計測結果を破棄", "Discard profile")
+                    : tr("停止", "Stop")}
             </button>
           )}
         </div>
@@ -230,10 +232,15 @@ export function NodeRunPanel({
         )}
       {run.stopFailed && (
         <p role="alert" className="m-2 text-[#ffaaa2]">
-          {tr(
-            "プロセスグループの終了を確認できませんでした。",
-            "Grove could not confirm that the process group stopped.",
-          )}
+          {run.stopFailed === "confirmation"
+            ? tr(
+                "起動したプロセスは終了しました。子プロセスの終了を確認できませんでした。",
+                "The launched process exited. Grove could not confirm that the child processes stopped.",
+              )
+            : tr(
+                "プロセスグループの終了を確認できませんでした。",
+                "Grove could not confirm that the process group stopped.",
+              )}
         </p>
       )}
       {run.error && (

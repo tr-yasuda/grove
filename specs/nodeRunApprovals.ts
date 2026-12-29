@@ -17,10 +17,13 @@ export async function replayScriptConfirmations(expected: readonly unknown[]) {
   const service = new Service(join(scratch, "grove.sqlite"), () => {});
   try {
     const repo = join(scratch, "repo");
-    const path = "confirm.sh";
+    const path = "second.sh";
+    const unsupportedPath = "first.sh";
+    const unsupported = "#!/bin/zsh\nexit 0";
     const source = 'printf "%s" "$1"';
     await mkdir(repo);
     await writeFile(join(repo, path), source);
+    await writeFile(join(repo, unsupportedPath), unsupported);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
     git("init", "-q");
     git("add", ".");
@@ -46,7 +49,23 @@ export async function replayScriptConfirmations(expected: readonly unknown[]) {
       current = prepare("current");
     });
 
-    const replies = await Promise.all([invalidated, superseded, current]);
+    let supersededInvalid: ReturnType<typeof prepare> | undefined;
+    let afterInvalid: ReturnType<typeof prepare> | undefined;
+    await withWorktreeLock(cwd, async () => {
+      supersededInvalid = service.api.prepareShellRun(id, unsupportedPath, {
+        version: fileTextVersion(unsupported),
+        args: [],
+      });
+      afterInvalid = prepare("after-invalid");
+    });
+
+    const replies = await Promise.all([
+      invalidated,
+      superseded,
+      current,
+      supersededInvalid,
+      afterInvalid,
+    ]);
     assert.deepEqual(
       replies.map((reply) => reply?.kind),
       expected,
