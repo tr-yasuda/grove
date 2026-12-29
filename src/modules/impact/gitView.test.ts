@@ -70,8 +70,8 @@ it.each(["sha1", "sha256"])(
       .toString()
       .trim();
     git("replace", original, saved);
-    await writeFile(join(repo, "order"), "b.ts\na.ts\n");
-    git("config", "diff.orderFile", "order");
+    await writeFile(join(repo, "order\nfile"), "b.ts\na.ts\n");
+    git("config", "diff.orderFile", "order\nfile");
 
     const view = await withPinnedGit(repo, async (read) => {
       const path = (await read(["rev-parse", "--absolute-git-dir"]))
@@ -124,6 +124,17 @@ it.each(["sha1", "sha256"])(
       });
       expect(await readFile(indexPath)).toEqual(savedIndex);
     }
+    await writeFile(modules, '[submodule "dep=one"]\n path = dep\n');
+    git("config", "submodule.dep=one.ignore", "all");
+    await writeFile(join(repo, ".git/info/attributes"), "*.ts -diff\n");
+    await withPinnedGit(repo, async (read) => {
+      const diff = ["diff", "--name-only", before, after, "--"];
+      expect(git(...diff)).toBe("b.ts\na.ts");
+      expect((await read(diff)).toString()).toBe("b.ts\na.ts\n");
+      const args = ["check-attr", "diff", "--", "a.ts"];
+      expect(git(...args)).toBe("a.ts: diff: unset");
+      expect((await read(args)).toString()).toBe("a.ts: diff: unset\n");
+    });
     git("config", "core.useReplaceRefs", "false");
     await withPinnedGit(repo, async (read) => {
       expect((await read(["cat-file", "blob", original])).toString()).toBe(

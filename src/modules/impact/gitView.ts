@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { git, gitReadLocal, gitReadLocalText, nulFields } from "../git/cli.ts";
@@ -49,7 +49,28 @@ async function diffConfig(cwd: string) {
     "--get-regexp",
     "^(diff\\.(ignoresubmodules|orderfile|renamelimit)|submodule\\..+\\.ignore|core\\.maxtreedepth)$",
   ]).catch(noGitValue);
-  return nulFields(output).flatMap((entry) => ["-c", entry.replace("\n", "=")]);
+  return nulFields(output);
+}
+
+async function copyDiffOptions(view: string, entries: string[]) {
+  const options: string[] = [];
+  for (const entry of entries) {
+    // With --null, only the first newline separates the key from its value.
+    const separator = entry.indexOf("\n");
+    if (separator < 0) {
+      options.push("-c", entry);
+      continue;
+    }
+    const key = entry.slice(0, separator);
+    const value = entry.slice(separator + 1);
+    if (key.includes("=")) {
+      // git -c splits at the first equals sign, including one in a submodule name.
+      await git(view, ["config", "--file", "config", "--add", key, value]);
+    } else {
+      options.push("-c", `${key}=${value}`);
+    }
+  }
+  return options;
 }
 
 export async function withPinnedGit<T>(
@@ -66,7 +87,7 @@ export async function withPinnedGit<T>(
   if (!replacements)
     return inspect(objectReader(cwd, { prefix: ["--no-replace-objects"] }));
 
-  const [format, objects, diffOptions, gitmodulesIndex, head] =
+  const [format, objects, diffOptions, gitmodulesIndex, head, attributes] =
     await Promise.all([
       gitReadLocalText(cwd, ["rev-parse", "--show-object-format"]),
       gitReadLocalText(cwd, [
@@ -80,6 +101,12 @@ export async function withPinnedGit<T>(
       gitReadLocal(cwd, ["rev-parse", "--quiet", "--verify", "HEAD"]).catch(
         noGitValue,
       ),
+      gitReadLocalText(cwd, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "info/attributes",
+      ]),
     ]);
   if ((format !== "sha1" && format !== "sha256") || !isAbsolute(objects))
     throw Error("Git のオブジェクト形式と保存先を確認できません。");
@@ -103,13 +130,16 @@ export async function withPinnedGit<T>(
       "../source-objects\n",
     );
     await writeFile(join(view, "packed-refs"), replacements + "\n");
+    await mkdir(join(view, "info"), { recursive: true });
+    await symlink(attributes, join(view, "info", "attributes"));
+    const options = await copyDiffOptions(view, diffOptions);
     const read = objectReader(cwd, {
       prefix: [
         `--git-dir=${view}`,
         `--work-tree=${cwd}`,
         "-c",
         "core.useReplaceRefs=true",
-        ...diffOptions,
+        ...options,
       ],
       localOnly: true,
     });
