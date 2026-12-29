@@ -109,6 +109,8 @@ grove open --line 42 --column 3 -- 'src/請求 明細.ts'
 
 レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。**Flyway** では、[指定した SQL フォルダーの移行ファイルの差分と版の衝突](docs/flyway.md#移行ファイルの差分を確認する)を確認できます。
 
+レビューの **Liquibase** から、[比較元と作業ツリーの changelog の宣言と順序の差分](docs/liquibase-review.md)を確認できます。
+
 「ビルド・テスト」の **カバレッジレポート** で、[LCOV の未実行行](docs/lcov.md)や [JaCoCo XML の未実行行、部分実行行、分岐](docs/jacoco.md)を確認できます。
 **XML テストレポート** では、作業ツリーに生成された JUnit と TestNG の結果を開き、失敗や例外を確認できます。[XML レポートの読み込み方](docs/junit-report.md)
 **pnpm 監査レポート** では、保存済みの指摘から影響を受ける版、修正版情報、依存経路を確認できます。[pnpm 監査レポートの読み込み方](docs/pnpm-audit-report.md)
