@@ -256,6 +256,9 @@ export class Service {
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
   }
+  retryScriptRunShutdown() {
+    return this.nodeRuns.retryShutdown();
+  }
   get hasActiveReviewCoverage() {
     return this.reviewCoverage.active;
   }
@@ -348,8 +351,8 @@ export class Service {
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
+      if (this.nodeRuns.busy(args[0])) throw Error("スクリプトを実行中です。");
       if (this.shfmt.busy(args[0])) throw Error("shfmt を実行中です。");
-      if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
       if (this.reviewCoverage.busy(args[0]))
         throw Error("カバレッジを計測中です。");
       return this.turns.api.run(...args);

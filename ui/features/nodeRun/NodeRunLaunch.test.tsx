@@ -434,3 +434,103 @@ it("起動要求の通信が失敗したら、同じ承認で起動を繰り返�
     invoke.mock.calls.filter(([method]) => method === "startNodeRun"),
   ).toEqual([["startNodeRun", draft.session, "approval-1"]]);
 });
+
+it("シェルの実行前にインタープリターと引数を確認して、明示的に起動する", async () => {
+  const user = userEvent.setup();
+  const path = "report.bash";
+  const source = "printf '%s' \"$1\"";
+  const args = ["two words", "", "🧪"];
+  const invoke = vi.fn().mockImplementation((operation: string) => {
+    if (operation === "prepareShellRun")
+      return Promise.resolve(
+        confirmation({
+          path,
+          executable: "/bin/bash",
+          interpreter: "bash",
+          mode: "run",
+          breakpoints: [],
+          args,
+        }),
+      );
+    return Promise.resolve({ kind: "started", id: "run-1" });
+  });
+  vi.stubGlobal("grove", { invoke });
+  const onRunChange = vi.fn();
+  render(
+    <NodeRunLaunch
+      {...draft}
+      shell
+      path={path}
+      source={source}
+      onRunChange={onRunChange}
+    />,
+  );
+
+  await user.click(
+    screen.getByRole("button", { name: "シェルスクリプトを実行" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "シェルスクリプトを実行" }),
+  );
+  const input = dialog.getByRole("textbox", { name: "引数（JSON 配列）" });
+  expect(dialog.queryByRole("combobox")).toBeNull();
+  fireEvent.change(input, { target: { value: '["\\ud800"]' } });
+  await user.click(dialog.getByRole("button", { name: "実行内容を確認" }));
+  expect(dialog.getByRole("alert").textContent).toContain(
+    "引数を文字列の JSON 配列で",
+  );
+  expect(invoke).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: JSON.stringify(args) } });
+  await user.click(dialog.getByRole("button", { name: "実行内容を確認" }));
+  await dialog.findByText("/bin/bash");
+  expect(dialog.getByText("bash")).toBeDefined();
+  expect(dialog.getByText(JSON.stringify(args))).toBeDefined();
+  expect(dialog.getByText(/BASH_SOURCE/)).toBeDefined();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "prepareShellRun",
+    draft.session,
+    path,
+    {
+      version: createHash("sha256").update(source).digest("hex"),
+      args,
+    },
+  );
+  expect(onRunChange).not.toHaveBeenCalled();
+
+  await user.click(dialog.getByRole("button", { name: "実行を開始" }));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "startNodeRun",
+    draft.session,
+    "approval-1",
+  );
+  expect(onRunChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "run-1",
+      path,
+      interpreter: "bash",
+    }),
+  );
+});
+
+it.each([
+  ["unavailable", "シェルを起動できません"],
+  ["shellBom", "先頭の UTF-8 BOM を取り除き"],
+  ["shellShebang", "引数を伴わない sh または bash"],
+] as const)(
+  "シェルの確認を作れない理由 %s と利用者の操作を表示する",
+  async (kind, guidance) => {
+    const user = userEvent.setup();
+    const invoke = vi.fn().mockResolvedValue({ kind });
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <NodeRunLaunch {...draft} shell path="report.sh" onRunChange={vi.fn()} />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "シェルスクリプトを実行" }),
+    );
+    await user.click(screen.getByRole("button", { name: "実行内容を確認" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(guidance);
+    expect(screen.queryByRole("button", { name: "実行を開始" })).toBeNull();
+  },
+);

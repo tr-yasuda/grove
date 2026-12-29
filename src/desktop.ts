@@ -334,6 +334,12 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     ]).then(async () => {
       const processExitChecks = [
         {
+          pending: () => service.hasActiveNodeRuns,
+          message:
+            "スクリプトのプロセスグループが終了したか確認できませんでした。",
+          retry: () => service.retryScriptRunShutdown(),
+        },
+        {
           pending: () => service.hasUnconfirmedJavaExit,
           message: "Java のプロセスグループが終了したか確認できませんでした。",
           retry: () => service.retryJavaRunCleanup(),

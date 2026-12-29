@@ -200,6 +200,7 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const shellScript = /\.(?:sh|bash)$/i.test(path);
   const builtInStructure = lang === "typescript" || lang === "javascript";
   const isJava = lang === "java";
   const [javaStructureOpen, setJavaStructureOpen] = useState(false);
@@ -1593,19 +1594,27 @@ export function FileEditor(props: FileEditorProps) {
                     />
                   )}
               </FileAction>
-              <FileAction terms="Node.js を実行またはデバッグ Run or debug Node.js">
-                {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
-                  <NodeRunLaunch
-                    session={props.session}
-                    path={path}
-                    source={after}
-                    selectedLine={() =>
-                      editing.current?.getPosition()?.lineNumber ?? 1
-                    }
-                    disabled={checkingDraft || dirty || busy}
-                    onRunChange={props.onNodeRunChange}
-                  />
-                )}
+              <FileAction
+                terms={
+                  shellScript
+                    ? "シェルスクリプトを実行 Run shell script"
+                    : "Node.js を実行またはデバッグ Run or debug Node.js"
+                }
+              >
+                {props.onNodeRunChange &&
+                  (shellScript || /\.[cm]?js$/i.test(path)) && (
+                    <NodeRunLaunch
+                      shell={shellScript}
+                      session={props.session}
+                      path={path}
+                      source={after}
+                      selectedLine={() =>
+                        editing.current?.getPosition()?.lineNumber ?? 1
+                      }
+                      disabled={checkingDraft || dirty || busy}
+                      onRunChange={props.onNodeRunChange}
+                    />
+                  )}
               </FileAction>
               {http.toolbar}
               <FileAction terms="言語サーバー Language server LSP">

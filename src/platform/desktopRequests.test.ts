@@ -174,6 +174,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "x.mjs",
       { version: "bad", mode: "debug", args: [], breakpoints: [] },
     ],
+    prepareShellRun: [
+      sessionId,
+      "x.sh",
+      { version: "a".repeat(64), args: ["bad\0arg"] },
+    ],
     cancelNodeRunPreview: [sessionId, "bad"],
     startNodeRun: [sessionId, "bad"],
     nodeRunState: [""],

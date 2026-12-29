@@ -3,7 +3,15 @@ import { delimiter, extname } from "node:path";
 import { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { ownsLocalInspector } from "../../platform/inspectorOwner.ts";
-import type { NodeDebugMove, NodeRunFailure } from "./contract.ts";
+import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
+import {
+  canSignalScriptGroup,
+  type NodeDebugMove,
+  type NodeRunFailure,
+  type NodeRunState,
+  type ScriptGroupSignal,
+  type ScriptStopTrigger,
+} from "./contract.ts";
 import { NodeDebugger, type NodeDebugSettings } from "./debugger.ts";
 import { nodeSearchPath } from "./target.ts";
 import { captureNodeCpuProfile } from "./cpuProfile.ts";
@@ -21,9 +29,11 @@ const INSPECTOR_STARTUP_LOG =
 const LISTENING =
   /^Debugger listening on (ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 
+const SHELL_SOURCE_FD = 3;
+
 type DebugProcess = Omit<NodeDebugSettings, "cwd" | "failed">;
 
-export function appendNodeOutput(previous: string, chunk: string) {
+export function appendScriptOutput(previous: string, chunk: string) {
   const combined = previous + stripVTControlCharacters(chunk);
   const tail = combined.slice(-OUTPUT_TAIL_UNITS);
   return {
@@ -32,12 +42,16 @@ export function appendNodeOutput(previous: string, chunk: string) {
   };
 }
 
-function nodeEnvironment(cwd: string) {
+function scriptEnvironment(cwd: string) {
+  const searchPath = nodeSearchPath();
   const env: NodeJS.ProcessEnv = {
     PWD: cwd,
-    PATH: nodeSearchPath().join(delimiter),
+    // POSIX shells interpret an empty PATH as the working directory.
+    PATH: (searchPath.length > 0 ? searchPath : ["/usr/bin", "/bin"]).join(
+      delimiter,
+    ),
   };
-  // Inherited Node options and dynamic-loader variables can preload code.
+  // Node options, shell startup settings, and loader variables can preload code.
   for (const name of [
     "HOME",
     "LANG",
@@ -56,10 +70,11 @@ function nodeEnvironment(cwd: string) {
   return env;
 }
 
-export function spawnNodeScript({
+export function spawnScript({
   cwd,
   executable,
   source,
+  sourceDescriptor,
   args,
   debug,
   profileCpu,
@@ -67,10 +82,12 @@ export function spawnNodeScript({
   onStart,
   onExit,
   onError,
+  onStopFailure,
 }: {
   cwd: string;
   executable: string;
   source: string;
+  sourceDescriptor?: number;
   args: string[];
   debug?: DebugProcess;
   profileCpu: boolean;
@@ -78,11 +95,12 @@ export function spawnNodeScript({
   onStart: () => void;
   onExit: () => void;
   onError: (kind: NodeRunFailure) => void;
+  onStopFailure: (failure?: NodeRunState["stopFailed"]) => void;
 }) {
   const flags = debug
     ? ["--inspect-brk=127.0.0.1:0", "--inspect-publish-uid=stderr"]
     : [];
-  const env = nodeEnvironment(cwd);
+  const env = scriptEnvironment(cwd);
   if (profileCpu) {
     const moduleUrl = new URL(import.meta.url);
     const preload = new URL(
@@ -92,36 +110,59 @@ export function spawnNodeScript({
     flags.push("--import", preload.href);
     env[NODE_CPU_PROFILE_ENV] = "1";
   }
-  const child = spawn(executable, [...flags, "--", source, ...args], {
+  const entry =
+    sourceDescriptor === undefined ? source : `/dev/fd/${SHELL_SOURCE_FD}`;
+  const child = spawn(executable, [...flags, "--", entry, ...args], {
     cwd,
     detached: true,
-    stdio: ["ignore", "pipe", "pipe", profileCpu ? "pipe" : "ignore"],
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+      sourceDescriptor ?? (profileCpu ? "pipe" : "ignore"),
+    ],
     env,
   });
   const profileFd = child.stdio[NODE_CPU_PROFILE_FD];
   const profileStream = profileFd instanceof Readable ? profileFd : undefined;
   const profileData = profileStream && captureNodeCpuProfile(profileStream);
-  let groupSignalled = false;
+  let groupSignal: ScriptGroupSignal = "untried";
+  let leaderExited = false;
+  let stopping = false;
+  let checkClosedGroup: (() => void) | undefined;
   let reportedFirstPause = false;
   let debugSession: NodeDebugger | undefined;
   let drain: NodeJS.Timeout | undefined;
   const startup = debug
     ? setTimeout(() => fail("inspector"), INSPECTOR_START_MS)
     : undefined;
-  function stop() {
+  function stop(trigger: ScriptStopTrigger) {
+    stopping = true;
     clearTimeout(startup);
     const pid = child.pid;
-    if (!pid || pid <= 1 || groupSignalled) return;
-    groupSignalled = true;
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") onError("failed");
+    if (
+      pid &&
+      pid > 1 &&
+      canSignalScriptGroup(leaderExited, groupSignal, trigger)
+    ) {
+      try {
+        process.kill(-pid, "SIGKILL");
+        groupSignal = "complete";
+      } catch (error) {
+        groupSignal =
+          (error as NodeJS.ErrnoException).code === "ESRCH"
+            ? "complete"
+            : "denied";
+      }
     }
+    onStopFailure(
+      !leaderExited && groupSignal === "denied" ? "signal" : undefined,
+    );
+    checkClosedGroup?.();
   }
   function fail(kind: NodeRunFailure) {
     onError(kind);
-    stop();
+    stop("request");
   }
 
   async function attachDebugger(
@@ -131,7 +172,7 @@ export function spawnNodeScript({
   ) {
     const pid = child.pid;
     const ownsPort = pid !== undefined && (await ownsLocalInspector(pid, port));
-    if (groupSignalled) return;
+    if (stopping) return;
     if (
       !ownsPort ||
       child.pid !== pid ||
@@ -201,8 +242,9 @@ export function spawnNodeScript({
   child.once("error", () => fail("failed"));
   child.once("spawn", onStart);
   child.once("exit", () => {
+    leaderExited = true;
     onExit();
-    stop();
+    stop("exit");
     // Disconnecting a live debuggee resumes it. Wait until its exit.
     debugSession?.close();
     // A descendant in another process group can hold an inherited pipe.
@@ -222,21 +264,36 @@ export function spawnNodeScript({
       clearTimeout(startup);
       debugSession?.close();
       if (notice) output("stderr", notice);
-      resolve({
-        exitCode,
-        exitSignal,
-        profileData: profileData?.(),
-      });
+      const result = { exitCode, exitSignal, profileData: profileData?.() };
+      let checking = false;
+      checkClosedGroup = () => {
+        if (checking) return;
+        checking = true;
+        const pid = child.pid;
+        const confirmed =
+          pid && pid > 1
+            ? confirmProcessGroupExited(pid)
+            : Promise.resolve(true);
+        void confirmed.then((exited) => {
+          checking = false;
+          onStopFailure(exited ? undefined : "confirmation");
+          if (exited) {
+            checkClosedGroup = undefined;
+            resolve(result);
+          }
+        });
+      };
+      checkClosedGroup();
     });
   });
   return {
-    stop,
+    stop: () => stop("request"),
     completion,
     move: async (pauseId: string, action: NodeDebugMove) => {
       try {
         return (await debugSession?.move(pauseId, action)) ?? false;
       } catch {
-        if (!groupSignalled) fail("inspector");
+        if (!stopping) fail("inspector");
         return false;
       }
     },
