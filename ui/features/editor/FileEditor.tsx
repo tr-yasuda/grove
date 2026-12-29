@@ -86,6 +86,7 @@ import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
+import { JavaExternalization } from "../resourceBundles/JavaExternalization.tsx";
 import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
@@ -528,6 +529,7 @@ export function FileEditor(props: FileEditorProps) {
     const updateShellFile = () =>
       setShellFile(supportsShfmt(path, model.getLineContent(1)));
     updateShellFile();
+    callbacks.current.setShellCheckModel(model);
     const bookmarks = trackLineBookmarks(model);
     trackedBookmarks.current = bookmarks;
     viewed.current = false;
@@ -681,7 +683,9 @@ export function FileEditor(props: FileEditorProps) {
           updateShellFile();
         callbacks.current.clearEslint();
         clearFormatting();
-        callbacks.current.clearInspection();
+        callbacks.current.clearInspection(
+          firstChange?.range.startLineNumber === 1,
+        );
         if (!normalized) setEndings(modelEndings(model));
         update();
       },
@@ -1407,6 +1411,22 @@ export function FileEditor(props: FileEditorProps) {
                       : tr("改行なし", "No line breaks")}
                 </span>
               ))}
+          </FileAction>
+          <FileAction terms="文字列を翻訳へ移す Externalize string">
+            {javaCodePatternAvailable &&
+              editable &&
+              !waitingForDraft &&
+              props.renameWorkspace && (
+                <JavaExternalization
+                  key={JSON.stringify([props.session, path])}
+                  session={props.session}
+                  path={path}
+                  saved={after}
+                  dirty={dirty || busy}
+                  pane={editing}
+                  workspace={props.renameWorkspace}
+                />
+              )}
           </FileAction>
           <FileAction terms="複数カーソル Multiple cursors">
             {editable && (

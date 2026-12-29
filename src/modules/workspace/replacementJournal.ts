@@ -24,6 +24,7 @@ const journalBatch = z.object({
   staging: fileFingerprint.nullable(),
   staging_name: z.uuid().nullable(),
   stopped: z.string().nullable(),
+  reverse_restore: z.union([z.literal(0), z.literal(1)]),
 });
 
 export type ReplacementAction = "applied" | "restored";
@@ -36,7 +37,7 @@ export function beginReplacement(
   session: string,
   key: string,
   files: PlannedReplacement[],
-  keep?: string,
+  { keep, reverseRestore }: { keep?: string; reverseRestore: boolean },
 ) {
   store.atomic(() => {
     if (keep)
@@ -48,8 +49,10 @@ export function beginReplacement(
         .prepare("DELETE FROM replacement_batches WHERE sid=?")
         .run(session);
     store.db
-      .prepare("INSERT INTO replacement_batches(sid, key) VALUES (?, ?)")
-      .run(session, key);
+      .prepare(
+        "INSERT INTO replacement_batches(sid, key, reverse_restore) VALUES (?, ?, ?)",
+      )
+      .run(session, key, Number(reverseRestore));
     const insert = store.db.prepare(`INSERT INTO replacement_files
       (batch, position, path, before, after, original, restore_key) VALUES (?, ?, ?, ?, ?, ?, ?)`);
     for (const [position, file] of files.entries()) {
@@ -75,7 +78,7 @@ export function replacementHistory(
     .parse(
       store.db
         .prepare(
-          "SELECT key, staging, staging_name, stopped FROM replacement_batches WHERE sid=? ORDER BY rowid DESC",
+          "SELECT key, staging, staging_name, stopped, reverse_restore FROM replacement_batches WHERE sid=? ORDER BY rowid DESC",
         )
         .all(session),
     );

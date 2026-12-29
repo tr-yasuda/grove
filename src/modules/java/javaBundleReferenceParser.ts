@@ -73,7 +73,7 @@ class JavaBundleReferenceParser extends TreePathScanner<Void, Void> {
     return factoryName(new TreePath(declaration, variable.getInitializer()));
   }
 
-  private String factoryName(TreePath path) {
+  String factoryName(TreePath path) {
     if (!(path.getLeaf() instanceof MethodInvocationTree factory) ||
         factory.getArguments().size() != 1 ||
         !(factory.getArguments().get(0) instanceof LiteralTree argument) ||
@@ -122,7 +122,7 @@ class JavaBundleReferenceParser extends TreePathScanner<Void, Void> {
         task.getElements().getModuleOf(owner).getQualifiedName().contentEquals("java.base");
   }
 
-  private static String hex(String text) {
+  static String hex(String text) {
     var result = new StringBuilder(text.length() * 4);
     var hex = HexFormat.of();
     text.chars().forEach(unit -> result.append(hex.toHexDigits((char) unit)));

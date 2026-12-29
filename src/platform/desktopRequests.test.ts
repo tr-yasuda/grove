@@ -435,6 +435,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "private source",
     ],
     cancelKotlinCheck: [sessionId, "invalid request ID"],
+    checkShell: [
+      sessionId,
+      "../outside.sh",
+      "invalid request ID",
+      "private source",
+    ],
+    cancelShellCheck: [sessionId, "invalid request ID"],
     searchKotlinCodePattern: [
       sessionId,
       "invalid request ID",
@@ -484,6 +491,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     symbolRenameInventory: [""],
+    previewJavaExternalization: [
+      sessionId,
+      {
+        path: "../Example.java",
+        version: comment.target,
+        start: 0,
+        end: 1,
+        key: "screen.title",
+      },
+    ],
+    applyJavaExternalization: [sessionId, "invalid"],
+    cancelJavaExternalizationPreview: [sessionId, "invalid"],
     previewSymbolRename: [
       sessionId,
       {
@@ -623,6 +642,23 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "bb5b80b9-eedd-46b7-a3af-1a742720f405",
     ],
     cancelLiquibase: [sessionId, "not-a-request"],
+    compareSpringModulith: [
+      sessionId,
+      { base: comment.base, target: "HEAD" },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelSpringModulith: [sessionId, "not-a-request"],
+    springModulithSource: [
+      sessionId,
+      {
+        revision: comment.base,
+        path: "../package-info.java",
+        start: 0,
+        end: 3,
+        version: "a".repeat(64),
+        worktree: false,
+      },
+    ],
     compareKustomize: [
       sessionId,
       { base: comment.base, root: "../outside", overlay: "." },
@@ -734,6 +770,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     springKafkaTopics: invalidPath,
     prepareStylelint: invalidPath,
     prepareShfmt: invalidPath,
+    checkShell: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,
     readWithEncoding: invalidPath,
@@ -751,6 +788,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
     previewSymbolRename: invalidPath,
+    previewJavaExternalization: invalidPath,
     javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
@@ -772,6 +810,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareLiquibase: invalidPath,
+    compareSpringModulith: invalidRevision,
+    springModulithSource: invalidPath,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,

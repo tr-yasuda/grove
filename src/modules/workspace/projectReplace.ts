@@ -29,6 +29,11 @@ import {
   type SymbolRenameRequest,
 } from "./symbolRenamePlan.ts";
 import {
+  JavaExternalizationRejected,
+  prepareJavaExternalization,
+  type JavaExternalizationRequest,
+} from "./javaExternalizationPlan.ts";
+import {
   beginReplacement,
   markReplacementFile,
   recordInterruption,
@@ -47,6 +52,7 @@ export type ReplacementFileResult = {
   path: string;
   state: "applied" | "unchanged" | "restored" | "changed" | "unavailable";
   restoreKey?: string;
+  restoreAfter?: string;
   backupKey?: string;
   durabilityUnconfirmed?: true;
 };
@@ -58,16 +64,37 @@ type BatchResult = {
 };
 export type ReplacementResult = BatchResult & { previous?: BatchResult };
 
-class RenameNotStarted extends Error {}
+class ReplacementNotStarted extends Error {}
+
+function hasOnlyTrailingJavaComments(before: string, current: string) {
+  if (!current.startsWith(before)) return false;
+  const extra = current.slice(before.length);
+  // Java translates Unicode escapes before it recognizes line comments.
+  return (
+    (/[\r\n]$/.test(before) || /^[\r\n]/.test(extra)) &&
+    !extra.includes("\\u") &&
+    extra.split(/\r\n|\r|\n/).every((line) => /^[ \t\f]*(?:\/\/|$)/.test(line))
+  );
+}
+
+type ReplacementPlan =
+  | { kind: "text"; files: PlannedReplacement[] }
+  | { kind: "rename"; files: PlannedReplacement[]; rename: SymbolRenameRequest }
+  | Awaited<ReturnType<typeof prepareJavaExternalization>>;
 
 export class ProjectReplace {
   private preview?: {
     id: string;
     key: string;
-    files: PlannedReplacement[];
-    rename?: SymbolRenameRequest;
+    plan: ReplacementPlan;
   };
   private previewRequest = 0;
+  private externalization?: {
+    id: string;
+    requestId?: string;
+    controller: AbortController;
+  };
+  private readonly pendingAnalyses = new Set<Promise<unknown>>();
   private readonly store: Store;
   private readonly busy: (id: string) => boolean;
 
@@ -77,8 +104,14 @@ export class ProjectReplace {
   }
 
   resetPreview() {
+    this.externalization?.controller.abort();
     this.previewRequest++;
     this.preview = undefined;
+  }
+
+  async shutdown() {
+    this.resetPreview();
+    await Promise.allSettled(this.pendingAnalyses);
   }
 
   private available(id: string) {
@@ -117,6 +150,7 @@ export class ProjectReplace {
     batch: RecordedReplacement,
   ): Promise<BatchResult> {
     const files: ReplacementFileResult[] = [];
+    const withoutNewReference = new Set<string>();
     for (const file of batch.files) {
       const { path, before, after, original, applied, restored } = file;
       const current = cwd
@@ -128,6 +162,16 @@ export class ProjectReplace {
       }
       const prepared = renamedFileIdentity(current.stat);
       const version = fileIdentity(current.stat);
+      if (
+        batch.reverse_restore &&
+        (prepared !== restored || file.restored_synced) &&
+        (current.content === before ||
+          (path.endsWith(".java") &&
+            !file.applied &&
+            !file.applied_version &&
+            hasOnlyTrailingJavaComments(before, current.content)))
+      )
+        withoutNewReference.add(path);
       if (
         prepared === restored &&
         current.content === before &&
@@ -154,6 +198,18 @@ export class ProjectReplace {
         files.push({ path, state: "unchanged" });
       } else
         files.push({ path, state: "changed", backupKey: file.restore_key });
+    }
+    if (batch.reverse_restore) {
+      for (const [index, file] of files.entries()) {
+        if (!file.restoreKey) continue;
+        const restoreAfter = files
+          .slice(index + 1)
+          .find(({ path }) => !withoutNewReference.has(path))?.path;
+        if (!restoreAfter) continue;
+        file.restoreAfter = restoreAfter;
+        file.backupKey = file.restoreKey;
+        file.restoreKey = undefined;
+      }
     }
     const interrupted = files.find(({ path }) => path === batch.stopped);
     const stopped =
@@ -207,6 +263,7 @@ export class ProjectReplace {
   ) {
     const { path, expected, value, stat, restoreKey } = file;
     const { key } = batch;
+    let version: string | undefined;
     await saveUnderLock(cwd, path, expected, value, {
       expectedStat: stat,
       staging: { ...staging, name: stagedFilename(restoreKey, action) },
@@ -218,14 +275,15 @@ export class ProjectReplace {
         markReplacementFile(this.store, key, path, action, {
           prepared: renamedFileIdentity(staged),
         }),
-      renamed: (renamed) =>
-        markReplacementFile(this.store, key, path, action, {
-          version: fileIdentity(renamed),
-        }),
+      renamed: (renamed) => {
+        version = fileIdentity(renamed);
+        markReplacementFile(this.store, key, path, action, { version });
+      },
       verify: checkOwner,
       beforeRename: () => this.available(id),
     });
     markReplacementFile(this.store, key, path, action, { synced: true });
+    return version;
   }
 
   private async result(cwd: string, id: string, key: string, stopped?: string) {
@@ -235,38 +293,49 @@ export class ProjectReplace {
     return result;
   }
 
-  private review(
+  private async review<Plan extends ReplacementPlan>(
     id: string,
-    prepare: (cwd: string) => Promise<PlannedReplacement[]>,
-    rename?: SymbolRenameRequest,
+    prepare: () => Promise<Plan>,
   ) {
     this.resetPreview();
     const request = this.previewRequest;
-    return this.locked(id, async (cwd) => {
-      this.available(id);
-      const files = await prepare(cwd);
-      if (request !== this.previewRequest) throw staleReplacement();
-      const key = randomUUID();
-      this.preview = { id, key, files, rename };
-      return {
-        key,
-        files: files.map(({ path, changes }) => ({ path, changes })),
-      };
-    });
+    const plan = await prepare();
+    if (request !== this.previewRequest) throw staleReplacement();
+    const key = randomUUID();
+    this.preview = { id, key, plan };
+    return {
+      key,
+      files: plan.files.map(({ path, changes }) => ({ path, changes })),
+      plan,
+    };
   }
 
-  private async apply(id: string, key: string, rename: boolean) {
+  private async reviewUnderLock(
+    id: string,
+    prepare: (cwd: string) => Promise<ReplacementPlan>,
+  ) {
+    const { key, files } = await this.review(id, () =>
+      this.locked(id, (cwd) => {
+        this.available(id);
+        return prepare(cwd);
+      }),
+    );
+    return { key, files };
+  }
+
+  private async apply(id: string, key: string, kind: ReplacementPlan["kind"]) {
     let journaled = false;
     try {
       return await this.locked(id, async (cwd, checkOwner) => {
         this.available(id);
-        const plan = this.preview;
+        const preview = this.preview;
         if (
-          plan?.id !== id ||
-          plan.key !== key ||
-          Boolean(plan.rename) !== rename
+          preview?.id !== id ||
+          preview.key !== key ||
+          preview.plan.kind !== kind
         )
           throw staleReplacement();
+        const { plan } = preview;
         this.resetPreview();
         await assertSearchScope(
           cwd,
@@ -280,7 +349,7 @@ export class ProjectReplace {
             current.content !== before
           )
             throw staleReplacement(path);
-          if (plan.rename) {
+          if (plan.kind !== "text") {
             const target = join(cwd, path);
             await Promise.all([
               access(target, constants.W_OK),
@@ -295,22 +364,42 @@ export class ProjectReplace {
             ({ restoreKey, backupKey }) => !!(restoreKey || backupKey),
           ),
         );
-        if (plan.rename) await assertRenameSnapshot(cwd, plan.rename);
+        if (plan.kind === "rename")
+          await assertRenameSnapshot(cwd, plan.rename);
+        if (plan.kind === "java-externalization") await plan.verify(cwd);
         this.available(id);
-        beginReplacement(this.store, id, key, plan.files, recoverable?.key);
+        beginReplacement(this.store, id, key, plan.files, {
+          keep: recoverable?.key,
+          reverseRestore: plan.kind === "java-externalization",
+        });
         journaled = true;
         const batch = replacementHistory(this.store, id)[0];
         const staging = await createReplacementStaging(cwd);
         recordStaging(this.store, key, staging);
         let stopped: string | undefined;
+        let appliedBundleVersion: string | undefined;
         for (const [index, { path, before, after }] of plan.files.entries()) {
+          const verify =
+            plan.kind === "java-externalization" && index > 0
+              ? async () => {
+                  await checkOwner();
+                  await plan.verify(cwd);
+                  const bundle = plan.files[0];
+                  const current = await readReplacementFile(cwd, bundle.path);
+                  if (
+                    current.content !== bundle.after ||
+                    fileIdentity(current.stat) !== appliedBundleVersion
+                  )
+                    throw staleReplacement(bundle.path);
+                }
+              : checkOwner;
           try {
-            await this.save(
+            const savedVersion = await this.save(
               cwd,
               id,
               batch,
               staging,
-              checkOwner,
+              verify,
               {
                 path,
                 expected: before,
@@ -320,6 +409,8 @@ export class ProjectReplace {
               },
               "applied",
             );
+            if (plan.kind === "java-externalization" && index === 0)
+              appliedBundleVersion = savedVersion;
           } catch {
             stopped = path;
             break;
@@ -328,11 +419,34 @@ export class ProjectReplace {
         return this.result(cwd, id, key, stopped);
       });
     } catch (error) {
-      if (rename && !journaled && !(error instanceof StaleReplacement)) {
+      if (
+        kind !== "text" &&
+        !journaled &&
+        !(error instanceof StaleReplacement)
+      ) {
         if (this.preview?.id === id && this.preview.key === key)
           this.resetPreview();
-        throw new RenameNotStarted();
+        throw new ReplacementNotStarted();
       }
+      throw error;
+    }
+  }
+
+  private async applyReviewedReplacement(
+    id: string,
+    key: string,
+    kind: "rename" | "java-externalization",
+  ) {
+    try {
+      return {
+        status: "recorded" as const,
+        result: await this.apply(id, key, kind),
+      };
+    } catch (error) {
+      if (error instanceof StaleReplacement)
+        return { status: "stale" as const };
+      if (error instanceof ReplacementNotStarted)
+        return { status: "notStarted" as const };
       throw error;
     }
   }
@@ -342,28 +456,82 @@ export class ProjectReplace {
       this.locked(id, symbolRenameInventory),
 
     previewSymbolRename: (id: string, input: SymbolRenameRequest) =>
-      this.review(id, (cwd) => prepareSymbolRename(cwd, input), input),
+      this.reviewUnderLock(id, async (cwd) => ({
+        kind: "rename",
+        files: await prepareSymbolRename(cwd, input),
+        rename: input,
+      })),
 
-    previewTextReplacement: (id: string, input: TextReplacementRequest) =>
-      this.review(id, (cwd) => prepareReplacement(cwd, input)),
-
-    applyTextReplacement: (id: string, key: string) =>
-      this.apply(id, key, false),
-
-    applySymbolRename: async (id: string, key: string) => {
+    previewJavaExternalization: async (
+      id: string,
+      input: JavaExternalizationRequest,
+      requestId?: string,
+    ) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const result = this.review(id, () => {
+        this.externalization = { id, requestId, controller };
+        return prepareJavaExternalization(
+          (read) => {
+            signal.throwIfAborted();
+            return this.locked(id, (cwd) => {
+              signal.throwIfAborted();
+              this.available(id);
+              return read(cwd);
+            });
+          },
+          input,
+          signal,
+        );
+      });
+      this.pendingAnalyses.add(result);
       try {
+        const { key, files, plan } = await result;
         return {
-          status: "recorded" as const,
-          result: await this.apply(id, key, true),
+          status: "ready" as const,
+          key,
+          files,
+          inspected: plan.inspected,
         };
       } catch (error) {
-        if (error instanceof StaleReplacement)
-          return { status: "stale" as const };
-        if (error instanceof RenameNotStarted)
-          return { status: "notStarted" as const };
-        throw error;
+        return {
+          status: signal.aborted
+            ? ("cancelled" as const)
+            : error instanceof StaleReplacement
+              ? ("stale" as const)
+              : error instanceof JavaExternalizationRejected
+                ? error.status
+                : ("unreadable" as const),
+        };
+      } finally {
+        this.pendingAnalyses.delete(result);
+        if (this.externalization?.controller === controller)
+          this.externalization = undefined;
       }
     },
+
+    cancelJavaExternalizationPreview: (id: string, requestId: string) => {
+      if (
+        this.externalization?.id === id &&
+        this.externalization.requestId === requestId
+      )
+        this.resetPreview();
+    },
+
+    previewTextReplacement: (id: string, input: TextReplacementRequest) =>
+      this.reviewUnderLock(id, async (cwd) => ({
+        kind: "text",
+        files: await prepareReplacement(cwd, input),
+      })),
+
+    applyTextReplacement: (id: string, key: string) =>
+      this.apply(id, key, "text"),
+
+    applySymbolRename: (id: string, key: string) =>
+      this.applyReviewedReplacement(id, key, "rename"),
+
+    applyJavaExternalization: (id: string, key: string) =>
+      this.applyReviewedReplacement(id, key, "java-externalization"),
 
     cancelTextReplacementPreview: (id: string, key: string) => {
       if (this.preview?.id === id && this.preview.key === key)
@@ -399,6 +567,16 @@ export class ProjectReplace {
           ({ restore_key }) => restore_key === restoreKey,
         );
         if (!batch || !file) throw staleReplacement();
+        const verify = async () => {
+          await checkOwner();
+          if (!batch.reverse_restore) return;
+          const status = await this.batchStatus(cwd, batch);
+          const blocker = status.files.find(
+            ({ path }) => path === file.path,
+          )?.restoreAfter;
+          if (blocker) throw staleReplacement(blocker);
+        };
+        if (batch.reverse_restore) await verify();
         const { path, after, applied_version, before } = file;
         const current = await readReplacementFile(cwd, path);
         if (
@@ -415,7 +593,7 @@ export class ProjectReplace {
             id,
             batch,
             staging,
-            checkOwner,
+            verify,
             {
               path,
               expected: current.content,
