@@ -2,6 +2,7 @@ import {
   taskDefinitionChangedMessage,
   taskModuleTreeChangedMessage,
 } from "../build/taskMessages.ts";
+import type { KarmaDetails } from "../build/KarmaTaskResult.tsx";
 import { JobResultView } from "../build/JobResultView.tsx";
 import { RerunTask } from "../build/RerunTask.tsx";
 import { memo } from "react";
@@ -55,6 +56,23 @@ function LogText({ event }: { event: Entry }) {
     return <pre>{taskModuleTreeChangedMessage()}</pre>;
   if (kind === "taskModuleChanged" || kind === "taskRerunDefinitionChanged")
     return <pre>{taskDefinitionChangedMessage()}</pre>;
+  if (kind === "karmaTaskExited")
+    return (
+      <pre>
+        {tr(`タスクが失敗しました（${text}）`, `The task failed (${text}).`)}
+      </pre>
+    );
+  if (kind === "karmaReportRejected")
+    return (
+      <pre>
+        {tr(
+          "Karma の JUnit 結果を確認してください。",
+          "Check the Karma JUnit result.",
+        )}
+      </pre>
+    );
+  if (kind === "karmaTaskInterrupted")
+    return <pre>{tr("タスクを中断しました。", "The task was stopped.")}</pre>;
   if (kind === "decision") {
     const decision = /^(#\d+) (accept|decline|cancel)$/.exec(text);
     return (
@@ -109,6 +127,7 @@ function ActivityRowContent(
   activityEntry: Entry & {
     observed?: string;
     agent: string;
+    karmaDetails?: KarmaDetails;
     taskRerun?: TaskRerunControls;
   },
 ) {
@@ -116,7 +135,10 @@ function ActivityRowContent(
     activityEntry.kind === "taskRerunTreeChanged" ||
     activityEntry.kind === "taskRerunDefinitionChanged" ||
     activityEntry.kind === "taskModuleChanged" ||
-    activityEntry.kind === "taskModuleTreeChanged"
+    activityEntry.kind === "taskModuleTreeChanged" ||
+    activityEntry.kind === "karmaTaskExited" ||
+    activityEntry.kind === "karmaReportRejected" ||
+    activityEntry.kind === "karmaTaskInterrupted"
       ? "error"
       : activityEntry.kind;
   return (
@@ -142,6 +164,7 @@ function ActivityRowContent(
           result={activityEntry.jobResult}
           session={activityEntry.sid}
           observed={activityEntry.observed}
+          karmaDetails={activityEntry.karmaDetails}
         />
       ) : (
         <LogText event={activityEntry} />
@@ -166,6 +189,7 @@ const ActivityRow = memo(
     previous.agent === next.agent &&
     previous.observed === next.observed &&
     previous.taskRerun === next.taskRerun &&
+    previous.karmaDetails === next.karmaDetails &&
     !!previous.jobResult === !!next.jobResult,
 );
 
@@ -175,12 +199,16 @@ export const ActivityLog = memo(function ActivityLog({
   agent = "Codex",
   filter,
   observed,
+  karmaRunIds,
+  sourceHistory,
   taskRerun,
 }: {
   events: Entry[];
   agent?: string;
   filter: string;
   observed?: string;
+  karmaRunIds?: string[];
+  sourceHistory?: boolean;
   taskRerun?: TaskRerunControls;
 }) {
   const visibleEntries: Entry[] = [];
@@ -195,20 +223,29 @@ export const ActivityLog = memo(function ActivityLog({
 
   return (
     <>
-      {visibleEntries.map((activityEntry) => (
-        <ActivityRow
-          agent={agent}
-          key={activityEntry.seq}
-          {...activityEntry}
-          observed={activityEntry.jobResult ? observed : undefined}
-          taskRerun={
-            activityEntry.jobResult?.taskKey &&
-            activityEntry.sid === taskRerun?.session
-              ? taskRerun
-              : undefined
-          }
-        />
-      ))}
+      {visibleEntries.map((activityEntry) => {
+        const karma = activityEntry.jobResult?.karma;
+        const runId = karma && "runId" in karma && karma.runId;
+        let karmaDetails: KarmaDetails | undefined;
+        if (runId && sourceHistory) karmaDetails = "sourceSession";
+        else if (runId && karmaRunIds?.includes(runId))
+          karmaDetails = "retained";
+        return (
+          <ActivityRow
+            agent={agent}
+            key={activityEntry.seq}
+            {...activityEntry}
+            observed={activityEntry.jobResult ? observed : undefined}
+            karmaDetails={karmaDetails}
+            taskRerun={
+              activityEntry.jobResult?.taskKey &&
+              activityEntry.sid === taskRerun?.session
+                ? taskRerun
+                : undefined
+            }
+          />
+        );
+      })}
       {!visibleEntries.length && (
         <div className="hint">
           {filter === "Tools"

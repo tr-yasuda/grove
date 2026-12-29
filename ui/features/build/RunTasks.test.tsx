@@ -589,3 +589,46 @@ it("Gradle の確認が返る前に作業先を変えたら古い確認を破棄
     invoke.mock.calls.filter(([key]) => key === "runGradleDependencies"),
   ).toEqual([["runGradleDependencies", "first", "new-confirmation"]]);
 });
+
+it("今回の取り込みを明示した Node タスクだけを承認し、選び直すと解除する", async () => {
+  const invoke = vi.fn(async (key: string, ..._args: unknown[]) =>
+    key === "jobs"
+      ? [
+          {
+            key: "browser",
+            group: "npm",
+            command: "npm run test:browser",
+            script: "karma start --single-run",
+          },
+          {
+            key: "lint",
+            group: "npm",
+            command: "npm run lint",
+            script: "eslint .",
+          },
+          { key: "make", group: "Make", command: "make all" },
+        ]
+      : undefined,
+  );
+  vi.stubGlobal("grove", { invoke });
+  render(<RunTasks {...props} />);
+  const browser = await screen.findByRole("button", {
+    name: "npm npm run test:browser",
+  });
+  fireEvent.click(browser);
+  const option = () =>
+    screen.getByRole("checkbox", { name: "Karma の JUnit 結果を取り込む" });
+  expect(option()).toHaveProperty("checked", false);
+  fireEvent.click(option());
+  expect(screen.getByText(/テスト名や失敗の詳細は/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "npm npm run lint" }));
+  expect(option()).toHaveProperty("checked", false);
+  fireEvent.click(screen.getByRole("button", { name: "Make make all" }));
+  expect(
+    screen.queryByRole("checkbox", { name: "Karma の JUnit 結果を取り込む" }),
+  ).toBeNull();
+  fireEvent.click(browser);
+  fireEvent.click(option());
+  fireEvent.click(screen.getByRole("button", { name: /^実行する$/ }));
+  expect(invoke).toHaveBeenLastCalledWith("runKarmaTask", "first", "browser");
+});

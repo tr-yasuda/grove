@@ -39,13 +39,23 @@ test("選んだ記録の割合、呼び出し元からの順番、スレッドID
     pathCount: 2,
     threadCount: 2,
     methods: [
-      { ...leaf, self: 3, inclusive: 3 },
-      { ...root, self: 0, inclusive: 2 },
-      ...Array.from({ length: 28 }, (_value, index) => ({
+      {
+        ...leaf,
+        self: 3,
+        inclusive: 3,
+        lines: [
+          { classId: "100", line: 17, samples: 1 },
+          { classId: "9007199254740993", line: 17, samples: 1 },
+          { classId: "100", line: null, samples: 1 },
+        ],
+      },
+      { ...root, self: 0, inclusive: 2, lines: [] },
+      ...Array.from({ length: 29 }, (_value, index) => ({
         name: `app.Task.helper${index}`,
         descriptor: "()V",
         self: 0,
         inclusive: 0,
+        lines: [],
       })),
     ],
     paths: [
@@ -82,6 +92,26 @@ test("選んだ記録の割合、呼び出し元からの順番、スレッドID
   expect(within(leafRow).getByText("37.5%")).toBeDefined();
   expect(screen.getByText("上位 30 件を表示しています。")).toBeDefined();
 
+  await user.click(
+    within(leafRow).getByRole("button", { name: /app\.Task\.work/ }),
+  );
+  const lineTable = screen.getByRole("table", { name: "採取行" });
+  expect(
+    within(lineTable)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => Array.from(row.children, (cell) => cell.textContent)),
+  ).toEqual([
+    ["17", "100", "1", "12.5%"],
+    ["17", "9007199254740993", "1", "12.5%"],
+    ["行番号なし", "100", "1", "12.5%"],
+  ]);
+  await user.click(screen.getByRole("button", { name: /app\.Task\.run/ }));
+  expect(screen.queryByRole("table", { name: "採取行" })).toBeNull();
+  expect(
+    screen.getByText("先頭で採取されたサンプルはありません。"),
+  ).toBeDefined();
+
   const paths = screen.getByRole("button", { name: "呼び出し経路 2" });
   await user.click(paths);
   expect(methods.getAttribute("aria-pressed")).toBe("false");
@@ -113,6 +143,82 @@ test("選んだ記録の割合、呼び出し元からの順番、スレッドID
       .getAllByRole("cell")
       .map((part) => part.textContent),
   ).toEqual(["2", "25%"]);
+});
+
+test("上位30件に表示されないメソッドも検索できる", async () => {
+  const target = "app.Task.rare";
+  vi.stubGlobal("grove", {
+    invoke: vi.fn().mockResolvedValue({
+      kind: "analyzed",
+      profile: {
+        ...noSamples,
+        samples: 30,
+        methodCount: 31,
+        methods: [
+          ...Array.from({ length: 30 }, (_value, index) => ({
+            name: `app.Task.common${index}`,
+            descriptor: "()V",
+            self: 1,
+            inclusive: 1,
+            lines: [],
+          })),
+          {
+            name: target,
+            descriptor: "(D)V",
+            self: 0,
+            inclusive: 1,
+            lines: [],
+          },
+        ],
+      },
+    } satisfies JfrResult),
+  });
+  const user = userEvent.setup();
+  render(<JfrView session="java" path="cpu.jfr" />);
+  await user.click(await screen.findByRole("button", { name: "分析する" }));
+  expect(
+    screen.queryByRole("rowheader", { name: new RegExp(target) }),
+  ).toBeNull();
+  const query = screen.getByRole("searchbox", { name: "メソッドを検索" });
+  await user.type(query, "app.Task");
+  const pages = screen.getByRole("navigation", {
+    name: "メソッド検索結果のページ",
+  });
+  const next = within(pages).getByRole("button", { name: "次のページ" });
+  const previous = within(pages).getByRole("button", { name: "前のページ" });
+  expect(previous).toHaveProperty("disabled", true);
+  await user.click(next);
+  expect(
+    await screen.findByRole("rowheader", { name: /^app\.Task\.rare/ }),
+  ).toBeDefined();
+  expect(next).toHaveProperty("disabled", true);
+  await user.click(previous);
+  expect(
+    screen.queryByRole("rowheader", { name: /^app\.Task\.rare/ }),
+  ).toBeNull();
+  await user.clear(query);
+  await user.type(query, "TASK.RARE");
+  const match = await screen.findByRole("rowheader", {
+    name: /^app\.Task\.rare/,
+  });
+  expect(match.textContent).toBe(`${target}(D)V`);
+  expect(screen.queryByRole("rowheader", { name: /common/ })).toBeNull();
+  const copiedSignature = match.textContent ?? "";
+  await user.clear(query);
+  await user.paste(copiedSignature);
+  expect(
+    await screen.findByRole("rowheader", { name: /^app\.Task\.rare/ }),
+  ).toBeDefined();
+  await user.clear(query);
+  await user.type(query, `${target} (D)V`);
+  expect(
+    await screen.findByRole("rowheader", { name: /^app\.Task\.rare/ }),
+  ).toBeDefined();
+  await user.clear(query);
+  await user.type(query, "not.recorded");
+  expect(
+    await screen.findByText("一致するメソッドがありません。"),
+  ).toBeDefined();
 });
 
 test("記録を再分析し、サンプル０件とスタックがない場合の表示を区別する", async () => {

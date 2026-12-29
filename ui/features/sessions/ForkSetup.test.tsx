@@ -171,3 +171,49 @@ it("セットアップ手順は同一プロジェクトの定義が一致した�
   fireEvent.click(invalid);
   expect(screen.queryByRole("button", { name: "実行する" })).toBeNull();
 });
+
+it("分岐元のタスク結果は明細の保持期間を推定せず、元のセッションへ案内する", async () => {
+  const invoke = vi.fn().mockResolvedValue([
+    {
+      kind: "jobResult",
+      time: 1,
+      seq: 1,
+      sid: "parent",
+      text: "",
+      jobResult: {
+        state: "failed",
+        command: "npm run test:browser",
+        revision: tree,
+        locations: [],
+        karma: {
+          status: "testsFailed",
+          passed: 0,
+          failed: 1,
+          skipped: 0,
+          errors: 0,
+          suiteErrors: 0,
+          countMismatch: false,
+          runId: "65fa6ef5-adbe-4bec-bc3b-fece45cee8b2",
+        },
+      },
+    },
+  ]);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ForkHistory
+      agent="Codex"
+      id="child"
+      origin={{ source: "parent", tree, until: 10, name: "親" }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /分岐元の履歴/ }));
+  expect(await screen.findByText(/成功 0 · 失敗 1/)).toBeTruthy();
+  expect(
+    screen.getByText("保持されている詳細は分岐元のセッションで確認できます。"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/詳細の保持期間を過ぎています/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Karma のテスト結果を開く" }),
+  ).toBeNull();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("forkHistory", "child", 10);
+});

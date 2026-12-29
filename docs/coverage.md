@@ -18,7 +18,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
-| Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Karma                                         | 中核・部分対応 | [Karma の実行結果と失敗の詳細](karma-results.md)     |
 | Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -28,7 +28,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.deadlock.scsyntax                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij                                  | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
-| com.intellij.LineProfiler                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.LineProfiler                     | 中核・部分対応 | [JFR の行別実行サンプル](jfr.md)                     |
 | com.intellij.air                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.aop                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.beanValidation                   | 中核・部分対応 | Java の標準制約の引数を検査                          |
@@ -75,10 +75,10 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.mermaid                          | 中核・部分対応 | [Markdown の Mermaid 図](editor.md)                  |
-| com.intellij.micronaut                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.micronaut                        | 中核・部分対応 | [コントローラー宣言から HTTP 下書き](java.md)        |
 | com.intellij.microservices.jvm                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.ui                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.modules.asyncProfiler            | 中核・部分対応 | JFR の実行サンプルと呼び出し経路の分析               |
+| com.intellij.modules.asyncProfiler            | 中核・部分対応 | [JFR の呼び出し経路と採取行](jfr.md)                 |
 | com.intellij.modules.compose                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.modules.jcef                     | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.modules.jna                      | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
@@ -106,7 +106,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring                           | 中核・部分対応 | [Spring Bean の宣言候補を開く](java.md)              |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
 | com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
 | com.intellij.spring.cloud                     | 中核・部分対応 | [OpenFeign の HTTP 下書き](java.md)                  |

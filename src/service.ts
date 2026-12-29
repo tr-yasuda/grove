@@ -484,6 +484,16 @@ export class Service {
         ),
       promptAccepted: (id: string, submissionId: string) =>
         this.store.promptAccepted(id, submissionId),
+      runKarmaTask: (id: string, key: string, moduleVersion?: string) =>
+        run(
+          id,
+          "",
+          [],
+          key,
+          [],
+          { pinBefore: true, karma: true },
+          moduleVersion,
+        ),
       runModuleTask: (id: string, key: string, moduleVersion: string) =>
         run(id, "", [], key, [], { pinBefore: true }, moduleVersion),
       pendingSessions: () => this.registration.pending(),
@@ -560,17 +570,21 @@ export class Service {
         this.store.get(id);
         this.store.clearInitialDraft(id);
       },
-      detail: (id: string, until?: number) => ({
-        ...this.store.initialDraft(id),
-        ...currentUsage(this.store.db, id),
-        ...(!this.tasks.has(id) &&
-          this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
-        ...this.origin(id),
-        events: this.store.events(id, until),
-        asks: this.tasks.get(id)?.asks ?? [],
-        notes: this.store.notes(id),
-        points: this.store.points(id),
-      }),
+      detail: (id: string, until?: number) => {
+        const karmaRunIds = this.turns.retainedKarmaRunIds(id);
+        return {
+          ...this.store.initialDraft(id),
+          ...currentUsage(this.store.db, id),
+          ...(!this.tasks.has(id) &&
+            this.turns.hasPendingOutcome(id) && { pendingOutcome: true }),
+          ...this.origin(id),
+          events: this.store.events(id, until),
+          asks: this.tasks.get(id)?.asks ?? [],
+          notes: this.store.notes(id),
+          points: this.store.points(id),
+          ...(karmaRunIds.length > 0 && { karmaRunIds }),
+        };
+      },
       rename: (id: string, name: string) => {
         if (!name.trim()) throw Error("名前を入力してください");
         this.store.rename(id, name.trim());
@@ -603,6 +617,7 @@ export class Service {
         this.shfmt.forgetApproval(id);
         this.store.archive(id, value);
         if (value) {
+          this.turns.forgetKarmaResults(id);
           this.kubernetes.cancelSession(id);
           this.languageServers.retire(id);
           void this.httpMocks.stopSession(id);

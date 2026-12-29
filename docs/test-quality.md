@@ -86,3 +86,16 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [依存の型宣言](../test/dependency-types.e2e.ts)はビルド後の Chromium で、未保存の import、実 Git の作業ツリー、IPC 検証、pnpm 配置の読み取りを通す。[解決の試験](../src/modules/editor/dependencyTypes.test.ts)は外部リンクや優先順位を検査し、[画面の試験](../ui/features/editor/DependencyTypes.test.tsx)は編集やセッション変更後に遅い応答が表示されないことを確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
+
+## Karma のテスト結果を確かめる
+
+通常の試験では、今回の出力先と履歴の照合、失敗・中断・無効なレポート、終了コードが 0 のときのテスト失敗、詳細を別のセッションから読めないことを確かめます。実 Karma を使うブラウザー試験には、Grove と別の試験用ディレクトリーに導入した `karma@6.4.4`、`karma-chrome-launcher@3.2.0`、`karma-junit-reporter@2.0.1`、`karma-jasmine@5.1.0`、`jasmine-core@4.6.1` と Chromium が必要です。
+
+```sh
+export GROVE_TEST_KARMA_PROJECT=/absolute/path/to/test-project
+export GROVE_TEST_KARMA_CHROME=/absolute/path/to/chromium
+pnpm run build
+node --test test/karma-results.e2e.ts
+```
+
+Chromium から作業先を選び、成功、失敗の詳細、中断を確認します。Karma はループバック上の空きポートで起動し、ChromeHeadless のデバッグ用ポートも実行ごとに選ばせます。中断後は、起動した Karma とブラウザーが終了したことを確認します。`GROVE_KARMA_SCREENSHOTS` を指定すると、日本語と英語の確認画面と結果を保存します。

@@ -295,8 +295,8 @@ function QuarkusDevDialog({
             </dl>
             <p>
               {tr(
-                "信頼できるプロジェクトを起動してください。Maven とプロジェクトのコードはユーザー権限で動作し、依存のダウンロードなどの通信を行う場合があります。",
-                "Start a project you trust. Maven and project code run with your user permissions and can access the network, including to download dependencies.",
+                "信頼できるプロジェクトを起動してください。Maven とプロジェクトのコードはユーザー権限で動作し、依存のダウンロードなどの通信を行う場合があります。起動中の保存も反映されるため、設定変更の前に停止してください。",
+                "Start a project you trust. Maven and project code run with your user permissions and can access the network, including to download dependencies. Stop dev mode before changing settings. Maven may read changes saved during startup.",
               )}
             </p>
             <div className="flex flex-wrap gap-2">

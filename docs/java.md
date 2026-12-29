@@ -34,6 +34,16 @@ Grove は一時ディレクトリで固定の解析プログラムを起動し�
 
 Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 17 以降の `java` と `jdk.compiler` が必要です。ファイル構造を取得できる Java の言語サーバーに接続している場合は、その構造を表示します。構文エラーで一覧が出ない場合は、本文を修正すると再解析します。入力は 512 KiB までです。利用できる宣言の位置は、起動した JDK の構文解析で決まります。依存ライブラリーの型解決や、メソッド内のローカル変数・ローカルクラスの表示は行いません。
 
+## Spring の注入点から Bean の宣言候補を開く
+
+1. セッションの `src/main/java` で Java ファイルを開き、編集を保存します。`@Autowired` フィールドか、`@Autowired` コンストラクターの引数にカーソルを置きます。コンポーネントの宣言済みコンストラクターが一つだけなら、その引数も対象です。
+2. **このファイルの操作** から **Spring Bean の候補** を押します。Grove は同じモジュールの `src/main/java` で、型が合うコンポーネントと `@Configuration` の `@Bean` メソッドを探します。`@Qualifier("history")` を指定した場合は、宣言の修飾子、Bean 名、または `@Bean(name = {"auditPort", "history"})` のような別名で一致した候補を表示します。
+3. 名前、相対パスと行・列を確認して候補を選ぶと、その宣言を開けます。検索後に同じ範囲の Java ファイルが追加、削除、変更された場合は **再検索** してください。現在のファイルを外部で変更していた場合は、先に **変更を再読み込み** してください。
+
+Grove は直接宣言された Spring の `@Component`、`@Service`、`@Repository`、`@Controller`、`@RestController`、`@Configuration` を調べます。`@Lazy` が付いた注入点や、`@Transactional` が付いたコンポーネントと `@Bean` メソッドも照合します。`@Bean(autowireCandidate = false)` の宣言は候補から外します。`@Primary`、`@Fallback`、`@Profile`、`@Conditional` は宣言の情報として表示します。実際に注入される Bean は、アプリケーションのコンテキストや有効なプロファイルによって決まります。
+
+Grove が調べるのは、Git が認識するソースで型と注釈を確認できる単一の注入点です。`Optional<Port>` の場合は `Port` の宣言候補を表示します。`@Bean` メソッドに修飾子がなければ、宣言された戻り値の型の修飾子も照合します。合成アノテーションで指定する候補、複数 Bean を集める配列・コレクション、`ObjectProvider`、生成ソース、依存 JAR、XML やコードによる登録は実際のプロジェクトで確かめてください。JDK 17 以降の `java` と `jdk.compiler` が必要です。上限は 1 ファイル 512 KiB、同一ルート内で 1,024 ファイルかつ合計 16 MiB、候補 512 件です。[Spring の @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html) · [Spring の修飾子](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
+
 ## Jakarta CDI の注入先を探す
 
 1. JDK 17 以降を Grove の PATH に入れ、ファイル一覧から `src/main/java` の Java ファイルを開きます。Jakarta CDI の `@Inject` フィールド、または `@Inject` を付けたコンストラクター・初期化メソッドの引数にカーソルを置きます。未保存の編集があれば保存します。
@@ -166,6 +176,20 @@ Grove は `@FeignClient` を付けた、継承や型パラメーターのない�
 Grove の下書きは、Java の宣言と利用者が入力した値からローカル確認用に作ります。実際の Feign 呼び出しを照合する場合は、`@FeignClient(url = …)` やサービス検出による宛先、インターセプターが追加する値、`spring.cloud.openfeign.client.decode-slash` などの実行設定を確認してください。Java を編集した場合はパネルを開き直します。解析には JDK 17 以降の `java` が必要で、本文は 512 KiB、候補は 256 件までです。[Spring Cloud OpenFeign の公式ガイド](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html)
 
 ビルド後に `node --test test/openfeign-draft.e2e.ts` を実行すると、下書きからローカルサーバーまでを Chromium で確認できます。`GROVE_OPENFEIGN_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存できます。
+
+## Micronaut の宣言から HTTP リクエストを下書きする
+
+1. セッションでコントローラーの `.java` ファイルを開き、**Micronaut の HTTP 下書き**（幅が狭いときは **Micronaut**）を選びます。保存前の本文から、HTTP メソッド、パス、行番号を表示します。**宣言へ移動** で選んだメソッドを確認できます。
+2. **ローカルサーバー URL** に、起動した開発サーバーの `http://localhost`、`http://127.0.0.1` または `http://[::1]` の URL を入力します。ポートと `micronaut.server.context-path` のパスも含めます。`http://localhost:8080/shop` を入力し、`/products/{id}` を選んで `id` に `42` を入れると、下書きの URL は `http://localhost:8080/shop/products/42` になります。
+3. **下書きをコピー** を選びます。`.http` ファイルを開いて貼り付け、必要に応じて認証、ヘッダー、クエリ、本文を追加します。対象行で **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選びます。この操作で Grove がサーバーに接続します。
+
+Grove は親型を指定していないトップレベルのクラスに直接付けた `@Controller` と、そのクラスの本体を持つインスタンスメソッドに直接付けた `@Get`、`@Post`、`@Put`、`@Patch`、`@Delete`、`@Head`、`@Options` のいずれか1つを、明示インポートか完全修飾名から識別します。Java の package-private なクラスやメソッドも対象です。メソッドのパスはリテラルの `value`、`uri`、単一の `uris` のいずれかを読み取ります。`@Controller("/products")` と `@Get(produces = MediaType.TEXT_PLAIN)` では `GET /products` が候補になります。
+
+`{id}` のようなパス変数は1区間を占め、同じ名前を1つのパスで繰り返さない場合に入力できます。例えば `a/b` は `a%2Fb` に変換します。固定パスは URI で使える ASCII 文字と有効なパーセントエスケープで指定します。パス変数の入力欄は URI テンプレートから作ります。引数への割り当て、メディア型、認証、コンテキストパスは、起動するアプリケーションで確認してください。
+
+空文字を明示したパス、複数のパスや動詞、`@UriMapping` の併用、`@Controller(port = …)`、定数・設定の参照、役割を判定できない注釈、オプションの変数や複数値の展開を使う場合は、対応するリクエストを `.http` に直接書いてください。複数の `uris`、別名の併用、`@Get` が自動登録する HEAD も、同じファイルのルートとの競合判定に使います。HTTP メソッドとパスの形が同じ宣言は候補に表示されません。パス変数に入力した値が同じ HTTP メソッドの別の宣言にも一致すると、下書きは表示されません。例えば `DELETE /users/{id}` を選び、同じファイルに `DELETE /users/all` がある場合、`id` に `42` は使えますが `all` は使えません。全件を対象にする場合は固定の `DELETE /users/all` を選びます。HEAD を下書きする場合は明示した `@Head` を選びます。
+
+Java 本文を編集した場合はパネルを開き直します。構文エラーが報告された場合は **構文検査** で箇所を調べられます。Grove の起動環境には JDK 17 以降の `java` が必要です。本文は512 KiB、パスを調べる前の候補宣言は256件までです。クラスとメソッドのパスの文字列は、それぞれ UTF-16 で2,048コード単位までです。[Micronaut の HTTP Routing](https://docs.micronaut.io/4.10.x/http/#routing)
 
 ## Jakarta REST の宣言から HTTP リクエストを下書きする
 

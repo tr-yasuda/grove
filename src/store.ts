@@ -17,7 +17,10 @@ export type TurnError =
         | "taskRerunTreeChanged"
         | "taskRerunDefinitionChanged"
         | "taskModuleChanged"
-        | "taskModuleTreeChanged";
+        | "taskModuleTreeChanged"
+        | "karmaTaskExited"
+        | "karmaReportRejected"
+        | "karmaTaskInterrupted";
       text: string;
     };
 export type BufferedOutput = { kind: "delta" | "output"; text: string };
