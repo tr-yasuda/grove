@@ -32,6 +32,8 @@ const results = quintLines(
   'check("descendants").failures.contains("GroupStopped")',
   'check("exceptionMode").failures.contains("SelectedException")',
   'check("foreignFrame").failures.contains("SelectedException")',
+  'check("workerOwnership").failures.contains("ExactExecution")',
+  "result.seen.exists(state => state.phase == Connecting)",
   "result.seen.exists(state => state.phase == Paused) and result.seen.exists(state => state.phase == Finished)",
   "result.seen.exists(state => state.pauseReason == CaughtException and state.exceptionMode == Caught) and result.seen.exists(state => state.pauseReason == UncaughtException and state.exceptionMode == Uncaught and not(state.versionMatches))",
   'val inspection = checkInspection("none")',
@@ -54,6 +56,8 @@ const [
   descendants,
   exceptionMode,
   foreignFrame,
+  workerOwnership,
+  reachedConnection,
   reached,
   reachedExceptions,
   inspectionCounts,
@@ -62,7 +66,7 @@ const [
   repeatedInspection,
   ...replay
 ] = results;
-assert.deepEqual(JSON.parse(counts), [139, 668, 7, 0, 0]);
+assert.deepEqual(JSON.parse(counts), [151, 728, 7, 0, 0]);
 assert.deepEqual(
   [
     unverified,
@@ -72,10 +76,12 @@ assert.deepEqual(
     descendants,
     exceptionMode,
     foreignFrame,
+    workerOwnership,
+    reachedConnection,
     reached,
     reachedExceptions,
   ],
-  Array(9).fill("true"),
+  Array(11).fill("true"),
 );
 assert.deepEqual(JSON.parse(inspectionCounts), [9, 29, 5, 0, 0]);
 assert.deepEqual(

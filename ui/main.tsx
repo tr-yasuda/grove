@@ -124,6 +124,7 @@ function ScratchLoadStatus({
 const STATUS_HASH_LENGTH = 8;
 
 function App() {
+  const [gradleRevision, refreshGradleDebug] = useState(0);
   const [scratchOpen, setScratchOpen] = useState(false);
   const {
     sessions,
@@ -699,7 +700,11 @@ function App() {
           )}
           <ActivePlugins value={plugins.extensions}>
             <SnippetLibrary>
-              <EditorCanvas split={split} canvas={canvas} />
+              <EditorCanvas
+                split={split}
+                canvas={canvas}
+                gradleRevision={gradleRevision}
+              />
             </SnippetLibrary>
           </ActivePlugins>
           {selectedSession && terminal && (
@@ -892,6 +897,10 @@ function App() {
                 repo={selectedSession.repo}
                 points={detail.points}
                 busy={active || !!selectedSession.archived}
+                gradleStarted={(close) => {
+                  refreshGradleDebug((revision) => revision + 1);
+                  if (close) showModal("");
+                }}
                 done={() => {
                   setHistoryCursor(undefined);
                   showModal("");

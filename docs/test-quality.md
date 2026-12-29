@@ -10,6 +10,19 @@
 | 文字間の距離で検索順位が逆転する                     | [プロパティ試験](properties.md)で他の順位条件が同じ候補を作り、短い間隔で一致する方が先に来ることを確かめる。                                |
 | 投稿直後の強制終了で同じ内容を再送する               | [Quint の履歴](../specs/README.md)を Service に再生し、SQLite を開き直して確認記録と外部への送信件数を照合する。                             |
 
+## Gradle のテストデバッグを確かめる
+
+通常の試験では、JUnit の失敗記録と指定行の照合、起動承認、応答消失時の実行 ID の照合を確認します。実 Gradle を使う試験は、Linux で JDI を含む JDK と Gradle 8.14.4 の展開済み配布物を用意した環境で実行します。テストには Gradle の配布物にある JUnit 4.13.2 を使います。
+
+```sh
+export GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle
+pnpm exec vitest run test/gradle-debug-lifecycle.test.ts
+pnpm run build
+node --test test/gradle-test-debug.e2e.ts
+```
+
+統合試験では Gradle の起動前後にビルド定義を変え、テスト JVM を再開しないことを確認します。Chromium では失敗を選んで変数を確認し、再開・停止後に同じテスト JVM と Gradle の起動元が残っていないことを確かめます。
+
 ## Vitest が実行した範囲
 
 通常と厳格モードのカバレッジ計測では、同時に実行する試験ファイルを2つまでにする。子プロセスを使う試験が重なったときに Node.js と Compose の試験で待機期限を超えたため、並列数を変えるときは `test/` の `java-run.test.ts`、`language-server.test.ts`、`node-run.test.ts`、`compose-services.test.ts` を一緒に実行して全件の成功を確認し、所要時間を比べる。4ファイルに絞ると全体のカバレッジは下限に届かないため、試験の成否は Vitest の Tests 欄で確認する。変異試験を含む CI の test-quality が25分以内に完了することも確認する。

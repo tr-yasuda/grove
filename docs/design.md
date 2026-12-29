@@ -195,6 +195,14 @@ Node のスクリプトは、選んだディレクトリからルートに向け
 
 履歴に作業先の相対パスを追加する。DB の移行は不要で、旧版に戻すと追加属性を無視して履歴を読み込む。ルートのタスクキーは従来の形式を使う。追加されたモジュールのタスクは、対応する版の Grove で再び選べる。
 
+## Gradle の失敗テストをデバッグする
+
+`--debug-jvm` の既定ポートを使うと、複数のセッションが並行する環境では、どの JVM に接続したかをポートだけで確かめられません。Grove の JDI ヘルパーが IPv4 ループバックで一時ポートを確保し、確認した Gradle の `Test` タスクのテスト JVM を接続元にします。接続ごとに指定した値、Gradle プロセスの子孫、Linux が記録する両端のソケットを照合してから、その JVM に停止点を設定します。テストタスクの構成は一時 init script から行い、元のビルド定義やレポートを変更しません。[Gradle の JavaDebugOptions](https://docs.gradle.org/current/javadoc/org/gradle/process/JavaDebugOptions.html) · [JDI の ListeningConnector](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/connect/ListeningConnector.html)
+
+レポートやビルド設定を確認後に置き換えると、表示されたメソッドと実際に起動した対象が食い違います。Grove は開始前に Git が記録できる作業ツリーの内容、実行ファイル、ビルド設定、保存済みの XML と Java ソースを照合します。接続後、テスト JVM が一時停止している間に同じ照合を行い、変更があれば JVM を停止します。その時点で Gradle のビルド設定は評価済みです。Git の対象外にしたファイル、Gradle User Home や外部の依存先は、利用者が信頼できる状態に保ちます。行は JVM が報告するクラス、メソッドとソースパスに照合します。Gradle のメソッドフィルターに加え、コンパイル元とクラスファイルを照合します。選択したタスクが別の `Test` タスクに依存する場合や、複合ビルドの場合は実行を拒否します。
+
+Gradle の単回デーモンが別のプロセスグループを作るため、停止時には Grove のヘルパーと同じグループに加えて、Linux で追跡した Gradle の子孫への終了も確認します。承認とデバッグ結果はメモリーに保持します。旧版に戻す場合は Grove を終了してから旧版を起動できます。セッション DB や元のテストレポートの移行はありません。
+
 ## Gradle の依存関係
 
 依存関係の解決と採用理由は Gradle の組み込みタスクに委ねます。ビルド定義を静的に解析する方式では、プラグインによる制約や依存関係の置換も同じ条件で再現する必要があります。Gradle のテキストをツリーのインデントとともに保存し、解決失敗とプロセスの終了状態を確認できるようにします。[Gradle の依存関係レポート](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)

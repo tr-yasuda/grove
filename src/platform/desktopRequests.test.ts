@@ -470,6 +470,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
       sessionId,
     ],
+    prepareGradleTestDebug: [
+      sessionId,
+      {
+        report: "../other/build/test-results/test/TEST-demo.Test.xml",
+        reportVersion: "a".repeat(64),
+        className: "demo.Test",
+        method: "test",
+        line: 4,
+      },
+    ],
     prepareJavaRun: [
       sessionId,
       "Example.java",

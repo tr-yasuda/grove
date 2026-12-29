@@ -15,6 +15,7 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
+import { gradleDebugQuery } from "../modules/java/gradleDebugContract.ts";
 import {
   javaMove,
   javaRunOptions,
@@ -434,6 +435,7 @@ const requestSchemas = {
   ]),
   cancelCustomElementSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareGradleTestDebug: z.tuple([sessionId, gradleDebugQuery]),
   prepareTomcatWar: z.tuple([
     sessionId,
     checkoutPath,
