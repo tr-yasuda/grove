@@ -27,7 +27,11 @@ import {
   javaValueReference,
   javaValueOffset,
 } from "../modules/java/runContract.ts";
-import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import {
+  nodeDebugMove,
+  nodeRunOptions,
+  shellRunOptions,
+} from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -36,7 +40,7 @@ import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
-import { MAX_SPRING_HTTP_SOURCE_BYTES } from "../modules/java/springHttpSyntax.ts";
+import { MAX_JAVA_HTTP_SOURCE_BYTES } from "../modules/java/javaHttpSyntax.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
@@ -321,6 +325,7 @@ const requestSchemas = {
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
   prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
+  prepareShellRun: z.tuple([sessionId, checkoutPath, shellRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
   nodeRunState: sessionRequest,
@@ -398,6 +403,14 @@ const requestSchemas = {
     z.string().max(PRETTIER_INPUT_MAX_BYTES),
   ]),
   cancelPrettier: z.tuple([sessionId, z.uuid()]),
+  prepareShfmt: fileRequest,
+  runShfmt: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelShfmt: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
   compareHelmChart: z.tuple([sessionId, z.uuid(), helmReviewRequest]),
   cancelHelmChartComparison: z.tuple([sessionId, z.uuid()]),
@@ -433,16 +446,22 @@ const requestSchemas = {
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
-    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
+    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
   openFeignEndpoints: z.tuple([
     z.uuid(),
-    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
+    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
     javaSourceName,
   ]),
   cancelOpenFeignEndpoints: z.tuple([z.uuid()]),
+  jakartaRestEndpoints: z.tuple([
+    z.uuid(),
+    z.string().max(MAX_JAVA_HTTP_SOURCE_BYTES),
+    javaSourceName,
+  ]),
+  cancelJakartaRestEndpoints: z.tuple([z.uuid()]),
   springKafkaTopics: z.tuple([
     sessionId,
     checkoutPath.refine((path) => path.endsWith(".java")),

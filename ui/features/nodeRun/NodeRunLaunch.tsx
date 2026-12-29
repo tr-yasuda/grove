@@ -18,8 +18,15 @@ type LaunchFile = {
   path: string;
   source: string;
   line: number;
+  shell: boolean;
 };
 type Mode = NodeRunOptions["mode"];
+function launchTitle(shell: boolean) {
+  return shell
+    ? tr("シェルスクリプトを実行", "Run shell script")
+    : tr("Node.js を実行またはデバッグ", "Run or debug Node.js");
+}
+
 const exceptionModes = {
   none: ["停止しない", "Do not pause"],
   uncaught: ["未捕捉の例外のみ", "Uncaught exceptions only"],
@@ -36,7 +43,11 @@ function parseArgs(input: string) {
   if (!Array.isArray(value) || value.length > 64) return;
   const args: string[] = [];
   for (const arg of value) {
-    if (typeof arg !== "string" || arg.length > 1024 || arg.includes("\0"))
+    if (
+      typeof arg !== "string" ||
+      arg.length > 1024 ||
+      /[\0\uD800-\uDFFF]/u.test(arg)
+    )
       return;
     args.push(arg);
   }
@@ -67,6 +78,7 @@ export function NodeRunLaunch({
   path,
   source,
   selectedLine,
+  shell = false,
   disabled,
   onRunChange,
 }: {
@@ -74,11 +86,12 @@ export function NodeRunLaunch({
   path: string;
   source: string;
   selectedLine: () => number;
+  shell?: boolean;
   disabled: boolean;
   onRunChange: (started?: NodeRunState) => void;
 }) {
   const [file, setFile] = useState<LaunchFile>();
-  const label = tr("Node.js を実行またはデバッグ", "Run or debug Node.js");
+  const label = launchTitle(shell);
   if (
     file &&
     (disabled ||
@@ -102,11 +115,13 @@ export function NodeRunLaunch({
             : label
         }
         disabled={disabled}
-        onClick={() => setFile({ session, path, source, line: selectedLine() })}
+        onClick={() =>
+          setFile({ session, path, source, line: selectedLine(), shell })
+        }
       >
         <Run aria-hidden="true" />
         <span data-file-action-label className="@max-[340px]:sr-only">
-          Node.js
+          {shell ? tr("シェル", "Shell") : "Node.js"}
         </span>
       </button>
       {file &&
@@ -144,8 +159,8 @@ function LaunchDialog({
   const approval = useRef<string | undefined>(undefined);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const active = useDialogLifetime();
-  const { session, path, source } = file;
-  const title = tr("Node.js を実行またはデバッグ", "Run or debug Node.js");
+  const { session, path, source, shell } = file;
+  const title = launchTitle(shell);
 
   useLayoutEffect(
     () => () => {
@@ -182,13 +197,15 @@ function LaunchDialog({
     try {
       const version = await contentVersion(source);
       if (!active.current) return;
-      const prepared = await call("prepareNodeRun", session, path, {
-        version,
-        mode,
-        args,
-        breakpoints,
-        pauseOnExceptions: mode === "debug" ? pauseOnExceptions : "none",
-      });
+      const prepared = shell
+        ? await call("prepareShellRun", session, path, { version, args })
+        : await call("prepareNodeRun", session, path, {
+            version,
+            mode,
+            args,
+            breakpoints,
+            pauseOnExceptions: mode === "debug" ? pauseOnExceptions : "none",
+          });
       if (!active.current) {
         if (prepared.kind === "ready")
           await call("cancelNodeRunPreview", session, prepared.token);
@@ -197,9 +214,9 @@ function LaunchDialog({
       if (prepared.kind === "ready") {
         approval.current = prepared.token;
         setPreview(prepared);
-      } else setError(nodeRunMessage(prepared.kind));
+      } else setError(nodeRunMessage(prepared.kind, shell));
     } catch {
-      if (active.current) setError(nodeRunMessage("failed"));
+      if (active.current) setError(nodeRunMessage("failed", shell));
     } finally {
       if (active.current) setPending(false);
     }
@@ -216,6 +233,7 @@ function LaunchDialog({
         id: result.id,
         path: plan.path,
         mode: plan.mode,
+        ...(plan.interpreter && { interpreter: plan.interpreter }),
         phase: "starting",
         stdout: "",
         stderr: "",
@@ -226,7 +244,7 @@ function LaunchDialog({
       onRunChange();
       if (active.current) {
         setPreview(undefined);
-        setError(nodeRunMessage(result.kind));
+        setError(nodeRunMessage(result.kind, shell));
         setPending(false);
       }
     }
@@ -251,6 +269,12 @@ function LaunchDialog({
               )}
             </p>
             <dl className="my-3 grid gap-2 wrap-anywhere">
+              {preview.interpreter && (
+                <LaunchDetail
+                  label={tr("インタープリター", "Interpreter")}
+                  value={preview.interpreter}
+                />
+              )}
               <LaunchDetail
                 label={tr("実行ファイル", "Executable")}
                 value={preview.executable}
@@ -289,6 +313,18 @@ function LaunchDialog({
                 </>
               )}
             </dl>
+            {preview.interpreter && (
+              <p className="text-grove-dim">
+                {tr(
+                  "標準入力は空です。確認した版のコピーを開くため、$0 と BASH_SOURCE[0] は /dev/fd/3 になります。対話入力やスクリプト自身の位置が必要な場合は端末で実行してください。",
+                  "Standard input is empty. Grove opens a copy of the confirmed version, so $0 and BASH_SOURCE[0] are /dev/fd/3. Use a terminal for interactive input or scripts that need their own location.",
+                )}{" "}
+                {tr(
+                  "シェルが終了するか停止したときは、同じプロセスグループの子プロセスも終了します。",
+                  "When the shell exits or you stop it, child processes in the same process group also end.",
+                )}
+              </p>
+            )}
             {preview.mode === "cpu" && (
               <p className="text-grove-dim">
                 {tr(
@@ -322,24 +358,26 @@ function LaunchDialog({
             <p className="wrap-anywhere">
               <code>{path}</code>
             </p>
-            <label className="flex items-center gap-2">
-              {tr("モード", "Mode")}
-              <select
-                value={mode}
-                onChange={(event) =>
-                  setMode(
-                    event.currentTarget.value === "debug" ||
-                      event.currentTarget.value === "cpu"
-                      ? event.currentTarget.value
-                      : "run",
-                  )
-                }
-              >
-                <option value="run">{tr("実行", "Run")}</option>
-                <option value="debug">{tr("デバッグ", "Debug")}</option>
-                <option value="cpu">{tr("CPU 計測", "CPU profiling")}</option>
-              </select>
-            </label>
+            {!shell && (
+              <label className="flex items-center gap-2">
+                {tr("モード", "Mode")}
+                <select
+                  value={mode}
+                  onChange={(event) =>
+                    setMode(
+                      event.currentTarget.value === "debug" ||
+                        event.currentTarget.value === "cpu"
+                        ? event.currentTarget.value
+                        : "run",
+                    )
+                  }
+                >
+                  <option value="run">{tr("実行", "Run")}</option>
+                  <option value="debug">{tr("デバッグ", "Debug")}</option>
+                  <option value="cpu">{tr("CPU 計測", "CPU profiling")}</option>
+                </select>
+              </label>
+            )}
             <label className="grid gap-1">
               {tr("引数（JSON 配列）", "Arguments (JSON array)")}
               <textarea
@@ -400,7 +438,7 @@ function LaunchDialog({
           </button>
           <button type="submit" className="primary" disabled={pending}>
             {preview
-              ? tr("実行を開始", "Start Node.js")
+              ? tr("実行を開始", shell ? "Start shell script" : "Start Node.js")
               : tr("実行内容を確認", "Review launch")}
           </button>
         </div>
@@ -414,7 +452,7 @@ function LaunchDetail({ label, value }: { label: string; value: string }) {
     <div>
       <dt className="text-xs text-grove-dim">{label}</dt>
       <dd className="m-0">
-        <code>{value}</code>
+        <code className="whitespace-pre-wrap">{value}</code>
       </dd>
     </div>
   );

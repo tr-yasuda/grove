@@ -6,9 +6,15 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { readBytes } from "../../git.ts";
 import {
-  MAX_SPRING_HTTP_SOURCE_BYTES,
-  springHttpSyntax,
-} from "./springHttpSyntax.ts";
+  jakartaRestParser,
+  readJakartaRestResult,
+  type JakartaRestResult,
+} from "./jakartaRestParser.ts";
+import {
+  javaHttpSyntax,
+  MAX_JAVA_HTTP_SOURCE_BYTES,
+} from "./javaHttpSyntax.ts";
+import { springHttpSyntax } from "./springHttpSyntax.ts";
 import {
   openFeignParser,
   readOpenFeignResult,
@@ -78,6 +84,7 @@ type JavaParseMode =
   | JavaInspectionMode
   | "spring-mvc"
   | "openfeign"
+  | "jakarta-rest"
   | "structure"
   | "jpa"
   | "code-pattern"
@@ -103,6 +110,10 @@ const inspectSpringMvc = String.raw`
 const inspectOpenFeign = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new OpenFeignParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
+`;
+const inspectJakartaRest = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) new JakartaRestParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
 `;
 const inspectJpa = String.raw`
       ${rejectSyntaxErrors}
@@ -175,6 +186,7 @@ const inspectJava = {
   "bean-validation": inspectBeanValidation,
   "spring-mvc": inspectSpringMvc,
   openfeign: inspectOpenFeign,
+  "jakarta-rest": inspectJakartaRest,
   jpa: inspectJpa,
   fxml: inspectFxml,
   "spring-repository": inspectSpringRepository,
@@ -190,7 +202,10 @@ function parser(mode: JavaParseMode) {
   // 注釈の引数、翻訳キーを誤って判定する。
   const bundleAnalysis = mode === "bundle-reference" || mode === "externalize";
   const preserveStringExpressions =
-    mode === "code-pattern" || mode === "spring-modulith" || bundleAnalysis
+    mode === "code-pattern" ||
+    mode === "spring-modulith" ||
+    bundleAnalysis ||
+    mode === "jakarta-rest"
       ? ', "-XDallowStringFolding=false"'
       : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
@@ -259,9 +274,11 @@ class GroveParser {
         List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
   }
 }
+${mode === "spring-mvc" || mode === "openfeign" || mode === "jakarta-rest" ? javaHttpSyntax : ""}
 ${mode === "spring-mvc" || mode === "openfeign" ? springHttpSyntax : ""}
 ${mode === "spring-mvc" ? springMvcParser : ""}
 ${mode === "openfeign" ? openFeignParser : ""}
+${mode === "jakarta-rest" ? jakartaRestParser : ""}
 ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
@@ -564,7 +581,7 @@ export async function springMvcEndpoints(
   signal?: AbortSignal,
 ): Promise<SpringMvcResult> {
   const name = javaSourceName.parse(fileName);
-  if (Buffer.byteLength(text) > MAX_SPRING_HTTP_SOURCE_BYTES)
+  if (Buffer.byteLength(text) > MAX_JAVA_HTTP_SOURCE_BYTES)
     return { kind: "tooLarge" };
   return readSpringMvcResult(
     await parseJava(text, name, "en", "spring-mvc", signal),
@@ -577,10 +594,23 @@ export async function openFeignEndpoints(
   signal?: AbortSignal,
 ): Promise<OpenFeignResult> {
   const name = javaSourceName.parse(fileName);
-  if (Buffer.byteLength(text) > MAX_SPRING_HTTP_SOURCE_BYTES)
+  if (Buffer.byteLength(text) > MAX_JAVA_HTTP_SOURCE_BYTES)
     return { kind: "tooLarge" };
   return readOpenFeignResult(
     await parseJava(text, name, "en", "openfeign", signal),
+  );
+}
+
+export async function jakartaRestEndpoints(
+  text: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<JakartaRestResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_JAVA_HTTP_SOURCE_BYTES)
+    return { kind: "tooLarge" };
+  return readJakartaRestResult(
+    await parseJava(text, name, "en", "jakarta-rest", signal),
   );
 }
 

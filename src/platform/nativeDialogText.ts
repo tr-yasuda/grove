@@ -45,6 +45,8 @@ const englishDialogs = {
   "保存先を確認してください。再試行してもエージェントへの依頼は繰り返しません。":
     "Check your storage and try again. This won’t resend the request to the agent.",
   保存を再試行: "Retry save",
+  "スクリプトのプロセスグループが終了したか確認できませんでした。":
+    "Grove could not confirm that the script process group stopped.",
   "Java のプロセスグループが終了したか確認できませんでした。":
     "Could not verify that the Java process group exited.",
   "Vite のプロセスグループが終了したか確認できませんでした。":

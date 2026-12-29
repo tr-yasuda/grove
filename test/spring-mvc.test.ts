@@ -331,3 +331,26 @@ class Product {
     });
   },
 );
+
+test(
+  "Spring MVC のメソッド注釈は他のメソッドや型の内側にある型名の影響を受けない",
+  { skip: !jdk, timeout: 25_000 },
+  async () => {
+    const source =
+      imports +
+      `
+@RestController
+class Products {
+  @GetMapping("/generic") <GetMapping> String generic() { return ""; }
+  @GetMapping("/ordinary") String ordinary() { class GetMapping {} return ""; }
+}
+class Helper { <GetMapping> void calculate() {} }
+`;
+    const result = await springMvcEndpoints(source, "Products.java");
+    assert.equal(result.kind, "endpoints");
+    assert.deepEqual(
+      result.endpoints.map(({ path }) => path),
+      ["/generic", "/ordinary"],
+    );
+  },
+);

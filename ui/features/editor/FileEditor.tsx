@@ -71,7 +71,7 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
-import { useSpringEndpoints } from "./SpringEndpoints.tsx";
+import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
 import {
   SymbolRenameDialog,
@@ -101,7 +101,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
-import { usePrettierFormat } from "./PrettierFormat.tsx";
+import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   FileHistory,
@@ -201,6 +201,7 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
+  const shellScript = /\.(?:sh|bash)$/i.test(path);
   const builtInStructure = lang === "typescript" || lang === "javascript";
   const isJava = lang === "java";
   const [javaStructureOpen, setJavaStructureOpen] = useState(false);
@@ -397,12 +398,13 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     !editable || !builtInStructure || checkingDraft || busy,
   );
-  const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
+  const formatting = useFileFormatting(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
+  const [shellFile, setShellFile] = useState(false);
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
-  const springEndpoints = useSpringEndpoints(
+  const javaHttpDrafts = useJavaHttpDrafts(
     path,
     editable && !checkingDraft,
     editing,
@@ -526,6 +528,9 @@ export function FileEditor(props: FileEditorProps) {
       },
     });
     editing.current = pane;
+    const updateShellFile = () =>
+      setShellFile(supportsShfmt(path, model.getLineContent(1)));
+    updateShellFile();
     callbacks.current.setShellCheckModel(model);
     const bookmarks = trackLineBookmarks(model);
     trackedBookmarks.current = bookmarks;
@@ -676,6 +681,8 @@ export function FileEditor(props: FileEditorProps) {
             if (oldest !== undefined) editPositions.delete(oldest);
           }
         }
+        if (changes.some(({ range }) => range.startLineNumber === 1))
+          updateShellFile();
         callbacks.current.clearEslint();
         clearFormatting();
         callbacks.current.clearInspection(
@@ -1468,7 +1475,8 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               {!checkingDraft && (
                 <>
-                  {formatting.toolbar}
+                  {formatting.prettier}
+                  {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
                     {(lang === "javascript" || lang === "typescript") && (
                       <SurroundStatements
@@ -1562,7 +1570,7 @@ export function FileEditor(props: FileEditorProps) {
                     />
                   )}
               </FileAction>
-              {springEndpoints.toolbar}
+              {javaHttpDrafts.toolbar}
               <FileAction terms="Kafka トピック Kafka topics">
                 {springKafka.toolbar}
               </FileAction>
@@ -1591,19 +1599,27 @@ export function FileEditor(props: FileEditorProps) {
                     />
                   )}
               </FileAction>
-              <FileAction terms="Node.js を実行またはデバッグ Run or debug Node.js">
-                {props.onNodeRunChange && /\.[cm]?js$/i.test(path) && (
-                  <NodeRunLaunch
-                    session={props.session}
-                    path={path}
-                    source={after}
-                    selectedLine={() =>
-                      editing.current?.getPosition()?.lineNumber ?? 1
-                    }
-                    disabled={checkingDraft || dirty || busy}
-                    onRunChange={props.onNodeRunChange}
-                  />
-                )}
+              <FileAction
+                terms={
+                  shellScript
+                    ? "シェルスクリプトを実行 Run shell script"
+                    : "Node.js を実行またはデバッグ Run or debug Node.js"
+                }
+              >
+                {props.onNodeRunChange &&
+                  (shellScript || /\.[cm]?js$/i.test(path)) && (
+                    <NodeRunLaunch
+                      shell={shellScript}
+                      session={props.session}
+                      path={path}
+                      source={after}
+                      selectedLine={() =>
+                        editing.current?.getPosition()?.lineNumber ?? 1
+                      }
+                      disabled={checkingDraft || dirty || busy}
+                      onRunChange={props.onNodeRunChange}
+                    />
+                  )}
               </FileAction>
               {http.toolbar}
               <FileAction terms="言語サーバー Language server LSP">
@@ -1892,7 +1908,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
-      {springEndpoints.panel}
+      {javaHttpDrafts.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel

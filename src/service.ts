@@ -32,7 +32,7 @@ import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaCodePatternChecks } from "./modules/java/javaCodePatternChecks.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
-import { SpringHttpChecks } from "./modules/java/springHttpChecks.ts";
+import { JavaHttpChecks } from "./modules/java/javaHttpChecks.ts";
 import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -43,6 +43,7 @@ import type { ApproveKubernetes } from "./modules/kubernetes/contracts.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { KotlinCodePatternSearches } from "./modules/kotlin/codePatternSearches.ts";
+import { ShfmtFormats } from "./modules/editor/shfmt.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
@@ -67,7 +68,7 @@ export class Service {
   private readonly fxml: FxmlInspections;
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
-  private readonly springHttp = new SpringHttpChecks();
+  private readonly javaHttp = new JavaHttpChecks();
   private readonly springKafka: SpringKafkaTopics;
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -76,6 +77,7 @@ export class Service {
   private readonly jfr: JfrInspections;
   private readonly kubernetes: KubernetesPods;
   private readonly prettier: PrettierFormats;
+  private readonly shfmt: ShfmtFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
   private readonly languageServers: LanguageServers;
@@ -118,21 +120,40 @@ export class Service {
       this.reviewCoverage.busy(id) ||
       this.eslint.busy(id) ||
       this.stylelint.busy(id) ||
-      this.prettier.busy(id);
+      this.prettier.busy(id) ||
+      this.shfmt.busy(id);
     this.workspace = workspaceApi(this.store, turnBusy);
     this.eslint = new EslintChecks(
       this.store,
       (id) =>
-        runningCode(id) || this.stylelint.busy(id) || this.prettier.busy(id),
+        runningCode(id) ||
+        this.stylelint.busy(id) ||
+        this.prettier.busy(id) ||
+        this.shfmt.busy(id),
     );
     this.stylelint = new StylelintChecks(
       this.store,
-      (id) => runningCode(id) || this.eslint.busy(id) || this.prettier.busy(id),
+      (id) =>
+        runningCode(id) ||
+        this.eslint.busy(id) ||
+        this.prettier.busy(id) ||
+        this.shfmt.busy(id),
     );
     this.prettier = new PrettierFormats(
       this.store,
       (id) =>
-        runningCode(id) || this.eslint.busy(id) || this.stylelint.busy(id),
+        runningCode(id) ||
+        this.eslint.busy(id) ||
+        this.stylelint.busy(id) ||
+        this.shfmt.busy(id),
+    );
+    this.shfmt = new ShfmtFormats(
+      this.store,
+      (id) =>
+        runningCode(id) ||
+        this.eslint.busy(id) ||
+        this.stylelint.busy(id) ||
+        this.prettier.busy(id),
     );
     this.nodeRuns = new NodeRuns(
       this.store,
@@ -149,6 +170,7 @@ export class Service {
         this.eslint.busy(id) ||
         this.stylelint.busy(id) ||
         this.prettier.busy(id) ||
+        this.shfmt.busy(id) ||
         this.nodeRuns.busy(id) ||
         this.javaRuns.busy(id),
     );
@@ -197,8 +219,8 @@ export class Service {
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
-  cancelSpringHttpChecks() {
-    this.springHttp.cancelAll();
+  cancelJavaHttpChecks() {
+    this.javaHttp.cancelAll();
   }
   cancelSpringKafkaTopics() {
     this.springKafka.cancelAll();
@@ -225,11 +247,17 @@ export class Service {
   cancelPrettierFormats() {
     this.prettier.cancelAll();
   }
+  cancelShfmtFormats() {
+    this.shfmt.cancelAll();
+  }
   get hasActiveNodeRuns() {
     return this.nodeRuns.active;
   }
   cancelNodeRuns() {
     this.nodeRuns.cancelAll();
+  }
+  retryScriptRunShutdown() {
+    return this.nodeRuns.retryShutdown();
   }
   get hasActiveReviewCoverage() {
     return this.reviewCoverage.active;
@@ -271,11 +299,12 @@ export class Service {
       this.kotlinCodePatterns.shutdown(),
       this.jfr.shutdown(),
       this.prettier.shutdown(),
+      this.shfmt.shutdown(),
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.tomcatWars.shutdown(),
       this.lombok.shutdown(),
-      this.springHttp.shutdown(),
+      this.javaHttp.shutdown(),
       this.springKafka.shutdown(),
       this.fxml.shutdown(),
       this.jpa.shutdown(),
@@ -322,7 +351,8 @@ export class Service {
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
-      if (this.nodeRuns.busy(args[0])) throw Error("Node.js を実行中です。");
+      if (this.nodeRuns.busy(args[0])) throw Error("スクリプトを実行中です。");
+      if (this.shfmt.busy(args[0])) throw Error("shfmt を実行中です。");
       if (this.reviewCoverage.busy(args[0]))
         throw Error("カバレッジを計測中です。");
       return this.turns.api.run(...args);
@@ -364,7 +394,7 @@ export class Service {
       ...this.javaRuns.api,
       ...this.tomcatWars.api,
       ...this.lombok.api,
-      ...this.springHttp.api,
+      ...this.javaHttp.api,
       ...this.springKafka.api,
       ...this.fxml.api,
       ...this.jpa.api,
@@ -375,6 +405,7 @@ export class Service {
       ...this.jfr.api,
       ...this.kubernetes.api,
       ...this.prettier.api,
+      ...this.shfmt.api,
       ...this.nodeRuns.api,
       ...this.languageServers.api,
       ...this.turns.api,
@@ -524,6 +555,7 @@ export class Service {
           this.javaRuns.busy(id) ||
           this.tomcatWars.busy(id) ||
           this.prettier.busy(id) ||
+          this.shfmt.busy(id) ||
           this.nodeRuns.busy(id) ||
           this.reviewCoverage.busy(id)
         )
@@ -534,6 +566,7 @@ export class Service {
         this.javaRuns.forgetApproval(id);
         this.tomcatWars.forgetApproval(id);
         this.stylelint.forgetApproval(id);
+        this.shfmt.forgetApproval(id);
         this.store.archive(id, value);
         if (value) {
           this.kubernetes.cancelSession(id);
