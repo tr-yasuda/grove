@@ -209,6 +209,9 @@ async function verify(model: keyof typeof models) {
   const result = quintLines(
     `${spec}::${model}`,
     'val normal = check("none")',
+    ...(model === "LanguageServer"
+      ? ["val java = checkJavaSource(false)"]
+      : []),
     "List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
     ...checks.map(
       ([fault, invariant]) =>
@@ -230,7 +233,6 @@ async function verify(model: keyof typeof models) {
     ...(model === "LanguageServer"
       ? [
           "reachable(normal.seen)",
-          "val java = checkJavaSource(false)",
           "List(java.seen.size(),java.generated,java.depth,java.frontier.size(),java.failures.size())",
           "javaSourceReceipts(java.seen)",
           'checkJavaSource(true).failures.contains("CurrentDefinitionOnly")',
