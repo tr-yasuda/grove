@@ -17,61 +17,73 @@ import {
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import * as java from "../src/modules/java/java.ts";
 import { searchJpaProject } from "../src/modules/java/jpaProject.ts";
-import { deferred } from "./deferred.ts";
-import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 
-it.skipIf(!jdkCompilerAvailable())(
-  "作業ツリーの宣言を未保存本文と合わせ、同じ完全修飾名の Java ソースをパスで区別する",
-  async (context) => {
-    const { repository, git, write } = await initProject(context);
-    const source = "package store;\nclass Order {}\n";
-    const primary = "active/src/main/java/store/Order.java";
-    const backup = "backup/src/main/java/store/Order.java";
-    const nonmatching = "other/src/main/java/store/Order.java";
-    const xml = "active/src/main/resources/META-INF/extension.xml";
-    const savedXml =
-      '<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm"><entity class="store.Order"/></entity-mappings>';
-    const draft = savedXml.replace(
-      'class="store.Order"',
-      'class="store.Order" name="DraftName" metadata-complete="true"',
-    );
-    for (const [path, content] of [
-      [primary, source],
-      [backup, source],
-      [nonmatching, source.replace("store", "elsewhere")],
-      [xml, savedXml],
-    ])
-      await write(path, content);
-    git("add", ".");
-    git(...testGitIdentity, "commit", "-qm", "Initial");
-    await expect(
-      searchJpaProject(repository, {
-        path: xml,
-        source: draft,
-        directory: "nonexistent",
-      }),
-    ).resolves.toEqual({ kind: "projectMissingDirectory" });
-    const unavailable = vi
-      .spyOn(java, "javaJpaProjectDeclarations")
-      .mockRejectedValueOnce(Error("JDK unavailable"));
-    try {
-      await expect(
-        searchJpaProject(repository, { path: xml, source: draft }),
-      ).resolves.toMatchObject({
-        kind: "project",
-        javaUnavailable: true,
-        declarations: [
-          { kind: "entity", owner: "store.Order", candidates: [] },
-        ],
-      });
-    } finally {
-      unavailable.mockRestore();
-    }
-    const result = await searchJpaProject(repository, {
+const hasJdkCompiler = jdkCompilerAvailable();
+
+async function orderProject(context: TestContext) {
+  const { repository, git, write } = await initProject(context);
+  const source = "package store;\nclass Order {}\n";
+  const primary = "active/src/main/java/store/Order.java";
+  const backup = "backup/src/main/java/store/Order.java";
+  const nonmatching = "other/src/main/java/store/Order.java";
+  const xml = "active/src/main/resources/META-INF/extension.xml";
+  const savedXml =
+    '<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm"><entity class="store.Order"/></entity-mappings>';
+  const draft = savedXml.replace(
+    'class="store.Order"',
+    'class="store.Order" name="DraftName" metadata-complete="true"',
+  );
+  for (const [path, content] of [
+    [primary, source],
+    [backup, source],
+    [nonmatching, source.replace("store", "elsewhere")],
+    [xml, savedXml],
+  ])
+    await write(path, content);
+  git("add", ".");
+  return { repository, source, primary, backup, xml, draft };
+}
+
+it("JPA の対象フォルダーがない場合と Java を解析できない場合を区別する", async (context) => {
+  const { repository, xml, draft } = await orderProject(context);
+  await expect(
+    searchJpaProject(repository, {
       path: xml,
       source: draft,
+      directory: "nonexistent",
+    }),
+  ).resolves.toEqual({ kind: "projectMissingDirectory" });
+  const unavailable = vi
+    .spyOn(java, "javaJpaProjectDeclarations")
+    .mockRejectedValueOnce(Error("JDK unavailable"));
+  try {
+    await expect(
+      searchJpaProject(repository, { path: xml, source: draft }),
+    ).resolves.toMatchObject({
+      kind: "project",
+      javaUnavailable: true,
+      declarations: [{ kind: "entity", owner: "store.Order", candidates: [] }],
     });
+  } finally {
+    unavailable.mockRestore();
+  }
+});
+
+it.skipIf(!hasJdkCompiler)(
+  "作業ツリーの宣言を未保存本文と合わせ、同じ完全修飾名の Java ソースをパスで区別する",
+  async (context) => {
+    const { repository, source, primary, backup, xml, draft } =
+      await orderProject(context);
+    const search = searchJpaProject(
+      repository,
+      { path: xml, source: draft },
+      context.signal,
+    );
+    context.onTestFinished(async () => {
+      await Promise.allSettled([search]);
+    });
+    const result = await search;
     expect(result).toMatchObject({
       kind: "project",
       declarations: [
@@ -91,7 +103,6 @@ it.skipIf(!jdkCompilerAvailable())(
     });
     if (result.kind !== "project")
       throw Error("作業ツリーの結果がありません。");
-    expect(result.declarations[0].candidates).toHaveLength(2);
     const location = {
       session: "test",
       ...result.declarations[0].candidates[0],
@@ -99,23 +110,49 @@ it.skipIf(!jdkCompilerAvailable())(
     await expect(readWorktreeLocation(repository, location)).resolves.toEqual({
       content: source,
     });
-    const allowWrite = deferred<void>();
+  },
+);
+
+it.skipIf(!hasJdkCompiler)(
+  "先に受け付けた保存を待って JPA の候補行を更新し、保存前の位置を開かない",
+  async (context) => {
+    const { repository, source, primary, backup, xml, draft } =
+      await orderProject(context);
+    const location = {
+      session: "test",
+      path: primary,
+      line: 2,
+      version: fileTextVersion(source),
+    };
+    await expect(readWorktreeLocation(repository, location)).resolves.toEqual({
+      content: source,
+    });
+    const updated = `// edit\n${source}`;
+    let saved = false;
     const queuedSave = withWorktreeLock(repository, async () => {
-      await allowWrite.promise;
-      await writeFile(join(repository, primary), `// edit\n${source}`);
+      await writeFile(join(repository, primary), updated);
+      saved = true;
     });
-    const queuedSearch = searchJpaProject(repository, {
-      path: xml,
-      source: draft,
+    const queuedSearch = searchJpaProject(
+      repository,
+      { path: xml, source: draft },
+      context.signal,
+      async () => {
+        expect(saved).toBe(true);
+      },
+    );
+    const operations = [queuedSave, queuedSearch] as const;
+    context.onTestFinished(async () => {
+      await Promise.allSettled(operations);
     });
-    allowWrite.resolve();
-    await queuedSave;
-    await expect(queuedSearch).resolves.toMatchObject({
+    const [, result] = await Promise.all(operations);
+    expect(result).toMatchObject({
+      kind: "project",
       declarations: [
         {
           candidates: [
-            { path: primary, line: 3 },
-            { path: backup, line: 2 },
+            { path: primary, line: 3, version: fileTextVersion(updated) },
+            { path: backup, line: 2, version: fileTextVersion(source) },
           ],
         },
       ],
@@ -331,7 +368,7 @@ it("作業ツリー全体の 1,024 宣言は表示でき、1 件増えたとき�
   });
 });
 
-it.skipIf(!jdkCompilerAvailable())(
+it.skipIf(!hasJdkCompiler)(
   "XML のクラス名に結び付く候補が 2,048 件を超えたときは範囲を絞って再検索できる",
   { timeout: 15_000 },
   async (context) => {
