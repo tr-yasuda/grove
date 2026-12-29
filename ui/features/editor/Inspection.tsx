@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import { useEslintCheck } from "./EslintCheck.tsx";
 import { useStylelintCheck } from "./StylelintCheck.tsx";
 import { useKotlinCheck } from "./KotlinCheck.tsx";
@@ -112,15 +113,15 @@ export function useInspection(
 
   const javaChecks: {
     mode: JavaInspectionMode;
-    label: string;
+    names: readonly [string, string];
     compactLabel?: string;
     title?: string;
   }[] = [
-    { mode: "syntax", label: tr("構文検査", "Check syntax") },
-    { mode: "types", label: tr("型検査", "Check types"), title: scope },
+    { mode: "syntax", names: ["構文検査", "Check syntax"] },
+    { mode: "types", names: ["型検査", "Check types"], title: scope },
     {
       mode: "bean-validation",
-      label: tr("Bean Validation 検査", "Check Bean Validation"),
+      names: ["Bean Validation 検査", "Check Bean Validation"],
       compactLabel: "Bean Validation",
     },
   ];
@@ -175,86 +176,112 @@ export function useInspection(
       {providers.map((provider) => {
         const plugin =
           typeof provider === "string" ? undefined : provider.plugin;
-        let label = tr("プレビュー", "Preview");
-        if (visiblePreview?.provider === provider)
-          label = tr("閉じる", "Close");
-        else if (provider === "sql")
-          label = tr("一時DBで実行", "Run in memory");
-        else if (provider === "migration")
-          label = tr("移行を試す", "Try migration");
-        else if (provider.plugin.id !== markdown.id)
-          label = provider.plugin.name;
+        const startNames: readonly [string, string] =
+          provider === "sql"
+            ? ["一時DBで実行", "Run in memory"]
+            : provider === "migration"
+              ? ["移行を試す", "Try migration"]
+              : provider.plugin.id === markdown.id
+                ? ["プレビュー", "Preview"]
+                : [provider.plugin.name, provider.plugin.name];
+        const showing = visiblePreview?.provider === provider;
+        const closeNames = ["閉じる", "Close"] as const;
+        const label = showing ? tr(...closeNames) : tr(...startNames);
+        const searchNames = showing
+          ? [...startNames, ...closeNames]
+          : startNames;
+        const terms = `${searchNames.join(" ")} ${plugin?.name ?? (provider === "sql" ? "SQL" : "migration")}`;
         return (
-          <button
+          <FileAction
             key={typeof provider === "string" ? provider : provider.plugin.id}
-            ref={provider === "migration" ? migrationOpener : undefined}
-            aria-expanded={
-              provider === "migration"
-                ? visiblePreview?.provider === provider
-                : undefined
-            }
-            type="button"
-            className={editorAction}
-            title={plugin?.name}
-            onClick={() => togglePreview(provider)}
+            terms={terms}
           >
-            <Preview />
-            {label}
-          </button>
+            <button
+              ref={provider === "migration" ? migrationOpener : undefined}
+              aria-expanded={provider === "migration" ? showing : undefined}
+              type="button"
+              className={editorAction}
+              title={plugin?.name}
+              onClick={() => togglePreview(provider)}
+            >
+              <Preview />
+              {label}
+            </button>
+          </FileAction>
         );
       })}
       {/\.java$/i.test(path) &&
-        javaChecks.map(({ mode, label, compactLabel, title }) => {
+        javaChecks.map(({ mode, names, compactLabel, title }) => {
+          const label = tr(...names);
           const checking = waiting === mode;
           const visibleLabel = checking ? tr("検査中…", "Checking…") : label;
           return (
-            <button
-              key={mode}
-              type="button"
-              className={editorAction}
-              disabled={!!waiting}
-              aria-label={compactLabel ? visibleLabel : undefined}
-              title={title ?? (compactLabel ? label : undefined)}
-              onClick={() => void inspect(mode)}
-            >
-              <Run aria-hidden="true" className="@max-[490px]:hidden" />
-              {checking || !compactLabel ? (
-                visibleLabel
-              ) : (
-                <>
-                  <span className="@min-[700px]:hidden">{compactLabel}</span>
-                  <span className="hidden @min-[700px]:inline">{label}</span>
-                </>
-              )}
-            </button>
+            <FileAction key={mode} terms={names.join(" ")}>
+              <button
+                type="button"
+                className={editorAction}
+                disabled={!!waiting}
+                aria-label={compactLabel ? visibleLabel : undefined}
+                title={title ?? (compactLabel ? label : undefined)}
+                onClick={() => void inspect(mode)}
+              >
+                <Run aria-hidden="true" className="@max-[490px]:hidden" />
+                {checking || !compactLabel ? (
+                  visibleLabel
+                ) : (
+                  <>
+                    <span
+                      data-file-action-abbreviation
+                      className="@min-[700px]:hidden"
+                    >
+                      {compactLabel}
+                    </span>
+                    <span
+                      data-file-action-label
+                      className="hidden @min-[700px]:inline"
+                    >
+                      {label}
+                    </span>
+                  </>
+                )}
+              </button>
+            </FileAction>
           );
         })}
       {/\.(ts|js|mjs|cjs|mts|cts|html?|css|less|scss|json)$/i.test(path) && (
+        <FileAction terms="ドキュメントの整形 Format document">
+          <button
+            className={editorAction}
+            type="button"
+            title={tr("ドキュメントの整形", "Format document")}
+            onClick={() =>
+              void pane.current
+                ?.getAction("editor.action.formatDocument")
+                ?.run()
+            }
+          >
+            <Format aria-hidden="true" />
+            <span data-file-action-label className="@max-[480px]:sr-only">
+              {tr("整形", "Format")}
+            </span>
+          </button>
+        </FileAction>
+      )}
+      <FileAction terms="問題 Problems">
         <button
           className={editorAction}
           type="button"
-          title={tr("ドキュメントの整形", "Format document")}
-          onClick={() =>
-            void pane.current?.getAction("editor.action.formatDocument")?.run()
-          }
+          data-testid="issues"
+          title={tr("問題", "Problems")}
+          onClick={() => setIssuesVisible(!visible)}
         >
-          <Format aria-hidden="true" />
-          <span className="@max-[480px]:sr-only">{tr("整形", "Format")}</span>
+          <Problem />
+          <span data-file-action-label className="@max-[430px]:sr-only">
+            {tr("問題", "Problems")}
+          </span>{" "}
+          {issues.length + eslint.count + stylelint.count}
         </button>
-      )}
-      <button
-        className={editorAction}
-        type="button"
-        data-testid="issues"
-        title={tr("問題", "Problems")}
-        onClick={() => setIssuesVisible(!visible)}
-      >
-        <Problem />
-        <span className="@max-[430px]:sr-only">
-          {tr("問題", "Problems")}
-        </span>{" "}
-        {issues.length + eslint.count + stylelint.count}
-      </button>
+      </FileAction>
     </>
   );
   const problemLabels = {

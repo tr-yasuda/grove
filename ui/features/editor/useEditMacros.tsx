@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import {
   type RefObject,
@@ -167,7 +168,7 @@ export function useEditMacros(
       setLibrary(saved);
       setPending(undefined);
       setFeedback(tr("マクロを保存しました。", "Macro saved."));
-      trigger.current?.focus();
+      restoreFileActionFocus(trigger.current);
     } catch {
       setFeedback(
         tr(
@@ -193,7 +194,7 @@ export function useEditMacros(
             ),
       );
       if (pending) nameInput.current?.focus();
-      else trigger.current?.focus();
+      else restoreFileActionFocus(trigger.current);
     } catch {
       setFeedback(
         tr("マクロを削除できませんでした。", "Could not delete the macro."),
@@ -230,6 +231,11 @@ export function useEditMacros(
   }
 
   return {
+    indicator: available && recording && (
+      <output id={recordingLabelId} className="text-amber-300">
+        {tr("記録中", "Recording")}
+      </output>
+    ),
     toolbar: available && (
       <button
         ref={trigger}
@@ -242,11 +248,6 @@ export function useEditMacros(
         onClick={toggle}
       >
         {label}
-        {recording && (
-          <span id={recordingLabelId} className="text-amber-300">
-            {tr("記録中", "Recording")}
-          </span>
-        )}
         <ChevronDown size={14} aria-hidden="true" />
       </button>
     ),
@@ -363,7 +364,7 @@ export function useEditMacros(
                 type="button"
                 onClick={() => {
                   setDeleteTarget(undefined);
-                  trigger.current?.focus();
+                  restoreFileActionFocus(trigger.current);
                 }}
               >
                 {tr("キャンセル", "Cancel")}

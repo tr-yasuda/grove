@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import { editor, MarkerSeverity } from "monaco-editor/editor/editor.api.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ShellCheckResult } from "../../../src/modules/editor/shellCheck.ts";
@@ -191,18 +192,21 @@ export function useShellCheck(
     } else setStatus(result);
   }
 
-  const label = tr("ShellCheck で検査", "Check with ShellCheck");
+  const names = ["ShellCheck で検査", "Check with ShellCheck"] as const;
+  const label = tr(...names);
   const toolbar = supported && (
-    <button
-      className={editorAction}
-      type="button"
-      title={label}
-      aria-disabled={status?.kind === "running"}
-      onClick={() => void inspect()}
-    >
-      <Run aria-hidden="true" className="@max-[490px]:hidden" />
-      {label}
-    </button>
+    <FileAction terms={names.join(" ")}>
+      <button
+        className={editorAction}
+        type="button"
+        title={label}
+        aria-disabled={status?.kind === "running"}
+        onClick={() => void inspect()}
+      >
+        <Run aria-hidden="true" className="@max-[490px]:hidden" />
+        {label}
+      </button>
+    </FileAction>
   );
   const result =
     status &&

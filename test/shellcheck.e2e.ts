@@ -152,6 +152,23 @@ process.exitCode = diagnostics.length ? 1 : 0;
             name: ja ? "ShellCheck で検査" : "Check with ShellCheck",
             exact: true,
           });
+          const actions = page.getByRole("button", {
+            name: ja ? "このファイルの操作" : "Actions for this file",
+            exact: true,
+          });
+          await actions.click();
+          const search = page.getByRole("searchbox", {
+            name: ja ? "ファイルの操作を検索" : "Search file actions",
+          });
+          await search.fill("Prettier");
+          await action.waitFor({ state: "hidden" });
+          await search.fill(ja ? "Check with ShellCheck" : "ShellCheck で検査");
+          await action.waitFor();
+          const screenshot = process.env.GROVE_SHELLCHECK_SCREENSHOTS;
+          if (screenshot)
+            await page.screenshot({
+              path: `${screenshot}-search-${locale}.png`,
+            });
           await action.focus();
           await page.keyboard.press("Enter");
           const problems = page.getByRole("region", {
@@ -160,7 +177,7 @@ process.exitCode = diagnostics.length ? 1 : 0;
           });
           const issue = problems.getByRole("button", { name: /3:16.*SC2086/ });
           await issue.waitFor();
-          const screenshot = process.env.GROVE_SHELLCHECK_SCREENSHOTS;
+          await actions.click();
           if (screenshot)
             await page.screenshot({ path: `${screenshot}-${locale}.png` });
           await issue.focus();

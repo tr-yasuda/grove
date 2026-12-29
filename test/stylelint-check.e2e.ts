@@ -197,8 +197,8 @@ test("未保存の CSS を承認した作業先で検査し、エディターの
           await page.evaluate(() => {
             delete document.documentElement.dataset.stylelintReturned;
           });
-          await action.click();
-          await approve.click();
+          await action.press("Enter");
+          await approve.press("Enter");
           await issues
             .getByText(ja ? "検査中…" : "Checking…", { exact: true })
             .waitFor();
@@ -265,6 +265,51 @@ test("未保存の CSS を承認した作業先で検査し、エディターの
           )
           .waitFor();
         assert.equal(runs, 6);
+        await rm(ignore);
+        await page
+          .getByRole("button", {
+            name: ja ? "このファイルの操作" : "Actions for this file",
+            exact: true,
+          })
+          .click();
+        const query = page.getByRole("searchbox", {
+          name: ja ? "ファイルの操作を検索" : "Search file actions",
+        });
+        const check = ja ? "Check with Stylelint" : "Stylelint で検査";
+        await query.fill(check);
+        const startButton = await action.elementHandle();
+        const pending = await startHeldCheck();
+        const stop = page.getByRole("button", {
+          name: ja ? "Stylelint を中止" : "Stop Stylelint",
+          exact: true,
+        });
+        await stop.waitFor();
+        assert(
+          await stop.evaluate(
+            (button, original) =>
+              button === original && document.activeElement === button,
+            startButton,
+          ),
+        );
+        if (screenshot)
+          await page.screenshot({
+            path: `${screenshot}-${locale}-cancel-action.png`,
+          });
+        await page.keyboard.press("Enter");
+        await issues
+          .getByText(
+            ja
+              ? "Stylelint の検査を中止しました。"
+              : "The Stylelint check was stopped.",
+            { exact: true },
+          )
+          .waitFor();
+        assert.equal(await query.inputValue(), check);
+        assert(
+          await action.evaluate((button) => document.activeElement === button),
+        );
+        pending.release.resolve();
+        holding = undefined;
         assert.deepEqual(errors, []);
         await page.close();
       }

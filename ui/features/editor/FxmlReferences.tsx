@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -56,7 +57,7 @@ export function useFxmlReferences(
       cancel();
       setView(undefined);
       setFailure("");
-      if (restoreFocus) opener.current?.focus();
+      if (restoreFocus) restoreFileActionFocus(opener.current);
     },
     [cancel],
   );
