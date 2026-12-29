@@ -131,7 +131,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.jetbrains.remoteDevServer                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.remoteDevelopment               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.jetbrains.restClient                      | 中核・部分対応 | ローカル送信、モックへの送信と固定 JSON 応答         |
-| com.jetbrains.restWebServices                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.jetbrains.restWebServices                 | 中核・部分対応 | [Jakarta REST の HTTP 下書き](java.md)               |
 | com.jetbrains.sh                              | 中核・部分対応 | [ShellCheck で検査](editor.md)                       |
 | com.jetbrains.station                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.coverageMcp                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

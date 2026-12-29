@@ -315,3 +315,31 @@ interface InvalidClient {
     });
   },
 );
+
+test(
+  "OpenFeign のメソッドごとに引数の型パラメーターを照合する",
+  { skip: !jdk, timeout: 25_000 },
+  async () => {
+    const source =
+      imports +
+      `
+@FeignClient(name = "records")
+interface Records {
+  @GetMapping("/records/{id}") String plain(@PathVariable("id") String id);
+  @GetMapping("/generic/{id}") <String> String generic(@PathVariable("id") String id);
+}
+class Helper { <GetMapping> void calculate() {} }
+`;
+    const result = await openFeignEndpoints(source, "Records.java");
+    assert.equal(result.kind, "endpoints");
+    assert.deepEqual(
+      result.endpoints.map(({ path, parameters }) => ({ path, parameters })),
+      [
+        {
+          path: "/records/{id}",
+          parameters: [{ location: "path", name: "id", type: "string" }],
+        },
+      ],
+    );
+  },
+);

@@ -1,4 +1,5 @@
 export const PATH_PARAMETER = /\{([^{}/]+)\}/g;
+export const JAKARTA_PATH_SEPARATOR = /[\\/]/;
 export const SCALAR_TYPES = ["string", "boolean", "integer", "number"] as const;
 export type RequestDraftParameter = {
   name: string;
@@ -10,7 +11,7 @@ export type RequestDraftTarget = {
   method: string;
   path: string;
   parameters?: readonly RequestDraftParameter[];
-  expansion?: "openFeign";
+  expansion?: "openFeign" | "jakartaRest";
 };
 
 const LOOPBACK_BASE =
@@ -81,6 +82,11 @@ export function httpDraft(
     const encoded = encodeValue(value);
     if (UNSAFE_PATH_TEXT.test(encoded)) return undefined;
     if (parameter.location === "path") {
+      if (
+        operation.expansion === "jakartaRest" &&
+        JAKARTA_PATH_SEPARATOR.test(value)
+      )
+        return undefined;
       const pathValue = openFeign ? encoded.replace(/%2f/gi, "/") : encoded;
       if (pathValue.split("/").includes("")) return undefined;
       pathValues.set(parameter.name, encoded);

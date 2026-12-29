@@ -10,12 +10,12 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { SpringMvcCheckResult } from "../../../src/modules/java/springHttpChecks.ts";
+import type { SpringMvcCheckResult } from "../../../src/modules/java/javaHttpChecks.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { openApiSharedParameters } from "../../../test/fixtures/openApiSharedParameters.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
-import { useSpringEndpoints } from "./SpringEndpoints.tsx";
+import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 
 const openApiTitle = "OpenAPI の操作";
 const springTitle = "Spring MVC のエンドポイント";
@@ -48,7 +48,7 @@ function OpenApiEditor({ path = "openapi.json", enabled = true }) {
 }
 
 function SpringEditor({ path = javaPath, enabled = true }) {
-  const { toolbar, panel } = useSpringEndpoints(path, enabled, editing);
+  const { toolbar, panel } = useJavaHttpDrafts(path, enabled, editing);
   return (
     <>
       {toolbar}
@@ -609,4 +609,61 @@ test("OpenFeign の読み取り中に Spring MVC を開くと古い応答で候�
   ]);
   await user.keyboard("{Escape}");
   expect(opener(springTitle)).toBe(document.activeElement);
+});
+
+test("Jakarta REST は宣言ごとに選べ、同じパスの候補と必要なヘッダーを案内する", async () => {
+  attachEditor(javaSource);
+  invoke.mockResolvedValueOnce({
+    kind: "endpoints",
+    endpoints: [
+      {
+        line: 2,
+        method: "GET",
+        path: "/catalog/{id}",
+        declaration: "Catalog.plain",
+        produces: true,
+        consumes: false,
+        sharedRoute: true,
+      },
+      {
+        line: 3,
+        method: "GET",
+        path: "/catalog/{id}",
+        declaration: "Catalog.json",
+        produces: true,
+        consumes: true,
+        sharedRoute: true,
+      },
+    ],
+  });
+  render(<SpringEditor />);
+  const user = userEvent.setup();
+  const title = "Jakarta REST の HTTP 下書き";
+  await user.click(opener(title));
+  const area = panel(title);
+  const select = await area.findByRole("combobox", { name: "エンドポイント" });
+  expect(operation("Catalog.plain · GET /catalog/{id}（2 行）")).toBeTruthy();
+  await user.selectOptions(
+    select,
+    operation("Catalog.json · GET /catalog/{id}（3 行）"),
+  );
+  expect(area.getByText(/同じ HTTP メソッドとパス/)).toBeTruthy();
+  expect(area.getByText(/Accept.*Content-Type/)).toBeTruthy();
+  const base = area.getByRole("textbox", { name: localServerLabel });
+  expect(base.getAttribute("aria-describedby")).toBeTruthy();
+  fireEvent.change(base, {
+    target: { value: "http://127.0.0.1:8080/shop/api/" },
+  });
+  const id = area.getByRole("textbox", { name: "パス id" });
+  fireEvent.change(id, { target: { value: "a/b" } });
+  expect(area.queryByRole("textbox", { name: draftLabel })).toBeNull();
+  fireEvent.change(id, { target: { value: "日本 語+" } });
+  expect(
+    area.getByRole<HTMLTextAreaElement>("textbox", { name: draftLabel }).value,
+  ).toBe(
+    "GET http://127.0.0.1:8080/shop/api/catalog/%E6%97%A5%E6%9C%AC%20%E8%AA%9E%2B",
+  );
+  expect(invoke.mock.calls).toEqual([
+    ["jakartaRestEndpoints", expect.any(String), javaSource, "Orders.java"],
+  ]);
 });

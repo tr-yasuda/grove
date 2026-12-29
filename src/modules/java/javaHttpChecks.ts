@@ -1,8 +1,14 @@
-import { openFeignEndpoints, springMvcEndpoints } from "./java.ts";
+import {
+  jakartaRestEndpoints,
+  openFeignEndpoints,
+  springMvcEndpoints,
+} from "./java.ts";
+import type { JakartaRestResult } from "./jakartaRestParser.ts";
 import type { SpringMvcResult } from "./springMvcParser.ts";
 
-const MAX_CONCURRENT_SPRING_HTTP_CHECKS = 2;
+const MAX_CONCURRENT_JAVA_HTTP_CHECKS = 2;
 type UnavailableCheck = { kind: "busy" | "cancelled" };
+export type JakartaRestCheckResult = JakartaRestResult | UnavailableCheck;
 export type SpringMvcCheckResult = SpringMvcResult | UnavailableCheck;
 export type OpenFeignCheckResult =
   | Awaited<ReturnType<typeof openFeignEndpoints>>
@@ -12,7 +18,7 @@ type ActiveCheck = {
   result: Promise<unknown>;
 };
 
-export class SpringHttpChecks {
+export class JavaHttpChecks {
   private readonly active = new Map<string, ActiveCheck>();
   private closing = false;
 
@@ -33,6 +39,15 @@ export class SpringHttpChecks {
       this.start(requestId, (signal) =>
         openFeignEndpoints(text, fileName, signal),
       ),
+    jakartaRestEndpoints: (
+      requestId: string,
+      text: string,
+      fileName: string,
+    ): Promise<JakartaRestCheckResult> =>
+      this.start(requestId, (signal) =>
+        jakartaRestEndpoints(text, fileName, signal),
+      ),
+    cancelJakartaRestEndpoints: (requestId: string) => this.cancel(requestId),
     cancelSpringMvcEndpoints: (requestId: string) => this.cancel(requestId),
     cancelOpenFeignEndpoints: (requestId: string) => this.cancel(requestId),
   };
@@ -43,7 +58,7 @@ export class SpringHttpChecks {
   ): Promise<Result | UnavailableCheck> {
     if (this.closing) return Promise.resolve({ kind: "cancelled" });
     if (
-      this.active.size >= MAX_CONCURRENT_SPRING_HTTP_CHECKS ||
+      this.active.size >= MAX_CONCURRENT_JAVA_HTTP_CHECKS ||
       this.active.has(requestId)
     )
       return Promise.resolve({ kind: "busy" });
