@@ -243,7 +243,8 @@
     box-shadow: inset 0 -2px #4cb182;
     color: #ecf6f1;
   }
-  aside .tabs {
+  aside .tabs,
+  .revisions {
     flex-wrap: wrap;
     min-height: 40px;
     height: auto;
@@ -372,8 +373,40 @@
     padding-left: 14px;
   }
   .revisions {
+    container-type: inline-size;
     background: #151917;
     color: var(--dim);
+  }
+  .revisions > button,
+  .revision-range > button {
+    flex-shrink: 0;
+  }
+  .revision-range {
+    flex: 1 1 max-content;
+    min-width: min(410px, 100%);
+    gap: 5px;
+  }
+  .revision-range select {
+    min-width: 160px;
+    max-width: none;
+  }
+  @container (width < 410px) {
+    .revision-range {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    .revision-range select {
+      grid-column: 2;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .revision-range span {
+      grid-area: 1 / 1 / 3;
+      rotate: 90deg;
+    }
+    .revision-range button {
+      grid-area: 1 / 3 / 3;
+    }
   }
   select {
     max-width: 40%;
