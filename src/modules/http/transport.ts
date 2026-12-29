@@ -12,6 +12,7 @@ type Response = {
   headers: Header[];
   body: string | null;
   truncated: boolean;
+  source?: "mock";
 };
 
 export type HttpResult =

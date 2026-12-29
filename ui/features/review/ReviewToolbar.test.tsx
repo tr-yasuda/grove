@@ -175,7 +175,7 @@ it("表示形式、比較の両端、エディターで開く対象はそれぞ�
     split: true,
     old: "",
     target: "",
-    tip: { hash: "branch-tip", name: "main" },
+    tip: { hash: "branch-tip", name: "feature/ledger-reconciliation" },
     points: [
       { rev: "checkpoint", label: "Before", time: Date.UTC(2026, 11, 26) },
     ],
@@ -185,6 +185,14 @@ it("表示形式、比較の両端、エディターで開く対象はそれぞ�
     open,
   };
   const { rerender } = render(<ReviewToolbar {...props} />);
+  expect(
+    screen.getByRole("option", {
+      name: "branch- · feature/ledger-reconciliation",
+    }),
+  ).toBeTruthy();
+  expect(screen.getAllByRole("option", { name: /^checkpo · / })).toHaveLength(
+    2,
+  );
   await user.selectOptions(
     screen.getByRole("combobox", { name: "比較元" }),
     "branch-tip",

@@ -86,7 +86,7 @@ export function ReviewToolbar({
   }
   const checkpoints = points.map((p) => (
     <option key={p.rev + p.label + p.time} value={p.rev}>
-      {ja(p.label)} {clock(p.time)} · {p.rev.slice(0, SHORT_REVISION_LENGTH)}
+      {p.rev.slice(0, SHORT_REVISION_LENGTH)} · {ja(p.label)} {clock(p.time)}
     </option>
   ));
   return (
@@ -183,44 +183,46 @@ export function ReviewToolbar({
               openLocation={openLiquibaseLocation}
             />
           )}
-          <select
-            aria-label={tr("比較元", "From")}
-            value={old}
-            onChange={(e) => from(e.target.value)}
-          >
-            <option value="">
-              {tr("基準", "Base")} · {base?.slice(0, SHORT_REVISION_LENGTH)}
-            </option>
-            {tip && (
-              <option value={tip.hash}>
-                {tip.name} · {tip.hash.slice(0, SHORT_REVISION_LENGTH)}
-              </option>
-            )}
-            {old !== tip?.hash && pinnedRevision(old)}
-            {checkpoints}
-          </select>
-          →
-          <select
-            aria-label={tr("比較先", "To")}
-            value={target}
-            onChange={(e) => to(e.target.value)}
-          >
-            <option value="">
-              {tr("作業ツリー", "Worktree")} ·{" "}
-              {worktree?.slice(0, SHORT_REVISION_LENGTH)}
-            </option>
-            {pinnedRevision(target)}
-            {checkpoints}
-          </select>
-          {current && (
-            <button
-              type="button"
-              title={tr("エディターで開く", "Open in editor")}
-              onClick={() => open(current)}
+          <div className="bar revision-range">
+            <select
+              aria-label={tr("比較元", "From")}
+              value={old}
+              onChange={(e) => from(e.target.value)}
             >
-              <FileCode2 />
-            </button>
-          )}
+              <option value="">
+                {tr("基準", "Base")} · {base?.slice(0, SHORT_REVISION_LENGTH)}
+              </option>
+              {tip && (
+                <option value={tip.hash}>
+                  {tip.hash.slice(0, SHORT_REVISION_LENGTH)} · {tip.name}
+                </option>
+              )}
+              {old !== tip?.hash && pinnedRevision(old)}
+              {checkpoints}
+            </select>
+            <span aria-hidden="true">→</span>
+            <select
+              aria-label={tr("比較先", "To")}
+              value={target}
+              onChange={(e) => to(e.target.value)}
+            >
+              <option value="">
+                {tr("作業ツリー", "Worktree")} ·{" "}
+                {worktree?.slice(0, SHORT_REVISION_LENGTH)}
+              </option>
+              {pinnedRevision(target)}
+              {checkpoints}
+            </select>
+            {current && (
+              <button
+                type="button"
+                title={tr("エディターで開く", "Open in editor")}
+                onClick={() => open(current)}
+              >
+                <FileCode2 />
+              </button>
+            )}
+          </div>
         </div>
       )}
       {!editing && !target && stagedChangesDiffer && (
