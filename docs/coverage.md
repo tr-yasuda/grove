@@ -64,7 +64,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.app.servers.integration   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.el                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.extensions                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.javaee.jakarta.data              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.jakarta.data              | 中核・部分対応 | [@Find の引数からフィールドへ移動](java.md)          |
 | com.intellij.javaee.jpa                       | 中核・部分対応 | Java と XML の JPA 宣言を一覧から開く                |
 | com.intellij.javaee.reverseEngineering        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -101,7 +101,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.plugins.webcomponents            | 中核・部分対応 | HTML の独自タグから JS・TS の静的登録へ移動          |
 | com.intellij.problemsView                     | 中核・部分対応 | 開いているファイルの問題と位置への移動               |
 | com.intellij.properties                       | 中核・部分対応 | Java 翻訳ファイルのキーと継承元を比較                |
-| com.intellij.quarkus                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.quarkus                          | 中核・部分対応 | [Maven の開発モードを起動・停止](quarkus-dev.md)     |
 | com.intellij.react                            | 中核・部分対応 | [JSX の構造表示・React 属性補完](editor.md)          |
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -148,7 +148,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.webpack                              | 中核・部分対応 | [別名からファイルへ移動](editor.md)                  |
 | jshint                                        | 中核・部分対応 | [未保存の JavaScript を JSHint で検査](editor.md)    |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
-| org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.groovy                           | 中核・部分対応 | [Groovy と Gradle の編集・差分の色分け](editor.md)   |
 | org.intellij.groovy.live.templates            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
 | org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |

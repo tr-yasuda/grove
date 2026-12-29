@@ -1623,7 +1623,7 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Kafka トピック Kafka topics">
                 {springKafka.toolbar}
               </FileAction>
-              <FileAction terms="JPA の宣言 JPA declarations">
+              <FileAction terms="JPA の宣言 JPA declarations Jakarta Data Find 引数">
                 {jpa.toolbar}
               </FileAction>
             </>

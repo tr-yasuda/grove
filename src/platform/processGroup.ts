@@ -20,10 +20,14 @@ async function hasLiveLinuxGroup(group: number) {
       throw error;
     }
     // comm is parenthesized and may contain spaces and closing parentheses.
-    const [state, , processGroup] = stat
-      .slice(stat.lastIndexOf(")") + 2)
-      .split(" ");
-    if (Number(processGroup) === group && state !== "Z" && state !== "X")
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const [state, , processGroup] = fields;
+    // 第20フィールドは終了したリーダー自身も数える。残りのスレッドはポートを保持し得る。
+    const numThreads = Number(fields[17]);
+    if (
+      Number(processGroup) === group &&
+      ((state !== "Z" && state !== "X") || numThreads > 1)
+    )
       return true;
   }
   return false;

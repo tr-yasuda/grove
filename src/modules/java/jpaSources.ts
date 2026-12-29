@@ -20,7 +20,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "hierarchy";
+  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "jakartaFind" | "hierarchy";
 };
 
 export type JpaSource = {
@@ -229,7 +229,7 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
-  const savedMainSources = purpose === "springBeans" || purpose === "hierarchy";
+  const sessionBound = purpose === "springBeans" || purpose === "hierarchy";
   if (
     purpose === "hierarchy" &&
     (!directory || directory !== mainJavaRoot(path))
@@ -238,7 +238,7 @@ export async function verifyJavaSourceSnapshot(
   const request = {
     path,
     directory,
-    mainJavaOnly: savedMainSources || undefined,
+    mainJavaOnly: sessionBound || purpose === "jakartaFind" || undefined,
   } as const;
   const snapshot = await collectJpaSources(
     cwd,
@@ -250,7 +250,7 @@ export async function verifyJavaSourceSnapshot(
     snapshot.skipped !== 0 ||
     javaSourceSnapshotVersion(
       snapshot.sources,
-      savedMainSources ? session : undefined,
+      sessionBound ? session : undefined,
     ) !== version
   )
     return false;

@@ -13,6 +13,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+function procStat(state: string, group: number, numThreads = 1) {
+  return `42 (fixture) name) ${state} 1 ${group} 123 0 -1 0 0 0 0 0 0 0 0 0 20 0 ${numThreads} 0`;
+}
+
 test.runIf(process.platform === "linux").for([
   { code: "ENOENT", state: "Z", readRemaining: true, exited: true },
   { code: "ESRCH", state: "Z", readRemaining: true, exited: true },
@@ -37,7 +41,7 @@ test.runIf(process.platform === "linux").for([
     listProcesses.mockResolvedValue(["11", "42"]);
     readStat.mockImplementation(async (path) => {
       if (path === vanishedStat) throw Object.assign(Error(), { code });
-      return `42 (fixture) ${state} 1 ${group}`;
+      return procStat(state, group);
     });
 
     await expect(confirmProcessGroupExited(group)).resolves.toBe(exited);
@@ -77,5 +81,28 @@ test.runIf(process.platform === "linux" || process.platform === "darwin")(
       child.kill("SIGKILL");
       await closed;
     }
+  },
+);
+
+test.runIf(process.platform === "linux")(
+  "ゾンビになったリーダーに生きたスレッドが残っていれば終了を待つ",
+  async ({ onTestFinished }) => {
+    const group = 2_000_000_000;
+    const probe = vi.spyOn(process, "kill").mockReturnValue(true);
+    const listProcesses =
+      vi.mocked<(path: string) => Promise<string[]>>(readdir);
+    const readStat = vi.mocked(readFile);
+    onTestFinished(() => {
+      probe.mockRestore();
+      listProcesses.mockReset();
+      readStat.mockReset();
+    });
+    listProcesses.mockResolvedValue(["42"]);
+    readStat
+      .mockResolvedValueOnce(procStat("Z", group, 2))
+      .mockResolvedValue(procStat("Z", group));
+
+    await expect(confirmProcessGroupExited(group)).resolves.toBe(true);
+    expect(readStat).toHaveBeenCalledTimes(2);
   },
 );

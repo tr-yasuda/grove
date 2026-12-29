@@ -198,6 +198,18 @@ Grove は対象ファイルのディレクトリから作業ツリーのルー�
 
 ビルド後に `node --test test/jshint-check.e2e.ts` で検査の操作を試せます。`GROVE_TEST_JSHINT_MODULES` に npm で JSHint 2.13.6 を導入した `node_modules` の絶対パスを指定すると、実際の CLI を使います。`GROVE_JSHINT_SCREENSHOTS` にファイル名の接頭辞を指定すると日本語・英語の画面を保存します。
 
+## Groovy と Gradle の構文を色で見分ける
+
+Groovy 3.0.25 の構文を対象にしています。Groovy 4 で追加された `record` や `yield` の色分けには対応していません。
+
+セッションの **ファイル** で `.groovy` または `.gradle` を開くと、キーワード、コメント、数値、文字列を色で見分けられます。Grove は、三重引用符や `/…/`、`$/…/$` で囲んだ複数行の文字列と、文字列内の補間も色分けします。
+
+セッションの **変更** からファイルを選ぶと、レビューの **左右に並べる** と **統合表示** のどちらでも変更前後の色を確認できます。`.gradle.kts` には Kotlin の色分けを使います。色分けは Grove に同梱した定義で行い、開いただけで Groovy や Gradle が起動することはありません。[Groovy 3.0.25 の構文](https://docs.groovy-lang.org/docs/groovy-3.0.25/html/documentation/core-syntax.html) · [Gradle のビルドスクリプト](https://docs.gradle.org/current/userguide/writing_build_scripts.html)
+
+UTF-16 コード単位で20,000以上の行は、編集を待たせないため色分けを省き、次の行から色分けを始め直します。長い行をまたぐ文字列やコメントは、この境界で色が変わることがあります。
+
+`/…/` の末尾に見える `\/` や、`$/…/$` の末尾に見える `$/$` は、後ろに閉じ記号がある場合に文字列の中のエスケープになります。Grove は同じ行と直前の行までの状態で判定し、エスケープとして扱うため、後ろに閉じ記号がない場合は後続行も文字列の色になります。[Groovy 3.0.25 の字句規則](https://github.com/apache/groovy/blob/GROOVY_3_0_25/src/antlr/GroovyLexer.g4)
+
 ## Stylelint で未保存の CSS を調べる
 
 Grove は `.pcss` と `.postcss` をエディターと差分で色分けします。ネストしたセレクターや `@custom-media`、`@custom-selector` を確認できます。拡張子が変わる改名を差分で開く場合は、両側を変更後のファイル名に対応する言語で色分けします。色分けには Grove に同梱した定義を使います。色は行ごとに判断するため、次の行の `{` で入れ子だと分かる書き方では、手前のセレクターをプロパティの色で表示する場合があります。`{` 以降は内側のブロックとして色分けします。
