@@ -446,3 +446,24 @@ it.each([
   put("app/replacement.js", "export {};");
   expect(lookup("entry")).toEqual({ status: "configuration" });
 });
+
+it("Webpack と同じく置換先の最初の * だけを展開し、残りはファイル名の一部として扱う", () => {
+  const { lookup, put } = checkout();
+  put("app/webpack.config.cjs", cjs('"@x-*": ["../*-*.js", "../fallback.js"]'));
+  put("app/entry-*.js", "export {};");
+  put("app/entry-entry.js", "export {};");
+  put("app/*-*.js", "export {};");
+  put("app/fallback.js", "export {};");
+  expect(lookup("@x-entry")).toMatchObject({
+    status: "found",
+    path: "app/entry-*.js",
+  });
+  expect(lookup("@x-$&")).toMatchObject({
+    status: "found",
+    path: "app/*-*.js",
+  });
+  expect(lookup("@x-other")).toMatchObject({
+    status: "found",
+    path: "app/fallback.js",
+  });
+});

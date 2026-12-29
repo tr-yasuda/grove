@@ -202,9 +202,10 @@ export function resolveWebpackImport(
           (!isAbsolute(target) && !/^\.\.?\//.test(target))
         )
           return { status: "configuration" };
+        // enhanced-resolve は最初の * だけを展開し、後続の * はファイル名に残す。
         const replacement =
           "capture" in match
-            ? target.replace("*", match.capture)
+            ? target.replaceAll(/(?<=^[^*]*)\*/g, match.capture)
             : target + match.suffix;
         const candidate = resolve(dirname(sourceFile), replacement);
         if (hasAnotherAlias(config.aliases, alias, replacement, candidate))
