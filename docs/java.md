@@ -157,6 +157,21 @@ Grove の下書きは、Java の宣言と利用者が入力した値からロー
 
 ビルド後に `node --test test/openfeign-draft.e2e.ts` を実行すると、下書きからローカルサーバーまでを Chromium で確認できます。`GROVE_OPENFEIGN_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存できます。
 
+## Jakarta REST の宣言から HTTP リクエストを下書きする
+
+1. セッションでリソースの `.java` ファイルを開き、**Jakarta REST の HTTP 下書き**（狭い画面では **Jakarta REST**）を選びます。Grove は保存前の本文を読み取ります。
+2. メソッド名、HTTP メソッド、パス、行番号でエンドポイントを選びます。**宣言へ移動** で `@Produces` や `@Consumes` を確認できます。
+3. **ローカルサーバー URL** に `http://localhost`、`http://127.0.0.1` または `http://[::1]` の接続先を入力します。実際のポート、コンテキストパス、`@ApplicationPath` などで決まるアプリケーションのパスも含めます。例えば `http://localhost:8080/shop/api` を入力して `/products/{id}` の `id` に `42` を入れると、下書きの URL は `http://localhost:8080/shop/api/products/42` になります。
+4. **下書きをコピー** を選び、`.http` ファイルに貼り付けます。クエリ、認証、ヘッダー、本文が必要な場合は追記します。メディア型を確認する場合は、`@Produces` に対応する `Accept` や、`@Consumes` に対応する `Content-Type` を指定します。サーバーはリソースクラスとパスを照合した後、残ったメソッドの候補をヘッダーで絞り込みます。対象の行にカーソルを置いて **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選ぶと Grove が接続します。
+
+候補には、別のクラスやインターフェースを継承しないトップレベルのリソースクラスの `@Path` と、公開メソッドの `@GET`、`@POST`、`@PUT`、`@DELETE`、`@PATCH`、`@HEAD`、`@OPTIONS` のいずれか1つが必要です。Grove は `jakarta.ws.rs` の明示インポートと完全修飾名を読み取ります。同じファイルのトップレベルで定義した `@NameBinding` や、標準の `@Transactional` を併用できます。メソッドにも `@Path` があればクラスのパスにつなぎます。空の文字列は空のパスとして扱い、例えばクラスの `@Path("/products/")` とメソッドの `@Path("/{id}/")` は `/products/{id}/` になります。
+
+各パス変数に1つの区間の値を入力します。値にスラッシュを含める場合や、正規表現、1つの区間に複数の変数があるテンプレート、同名の変数が繰り返し現れるテンプレート、継承した注釈、独自の HTTP メソッド注釈、役割を確認できないメソッド注釈、実行時に処理先を選ぶサブリソースロケーターを使う場合は `.http` に直接書いてください。候補は開いたファイルにある宣言から作ります。例えば `/products/{id}` を選んで `id` に `latest` を入力した場合、サーバーは固定パスの `/products/latest` に対応する別の宣言を呼ぶことがあります。配備設定や送信するヘッダーも確認してください。
+
+Java 本文を編集した場合はパネルを開き直します。JDK 17 以降の `java` が必要です。本文は 512 KiB までです。Grove がパス形式を調べる前の候補宣言は 256 件までです。[Jakarta REST 4.0 のリソース仕様](https://jakarta.ee/specifications/restful-ws/4.0/jakarta-restful-ws-spec-4.0.html#resources) · [Quarkus REST の公式ガイド](https://quarkus.io/guides/rest/)
+
+ビルド後に `node --test test/jakarta-rest-draft.e2e.ts` を実行すると、下書きからローカルサーバーまでを Chromium で確認できます。`GROVE_JAKARTA_REST_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の画面を保存できます。
+
 ## JPA の宣言と Java ソースを開く
 
 1. セッションのエディターで **JPA の宣言**（幅が狭いときは **JPA**）を選びます。Java または XML を開いている場合は、保存前の本文から見つかった宣言が先に表示されます。宣言を選ぶと、その行へ移動します。

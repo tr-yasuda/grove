@@ -12,15 +12,15 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { SpringHttpChecks } from "./springHttpChecks.ts";
+import { JavaHttpChecks } from "./javaHttpChecks.ts";
 
 test(
-  "Spring MVC と OpenFeign は計2件まで同時に解析し、中断後の片付けまで実行枠を保持する",
+  "Java の HTTP 下書きは3種類で計2件まで解析し、中断後の片付けまで実行枠を保持する",
   { skip: process.platform === "win32", timeout: 15_000 },
   async () => {
-    const dir = await mkdtemp(join(tmpdir(), "grove-spring-http-cancel-"));
+    const dir = await mkdtemp(join(tmpdir(), "grove-java-http-cancel-"));
     const java = join(dir, "java");
-    const checks = new SpringHttpChecks();
+    const checks = new JavaHttpChecks();
     try {
       await writeFile(
         java,
@@ -36,6 +36,8 @@ setInterval(() => {}, 1000);
       const {
         springMvcEndpoints,
         openFeignEndpoints,
+        jakartaRestEndpoints,
+        cancelJakartaRestEndpoints,
         cancelSpringMvcEndpoints,
         cancelOpenFeignEndpoints,
       } = checks.api;
@@ -71,12 +73,12 @@ setInterval(() => {}, 1000);
         "2件の解析プロセスの起動を確認できませんでした。",
       );
       assert.deepEqual(
-        await springMvcEndpoints("third", "class Third {}", "Third.java"),
+        await jakartaRestEndpoints("third", "class Third {}", "Third.java"),
         { kind: "busy" },
       );
 
       cancelOpenFeignEndpoints("first");
-      const blockedDuringCancellation = springMvcEndpoints(
+      const blockedDuringCancellation = jakartaRestEndpoints(
         "third",
         "class Third {}",
         "Third.java",
@@ -86,7 +88,8 @@ setInterval(() => {}, 1000);
       assert.throws(() => process.kill(firstProcess.pid, 0), { code: "ESRCH" });
       await assert.rejects(stat(firstProcess.cwd), { code: "ENOENT" });
 
-      const next = springMvcEndpoints("next", "class Next {}", "Next.java");
+      const next = jakartaRestEndpoints("next", "class Next {}", "Next.java");
+      cancelJakartaRestEndpoints("next");
       cancelSpringMvcEndpoints("second");
       await checks.shutdown();
       assert.deepEqual(await second, { kind: "cancelled" });
@@ -111,7 +114,7 @@ setInterval(() => {}, 1000);
 
 test("JDK の起動失敗後に同じ要求 ID を受け付け、結果受け取り前の中断を反映する", async () => {
   const missingJava = await mkdtemp(join(tmpdir(), "grove-spring-no-java-"));
-  const checks = new SpringHttpChecks();
+  const checks = new JavaHttpChecks();
   const { openFeignEndpoints, cancelOpenFeignEndpoints } = checks.api;
   const largeSource = "あ".repeat(180_000);
   try {

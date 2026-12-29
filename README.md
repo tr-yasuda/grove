@@ -198,6 +198,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - レビューまたはエディターの **Tomcat** から、[保存済み WAR のデプロイ、HTTP 応答、ログ](docs/tomcat-war.md)を確認できます。
 - Java の編集中に **Lombok** を選ぶと、公式 `delombok` で生成したソースと未保存の本文を比較できます。[準備と比較の手順](docs/java.md#lombok-の生成前後を比較する)
 - Java の編集中に **OpenFeign の HTTP 下書き** を選び、クライアントメソッドから[ローカル確認用のリクエスト](docs/java.md#openfeign-のクライアントメソッドから-http-リクエストを下書きする)を作れます。
+- Java の編集中に **Jakarta REST の HTTP 下書き** を選び、リソース宣言から[ローカル確認用のリクエスト](docs/java.md#jakarta-rest-の宣言から-http-リクエストを下書きする)を作れます。
 - 保存済みの JavaScript を開き、**Node.js** から[実行、停止点での調査、ステップ操作](docs/node-run.md)を行えます。
 - 保存済みの `.sh` や `.bash` を開き、**シェル** から[実行内容の確認、出力の確認、停止](docs/shell-run.md)ができます。
 - JavaScript・TypeScript の import 先にカーソルを置き、**型宣言** を選ぶと、編集中の本文を使って依存パッケージの宣言ファイルを読み取り専用で確認できます。[依存の型宣言を調べる](docs/editor.md#依存の型宣言を調べる)

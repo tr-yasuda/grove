@@ -386,6 +386,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Client.java",
     ],
     cancelOpenFeignEndpoints: ["invalid"],
+    jakartaRestEndpoints: [crypto.randomUUID(), "", "../Products.java"],
+    cancelJakartaRestEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
     cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
