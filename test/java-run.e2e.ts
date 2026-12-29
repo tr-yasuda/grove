@@ -19,7 +19,7 @@ import {
 const debugAndExceptionSource = javaDebugSource
   .replace(
     "    int input = 7;",
-    "    int input = 7; var samples = new Samples();",
+    "    int input = 7; var samples = new Samples(); var list = demoList();",
   )
   .replace(
     "  }\n  static int calculate",
@@ -31,6 +31,12 @@ const debugAndExceptionSource = javaDebugSource
   .replace(
     /\n}\n$/,
     `
+  static java.util.ArrayList<String> demoList() {
+    var list = new java.util.ArrayList<String>(100);
+    list.add("first");
+    list.add("second");
+    return list;
+  }
   static class SampleBase {
     int count = 3;
   }
@@ -343,6 +349,71 @@ test(
         const expandSamples = variables.getByRole("button", {
           name: text("samples を展開", "Expand samples"),
         });
+        const expandList = variables.getByRole("button", {
+          name: text("list を展開", "Expand list"),
+        });
+        await expandList.focus();
+        await page.keyboard.press("Enter");
+        const list = variables.locator("li").filter({
+          has: page.getByRole("button", {
+            name: text("list を折りたたむ", "Collapse list"),
+          }),
+        });
+        await list.waitFor();
+        const snapshot = list.getByText(
+          text(
+            "要素（停止時の内部状態）",
+            "Elements (internal state at pause)",
+          ),
+          { exact: true },
+        );
+        await snapshot.waitFor();
+        await list.getByText("[0]", { exact: true }).waitFor();
+        await list.getByText('"first"', { exact: true }).waitFor();
+        await list.getByText("[1]", { exact: true }).waitFor();
+        await list.getByText('"second"', { exact: true }).waitFor();
+        assert.equal(await list.getByText("[2]", { exact: true }).count(), 0);
+        if (screenshot) {
+          await list
+            .getByText('"second"', { exact: true })
+            .scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: `${screenshot}-${locale}-list-elements.png`,
+          });
+        }
+        const showFields = list.getByRole("button", {
+          name: text("フィールドを表示", "Show fields"),
+        });
+        await showFields.press("Enter");
+        await list.getByText("size", { exact: true }).waitFor();
+        await list.getByText("elementData", { exact: true }).waitFor();
+        await list
+          .getByText("java.lang.Object[] (100)", { exact: true })
+          .waitFor();
+        const showElements = list.getByRole("button", {
+          name: text("要素を表示", "Show elements"),
+        });
+        assert(
+          await showElements.evaluate(
+            (button) => button === document.activeElement,
+          ),
+        );
+        if (screenshot) {
+          await list
+            .getByText("modCount", { exact: true })
+            .scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: `${screenshot}-${locale}-list-fields.png`,
+          });
+        }
+        await showElements.press("Enter");
+        await snapshot.waitFor();
+        await list.getByText('"second"', { exact: true }).waitFor();
+        await list
+          .getByRole("button", {
+            name: text("list を折りたたむ", "Collapse list"),
+          })
+          .press("Enter");
         await expandSamples.focus();
         await page.keyboard.press("Enter");
         await variables
