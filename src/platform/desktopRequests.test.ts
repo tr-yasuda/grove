@@ -6,6 +6,7 @@ import { dispatchDesktopRequest } from "./desktopRequests.ts";
 const invalidPath = "作業ツリー内の相対パスを指定してください。";
 const invalidRevision = "Git オブジェクト ID は省略せずに指定してください。";
 const sessionId = "test-session";
+const webpackRequestId = "14510967-f313-499e-ae78-6c695a1cd3da";
 const comment = {
   path: "src/hello.ts",
   oldPath: "src/hello.ts",
@@ -101,6 +102,43 @@ it("ファイル読み込みの任意の上限は正の整数だけを受け付�
     ]),
   ).toBe("body");
   expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, "main.css", 256);
+});
+
+it("Webpack の検索範囲と移動時に再照合する設定パスを検証する", () => {
+  const lookup = vi.spyOn(handlers, "webpackImport");
+  const open = vi.spyOn(handlers, "readWorktreeLocation");
+  for (const request of [
+    { source: 'import "entry";', offset: -1 },
+    { source: 'import "entry";', offset: 1.25 },
+    { source: "x".repeat(1_048_577), offset: 0 },
+    { source: "", offset: 0, config: "../outside" },
+  ]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "webpackImport", [
+        sessionId,
+        "app.ts",
+        { sourceVersion: comment.target, ...request },
+        webpackRequestId,
+      ]),
+    ).toThrow("引数が不正です（webpackImport）。");
+  }
+  const location = {
+    session: sessionId,
+    path: "entry.js",
+    line: 1,
+    sourceFile: { path: "app.ts", version: comment.target },
+    webpackAlias: {
+      requestId: webpackRequestId,
+      specifier: "entry",
+      configPath: "../webpack.config.js",
+      configVersion: comment.target,
+    },
+  };
+  expect(() =>
+    dispatchDesktopRequest(handlers, "readWorktreeLocation", [location]),
+  ).toThrow(invalidPath);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
@@ -337,6 +375,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Controller.java",
     ],
     cancelSpringMvcEndpoints: ["invalid"],
+    openFeignEndpoints: [
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+      "",
+      "../Client.java",
+    ],
+    cancelOpenFeignEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
     cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
@@ -373,6 +417,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { path: "../index.html", version: "0".repeat(64), source: "", cursor: 0 },
     ],
     cancelCustomElementSearch: [sessionId, "invalid"],
+    findAngularJsControllers: [
+      sessionId,
+      "e0dc23b4-e815-42de-863b-2bb2d11fb029",
+      {
+        path: "../outside.html",
+        version: comment.target,
+        source: "<p></p>",
+        cursor: 0,
+      },
+    ],
+    cancelAngularJsControllerSearch: [sessionId, "invalid"],
     checkKotlin: [
       sessionId,
       "src/sample.kt",
@@ -403,6 +458,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     readEditorText: [sessionId, "../secret"],
     readWithEncoding: [sessionId, "../secret", "utf-16"],
     dependencyType: [sessionId, "../source.ts", { source: "", offset: 0 }],
+    webpackImport: [
+      sessionId,
+      "../source.ts",
+      { source: "", offset: 0, sourceVersion: comment.target },
+      webpackRequestId,
+    ],
+    cancelWebpackImport: [sessionId, "invalid request"],
     readSymbolConfig: [sessionId, "../tsconfig.json"],
     readSymbolSource: [sessionId, "../source.ts"],
     verifySymbolProject: [
@@ -521,6 +583,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
       sessionId,
     ],
+    prepareGradleTestDebug: [
+      sessionId,
+      {
+        report: "../other/build/test-results/test/TEST-demo.Test.xml",
+        reportVersion: "a".repeat(64),
+        className: "demo.Test",
+        method: "test",
+        line: 4,
+      },
+    ],
     prepareJavaRun: [
       sessionId,
       "Example.java",
@@ -560,6 +632,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "bb5b80b9-eedd-46b7-a3af-1a742720f405",
     ],
     cancelKustomize: [sessionId, "not-a-request"],
+    compareFlywayMigrations: [
+      sessionId,
+      { base: comment.base, roots: ["db", "../outside"] },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelFlywayMigrationReview: [sessionId, "not-a-request"],
     gitStagedChanges: [sessionId, "not-a-request"],
     gitStagedFile: [
       sessionId,
@@ -665,6 +743,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
     dependencyType: invalidPath,
+    webpackImport: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,
     verifySymbolProject: invalidPath,
@@ -692,6 +771,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
     findCustomElementRegistrations: invalidPath,
+    findAngularJsControllers: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
@@ -718,6 +798,31 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     );
     expect(invoke, operation).not.toHaveBeenCalled();
   }
+});
+
+it("AngularJS の登録検索は HTML のパスと整数のカーソルだけを受け付ける", () => {
+  const find = vi.spyOn(handlers, "findAngularJsControllers");
+  const request = "e0dc23b4-e815-42de-863b-2bb2d11fb029";
+  const query = {
+    path: "index.html",
+    version: comment.target,
+    source: "<main></main>",
+    cursor: 2,
+  };
+  for (const invalid of [
+    { ...query, path: "readme.md" },
+    { ...query, cursor: -1 },
+    { ...query, cursor: 0.5 },
+    { ...query, extra: true },
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "findAngularJsControllers", [
+        sessionId,
+        request,
+        invalid,
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（findAngularJsControllers）。"));
+  expect(find).not.toHaveBeenCalled();
 });
 
 it("SARIF のソース読み込みは省略していない Git オブジェクト ID を要求する", () => {

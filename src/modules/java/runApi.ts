@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import {
+  gradleDebugQuery,
+  type GradleDebugQuery,
+} from "./gradleDebugContract.ts";
+import { readGradleDebugTarget } from "./gradleDebugTarget.ts";
 import { rm } from "node:fs/promises";
+import { withSnapshot } from "../../git.ts";
 import type { Store } from "../../store.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { assertOwner } from "../git/worktrees.ts";
@@ -32,6 +39,12 @@ type JavaApproval = {
   repository: string;
   worktreeIdentity: string;
   runtimeIdentity: string;
+  gradle?: {
+    query: GradleDebugQuery;
+    buildRoot: string;
+    moduleVersion: string;
+    tree: string;
+  };
 };
 type JavaRun = {
   session: string;
@@ -82,7 +95,8 @@ export class JavaRuns {
   resetRequests() {
     this.requests.clear();
     for (const run of this.runs.values())
-      if (run.state.phase === "compiling") this.stop(run);
+      if (run.state.phase === "compiling" || run.state.phase === "connecting")
+        this.stop(run);
   }
 
   async shutdown() {
@@ -124,31 +138,45 @@ export class JavaRuns {
     return true;
   }
 
-  private async verifiedSource(run: JavaRun, approval: JavaApproval) {
-    if (run.state.phase !== "compiling") return;
-    const { preview, repository } = approval;
+  private async verifiedTarget(
+    run: JavaRun,
+    approval: JavaApproval,
+    phase: "compiling" | "connecting",
+  ) {
+    if (run.state.phase !== phase) return;
+    const { preview, repository, gradle } = approval;
     await assertOwner(preview.cwd, repository);
-    const source = await readJavaRunSource(
-      preview.cwd,
-      preview.path,
-      preview.version,
-    );
+    const source = gradle
+      ? await readGradleDebugTarget(preview.cwd, gradle.query)
+      : await readJavaRunSource(preview.cwd, preview.path, preview.version);
     const session = this.store.get(run.session);
-    if (run.state.phase !== "compiling") return;
+    if (run.state.phase !== phase) return;
+    const sourceMatches =
+      source &&
+      ("moduleVersion" in source
+        ? source.version === preview.version &&
+          source.path === preview.path &&
+          source.buildRoot === gradle?.buildRoot &&
+          source.moduleVersion === gradle?.moduleVersion &&
+          source.stillPresent()
+        : javaSourceStillPresent(source));
     if (
       session.archived ||
       session.cwd !== preview.cwd ||
       session.repo !== repository ||
       javaWorktreeIdentity(preview.cwd) !== approval.worktreeIdentity ||
       javaRuntime()?.identity !== approval.runtimeIdentity ||
-      !javaSourceStillPresent(source)
+      !sourceMatches
     )
       throw Error("Java の実行対象が変更されました。");
-    return source;
+    return {
+      fileName: basename(preview.path),
+      content: source && "content" in source ? source.content : "",
+    };
   }
 
   private async launch(run: JavaRun, approval: JavaApproval) {
-    const { preview } = approval;
+    const { preview, gradle } = approval;
     let staging: string | undefined;
     let released: Promise<void> | undefined;
     let failure: JavaRunFailure | undefined;
@@ -156,18 +184,23 @@ export class JavaRuns {
     let cleaned = true;
     try {
       await withWorktreeLock(preview.cwd, async () => {
-        const source = await this.verifiedSource(run, approval);
+        const source = await this.verifiedTarget(run, approval, "compiling");
         if (!source) return;
         try {
-          staging = await stageJavaSource(source.fileName, source.content, {
-            worktree: preview.cwd,
-            repository: approval.repository,
-          });
+          staging = await stageJavaSource(
+            source.fileName,
+            source.content,
+            {
+              worktree: preview.cwd,
+              repository: approval.repository,
+            },
+            !!gradle,
+          );
         } catch {
           failure = "process";
           return;
         }
-        if (!(await this.verifiedSource(run, approval))) return;
+        if (!(await this.verifiedTarget(run, approval, "compiling"))) return;
         run.process = spawnJavaRun(
           staging,
           source.fileName,
@@ -175,14 +208,46 @@ export class JavaRuns {
           run.session,
           {
             compiled: () => {
-              released = withWorktreeLock(preview.cwd, async () => {
-                if (!(await this.verifiedSource(run, approval))) return;
+              const release = async (tree?: string) => {
+                if (gradle && gradle.tree !== tree)
+                  throw Error("Gradle の確認後に作業ツリーが変更されました。");
+                if (!(await this.verifiedTarget(run, approval, "compiling")))
+                  return;
                 if (!run.process?.release())
                   throw Error("Java の起動指示を送れませんでした。");
-                this.advance(run, "compiled");
-              }).catch(() => {
+                this.advance(run, gradle ? "launchGradle" : "compiled");
+              };
+              released = (
+                gradle
+                  ? withSnapshot(preview.cwd, approval.repository, release)
+                  : withWorktreeLock(preview.cwd, release)
+              ).catch(() => {
                 failure = "changed";
-                this.advance(run, "compiled", false);
+                this.advance(run, gradle ? "launchGradle" : "compiled", false);
+                run.process?.stop();
+              });
+            },
+            attached: () => {
+              released = withSnapshot(
+                preview.cwd,
+                approval.repository,
+                async (tree) => {
+                  if (run.state.phase !== "connecting") return;
+                  if (tree !== gradle?.tree)
+                    throw Error(
+                      "Gradle の起動中に作業ツリーが変更されました。",
+                    );
+                  if (!(await this.verifiedTarget(run, approval, "connecting")))
+                    return;
+                  if (!run.process?.attach())
+                    throw Error(
+                      "Gradle のテスト JVM に再開指示を送れませんでした。",
+                    );
+                  this.advance(run, "attachGradle");
+                },
+              ).catch(() => {
+                failure = "changed";
+                this.advance(run, "attachGradle", false);
                 run.process?.stop();
               });
             },
@@ -216,6 +281,7 @@ export class JavaRuns {
             },
             stopping: () => this.advance(run, "stop"),
           },
+          gradle?.buildRoot,
         );
       });
       const result = await run.process?.completion;
@@ -251,69 +317,126 @@ export class JavaRuns {
     }
   }
 
+  private async prepare(
+    id: string,
+    selected:
+      | { path: string; options: JavaRunOptions }
+      | { query: GradleDebugQuery },
+  ): Promise<JavaRunPreview | { kind: JavaRunFailure }> {
+    const session = this.store.get(id);
+    if (session.archived || this.closing) return { kind: "changed" };
+    if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
+    const request: { key: string; approval?: JavaApproval } = {
+      key: randomUUID(),
+    };
+    this.requests.set(id, request);
+    const review = async (
+      tree?: string,
+    ): Promise<JavaRunPreview | { kind: JavaRunFailure }> => {
+      try {
+        await assertOwner(session.cwd, session.repo);
+        const worktreeIdentity = javaWorktreeIdentity(session.cwd);
+        let selection: JavaRunOptions & Pick<JavaRunPreview, "path" | "gradle">;
+        let gradle: JavaApproval["gradle"];
+        let stillPresent: () => boolean;
+        if ("query" in selected) {
+          const target = await readGradleDebugTarget(
+            session.cwd,
+            selected.query,
+          );
+          if (!target || !tree) return { kind: "changed" };
+          selection = {
+            path: target.path,
+            version: target.version,
+            mode: "debug",
+            args: [],
+            breakpoints: [selected.query.line],
+            gradle: { ...target.preview, execution: randomUUID() },
+          };
+          gradle = {
+            query: selected.query,
+            buildRoot: target.buildRoot,
+            moduleVersion: target.moduleVersion,
+            tree,
+          };
+          stillPresent = target.stillPresent;
+        } else {
+          const { options, path } = selected;
+          const source = await readJavaRunSource(
+            session.cwd,
+            path,
+            options.version,
+          );
+          selection = {
+            ...options,
+            path,
+            breakpoints: [...new Set(options.breakpoints)].sort(
+              (a, b) => a - b,
+            ),
+          };
+          stillPresent = () => javaSourceStillPresent(source);
+        }
+        const runtime = javaRuntime();
+        if (!runtime) return { kind: "jdk" };
+        const latest = this.store.get(id);
+        if (
+          this.requests.get(id) !== request ||
+          this.closing ||
+          latest.archived ||
+          latest.cwd !== session.cwd ||
+          latest.repo !== session.repo ||
+          javaWorktreeIdentity(session.cwd) !== worktreeIdentity ||
+          !stillPresent()
+        )
+          return { kind: "changed" };
+        if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
+        const preview: JavaRunPreview = {
+          ...selection,
+          approval: request.key,
+          executable: runtime.executable,
+          jdk: runtime.version,
+          cwd: session.cwd,
+        };
+        request.approval = {
+          preview,
+          repository: session.repo,
+          worktreeIdentity,
+          runtimeIdentity: runtime.identity,
+          gradle,
+        };
+        return preview;
+      } catch {
+        return { kind: "changed" };
+      } finally {
+        if (!request.approval && this.requests.get(id) === request)
+          this.requests.delete(id);
+      }
+    };
+    try {
+      return "query" in selected
+        ? await withSnapshot(session.cwd, session.repo, review)
+        : await withWorktreeLock(session.cwd, review);
+    } catch {
+      if (this.requests.get(id) === request) this.requests.delete(id);
+      return { kind: "changed" };
+    }
+  }
+
   readonly api = {
     prepareJavaRun: async (
       id: string,
       path: string,
       options: JavaRunOptions,
-    ): Promise<JavaRunPreview | { kind: JavaRunFailure }> => {
+    ) => {
       const parsed = javaRunOptions.safeParse(options);
-      const session = this.store.get(id);
-      if (!parsed.success || session.archived || this.closing)
-        return { kind: "changed" };
-      if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
-      const request: { key: string; approval?: JavaApproval } = {
-        key: randomUUID(),
-      };
-      this.requests.set(id, request);
-      return withWorktreeLock(session.cwd, async () => {
-        try {
-          await assertOwner(session.cwd, session.repo);
-          const worktreeIdentity = javaWorktreeIdentity(session.cwd);
-          const source = await readJavaRunSource(
-            session.cwd,
-            path,
-            parsed.data.version,
-          );
-          const runtime = javaRuntime();
-          if (!runtime) return { kind: "jdk" };
-          const latest = this.store.get(id);
-          if (
-            this.requests.get(id) !== request ||
-            this.closing ||
-            latest.archived ||
-            latest.cwd !== session.cwd ||
-            latest.repo !== session.repo ||
-            javaWorktreeIdentity(session.cwd) !== worktreeIdentity ||
-            !javaSourceStillPresent(source)
-          )
-            return { kind: "changed" };
-          if (this.busy(id) || this.blocked(id)) return { kind: "busy" };
-          const preview = {
-            ...parsed.data,
-            breakpoints: [...new Set(parsed.data.breakpoints)].sort(
-              (a, b) => a - b,
-            ),
-            approval: request.key,
-            executable: runtime.executable,
-            jdk: runtime.version,
-            path,
-            cwd: session.cwd,
-          };
-          request.approval = {
-            preview,
-            repository: session.repo,
-            worktreeIdentity,
-            runtimeIdentity: runtime.identity,
-          };
-          return preview;
-        } catch {
-          return { kind: "changed" };
-        } finally {
-          if (!request.approval && this.requests.get(id) === request)
-            this.requests.delete(id);
-        }
-      });
+      if (!parsed.success) return { kind: "changed" } as const;
+      return this.prepare(id, { path, options: parsed.data });
+    },
+    prepareGradleTestDebug: async (id: string, query: GradleDebugQuery) => {
+      const parsed = gradleDebugQuery.safeParse(query);
+      if (process.platform !== "linux") return { kind: "gradle" } as const;
+      if (!parsed.success) return { kind: "changed" } as const;
+      return this.prepare(id, { query: parsed.data });
     },
     cancelJavaRunReview: (id: string, approval: string) => {
       if (this.requests.get(id)?.key === approval) this.requests.delete(id);
@@ -323,7 +446,7 @@ export class JavaRuns {
       if (!approval || approval.preview.approval !== approvalId) return false;
       this.requests.delete(id);
       const session = this.store.get(id);
-      const { path, mode, breakpoints } = approval.preview;
+      const { path, mode, breakpoints, gradle } = approval.preview;
       if (
         advanceJavaRun(
           "review",
@@ -339,7 +462,7 @@ export class JavaRuns {
       const run: JavaRun = {
         session: id,
         state: {
-          id: randomUUID(),
+          id: gradle?.execution ?? randomUUID(),
           path,
           mode,
           phase: "compiling",
@@ -347,6 +470,12 @@ export class JavaRuns {
           stderr: "",
           clipped: false,
           breakpoints: breakpoints.map((line) => ({ line, bound: false })),
+          ...(gradle && {
+            gradle: {
+              task: gradle.task,
+              test: gradle.className + "." + gradle.method,
+            },
+          }),
         },
       };
       this.runs.set(id, run);
@@ -396,7 +525,8 @@ export class JavaRuns {
         !run ||
         run.state.id !== execution ||
         run.state.phase !== "paused" ||
-        run.state.pause?.id !== pause
+        run.state.pause?.id !== pause ||
+        (run.state.gradle && action !== "continue")
       )
         return false;
       if (!run.process?.move(action)) return false;
