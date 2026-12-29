@@ -107,7 +107,7 @@ grove open --line 42 --column 3 -- 'src/請求 明細.ts'
 
 セッション作成が途中で止まった場合は、新規セッション画面から[作業ツリーを復旧](docs/git.md#セッション作成が中断されたとき)できる。実行結果を保存できないときは、空き容量や権限を確認して **保存を再試行** を選ぶ。依頼は再送されない。未保存の結果はプロセス内にあるため、保存が終わるまで強制終了しない。
 
-レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。
+レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。**Flyway** では、[指定した SQL フォルダーの移行ファイルの差分と版の衝突](docs/flyway.md#移行ファイルの差分を確認する)を確認できます。
 
 「ビルド・テスト」の **カバレッジレポート** で、[LCOV の未実行行](docs/lcov.md)や [JaCoCo XML の未実行行、部分実行行、分岐](docs/jacoco.md)を確認できます。
 **XML テストレポート** では、作業ツリーに生成された JUnit と TestNG の結果を開き、失敗や例外を確認できます。[XML レポートの読み込み方](docs/junit-report.md)
@@ -220,6 +220,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - `.class` や `.jar` を開き、[Java とバイトコードを表示](docs/java.md#クラスファイルと-jar-の-java-表示)できます。Java 表示には利用者が用意した Vineflower 1.12.0 を使います。
 - **Kafka トピック**では、保存した Java ファイルのトピック名から、同じソースルートの送信・受信候補を開けます。[Spring Kafka の送受信箇所を探す](docs/java.md#spring-kafka-の送信受信箇所へ移動する)
 - 保存した単一の Java ソースは、エディターの **Java** から起動できます。停止点で実行を止め、コールスタックとローカル変数を確認できます。[Java の実行とデバッグ](docs/java.md#保存した-java-ソースを実行する)
+- **ビルド・テスト** の **XML テストレポート** から、[失敗した Gradle の Java テストを1件選んでデバッグ](docs/java.md#失敗した-gradle-の-java-テストをデバッグする)できます。
 - Kotlin の編集中に **Kotlin で検査** を選ぶと、`kotlinc` が未保存の本文を単体でコンパイルします。**問題** の指摘から行へ移動できます。[Kotlin/JVM の実行条件](docs/kotlin.md) **構文検索** では、[未保存の本文から同じ構造の式を探せます](docs/kotlin.md#現在の-kotlin-ファイルで式を探す)。
 - `.ipynb` の **ノートブックを表示** から、[セルと JSON に含まれる出力](docs/editor.md#ノートブックを読む)を確認できます。
 - Markdown の **プレビュー** では、[Mermaid の図とソースを確認できます](docs/editor.md#markdown-の-mermaid-図を読む)。

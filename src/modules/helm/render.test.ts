@@ -161,27 +161,32 @@ process.stdout.write(JSON.stringify({
   },
 );
 
-it.skipIf(process.platform !== "linux")(
-  "出力が 8 MiB を超えたときは途中までのマニフェストを返さない",
-  async () => {
+it.skipIf(process.platform !== "linux").each([
+  [8 * 1024 * 1024, "rendered"],
+  [8 * 1024 * 1024 + 1, "limited"],
+] as const)(
+  "マニフェストを 8 MiB まで受け取り、超過時は本文を返さない（%i バイト）",
+  async (bytes, kind) => {
     const fixture = await mkdtemp(join(tmpdir(), "grove-helm-output-test-"));
     try {
       const bubblewrap = join(fixture, "fixture-bwrap");
       await writeFile(
         bubblewrap,
-        `#!${process.execPath}
-process.stdout.write(Buffer.alloc(8 * 1024 * 1024 + 1, "x"));
+        `#!/bin/sh
+printf '%${bytes}s' x
 `,
         { mode: 0o700 },
       );
-      expect(
-        await renderHelm(
-          { helm: "/fixture/helm", bubblewrap },
-          [],
-          request,
-          new AbortController().signal,
-        ),
-      ).toEqual({ kind: "limited" });
+      const result = await renderHelm(
+        { helm: "/fixture/helm", bubblewrap },
+        [],
+        request,
+        new AbortController().signal,
+      );
+      expect(result.kind).toBe(kind);
+      expect("manifest" in result ? result.manifest.length : undefined).toBe(
+        kind === "rendered" ? bytes : undefined,
+      );
     } finally {
       await rm(fixture, { recursive: true, force: true });
     }

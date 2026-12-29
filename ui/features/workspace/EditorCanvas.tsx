@@ -31,9 +31,11 @@ type Canvas = ReturnType<typeof useWorkspace>["canvas"];
 export function EditorCanvas({
   canvas,
   split,
+  gradleRevision = 0,
 }: {
   canvas: Canvas;
   split: boolean;
+  gradleRevision?: number;
 }) {
   const {
     id,
@@ -84,7 +86,7 @@ export function EditorCanvas({
     <JavaRunPanel
       key={`java:${id}`}
       session={id}
-      revision={javaRunRevision}
+      revision={javaRunRevision + gradleRevision}
       openLocation={(location, signal) =>
         canvas.openWorktreeLocation(location, undefined, signal)
       }

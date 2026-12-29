@@ -49,7 +49,7 @@ export const flywayCallbackEvents = [
 ];
 
 const MAX_FILENAME_BYTES = 255;
-const versionPattern = /^\d+(?:[._]\d+)*$/u;
+export const numericFlywayVersion = /^\d+(?:[._]\d+)*$/u;
 const invalidFilenameCharacter = /[<>:"/\\|?*\p{Cc}\p{Cs}]/u;
 const filenamePart = z.string().max(MAX_FILENAME_BYTES);
 const common = z.strictObject({
@@ -72,7 +72,7 @@ export const flywaySqlRequest = z.discriminatedUnion("kind", [
 
 export type FlywaySqlRequest = z.infer<typeof flywaySqlRequest>;
 
-function normalizedVersion(version: string) {
+export function normalizedVersion(version: string) {
   return version
     .split(/[._]/u)
     .map((part) => part.replace(/^0+(?=\d)/u, ""))
@@ -116,7 +116,7 @@ export function flywaySqlName(request: FlywaySqlRequest) {
   )
     return;
   const version = kind === "versioned" ? request.version : "";
-  if (kind === "versioned" && !versionPattern.test(version)) return;
+  if (kind === "versioned" && !numericFlywayVersion.test(version)) return;
   const prefix = kind === "callback" ? request.event : naming.prefix;
   const body =
     kind === "callback" && !description
@@ -142,7 +142,7 @@ export function flywaySqlName(request: FlywaySqlRequest) {
       const existingVersion = split < 0 ? found : found.slice(0, split);
       if (kind === "versioned")
         return (
-          versionPattern.test(existingVersion) &&
+          numericFlywayVersion.test(existingVersion) &&
           normalizedVersion(existingVersion) === expectedVersion
         );
       const existingTitle =

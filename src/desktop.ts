@@ -191,6 +191,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
         key === "compareJobs" ||
         key === "previewTaskRerun" ||
         key === "previewGradleDependencies" ||
+        key === "prepareGradleTestDebug" ||
         key === "forkSession" ||
         key === "applyCherryPick" ||
         key === "previewCherryPick" ||

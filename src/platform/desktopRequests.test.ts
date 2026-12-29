@@ -526,6 +526,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
       sessionId,
     ],
+    prepareGradleTestDebug: [
+      sessionId,
+      {
+        report: "../other/build/test-results/test/TEST-demo.Test.xml",
+        reportVersion: "a".repeat(64),
+        className: "demo.Test",
+        method: "test",
+        line: 4,
+      },
+    ],
     prepareJavaRun: [
       sessionId,
       "Example.java",
@@ -565,6 +575,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "bb5b80b9-eedd-46b7-a3af-1a742720f405",
     ],
     cancelKustomize: [sessionId, "not-a-request"],
+    compareFlywayMigrations: [
+      sessionId,
+      { base: comment.base, roots: ["db", "../outside"] },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelFlywayMigrationReview: [sessionId, "not-a-request"],
     gitStagedChanges: [sessionId, "not-a-request"],
     gitStagedFile: [
       sessionId,

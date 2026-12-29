@@ -22,6 +22,7 @@ export function RunTasks({
   quint,
   busy,
   done,
+  gradleStarted,
 }: {
   id: string;
   repo: string;
@@ -29,6 +30,7 @@ export function RunTasks({
   quint?: QuintWorkspace;
   busy: boolean;
   done: () => void;
+  gradleStarted?: (close: boolean) => void;
 }) {
   const active = useDialogLifetime();
   const [jobs, setJobs] = useState<Job[]>(),
@@ -66,7 +68,11 @@ export function RunTasks({
     <section className="dialog run-tasks max-w-[calc(100vw-1.5rem)]">
       <h3>{tr("ビルド・テスト", "Build and test")}</h3>
       <CoverageReport key={id} id={id} />
-      <XmlTestReport key={`xml-report-${id}`} id={id} />
+      <XmlTestReport
+        key={`xml-report-${id}`}
+        id={id}
+        gradle={gradleStarted && { busy, started: gradleStarted }}
+      />
       <JavaTracePaste key={`java-trace-${id}`} session={id} />
       <PnpmAuditReport key={`pnpm-audit-${id}`} id={id} />
       <SarifReport key={`sarif-${id}`} id={id} points={points} />

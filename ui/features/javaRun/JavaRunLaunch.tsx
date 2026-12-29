@@ -54,6 +54,16 @@ export function javaRunMessage(kind: JavaRunFailure) {
         "Java の実行結果を受け取れませんでした。標準エラーを確認してください。",
         "Could not receive the Java execution result. Check standard error.",
       );
+    case "gradle":
+      return tr(
+        "Gradle のテスト JVM に接続できませんでした。出力を確認してください。",
+        "Could not connect to the Gradle test JVM. Check the output.",
+      );
+    case "breakpoint":
+      return tr(
+        "選んだメソッドの指定行で停止しませんでした。ソースとテスト結果を確認してください。",
+        "The selected method did not reach the requested line. Check the source and test results.",
+      );
     case "cleanup":
       return tr(
         "Java と同じプロセスグループの終了を確認できませんでした。終了を再確認してください。",
