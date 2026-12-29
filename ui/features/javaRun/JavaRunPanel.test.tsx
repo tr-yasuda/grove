@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { JavaRunState } from "../../../src/modules/java/runContract.ts";
 import { deferred } from "../../../test/deferred.ts";
@@ -375,4 +376,451 @@ it("例外停止時に停止を依頼しても再開と同時に送らず、停�
     "pause-1",
     "continue",
   );
+});
+
+const pausedWithOrder = {
+  ...initial,
+  mode: "debug",
+  phase: "paused",
+  pause: {
+    id: "pause-with-order",
+    frames: [
+      {
+        index: 0,
+        method: "Report.main",
+        source: "Report.java",
+        line: 7,
+        variables: [{ name: "order", value: "Report @732", reference: 1 }],
+      },
+      {
+        index: 1,
+        method: "Report.helper",
+        source: "Report.java",
+        line: 11,
+        variables: [{ name: "counter", value: "24" }],
+      },
+    ],
+  },
+} satisfies JavaRunState;
+
+it("停止中のローカル変数を開くと、その停止のインスタンスフィールドを表示する", async () => {
+  const invoke = vi.fn(async (operation: string) => {
+    if (operation === "javaRunState") return pausedWithOrder;
+    if (operation === "inspectJavaRunValue")
+      return {
+        kind: "values",
+        values: [{ name: "quantity", value: "42", declaringType: "Report" }],
+      };
+    throw Error(`予期しない要求 ${operation}`);
+  });
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(invoke).toHaveBeenCalledWith(
+    "inspectJavaRunValue",
+    session,
+    "java-1",
+    pausedWithOrder.pause.id,
+    1,
+    0,
+  );
+  const variables = within(
+    panel().getByRole("region", { name: "ローカル変数" }),
+  );
+  expect(variables.getByText("quantity")).toBeTruthy();
+  expect(variables.getByText("Report")).toBeTruthy();
+  expect(variables.getByText("42")).toBeTruthy();
+});
+
+it("変数の展開中に再開すると、前の停止の応答を表示しない", async () => {
+  const late = deferred<unknown>();
+  const move = deferred<boolean>();
+  let state: JavaRunState = pausedWithOrder;
+  vi.stubGlobal("grove", {
+    invoke: async (method: string) => {
+      if (method === "javaRunState") return state;
+      if (method === "inspectJavaRunValue") return late.promise;
+      if (method === "moveJavaRun") return move.promise;
+      throw Error(`予期しない要求 ${method}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByText("値を読み取り中…")).toBeTruthy();
+  await act(async () => fireEvent.click(button("再開")));
+  late.resolve({
+    kind: "values",
+    values: [{ name: "古い数量", value: "999" }],
+  });
+  await act(async () => {});
+  expect(panel().queryByText("古い数量")).toBeNull();
+  move.resolve(true);
+  state = {
+    ...pausedWithOrder,
+    pause: { ...pausedWithOrder.pause, id: "new-pause" },
+  };
+  await readAgain();
+  expect(button("order を展開").getAttribute("aria-expanded")).toBe("false");
+  expect(panel().queryByText("古い数量")).toBeNull();
+});
+
+it("フレームを選び直すと、以前のフレームの遅い応答と展開状態を表示しない", async () => {
+  const late = deferred<unknown>();
+  vi.stubGlobal("grove", {
+    invoke: async (method: string) => {
+      if (method === "javaRunState") return pausedWithOrder;
+      if (method === "inspectJavaRunValue") return late.promise;
+      throw Error(`予期しない要求 ${method}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  await act(async () => fireEvent.click(button(/Report.helper/)));
+  late.resolve({
+    kind: "values",
+    values: [{ name: "古い数量", value: "999" }],
+  });
+  await act(async () => {});
+  expect(panel().getByText("counter")).toBeTruthy();
+  expect(panel().queryByText("古い数量")).toBeNull();
+  await act(async () => fireEvent.click(button(/Report.main/)));
+  expect(button("order を展開").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("ページを移動しても同じ要素の循環を判別し、参照の上限を表示する", async () => {
+  const inspect = vi.fn(async (offset: number) =>
+    offset === 0
+      ? {
+          kind: "values",
+          values: [{ name: "self", value: "Report @732", reference: 1 }],
+          nextOffset: 24,
+        }
+      : {
+          kind: "values",
+          values: [
+            { name: "[24]", value: "Report @999", referenceLimited: true },
+          ],
+          previousOffset: 0,
+        },
+  );
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string, ...args: unknown[]) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect(Number(args[4]));
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByText("循環参照")).toBeTruthy();
+  expect(panel().queryByRole("button", { name: "self を展開" })).toBeNull();
+  const next = button("次の範囲");
+  next.focus();
+  await act(async () => fireEvent.click(next));
+  expect(inspect.mock.calls).toEqual([[0], [24]]);
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(next);
+  expect(panel().getByText("[24]")).toBeTruthy();
+  expect(panel().getByText("表示できる参照数の上限に達しました")).toBeTruthy();
+  await act(async () => fireEvent.click(button("前の範囲")));
+  expect(inspect.mock.calls).toEqual([[0], [24], [0]]);
+  expect(panel().getByText("self")).toBeTruthy();
+});
+
+it("応答の失敗と空の値を区別し、閉じて再び開くと読み直す", async () => {
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce({ kind: "busy" })
+    .mockRejectedValueOnce(Error("IPC closed"))
+    .mockResolvedValueOnce({ kind: "values", values: [] });
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect();
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByRole("alert").textContent).toMatch(/別の値を読み取り中/);
+  await act(async () => fireEvent.click(button("order を折りたたむ")));
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByRole("alert").textContent).toMatch(
+    /値を取得できませんでした/,
+  );
+  await act(async () => fireEvent.click(button("order を折りたたむ")));
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(
+    panel().getByText("表示できるフィールドや要素はありません。"),
+  ).toBeTruthy();
+  expect(inspect).toHaveBeenCalledTimes(3);
+});
+
+it.each(["再開", "停止"])(
+  "%sの要求が失敗すると、展開した値とページ位置を維持する",
+  async (action) => {
+    const inspect = vi.fn(async (offset: number) =>
+      offset === 0
+        ? {
+            kind: "values",
+            values: [{ name: "[0]", value: "最初の値" }],
+            nextOffset: 24,
+          }
+        : {
+            kind: "values",
+            values: [{ name: "[24]", value: "次の範囲の値" }],
+            previousOffset: 0,
+          },
+    );
+    const actionResult = deferred<boolean>();
+    vi.stubGlobal("grove", {
+      invoke: async (operation: string, ...args: unknown[]) => {
+        if (operation === "javaRunState") return pausedWithOrder;
+        if (operation === "inspectJavaRunValue")
+          return inspect(Number(args[4]));
+        if (operation === "moveJavaRun" || operation === "stopJavaRun")
+          return actionResult.promise;
+        throw Error(`予期しない要求 ${operation}`);
+      },
+    });
+    render(
+      <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+    );
+    await act(async () => {});
+    await act(async () => fireEvent.click(button("order を展開")));
+    await act(async () => fireEvent.click(button("次の範囲")));
+    expect(panel().getByText("次の範囲の値")).toBeTruthy();
+    await act(async () => fireEvent.click(button(action)));
+    expect(panel().queryByRole("region", { name: "ローカル変数" })).toBeNull();
+    await act(async () => actionResult.resolve(false));
+    expect(panel().getByRole("alert")).toBeTruthy();
+    expect(button("order を折りたたむ").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(panel().getByText("次の範囲の値")).toBeTruthy();
+    expect(button("次の範囲").getAttribute("aria-disabled")).toBe("true");
+    expect(inspect.mock.calls).toEqual([[0], [24]]);
+  },
+);
+
+it("3ページ目の取得に失敗したときは同じ範囲を再試行でき、前の範囲にも戻れる", async () => {
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce({
+      kind: "values",
+      values: [{ name: "[0]", value: "first" }],
+      nextOffset: 24,
+    })
+    .mockResolvedValueOnce({
+      kind: "values",
+      values: [{ name: "[24]", value: "second" }],
+      nextOffset: 48,
+    })
+    .mockResolvedValueOnce({ kind: "unavailable" })
+    .mockResolvedValueOnce({
+      kind: "values",
+      values: [{ name: "[48]", value: "third" }],
+    })
+    .mockResolvedValueOnce({
+      kind: "values",
+      values: [{ name: "[24]", value: "second" }],
+      nextOffset: 48,
+    })
+    .mockResolvedValueOnce({ kind: "unavailable" })
+    .mockResolvedValueOnce({
+      kind: "values",
+      values: [{ name: "[24]", value: "second" }],
+      nextOffset: 48,
+    });
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string, ...args: unknown[]) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect(args[4]);
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  await act(async () => fireEvent.click(button("次の範囲")));
+  await act(async () => fireEvent.click(button("次の範囲")));
+  expect(panel().getByRole("alert")).toBeTruthy();
+  expect(button("前の範囲").getAttribute("aria-disabled")).toBe("false");
+  await act(async () => fireEvent.click(button("もう一度読み取る")));
+  expect(panel().getByText("third")).toBeTruthy();
+  await act(async () => fireEvent.click(button("前の範囲")));
+  await act(async () => fireEvent.click(button("次の範囲")));
+  expect(panel().getByRole("alert")).toBeTruthy();
+  await act(async () => fireEvent.click(button("前の範囲")));
+  expect(panel().getByText("second")).toBeTruthy();
+  expect(inspect.mock.calls).toEqual([[0], [24], [48], [48], [24], [48], [24]]);
+});
+
+it("12段展開すると、それより深い参照は表示だけに留める", async () => {
+  const inspect = vi.fn(async (reference: number) => ({
+    kind: "values",
+    values: [
+      { name: `level${reference}`, value: "Report", reference: reference + 1 },
+    ],
+  }));
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string, ...args: unknown[]) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect(Number(args[3]));
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  for (let depth = 1; depth < 12; depth++)
+    await act(async () => fireEvent.click(button(`level${depth} を展開`)));
+  expect(inspect).toHaveBeenCalledTimes(12);
+  expect(panel().getByText("level12")).toBeTruthy();
+  expect(panel().getByText("展開できる深さの上限に達しました")).toBeTruthy();
+  expect(panel().queryByRole("button", { name: "level12 を展開" })).toBeNull();
+});
+
+it("JVM の再開確認が届いてから実行中と表示する", async () => {
+  let state: JavaRunState = pausedWithOrder;
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string) => {
+      if (operation === "javaRunState") return state;
+      if (operation === "moveJavaRun") {
+        state = { ...initial, mode: "debug", resuming: true };
+        return true;
+      }
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("再開")));
+  await readAgain();
+  expect(panel().getByText("再開処理中")).toBeTruthy();
+  expect(panel().queryByRole("region", { name: "ローカル変数" })).toBeNull();
+  state = { ...initial, mode: "debug" };
+  await readAgain();
+  expect(panel().getByText("実行中")).toBeTruthy();
+});
+
+it("Enter で再試行すると読み取り中と失敗時にボタンへ留まり、成功時も選択位置を保つ", async () => {
+  vi.useRealTimers();
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  const third = deferred<unknown>();
+  const failure = { kind: "unavailable" };
+  const success = {
+    kind: "values",
+    values: [{ name: "quantity", value: "42" }],
+  };
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce(failure)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce(failure)
+    .mockReturnValueOnce(third.promise);
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect();
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  const user = userEvent.setup();
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+
+  const retry = button("もう一度読み取る");
+  retry.focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => first.resolve(failure));
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-disabled")).toBe("false");
+
+  await user.keyboard("{Enter}");
+  const collapse = button("order を折りたたむ");
+  await act(async () => second.resolve(success));
+  expect(document.activeElement).toBe(collapse);
+  expect(panel().getByText("quantity")).toBeTruthy();
+  await act(async () => fireEvent.click(collapse));
+  await act(async () => fireEvent.click(button("order を展開")));
+
+  button("もう一度読み取る").focus();
+  await user.keyboard("{Enter}");
+  const resume = button("再開");
+  const returnedToExpander = vi.fn();
+  button("order を折りたたむ").addEventListener("focus", returnedToExpander);
+  resume.focus();
+  await act(async () => third.resolve(success));
+  expect(document.activeElement).toBe(resume);
+  expect(returnedToExpander).not.toHaveBeenCalled();
+});
+
+it("宣言元の長い名前を持つ同名フィールドを読み上げ名で区別する", async () => {
+  const qualified = "p".repeat(217);
+  const child = `${qualified}…p.Example [#117]`;
+  const parent = `${qualified}…p.Parent [#121]`;
+  const inspect = vi.fn(async (reference: number) => ({
+    kind: "values",
+    values:
+      reference === 1
+        ? [
+            {
+              name: "value",
+              value: "java.lang.Object @422",
+              reference: 2,
+              declaringType: child,
+            },
+            {
+              name: "value",
+              value: "java.lang.Object @424",
+              reference: 3,
+              declaringType: parent,
+            },
+          ]
+        : [],
+  }));
+  vi.stubGlobal("grove", {
+    invoke: async (operation: string, ...args: unknown[]) => {
+      if (operation === "javaRunState") return pausedWithOrder;
+      if (operation === "inspectJavaRunValue") return inspect(Number(args[3]));
+      throw Error(`予期しない要求 ${operation}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(button(`value (${child}) を展開`)).toBeTruthy();
+  await act(async () => fireEvent.click(button(`value (${parent}) を展開`)));
+  expect(inspect.mock.calls).toEqual([[1], [3]]);
 });
