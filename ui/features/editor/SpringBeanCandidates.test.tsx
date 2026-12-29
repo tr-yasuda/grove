@@ -230,7 +230,10 @@ it("移動が拒否された候補は再検索まで選べない", async () => {
 
 const searchResults = [
   [{ kind: "no-injection" }, /カーソルを置いて再検索/],
-  [{ kind: "unresolved" }, /型や注釈を Java ソースから確定できません/],
+  [
+    { kind: "unresolved" },
+    /検索範囲の Java ソースから型や注釈を確定できません/,
+  ],
   [{ kind: "unsupported" }, /型または注釈指定には対応していません/],
   [{ kind: "syntax" }, /構文エラーがあります/],
   [{ kind: "sourceChanged" }, /変更を再読み込み/],
