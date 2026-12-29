@@ -435,6 +435,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       crypto.randomUUID(),
       { path: "../CustomerRepository.java", source: "" },
     ],
+    searchJakartaFindFields: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../InvoiceRepository.java", source: "" },
+    ],
     cancelJpaInspection: ["invalid"],
     findCustomElementRegistrations: [
       sessionId,
@@ -799,6 +804,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     springBeanCandidates: invalidPath,
+    searchJakartaFindFields: invalidPath,
     searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,
     prepareJshint: invalidPath,

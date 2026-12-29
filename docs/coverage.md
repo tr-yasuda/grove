@@ -64,7 +64,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.app.servers.integration   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.el                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.extensions                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.javaee.jakarta.data              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.jakarta.data              | 中核・部分対応 | [@Find の引数からフィールドへ移動](java.md)          |
 | com.intellij.javaee.jpa                       | 中核・部分対応 | Java と XML の JPA 宣言を一覧から開く                |
 | com.intellij.javaee.reverseEngineering        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
