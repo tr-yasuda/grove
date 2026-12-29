@@ -47,6 +47,7 @@ import {
   History,
   Pencil,
   Save,
+  Search,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
@@ -64,6 +65,7 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
+import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -77,6 +79,7 @@ import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
+import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
@@ -84,6 +87,10 @@ import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
+import {
+  KotlinCodePatternPanel,
+  kotlinCodePatternLabel,
+} from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { usePrettierFormat } from "./PrettierFormat.tsx";
@@ -258,6 +265,8 @@ export function FileEditor(props: FileEditorProps) {
   const codePatternPanelId = useId();
   const [codePatternOpen, setCodePatternOpen] = useState(false);
   const [jsonPathOpen, setJsonPathOpen] = useState(false);
+  const [kotlinCodePatternOpen, setKotlinCodePatternOpen] = useState(false);
+  const isKotlinSource = path.endsWith(".kt");
   const [notebookOpen, setNotebookOpen] = useState(false);
   const isNotebook = /\.ipynb$/i.test(path);
   const isJsonFile = /\.json$/i.test(path);
@@ -385,6 +394,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const springKafka = useSpringKafkaTopics(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const fxml = useFxmlReferences(
     props.session,
@@ -1277,6 +1294,16 @@ export function FileEditor(props: FileEditorProps) {
           </button>
         )}
         {fxml.toolbar}
+        {javaCodePatternAvailable && editable && !waitingForDraft && (
+          <JavaBundleReference
+            session={props.session}
+            path={path}
+            saved={after}
+            dirty={dirty}
+            pane={editing}
+            openLocation={props.openLocation}
+          />
+        )}
         {lang === "xml" && (
           <button
             className={editorAction}
@@ -1329,6 +1356,21 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
             {tools.toolbar}
+            {isKotlinSource && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-expanded={kotlinCodePatternOpen}
+                disabled={waitingForDraft}
+                onClick={() => {
+                  if (kotlinCodePatternOpen) editing.current?.focus();
+                  setKotlinCodePatternOpen(!kotlinCodePatternOpen);
+                }}
+              >
+                <Search size={14} aria-hidden="true" />
+                {kotlinCodePatternLabel}
+              </button>
+            )}
             {!checkingDraft && (
               <>
                 {formatting.toolbar}
@@ -1406,6 +1448,7 @@ export function FileEditor(props: FileEditorProps) {
                 />
               )}
             {springMvc.toolbar}
+            {springKafka.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
             {thymeleaf.toolbar}
@@ -1427,6 +1470,19 @@ export function FileEditor(props: FileEditorProps) {
         )}
       </div>
 
+      {editable &&
+        isKotlinSource &&
+        kotlinCodePatternOpen &&
+        !waitingForDraft && (
+          <KotlinCodePatternPanel
+            sessionId={props.session}
+            editorRef={editing}
+            close={() => {
+              setKotlinCodePatternOpen(false);
+              editing.current?.focus();
+            }}
+          />
+        )}
       {editMacros.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>
@@ -1655,6 +1711,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {springMvc.panel}
+      {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
           key={JSON.stringify([props.session, path])}

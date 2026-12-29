@@ -6,6 +6,7 @@ import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
 import { searchTodos, type TodoSearchFilters } from "./searchTodos.ts";
 import {
+  fileTextVersion,
   readWorktreeLocation,
   type WorktreeLocation,
 } from "../editor/location.ts";
@@ -45,6 +46,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
 import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
@@ -69,8 +71,13 @@ import {
   readSymbolSource,
   type SymbolSourceVersion,
 } from "../editor/symbolSourceFiles.ts";
+import { javaBundleReferenceApi } from "../resourceBundles/javaReference.ts";
 import { resourceBundleReport } from "../resourceBundles/report.ts";
-import type { BundleRequest } from "../resourceBundles/contracts.ts";
+import type {
+  BundleIssue,
+  BundleReport,
+  BundleRequest,
+} from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 import { lookupWebpackImport } from "../webpack/lookup.ts";
 import type {
@@ -163,6 +170,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const javaBinary = javaBinaryApi(queuedRead);
+  const bundleReference = javaBundleReferenceApi(queuedRead);
   const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
     queuedRead,
@@ -195,6 +203,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   function cancelEditorScans() {
     kustomize.cancelAll();
     helmReview.cancelAll();
+    bundleReference.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
   }
@@ -205,6 +214,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ...pendingEditorScans,
       kustomize.shutdown(),
       helmReview.shutdown(),
+      bundleReference.shutdown(),
     ]);
   }
   const api = {
@@ -265,8 +275,21 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       indentation(await ownedCwd(id), path),
     sqliteSnapshot: (id: string, path: string) =>
       queuedRead(id, (cwd) => sqliteSnapshot(cwd, path)),
+    ...bundleReference.api,
     resourceBundle: (id: string, request: BundleRequest) =>
-      queuedRead(id, async (cwd) => {
+      queuedRead<BundleReport | BundleIssue>(id, async (cwd) => {
+        if (request.reference) {
+          if (request.root !== undefined || request.review)
+            throw Error(
+              "Java の翻訳参照は保存済みの基準バンドルから確認してください。",
+            );
+          const { path, version } = request.reference.sourceFile;
+          const source = await git
+            .read(cwd, path, MAX_JAVA_BUNDLE_SOURCE_BYTES)
+            .catch(() => undefined);
+          if (source === undefined || fileTextVersion(source) !== version)
+            return { issue: "source-changed", path };
+        }
         if (request.review) {
           const sessionStart = store.get(id).base;
           for (const rev of new Set([

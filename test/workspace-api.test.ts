@@ -673,3 +673,34 @@ it("別セッションの型宣言は保存待ちの作業ツリーと混ざら�
     content: 'export declare const version: "1.0.0";',
   });
 });
+
+it("翻訳キーは保存済みの Java 参照と組にし、外部変更や削除後に古い定義を表示しない", async (context) => {
+  const path = "labels.properties";
+  const java = "Labels.java";
+  const source =
+    'class Labels { String title = java.util.ResourceBundle.getBundle("labels").getString("title"); }';
+  const {
+    api,
+    session: { id, cwd, base },
+  } = await checkout(context, {
+    [java]: source,
+    [path]: "title=Welcome\nother=Other\n",
+  });
+  const reference = {
+    key: "title",
+    sourceFile: { path: java, version: fileTextVersion(source) },
+  };
+  const request = { path, reference };
+  await expect(api.resourceBundle(id, request)).resolves.toMatchObject({
+    rows: [{ key: "title", base: { value: "Welcome" } }],
+  });
+  for (const choice of [{ root: path }, { review: { base, target: base } }])
+    await expect(
+      api.resourceBundle(id, { ...request, ...choice }),
+    ).rejects.toThrow(errorWithMessage("保存済みの基準バンドル"));
+  const changed = { issue: "source-changed", path: java };
+  writeFileSync(join(cwd, java), source.replace('"title"', '"other"'));
+  await expect(api.resourceBundle(id, request)).resolves.toEqual(changed);
+  renameSync(join(cwd, java), join(cwd, "Moved.java"));
+  await expect(api.resourceBundle(id, request)).resolves.toEqual(changed);
+});
