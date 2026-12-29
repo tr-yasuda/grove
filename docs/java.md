@@ -34,6 +34,16 @@ Grove は一時ディレクトリで固定の解析プログラムを起動し�
 
 Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 17 以降の `java` と `jdk.compiler` が必要です。ファイル構造を取得できる Java の言語サーバーに接続している場合は、その構造を表示します。構文エラーで一覧が出ない場合は、本文を修正すると再解析します。入力は 512 KiB までです。利用できる宣言の位置は、起動した JDK の構文解析で決まります。依存ライブラリーの型解決や、メソッド内のローカル変数・ローカルクラスの表示は行いません。
 
+## Spring Kafka の送信・受信箇所へ移動する
+
+1. `src/main/java` または `src/test/java` から送信側か受信側の Java ファイルを開き、編集中なら保存します。**Kafka トピック**を押すと、Grove は同じソースルートを調べます。
+2. **このファイルの送受信**でトピックと行を選びます。Grove は `KafkaTemplate.send("orders.created", value)` と `@KafkaListener(topics = "orders.created")`、または `topics = {"orders.created", "orders.cancelled"}` のような指定をトピックごとに照合します。
+3. 表示された候補を相対パスと行・列で確認して選ぶと、トピックの記述位置へ移動します。検索後に Java ファイルが変わった場合は移動を止めます。外部で編集中のファイルを変更した場合は **変更を再読み込み** を押し、**再検索**してください。
+
+JDK 17 以降の `java` と `jdk.compiler` が必要です。`src/main/java` と `src/test/java` は個別に検索します。対象は同じ作業ツリーの同じルートにあり、Git が認識する Java ソースです。Grove は組み込みの Spring Kafka API シグネチャを使い、先頭引数がトピックの `KafkaTemplate.send` と直接の `@KafkaListener(topics = …)` を調べます。`KafkaOperations`、外部の `RoutingKafkaTemplate`、既定のトピックを使う `sendDefault`、ヘッダーやレコードでトピックを渡す呼び出しは検索対象外です。変数・定数参照・式、プロパティのプレースホルダ、SpEL、`topicPattern`、`topicPartitions` からトピック名を決められない箇所は未解決と表示します。
+
+親の型や呼び出しの引数の型が解決できない箇所は、候補に含まれない場合があります。1 ファイル 512 KiB、検索範囲全体で 1,024 ファイルまたは 16 MiB が上限です。依存ライブラリーの版や、実行時のプロデューサーとリスナーの設定は確認できません。同じトピック名でも、別の Kafka クラスターに接続していると配送されません。[Spring Kafka の送信 API](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html) · [KafkaListener の設定](https://docs.spring.io/spring-kafka/api/org/springframework/kafka/annotation/KafkaListener.html)
+
 ## Java の式を検索して選んだ箇所を置き換える
 
 1. `.java` を開いて **構文検索** を押し、検索式に `legacyLog($value$)` を入力して **検索** を押します。Grove は未保存の編集を含む現在のファイルを調べます。結果の行を押すと、該当箇所をエディターで選択します。
@@ -85,6 +95,17 @@ Grove は Java ファイルのディレクトリーから作業ツリーのル�
 ## テスト
 
 再実行には `pnpm exec vitest run test/java.test.ts` を使用します。テスト専用の固定コードでクラスファイルを生成し、静的初期化時に例外を投げるクラスも読み取れることを確認しています。JDK モジュールがない場合は、該当モジュールが必要なテストをスキップします。
+
+## Java のキー参照から翻訳を補う
+
+1. **ファイル** で保存済みの Java を開き、`ResourceBundle.getBundle("example.labels").getString("welcome")` の `"welcome"` にカーソルを置いて **翻訳の定義を探す** を押します。同じクラスで `private static final` なバンドルフィールドを `ResourceBundle.getBundle("example.labels")` で直接初期化している場合は、そのフィールドの `getString("welcome")` からも探せます。
+2. **翻訳差分** で **ロケール** を選びます。Grove は表示したリソースルートの `example/labels.properties` と同じフォルダーのロケールファイルを調べます。ファイル名と行番号を押すとその保存済みの定義を開きます。**空値** は空文字の明示定義です。別の候補が先に選ばれると表示された場合は、その候補のロケールを選んで定義を確認します。**候補から継承** や **訳なし・基準文を使用** が表示された場合も、選んだファイルにキーがあるか確認できます。
+3. **追記するキー** が表示されたら、**キーをコピー** を押し、ロケールファイルを開きます。キーの日本語や絵文字は Unicode エスケープでコピーされます。コピーしたキーを行の先頭に貼り付け、`=` の後ろに訳文を書いて **保存** を押します。末尾に追記する場合は、直前の行がバックスラッシュで続いていても新しいキーが連結されないよう、間に空行を一つ入れてください。Grove が編集できない ISO-8859-1 のファイルは、その文字コードを保てるエディターで編集し、Grove で **再読み込み** を押してください。ロケールファイル自体がない場合は、作業ツリーの該当フォルダーに用意し、**再読み込み** を押してください。
+4. Java に戻り、同じ参照から **翻訳の定義を探す** を押します。対象ロケールを選び、**明示定義** と訳文を確認します。外部で保存済みの Java や翻訳ファイルが変わって移動できなかったときは、変更を再読み込みして探し直してください。エディターで保存する前に外部で変更された場合、Grove は保存を拒否して編集中の本文を保持します。
+
+この操作には Grove の起動環境で JDK 17 以降の `java` と `jdk.compiler` が必要です。バンドル名とキーを文字列リテラルで指定し、引数一つの `getBundle` を使います。`ResourceBundle` は `import java.util.ResourceBundle;` で個別にインポートするか、完全修飾名で指定してください。Grove は Java ファイルを実行せず、javac で JDK のメソッドとフィールドを照合します。プロジェクトの依存関係は読み込みません。候補を表示できるのは参照元クラスの親型を javac が解決できる場合です。定数式や変数から名前を求める場合と、別クラスで初期化したフィールドは対象外です。
+
+`src/main/java` からは同じモジュールの `src/main/resources`、`src/test/java` からは `src/test/resources` を参照します。プレビューは選んだロケールの `.properties` 候補を示します。実行時にはクラス形式のバンドル、アプリケーションのクラスパス、既定ロケールなどでも値が変わるため、動作はアプリケーション側で確認してください。[JDK 21 のバンドル検索順](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ResourceBundle.html)
 
 ## リソースバンドルの翻訳を比較する
 

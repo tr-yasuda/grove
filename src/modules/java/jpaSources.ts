@@ -19,6 +19,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
+  purpose?: "kafkaTopics";
 };
 
 export type JpaSource = {

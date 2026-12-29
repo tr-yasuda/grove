@@ -27,14 +27,20 @@ import {
 } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
+import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
+import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
+import {
+  KOTLIN_PATTERN_MAX_QUERY_BYTES,
+  KOTLIN_PATTERN_MAX_SOURCE_BYTES,
+} from "../modules/kotlin/codePatternContract.ts";
 import {
   searchTextCursor,
   searchTextQuery,
@@ -273,6 +279,13 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  searchKotlinCodePattern: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().max(KOTLIN_PATTERN_MAX_SOURCE_BYTES),
+    z.string().max(KOTLIN_PATTERN_MAX_QUERY_BYTES),
+  ]),
+  cancelKotlinCodePattern: z.tuple([z.uuid()]),
   prepareVitePreview: sessionRequest,
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),
@@ -400,6 +413,13 @@ const requestSchemas = {
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
+  springKafkaTopics: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => path.endsWith(".java")),
+    z.uuid(),
+    z.string().max(MAX_KAFKA_SOURCE_BYTES),
+  ]),
+  cancelSpringKafkaTopics: z.tuple([sessionId, z.uuid()]),
   jpaDeclarations: z.tuple([
     z.uuid(),
     z.string().max(MAX_JPA_SOURCE_BYTES),
@@ -518,11 +538,31 @@ const requestSchemas = {
   cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
   readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
   restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  javaBundleReference: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      line: z.int().positive(),
+      column: z.int().positive(),
+    }),
+    z.uuid(),
+  ]),
+  cancelJavaBundleReference: z.tuple([sessionId, z.uuid()]),
   resourceBundle: z.tuple([
     sessionId,
     z.strictObject({
       path: checkoutPath,
       root: checkoutPath.optional(),
+      reference: z
+        .strictObject({
+          key: z.string().max(MAX_JAVA_BUNDLE_SOURCE_BYTES),
+          sourceFile: z.strictObject({
+            path: checkoutPath,
+            version: fileVersion,
+          }),
+        })
+        .optional(),
       locale: z
         .string()
         .regex(/^[A-Za-z0-9_-]+$/)
@@ -586,6 +626,7 @@ const requestSchemas = {
               .pipe(checkoutPath),
             directory: checkoutPath.optional(),
             version: fileVersion,
+            purpose: z.literal("kafkaTopics").optional(),
           })
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),

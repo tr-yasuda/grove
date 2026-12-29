@@ -337,6 +337,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Controller.java",
     ],
     cancelSpringMvcEndpoints: ["invalid"],
+    springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
       "ef1b9182-dba3-4c89-be11-b02980232ea9",
       "Test.java",
@@ -378,6 +380,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "private source",
     ],
     cancelKotlinCheck: [sessionId, "invalid request ID"],
+    searchKotlinCodePattern: [
+      sessionId,
+      "invalid request ID",
+      "val found = 1",
+      "1",
+    ],
+    cancelKotlinCodePattern: ["invalid request ID"],
     analyzeJfr: [sessionId, "../outside.jfr", "invalid request ID"],
     chooseJfr: [sessionId, "invalid request ID", "/outside.jfr"],
     cancelJfrAnalysis: [sessionId, "invalid request ID"],
@@ -450,6 +459,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { scope: "changed", marker: "all", filter: "one\ntwo" },
     ],
     cancelTextSearch: [sessionId, "missing request ID"],
+    javaBundleReference: [
+      sessionId,
+      { path: "../Messages.java", version: "c".repeat(64), line: 1, column: 1 },
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+    ],
+    cancelJavaBundleReference: [sessionId, "bad-token"],
     resourceBundle: [
       sessionId,
       { path: "messages.properties", root: "../messages.properties" },
@@ -629,6 +644,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
+    springKafkaTopics: invalidPath,
     prepareStylelint: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,
@@ -646,6 +662,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
     previewSymbolRename: invalidPath,
+    javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,
