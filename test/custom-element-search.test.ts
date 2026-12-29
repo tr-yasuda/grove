@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { findCustomElementRegistrations } from "../src/modules/editor/customElementSearch.ts";
+import { findCustomElementRegistrations } from "../src/modules/editor/htmlRegistrationSearch.ts";
 import {
   fileTextVersion,
   readWorktreeLocation,
