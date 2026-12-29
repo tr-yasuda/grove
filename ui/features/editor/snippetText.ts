@@ -1,6 +1,7 @@
 const NAME_CHARACTER = "[a-zA-Z0-9_]";
 const nameCharacter = new RegExp(NAME_CHARACTER);
 const nameSuffix = new RegExp(NAME_CHARACTER + "+$");
+const snippetField = /\{\{(0|[1-9][0-9]?(?::([^{}\r\n]*))?)\}\}/g;
 
 export const MAX_SNIPPET_NAME_LENGTH = 32;
 export const MAX_SNIPPET_BODY_LENGTH = 16_384;
@@ -35,12 +36,17 @@ function escapeSnippetText(text: string) {
 export function toMonacoSnippet(body: string) {
   let endOfField = 0;
   let snippet = "";
-  for (const field of body.matchAll(
-    /\{\{(0|[1-9][0-9]?(?::[^{}\r\n]*)?)\}\}/g,
-  )) {
+  for (const field of body.matchAll(snippetField)) {
     snippet += escapeSnippetText(body.slice(endOfField, field.index));
     snippet += "${" + escapeSnippetText(field[1]) + "}";
     endOfField = field.index + field[0].length;
   }
   return snippet + escapeSnippetText(body.slice(endOfField));
+}
+
+export function snippetExample(body: string) {
+  return body.replaceAll(
+    snippetField,
+    (_match, _field, initial?: string) => initial ?? "",
+  );
 }

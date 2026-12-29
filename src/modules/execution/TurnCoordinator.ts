@@ -29,7 +29,7 @@ import {
   TaskExitFailure,
 } from "../build/LocalJob.ts";
 import { KarmaResults } from "../build/karmaResults.ts";
-import type { GradleDependencyQuery } from "../build/gradleDependencies.ts";
+import type { GradleSelection } from "../build/gradleSelection.ts";
 import type {
   Store,
   Session,
@@ -124,7 +124,7 @@ export class TurnCoordinator {
     confirmations: string[] = [],
     startTree?: StartTree,
     moduleVersion?: string,
-    gradleDependency?: GradleDependencyQuery,
+    gradleSelection?: GradleSelection,
   ) {
     const rerunTree =
       typeof startTree === "object" && "rerunTree" in startTree
@@ -234,7 +234,7 @@ export class TurnCoordinator {
             this.notify(id);
           },
           moduleVersion,
-          gradleDependency,
+          gradleSelection,
           typeof startTree === "object" &&
             "karma" in startTree &&
             startTree.karma
@@ -549,7 +549,7 @@ export class TurnCoordinator {
       confirmations: string[] = [],
       startTree?: StartTree,
       moduleVersion?: string,
-      gradleDependency?: GradleDependencyQuery,
+      gradleSelection?: GradleSelection,
       submissionId?: string,
     ) => {
       if (
@@ -589,7 +589,7 @@ export class TurnCoordinator {
         confirmations,
         startTree,
         moduleVersion,
-        gradleDependency,
+        gradleSelection,
       )
         .catch((error) => {
           logSessionFailure(id, error);

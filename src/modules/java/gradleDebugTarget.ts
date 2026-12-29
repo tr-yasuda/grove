@@ -1,9 +1,7 @@
 import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import {
-  findGradleDependencyJob,
-  gradleFiles,
-} from "../build/gradleDependencies.ts";
+import { findGradleDependencyJob } from "../build/gradleDependencies.ts";
+import { gradleFiles } from "../build/gradleLauncher.ts";
 import {
   buildModuleVersion,
   parentDirectories,

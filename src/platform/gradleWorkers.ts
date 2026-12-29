@@ -127,10 +127,16 @@ export class GradleWorkers {
     return false;
   }
 
-  async drain() {
+  async drain(onRemainingWorkers: () => void) {
     clearInterval(this.poll);
+    const noticeAt = performance.now() + GRADLE_EXIT_SETTLE_MS;
+    let reported = false;
     this.sample();
     while (this.children.size) {
+      if (!reported && performance.now() >= noticeAt) {
+        reported = true;
+        onRemainingWorkers();
+      }
       await setTimeout(GRADLE_PROCESS_POLL_MS);
       this.sample();
     }

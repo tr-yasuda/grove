@@ -676,6 +676,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelReviewCoverage: [sessionId, "not-a-coverage-run"],
     previewGradleDependencies: [sessionId, { modulePath: "../outside" }],
     runGradleDependencies: [sessionId, "not-a-confirmation"],
+    previewGradleTask: [sessionId, { taskPath: ":app:verify\ud800" }],
+    runGradleTask: [sessionId, "not-a-confirmation"],
     cancelGradleConfirmation: [sessionId, "not-a-confirmation"],
     previewTaskRerun: [sessionId, 0],
     rerunTask: [sessionId, 1, "not-a-job", comment.base],

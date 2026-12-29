@@ -16,13 +16,13 @@ module JobResults {
     sameSession and hasKey and confirmedKey and idle
 
   type ConfirmationTrace = { live: bool, accepted: List[bool] }
-  pure def gradleStep(state: ConfirmationTrace, operation: str): ConfirmationTrace =
+  pure def gradleStep(state: ConfirmationTrace, operation: str, confirmedKind: str): ConfirmationTrace =
     if (Set("cancel", "reload", "replace").contains(operation)) state.with("live", false)
-    else if (operation == "run") { live: false, accepted: state.accepted.append(state.live) }
+    else if (operation == confirmedKind) { live: false, accepted: state.accepted.append(state.live) }
     else state.with("accepted", state.accepted.append(false))
 
-  pure def gradleAttempts(actions: List[str]): List[bool] =
-    actions.foldl({ live: true, accepted: List() }, (state, operation) => gradleStep(state, operation)).accepted
+  pure def gradleAttempts(confirmedKind: str, actions: List[str]): List[bool] =
+    actions.foldl({ live: true, accepted: List() }, (state, operation) => gradleStep(state, operation, confirmedKind)).accepted
 
   pure val cases = states.map(s => List(s.before,s.observed,if (s.failed) 1 else 0,if(s.location) 1 else 0,if (badge(s) == "same") 1 else if (badge(s) == "changed") 2 else 0,target(s,false)))
     .fold(List(), (acc, row) => acc.append(row))
