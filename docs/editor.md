@@ -167,6 +167,18 @@ Grove は、対象ファイルのディレクトリから作業ツリーのル�
 
 設定エラーを調べるには、確認画面に表示された実行ディレクトリの端末で、同じ Stylelint と設定を指定して実行してください。検査経路はビルド後に `node --test test/stylelint-check.e2e.ts` で確認できます。`GROVE_TEST_STYLELINT_CLI` に Stylelint の CLI スクリプトへの絶対パスを指定すると、実際の CLI で試せます。`GROVE_STYLELINT_SCREENSHOTS` にファイル名の接頭辞を指定すると、日本語・英語の画面を保存します。[Stylelint の CLI](https://stylelint.io/user-guide/cli/)
 
+## ShellCheck で未保存のシェルスクリプトを調べる
+
+1. [ShellCheck 0.11.0](https://github.com/koalaman/shellcheck/releases/tag/v0.11.0) を用意し、`shellcheck` の実行ファイルを含むディレクトリを Grove の起動環境の `PATH` に絶対パスで設定します。Grove は作業ツリーや元のリポジトリの外にある実行ファイルを使います。
+2. セッションの **ファイル** でシェルスクリプトを開き、**ShellCheck で検査** を選びます。`.sh`、`.bash`、`.dash`、`.ksh`、`.bats` のファイルと、先頭に対応するシェルの shebang があるファイルで選べます。
+3. **問題** で `SC2086` などの指摘を選ぶと、未保存の本文の該当する行と列へ移動します。指摘を直したらもう一度検査し、ディスクに反映するときは **保存** を押します。
+
+ShellCheck の診断メッセージは英語で表示されます。ShellCheck は本文にある shebang または `# shellcheck shell=sh` などの指定を使います。方言の指定がないときは、`.bash`、`.dash`、`.ksh`、`.bats` の拡張子に対応する方言で検査します。`.sh` で SC2148 が出た場合は、実際に使うシェルを shebang または本文の指示で指定してください。Grove は現在の本文を標準入力で渡し、`.shellcheckrc`、`SHELLCHECK_OPTS`、`source` 先のファイルを使わず検査します。[ShellCheck のオプションと終了コード](https://github.com/koalaman/shellcheck/blob/v0.11.0/shellcheck.1.md) · [SC2148](https://www.shellcheck.net/wiki/SC2148)
+
+起動できないと表示されたら、Grove を起動した環境の PATH と実行ファイルの権限を確認します。検査中に本文を編集すると、もう一度検査するよう表示します。別のファイルやセッションを開いた場合も、前の本文の指摘は表示されません。検査ごとに本文は UTF-8 で 1 MiB、実行は 15 秒、子プロセスの出力の合計は 4 MiB までです。指摘は先頭から最大 100 件です。
+
+ビルド後に `node --test test/shellcheck.e2e.ts` で画面の回帰を確認できます。`GROVE_TEST_SHELLCHECK` に実行ファイルの絶対パスを指定すると、実際の ShellCheck で検査します。`GROVE_SHELLCHECK_SCREENSHOTS` を指定すると、指定の接頭辞で日本語・英語の画面を保存します。
+
 ## Markdown の Mermaid 図を読む
 
 作業ツリーの `.md` または `.markdown` を開き、**プレビュー** を押します。`mermaid` コードフェンスで **Mermaid の図を表示** を押すと、Grove が表示中の本文から図を描きます。描画するのは一度に1件です。別の図の表示を選ぶと先に開いた図が閉じます。横に長い図は、Tab で図の領域へ移動し、左右の矢印キーでスクロールできます。

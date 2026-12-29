@@ -435,6 +435,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "private source",
     ],
     cancelKotlinCheck: [sessionId, "invalid request ID"],
+    checkShell: [
+      sessionId,
+      "../outside.sh",
+      "invalid request ID",
+      "private source",
+    ],
+    cancelShellCheck: [sessionId, "invalid request ID"],
     searchKotlinCodePattern: [
       sessionId,
       "invalid request ID",
@@ -724,6 +731,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     prepareStylelint: invalidPath,
+    checkShell: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,
     readWithEncoding: invalidPath,

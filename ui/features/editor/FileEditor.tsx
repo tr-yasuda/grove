@@ -514,6 +514,7 @@ export function FileEditor(props: FileEditorProps) {
       },
     });
     editing.current = pane;
+    callbacks.current.setShellCheckModel(model);
     const bookmarks = trackLineBookmarks(model);
     trackedBookmarks.current = bookmarks;
     viewed.current = false;
@@ -665,7 +666,9 @@ export function FileEditor(props: FileEditorProps) {
         }
         callbacks.current.clearEslint();
         clearFormatting();
-        callbacks.current.clearInspection();
+        callbacks.current.clearInspection(
+          firstChange?.range.startLineNumber === 1,
+        );
         if (!normalized) setEndings(modelEndings(model));
         update();
       },

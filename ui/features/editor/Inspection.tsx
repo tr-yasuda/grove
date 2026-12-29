@@ -1,6 +1,7 @@
 import { useEslintCheck } from "./EslintCheck.tsx";
 import { useStylelintCheck } from "./StylelintCheck.tsx";
 import { useKotlinCheck } from "./KotlinCheck.tsx";
+import { useShellCheck } from "./ShellCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
@@ -15,6 +16,12 @@ import type { JavaInspectionMode } from "../../../src/modules/java/java.ts";
 
 const DocumentPreview = lazy(() => import("../preview/Preview.tsx"));
 const SqliteMigration = lazy(() => import("../sqlite/SqliteMigration.tsx"));
+const problemColor = {
+  [MarkerSeverity.Error]: "text-[#ef928b]",
+  [MarkerSeverity.Warning]: "text-[#e7be81]",
+  [MarkerSeverity.Info]: "text-[#91cafa]",
+  [MarkerSeverity.Hint]: "text-[#9cb0a6]",
+};
 type PreviewProvider = "sql" | "migration" | Installed;
 type PreviewState = { provider: PreviewProvider; text: string };
 
@@ -40,6 +47,9 @@ export function useInspection(
   const kotlin = useKotlinCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),
   );
+  const shell = useShellCheck(sessionId, path, pane, () =>
+    setIssuesVisible(true),
+  );
   const plugins = useContext(ActivePlugins);
   const lowerPath = path.toLowerCase();
   const providers: PreviewProvider[] = plugins.filter(({ plugin }) =>
@@ -63,7 +73,13 @@ export function useInspection(
   function reveal(issue: editor.IMarker) {
     const view = pane.current;
     const model = view?.getModel();
-    if (!view || !model || !kotlin.canReveal(issue, model)) return;
+    if (
+      !view ||
+      !model ||
+      !kotlin.canReveal(issue, model) ||
+      !shell.canReveal(issue, model)
+    )
+      return;
     const position = {
       lineNumber: issue.startLineNumber,
       column: issue.startColumn,
@@ -155,6 +171,7 @@ export function useInspection(
       {eslint.toolbar}
       {stylelint.toolbar}
       {kotlin.toolbar}
+      {shell.toolbar}
       {providers.map((provider) => {
         const plugin =
           typeof provider === "string" ? undefined : provider.plugin;
@@ -240,6 +257,12 @@ export function useInspection(
       </button>
     </>
   );
+  const problemLabels = {
+    [MarkerSeverity.Error]: tr("エラー", "Error"),
+    [MarkerSeverity.Warning]: tr("警告", "Warning"),
+    [MarkerSeverity.Info]: tr("情報", "Information"),
+    [MarkerSeverity.Hint]: tr("スタイル", "Style"),
+  };
   const panel = (
     <>
       {eslint.confirmation}
@@ -252,6 +275,7 @@ export function useInspection(
           {eslint.results}
           {stylelint.results}
           {kotlin.result}
+          {shell.result}
           {inspection === "changed" && (
             <output>
               {tr(
@@ -294,6 +318,7 @@ export function useInspection(
             !eslint.results &&
             !stylelint.results &&
             !kotlin.result &&
+            !shell.result &&
             tr("現在の診断結果はありません", "No diagnostics")}
           {issues.map((issue) => (
             <button
@@ -309,13 +334,16 @@ export function useInspection(
               onClick={() => reveal(issue)}
             >
               <small
-                className={`shrink-0 whitespace-nowrap ${issue.severity === MarkerSeverity.Warning ? "text-[#e7be81]" : "text-[#ef928b]"}`}
+                className={`shrink-0 whitespace-nowrap ${problemColor[issue.severity]}`}
               >
                 {issue.startLineNumber}:{issue.startColumn}
               </small>
               <span>
-                {issue.severity === MarkerSeverity.Warning && (
-                  <span className="sr-only">{tr("警告 ", "Warning ")}</span>
+                {(issue.severity !== MarkerSeverity.Error ||
+                  issue.source === "ShellCheck") && (
+                  <span className="sr-only">
+                    {problemLabels[issue.severity]}{" "}
+                  </span>
                 )}
                 {issue.message}
                 {excerpt?.issue === issue && (
@@ -361,8 +389,10 @@ export function useInspection(
     report,
     clearEslint: eslint.clear,
     closePreview: () => setPreview(undefined),
-    clearInspection: () => {
+    setShellCheckModel: shell.setModel,
+    clearInspection: (firstLineChanged: boolean) => {
       kotlin.clear();
+      shell.clear(firstLineChanged);
       stylelint.clear();
       setInspection(undefined);
       setExcerpt(undefined);
