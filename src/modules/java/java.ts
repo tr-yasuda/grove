@@ -100,7 +100,9 @@ type JavaParseMode =
   | "bundle-reference"
   | "externalize";
 
-class JavaUnavailable extends Error {}
+export class JavaUnavailable extends Error {}
+export class JavaAnalysisOutputLimit extends Error {}
+export class JavaAnalysisTimeout extends Error {}
 class JavaProcessFailed extends Error {}
 
 const rejectSyntaxErrors = String.raw`
@@ -362,8 +364,9 @@ export async function runJavaAnalysis(
     if (err.code === "ENOENT")
       throw new JavaUnavailable("Java が見つかりません。" + JAVA_REQUIRED);
     if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-      throw Error("解析結果が 8 MiB を超えました。");
-    if (err.killed) throw Error("Java の解析がタイムアウトしました。");
+      throw new JavaAnalysisOutputLimit("解析結果が 8 MiB を超えました。");
+    if (err.killed)
+      throw new JavaAnalysisTimeout("Java の解析がタイムアウトしました。");
     const message = `Java の解析に失敗しました。JDK と対象ファイルを確認してください。\n${err.message}`;
     if (typeof err.code === "number") throw new JavaProcessFailed(message);
     throw Error(message);

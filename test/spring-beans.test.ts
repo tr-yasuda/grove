@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
+import { fileTextVersion } from "../src/modules/editor/location.ts";
+import { javaSourceSnapshotVersion } from "../src/modules/java/jpaSources.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { deferred } from "./deferred.ts";
 import { Service } from "../src/service.ts";
@@ -348,51 +350,71 @@ test.skipIf(noJdk)(
   },
 );
 
-test.skipIf(noJdk)(
-  "実装が追加された後の候補と別の作業先の候補を読み取り時に拒否する",
-  async () => {
-    await withRepository(
-      { [originPath]: consumer, [candidatePath]: store },
-      async (service, { id, cwd }, repository) => {
-        const result = await service.api.springBeanCandidates(
-          id,
-          originPath,
-          crypto.randomUUID(),
-          consumer,
-          consumer.indexOf("storage"),
-        );
-        if (result.kind !== "matches")
-          throw Error(`候補がありません ${result.kind}`);
-        const { path, line, column, version } = result.candidates[0];
-        const location = {
-          session: id,
-          path,
-          line,
-          column,
-          version,
-          javaSnapshot: result.javaSnapshot,
-        };
-        const other = await service.create(repository, "Other");
-        expect(
-          await service.api.readWorktreeLocation({
-            ...location,
-            session: other.id,
-          }),
-        ).toBeUndefined();
-        expect(await service.api.readWorktreeLocation(location)).toEqual({
-          content: store,
-        });
-        await writeFile(
-          join(cwd, root, "Unrelated.java"),
-          "class Unrelated {}\n",
-        );
-        expect(
-          await service.api.readWorktreeLocation(location),
-        ).toBeUndefined();
-      },
-    );
-  },
-);
+function storeLocation(session: string) {
+  const version = fileTextVersion(store);
+  return {
+    session,
+    path: candidatePath,
+    line: 2,
+    column: 1,
+    version,
+    javaSnapshot: {
+      path: originPath,
+      directory: root,
+      purpose: "springBeans" as const,
+      version: javaSourceSnapshotVersion(
+        [
+          {
+            path: originPath,
+            fileName: "Consumer.java",
+            content: consumer,
+            version: fileTextVersion(consumer),
+          },
+          {
+            path: candidatePath,
+            fileName: "Store.java",
+            content: store,
+            version,
+          },
+        ],
+        session,
+      ),
+    },
+  };
+}
+
+test("Spring Bean の候補が一致していても別のセッションの版では宣言を開けない", async () => {
+  await withRepository(
+    { [originPath]: consumer, [candidatePath]: store },
+    async (service, { id }, repository) => {
+      const location = storeLocation(id);
+      const other = await service.create(repository, "Other");
+      expect(
+        await service.api.readWorktreeLocation({
+          ...location,
+          session: other.id,
+        }),
+      ).toBeUndefined();
+    },
+  );
+});
+
+test("Spring Bean の候補を照合した後に Java が増えたら宣言を開けない", async () => {
+  await withRepository(
+    { [originPath]: consumer, [candidatePath]: store },
+    async ({ api }, { id, cwd }) => {
+      const location = storeLocation(id);
+      expect(await api.readWorktreeLocation(location)).toEqual({
+        content: store,
+      });
+      await writeFile(
+        join(cwd, root, "Unrelated.java"),
+        "class Unrelated {}\n",
+      );
+      expect(await api.readWorktreeLocation(location)).toBeUndefined();
+    },
+  );
+});
 
 test("作業先の先行操作が終わらなくても中止済みの検索枠を返して終了できる", async () => {
   await withRepository(
