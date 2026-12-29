@@ -268,9 +268,7 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
           ),
         );
         await snapshot.selectOption(snapshotPath);
-        const firstWorker = nextMigrationWorker(page);
-        await run.press("Enter");
-        await firstWorker;
+        await Promise.all([nextMigrationWorker(page), run.press("Enter")]);
         await comparisons
           .getByRole("button", {
             name: tr("変更 テーブル orders", "Changed Table orders"),
@@ -387,12 +385,14 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
 
         const busy =
           "WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM counter) SELECT i FROM counter;";
-        const pendingWorker = nextMigrationWorker(page);
-        await start(busy);
-        const worker = await pendingWorker;
-        const cancelled = worker.waitForEvent("close", { timeout: 5_000 });
-        await cancel.press("Enter");
-        await cancelled;
+        const [busyMigrationWorker] = await Promise.all([
+          nextMigrationWorker(page),
+          start(busy),
+        ]);
+        await Promise.all([
+          busyMigrationWorker.waitForEvent("close", { timeout: 5_000 }),
+          cancel.press("Enter"),
+        ]);
         await trial
           .getByText("試行を中止しました。", { exact: true })
           .waitFor();
@@ -413,14 +413,15 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
             delete state.migrationReplyHeld;
             state.holdMigrationReply = "true";
           });
-          const ready = nextMigrationWorker(page);
-          await start(`ALTER TABLE orders ADD COLUMN ${column} INTEGER;`);
-          const worker = await ready;
+          const [migrationWorker] = await Promise.all([
+            nextMigrationWorker(page),
+            start(`ALTER TABLE orders ADD COLUMN ${column} INTEGER;`),
+          ]);
           await page.waitForFunction(
             () =>
               document.documentElement.dataset.migrationReplyHeld === "true",
           );
-          return worker;
+          return migrationWorker;
         }
         async function deliverLateReply() {
           await page.evaluate(() =>
@@ -428,11 +429,11 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
           );
         }
 
-        const edited = (await heldTrial("stale")).waitForEvent("close", {
-          timeout: 5_000,
-        });
-        await edit("ALTER TABLE orders ADD COLUMN fresh INTEGER;");
-        await edited;
+        const staleSqlWorker = await heldTrial("stale");
+        await Promise.all([
+          staleSqlWorker.waitForEvent("close", { timeout: 5_000 }),
+          edit("ALTER TABLE orders ADD COLUMN fresh INTEGER;"),
+        ]);
         await deliverLateReply();
         assert.equal(await trial.count(), 0);
         await opener.click();
@@ -446,12 +447,11 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
           .waitFor();
         assert.equal(await trial.getByText(/stale INTEGER/).count(), 0);
 
-        const targetChanged = (await heldTrial("old_target")).waitForEvent(
-          "close",
-          { timeout: 5_000 },
-        );
-        await snapshot.selectOption("foreign-keys.sqlite");
-        await targetChanged;
+        const oldTargetWorker = await heldTrial("old_target");
+        await Promise.all([
+          oldTargetWorker.waitForEvent("close", { timeout: 5_000 }),
+          snapshot.selectOption("foreign-keys.sqlite"),
+        ]);
         await deliverLateReply();
         assert.equal(await comparisons.count(), 0);
         await run.click();
@@ -460,29 +460,28 @@ test("SQL の移行を静止コピーで試すと変更前後の定義を表示�
           .waitFor();
         assert.equal(await trial.getByText(/old_target INTEGER/).count(), 0);
 
-        const switched = (await heldTrial("old_session")).waitForEvent(
-          "close",
-          {
-            timeout: 5_000,
-          },
-        );
+        const oldSessionWorker = await heldTrial("old_session");
         const sessions = page.getByRole("region", { name: "セッション一覧" });
         const otherSession = sessions.getByRole("button", {
           name: /別の移行を開く/,
         });
-        const confirmation = page.waitForEvent(
-          "dialog",
-          (dialog) => dialog.type() === "confirm",
-        );
-        const navigation = otherSession.click();
-        const confirmLeave = await confirmation;
-        assert.equal(
-          confirmLeave.message(),
-          "未保存の変更があります。このファイルを離れますか？",
-        );
-        await confirmLeave.accept();
-        await navigation;
-        await switched;
+        await Promise.all([
+          oldSessionWorker.waitForEvent("close", { timeout: 5_000 }),
+          page.waitForEvent("dialog").then(async (dialog) => {
+            try {
+              assert.equal(dialog.type(), "confirm");
+              assert.equal(
+                dialog.message(),
+                "未保存の変更があります。このファイルを離れますか？",
+              );
+            } catch (error) {
+              await dialog.dismiss();
+              throw error;
+            }
+            await dialog.accept();
+          }),
+          otherSession.click(),
+        ]);
         assert.equal(await otherSession.getAttribute("aria-current"), "true");
         await deliverLateReply();
         assert.equal(await trial.count(), 0);
