@@ -31,6 +31,8 @@ Reload の `requested` は、ページ再読み込み後の初期表示などで
 pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'check("duplicate").frontier.filter(s => violations(s).contains("OneTurn"))'
 ```
 
+[KubernetesPods.qnt](KubernetesPods.qnt) は、承認待ちと取得中に中断や失効が起きた場合を検査する。全5状態を探索し、別要求の承認、中断後の送信、中断後の結果表示、同名 Pod の取り違えを故障として注入する。[kubernetesPods.ts](kubernetesPods.ts) が Quint の5履歴を Service と隔離した HTTPS サーバーに再生し、要求数と結果を照合する。
+
 ## モデルの読み方
 
 - セッションは2つ、元の作業ディレクトリを除く worktree 候補は2つ。登録完了を Create として抽象化する。アーカイブで所有権は解放しない。

@@ -176,12 +176,13 @@ fast-check公式の `@fast-check/vitest` を使ったプロパティベーステ
 
 形式検査には Quint と Lean 4 を使用する。Lean の取得には curl、tar、zstd を使う。Lean の取得コマンドは Linux x64 で初回のみ必要。既存の Lean 4.24.0 があれば PATH から利用できる。UI 単体は `pnpm run test:ui`。
 
-テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験はインストール済みのGoogle Chromeを使う例。PlaywrightのChromiumを使う場合は `CHROMIUM_CHANNEL` を設定しない。任意の実行ファイルは `CHROMIUM` で指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
+Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成する。テストは一時リポジトリと専用プロファイルを使用する。実際のモデルへのリクエストは送らない。ブラウザ試験はインストール済みのGoogle Chromeを使う例。PlaywrightのChromiumを使う場合は `CHROMIUM_CHANNEL` を設定しない。任意の実行ファイルは `CHROMIUM` で指定できる。Electron 試験は画面が必要。CI は仮想画面で実施する。通常起動のサンドボックス設定は変更しない。
 
 [設計と進捗](docs/design.md) · [検証結果と残課題](docs/quality.md) · [エディタ](docs/editor.md) · [Codex](docs/codex.md) · [Git](docs/git.md)
 
 ## エディターと開発ツール
 
+- コマンドパレットの **Kubernetes Pod** から、セッションで [Pod の状態とコンテナ別ログ](docs/kubernetes.md) を確認できます。
 - Linux では `Chart.yaml` を開き、**Helm の変更を比較** からセッション開始時と保存済みのリソースを[ローカルで比較](docs/helm-review.md)できます。
 - コマンドパレットの **Flyway SQL を作成** で、作業ツリー内の保存先を確認してから[空のマイグレーションやコールバック](docs/flyway.md)を開けます。
 - コマンドパレットの **Spring cron の実行予定** で、式とタイムゾーンから次の一致時刻を計算し、[変更前後の式を比較](docs/spring-cron.md)できます。
