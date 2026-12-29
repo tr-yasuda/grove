@@ -268,19 +268,32 @@ it("直接の型が多い場合もページ送りで全件に到達できる", a
     { length: 42 },
     (_, index) => `example.Card${index + 1}`,
   );
+  const parents = Array.from(
+    { length: 21 },
+    (_, index) => `example.Port${index + 1}`,
+  );
   const many = {
     ...results,
     partial: false,
     declarations: [
       results.declarations[0],
       ...names.map((name) => ({ ...declaration, name, type: "CLASS" })),
+      ...parents.map((name) => ({ ...declaration, name, type: "INTERFACE" })),
     ],
-    edges: names.map((_, index) => ({
-      kind: "link",
-      child: index + 1,
-      parent: 0,
-      relation: "implements",
-    })),
+    edges: [
+      ...names.map((_, index) => ({
+        kind: "link",
+        child: index + 1,
+        parent: 0,
+        relation: "implements",
+      })),
+      ...parents.map((_, index) => ({
+        kind: "link",
+        child: 0,
+        parent: names.length + index + 1,
+        relation: "extends",
+      })),
+    ],
   };
   bridge(vi.fn().mockResolvedValue(many));
   render(file(vi.fn<OpenEditorLocation>()));
@@ -288,6 +301,15 @@ it("直接の型が多い場合もページ送りで全件に到達できる", a
   const list = within(
     await controls.findByRole("list", { name: "直接の子型" }),
   );
+  const parentList = within(
+    await controls.findByRole("list", { name: "直接の親型" }),
+  );
+  expect(parentList.getAllByRole("listitem")).toHaveLength(20);
+  fireEvent.click(controls.getByRole("button", { name: "次の親型" }));
+  expect(parentList.getAllByRole("listitem")).toHaveLength(1);
+  expect(
+    parentList.getByRole("button", { name: "example.Port21 を中心に表示" }),
+  ).toBeTruthy();
   const next = controls.getByRole("button", { name: "次の子型" });
   const previous = controls.getByRole("button", { name: "前の子型" });
   expect(list.getAllByRole("listitem")).toHaveLength(20);
@@ -308,6 +330,9 @@ it("直接の型が多い場合もページ送りで全件に到達できる", a
   expect((next as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(previous);
   await list.findByRole("button", { name: "example.Card21 を中心に表示" });
+  expect(parentList.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(controls.getByRole("button", { name: "前の親型" }));
+  expect(parentList.getAllByRole("listitem")).toHaveLength(20);
 });
 
 it("別ファイルの宣言を開けない場合、図を保って更新の案内を出す", async () => {
@@ -326,4 +351,39 @@ it("別ファイルの宣言を開けない場合、図を保って更新の案�
   expect(
     controls.getByRole("heading", { name: "interface example.Payment" }),
   ).toBeTruthy();
+});
+
+it("直接の関係がない型では中心と宣言への操作を表示する", async () => {
+  bridge(vi.fn().mockResolvedValue({ ...results, partial: false, edges: [] }));
+  render(file(vi.fn<OpenEditorLocation>()));
+  const { controls } = await inspect();
+  expect(
+    await controls.findByText("表示できる直接の関係がありません。"),
+  ).toBeTruthy();
+  expect(
+    controls.getByRole("button", { name: "example.Payment の宣言を開く" }),
+  ).toBeTruthy();
+});
+
+it("宣言を開く応答を待つ間に閉じると移動要求を取り消す", async () => {
+  bridge(vi.fn().mockResolvedValue(results));
+  const reply = deferred<boolean>();
+  const openLocation = vi
+    .fn<OpenEditorLocation>()
+    .mockReturnValue(reply.promise);
+  render(file(openLocation));
+  const { controls, opener, panel } = await inspect();
+  fireEvent.click(
+    await controls.findByRole("button", { name: "example.Card の宣言を開く" }),
+  );
+  const [, , signal, report] = openLocation.mock.calls[0];
+  expect(signal.aborted).toBe(false);
+  fireEvent.click(controls.getByRole("button", { name: "閉じる" }));
+  expect(signal.aborted).toBe(true);
+  await act(async () => {
+    report?.("以前の要求で宣言を開けませんでした。");
+    reply.resolve(false);
+  });
+  expect(panel.isConnected).toBe(false);
+  expect(document.activeElement).toBe(opener);
 });
