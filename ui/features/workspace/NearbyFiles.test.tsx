@@ -307,3 +307,33 @@ it("一覧内の直前のファイルが消えてもフォーカス中の閉じ�
   await user.tab({ shift: true });
   expect(document.activeElement).toBe(button("b.txt"));
 });
+
+function loadWhileEditing(files: string[]) {
+  const props = {
+    session,
+    current: "source/current.txt",
+    open: vi.fn(),
+    close: vi.fn(),
+  };
+  const { rerender } = render(<NearbyFiles {...props} checking />);
+  expect(screen.queryByRole("list")).toBeNull();
+  act(() => button("閉じる").focus());
+  rerender(<NearbyFiles {...props} files={files} />);
+}
+
+it("下層のファイルを開いたまま一覧を待つと、到着後にそのファイルから次へ移れる", async () => {
+  const user = userEvent.setup();
+  loadWhileEditing(paths);
+  expect(document.activeElement).toBe(button("source/current.txt"));
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(button("source/neighbor.txt"));
+});
+
+it("一覧取得後に作業ツリーから全ファイルが消えていても親へ戻れる", async () => {
+  const user = userEvent.setup();
+  loadWhileEditing([]);
+  expect(document.activeElement).toBe(button("親フォルダーに戻る"));
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(document.activeElement).toBe(button("閉じる"));
+});
