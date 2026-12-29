@@ -45,6 +45,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { javaBinaryApi } from "../java/binaryApi.ts";
 import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
@@ -157,6 +158,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
+  const javaBinary = javaBinaryApi(queuedRead);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -239,6 +241,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
+    ...javaBinary.api,
     quintChecks: (id: string, path: string, invariant: string) =>
       queuedRead(id, async (cwd) =>
         (await quintJobs(cwd, path, invariant)).map(
@@ -638,6 +641,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   return {
     api,
     resetFlywaySqlPreviews: flyway.reset,
+    shutdownJavaBinaryViews: javaBinary.shutdown,
+    cancelJavaBinaryViews: javaBinary.cancelAll,
     cancelEditorScans,
     shutdownEditorScans,
   };

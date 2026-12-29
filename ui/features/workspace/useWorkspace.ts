@@ -462,6 +462,7 @@ export function useWorkspace(scratchOpen = false) {
     compiled,
     isImage,
     isJfr,
+    isJavaArchive,
     readingSnapshot,
     warning,
     canChooseEncoding,
@@ -484,8 +485,11 @@ export function useWorkspace(scratchOpen = false) {
     onFileOpened: recordOpenedFile,
     reportError,
   });
+  const [openedBinaryKey, setOpenedBinaryKey] = useState<string>();
+  if (openedBinaryKey && openedBinaryKey !== key) setOpenedBinaryKey(undefined);
   const previewReady =
     isJfr ||
+    openedBinaryKey === key ||
     (preview?.key === key &&
       (!isImage || !!preview.imageDecoded) &&
       (!preview.sqlite || !!preview.sqliteOpened));
@@ -516,8 +520,9 @@ export function useWorkspace(scratchOpen = false) {
         ),
       );
     } else if (
-      preview?.key === key &&
-      (preview.sqlite || isImage || compiled)
+      compiled ||
+      isJavaArchive ||
+      (preview?.key === key && (preview.sqlite || isImage))
     ) {
       setBookmarkJump(undefined);
       reportError(
@@ -583,6 +588,7 @@ export function useWorkspace(scratchOpen = false) {
       warning ||
       isImage ||
       compiled ||
+      isJavaArchive ||
       preview?.key !== key ||
       preview.after === undefined ||
       preview.encoding
@@ -1093,8 +1099,12 @@ export function useWorkspace(scratchOpen = false) {
       key,
       isImage,
       isJfr,
-      jfrOpened: () => {
-        if (current) recordOpenedFile(current);
+      isJavaArchive,
+      recordOpenedFile,
+      binaryOpened: () => {
+        if (!current) return;
+        setOpenedBinaryKey(key);
+        recordOpenedFile(current);
       },
       readingSnapshot,
       sqliteOpened: () => {
@@ -1132,7 +1142,7 @@ export function useWorkspace(scratchOpen = false) {
       },
       fileLocation: fileLocation?.key === key ? fileLocation : undefined,
       lineBookmarks:
-        editing && !compiled && !preview?.encoding
+        editing && !compiled && !isJavaArchive && !preview?.encoding
           ? {
               store: lineBookmarks,
               recordJump: recordBookmarkJump,
