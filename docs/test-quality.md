@@ -84,8 +84,15 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [エディター](../ui/features/editor/FileEditor.test.tsx)の保存・競合の試験では実際の Monaco に入力する。jsdom では Worker を必要とする言語機能を止めている。型診断の復旧は[応答を制御する試験](../ui/features/editor/typescriptDiagnostics.test.ts)と[ブラウザーでの操作](../test/editor-symbols.ts)を併せて確認する。
 - [AngularJS の登録への移動](../test/angularjs-controllers.e2e.ts)は Chromium から実 Git の作業ツリーを検索し、同名の候補の選択、HTML と登録ファイルの版、未保存の変更の保持を確かめる。[IPC の試験](../test/angularjs-controller-search.test.ts)では、古い取消要求が後続の検索に影響しないことも調べる。
 - [依存の型宣言](../test/dependency-types.e2e.ts)はビルド後の Chromium で、未保存の import、実 Git の作業ツリー、IPC 検証、pnpm 配置の読み取りを通す。[解決の試験](../src/modules/editor/dependencyTypes.test.ts)は外部リンクや優先順位を検査し、[画面の試験](../ui/features/editor/DependencyTypes.test.tsx)は編集やセッション変更後に遅い応答が表示されないことを確かめる。
+- [Java の型階層](../test/java-hierarchy.e2e.ts)は Chromium と実 Git・JDK を使い、直接の関係の表示、中心の切り替え、宣言行への移動を確かめる。解析後に Java ファイルを増やし、古い図からは移動できないことを確認する。[型解決の試験](../test/java-hierarchy.test.ts)では、未解決の import を同じパッケージの同名型に結び付けないことも確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
+
+## Ktor のルートから HTTP リクエストを下書きする
+
+`GROVE_TEST_KOTLINC=1 pnpm exec vitest run test/ktor-routes.test.ts ui/features/editor/httpDraft.test.ts` では、Kotlin/JVM 2.4.21 と JDK 21 の解析結果を固定した本文位置と照合します。別名、引数内のラムダ、ルートの入れ子、末尾スラッシュと IgnoreTrailingSlash、固定ルートと変数の競合、無効なパス、制限を検査します。実サーバーとの照合には、依存を一時領域へ導入した Ktor 3.6.3 を使います。
+
+`pnpm run build` の後に `GROVE_TEST_KOTLINC=1 node --test test/ktor-http-draft.e2e.ts` を実行します。日英の Chromium で未保存の本文を編集し、古い解析結果の破棄、宣言への移動、競合時にコピーできないこと、マウント先を含む `.http` の明示送信を確かめます。`GROVE_KTOR_SCREENSHOTS` に既存のディレクトリーを指定すると、操作の検索、下書き、応答の画面を保存します。
 
 ## Karma のテスト結果を確かめる
 

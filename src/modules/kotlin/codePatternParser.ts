@@ -1,7 +1,7 @@
+import { KOTLIN_PSI_MAX_SOURCE_BYTES, kotlinPsiSource } from "./psiSource.ts";
 import {
   KOTLIN_PATTERN_MAX_MATCHES,
   KOTLIN_PATTERN_MAX_QUERY_BYTES,
-  KOTLIN_PATTERN_MAX_SOURCE_BYTES,
 } from "./codePatternContract.ts";
 
 export const kotlinCodePatternParser = String.raw`
@@ -32,20 +32,7 @@ class GroveKotlinPattern {
   private static final int MAX_MATCHES = ${KOTLIN_PATTERN_MAX_MATCHES};
   private static final Pattern HOLE = Pattern.compile("[$]([_\\p{L}][_\\p{L}\\p{Nd}]*)[$]");
 
-  private record Source(String text, int[] originalOffsets) {
-    static Source normalize(String text) {
-      var normalized = new StringBuilder(text.length());
-      int[] offsets = new int[text.length() + 1];
-      for (int index = text.startsWith("\uFEFF") ? 1 : 0; index < text.length(); index++) {
-        offsets[normalized.length()] = index;
-        char value = text.charAt(index);
-        if (value == '\r' && index + 1 < text.length() && text.charAt(index + 1) == '\n') index++;
-        normalized.append(value == '\r' ? '\n' : value);
-      }
-      offsets[normalized.length()] = text.length();
-      return new Source(normalized.toString(), offsets);
-    }
-  }
+  ${kotlinPsiSource}
 
   private record Span(int start, int end) {}
   private record Pair(ASTNode pattern, ASTNode candidate) {}
@@ -84,26 +71,14 @@ class GroveKotlinPattern {
     }
   }
 
-  private static String readText(DataInputStream input, int length, int limit) throws IOException {
-    if (length < 0 || length > limit) throw new IOException("Invalid input length");
-    var bytes = new byte[length];
-    input.readFully(bytes);
-    return new String(bytes, StandardCharsets.UTF_8);
-  }
-
   public static void main(String[] args) throws IOException {
     var input = new DataInputStream(System.in);
     int sourceLength = input.readInt();
     int queryLength = input.readInt();
-    var source = Source.normalize(readText(input, sourceLength, ${KOTLIN_PATTERN_MAX_SOURCE_BYTES}));
+    var source = Source.normalize(readText(input, sourceLength, ${KOTLIN_PSI_MAX_SOURCE_BYTES}));
     var queryText = readText(input, queryLength, ${KOTLIN_PATTERN_MAX_QUERY_BYTES})
         .replace("\r\n", "\n").replace('\r', '\n');
-    var disposable = Disposer.newDisposable();
-    try {
-      var environment = KotlinCoreEnvironment.createForProduction(
-          disposable, CompilerConfigurationCreationKt.create(CompilerConfiguration.Companion),
-          EnvironmentConfigFiles.JVM_CONFIG_FILES);
-      var factory = new KtPsiFactory(environment.getProject(), false);
+    withKotlinPsi(factory -> {
       var query = Query.parse(factory, queryText);
       if (query == null) {
         System.out.println("querySyntax");
@@ -118,9 +93,7 @@ class GroveKotlinPattern {
       boolean limited = matches.size() > MAX_MATCHES;
       System.out.println(limited ? "limited" : "matches");
       matches.stream().limit(MAX_MATCHES).forEach(span -> System.out.println(span.start() + "\t" + span.end()));
-    } finally {
-      Disposer.dispose(disposable);
-    }
+    });
   }
 
   private static boolean isSearchableExpression(PsiElement element) {

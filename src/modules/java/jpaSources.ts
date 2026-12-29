@@ -20,7 +20,13 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "jakartaFind";
+  purpose?:
+    | "kafkaTopics"
+    | "cdi"
+    | "springBeans"
+    | "jakartaFind"
+    | "hql"
+    | "hierarchy";
 };
 
 export type JpaSource = {
@@ -29,6 +35,8 @@ export type JpaSource = {
   fileName: string;
   version: string;
 };
+
+type SourceMode = "jpa" | "java" | "cdi" | "scopedJava";
 
 type ProjectSources =
   | { kind: "sources"; sources: JpaSource[]; skipped: number }
@@ -39,12 +47,12 @@ export function mainJavaRoot(path: string) {
   return root?.[2] === "main" ? root[1] : undefined;
 }
 
-export async function collectJpaSources(
+async function listProjectSourcePaths(
   cwd: string,
   { path: activePath, source, directory, mainJavaOnly }: JpaProjectRequest,
-  mode: "jpa" | "java" | "cdi",
+  mode: SourceMode,
   signal?: AbortSignal,
-): Promise<ProjectSources> {
+) {
   validatePath(activePath);
   if (directory !== undefined) {
     validatePath(directory);
@@ -54,42 +62,60 @@ export async function collectJpaSources(
       !stat?.isDirectory() ||
       (await realpath(target).catch(() => undefined)) !== target
     )
-      return { kind: "projectMissingDirectory" };
+      return undefined;
   }
   const scope = directory ? ["--", `${directory}/`] : [];
-  const files = new Set(
-    nulFields(
-      await git(
-        cwd,
-        [
-          "ls-files",
-          "--cached",
-          "--others",
-          "--exclude-standard",
-          "--deduplicate",
-          "-z",
-          ...scope,
-        ],
-        undefined,
-        undefined,
-        signal,
-      ),
+  const recheckScope = mode === "scopedJava";
+  const entries = nulFields(
+    await git(
+      cwd,
+      [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        ...(recheckScope ? ["--deleted", "-t"] : ["--deduplicate"]),
+        "-z",
+        ...scope,
+      ],
+      undefined,
+      undefined,
+      signal,
     ),
   );
-  if (!directory || activePath.startsWith(`${directory}/`))
+  const files = new Set(
+    recheckScope ? entries.map((entry) => entry.slice(2)) : entries,
+  );
+  if (recheckScope) {
+    for (const entry of entries) {
+      if (entry.startsWith("R ")) files.delete(entry.slice(2));
+    }
+  }
+  if (
+    (!directory || activePath.startsWith(`${directory}/`)) &&
+    (!recheckScope ||
+      files.has(activePath) ||
+      (await lstat(resolve(cwd, activePath)).catch(() => undefined))?.isFile())
+  )
     files.add(activePath);
   let filePaths = [...files].sort().filter((path) => {
     const name = posix.basename(path);
     return (
       !/^module-info\.java$/i.test(name) &&
-      (mode === "cdi" || !/^package-info\.java$/i.test(name)) &&
+      (mode === "cdi" ||
+        mode === "scopedJava" ||
+        !/^package-info\.java$/i.test(name)) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
       (!mainJavaOnly ||
         (path.endsWith(".java") && mainJavaRoot(path) === directory)) &&
       jpaSourceName.safeParse(name).success
     );
   });
-  if (mode !== "jpa" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
+  if (
+    mode !== "jpa" &&
+    !recheckScope &&
+    filePaths.length > MAX_PROJECT_SOURCE_FILES
+  ) {
     const deleted = new Set(
       nulFields(
         await git(
@@ -106,6 +132,40 @@ export async function collectJpaSources(
         (path === activePath && source !== undefined) || !deleted.has(path),
     );
   }
+  if (recheckScope && filePaths.length <= MAX_PROJECT_SOURCE_FILES) {
+    const candidates = new Set(filePaths);
+    for (const entry of entries) {
+      if (!entry.startsWith("S ")) continue;
+      const path = entry.slice(2);
+      if (!candidates.has(path)) continue;
+      signal?.throwIfAborted();
+      validatePath(path);
+      try {
+        await lstat(resolve(cwd, path));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          candidates.delete(path);
+        else throw error;
+      }
+    }
+    return [...candidates];
+  }
+  return filePaths;
+}
+
+export async function collectJpaSources(
+  cwd: string,
+  request: JpaProjectRequest,
+  mode: SourceMode,
+  signal?: AbortSignal,
+): Promise<ProjectSources> {
+  const { path: activePath, source } = request;
+  const filePaths = await listProjectSourcePaths(cwd, request, mode, signal);
+  if (!filePaths) return { kind: "projectMissingDirectory" };
   if (filePaths.length > MAX_PROJECT_SOURCE_FILES)
     return { kind: "projectTooLarge" };
 
@@ -175,22 +235,43 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
+  const recheckScope = purpose === "hql" || purpose === "hierarchy";
+  const sessionBound = purpose === "springBeans" || recheckScope;
+  if (recheckScope && (!directory || directory !== mainJavaRoot(path)))
+    return false;
+  const request = {
+    path,
+    directory,
+    mainJavaOnly: sessionBound || purpose === "jakartaFind" || undefined,
+  } as const;
   const snapshot = await collectJpaSources(
     cwd,
-    {
-      path,
-      directory,
-      mainJavaOnly:
-        purpose === "springBeans" || purpose === "jakartaFind" || undefined,
-    },
-    purpose === "cdi" ? "cdi" : "java",
+    request,
+    recheckScope ? "scopedJava" : purpose === "cdi" ? "cdi" : "java",
   );
-  return (
-    snapshot.kind === "sources" &&
-    snapshot.skipped === 0 &&
+  if (
+    snapshot.kind !== "sources" ||
+    snapshot.skipped !== 0 ||
     javaSourceSnapshotVersion(
       snapshot.sources,
-      purpose === "springBeans" ? session : undefined,
-    ) === version
+      sessionBound ? session : undefined,
+    ) !== version
+  )
+    return false;
+  if (!recheckScope) return true;
+  // 先に読んだファイルが別の候補の読み取り中に書き換わっても、パス一覧は変わらない。
+  const current = await collectJpaSources(cwd, request, "scopedJava");
+  if (
+    current.kind !== "sources" ||
+    current.skipped !== 0 ||
+    javaSourceSnapshotVersion(current.sources, session) !== version
+  )
+    return false;
+  const currentPaths = await listProjectSourcePaths(cwd, request, "scopedJava");
+  return (
+    currentPaths?.length === current.sources.length &&
+    currentPaths.every(
+      (filePath, index) => filePath === current.sources[index].path,
+    )
   );
 }

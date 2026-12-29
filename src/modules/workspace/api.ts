@@ -48,7 +48,8 @@ import {
 import { bytecode, diagnose } from "../java/java.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
-import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
+import { mainJavaRoot, verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
+import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
@@ -185,6 +186,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const springBeans = springBeanNavigation(store);
+  const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const modulith = springModulithReview(queuedRead);
@@ -222,6 +224,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     springBeans.cancelAll();
+    javaHierarchy.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
     modulith.cancelAll();
@@ -237,6 +240,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await Promise.allSettled([
       ...pendingEditorScans,
       springBeans.shutdown(),
+      javaHierarchy.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
       modulith.shutdown(),
@@ -248,6 +252,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const api = {
     diagnose,
     ...springBeans.api,
+    ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
@@ -534,17 +539,40 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       cancelScan("next", id, requestId),
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
+        const snapshot = location.javaSnapshot;
         if (
-          location.javaSnapshot?.purpose === "springBeans" &&
-          store.get(location.session).archived
+          snapshot?.purpose === "hql" &&
+          (!location.version ||
+            !snapshot.directory ||
+            snapshot.directory !== mainJavaRoot(snapshot.path) ||
+            snapshot.directory !== mainJavaRoot(location.path))
         )
+          return undefined;
+        const needsActiveSession =
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springBeans" ||
+          snapshot?.purpose === "hierarchy";
+        if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         if (
           location.fxmlScope &&
           !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
         )
           return undefined;
-        const result = await readWorktreeLocation(cwd, location, exactColumn);
+        const result = await readWorktreeLocation(
+          cwd,
+          location,
+          exactColumn,
+        ).catch((error: unknown) => {
+          if (
+            snapshot?.purpose === "hql" &&
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "ENOENT"
+          )
+            return undefined;
+          throw error;
+        });
         signal?.throwIfAborted();
         if (result && location.webpackAlias && signal) {
           const { sourceFile, webpackAlias: expected } = location;
@@ -591,6 +619,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           )
             return { symbolScopeChanged: true as const };
         }
+        if (needsActiveSession && store.get(location.session).archived)
+          return undefined;
         return result;
       };
       return location.webpackAlias
