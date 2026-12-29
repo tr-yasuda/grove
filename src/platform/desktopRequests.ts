@@ -13,7 +13,12 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
-import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
+import {
+  javaMove,
+  javaRunOptions,
+  javaValueReference,
+  javaValueOffset,
+} from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
@@ -413,6 +418,13 @@ const requestSchemas = {
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
+  inspectJavaRunValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    javaValueReference,
+    javaValueOffset,
+  ]),
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,

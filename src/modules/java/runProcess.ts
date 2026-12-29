@@ -11,11 +11,16 @@ import {
   type JavaRunFailure,
   type JavaRunPreview,
 } from "./runContract.ts";
+import {
+  JavaValueRequests,
+  decodeJavaDebugValue,
+} from "./runValueInspection.ts";
 import { javaRunHelper } from "./runHelper.ts";
 import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
 import { javaEnvironment, javaTemporaryRoot } from "./runTarget.ts";
 
 const JAVA_START_TIMEOUT_MS = 35_000;
+const JAVA_RESUME_TIMEOUT_MS = 5_000;
 const MAX_JAVA_OUTPUT_UNITS = 32 * 1024;
 export async function stageJavaSource(
   fileName: string,
@@ -51,6 +56,7 @@ type JavaProcessEvents = {
   output: (stream: Stream, text: string) => void;
   bound: (line: number) => void;
   paused: (pause: Omit<JavaPause, "id">) => void;
+  resumed: () => void;
   stopping: () => void;
 };
 
@@ -91,8 +97,12 @@ export function spawnJavaRun(
   let failure: JavaRunFailure | undefined;
   let exitCode: number | undefined;
   let signalled = false;
+  let resumeTimeout: ReturnType<typeof setTimeout> | undefined;
+  const values = new JavaValueRequests(() => fail("inspectionTimeout"));
   function stop() {
     events.stopping();
+    values.close();
+    clearTimeout(resumeTimeout);
     if (!child.pid || signalled) return;
     signalled = true;
     try {
@@ -172,11 +182,18 @@ export function spawnJavaRun(
         });
         break;
       }
-      case "local":
-        frames.at(-1)?.variables.push({
-          name: decode(fields[0]),
-          value: decode(fields[1]),
-        });
+      case "local": {
+        const variable = decodeJavaDebugValue(fields);
+        if (variable) frames.at(-1)?.variables.push(variable);
+        else fail("debugger");
+        break;
+      }
+      case "inspected":
+        values.reply(fields);
+        break;
+      case "resumed":
+        clearTimeout(resumeTimeout);
+        events.resumed();
         break;
       case "paused": {
         if (!fields.length) events.paused({ frames });
@@ -248,6 +265,16 @@ export function spawnJavaRun(
     stop,
     confirmCleanup,
     release: () => send("start"),
-    move: (action: JavaMove) => send(action),
+    inspect: (reference: number, offset: number) =>
+      values.inspect(send, reference, offset),
+    move: (action: JavaMove) => {
+      if (!send(action)) return false;
+      values.resume();
+      resumeTimeout = setTimeout(
+        () => fail("debugger"),
+        JAVA_RESUME_TIMEOUT_MS,
+      );
+      return true;
+    },
   };
 }

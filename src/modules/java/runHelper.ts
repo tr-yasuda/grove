@@ -1,3 +1,8 @@
+import {
+  MAX_JAVA_VALUE_PAGE_SIZE,
+  MAX_JAVA_VALUE_REFERENCES,
+} from "./runContract.ts";
+
 // This fixed source is launched by the selected JDK. The project source is a compiler input only.
 export const javaRunHelper = String.raw`
 import com.sun.jdi.*;
@@ -237,8 +242,7 @@ class GroveJavaRun {
           frames.add(new IndexedFrame(index, visibleFrames.get(index)));
         }
         if (sourceFrame != null) frames.add(sourceFrame);
-        reportPause(pause, frames, sourceTypes);
-        String command = commands.take();
+        String command = inspectPause(pause, frames, sourceTypes, commands);
         if (command.equals("closed") || command.equals("target-exit")) return;
         int depth = switch (command) {
           case "over" -> StepRequest.STEP_OVER;
@@ -258,6 +262,7 @@ class GroveJavaRun {
         }
       }
       events.resume();
+      if (pause != null) emit("resumed");
     }
   }
 
@@ -285,8 +290,20 @@ class GroveJavaRun {
     return request;
   }
 
+  private static String inspectPause(LocatableEvent event, List<IndexedFrame> frames,
+      Set<ReferenceType> sourceTypes, BlockingQueue<String> commands) throws InterruptedException {
+    var values = new PausedValues();
+    reportPause(event, frames, sourceTypes, values);
+    String command = commands.take();
+    while (command.startsWith("inspect\t")) {
+      values.inspect(command);
+      command = commands.take();
+    }
+    return command;
+  }
+
   private static void reportPause(LocatableEvent event, List<IndexedFrame> frames,
-      Set<ReferenceType> sourceTypes) {
+      Set<ReferenceType> sourceTypes, PausedValues references) {
     for (var indexed : frames) {
       var frame = indexed.frame();
       var location = frame.location();
@@ -297,11 +314,16 @@ class GroveJavaRun {
       emit("frame", label(type + "." + location.method().name()), label(source),
           Integer.toString(location.lineNumber()), sourceTypes.contains(location.declaringType()) ? "1" : "0",
           Integer.toString(indexed.index()));
+      var receiver = frame.thisObject();
+      if (receiver != null) emit("local", label("this"), label(display(receiver)), references.reference(receiver));
       try {
         var visible = frame.visibleVariables();
         var selected = visible.subList(0, Math.min(MAX_VARIABLES, visible.size()));
         var values = frame.getValues(selected);
-        for (var variable : selected) emit("local", label(variable.name()), label(display(values.get(variable))));
+        for (var variable : selected) {
+          var value = values.get(variable);
+          emit("local", label(variable.name()), label(display(value)), references.reference(value));
+        }
       } catch (AbsentInformationException absent) { }
     }
     if (event instanceof ExceptionEvent thrown) {
@@ -322,6 +344,84 @@ class GroveJavaRun {
       }
     }
     return null;
+  }
+
+  private static final class PausedValues {
+    private static final int MAX_REFERENCES = ${MAX_JAVA_VALUE_REFERENCES};
+    private static final int PAGE_SIZE = ${MAX_JAVA_VALUE_PAGE_SIZE};
+    private final Map<Long, Integer> handles = new HashMap<>();
+    private final List<ObjectReference> references = new ArrayList<>();
+
+    private String reference(Value value) {
+      if (!(value instanceof ObjectReference object) || value instanceof StringReference) return "-";
+      long objectId = object.uniqueID();
+      Integer existing = handles.get(objectId);
+      if (existing != null) return existing.toString();
+      if (references.size() == MAX_REFERENCES) return "limit";
+      references.add(object);
+      int handle = references.size();
+      handles.put(objectId, handle);
+      return Integer.toString(handle);
+    }
+
+    private void inspect(String command) {
+      String[] parts = command.split("\t");
+      String request = parts[1];
+      int handle = Integer.parseInt(parts[2]);
+      int offset = Integer.parseInt(parts[3]);
+      if (handle < 1 || handle > references.size() || offset < 0) {
+        emit("inspected", request, "unavailable");
+        return;
+      }
+      var row = new ArrayList<String>(List.of("inspected", request, "-"));
+      try {
+        var object = references.get(handle - 1);
+        if (object instanceof ArrayReference array) {
+          int total = array.length();
+          if (offset <= total) {
+            int count = Math.min(total - offset, PAGE_SIZE);
+            var values = array.getValues(offset, count);
+            for (int index = 0; index < count; index++) {
+              addValue(row, "[" + (offset + index) + "]", values.get(index), "");
+            }
+            if (count < total - offset) row.set(2, Integer.toString(offset + count));
+          } else row.set(2, "unavailable");
+        } else {
+          var fields = object.referenceType().allFields().stream().filter(field -> !field.isStatic()).toList();
+          if (offset <= fields.size()) {
+            int end = offset + Math.min(fields.size() - offset, PAGE_SIZE);
+            var selected = fields.subList(offset, end);
+            var values = object.getValues(selected);
+            for (var field : selected) {
+              addValue(row, field.name(), values.get(field), declaringTypeLabel(field.declaringType()));
+            }
+            if (end < fields.size()) row.set(2, Integer.toString(end));
+          } else row.set(2, "unavailable");
+        }
+      } catch (ObjectCollectedException | ClassNotPreparedException unavailable) {
+        emit("inspected", request, "unavailable");
+        return;
+      }
+      emit(row.toArray(String[]::new));
+    }
+
+    private String declaringTypeLabel(ReferenceType type) {
+      String name = type.name();
+      if (name.length() <= MAX_LABEL_UNITS) return name;
+      String identity = " [#" + type.classObject().uniqueID() + "]";
+      int prefixEnd = MAX_LABEL_UNITS / 3;
+      int tailStart = name.length() - (MAX_LABEL_UNITS - prefixEnd - identity.length() - 1);
+      if (Character.isHighSurrogate(name.charAt(prefixEnd - 1))) prefixEnd--;
+      if (Character.isLowSurrogate(name.charAt(tailStart))) tailStart++;
+      return name.substring(0, prefixEnd) + "…" + name.substring(tailStart) + identity;
+    }
+
+    private void addValue(List<String> row, String name, Value value, String declaringType) {
+      row.add(label(name));
+      row.add(label(display(value)));
+      row.add(reference(value));
+      row.add(label(declaringType));
+    }
   }
 
   private static String display(Value value) {
