@@ -16,6 +16,7 @@ import {
 import { jsonDefaults } from "monaco-editor/languages/features/json/register.js";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { KotlinResult } from "../../../src/modules/kotlin/compiler.ts";
+import type { ShellCheckResult } from "../../../src/modules/editor/shellCheck.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
@@ -93,13 +94,13 @@ afterEach(() => {
 async function openFile(path: string, text: string) {
   const save = vi.fn().mockResolvedValue(undefined);
   const defaultPlugins = [install(markdown)];
-  const file = (plugins = defaultPlugins) => (
+  const file = (plugins = defaultPlugins, savedText = text) => (
     <ActivePlugins.Provider value={plugins}>
       <SnippetLibrary>
         <FileEditor
           session={sessionId}
           path={path}
-          after={text}
+          after={savedText}
           onSave={save}
           openLocation={async () => false}
           structureTreeOpen={false}
@@ -118,6 +119,8 @@ async function openFile(path: string, text: string) {
     model,
     save,
     unmount: view.unmount,
+    receiveSavedText: (savedText: string) =>
+      view.rerender(file(defaultPlugins, savedText)),
     setPlugins: (plugins: typeof defaultPlugins) =>
       view.rerender(file(plugins)),
   };
@@ -502,6 +505,199 @@ it("Kotlin の指摘の版を照合できない場合は、その指摘の位置
     }),
   );
   expect(pane.getPosition()).toMatchObject({ lineNumber: 1, column: 1 });
+});
+
+const shellCheckLabel = "ShellCheck で検査";
+const shellPath = "bin/deploy.sh";
+const shellDraft = '#!/bin/bash\n\tprintf "😺%s" $1\n';
+const shellFinding = {
+  line: 2,
+  endLine: 2,
+  column: 16,
+  endColumn: 18,
+  level: "info",
+  code: 2086,
+  message: "Double quote to prevent globbing and word splitting.",
+} as const;
+const shellResult = {
+  kind: "checked",
+  diagnostics: [shellFinding],
+  total: 1,
+} satisfies ShellCheckResult;
+
+it("拡張子のないシェルには検査を出し、本文から shebang を外すと隠す", async () => {
+  const { model } = await openFile("bin/deploy", "hello\n");
+  expect(screen.queryByRole("button", { name: shellCheckLabel })).toBeNull();
+  act(() => model.setValue("#!/usr/bin/env --split-string=ksh93 -e\nhello\n"));
+  expect(button(shellCheckLabel)).toBeTruthy();
+  act(() => model.setValue("#!/bin/bats\nhello\n"));
+  expect(button(shellCheckLabel)).toBeTruthy();
+  act(() => model.setValue("#!/usr/bin/env python bash\nhello\n"));
+  expect(screen.queryByRole("button", { name: shellCheckLabel })).toBeNull();
+});
+
+it("拡張子のないファイルでは保存中に追加した shebang で検査できる", async () => {
+  const { model, save, receiveSavedText } = await openFile(
+    "bin/deploy",
+    "printf ready\n",
+  );
+  const saved = "printf next\n";
+  const pending = deferred<void>();
+  save.mockReturnValueOnce(pending.promise);
+  act(() => model.setValue(saved));
+  fireEvent.click(button(/^保存$/u));
+  expect(save).toHaveBeenCalledWith(saved, expect.anything(), undefined);
+  const text = "#!/bin/bash\n" + saved;
+  act(() => model.setValue(text));
+  expect(button(shellCheckLabel)).toBeTruthy();
+  await act(async () => {
+    receiveSavedText(saved);
+    pending.resolve();
+  });
+  invoke.mockResolvedValueOnce({
+    kind: "checked",
+    total: 0,
+    diagnostics: [],
+  } satisfies ShellCheckResult);
+  fireEvent.click(button(shellCheckLabel));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "checkShell",
+    sessionId,
+    "bin/deploy",
+    expect.any(String),
+    text,
+  );
+  expect(model.getValue()).toBe(text);
+});
+
+it("未保存本文と BOM を検査し、該当行に移動しても保存しない", async () => {
+  const { pane, model, save } = await openFile(
+    shellPath,
+    "\uFEFF#!/bin/bash\n",
+  );
+  act(() => model.setValue("\uFEFF" + shellDraft));
+  invoke.mockResolvedValueOnce(shellResult);
+  fireEvent.click(button(shellCheckLabel));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "checkShell",
+    sessionId,
+    shellPath,
+    expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    "\uFEFF" + shellDraft,
+  );
+  fireEvent.click(
+    await problems().findByRole("button", { name: /2:16.*情報.*SC2086/ }),
+  );
+  expect(pane.getPosition()).toMatchObject({ lineNumber: 2, column: 16 });
+  expect(model.getValue(undefined, true)).toBe("\uFEFF" + shellDraft);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("検査中に編集すると前の応答を捨て、新しい本文の検査を受け付ける", async () => {
+  const { pane, model } = await openFile(shellPath, shellDraft);
+  const delayed = deferred<ShellCheckResult>();
+  invoke.mockReturnValueOnce(delayed.promise);
+  fireEvent.click(button(shellCheckLabel));
+  const request = invoke.mock.lastCall?.[3];
+  expect(typeof request).toBe("string");
+  expect(problems().getByText("ShellCheck で検査中…")).toBeTruthy();
+  act(() => model.setValue("#!/bin/bash\nprintf ok\n"));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "cancelShellCheck",
+    sessionId,
+    request,
+  );
+  expect(problems().getByText(/検査中に本文が変わりました/)).toBeTruthy();
+  await act(async () => delayed.resolve(shellResult));
+  expect(problems().queryByRole("button", { name: /SC2086/ })).toBeNull();
+  expect(pane.getValue()).toContain("printf ok");
+  invoke.mockResolvedValueOnce({
+    kind: "checked",
+    total: 0,
+    diagnostics: [],
+  } satisfies ShellCheckResult);
+  fireEvent.click(button(shellCheckLabel));
+  expect(
+    await problems().findByText("ShellCheck の指摘はありません。"),
+  ).toBeTruthy();
+});
+
+it("本文の版を照合できない ShellCheck の指摘ではカーソルを動かさない", async () => {
+  const { pane, model } = await openFile(shellPath, shellDraft);
+  act(() => pane.setPosition({ lineNumber: 1, column: 1 }));
+  editor.setModelMarkers(model, "grove-shellcheck", [
+    {
+      message: "版の記録がない ShellCheck 診断",
+      source: "ShellCheck",
+      severity: MarkerSeverity.Hint,
+      startLineNumber: 2,
+      startColumn: 16,
+      endLineNumber: 2,
+      endColumn: 18,
+    },
+  ]);
+  fireEvent.click(button(/問題/));
+  fireEvent.click(
+    await problems().findByRole("button", {
+      name: /スタイル.*版の記録がない ShellCheck 診断/,
+    }),
+  );
+  expect(pane.getPosition()).toMatchObject({ lineNumber: 1, column: 1 });
+});
+
+it.each([
+  ["changed", /ファイルを確認できませんでした/],
+  ["unavailable", /PATH を確認してください/],
+  ["inputLimit", /本文が 1 MiB を超えています/],
+  ["outputLimit", /出力が上限を超えました/],
+  ["timeout", /時間切れになりました/],
+  ["cancelled", /検査を中止しました/],
+  ["invalidOutput", /診断結果を読み取れませんでした/],
+  ["failed", /検査に失敗しました/],
+] as const)(
+  "ShellCheck が %s を返すと操作を再試行できる",
+  async (kind, message) => {
+    const { model, save } = await openFile(shellPath, shellDraft);
+    if (kind === "failed") invoke.mockRejectedValueOnce(new Error("IPC cut"));
+    else invoke.mockResolvedValueOnce({ kind } satisfies ShellCheckResult);
+    fireEvent.click(button(shellCheckLabel));
+    expect((await problems().findByRole("alert")).textContent).toMatch(message);
+    expect(problems().queryByRole("button", { name: /SC2086/ })).toBeNull();
+    expect(button(shellCheckLabel).getAttribute("aria-disabled")).toBe("false");
+    expect(model.getValue()).toBe(shellDraft);
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+it("1 MiB を1バイト超えるシェル本文を IPC に渡さず、編集を保持する", async () => {
+  const text = "文".repeat(349_525) + "ab";
+  expect(new TextEncoder().encode(text)).toHaveLength(1_048_577);
+  const { model, save } = await openFile(shellPath, text);
+  fireEvent.click(button(shellCheckLabel));
+  expect(problems().getByRole("alert").textContent).toContain(
+    "本文が 1 MiB を超えています。",
+  );
+  expect(invoke.mock.calls.some(([method]) => method === "checkShell")).toBe(
+    false,
+  );
+  expect(model.getValue()).toBe(text);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("ShellCheck の指摘を絞った場合は表示した件数と合計を知らせる", async () => {
+  await openFile(shellPath, shellDraft);
+  const diagnostics = Array.from({ length: 100 }, (_, index) => ({
+    ...shellFinding,
+    code: 2000 + index,
+  }));
+  invoke.mockResolvedValueOnce({
+    kind: "checked",
+    diagnostics,
+    total: 101,
+  } satisfies ShellCheckResult);
+  fireEvent.click(button(shellCheckLabel));
+  expect(await problems().findByText(/101 件のうち、先頭 100 件/)).toBeTruthy();
+  expect(problems().getAllByRole("button")).toHaveLength(100);
 });
 
 it("SQL の未保存の本文は一時 DB で実行し、表を表示して閉じられる", async () => {
