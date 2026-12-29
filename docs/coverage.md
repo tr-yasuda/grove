@@ -70,11 +70,11 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize の変更比較](kustomize.md)                 |
+| com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize](kustomize.md)・[Helm](helm-review.md)    |
 | com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.mermaid                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.mermaid                          | 中核・部分対応 | [Markdown の Mermaid 図](editor.md)                  |
 | com.intellij.micronaut                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.jvm                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.ui                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

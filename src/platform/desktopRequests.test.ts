@@ -105,6 +105,17 @@ it("ファイル読み込みの任意の上限は正の整数だけを受け付�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    compareHelmChart: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        chart: "../Chart.yaml",
+        release: "preview",
+        namespace: "default",
+        values: [],
+      },
+    ],
+    cancelHelmChartComparison: [sessionId, "bad"],
     prepareTomcatWar: [sessionId, "app.war", "relative-tomcat"],
     cancelTomcatWar: [sessionId, "bad"],
     startTomcatWar: [sessionId, "bad"],
