@@ -30,7 +30,7 @@ home.packages = [ grove.packages.x86_64-linux.default ];
 
 ## main の変更を配布する
 
-PR では依存関係のレビューと Linux、macOS、Nix の検証を実行する。配布は行わない。通常の PR を main にマージすると、検証が通った時点で GitHub Actions が `dev-<コミットID>` タグを付け、Linux x64 アーカイブと SHA-256 を GitHub のプレリリースとして公開する。開発版は Latest に指定しない。NixOS の更新先の `development` は main の配布に成功した後でのみ早送りする。
+PR では依存関係のレビューと Linux、macOS、Nix、ブラウザー、テスト品質の検証を実行する。配布は行わない。通常の PR を main にマージすると、検証が通った時点で GitHub Actions が `dev-<コミットID>` タグを付け、Linux x64 アーカイブと SHA-256 を GitHub のプレリリースとして公開する。開発版は Latest に指定しない。NixOS の更新先の `development` は main の配布に成功した後でのみ早送りする。
 
 GitHub がマージ済み PR と比較リンクを本文に載せる。開発版は main の履歴を親方向にたどり、直近の公開済み開発版と比較する。PR の作成者またはレビュー担当者はマージ前に、新機能・改善に `enhancement`、不具合修正に `bug`、文書に `documentation`、依存更新に `dependencies` を付ける。該当するラベルがない PR は「その他の変更」に入る。[分類の設定](../.github/release.yml)を参照。
 
@@ -40,7 +40,7 @@ GitHub がマージ済み PR と比較リンクを本文に載せる。開発版
 
 1. リリース担当者は `autorelease: pending` ラベルが付いた版更新 PR を開く。Actions に実行の承認待ちが表示されたら、差分とワークフローを確認して承認する。main が進んでいたら最新の変更が反映されるまで待つ。
 2. 版番号、変更一覧、CI の結果を確認する。保存形式を変更した場合はマージ前に旧版のテスト用プロファイルのコピーで復旧を試す。認証済み Codex との接続など、CI が代替プロセスを使う操作も必要に応じて確認する。移行や復旧の注意事項は CHANGELOG.md の対象版の見出し直下、GitHub の自動生成部分の前に書く。PR の自動更新で書き換わるため、マージ直前に内容を確認する。
-3. 公開してよければ版更新 PR を main にマージする。Actions がマージ後の Linux と Nix の検証に成功すると、タグを作り、Linux アーカイブと SHA256SUMS を添えて通常の Release を Latest として公開する。別途ワークフローを手動実行する必要はない。Releases で前の公開済み安定版からの変更と添付ファイルを確認する。
+3. 公開してよければ版更新 PR を main にマージする。Actions がマージ後の linux、nix、test-quality、e2e の全ジョブに成功すると、タグを作り、Linux アーカイブと SHA256SUMS を添えて通常の Release を Latest として公開する。別途ワークフローを手動実行する必要はない。Releases で前の公開済み安定版からの変更と添付ファイルを確認する。
 
 ## 配布が止まった場合
 
