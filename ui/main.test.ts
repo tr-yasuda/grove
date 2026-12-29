@@ -54,6 +54,7 @@ beforeEach(() => {
     },
   });
   Object.assign(HTMLElement.prototype, {
+    scrollIntoView() {},
     scrollTo(this: HTMLElement, _left: number, top: number) {
       this.scrollTop = top;
     },
@@ -287,6 +288,7 @@ it("作業先が必要なコマンドではセッションを選び直せる案�
 
   for (const [command, message] of [
     ["Git のコミットを比較", "セッションを選んでください"],
+    ["周辺のファイルを開く", "セッションを選んでください。"],
     ["JFR 記録を開く", "セッションを選んでください"],
     ["Docker Compose サービス", "作業中のセッションを選んでください。"],
     ["Docker Compose の実効構成", "作業中のセッションを選んでください。"],
@@ -392,16 +394,73 @@ it("横断検索で別の作業ツリーへ移動し、未登録の作業先は�
   );
 });
 
+const gif =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+it("コマンドで開いた画像のパスから隣の画像を選び、同じ画像の再選択では読み直さない", async () => {
+  const first = "assets/preview.gif";
+  const second = "assets/final.gif";
+  const finalGif =
+    "data:image/gif;base64,R0lGODlhAQABAIAAAAmvIP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7";
+  const invoke = sessionService(
+    [worktree],
+    async (method, session, path) => {
+      if (method === "history") return [];
+      if (method === "image" && session === worktree.id) {
+        if (path === first) return gif;
+        if (path === second) return finalGif;
+      }
+      throw Error(method);
+    },
+    { ...detachedHead, files: [first, second, "archive/final.gif"] },
+  );
+  const user = await start(invoke);
+  await screen.findByRole("button", { current: true });
+  const command = "周辺のファイルを開く";
+  const nearby = () => within(screen.getByRole("dialog", { name: command }));
+  await selectCommand(user, command);
+  expect(nearby().getByText(worktree.cwd)).toBeTruthy();
+  await user.click(
+    nearby().getByRole("button", { name: "フォルダー assets/" }),
+  );
+  await user.click(nearby().getByRole("button", { name: first }));
+  expect(await screen.findByRole("img", { name: first })).toHaveProperty(
+    "src",
+    gif,
+  );
+  await user.click(
+    screen.getByRole("button", { name: `${command} · ${first}` }),
+  );
+  expect(nearby().getByRole("button", { current: true, name: first })).toBe(
+    document.activeElement,
+  );
+  expect(
+    nearby().queryByRole("button", { name: "archive/final.gif" }),
+  ).toBeNull();
+  await user.click(nearby().getByRole("button", { name: second }));
+  const image = await screen.findByRole("img", { name: second });
+  expect(image).toHaveProperty("src", finalGif);
+  await user.click(
+    screen.getByRole("button", { name: `${command} · ${second}` }),
+  );
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("img", { name: second })).toBe(image);
+  expect(invoke.mock.calls.filter(([method]) => method === "image")).toEqual([
+    ["image", worktree.id, first],
+    ["image", worktree.id, second],
+  ]);
+});
+
 it("横断検索で同じ作業先の画像を開き、ブランチの先端を確認して作業ツリーとの差分を再取得する", async () => {
   const expectedTip = "c".repeat(40);
   const image = "invoice.gif";
-  const src =
-    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
   const invoke = sessionService(
     [worktree],
     async (method) => {
       if (method === "history") return [];
-      if (method === "image") return src;
+      if (method === "image") return gif;
       if (method === "branch")
         return { hash: expectedTip, subject: "請求書を確認する前の状態" };
       throw Error(method);
@@ -418,7 +477,7 @@ it("横断検索で同じ作業先の画像を開き、ブランチの先端を�
   );
   expect(await screen.findByRole("img", { name: image })).toHaveProperty(
     "src",
-    src,
+    gif,
   );
   expect(invoke).toHaveBeenCalledWith("image", worktree.id, image);
   fireEvent.load(screen.getByRole("img", { name: image }));
@@ -464,7 +523,7 @@ it("横断検索で同じ作業先の画像を開き、ブランチの先端を�
   await user.click(await reopened.findByRole("button", { name: image }));
   expect(await screen.findByRole("img", { name: image })).toHaveProperty(
     "src",
-    src,
+    gif,
   );
 });
 
@@ -1095,8 +1154,7 @@ it("別の同名セッションへ移動してもブックマークの保存失�
   const backend = sessionService(
     [worktree, second],
     async (method) => {
-      if (method === "image")
-        return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+      if (method === "image") return gif;
       throw Error(method);
     },
     { ...detachedHead, files },
@@ -1279,8 +1337,7 @@ it("変更前のレビューコメントから記録された版へ戻り、同�
   localStorage.setItem("split", "false");
   const pinned = "d".repeat(40);
   const image = "invoice.gif";
-  const src =
-    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
   const note: Note = {
     id: "review",
     sid: worktree.id,
@@ -1302,7 +1359,7 @@ it("変更前のレビューコメントから記録された版へ戻り、同�
     [worktree],
     async (method) => {
       if (method === "diff") return diff.promise;
-      if (method === "image") return src;
+      if (method === "image") return gif;
       throw Error(method);
     },
     { ...detachedHead, files: [image] },
@@ -1346,7 +1403,7 @@ it("変更前のレビューコメントから記録された版へ戻り、同�
   await user.click(screen.getByRole("button", { name: "エディターで開く" }));
   expect(await screen.findByRole("img", { name: image })).toHaveProperty(
     "src",
-    src,
+    gif,
   );
   expect(invoke).toHaveBeenCalledWith("image", worktree.id, image);
 
