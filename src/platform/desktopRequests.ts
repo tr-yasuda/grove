@@ -296,6 +296,13 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  checkShell: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelShellCheck: z.tuple([sessionId, z.uuid()]),
   searchKotlinCodePattern: z.tuple([
     sessionId,
     z.uuid(),

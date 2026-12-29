@@ -37,6 +37,7 @@ import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
+import { ShellChecks } from "./modules/editor/shellCheck.ts";
 import { KubernetesPods } from "./modules/kubernetes/api.ts";
 import type { ApproveKubernetes } from "./modules/kubernetes/contracts.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
@@ -60,6 +61,7 @@ export class Service {
   private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
+  private readonly shellChecks: ShellChecks;
   private readonly javaRuns: JavaRuns;
   readonly tomcatWars: TomcatWars;
   private readonly fxml: FxmlInspections;
@@ -152,6 +154,7 @@ export class Service {
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
+    this.shellChecks = new ShellChecks(this.store);
     this.kotlinCodePatterns = new KotlinCodePatternSearches((id) =>
       this.store.get(id),
     );
@@ -171,6 +174,7 @@ export class Service {
   cancelEditorLintChecks() {
     this.eslint.cancelAll();
     this.stylelint.cancelAll();
+    this.shellChecks.cancelAll();
   }
   get hasJavaRuns() {
     return this.javaRuns.active;
@@ -265,6 +269,7 @@ export class Service {
       this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
       this.stylelint.shutdown(),
+      this.shellChecks.shutdown(),
       this.kotlin.shutdown(),
       this.kotlinCodePatterns.shutdown(),
       this.jfr.shutdown(),
@@ -358,6 +363,7 @@ export class Service {
       ...this.replacements.api,
       ...this.eslint.api,
       ...this.stylelint.api,
+      ...this.shellChecks.api,
       ...this.javaRuns.api,
       ...this.tomcatWars.api,
       ...this.lombok.api,
