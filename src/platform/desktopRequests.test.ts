@@ -105,6 +105,12 @@ it("ファイル読み込みの任意の上限は正の整数だけを受け付�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    prepareTomcatWar: [sessionId, "app.war", "relative-tomcat"],
+    cancelTomcatWar: [sessionId, "bad"],
+    startTomcatWar: [sessionId, "bad"],
+    tomcatWarStatus: [],
+    probeTomcatWar: [sessionId, "bad"],
+    stopTomcatWar: [sessionId, "bad"],
     takeDesktopOpen: ["unexpected"],
     discardDesktopOpen: ["unexpected"],
     prepareVitePreview: [sessionId, "http://127.0.0.1:5173"],

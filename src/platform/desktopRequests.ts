@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
 import { springProjectRequest } from "../modules/springInitializr/request.ts";
@@ -410,6 +411,19 @@ const requestSchemas = {
   ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareTomcatWar: z.tuple([
+    sessionId,
+    checkoutPath,
+    z
+      .string()
+      .max(4096)
+      .refine((path) => !/[\0\uD800-\uDFFF]/u.test(path) && isAbsolute(path)),
+  ]),
+  cancelTomcatWar: z.tuple([sessionId, z.uuid()]),
+  startTomcatWar: z.tuple([sessionId, z.uuid()]),
+  tomcatWarStatus: sessionRequest,
+  probeTomcatWar: z.tuple([sessionId, z.uuid()]),
+  stopTomcatWar: z.tuple([sessionId, z.uuid()]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
