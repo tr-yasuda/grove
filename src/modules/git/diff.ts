@@ -21,9 +21,12 @@ export async function changes(
     | "commit-history"
     | "commit-history-without-renames",
   signal?: AbortSignal,
+  options?: { read: (args: string[]) => Promise<Buffer> },
 ) {
-  const read = (args: string[]) =>
-    source ? gitReadLocal(cwd, args, { signal }) : git(cwd, args);
+  const read =
+    options?.read ??
+    ((args: string[]) =>
+      source ? gitReadLocal(cwd, args, { signal }) : git(cwd, args));
   const output = await read([
     "diff",
     "--raw",

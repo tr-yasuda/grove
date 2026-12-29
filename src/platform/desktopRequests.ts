@@ -70,6 +70,7 @@ import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
+import { MAX_IMPACT_SOURCE_BYTES } from "../modules/impact/api.ts";
 import {
   httpMockResponseSchema,
   httpMockRouteSchema,
@@ -264,6 +265,16 @@ const requestSchemas = {
   recoverSession: sessionRequest,
   forgetPendingSession: sessionRequest,
   impact: z.tuple([sessionId, gitRevision, gitRevision]),
+  impactSource: z.tuple([
+    sessionId,
+    gitRevision,
+    checkoutPath,
+    z
+      .int()
+      .min(1)
+      .max(MAX_IMPACT_SOURCE_BYTES + 1),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   compareJobs: z.tuple([
     sessionId,
     gitRevision,

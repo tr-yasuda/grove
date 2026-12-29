@@ -10,7 +10,7 @@ import {
   readWorktreeLocation,
   type WorktreeLocation,
 } from "../editor/location.ts";
-import { impactApi } from "../impact/api.ts";
+import { impactApi, impactSourceApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
 import {
   checkCheckpointReplacement,
@@ -256,6 +256,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
+    impactSource: impactSourceApi(store),
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
