@@ -107,6 +107,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelEditorLintChecks();
     service.resetJavaRunRequests();
     service.tomcatWars.resetRequests();
+    service.quarkusDev.resetRequests();
     service.cancelLombokSources();
     service.cancelJavaHttpChecks();
     service.cancelSpringKafkaTopics();
@@ -146,6 +147,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
+      service.quarkusDev.resetRequests();
       service.cancelKubernetesReads();
       service.resetGradleConfirmation();
       service.resetFlywaySqlPreviews();
@@ -242,6 +244,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.tasks.size > 0 ||
     service.hasJavaRuns ||
     service.tomcatWars.active ||
+    service.quarkusDev.active ||
     service.hasActiveNodeRuns ||
     vitePreviews.active ||
     service.hasActiveReviewCoverage;
@@ -349,6 +352,11 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
           message:
             "Tomcat のプロセスと一時ファイルが片付いたか確認できませんでした。",
           retry: () => service.tomcatWars.retryUnconfirmedExit(),
+        },
+        {
+          pending: () => service.quarkusDev.hasUnconfirmedExit,
+          message: "Quarkus の開発プロセスが終了したか確認できませんでした。",
+          retry: () => service.quarkusDev.retryUnconfirmedExit(),
         },
         {
           pending: () => vitePreviews.hasUnconfirmedExit,
