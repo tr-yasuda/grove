@@ -2,6 +2,7 @@ import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
+import { FlywayReview } from "./FlywayReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
@@ -79,7 +80,7 @@ export function ReviewToolbar({
   }
   const checkpoints = points.map((p) => (
     <option key={p.rev + p.label + p.time} value={p.rev}>
-      {ja(p.label)} {clock(p.time)} · {p.rev.slice(0, SHORT_REVISION_LENGTH)}
+      {p.rev.slice(0, SHORT_REVISION_LENGTH)} · {ja(p.label)} {clock(p.time)}
     </option>
   ));
   return (
@@ -160,6 +161,13 @@ export function ReviewToolbar({
               current={current}
             />
           )}
+          {session && fromRevision && !target && (
+            <FlywayReview
+              key={JSON.stringify(["flyway", session, fromRevision])}
+              session={session}
+              base={fromRevision}
+            />
+          )}
           <div className="bar revision-range">
             <select
               aria-label={tr("比較元", "From")}
@@ -171,13 +179,13 @@ export function ReviewToolbar({
               </option>
               {tip && (
                 <option value={tip.hash}>
-                  {tip.name} · {tip.hash.slice(0, SHORT_REVISION_LENGTH)}
+                  {tip.hash.slice(0, SHORT_REVISION_LENGTH)} · {tip.name}
                 </option>
               )}
               {old !== tip?.hash && pinnedRevision(old)}
               {checkpoints}
             </select>
-            →
+            <span aria-hidden="true">→</span>
             <select
               aria-label={tr("比較先", "To")}
               value={target}

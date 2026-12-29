@@ -67,18 +67,21 @@ test(
   { timeout: 15_000 },
   () => {
     const rows = quintLines("specs/JavaRun.qnt::JavaRun", "transitionMatrix");
+    const phase = z
+      .int()
+      .min(0)
+      .max(javaPhases.length - 1);
+    const eventIndex = z
+      .int()
+      .min(0)
+      .max(javaEvents.length - 1);
+    const flag = z.int().min(0).max(1);
     const matrix = z
-      .array(
-        z.tuple([
-          z.int().min(0).max(6),
-          z.int().min(0).max(6),
-          z.union([z.literal(0), z.literal(1)]),
-          z.union([z.literal(0), z.literal(1)]),
-          z.int().min(0).max(6),
-        ]),
-      )
+      .array(z.tuple([phase, eventIndex, flag, flag, phase]))
       .parse(JSON.parse(rows.join("\n")));
-    expect(matrix).toHaveLength(196);
+    expect(matrix).toHaveLength(javaPhases.length * javaEvents.length * 4);
+    const inputs = new Set(matrix.map((row) => row.slice(0, 4).join(",")));
+    expect(inputs.size).toBe(matrix.length);
     for (const [from, event, current, valid, to] of matrix) {
       expect(
         advanceJavaRun(
@@ -87,6 +90,7 @@ test(
           current === 1,
           valid === 1,
         ),
+        JSON.stringify([javaPhases[from], javaEvents[event], current, valid]),
       ).toBe(javaPhases[to]);
     }
   },

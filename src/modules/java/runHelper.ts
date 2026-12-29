@@ -19,19 +19,23 @@ import java.util.stream.*;
 import javax.tools.*;
 
 class GroveJavaRun {
-  private static final int MAX_FRAMES = 12;
+  static final int MAX_FRAMES = 12;
   private static final int STACK_SCAN_BATCH_FRAMES = 64;
   private static final int MAX_VARIABLES = 24;
   private static final int MAX_LABEL_UNITS = 240;
   private static final Base64.Encoder ENCODER = Base64.getEncoder();
 
   private record Program(Path classes, String mainClass, Set<String> classNames) {}
-  private record IndexedFrame(int index, StackFrame frame) {}
+  record IndexedFrame(int index, StackFrame frame) {}
   private record DebugStops(Set<Integer> lines, boolean notifyCaught, boolean notifyUncaught) {
     boolean stopsOnExceptions() { return notifyCaught || notifyUncaught; }
   }
 
   public static void main(String[] args) throws Exception {
+    if (args[0].equals("--gradle-debug")) {
+      GroveGradleDebug.run(Arrays.copyOfRange(args, 1, args.length));
+      return;
+    }
     if (!args[8].equals("\u00e9\u6f22\ud83c\udf31")) {
       emit("failure", "encoding");
       return;
@@ -155,7 +159,7 @@ class GroveJavaRun {
       command.add("-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:" + port);
       target = launch(command, cwd, program, args);
       vm = connector.accept(settings);
-      if (!GroveDebugSocket.ownedBy(target, port)) throw new IOException("Debug connection ownership mismatch");
+      if (!GroveDebugSocket.ownedBy(target.toHandle(), port)) throw new IOException("Debug connection ownership mismatch");
     } finally {
       connector.stopListening(settings);
     }
@@ -284,13 +288,13 @@ class GroveJavaRun {
     }
   }
 
-  private static BreakpointRequest breakpoint(EventRequestManager manager, Location location) {
+  static BreakpointRequest breakpoint(EventRequestManager manager, Location location) {
     var request = manager.createBreakpointRequest(location);
     request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
     return request;
   }
 
-  private static String inspectPause(LocatableEvent event, List<IndexedFrame> frames,
+  static String inspectPause(LocatableEvent event, List<IndexedFrame> frames,
       Set<ReferenceType> sourceTypes, BlockingQueue<String> commands) throws InterruptedException {
     var values = new PausedValues();
     reportPause(event, frames, sourceTypes, values);
@@ -439,7 +443,7 @@ class GroveJavaRun {
     return value.toString();
   }
 
-  private static Thread forward(String stream, InputStream input) {
+  static Thread forward(String stream, InputStream input) {
     Thread thread = new Thread(() -> {
       try (input) {
         byte[] bytes = new byte[4096];
@@ -452,15 +456,15 @@ class GroveJavaRun {
     return thread;
   }
 
-  private static String label(String field) {
+  static String label(String field) {
     return encode(field.substring(0, Math.min(field.length(), MAX_LABEL_UNITS)));
   }
   private static String encode(String field) { return ENCODER.encodeToString(field.getBytes(StandardCharsets.UTF_8)); }
-  private static synchronized void emit(String... row) { System.out.println(String.join("\t", row)); }
+  static synchronized void emit(String... row) { System.out.println(String.join("\t", row)); }
 }
 
 class GroveDebugSocket {
-  static boolean ownedBy(Process target, int port) throws IOException, InterruptedException {
+  static boolean ownedBy(ProcessHandle target, int port) throws IOException, InterruptedException {
     if (!target.isAlive()) return false;
     if (Files.isDirectory(Path.of("/proc/self/fd"))) return linux(target.pid(), port);
     if (System.getProperty("os.name").equals("Mac OS X")) return mac(target.pid(), port);

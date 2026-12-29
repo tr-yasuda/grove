@@ -19,6 +19,7 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
+import { gradleDebugQuery } from "../modules/java/gradleDebugContract.ts";
 import {
   javaMove,
   javaRunOptions,
@@ -82,6 +83,7 @@ import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts"
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
+import { flywayReviewRequest } from "../modules/flyway/reviewContract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
@@ -481,6 +483,7 @@ const requestSchemas = {
   ]),
   cancelAngularJsControllerSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareGradleTestDebug: z.tuple([sessionId, gradleDebugQuery]),
   prepareTomcatWar: z.tuple([
     sessionId,
     checkoutPath,
@@ -699,6 +702,8 @@ const requestSchemas = {
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
   compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
   cancelKustomize: z.tuple([sessionId, z.uuid()]),
+  compareFlywayMigrations: z.tuple([sessionId, flywayReviewRequest, z.uuid()]),
+  cancelFlywayMigrationReview: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),
   gitStagedFile: z.tuple([sessionId, z.uuid(), checkoutPath]),
   gitStagedCancel: z.tuple([sessionId, z.uuid()]),
