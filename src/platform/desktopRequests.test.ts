@@ -373,6 +373,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { path: "../index.html", version: "0".repeat(64), source: "", cursor: 0 },
     ],
     cancelCustomElementSearch: [sessionId, "invalid"],
+    findAngularJsControllers: [
+      sessionId,
+      "e0dc23b4-e815-42de-863b-2bb2d11fb029",
+      {
+        path: "../outside.html",
+        version: comment.target,
+        source: "<p></p>",
+        cursor: 0,
+      },
+    ],
+    cancelAngularJsControllerSearch: [sessionId, "invalid"],
     checkKotlin: [
       sessionId,
       "src/sample.kt",
@@ -679,6 +690,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
     findCustomElementRegistrations: invalidPath,
+    findAngularJsControllers: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
@@ -705,6 +717,31 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     );
     expect(invoke, operation).not.toHaveBeenCalled();
   }
+});
+
+it("AngularJS の登録検索は HTML のパスと整数のカーソルだけを受け付ける", () => {
+  const find = vi.spyOn(handlers, "findAngularJsControllers");
+  const request = "e0dc23b4-e815-42de-863b-2bb2d11fb029";
+  const query = {
+    path: "index.html",
+    version: comment.target,
+    source: "<main></main>",
+    cursor: 2,
+  };
+  for (const invalid of [
+    { ...query, path: "readme.md" },
+    { ...query, cursor: -1 },
+    { ...query, cursor: 0.5 },
+    { ...query, extra: true },
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "findAngularJsControllers", [
+        sessionId,
+        request,
+        invalid,
+      ]),
+    ).toThrow(errorWithMessage("引数が不正です（findAngularJsControllers）。"));
+  expect(find).not.toHaveBeenCalled();
 });
 
 it("SARIF のソース読み込みは省略していない Git オブジェクト ID を要求する", () => {

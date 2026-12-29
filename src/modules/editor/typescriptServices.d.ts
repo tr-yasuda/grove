@@ -112,6 +112,13 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     isJsxAttribute(node: SyntaxNode): node is JsxAttribute;
     version: string;
     isIdentifier(node: SyntaxNode): node is SyntaxNode & { text: string };
+    isImportClause(
+      node: CompilerNode,
+    ): node is CompilerNode & { isTypeOnly: boolean };
+    isImportDeclaration(
+      node: CompilerNode,
+    ): node is CompilerNode & { moduleSpecifier: CompilerNode };
+    isNamespaceImport(node: CompilerNode): boolean;
     isIdentifier(node: CompilerNode): node is CompilerNode & { text: string };
     isStringLiteralLike(
       node: CompilerNode,
@@ -149,9 +156,19 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
         dotDotDotToken?: CompilerNode;
       }[];
     };
+    isArrayLiteralExpression(node: CompilerNode): boolean;
     isObjectLiteralExpression(node: CompilerNode): node is CompilerNode & {
       properties: readonly CompilerNode[];
     };
+    isMethodDeclaration(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
+    isGetAccessorDeclaration(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
+    isSetAccessorDeclaration(
+      node: CompilerNode,
+    ): node is CompilerNode & { name: CompilerNode };
     isPropertyAssignment(node: CompilerNode): node is CompilerNode & {
       name: CompilerNode;
     };
@@ -194,6 +211,8 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     };
     isTypeOfExpression(node: CompilerNode): boolean;
     isVoidExpression(node: CompilerNode): boolean;
+    isWriteAccess(node: CompilerNode): boolean;
+    isDeleteExpression(node: CompilerNode): boolean;
     isSpreadAssignment(node: CompilerNode): boolean;
     isParenthesizedExpression(node: CompilerNode): node is CompilerNode & {
       expression: CompilerNode;
@@ -413,7 +432,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
       getReferencesAtPosition(
         path: string,
         offset: number,
-      ): readonly SymbolLocation[] | undefined;
+      ): readonly (SymbolLocation & { isWriteAccess: boolean })[] | undefined;
       getCompletionsAtPosition(
         path: string,
         offset: number,

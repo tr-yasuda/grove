@@ -66,7 +66,7 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
-import { useCustomElementSearch } from "./CustomElementSearch.tsx";
+import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
@@ -452,7 +452,7 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
-  const customElements = useCustomElementSearch(
+  const htmlRegistrations = useHtmlRegistrationSearch(
     props.session,
     path,
     after,
@@ -1309,9 +1309,7 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="CSS セレクターを探す Find CSS selectors">
                 {htmlStyle.toolbar}
               </FileAction>
-              <FileAction terms="カスタム要素の登録を探す Find custom element registrations">
-                {customElements.toolbar}
-              </FileAction>
+              {htmlRegistrations.toolbar}
             </>
           )}
         </FileActionGroup>
@@ -1877,7 +1875,7 @@ export function FileEditor(props: FileEditorProps) {
       {angularRelated.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}
-      {customElements.panel}
+      {htmlRegistrations.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (

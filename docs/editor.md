@@ -73,6 +73,16 @@ CSS のルールをネストしている場合、解析器は `& .class` のよ�
 
 HTML と登録ファイルは UTF-8 で各512 KiBまで調べます。登録ファイルは最大1,024件、本文の合計は8 MiB、表示する候補は最大100件です。読み込めないファイルや構文を解析できないファイルがある場合、または検索上限に達した場合は、一覧で知らせます。
 
+## AngularJS のコントローラー登録を開く
+
+1. **ファイル**からセッションの `.html` または `.htm` を開きます。`ng-controller="OrderController as order"` の場合は `OrderController` にカーソルを置きます。
+2. エディターの **AngularJS** を押します。ペインが狭いときはアイコンにポインターを置くと **AngularJS のコントローラーを探す** と表示します。候補が複数ある場合は、作業ツリーからの相対パスと行・列で見分けます。
+3. 候補を選ぶと JavaScript または TypeScript の登録位置が開きます。HTML の未保存の変更は **閉じる** または **Esc** で戻って保存し、検索し直してください。登録を表示してからファイルが変わった場合は **再検索** します。HTML が外部で変更された場合は **変更を再読み込み** してから検索します。
+
+表の行やセルだけを記述したテンプレートや、`<script type="text/ng-template">` に書いた HTML も検索できます。Grove は AngularJS 1.x の属性名を扱い、`data-ng-controller`、`x-ng-controller`、`ng:controller` などでも名前を取得します。候補は `angular.module("orders").controller("OrderController", Order)` のような呼び出し、オブジェクトのキーによる複数登録、同じソース内で初期化され再代入されていないモジュール変数から探します。ブラウザーの `angular` と `angular` パッケージからの既定・名前空間 import を認識します。候補はソースで確認できる登録位置です。ページで実際に使われるモジュールは AngularJS の読み込み設定で確認してください。[ngController](https://github.com/angular/angular.js/blob/v1.8.2/src/ng/directive/ngController.js) · [インラインテンプレート](https://github.com/angular/angular.js/blob/v1.8.2/src/ng/directive/script.js) · [angular.module](https://github.com/angular/angular.js/blob/v1.8.2/src/loader.js)
+
+式で作るコントローラー名、スコープ上の関数、`$controllerProvider.register`、別ファイルから受け取るモジュール変数、HTML ファイル内に直接書いた JavaScript の登録呼び出しは対象外です。対象のファイルと検索の上限は [カスタム要素の登録](#カスタム要素の登録を開く) と共通です。カーソルを動かす、編集中の本文を変更する、または一覧を閉じると検索を取り消します。
+
 ## Thymeleaf の参照からフラグメント宣言を開く
 
 1. **ファイル**から `src/main/resources/templates` 配下の `.html` を開き、変更があれば保存します。`th:replace="~{shared/header :: siteNav('orders')}"` のような属性値にカーソルを置きます。
