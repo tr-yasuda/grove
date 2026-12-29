@@ -1,3 +1,7 @@
+import {
+  kubernetesLogSelection,
+  kubernetesTarget,
+} from "../modules/kubernetes/contracts.ts";
 import { isAbsolute } from "node:path";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
@@ -15,7 +19,12 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
-import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
+import {
+  javaMove,
+  javaRunOptions,
+  javaValueReference,
+  javaValueOffset,
+} from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -134,6 +143,14 @@ const reviewComment = commentSchema
 const requestSchemas = {
   list: z.tuple([]),
   composeConfig: z.tuple([sessionId, z.uuid(), composeConfigSelection]),
+  kubernetesCancel: z.tuple([sessionId, z.uuid()]),
+  kubernetesPodStatus: z.tuple([sessionId, z.uuid(), kubernetesTarget]),
+  kubernetesPodLogs: z.tuple([
+    sessionId,
+    z.uuid(),
+    kubernetesTarget,
+    kubernetesLogSelection,
+  ]),
   composeStatus: z.tuple([sessionId, z.uuid()]),
   composeCancel: z.tuple([sessionId, z.uuid()]),
   composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
@@ -454,6 +471,13 @@ const requestSchemas = {
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
+  inspectJavaRunValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    javaValueReference,
+    javaValueOffset,
+  ]),
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,

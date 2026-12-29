@@ -59,11 +59,11 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
+import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
-import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -79,6 +79,7 @@ import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
@@ -254,6 +255,8 @@ export function FileEditor(props: FileEditorProps) {
     !!onSave && !recoveryFailure && !backup && !checkingBookmarks;
   const [pnpmPathsOpen, setPnpmPathsOpen] = useState(false);
   const [xpathOpen, setXPathOpen] = useState(false);
+  const codePatternPanelId = useId();
+  const [codePatternOpen, setCodePatternOpen] = useState(false);
   const [jsonPathOpen, setJsonPathOpen] = useState(false);
   const [notebookOpen, setNotebookOpen] = useState(false);
   const isNotebook = /\.ipynb$/i.test(path);
@@ -280,6 +283,10 @@ export function FileEditor(props: FileEditorProps) {
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
   >(undefined);
+  function closeCodePattern() {
+    setCodePatternOpen(false);
+    editing.current?.focus();
+  }
   function closeStructure() {
     setStructureTreeOpen(false);
     editing.current?.focus();
@@ -1238,6 +1245,21 @@ export function FileEditor(props: FileEditorProps) {
             {tr("ノートブックを表示", "Show notebook")}
           </button>
         )}
+        {builtInStructure && (
+          <button
+            className={editorAction}
+            type="button"
+            aria-expanded={codePatternOpen}
+            aria-controls={codePatternOpen ? codePatternPanelId : undefined}
+            disabled={waitingForDraft}
+            onClick={() => {
+              if (codePatternOpen) closeCodePattern();
+              else setCodePatternOpen(true);
+            }}
+          >
+            {codePatternLabel()}
+          </button>
+        )}
         {isJsonFile && (
           <button
             className={editorAction}
@@ -1595,6 +1617,16 @@ export function FileEditor(props: FileEditorProps) {
             }}
           />
         </Suspense>
+      )}
+      {builtInStructure && codePatternOpen && !waitingForDraft && (
+        <CodePatternPanel
+          id={codePatternPanelId}
+          editorRef={editing}
+          language={lang}
+          path={path}
+          jump={jumpToLocation}
+          close={closeCodePattern}
+        />
       )}
       {isJsonFile && jsonPathOpen && !waitingForDraft && (
         <JsonPathPanel

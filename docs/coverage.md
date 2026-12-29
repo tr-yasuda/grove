@@ -56,7 +56,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.ja                               | 中核・部分対応 | 日本語 UI と Monaco 翻訳                             |
-| com.intellij.java                             | 中核・部分対応 | [型検査・実行・例外](java.md)・[構造](editor.md)     |
+| com.intellij.java                             | 中核・部分対応 | [検査・実行・デバッグ](java.md)・[構造](editor.md)   |
 | com.intellij.java-i18n                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.debugger.agent              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -70,7 +70,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize](kustomize.md)・[Helm](helm-review.md)    |
+| com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize]・[Helm]・[Pod のログ](kubernetes.md)     |
 | com.intellij.liquibase                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.lsp.ui                           | 中核・部分対応 | [言語サーバー・構造ツリー・実装検索](editor.md)      |
 | com.intellij.mcpServer                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -116,7 +116,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring.mvc                       | 中核・部分対応 | Java のマッピング候補から HTTP 下書きを作成          |
 | com.intellij.spring.security                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.structuralSearch                 | 中核・部分対応 | [Java の式を構文で検索・置換](java.md)               |
+| com.intellij.structuralSearch                 | 中核・部分対応 | [Java](java.md)・JS・TS の式を構文検索               |
 | com.intellij.structureView                    | 中核・部分対応 | ファイル構造から移動、JS・TS の階層表示              |
 | com.intellij.stylelint                        | 中核・部分対応 | [未保存の CSS を検査](editor.md)                     |
 | com.intellij.swagger                          | 中核・部分対応 | [OpenAPI から HTTP の下書きを作成](editor.md)        |
@@ -177,3 +177,6 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | tanvd.grazi                                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | training                                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | tslint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+
+[Kustomize]: kustomize.md
+[Helm]: helm-review.md

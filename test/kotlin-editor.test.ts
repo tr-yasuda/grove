@@ -20,6 +20,7 @@ import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 const sourcePath = "src/例.kt";
 const savedSource = "fun answer(): Int = 42\r\n";
@@ -184,7 +185,9 @@ test.skipIf(process.platform === "win32")(
     assert.deepEqual(await compileBuffer("Demo.kt", savedSource, signal), {
       kind: "failed",
     });
-    await compiler(`process.stdout.write("x".repeat(5 * 1024 * 1024));`);
+    await compiler(
+      `process.stdout.write("x".repeat(5 * 1024 * 1024)); ${waitForTermination}`,
+    );
     assert.deepEqual(await compileBuffer("Demo.kt", savedSource, signal), {
       kind: "outputLimit",
     });

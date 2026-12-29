@@ -8,6 +8,10 @@ import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 import { javaRunMessage } from "./JavaRunLaunch.tsx";
+import {
+  JavaRunVariables,
+  type JavaValueSelection,
+} from "./JavaRunVariables.tsx";
 
 const REFRESH_MS = 250;
 const steps = [
@@ -27,7 +31,9 @@ function phaseLabel(state: JavaRunState) {
     case "compiling":
       return tr("コンパイル中", "Compiling");
     case "running":
-      return tr("実行中", "Running");
+      return state.resuming
+        ? tr("再開処理中", "Resuming")
+        : tr("実行中", "Running");
     case "paused":
       return tr("一時停止中", "Paused");
     case "stopping":
@@ -211,6 +217,7 @@ function JavaRunDetails({
           key={pause.id}
           pause={pause}
           moving={!canMove}
+          selection={{ session, execution: run.id, pause: pause.id }}
           openLocation={openLocation}
         />
       )}
@@ -271,10 +278,12 @@ function JavaOutput({ label, content }: { label: string; content: string }) {
 function JavaPause({
   pause,
   moving,
+  selection,
   openLocation,
 }: {
   pause: NonNullable<JavaRunState["pause"]>;
   moving: boolean;
+  selection: JavaValueSelection;
   openLocation: OpenLocation;
 }) {
   const [selected, select] = useState(() =>
@@ -403,28 +412,12 @@ function JavaPause({
             })}
           </ol>
         </section>
-        <section
-          aria-label={tr("ローカル変数", "Local variables")}
-          className="min-w-0"
-        >
-          <h3 className="m-0 mb-1 text-xs text-grove-dim">
-            {tr("ローカル変数", "Local variables")}
-          </h3>
-          {frame?.variables.length ? (
-            <dl className="m-0 grid max-h-24 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-2 overflow-auto rounded border border-grove-line px-2 py-1 font-mono wrap-anywhere">
-              {frame.variables.map(({ name, value }) => (
-                <div key={name} className="contents">
-                  <dt>{name}</dt>
-                  <dd className="m-0 whitespace-pre-wrap">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="my-1 text-grove-dim">
-              {tr("表示できる変数はありません。", "No variables available.")}
-            </p>
-          )}
-        </section>
+        <JavaRunVariables
+          key={frame?.index}
+          variables={frame?.variables ?? []}
+          selection={selection}
+          moving={moving}
+        />
       </div>
     </div>
   );

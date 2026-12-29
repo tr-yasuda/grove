@@ -210,6 +210,30 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     composeStatus: [sessionId, "not-a-request-id"],
     composeCancel: [sessionId],
+    kubernetesCancel: [sessionId, "stale"],
+    kubernetesPodStatus: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        server: "https://kubernetes.invalid",
+        namespace: "Payments",
+        pod: "receipts_7",
+        token: "",
+        ca: "",
+      },
+    ],
+    kubernetesPodLogs: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        server: "https://kubernetes.invalid",
+        namespace: "payments",
+        pod: "receipts-7",
+        token: "",
+        ca: "",
+      },
+      { container: "../another-container", kind: "previous", uid: "fixture" },
+    ],
     composeLogs: [
       sessionId,
       crypto.randomUUID(),
@@ -489,6 +513,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelJavaRunReview: [sessionId, "invalid"],
     startJavaRun: [sessionId, "invalid"],
     javaRunState: [sessionId, true],
+    inspectJavaRunValue: [sessionId, "bad-execution", "bad-pause", 0, -1],
     moveJavaRun: [sessionId, "invalid", "invalid", "evaluate"],
     stopJavaRun: [sessionId, 123],
     jobs: [""],
@@ -879,4 +904,30 @@ it("文字コードを指定する読み込みは対応する文字コードと�
     ]),
   ).toThrow(errorWithMessage("引数が不正です（readWithEncoding）。"));
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("Java の値の展開は停止 ID、参照番号、配列の範囲を境界で検査する", async () => {
+  const execution = "ec0fbf27-49a3-469a-a15e-a157a8bb0463";
+  const pause = "094a1b14-ac71-45bc-b7f3-0e6516a8cf82";
+  expect(
+    await dispatchDesktopRequest(handlers, "inspectJavaRunValue", [
+      sessionId,
+      execution,
+      pause,
+      1,
+      0,
+    ]),
+  ).toEqual({ kind: "stale" });
+  for (const args of [
+    [sessionId, "old run", pause, 1, 0],
+    [sessionId, execution, "old pause", 1, 0],
+    [sessionId, execution, pause, 0, 0],
+    [sessionId, execution, pause, 1025, 0],
+    [sessionId, execution, pause, 1, -1],
+    [sessionId, execution, pause, 1, 2_147_483_648],
+    [sessionId, execution, pause, 1, "0"],
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "inspectJavaRunValue", args),
+    ).toThrow(errorWithMessage("引数が不正"));
 });

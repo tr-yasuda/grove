@@ -19,6 +19,7 @@ import * as gitFiles from "../src/modules/git/files.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 const rootlessHost = "unix:///run/user/1000/docker.sock";
 
@@ -911,7 +912,7 @@ test("Docker が PATH に無ければ不足を報告する", async () => {
 test.each([
   [
     "上限を超える",
-    "console.log(JSON.stringify({name:'orders', services:{}, extra:'x'.repeat(1024*1024)}))",
+    `console.log(JSON.stringify({name:'orders', services:{}, extra:'x'.repeat(1024*1024)})); ${waitForTermination}`,
   ],
   [
     "型が異なる",
