@@ -19,7 +19,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics";
+  purpose?: "kafkaTopics" | "cdi";
 };
 
 export type JpaSource = {
@@ -36,7 +36,7 @@ type ProjectSources =
 export async function collectJpaSources(
   cwd: string,
   { path: activePath, source, directory }: JpaProjectRequest,
-  mode: "jpa" | "java",
+  mode: "jpa" | "java" | "cdi",
   signal?: AbortSignal,
 ): Promise<ProjectSources> {
   validatePath(activePath);
@@ -75,12 +75,13 @@ export async function collectJpaSources(
   let filePaths = [...files].sort().filter((path) => {
     const name = posix.basename(path);
     return (
-      !/^(?:module|package)-info\.java$/i.test(name) &&
+      !/^module-info\.java$/i.test(name) &&
+      (mode === "cdi" || !/^package-info\.java$/i.test(name)) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
       jpaSourceName.safeParse(name).success
     );
   });
-  if (mode === "java" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
+  if (mode !== "jpa" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
     const deleted = new Set(
       nulFields(
         await git(
@@ -124,7 +125,7 @@ export async function collectJpaSources(
     } catch (error) {
       // Deleted tracked files stay in ls-files until their deletion is staged.
       if (
-        mode === "java" &&
+        mode !== "jpa" &&
         error instanceof Error &&
         "code" in error &&
         error.code === "ENOENT"
@@ -159,9 +160,13 @@ export function javaSourceSnapshotVersion(sources: JpaSource[]) {
 
 export async function verifyJavaSourceSnapshot(
   cwd: string,
-  { path, directory, version }: JavaSourceSnapshot,
+  { path, directory, version, purpose }: JavaSourceSnapshot,
 ) {
-  const snapshot = await collectJpaSources(cwd, { path, directory }, "java");
+  const snapshot = await collectJpaSources(
+    cwd,
+    { path, directory },
+    purpose === "cdi" ? "cdi" : "java",
+  );
   return (
     snapshot.kind === "sources" &&
     snapshot.skipped === 0 &&

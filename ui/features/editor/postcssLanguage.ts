@@ -23,9 +23,9 @@ export function registerPostcssLanguage() {
     blockComment: /\/\*(?:[^*]|\*(?!\/))*\*\//,
     openComment: /\/\*(?:[^*]|\*(?!\/))*$/,
     quotedText: /"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'/,
-    trivia: /(?:[ \t]|@blockComment)*/,
+    trivia: /(?:[ \t\f]|@blockComment)*/,
     urlText:
-      /[uU][rR][lL]\((?:[ \t]*@quotedText@trivia|(?:\\.|[^)"'\\])*)(?:\)|$)/,
+      /[uU][rR][lL]\((?:[ \t\f]*@quotedText@trivia(?:@openComment)?|(?:\\.|[^)"'\\])*)(?:\)|$)/,
     declarationPart:
       /(?:@quotedText|@blockComment|@urlText|[uU](?![rR][lL]\()|\\.|\/(?!\*)|[^uU{};"'/\\])/,
     tokenizer: {
@@ -122,7 +122,7 @@ export function registerPostcssLanguage() {
       ],
       url: [
         [/\)/, "@brackets", "@pop"],
-        { include: "@quotes" },
+        [/["']/, { token: "@rematch", switchTo: "@parenthesizedValue" }],
         [/[^)"'\\]+|\\.?/, "string"],
       ],
       selector: [

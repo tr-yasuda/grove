@@ -46,7 +46,7 @@ const stylesheet = [
   "  color/* note */: red;",
   "  --theme: { color: red; }; padding: 1px;",
   "  background:url(data:text/plain,};sample); margin: 2px;",
-  '  mask:URL( "icon)};{.svg" /* icon */ ); width: 1px;',
+  '  mask:URL(\f"icon)};{.svg"\f/* " ) }; */ ); width: 1px;',
   "  color:red",
   "}",
   ".multiline {",
@@ -60,6 +60,12 @@ const stylesheet = [
   "  }",
   "  outline-color /* left",
   "    right */: purple;",
+  "}",
+  ".poster {",
+  '  cursor: url("pointer.svg" /* ) };',
+  '    icon " */ ), auto;',
+  "  mask: url(",
+  '    "mask.svg" /* ) }; */ ); opacity: 1;',
   "}",
   "#feed { display: grid; }",
   "",
@@ -102,8 +108,10 @@ async function expectMultilineColors(view: Locator) {
   for (const [line, token, expected] of [
     ["border-color:", "border-color", "rgb(156, 220, 254)"],
     ["background-color:", "background-color", "rgb(156, 220, 254)"],
-    ["outline-color /* left", "outline-color", "rgb(156, 220, 254)"],
+    ["outline-color /*", "outline-color", "rgb(156, 220, 254)"],
     ["right */: purple;", "purple", "rgb(206, 145, 120)"],
+    ["cursor:", "cursor", "rgb(156, 220, 254)"],
+    ["opacity:", "opacity", "rgb(156, 220, 254)"],
     ["#feed { display:", "#feed", "rgb(86, 156, 214)"],
   ] as const) {
     const element = view
@@ -157,6 +165,8 @@ test("PostCSS を外部設定の実行なしに編集中と差分の両側で色
             .replace("width < 42rem", "width < 44rem")
             .replace("#116633", "#224466")
             .replace("border-color: green", "border-color: teal")
+            .replace("outline-color /* left", "outline-color /* top")
+            .replace("opacity: 1;", "opacity: 0.8;")
             .replace("#feed { display: grid; }", "#feed { display: flex; }"),
         );
         const page = await browser.newPage({
