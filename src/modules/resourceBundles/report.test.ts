@@ -629,3 +629,114 @@ it("比較中に選んだロケールが保存し直されたら古い値を返�
     });
   });
 });
+
+it("Java のバンドル名とキーが分かる場合は基準ファイルを推測せず正確なキーだけを表示する", async () => {
+  await withWorktree(async (cwd) => {
+    await writeFile(join(cwd, "src/labels.properties"), "title=Other base\n");
+    await writeFile(join(cwd, "src/labels_fr.properties"), "title=Unrelated\n");
+    await writeFile(
+      join(cwd, "src/labels_fr_ja.properties"),
+      "title=first\ntitle=\nother=More\n",
+    );
+    const result = await resourceBundleReport(cwd, {
+      path: "src/labels_fr.properties",
+      reference: {
+        key: "title",
+        sourceFile: { path: "Labels.java", version: "" },
+      },
+    });
+    expect(result).toMatchObject({
+      roots: ["labels_fr.properties"],
+      rootPresent: true,
+      localeFile: {
+        path: "src/labels_fr_ja.properties",
+        editorCompatible: true,
+      },
+      rows: [
+        {
+          key: "title",
+          base: { value: "Unrelated" },
+          explicit: { value: "", definitions: [{ line: 1 }, { line: 2 }] },
+          effective: { value: "" },
+        },
+      ],
+    });
+  });
+});
+
+it("Java のキーがなく、基準やロケールのファイルが欠ける場合は保存先を推測しない", async () => {
+  await withWorktree(async (cwd) => {
+    const reference = {
+      key: "title",
+      sourceFile: { path: "Labels.java", version: "" },
+    };
+    await writeFile(
+      join(cwd, "src/labels_fr.properties"),
+      "intro=French only\n",
+    );
+    const expected = {
+      rootPresent: false,
+      rows: [
+        {
+          key: "title",
+          base: undefined,
+          explicit: undefined,
+          effective: undefined,
+        },
+      ],
+    };
+    expect(
+      await resourceBundleReport(cwd, {
+        path: "src/labels.properties",
+        locale: "fr",
+        reference,
+      }),
+    ).toMatchObject({
+      ...expected,
+      localePresent: true,
+      localeFile: { path: "src/labels_fr.properties", editorCompatible: true },
+    });
+    const missing = await resourceBundleReport(cwd, {
+      path: "other/missing/labels.properties",
+      reference,
+    });
+    expect(missing).toMatchObject({ ...expected, localePresent: false });
+    expect(missing).not.toHaveProperty("localeFile");
+  });
+});
+
+it("JDK が別の候補を先に採用するロケールのファイルには追記を案内しない", async () => {
+  await withWorktree(async (cwd) => {
+    const reference = {
+      key: "title",
+      sourceFile: { path: "Labels.java", version: "" },
+    };
+    await writeFile(join(cwd, "src/labels.properties"), "title=Base\n");
+    await writeFile(
+      join(cwd, "src/labels_he.properties"),
+      "other=Modern Hebrew\n",
+    );
+    await writeFile(
+      join(cwd, "src/labels_iw.properties"),
+      "other=Legacy Hebrew\n",
+    );
+    await writeFile(join(cwd, "src/labels_zh_Hant.properties"), "title=Hant\n");
+    await writeFile(join(cwd, "src/labels_zh_TW.properties"), "other=Taiwan\n");
+    for (const [locale, preceding, value] of [
+      ["iw", "src/labels_he.properties", "Base"],
+      ["zh_TW", "src/labels_zh_Hant.properties", "Hant"],
+    ]) {
+      expect(
+        await resourceBundleReport(cwd, {
+          path: "src/labels.properties",
+          locale,
+          reference,
+        }),
+      ).toMatchObject({
+        localeShadowedBy: preceding,
+        localeFile: { path: `src/labels_${locale}.properties` },
+        rows: [{ explicit: undefined, effective: { value } }],
+      });
+    }
+  });
+});

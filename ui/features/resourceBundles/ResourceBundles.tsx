@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type {
   BundleChoices,
+  BundleFile,
   BundleIssue,
   BundleReport,
   BundleRequest,
@@ -13,6 +14,7 @@ import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { editorAction, editorToolbar } from "../editor/editorStyles.ts";
 import { BundleTable } from "./BundleTable.tsx";
+import { TranslationKeyTemplate } from "./TranslationKeyTemplate.tsx";
 
 const title = tr("翻訳差分", "Translation comparison");
 const ROWS_PER_PAGE = 75;
@@ -23,6 +25,11 @@ type Props = {
   session: string;
   path: string;
   review?: BundleRequest["review"];
+  reference?: {
+    key: string;
+    resourceRoot: string;
+    sourceFile: NonNullable<WorktreeLocation["sourceFile"]>;
+  };
   openLocation: (
     location: WorktreeLocation,
     signal: AbortSignal,
@@ -58,6 +65,10 @@ function describeIssue(issue: BundleIssue) {
       "ファイルが変更されました。再読み込みしてください。",
       "Files changed. Refresh the comparison.",
     ),
+    "source-changed": tr(
+      "Java ファイルが変わりました。変更を再読み込みし、Java のキーから探し直してください。",
+      "The Java file changed. Refresh changes and search again from the Java key.",
+    ),
     limit: tr(
       "比較できるサイズの上限を超えました。",
       "The comparison exceeds the size limit.",
@@ -66,10 +77,11 @@ function describeIssue(issue: BundleIssue) {
   return `${location} · ${message}`;
 }
 
-function BundleDialog({
+export function BundleDialog({
   session,
   path,
   review,
+  reference,
   openLocation,
   close,
 }: Props & { close: () => void }) {
@@ -92,6 +104,9 @@ function BundleDialog({
   const navigation = useRef<AbortController | undefined>(undefined);
   const back = useRef<HTMLButtonElement>(null);
   const definitionButton = useRef<HTMLElement | undefined>(undefined);
+  const referenceKey = reference?.key;
+  const referencePath = reference?.sourceFile.path;
+  const referenceVersion = reference?.sourceFile.version;
   const oldRevision = review?.base;
   const newRevision = review?.target;
   const oldPath = review?.oldPath;
@@ -99,12 +114,18 @@ function BundleDialog({
     root,
     locale,
     refresh,
+    referenceKey,
+    referencePath,
+    referenceVersion,
     oldRevision,
     newRevision,
     oldPath,
   ]);
   const report = response?.key === requestKey ? response.result : undefined;
   const table = report && "rows" in report ? report : undefined;
+  const localeFile = table?.localeFile;
+  const localeShadowedBy = table?.localeShadowedBy;
+  const hasExplicitTranslation = table?.rows[0]?.explicit !== undefined;
   const query = filter.toLowerCase();
   const filtered =
     table?.rows.filter(
@@ -127,6 +148,14 @@ function BundleDialog({
     const request = {
       path,
       ...(root && { root }),
+      ...(referenceKey !== undefined &&
+        referencePath &&
+        referenceVersion && {
+          reference: {
+            key: referenceKey,
+            sourceFile: { path: referencePath, version: referenceVersion },
+          },
+        }),
       ...(locale && { locale }),
       ...(versions && { review: versions }),
     };
@@ -153,6 +182,9 @@ function BundleDialog({
     path,
     root,
     locale,
+    referenceKey,
+    referencePath,
+    referenceVersion,
     oldRevision,
     newRevision,
     oldPath,
@@ -177,10 +209,10 @@ function BundleDialog({
     value: BundleValue,
     definition: PropertyDefinition,
   ) {
-    navigation.current?.abort();
-    setNavigationError("");
     const { file } = value;
     if (file.revision || !file.editorCompatible) {
+      navigation.current?.abort();
+      setNavigationError("");
       definitionButton.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
@@ -188,6 +220,12 @@ function BundleDialog({
       setSource({ value, definition });
       return;
     }
+    await openFile(file, definition.line);
+  }
+
+  async function openFile(file: BundleFile, line: number) {
+    navigation.current?.abort();
+    setNavigationError("");
     const request = new AbortController();
     navigation.current = request;
     if (
@@ -195,8 +233,9 @@ function BundleDialog({
         {
           session,
           path: file.path,
-          line: definition.line,
+          line,
           version: file.version,
+          ...(reference && { sourceFile: reference.sourceFile }),
         },
         request.signal,
         setNavigationError,
@@ -208,7 +247,9 @@ function BundleDialog({
 
   return (
     <Modal title={title} close={close}>
-      <section className="dialog relative flex h-[min(680px,78dvh)] w-[min(980px,calc(100vw-1.5rem))] flex-col gap-3 overflow-hidden p-3 whitespace-normal sm:p-4">
+      <section
+        className={`dialog relative flex w-[min(980px,calc(100vw-1.5rem))] flex-col gap-3 overflow-hidden p-3 whitespace-normal sm:p-4 ${reference ? "h-[min(440px,78dvh)]" : "h-[min(680px,78dvh)]"}`}
+      >
         <header className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className="m-0 text-base font-semibold">{title}</h2>
@@ -226,22 +267,24 @@ function BundleDialog({
         <div className="flex flex-wrap items-end gap-x-3 gap-y-2 text-xs">
           {choices && (
             <>
-              <label className="grid min-w-0 max-w-full gap-1">
-                {tr("基準バンドル", "Base bundle")}
-                <select
-                  className={control}
-                  value={root ?? choices.root}
-                  onChange={(event) => {
-                    resetPosition();
-                    setRoot(event.target.value);
-                    setLocale(undefined);
-                  }}
-                >
-                  {choices.roots.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
-              </label>
+              {!reference && (
+                <label className="grid min-w-0 max-w-full gap-1">
+                  {tr("基準バンドル", "Base bundle")}
+                  <select
+                    className={control}
+                    value={root ?? choices.root}
+                    onChange={(event) => {
+                      resetPosition();
+                      setRoot(event.target.value);
+                      setLocale(undefined);
+                    }}
+                  >
+                    {choices.roots.map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="grid gap-1">
                 {tr("ロケール", "Locale")}
                 <select
@@ -290,6 +333,20 @@ function BundleDialog({
             )}
           </span>
         </div>
+        {reference && (
+          <div className="text-xs text-grove-dim">
+            <div className="wrap-anywhere">
+              {tr("リソースルート", "Resources root")}{" "}
+              <code>{reference.resourceRoot}</code>
+            </div>
+            <div>
+              {tr(
+                "実行時の値はクラス形式のバンドル、クラスパス、既定ロケールでも変わります。",
+                "Class bundles, the classpath, and the default locale can change the runtime value.",
+              )}
+            </div>
+          </div>
+        )}
         {report && "issue" in report && (
           <div role="alert" className="wrap-anywhere text-[#ffaaa2]">
             {describeIssue(report)}
@@ -329,6 +386,45 @@ function BundleDialog({
             )}
           </div>
         )}
+        {localeShadowedBy && (
+          <div className="wrap-anywhere text-xs text-amber-200">
+            {tr(
+              `候補順では ${localeShadowedBy} が先に選ばれます。`,
+              `Candidate order selects ${localeShadowedBy} first.`,
+            )}
+          </div>
+        )}
+        {reference && localeFile && !localeFile.editorCompatible && (
+          <div className="text-xs text-amber-200">
+            {localeFile.encoding === "iso-8859-1"
+              ? tr(
+                  "このファイルは ISO-8859-1 です。文字コードを保てるエディターで編集してから再読み込みしてください。",
+                  "This file uses ISO-8859-1. Edit it in an editor that preserves the encoding, then refresh.",
+                )
+              : tr(
+                  "このファイルは Grove で編集できません。別のエディターで編集してから再読み込みしてください。",
+                  "Edit this file in another editor, then refresh.",
+                )}
+          </div>
+        )}
+        {reference &&
+          table?.locale &&
+          !hasExplicitTranslation &&
+          !localeShadowedBy && (
+            <TranslationKeyTemplate
+              key={table.locale}
+              translationKey={reference.key}
+              openLocale={
+                localeFile?.editorCompatible
+                  ? {
+                      name:
+                        localeFile.path.split("/").at(-1) ?? localeFile.path,
+                      open: () => void openFile(localeFile, 1),
+                    }
+                  : undefined
+              }
+            />
+          )}
         {source ? (
           <section
             className="min-h-0 overflow-auto rounded border border-grove-line p-3"
@@ -352,20 +448,22 @@ function BundleDialog({
             </pre>
           </section>
         ) : undefined}
-        {table?.locale && (
+        {table && (table.locale || reference) && (
           <div className={source ? "hidden" : "contents"}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-              <label className="flex items-center gap-2">
-                {tr("キーで絞り込み", "Filter keys")}
-                <input
-                  className="m-0! w-36! px-2! py-1!"
-                  value={filter}
-                  onChange={(event) => {
-                    setPage(0);
-                    setFilter(event.target.value);
-                  }}
-                />
-              </label>
+              {!reference && (
+                <label className="flex items-center gap-2">
+                  {tr("キーで絞り込み", "Filter keys")}
+                  <input
+                    className="m-0! w-36! px-2! py-1!"
+                    value={filter}
+                    onChange={(event) => {
+                      setPage(0);
+                      setFilter(event.target.value);
+                    }}
+                  />
+                </label>
+              )}
               {review && (
                 <label className="flex items-center gap-2">
                   <input
@@ -387,6 +485,7 @@ function BundleDialog({
             <div className="min-h-0 flex-1 overflow-auto rounded border border-grove-line">
               {matchedRows.length ? (
                 <BundleTable
+                  baseOnly={!table.locale}
                   rows={matchedRows}
                   open={(value, definition) =>
                     void openDefinition(value, definition)
