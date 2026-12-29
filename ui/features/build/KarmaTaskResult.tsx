@@ -6,6 +6,7 @@ import { tr } from "../../shared/ja.ts";
 import { XmlTestResults } from "./XmlTestResults.tsx";
 
 type KarmaResult = NonNullable<JobResult["karma"]>;
+export type KarmaDetails = "retained" | "sourceSession";
 const resultMessage: Record<KarmaResult["status"], string> = {
   passed: "",
   testsFailed: "",
@@ -55,11 +56,11 @@ const resultMessage: Record<KarmaResult["status"], string> = {
 export function KarmaTaskResult({
   session,
   result,
-  retained,
+  details,
 }: {
   session: string;
   result: KarmaResult;
-  retained?: boolean;
+  details?: KarmaDetails;
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
@@ -90,8 +91,10 @@ export function KarmaTaskResult({
       {summary?.countMismatch && result.status !== "mismatch" && (
         <p className="mt-1 mb-0 text-xs">{resultMessage.mismatch}</p>
       )}
-      {summary?.runId && !retained && <KarmaDetailsExpired />}
-      {summary?.runId && retained && (
+      {summary?.runId && details !== "retained" && (
+        <UnavailableKarmaDetails sourceSession={details === "sourceSession"} />
+      )}
+      {summary?.runId && details === "retained" && (
         <>
           <button
             type="button"
@@ -118,13 +121,22 @@ export function KarmaTaskResult({
   );
 }
 
-function KarmaDetailsExpired() {
+function UnavailableKarmaDetails({
+  sourceSession,
+}: {
+  sourceSession?: boolean;
+}) {
   return (
     <output className="mt-1 block text-xs">
-      {tr(
-        "詳細の保持期間を過ぎています。タスクを再実行すると、新しい詳細を確認できます。",
-        "The retained details are no longer available. Rerun the task to collect new details.",
-      )}
+      {sourceSession
+        ? tr(
+            "詳細を確認するには分岐元のセッションを開いてください。",
+            "Open the source session to check the test details.",
+          )
+        : tr(
+            "詳細の保持期間を過ぎています。タスクを再実行すると、新しい詳細を確認できます。",
+            "The retained details are no longer available. Rerun the task to collect new details.",
+          )}
     </output>
   );
 }
@@ -154,7 +166,7 @@ function KarmaJUnitDetails({
   }, [session, runId]);
   if (result === "loading")
     return <output>{tr("詳細を読み込み中…", "Loading details…")}</output>;
-  if (result === "expired") return <KarmaDetailsExpired />;
+  if (result === "expired") return <UnavailableKarmaDetails />;
   if (result === "failed")
     return (
       <p role="alert">

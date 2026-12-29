@@ -24,6 +24,8 @@ const chrome = process.env.GROVE_TEST_KARMA_CHROME ?? process.env.CHROMIUM;
 const application = new URL("../dist/index.html", import.meta.url).href;
 const modulePath = "packages/web";
 const failureName = "Invoice rejects an incorrect total";
+const oldReport =
+  '<testsuite tests="1" failures="1" errors="0"><testcase name="Stale failure"><failure>stale</failure></testcase></testsuite>';
 const PLAYWRIGHT_WAIT_MS = 15_000;
 const PROCESS_EXIT_WAIT_MS = 2_000;
 const firstSpec = `describe("Invoice", () => {
@@ -83,12 +85,17 @@ const settings = {
     requireKarma("karma-chrome-launcher"),
     requireKarma("karma-junit-reporter"),
   ],
-  reporters: outputDir ? ["progress", "junit"] : ["progress"],
-  junitReporter: { outputDir, useBrowserName: true, xmlVersion: 0 },
+  reporters: ["progress", "junit"],
+  junitReporter: { outputFile: join(process.cwd(), "TESTS-Previous.xml") },
   browserConsoleLogOptions: { terminal: true, level: "log" },
 };
 config.parseConfig(null, settings, { promiseConfig: true, throwErrors: true })
-  .then((parsed) => new Server(parsed, process.exit).start())
+  .then((parsed) => {
+    if (outputDir) parsed.set({
+      junitReporter: { outputDir, outputFile: null, useBrowserName: true, xmlVersion: 0 },
+    });
+    return new Server(parsed, process.exit).start();
+  })
   .catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
@@ -96,10 +103,7 @@ config.parseConfig(null, settings, { promiseConfig: true, throwErrors: true })
 `,
   );
   await writeFile(join(module, "invoice.spec.js"), firstSpec);
-  await writeFile(
-    join(module, "TESTS-Previous.xml"),
-    '<testsuite tests="1" failures="1" errors="0"><testcase name="Stale failure"><failure>stale</failure></testcase></testsuite>',
-  );
+  await writeFile(join(module, "TESTS-Previous.xml"), oldReport);
   git("add", ".");
   git(...testGitIdentity, "commit", "-qm", "base");
 }
@@ -287,6 +291,11 @@ test(
         }
 
         await startWithCapture();
+        await log.locator("article.jobResult").first().waitFor();
+        assert.equal(
+          await readFile(join(cwd, "TESTS-Previous.xml"), "utf8"),
+          oldReport,
+        );
         const completed = task(tr("完了", "Completed"));
         await completed
           .getByText(tr(/成功 1 · 失敗 0/, /Passed 1 · Failed 0/))

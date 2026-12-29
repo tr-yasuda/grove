@@ -5,16 +5,16 @@ Karma を実行する `package.json` のスクリプトを選び、今回の JUn
 ## プロジェクトの設定
 
 1. プロジェクトの開発用依存関係に `karma-junit-reporter` を追加します。Karma の設定で `plugins` を列挙している場合は、`karma-junit-reporter` も追加します。[Karma のプラグイン設定](https://karma-runner.github.io/6.4/config/plugins.html)
-2. `GROVE_KARMA_JUNIT_DIR` があるときだけ、既存のレポーター一覧に `junit` を入れます。すでに `junit` を使っている場合は、取り込み時の設定で既存の出力先を上書きします。Grove は、実行ごとの専用領域にできた `TESTS-<ブラウザー名>.xml` を1ファイル読み込みます。取り込み用の設定では `outputFile` を指定しません。次の例は既存のレポーターが `progress` の場合です。[karma-junit-reporter 2.0.1 の出力仕様](https://github.com/karma-runner/karma-junit-reporter/blob/v2.0.1/index.js)
+2. `GROVE_KARMA_JUNIT_DIR` があるときだけ、既存のレポーター一覧に `junit` を入れます。すでに `junit` を使っている場合は、取り込み時の設定で既存の出力先を上書きします。Grove は、実行ごとの専用領域にできた `TESTS-<ブラウザー名>.xml` を1ファイル読み込みます。Karma は複数回の `config.set` で既存の設定項目を引き継ぎます。既存の設定をすべて適用したあとに、次の設定を加えます。取り込み時だけ `outputFile: null` で既存のファイル名を解除します。[Karma 6.4.4 の設定のマージ](https://github.com/karma-runner/karma/blob/v6.4.4/lib/config.js#L319-L325) · [karma-junit-reporter 2.0.1 の出力仕様](https://github.com/karma-runner/karma-junit-reporter/blob/v2.0.1/index.js)
 
    ```js
    const outputDir = process.env.GROVE_KARMA_JUNIT_DIR;
-   config.set({
-     reporters: outputDir ? ["progress", "junit"] : ["progress"],
-     ...(outputDir && {
-       junitReporter: { outputDir, useBrowserName: true, xmlVersion: 0 },
-     }),
-   });
+   if (outputDir) {
+     config.set({
+       reporters: [...new Set([...config.reporters, "junit"])],
+       junitReporter: { outputDir, outputFile: null, useBrowserName: true, xmlVersion: 0 },
+     });
+   }
    ```
 
 3. Grove で実行するスクリプトを確認します。Karma CLI を直接使う場合、例えば `"test:browser": "karma start --single-run"` にします。Karma のブラウザー設定は `ChromeHeadless` など1つを選びます。Angular CLI を使うプロジェクトでは、選ぶスクリプトが Karma を1回実行して終了することを確認します。[Karma の singleRun](https://karma-runner.github.io/6.4/config/configuration-file.html#singlerun) · [Angular の Karma 設定](https://angular.dev/guide/testing/karma)
@@ -39,5 +39,7 @@ JUnit XML の一時ディレクトリーは通常の終了と中断で片付け�
 ## 設計
 
 作業ツリーの固定パスから結果を読むと、レポーターが起動できなかったときに前の実行の XML が残ります。Grove は実行ごとに空の一時領域を作り、選んだ Node スクリプトだけに出力先を渡します。タスクのコマンド、作業先と開始前の Git の版は既存のタスクと同じ方法で照合します。結果の詳細はセッションと実行に対応付け、XML の名前や絶対パスを履歴に保存しません。
+
+片付けの子プロセスは、専用の出力ディレクトリーを作業ディレクトリーとして開いて照合し、その直下のファイルだけを削除します。OS が作業ディレクトリーを保持するため、照合後にパスが差し替わっても別のディレクトリーのファイルには届きません。
 
 SQLite の移行はありません。旧版で履歴を開くとタスクの終了状態と通常の出力が表示されます。旧版でもプロジェクトの既存スクリプトを使えます。

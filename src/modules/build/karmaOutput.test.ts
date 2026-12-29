@@ -6,15 +6,18 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
+  stat,
   symlink,
   truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
 import * as files from "../git/files.ts";
 import { KarmaOutput } from "./karmaOutput.ts";
@@ -23,11 +26,6 @@ const candidate = "TESTS-Chrome_Headless.xml";
 const valid =
   '<testsuite tests="1" failures="0" errors="0"><testcase name="works"/></testsuite>';
 const exec = promisify(execFile);
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const original = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...original, rename: vi.fn(original.rename) };
-});
-
 function setup() {
   const output = new KarmaOutput();
   onTestFinished(() => output.close());
@@ -179,33 +177,79 @@ test.each([
   }
 });
 
-test("片付ける名前の移動直前に別ディレクトリーへ差し替わった場合は内容を消さない", async () => {
-  const output = setup();
-  const parent = dirname(output.path);
-  const saved = join(parent, "original");
-  const { rename: move } =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
+test.each(["出力", "親"])(
+  "%s ディレクトリーを照合後に差し替えても別ディレクトリーのファイルを消さない",
+  async (swap) => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "grove-cleanup-race-")),
     );
-  let cleanup: string | undefined;
-  vi.mocked(rename).mockImplementationOnce(async (source, target) => {
-    await move(output.path, saved);
-    await mkdir(output.path);
-    await writeFile(join(output.path, "do-not-delete.txt"), "別のデータ");
-    cleanup = join(parent, basename(String(target)));
-    await move(source, target);
-  });
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const parent = await mkdtemp(join(root, "grove-karma-"));
+    const output = join(parent, "junit");
+    await mkdir(output);
+    await writeFile(join(output, candidate), valid);
+    const identity = async (directory: string) => {
+      const { dev, ino, birthtimeNs } = await stat(directory, { bigint: true });
+      return `${dev}:${ino}:${birthtimeNs}`;
+    };
+    const paths = join(root, "observed.json");
+    const beforeUnlink = join(root, "replace-before-unlink.mjs");
+    await writeFile(
+      beforeUnlink,
+      `
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
+const unlink = fs.unlinkSync;
+fs.unlinkSync = (name) => {
+  const output = process.cwd();
+  const swapParent = ${swap === "親"};
+  const original = swapParent ? dirname(output) : output;
+  const moved = original + "-moved";
+  fs.renameSync(original, moved);
+  fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(join(output, ${JSON.stringify(candidate)}), "別のデータ");
+  const movedOutput = swapParent ? join(moved, "junit") : moved;
+  fs.writeFileSync(${JSON.stringify(paths)}, JSON.stringify([output, movedOutput]));
+  unlink(name);
+};
+syncBuiltinESMExports();
+`,
+    );
 
-  try {
-    await expect(output.close()).rejects.toThrow(
-      "一時出力先を片付けられませんでした",
-    );
-    expect(cleanup).toBeDefined();
-    expect(await readFile(join(cleanup!, "do-not-delete.txt"), "utf8")).toBe(
+    await expect(
+      exec(
+        process.execPath,
+        [
+          "--import",
+          beforeUnlink,
+          fileURLToPath(new URL("./karmaOutputCleanup.ts", import.meta.url)),
+          await identity(root),
+          basename(parent),
+          await identity(parent),
+          await identity(output),
+        ],
+        { cwd: root, timeout: 3000 },
+      ),
+    ).rejects.toMatchObject({ code: 1 });
+    const [replacement, moved] = JSON.parse(await readFile(paths, "utf8"));
+    await expect(readFile(join(replacement, candidate), "utf8")).resolves.toBe(
       "別のデータ",
     );
+    await expect(access(join(moved, candidate))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+test("Grove の起動環境にある NODE_OPTIONS を片付けプロセスに引き継がない", async () => {
+  const output = setup();
+  await writeFile(join(output.path, candidate), valid);
+  vi.stubEnv("NODE_OPTIONS", "--import=/grove-test/nonexistent-preload.mjs");
+  try {
+    await output.close();
+    await expect(access(output.path)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    if (cleanup) await rm(cleanup, { recursive: true, force: true });
-    await move(saved, output.path);
+    vi.unstubAllEnvs();
   }
 });

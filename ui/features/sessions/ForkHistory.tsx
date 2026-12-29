@@ -52,7 +52,12 @@ function HistoryPage({
           {tr("分岐元の以前の履歴", "Older source activity")}
         </button>
       )}
-      <ActivityLog agent={agent} events={events} filter="Activity" />
+      <ActivityLog
+        agent={agent}
+        events={events}
+        filter="Activity"
+        sourceHistory
+      />
     </>
   );
 }

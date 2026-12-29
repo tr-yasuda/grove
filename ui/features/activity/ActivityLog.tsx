@@ -2,6 +2,7 @@ import {
   taskDefinitionChangedMessage,
   taskModuleTreeChangedMessage,
 } from "../build/taskMessages.ts";
+import type { KarmaDetails } from "../build/KarmaTaskResult.tsx";
 import { JobResultView } from "../build/JobResultView.tsx";
 import { RerunTask } from "../build/RerunTask.tsx";
 import { memo } from "react";
@@ -126,7 +127,7 @@ function ActivityRowContent(
   activityEntry: Entry & {
     observed?: string;
     agent: string;
-    karmaDetailsRetained?: boolean;
+    karmaDetails?: KarmaDetails;
     taskRerun?: TaskRerunControls;
   },
 ) {
@@ -163,7 +164,7 @@ function ActivityRowContent(
           result={activityEntry.jobResult}
           session={activityEntry.sid}
           observed={activityEntry.observed}
-          karmaDetailsRetained={activityEntry.karmaDetailsRetained}
+          karmaDetails={activityEntry.karmaDetails}
         />
       ) : (
         <LogText event={activityEntry} />
@@ -188,7 +189,7 @@ const ActivityRow = memo(
     previous.agent === next.agent &&
     previous.observed === next.observed &&
     previous.taskRerun === next.taskRerun &&
-    previous.karmaDetailsRetained === next.karmaDetailsRetained &&
+    previous.karmaDetails === next.karmaDetails &&
     !!previous.jobResult === !!next.jobResult,
 );
 
@@ -199,6 +200,7 @@ export const ActivityLog = memo(function ActivityLog({
   filter,
   observed,
   karmaRunIds,
+  sourceHistory,
   taskRerun,
 }: {
   events: Entry[];
@@ -206,6 +208,7 @@ export const ActivityLog = memo(function ActivityLog({
   filter: string;
   observed?: string;
   karmaRunIds?: string[];
+  sourceHistory?: boolean;
   taskRerun?: TaskRerunControls;
 }) {
   const visibleEntries: Entry[] = [];
@@ -223,15 +226,17 @@ export const ActivityLog = memo(function ActivityLog({
       {visibleEntries.map((activityEntry) => {
         const karma = activityEntry.jobResult?.karma;
         const runId = karma && "runId" in karma && karma.runId;
+        let karmaDetails: KarmaDetails | undefined;
+        if (runId && sourceHistory) karmaDetails = "sourceSession";
+        else if (runId && karmaRunIds?.includes(runId))
+          karmaDetails = "retained";
         return (
           <ActivityRow
             agent={agent}
             key={activityEntry.seq}
             {...activityEntry}
             observed={activityEntry.jobResult ? observed : undefined}
-            karmaDetailsRetained={
-              runId ? karmaRunIds?.includes(runId) : undefined
-            }
+            karmaDetails={karmaDetails}
             taskRerun={
               activityEntry.jobResult?.taskKey &&
               activityEntry.sid === taskRerun?.session
