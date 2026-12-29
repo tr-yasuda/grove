@@ -202,6 +202,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - Java の編集中に **Micronaut の HTTP 下書き** を選び、コントローラー宣言から[ローカル確認用のリクエスト](docs/java.md#micronaut-の宣言から-http-リクエストを下書きする)を作れます。
 - Java の編集中に **Jakarta REST の HTTP 下書き** を選び、リソース宣言から[ローカル確認用のリクエスト](docs/java.md#jakarta-rest-の宣言から-http-リクエストを下書きする)を作れます。
 - 保存済みの JavaScript を開き、**Node.js** から[実行、停止点での調査、ステップ操作](docs/node-run.md)を行えます。
+- 保存済みの `.groovy` は **Groovy** で対象と引数を確認してから実行し、出力と終了コードを読めます。[Groovy の準備と実行手順](docs/groovy-run.md)
 - 保存済みの `.sh` や `.bash` を開き、**シェル** から[実行内容の確認、出力の確認、停止](docs/shell-run.md)ができます。
 - JavaScript・TypeScript の import 先にカーソルを置き、**型宣言** を選ぶと、編集中の本文を使って依存パッケージの宣言ファイルを読み取り専用で確認できます。[依存の型宣言を調べる](docs/editor.md#依存の型宣言を調べる)
 - JavaScript・TypeScript の編集中に **ESLint で検査** を選び、対象と実行ファイルを確認して実行します。作業ツリーに導入済みの ESLint が未保存の本文を検査し、**問題** の指摘から行へ移動できます。[実行条件と失敗時の確認先](docs/editor.md#eslint-で未保存の本文を調べる)

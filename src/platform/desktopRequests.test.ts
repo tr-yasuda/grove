@@ -184,6 +184,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "x.sh",
       { version: "a".repeat(64), args: ["bad\0arg"] },
     ],
+    prepareGroovyRun: [
+      sessionId,
+      "x.groovy",
+      { version: "a".repeat(64), args: ["bad\0arg"] },
+    ],
     cancelNodeRunPreview: [sessionId, "bad"],
     startNodeRun: [sessionId, "bad"],
     nodeRunState: [""],

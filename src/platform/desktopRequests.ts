@@ -31,7 +31,7 @@ import {
 import {
   nodeDebugMove,
   nodeRunOptions,
-  shellRunOptions,
+  scriptRunOptions,
 } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
@@ -358,7 +358,8 @@ const requestSchemas = {
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
   prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
-  prepareShellRun: z.tuple([sessionId, checkoutPath, shellRunOptions]),
+  prepareShellRun: z.tuple([sessionId, checkoutPath, scriptRunOptions]),
+  prepareGroovyRun: z.tuple([sessionId, checkoutPath, scriptRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
   nodeRunState: sessionRequest,

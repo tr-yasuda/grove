@@ -715,3 +715,33 @@ it.each([
     expect(panel.getByText("途中まで処理しました")).toBeDefined();
   },
 );
+
+it("Groovy の途中出力を残し、Groovy の実行に失敗したことを表示する", async () => {
+  const state: NodeRunState = {
+    id: "groovy-run",
+    path: "集計.groovy",
+    mode: "run",
+    interpreter: "groovy",
+    phase: "finished",
+    stdout: "1件処理しました\n",
+    stderr: "",
+    clipped: false,
+    error: "failed",
+  };
+  vi.stubGlobal("grove", { invoke: vi.fn().mockResolvedValue(state) });
+  render(
+    <NodeRunPanel
+      session={session}
+      launch={{ started: state }}
+      openLocation={openLocation}
+    />,
+  );
+  const panel = within(
+    screen.getByRole("region", { name: "Groovy スクリプトの実行" }),
+  );
+  expect(panel.getByText("Groovy", { exact: true })).toBeDefined();
+  expect(panel.getByText("1件処理しました")).toBeDefined();
+  expect(panel.getByRole("alert").textContent).toBe(
+    "Groovy スクリプトの実行に失敗しました。",
+  );
+});

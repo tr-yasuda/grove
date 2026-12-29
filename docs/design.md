@@ -71,6 +71,14 @@ JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13
 
 Monaco の標準の上限と同じく、UTF-16 コード単位で20,000以上の行は字句解析を省きます。例えば、生成された長い行の末尾でコメントが閉じても、その行を走査しなければ終端を検出できません。次の行は状態を初期化して判定し、閉じたコメントの色が後続のコードに残るのを防ぎます。[Monaco の行長の上限](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IGlobalEditorOptions.html#maxtokenizationlinelength)
 
+## 保存した Groovy の版を確認して実行する
+
+PATH の絶対パスから `groovy` を選び、利用者が確認した作業ツリー、相対パス、本文の版、起動ファイルを開始前に照合します。元のパスを CLI に渡すと、照合した直後に外部エディターが保存した本文が起動対象になり得ます。シェルスクリプトの実行と同じく、名前を削除した読み取り専用のコピーをファイル記述子で渡します。例えば CLI の起動直後に元のファイルが書き換わっても、確認済みの本文が実行されます。Groovy が後から読み込む依存関係や設定には、実行時点の内容を使います。[シェルスクリプトの版の照合](shell-run.md#確認した版を渡す仕組み)
+
+Groovy 4 の CLI は、オプション終端の `--` より後も `@ファイル名` を展開し、JVM はロケールによって日本語の起動引数を別の文字に変換します。Grove はファイル名と引数を UTF-8 の JSON で本文の前に書き、同じファイル記述子で渡します。`groovy -e` で起動した固定コードがファイル記述子を読み、`GroovyShell.run` に本文と引数を渡し、両出力を UTF-8 にそろえます。通常のファイル実行と同じように、スクリプトが定義したクラスをスレッドのコンテキストクラスローダーから参照できます。確認を作るときは PATH の実行ファイルを調べ、`groovy --version` も含めて起動しません。公式配布版の起動スクリプトが `$HOME/.groovy/startup` を読むのは、利用者が実行を開始した後です。[GroovyShell の API](https://docs.groovy-lang.org/docs/groovy-4.0.33/html/api/groovy/lang/GroovyShell.html)・[picocli の引数ファイル](https://picocli.info/#AtFiles)・[Apache Groovy の起動スクリプト](https://github.com/apache/groovy/blob/GROOVY_4_0_34/src/bin/startGroovy#L52-L55)
+
+確認と結果はメモリーで扱います。DB の移行はなく、元に戻す場合は実行を止めてから旧版を起動します。
+
 ## Stylelint の設定と実行を照合する
 
 エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)

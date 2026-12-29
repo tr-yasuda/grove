@@ -12,6 +12,7 @@ import { text } from "../git/validation.ts";
 
 import { inspectorLineSeparators, isNodeScriptPath } from "./source.ts";
 export class AmbiguousNodeLines extends Error {}
+export class GroovySourceBom extends Error {}
 
 export function nodeSearchPath(inherited = process.env) {
   return (inherited.PATH ?? "").split(delimiter).filter(isAbsolute);
@@ -64,6 +65,22 @@ export function worktreeIdentity(cwd: string) {
   if (!directory.isDirectory() || realpathSync(cwd) !== cwd)
     throw Error("作業ツリーのルートが移動しました。");
   return [directory.dev, directory.ino, directory.birthtimeNs].join(":");
+}
+
+export async function verifiedGroovySource(
+  cwd: string,
+  path: string,
+  version: string,
+) {
+  if (!/\.groovy$/i.test(path))
+    throw Error("Groovy ファイルを指定してください。");
+  const target = await checked(cwd, path);
+  const bytes = await readCheckedBytes(target);
+  const content = text(bytes);
+  if (fileTextVersion(content) !== version)
+    throw Error("確認したファイルの版が変わりました。");
+  if (content.startsWith("\uFEFF")) throw new GroovySourceBom();
+  return { ...target, bytes, interpreter: "groovy" as const };
 }
 
 export async function verifiedNodeSource(
