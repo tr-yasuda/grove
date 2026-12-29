@@ -614,6 +614,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    compareLiquibase: [
+      sessionId,
+      { base: comment.base, changelog: "../outside.xml", searchRoot: "." },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelLiquibase: [sessionId, "not-a-request"],
     compareSpringModulith: [
       sessionId,
       { base: comment.base, target: "HEAD" },
@@ -778,6 +784,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     findAngularJsControllers: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
+    compareLiquibase: invalidPath,
     compareSpringModulith: invalidRevision,
     springModulithSource: invalidPath,
     compareKustomize: invalidPath,

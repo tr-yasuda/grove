@@ -100,6 +100,7 @@ import type {
   FlywayReviewRequest,
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
+import { liquibaseReview } from "../liquibase/review.ts";
 import { springModulithReview } from "../modulith/review.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
 import { helmReviewApi } from "../helm/review.ts";
@@ -137,8 +138,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await git.assertOwner(cwd, repo, undefined, undefined, signal);
     return cwd;
   }
+  function hasCheckpoint(id: string, rev: string) {
+    return store.points(id).some((point) => point.rev === rev);
+  }
   function assertCheckpoint(id: string, rev: string) {
-    if (!store.points(id).some((point) => point.rev === rev))
+    if (!hasCheckpoint(id, rev))
       throw Error("このセッションのチェックポイントではありません。");
   }
   // Queue before the first await. A read must observe earlier editor saves,
@@ -178,6 +182,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const modulith = springModulithReview(queuedRead);
   const javaBinary = javaBinaryApi(queuedRead);
@@ -212,6 +217,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    liquibase.cancelAll();
     kustomize.cancelAll();
     modulith.cancelAll();
     helmReview.cancelAll();
@@ -225,6 +231,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await Promise.allSettled([
       ...pendingEditorScans,
       kustomize.shutdown(),
+      liquibase.shutdown(),
       modulith.shutdown(),
       helmReview.shutdown(),
       bundleReference.shutdown(),
@@ -260,6 +267,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelFlywayMigrationReview: (id: string, requestId: string) =>
       cancelScan("flyway", id, requestId),
+    ...liquibase.api,
     ...modulith.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>

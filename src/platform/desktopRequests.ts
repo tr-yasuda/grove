@@ -85,6 +85,7 @@ import { revision, validatePath } from "../modules/git/validation.ts";
 import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { flywayReviewRequest } from "../modules/flyway/reviewContract.ts";
+import { liquibaseRequest } from "../modules/liquibase/contract.ts";
 import {
   springModulithComparison,
   springModulithSelection,
@@ -724,6 +725,8 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  compareLiquibase: z.tuple([sessionId, liquibaseRequest, z.uuid()]),
+  cancelLiquibase: z.tuple([sessionId, z.uuid()]),
   compareSpringModulith: z.tuple([
     sessionId,
     springModulithComparison,
