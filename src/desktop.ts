@@ -118,6 +118,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelJfrAnalysis();
     service.cancelKubernetesReads();
     service.cancelPrettierFormats();
+    service.cancelShfmtFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
     void service.resetHttpMocks();
