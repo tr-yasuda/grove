@@ -1,0 +1,449 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { editor, Selection } from "monaco-editor/editor/editor.api.js";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { deferred } from "../../../test/deferred.ts";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
+import {
+  readScratchNote,
+  readScratchSummaries,
+  readScratchSummary,
+} from "../scratch/storage.ts";
+import { runIsolatedTextWorker } from "../../shared/isolatedTextWorker.ts";
+import { FileScratchCalculation } from "./FileScratchCalculation.tsx";
+import { ScratchCalculation } from "../scratch/ScratchCalculation.tsx";
+
+vi.mock("../scratch/storage.ts", () => ({
+  readScratchNote: vi.fn(),
+  readScratchSummaries: vi.fn(),
+  readScratchSummary: vi.fn(),
+}));
+vi.mock("../../shared/isolatedTextWorker.ts", () => ({
+  runIsolatedTextWorker: vi.fn(),
+}));
+
+const saved = {
+  id: "d6c1207f-4f8d-4c65-8a9f-2b6b2a68ccad",
+  name: "大文字",
+  language: "javascript",
+  archived: false,
+  revision: 1,
+};
+const original = "first red\nsecond red";
+const title = "スクラッチで計算";
+const selection = new Selection(1, 7, 1, 10);
+const otherSelection = new Selection(2, 8, 2, 11);
+const list = () => within(screen.getByRole("dialog", { name: title }));
+const calculation = () =>
+  list().getByRole<HTMLButtonElement>("button", { name: "計算する" });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  stubMonacoEnvironment();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  vi.mocked(readScratchSummaries).mockResolvedValue([saved]);
+  vi.mocked(readScratchNote).mockResolvedValue({
+    summary: saved,
+    body: "function calculate(value) { return value.toUpperCase(); }",
+  });
+  vi.mocked(readScratchSummary).mockResolvedValue(saved);
+  vi.mocked(runIsolatedTextWorker).mockResolvedValue("RED");
+});
+
+afterEach(() => {
+  cleanup();
+  for (const pane of editor.getEditors()) pane.dispose();
+  for (const model of editor.getModels()) model.dispose();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function openEditor() {
+  const model = editor.createModel(original, "plaintext");
+  const host = document.createElement("div");
+  const pane = editor.create(host, { model });
+  const editorRef = { current: pane };
+  pane.setSelection(selection);
+  const view = (diskText: string, path = "input.txt", disabled = false) => (
+    <FileScratchCalculation
+      key={path}
+      path={path}
+      editorRef={editorRef}
+      diskText={diskText}
+      disabled={disabled}
+    />
+  );
+  const { rerender } = render(view(original));
+  return {
+    model,
+    pane,
+    update: (diskText: string, path?: string, disabled?: boolean) =>
+      rerender(view(diskText, path, disabled)),
+  };
+}
+
+async function choose() {
+  fireEvent.click(screen.getByRole("button", { name: title }));
+  await list().findByRole("option", { name: saved.name });
+  fireEvent.change(
+    list().getByRole("combobox", { name: "JavaScript スクラッチ" }),
+    {
+      target: { value: saved.id },
+    },
+  );
+}
+
+test("実行まで本文を渡さず、確認した範囲にだけ結果を反映する", async () => {
+  const { model } = openEditor();
+  vi.mocked(readScratchSummaries).mockResolvedValue([
+    saved,
+    { ...saved, id: "archived", name: "アーカイブ済み", archived: true },
+    { ...saved, id: "other", name: "別言語", language: "typescript" },
+  ]);
+  await choose();
+  expect(
+    list()
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["スクラッチを選択", saved.name]);
+  expect(readScratchNote).not.toHaveBeenCalled();
+  expect(runIsolatedTextWorker).not.toHaveBeenCalled();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  expect(runIsolatedTextWorker).toHaveBeenCalledWith(
+    expect.objectContaining({ input: { value: "red" }, validate: false }),
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  expect(model.getValue()).toBe(original);
+  fireEvent.click(list().getByRole("button", { name: "置き換える" }));
+  await waitFor(() => expect(model.getValue()).toBe("first RED\nsecond red"));
+});
+
+test("カーソルだけでは開かず、独立した複数選択も計算に渡さない", () => {
+  const { pane } = openEditor();
+  const open = screen.getByRole("button", { name: title });
+  act(() => pane.setPosition({ lineNumber: 1, column: 7 }));
+  fireEvent.click(open);
+  expect(
+    screen.getByText("テキストを1か所選択してください。").getAttribute("role"),
+  ).toBe("alert");
+  act(() => pane.setSelections([selection, otherSelection]));
+  fireEvent.click(open);
+  expect(
+    screen.getByText("テキストを1か所選択してください。").getAttribute("role"),
+  ).toBe("alert");
+  expect(readScratchSummaries).not.toHaveBeenCalled();
+});
+
+test("ファイルまたは選択を元に戻しても、計算中の結果を使えない", async () => {
+  const { model, pane } = openEditor();
+  const worker = deferred<string>();
+  vi.mocked(runIsolatedTextWorker).mockReturnValueOnce(worker.promise);
+  await choose();
+  fireEvent.click(calculation());
+  await waitFor(() => expect(runIsolatedTextWorker).toHaveBeenCalledOnce());
+  act(() => {
+    pane.setSelection(otherSelection);
+    pane.setSelection(selection);
+  });
+  expect(list().getByRole("alert").textContent).toMatch(
+    /選択範囲が変わりました/,
+  );
+  expect(vi.mocked(runIsolatedTextWorker).mock.calls[0][1].aborted).toBe(true);
+  await act(async () => worker.resolve("old result"));
+  expect(list().queryByRole("textbox", { name: "計算結果" })).toBeNull();
+  expect(model.getValue()).toBe(original);
+});
+
+test("保存版を照合中に別ファイルを開くと、遅い照合から置換を行わない", async () => {
+  const { model, update } = openEditor();
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  const revision = deferred<typeof saved>();
+  vi.mocked(readScratchSummary).mockReturnValueOnce(revision.promise);
+  fireEvent.click(list().getByRole("button", { name: "置き換える" }));
+  await list().findByText("保存版を確認中…");
+  update(original, "second.txt");
+  await act(async () => revision.resolve(saved));
+  expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+  expect(model.getValue()).toBe(original);
+});
+
+test("結果を確認した後にエディターの本文が変わると、同じ選択位置に書き戻さない", async () => {
+  const { model, pane } = openEditor();
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  act(() => {
+    model.applyEdits([{ range: otherSelection, text: "changed" }]);
+    pane.setSelection(selection);
+  });
+  expect(list().getByRole("alert").textContent).toMatch(
+    /本文または選択範囲が変わりました/,
+  );
+  expect(list().queryByRole("button", { name: "置き換える" })).toBeNull();
+  expect(model.getValue()).toBe("first red\nsecond changed");
+});
+
+test("保存版が変わった場合は計算前にも計算後にも古い版を使わない", async () => {
+  openEditor();
+  await choose();
+  vi.mocked(readScratchNote).mockResolvedValueOnce({
+    summary: { ...saved, revision: 2 },
+    body: "",
+  });
+  fireEvent.click(calculation());
+  await list().findByRole("alert");
+  expect(list().getByRole("alert").textContent).toMatch(
+    /スクラッチの保存版が変わりました/,
+  );
+  expect(runIsolatedTextWorker).not.toHaveBeenCalled();
+  vi.mocked(readScratchSummary).mockResolvedValueOnce({
+    ...saved,
+    archived: true,
+  });
+  fireEvent.click(calculation());
+  await list().findByRole("alert");
+  expect(list().getByRole("alert").textContent).toMatch(
+    /スクラッチの保存版が変わりました/,
+  );
+  expect(runIsolatedTextWorker).toHaveBeenCalledOnce();
+  expect(list().queryByRole("button", { name: "置き換える" })).toBeNull();
+});
+
+test("スクラッチを読み込めない場合に保存済みの本文を変更しない", async () => {
+  const { model } = openEditor();
+  vi.mocked(readScratchSummaries).mockRejectedValueOnce(
+    Error("private fixture"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: title }));
+  expect((await list().findByRole("alert")).textContent).toBe(
+    "スクラッチを読み込めませんでした。",
+  );
+  expect(calculation().disabled).toBe(true);
+  expect(model.getValue()).toBe(original);
+});
+
+test("置換する時点で別の画面の編集版を検出すると、結果を捨てる", async () => {
+  const { model } = openEditor();
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  vi.mocked(readScratchSummary).mockResolvedValueOnce({
+    ...saved,
+    revision: 2,
+  });
+  fireEvent.click(list().getByRole("button", { name: "置き換える" }));
+  const error = await list().findByRole("alert");
+  expect(error.textContent).toMatch(/スクラッチの保存版が変わりました/);
+  expect(model.getValue()).toBe(original);
+  expect(list().queryByRole("textbox", { name: "計算結果" })).toBeNull();
+});
+
+test("同じ値の結果は本文を変更しない", async () => {
+  const { model } = openEditor();
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce("red");
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByText("元の値と同じです。");
+  expect(
+    list().getByRole<HTMLButtonElement>("button", { name: "置き換える" })
+      .disabled,
+  ).toBe(true);
+  expect(model.getValue()).toBe(original);
+});
+
+test("保存済み JavaScript スクラッチが無い場合は保存の操作を案内する", async () => {
+  openEditor();
+  vi.mocked(readScratchSummaries).mockResolvedValueOnce([]);
+  fireEvent.click(screen.getByRole("button", { name: title }));
+  await list().findByText(/calculate\(value\) を定義して保存/);
+  expect(calculation().disabled).toBe(true);
+});
+
+test("別の画面やファイルの変更後にエディターが再読込されると、確認済み結果を捨てる", async () => {
+  const { model, update } = openEditor();
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  update("changed on disk");
+  expect(list().getByRole("alert").textContent).toMatch(
+    /本文または選択範囲が変わりました/,
+  );
+  expect(list().queryByRole("button", { name: "置き換える" })).toBeNull();
+  expect(model.getValue()).toBe(original);
+});
+
+test.each([
+  { count: 6, output: "x".repeat(1_500_000) },
+  { count: 3, output: "字".repeat(1_000_000) },
+])(
+  "連動する入力欄 $count か所への置換後の合計が上限を超える場合は本文を保持する",
+  async ({ count, output }) => {
+    const { model, pane } = openEditor();
+    const fields = Array.from({ length: count }, () => "x").join("\n");
+    act(() => {
+      pane.createContextKey("inSnippetMode", true);
+      pane.createContextKey("hasNextTabstop", true);
+      model.setValue(fields);
+      pane.setSelections(
+        Array.from(
+          { length: 6 },
+          (_, index) => new Selection(index + 1, 1, index + 1, 2),
+        ),
+      );
+    });
+    vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce(output);
+    await choose();
+    fireEvent.click(calculation());
+    await list().findByText(/置き換え後の本文が上限を超えます/);
+    expect(
+      list().getByRole<HTMLButtonElement>("button", { name: "置き換える" })
+        .disabled,
+    ).toBe(true);
+    expect(model.getValue()).toBe(fields);
+    expect(list().getByRole("button", { name: "結果を選択" })).toBeTruthy();
+  },
+);
+
+test("手入力を明示実行し、IME 確定後に表示した結果をコピー用に選べる", async () => {
+  const close = vi.fn();
+  render(<ScratchCalculation scratch={saved} close={close} />);
+  const field = list().getByRole<HTMLTextAreaElement>("textbox", {
+    name: "渡す値",
+  });
+  expect(document.activeElement).toBe(field);
+  fireEvent.compositionStart(field);
+  fireEvent.change(field, { target: { value: "みどり" } });
+  fireEvent.click(calculation());
+  expect(runIsolatedTextWorker).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(field);
+  fireEvent.click(calculation());
+  const result = await list().findByRole<HTMLTextAreaElement>("textbox", {
+    name: "計算結果",
+  });
+  expect(runIsolatedTextWorker).toHaveBeenCalledWith(
+    expect.objectContaining({ input: { value: "みどり" } }),
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  fireEvent.click(list().getByRole("button", { name: "結果を選択" }));
+  expect(document.activeElement).toBe(result);
+  expect([result.selectionStart, result.selectionEnd]).toEqual([0, 3]);
+  fireEvent.change(field, { target: { value: "あか" } });
+  expect(list().queryByRole("textbox", { name: "計算結果" })).toBeNull();
+  const header = list().getByRole("heading", { name: title }).parentElement;
+  if (!header) throw Error("計算画面のヘッダーがありません。");
+  fireEvent.click(within(header).getByRole("button", { name: "閉じる" }));
+  expect(close).toHaveBeenCalledOnce();
+});
+
+test.each([
+  { operation: readScratchNote, action: "計算する" },
+  { operation: readScratchSummary, action: "置き換える" },
+])(
+  "保存版の読み取りエラーでは対象の文字列を保持する ($action)",
+  async ({ operation, action }) => {
+    const { model } = openEditor();
+    await choose();
+    if (action === "置き換える") {
+      fireEvent.click(calculation());
+      await list().findByRole("textbox", { name: "計算結果" });
+    }
+    vi.mocked(operation).mockRejectedValueOnce(Error("private test marker"));
+    fireEvent.click(list().getByRole("button", { name: action }));
+    const error = await list().findByRole("alert");
+    expect(error.textContent).toBe("スクラッチを読み込めませんでした。");
+    expect(model.getValue()).toBe(original);
+    expect(list().queryByRole("textbox", { name: "計算結果" })).toBeNull();
+  },
+);
+
+test("タイムアウト後も値は残り、同じ入力で手動再試行できる", async () => {
+  const { model } = openEditor();
+  await choose();
+  vi.mocked(runIsolatedTextWorker).mockImplementationOnce(
+    (_request, _signal, failureMessage) =>
+      Promise.reject(Error(failureMessage("timeout"))),
+  );
+  fireEvent.click(calculation());
+  const error = await list().findByRole("alert");
+  expect(error.textContent).toBe("計算が制限時間を超えました。");
+  expect(
+    list().getByRole<HTMLTextAreaElement>("textbox", { name: "渡す値" }).value,
+  ).toBe("red");
+  expect(model.getValue()).toBe(original);
+  fireEvent.click(calculation());
+  const result = await list().findByRole<HTMLTextAreaElement>("textbox", {
+    name: "計算結果",
+  });
+  expect(result.value).toBe("RED");
+});
+
+test("CRLF の入力を表示と同じ LF で渡し、置換後も CRLF と BOM を保存できる", async () => {
+  const { model, pane } = openEditor();
+  act(() => {
+    model.setValue("\ufefffirst red\r\nsecond red");
+    pane.setSelection(model.getFullModelRange());
+  });
+  await choose();
+  const input = list().getByRole<HTMLTextAreaElement>("textbox", {
+    name: "渡す値",
+  });
+  expect(input.value).toBe("first red\nsecond red");
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce(
+    "first red\nsecond red",
+  );
+  fireEvent.click(calculation());
+  await list().findByText("元の値と同じです。");
+  expect(runIsolatedTextWorker).toHaveBeenCalledWith(
+    expect.objectContaining({ input: { value: "first red\nsecond red" } }),
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  expect(model.getValue(undefined, true)).toBe("\ufefffirst red\r\nsecond red");
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce(
+    "first GREEN\nsecond GREEN",
+  );
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+  fireEvent.click(list().getByRole("button", { name: "置き換える" }));
+  await waitFor(() =>
+    expect(model.getValue(undefined, true)).toBe(
+      "\ufefffirst GREEN\r\nsecond GREEN",
+    ),
+  );
+});
+
+test.each([
+  { label: "NUL", output: "value\0text" },
+  { label: "不正な UTF-16", output: "\ud800" },
+])("$label を含む結果は保存できるファイルに反映しない", async ({ output }) => {
+  const { model } = openEditor();
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce(output);
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByText(/NUL または不正な Unicode/);
+  expect(
+    list().getByRole<HTMLButtonElement>("button", { name: "置き換える" })
+      .disabled,
+  ).toBe(true);
+  expect(model.getValue()).toBe(original);
+});

@@ -71,6 +71,16 @@ export function readScratchSummaries() {
   });
 }
 
+export function readScratchSummary(id: string) {
+  return transact([NOTES], "readonly", (transaction) => {
+    const request = transaction.objectStore(NOTES).get(id);
+    return () =>
+      request.result === undefined
+        ? undefined
+        : summarySchema.parse(request.result);
+  });
+}
+
 export function readScratchNote(id: string) {
   return transact([NOTES, BODIES], "readonly", (transaction) => {
     const summary = transaction.objectStore(NOTES).get(id);
