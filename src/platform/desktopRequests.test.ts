@@ -230,6 +230,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "rename",
       { line: 0, character: 0 },
     ],
+    languageServerJavaSource: [
+      sessionId,
+      crypto.randomUUID(),
+      "jdt://contents/library.jar/example/Example.java?=example",
+      crypto.randomUUID(),
+    ],
     languageServerDocumentSymbols: [
       sessionId,
       crypto.randomUUID(),

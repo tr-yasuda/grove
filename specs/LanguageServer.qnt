@@ -83,6 +83,29 @@ module LanguageServer {
   pure def check(fault: str): ExplorationResult[State] =
     explore(initial, s => successors(s, fault), violations, explorationLimit)
 
+  type JavaSourceSearch = { search: int, requested: int, delivery: str }
+
+  pure def javaSourceSuccessors(s: JavaSourceSearch, ignoreSearch: bool): Set[JavaSourceSearch] =
+    if (s.delivery != "none") Set(s) else
+    Set(s,
+      if (s.search == 1) { ...s, search: 2 } else s,
+      if (s.requested == 0) { ...s, requested: s.search } else s,
+      if (s.requested > 0) { ...s, delivery:
+        if (s.requested == s.search or ignoreSearch) "source" else "stale" } else s
+    )
+
+  pure def checkJavaSource(ignoreSearch: bool): ExplorationResult[JavaSourceSearch] =
+    explore(Set({ search: 1, requested: 0, delivery: "none" }),
+      s => javaSourceSuccessors(s, ignoreSearch),
+      s => if (s.delivery == "source" and s.requested != s.search) Set("CurrentDefinitionOnly") else Set(),
+      explorationLimit)
+
+  pure def javaSourceReceipts(states: Set[JavaSourceSearch]): List[str] =
+    List(
+      if (states.exists(s => s.delivery == "source" and s.requested == s.search)) "source" else "missing",
+      if (states.exists(s => s.delivery == "stale" and s.requested < s.search)) "stale" else "missing"
+    )
+
   var connection: State
   action init = {
     nondet state = initial.oneOf()
