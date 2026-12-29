@@ -148,7 +148,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.webpack                              | 中核・部分対応 | [別名からファイルへ移動](editor.md)                  |
 | jshint                                        | 中核・部分対応 | [未保存の JavaScript を JSHint で検査](editor.md)    |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
-| org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.groovy                           | 中核・部分対応 | [Groovy と Gradle の編集・差分の色分け](editor.md)   |
 | org.intellij.groovy.live.templates            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
 | org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |
