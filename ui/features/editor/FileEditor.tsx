@@ -1,3 +1,4 @@
+import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
@@ -95,6 +96,7 @@ import { JavaExternalization } from "../resourceBundles/JavaExternalization.tsx"
 import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { FileScratchCalculation } from "./FileScratchCalculation.tsx";
 import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
@@ -109,6 +111,7 @@ import { JoinNestedIf } from "./JoinNestedIf.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
+import { scriptLaunchTitles } from "../nodeRun/messages.ts";
 import {
   FileHistory,
   fileHistoryTitle,
@@ -207,7 +210,13 @@ export type FileEditorProps = {
 export function FileEditor(props: FileEditorProps) {
   const { path, after, onSave, location } = props;
   const lang = language(path);
-  const shellScript = /\.(?:sh|bash)$/i.test(path);
+  const scriptRunner = /\.groovy$/i.test(path)
+    ? "groovy"
+    : /\.(?:sh|bash)$/i.test(path)
+      ? "shell"
+      : /\.[cm]?js$/i.test(path)
+        ? "node"
+        : undefined;
   const builtInStructure = lang === "typescript" || lang === "javascript";
   const isJava = lang === "java";
   const [javaStructureOpen, setJavaStructureOpen] = useState(false);
@@ -564,6 +573,7 @@ export function FileEditor(props: FileEditorProps) {
       },
     });
     editing.current = pane;
+    const stopHighlighting = attachTextMateHighlighting(pane, path);
     const updateShellFile = () =>
       setShellFile(supportsShfmt(path, model.getLineContent(1)));
     updateShellFile();
@@ -922,6 +932,7 @@ export function FileEditor(props: FileEditorProps) {
       renameAction?.dispose();
       bookmarks.dispose();
       trackedBookmarks.current = undefined;
+      stopHighlighting?.();
       pane.dispose();
       model.dispose();
     };
@@ -1556,6 +1567,15 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     </FileAction>
                   )}
+                  <FileAction terms="スクラッチで計算 Calculate with scratch">
+                    <FileScratchCalculation
+                      key={JSON.stringify([props.session, path])}
+                      path={path}
+                      editorRef={editing}
+                      disabled={busy || mixedOrCr || waitingForDraft}
+                      diskText={after}
+                    />
+                  </FileAction>
                   <FileAction terms="定型コード Snippets">
                     <FileSnippets editorRef={editing} />
                   </FileAction>
@@ -1668,28 +1688,21 @@ export function FileEditor(props: FileEditorProps) {
                     />
                   )}
               </FileAction>
-              <FileAction
-                terms={
-                  shellScript
-                    ? "シェルスクリプトを実行 Run shell script"
-                    : "Node.js を実行またはデバッグ Run or debug Node.js"
-                }
-              >
-                {props.onNodeRunChange &&
-                  (shellScript || /\.[cm]?js$/i.test(path)) && (
-                    <NodeRunLaunch
-                      shell={shellScript}
-                      session={props.session}
-                      path={path}
-                      source={after}
-                      selectedLine={() =>
-                        editing.current?.getPosition()?.lineNumber ?? 1
-                      }
-                      disabled={checkingDraft || dirty || busy}
-                      onRunChange={props.onNodeRunChange}
-                    />
-                  )}
-              </FileAction>
+              {props.onNodeRunChange && scriptRunner && (
+                <FileAction terms={scriptLaunchTitles[scriptRunner].join(" ")}>
+                  <NodeRunLaunch
+                    runner={scriptRunner}
+                    session={props.session}
+                    path={path}
+                    source={after}
+                    selectedLine={() =>
+                      editing.current?.getPosition()?.lineNumber ?? 1
+                    }
+                    disabled={checkingDraft || dirty || busy}
+                    onRunChange={props.onNodeRunChange}
+                  />
+                </FileAction>
+              )}
               {http.toolbar}
               <FileAction terms="言語サーバー Language server LSP">
                 {languageServer.toolbar}

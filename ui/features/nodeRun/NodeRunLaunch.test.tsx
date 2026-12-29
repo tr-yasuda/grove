@@ -459,7 +459,7 @@ it("シェルの実行前にインタープリターと引数を確認して、�
   render(
     <NodeRunLaunch
       {...draft}
-      shell
+      runner="shell"
       path={path}
       source={source}
       onRunChange={onRunChange}
@@ -524,13 +524,110 @@ it.each([
     const invoke = vi.fn().mockResolvedValue({ kind });
     vi.stubGlobal("grove", { invoke });
     render(
-      <NodeRunLaunch {...draft} shell path="report.sh" onRunChange={vi.fn()} />,
+      <NodeRunLaunch
+        {...draft}
+        runner="shell"
+        path="report.sh"
+        onRunChange={vi.fn()}
+      />,
     );
     await user.click(
       screen.getByRole("button", { name: "シェルスクリプトを実行" }),
     );
     await user.click(screen.getByRole("button", { name: "実行内容を確認" }));
     expect((await screen.findByRole("alert")).textContent).toContain(guidance);
+    expect(screen.queryByRole("button", { name: "実行を開始" })).toBeNull();
+  },
+);
+
+it("Groovy の対象と引数を確認し、デバッグの選択を出さずに実行する", async () => {
+  const user = userEvent.setup();
+  const path = "scripts/集計.groovy";
+  const source = "println 'ready'";
+  const args = ["@args", "--version", ""];
+  const invoke = vi.fn().mockImplementation((operation: string) => {
+    if (operation === "prepareGroovyRun")
+      return Promise.resolve(
+        confirmation({
+          path,
+          executable: "/opt/groovy/bin/groovy",
+          interpreter: "groovy",
+          mode: "run",
+          breakpoints: [],
+          args,
+        }),
+      );
+    return Promise.resolve({ kind: "started", id: "run-1" });
+  });
+  vi.stubGlobal("grove", { invoke });
+  const onRunChange = vi.fn();
+  render(
+    <NodeRunLaunch
+      {...draft}
+      runner="groovy"
+      path={path}
+      source={source}
+      onRunChange={onRunChange}
+    />,
+  );
+  const launcher = screen.getByRole("button", {
+    name: "Groovy スクリプトを実行",
+  });
+  await user.click(launcher);
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Groovy スクリプトを実行" }),
+  );
+  expect(dialog.queryByRole("combobox")).toBeNull();
+  fireEvent.change(dialog.getByRole("textbox", { name: "引数（JSON 配列）" }), {
+    target: { value: JSON.stringify(args) },
+  });
+  await user.click(dialog.getByRole("button", { name: "実行内容を確認" }));
+  await dialog.findByText("/opt/groovy/bin/groovy");
+  expect(dialog.getByText(path)).toBeDefined();
+  expect(dialog.getByText(JSON.stringify(args))).toBeDefined();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "prepareGroovyRun",
+    draft.session,
+    path,
+    {
+      version: createHash("sha256").update(source).digest("hex"),
+      args,
+    },
+  );
+  expect(onRunChange).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: "実行を開始" }));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "startNodeRun",
+    draft.session,
+    "approval-1",
+  );
+  expect(onRunChange).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "run-1", path, interpreter: "groovy" }),
+  );
+});
+
+it.each([
+  ["unavailable", "PATH に groovy と対応する JDK"],
+  ["groovyBom", "先頭の UTF-8 BOM を取り除き"],
+])(
+  "Groovy の実行確認に進めないときは原因 %s の対処を案内する",
+  async (kind, message) => {
+    const user = userEvent.setup();
+    const invoke = vi.fn().mockResolvedValue({ kind });
+    vi.stubGlobal("grove", { invoke });
+    render(
+      <NodeRunLaunch
+        {...draft}
+        runner="groovy"
+        path="report.groovy"
+        onRunChange={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Groovy スクリプトを実行" }),
+    );
+    await user.click(screen.getByRole("button", { name: "実行内容を確認" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
     expect(screen.queryByRole("button", { name: "実行を開始" })).toBeNull();
   },
 );

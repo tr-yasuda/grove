@@ -404,6 +404,8 @@ function App() {
       {error} ×
     </button>
   ) : null;
+  const settingsTitle = tr("設定", "Settings");
+  const modalTitle = modal === "Key bindings" ? settingsTitle : ja(modal);
   const workspace = (
     <main className="grid h-screen grid-rows-[auto_minmax(0,1fr)_26px] overflow-hidden">
       <header className="bar relative min-h-[47px] flex-wrap gap-y-1 border-0 border-b border-solid border-grove-line bg-[#181c1a] px-[13px] max-[800px]:px-2 max-[800px]:py-1">
@@ -529,7 +531,7 @@ function App() {
           </button>
           <button
             type="button"
-            title={ja("Key bindings")}
+            title={settingsTitle}
             data-testid="settings"
             onClick={() => showModal("Key bindings")}
           >
@@ -822,7 +824,7 @@ function App() {
       {!scratchOpen && modal && (
         <Modal
           key={modal}
-          title={ja(modal)}
+          title={modalTitle}
           close={closeModal}
           showOperationNotice={
             modal !== "Find in worktree" && modal !== "TODO & FIXME"
@@ -1121,7 +1123,7 @@ function App() {
             />
           ) : (
             <section className="dialog">
-              <h3>{ja(modal)}</h3>
+              <h3>{modalTitle}</h3>
               {modal === "Key bindings" ? (
                 <Settings
                   hasOpenedTerminal={openedTerminals.length > 0}

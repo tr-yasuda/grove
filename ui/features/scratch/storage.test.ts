@@ -5,6 +5,7 @@ import { deferred } from "../../../test/deferred.ts";
 import {
   readScratchNote,
   readScratchSummaries,
+  readScratchSummary,
   writeScratchNote,
   type ScratchDraft,
 } from "./storage.ts";
@@ -132,6 +133,25 @@ it.each([
     expect(bodies.get).toHaveBeenCalledWith(draft.id);
     transaction.oncomplete?.();
     await expect(result).resolves.toEqual(expected);
+  },
+);
+
+it.each([
+  { condition: "保存済みのスクラッチを取得できる", summary: savedSummary },
+  { condition: "スクラッチが見つからない", summary: undefined },
+])(
+  "$condition場合も、保存版の照合では本文を読み込まない",
+  async ({ summary }) => {
+    const { transaction, request, opened, notes, bodies } = storagePeer({
+      summary,
+    });
+    const read = readScratchSummary(draft.id);
+    request.onsuccess?.();
+    await opened;
+    transaction.oncomplete?.();
+    await expect(read).resolves.toEqual(summary);
+    expect(notes.get).toHaveBeenCalledWith(draft.id);
+    expect(bodies.get).not.toHaveBeenCalled();
   },
 );
 

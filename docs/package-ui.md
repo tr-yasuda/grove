@@ -29,6 +29,8 @@
 
 [Mermaid](https://mermaid.js.org/config/usage.html) の公開 API `createMermaid`、`initialize`、`render` を Markdown プレビュー用 Worker に同梱する。DOM を使わずに描画できる 13 系を使用する。更新時は制限の超過、構文エラーと再試行、外部画像とリンクの無効化、画面に入る前に古い出力が破棄されることを [Worker の試験](../ui/features/preview/mermaid.worker.test.ts) と [Chromium の試験](../test/mermaid-preview.e2e.ts) で確認する。
 
+[vscode-textmate 9.4.1](https://github.com/microsoft/vscode-textmate) と [vscode-oniguruma 2.0.1](https://github.com/microsoft/vscode-oniguruma) は TextMate 色付けの専用 Worker に同梱する。`parseRawGrammar`、`Registry`、`tokenizeLine` と `loadWASM`、`createOnigScanner`、`createOnigString` の公開 API を使用する。`release/onig.wasm` はパッケージに含まれる WASM であり、Worker の JavaScript に埋め込んで読み込む。2.0.1 に含まれる Oniguruma は 6.9.8 で、依存を更新するときは上流の保守状況と配布版の通知ファイルを確認する。カラーテーマ、複数行の状態、同じバンドル内の文法参照は [Chromium 試験](../test/textmate-bundle.e2e.ts) で確認する。
+
 ## 更新時に注意する箇所
 
 - **Monaco の固定行** は 0.58.0 が配布する ESM エントリー `features/stickyScroll/register` から登録する。このエントリーと内部コントローラーは、`monaco.d.ts` に限られる互換性保証の対象外である。0.58.0 の組み込みメニューは共有設定を変更するため、開いているエディターのオプションと Grove の保存済み設定を揃える切り替えは本文メニューと F1 から提供する。固定行上では組み込みメニューを開かない。固定行にフォーカスしている間も表示中のエディターにキー操作を渡せるよう、エディターごとのアクションから内部のコントローラーを呼ぶ。0.58.0 の `selectEditor()` は従来の Esc と同じく本文へフォーカスを移す。固定行が表示されたままなら、フォーカス状態の解除は後続の blur コールバックまで遅れる。解除前に F1 で **固定行へ移動** を実行すると、コマンドは固定行にフォーカス済みと判断する。Grove は Esc で本文に戻す前に `_disposeFocusStickyScrollStore()` を呼び、固定行の状態を同期的に解除する。固定行への移動、本文に戻る際の同期的なフォーカス解除、組み込みメニューの制御をエディター単位で行える公開 API が提供されたら移行する。更新時は[ブラウザー試験](../test/editor-sticky-scroll.e2e.ts)でクリックとキーによる移動、Esc の直後に同じコマンドで固定行へ戻る操作、本文と固定行のメニュー、設定の復元、差分画面を確かめる。

@@ -32,6 +32,7 @@ export function ReadOnlyReviewDiff({
 }: {
   file: {
     path: string;
+    oldPath?: string;
     status: string;
     modeChange?: DiffReviewProps["modeChange"];
   };
@@ -59,6 +60,7 @@ export function ReadOnlyReviewDiff({
             after={after}
             modeChange={file.modeChange}
             path={file.path}
+            oldPath={file.oldPath}
             revisionKey={revisionKey}
             split={false}
           />

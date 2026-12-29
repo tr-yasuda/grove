@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   NodeDebugMove,
   NodeRunState,
+  ScriptRunner,
 } from "../../../src/modules/nodeRun/contract.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { call } from "../../shared/bridge.ts";
@@ -10,6 +11,12 @@ import { editorAction } from "../editor/editorStyles.ts";
 import { nodeRunMessage } from "./messages.ts";
 import { NodeRunVariables } from "./NodeRunVariables.tsx";
 import { NodeCpuProfilePanel } from "./NodeCpuProfilePanel.tsx";
+
+const runSectionNames: Record<ScriptRunner, readonly [string, string]> = {
+  node: ["Node.js の実行", "Node.js run"],
+  shell: ["シェルスクリプトの実行", "Shell script run"],
+  groovy: ["Groovy スクリプトの実行", "Groovy script run"],
+};
 
 const REFRESH_MS = 200;
 
@@ -165,13 +172,15 @@ export function NodeRunPanel({
     }
   }
 
+  const runner =
+    run.interpreter === "groovy"
+      ? "groovy"
+      : run.interpreter
+        ? "shell"
+        : "node";
   return (
     <section
-      aria-label={
-        run.interpreter
-          ? tr("シェルスクリプトの実行", "Shell script run")
-          : tr("Node.js の実行", "Node.js run")
-      }
+      aria-label={tr(...runSectionNames[runner])}
       className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
@@ -180,7 +189,9 @@ export function NodeRunPanel({
             ? tr("Node.js デバッグ", "Node.js debug")
             : run.mode === "cpu"
               ? tr("Node.js CPU 計測", "Node.js CPU profiling")
-              : (run.interpreter ?? "Node.js")}
+              : runner === "groovy"
+                ? "Groovy"
+                : (run.interpreter ?? "Node.js")}
         </strong>
         <code className="min-w-0 wrap-anywhere">{run.path}</code>
         <output className="text-[#b7cbbd]">{phaseLabel(run)}</output>
@@ -245,7 +256,7 @@ export function NodeRunPanel({
       )}
       {run.error && (
         <p role="alert" className="m-2 text-[#ffaaa2]">
-          {nodeRunMessage(run.error, run.interpreter !== undefined)}
+          {nodeRunMessage(run.error, runner)}
         </p>
       )}
       {run.mode === "debug" && run.phase !== "finished" && (
@@ -316,7 +327,7 @@ function RunOutput({ label, text }: { label: string; text: string }) {
       className="border-t border-grove-line px-3 py-1.5"
     >
       <strong>{label}</strong>
-      <pre className="m-0 max-h-36 overflow-auto wrap-anywhere whitespace-pre-wrap text-[#c4d4c9]">
+      <pre className="m-0 max-h-36 overflow-auto wrap-anywhere whitespace-pre-wrap text-[#c4d4c9] [font-variant-ligatures:none]">
         {text}
       </pre>
     </section>
