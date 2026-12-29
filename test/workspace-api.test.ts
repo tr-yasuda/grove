@@ -306,7 +306,9 @@ it("Webpack の設定や優先する移動先が変わったら検索時のフ�
   const renamed = join(cwd, "webpack.config.js");
   renameSync(path, renamed);
   expect(await api.readWorktreeLocation(location)).toEqual(changed);
-  renameSync(renamed, join(cwd, "other.cjs"));
+  renameSync(renamed, path);
+  expect(await api.readWorktreeLocation(location)).toEqual({ content });
+  renameSync(path, join(cwd, "other.cjs"));
   expect(await api.readWorktreeLocation(location)).toEqual(changed);
   writeFileSync(path, config);
   expect(await api.readWorktreeLocation(location)).toEqual({ content });
