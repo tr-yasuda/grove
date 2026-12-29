@@ -36,3 +36,221 @@
   --vscode-cornerRadius-medium: 4px;
   --vscode-strokeThickness: 1px;
 }
+
+.gc-file-editor {
+  container: file-editor / inline-size;
+}
+
+.gc-file-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto;
+  grid-template-areas: "status actions save toggle";
+  flex: none;
+  align-items: center;
+  gap: 0 5px;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 9px;
+  container: file-toolbar / inline-size;
+}
+
+.gc-file-save-status {
+  grid-area: status;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gc-file-save {
+  grid-area: save;
+}
+
+.gc-file-save:empty {
+  display: none;
+}
+
+.gc-file-toolbar > button {
+  grid-area: toggle;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.gc-file-toggle-short {
+  display: none;
+}
+
+.gc-file-toolbar > button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.gc-file-actions {
+  grid-area: actions;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gc-file-toolbar:not([data-expanded="true"])
+  .gc-file-action-groups:not(:focus-within) {
+  mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
+}
+
+.gc-file-action-groups {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: auto;
+  padding: 2px 12px 2px 2px;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.gc-file-action-group,
+.gc-file-action {
+  display: contents;
+}
+
+.gc-file-action > * {
+  flex-shrink: 0;
+}
+
+.gc-file-action[hidden],
+.gc-file-action-group > h2,
+.gc-file-actions-empty {
+  display: none;
+}
+
+.gc-file-toolbar[data-expanded="true"] {
+  grid-template-areas:
+    "status . save toggle"
+    "actions actions actions actions";
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 6px;
+  max-height: min(43%, 264px);
+}
+
+.gc-file-toolbar[data-expanded="true"] .gc-file-actions {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.gc-file-actions-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--dark);
+}
+
+.gc-file-actions-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.gc-file-toolbar[data-expanded="true"] .gc-file-action-groups {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  white-space: normal;
+}
+
+.gc-file-toolbar[data-expanded="true"] .gc-file-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.gc-file-toolbar[data-expanded="true"]
+  .gc-file-action-group:not(:has(.gc-file-action:not([hidden], :empty))) {
+  display: none;
+}
+
+.gc-file-toolbar[data-expanded="true"] .gc-file-action-group > h2 {
+  display: block;
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--dim);
+  font: inherit;
+  font-weight: 600;
+}
+
+.gc-file-toolbar[data-expanded="true"]
+  .gc-file-action-groups:not(:has(.gc-file-action:not([hidden], :empty)))
+  .gc-file-actions-empty {
+  display: block;
+  margin: 5px 0;
+}
+
+.gc-file-toolbar[data-expanded="true"] [data-file-action-label],
+.gc-file-action > button:focus-visible > [data-file-action-label] {
+  position: static;
+  display: inline;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+}
+
+.gc-file-toolbar[data-expanded="true"] [data-file-action-abbreviation],
+.gc-file-action > button:focus-visible > [data-file-action-abbreviation] {
+  display: none;
+}
+
+@container file-toolbar (width < 395px) {
+  .gc-file-toolbar:not([data-expanded="true"]) .gc-file-action > button {
+    padding-inline: 3px;
+  }
+
+  .gc-file-save-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container file-toolbar (width < 278px) {
+  .gc-file-toggle-label {
+    display: none;
+  }
+
+  .gc-file-toggle-short {
+    display: inline;
+  }
+}
+
+@container file-editor (width < 540px) {
+  .gc-file-toolbar:not([data-expanded="true"]) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "status save toggle"
+      "actions actions actions";
+  }
+}
+
+.gc-file-action > button:focus-visible {
+  max-width: calc(100% - 12px);
+  min-height: 25px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container file-toolbar (width < 175px) {
+  .gc-file-toggle-short {
+    display: none;
+  }
+}

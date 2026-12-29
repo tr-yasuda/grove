@@ -164,8 +164,22 @@ test(
 
             const searchLabel = label("構文検索", "Code pattern search");
             await page
-              .getByRole("button", { name: searchLabel, exact: true })
+              .getByRole("button", {
+                name: label("このファイルの操作", "Actions for this file"),
+                exact: true,
+              })
               .click();
+            const actionSearch = page.getByRole("searchbox", {
+              name: label("ファイルの操作を検索", "Search file actions"),
+            });
+            await actionSearch.fill(
+              label("Code pattern search Kotlin", "Kotlin 構文検索"),
+            );
+            const opener = page.getByRole("button", {
+              name: searchLabel,
+              exact: true,
+            });
+            await opener.press("Enter");
             const panel = page.getByRole("region", { name: searchLabel });
             const expression = panel.getByRole("textbox", {
               name: label("検索式", "Search expression"),
@@ -231,6 +245,8 @@ test(
                 .waitFor();
               assert.equal(await matches.count(), 0);
             }
+            await actionSearch.fill("Language server");
+            await opener.waitFor({ state: "hidden" });
             await expression.focus();
             await expression.press("Escape");
             await panel.waitFor({ state: "detached" });

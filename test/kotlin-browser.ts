@@ -166,6 +166,49 @@ try {
       await issue.waitFor({ state: "hidden" });
       assert.equal(await readFile(join(second.cwd, path), "utf8"), saved);
     }
+    const actions = page.getByRole("button", {
+      name: ja ? "このファイルの操作" : "Actions for this file",
+      exact: true,
+    });
+    await actions.click();
+    const query = page.getByRole("searchbox", {
+      name: ja ? "ファイルの操作を検索" : "Search file actions",
+    });
+    const check = ja ? "Check with Kotlin" : "Kotlin で検査";
+    await query.fill(check);
+    const stop = page.getByRole("button", {
+      name: ja ? "Kotlin 検査を中止" : "Stop Kotlin check",
+      exact: true,
+    });
+    const startButton = await action.elementHandle();
+    held = { ready: deferred(), release: deferred() };
+    await action.press("Enter");
+    await waitForCompiler(held.ready.promise);
+    await stop.waitFor();
+    assert(
+      await stop.evaluate(
+        (button, original) =>
+          button === original && document.activeElement === button,
+        startButton,
+      ),
+    );
+    if (screenshots)
+      await page.screenshot({
+        path: `${screenshots}-${locale}-cancel-action.png`,
+      });
+    await page.keyboard.press("Enter");
+    await problems
+      .getByText(
+        ja ? "Kotlin の検査を中止しました。" : "The Kotlin check was stopped.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(await query.inputValue(), check);
+    assert(
+      await action.evaluate((button) => document.activeElement === button),
+    );
+    held.release.resolve();
+    held = undefined;
     await page.close();
   }
   assert.deepEqual(errors, []);

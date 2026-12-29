@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -77,7 +78,7 @@ export function useOpenApiOperations(
 
   const close = useCallback(() => {
     setDocument(undefined);
-    opener.current?.focus();
+    restoreFileActionFocus(opener.current);
   }, []);
 
   useLayoutEffect(() => {

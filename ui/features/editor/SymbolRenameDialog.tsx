@@ -13,10 +13,11 @@ import { getDraft } from "./drafts.ts";
 import { analyzeConfiguredProject } from "./symbolProjectClient.ts";
 import { pathsWithCaseConflicts } from "./symbolSourcePath.ts";
 
-export const symbolRenameLabel = tr(
+export const symbolRenameNames = [
   "TypeScript の名前を変更",
   "Rename TypeScript symbol",
-);
+] as const;
+export const symbolRenameLabel = tr(...symbolRenameNames);
 
 type Preview = Awaited<ReturnType<typeof call<"previewSymbolRename">>>;
 export type SymbolRenameWorkspace = {

@@ -1,3 +1,4 @@
+import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -70,7 +71,7 @@ export function useJpaDeclarations(
       cancel();
       setState(undefined);
       setFailure("");
-      if (restoreFocus) opener.current?.focus();
+      if (restoreFocus) restoreFileActionFocus(opener.current);
     },
     [cancel],
   );
@@ -249,8 +250,12 @@ export function useJpaDeclarations(
           aria-hidden="true"
           className="hidden @min-[700px]:inline"
         />
-        <span className="@min-[700px]:hidden">JPA</span>
-        <span className="hidden @min-[700px]:inline">{title}</span>
+        <span data-file-action-abbreviation className="@min-[700px]:hidden">
+          JPA
+        </span>
+        <span data-file-action-label className="hidden @min-[700px]:inline">
+          {title}
+        </span>
       </button>
     ),
     panel: visible && (

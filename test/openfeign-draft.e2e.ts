@@ -141,8 +141,33 @@ test(
           }
           await changePath("/from-disk/{id}", "/from-buffer|v2/{id}");
           const opener = page.getByRole("button", { name: text.title });
-          await opener.click();
+          const actions = page.getByRole("button", {
+            name:
+              locale === "ja" ? "このファイルの操作" : "Actions for this file",
+            exact: true,
+          });
+          await actions.click();
+          const search = page.getByRole("searchbox", {
+            name:
+              locale === "ja" ? "ファイルの操作を検索" : "Search file actions",
+          });
+          const mvc = page.getByRole("button", { name: /Spring MVC/ });
+          await search.fill(labels[locale === "ja" ? "en" : "ja"].title);
+          await opener.waitFor();
+          await mvc.waitFor({ state: "hidden" });
+          await opener.press("Enter");
           const panel = page.getByRole("region", { name: text.title });
+          await panel.waitFor();
+          await search.fill("Spring MVC");
+          await mvc.waitFor();
+          await opener.waitFor({ state: "hidden" });
+          await panel.press("Escape");
+          await panel.waitFor({ state: "hidden" });
+          assert(
+            await search.evaluate((input) => input === document.activeElement),
+          );
+          await actions.click();
+          await opener.click();
           const select = panel.getByRole("combobox", { name: text.operation });
           await select.selectOption({ label: text.option });
           await panel.getByRole("button", { name: text.declaration }).click();
