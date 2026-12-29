@@ -35,6 +35,7 @@ import {
   type LineBookmarkJump,
 } from "./lineBookmarks.ts";
 import { useRecentFiles, type RecentLocation } from "./recentFiles.ts";
+import { directoryEntries, parentDirectory } from "./filePaths.ts";
 
 // Coalesce bursts of streaming notifications before querying the store.
 const SESSION_REFRESH_DELAY_MS = 85;
@@ -49,9 +50,6 @@ function retainList(previous: string[] | undefined, latest: string[]) {
     previous.every((value, index) => value === latest[index])
     ? previous
     : latest;
-}
-function parentDirectory(path: string) {
-  return path.slice(0, path.lastIndexOf("/") + 1);
 }
 const emptyDetail = { events: [], notes: [], points: [], asks: [] };
 const saveInProgress = tr(
@@ -956,20 +954,12 @@ export function useWorkspace(scratchOpen = false) {
     pendingLocation.current++;
     setBookmarkJump({ session: id, bookmark });
   }
-  const files = useMemo(() => {
-    const files = new Set<string>();
-    if (editing)
-      for (const filePath of meta?.files || [])
-        if (filePath.startsWith(dir)) {
-          const relativePath = filePath.slice(dir.length);
-          files.add(
-            relativePath.includes("/")
-              ? `${relativePath.split("/")[0]}/`
-              : relativePath,
-          );
-        }
-    return [...files].sort();
-  }, [dir, editing, meta?.files]);
+  const worktreePaths = meta?.files;
+  const files = useMemo(
+    () =>
+      editing && worktreePaths ? directoryEntries(worktreePaths, dir) : [],
+    [dir, editing, worktreePaths],
+  );
 
   function cycleSession(back: boolean) {
     const { visibleSessions } = sessionRows(sessions, archive, inbox);
