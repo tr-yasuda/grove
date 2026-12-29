@@ -1,9 +1,14 @@
 import type { NodeRunFailure } from "../../../src/modules/nodeRun/contract.ts";
 import { tr } from "../../shared/ja.ts";
 
-export function nodeRunMessage(kind: NodeRunFailure) {
+export function nodeRunMessage(kind: NodeRunFailure, shell = false) {
   switch (kind) {
     case "unavailable":
+      if (shell)
+        return tr(
+          "シェルを起動できません。先頭行で指定した実行ファイル、または Grove の起動環境の PATH を確認してください。",
+          "The shell is unavailable. Check the executable in the first line or the PATH Grove was started with.",
+        );
       return tr(
         "Node.js を起動できません。Grove の起動環境の PATH を確認してください。",
         "Node.js is unavailable. Check the PATH Grove was started with.",
@@ -38,7 +43,22 @@ export function nodeRunMessage(kind: NodeRunFailure) {
         "確認した JavaScript と読み込まれた内容が一致しなかったため停止しました。ファイルを開き直して再確認してください。",
         "The JavaScript loaded by Node.js did not match the confirmed file. Reopen it and confirm a new run.",
       );
+    case "shellBom":
+      return tr(
+        "先頭の UTF-8 BOM を取り除き、保存してから実行してください。",
+        "Remove the UTF-8 byte order mark (BOM), save the file, then try again.",
+      );
+    case "shellShebang":
+      return tr(
+        "先頭行で指定したシェルを実行できません。引数を伴わない sh または bash の指定を確認してください。",
+        "Grove could not use the interpreter in the first line. Specify sh or bash without options.",
+      );
     case "failed":
-      return tr("Node.js の実行に失敗しました。", "The Node.js run failed.");
+      return shell
+        ? tr(
+            "シェルスクリプトの実行に失敗しました。",
+            "The shell script run failed.",
+          )
+        : tr("Node.js の実行に失敗しました。", "The Node.js run failed.");
   }
 }

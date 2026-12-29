@@ -67,6 +67,9 @@ export function EditPreview({
       `\uFEFF${editableReplacement}`,
       language,
     );
+    // Monaco detects indentation for each model. Use a shared tab width so
+    // unchanged tab-indented text stays in the same column on both sides.
+    modified.updateOptions({ tabSize: original.getOptions().tabSize });
     const diff = editor.createDiffEditor(host.current, {
       ...options,
       readOnly: true,
