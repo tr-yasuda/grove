@@ -96,6 +96,7 @@ import { JavaExternalization } from "../resourceBundles/JavaExternalization.tsx"
 import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { FileScratchCalculation } from "./FileScratchCalculation.tsx";
 import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
@@ -1566,6 +1567,15 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     </FileAction>
                   )}
+                  <FileAction terms="スクラッチで計算 Calculate with scratch">
+                    <FileScratchCalculation
+                      key={JSON.stringify([props.session, path])}
+                      path={path}
+                      editorRef={editing}
+                      disabled={busy || mixedOrCr || waitingForDraft}
+                      diskText={after}
+                    />
+                  </FileAction>
                   <FileAction terms="定型コード Snippets">
                     <FileSnippets editorRef={editing} />
                   </FileAction>

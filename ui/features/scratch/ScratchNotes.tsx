@@ -3,6 +3,8 @@ import { Modal } from "../../shared/Modal.tsx";
 import { ja, tr } from "../../shared/ja.ts";
 import { Archive, Plus, Save } from "../../shared/icons.ts";
 import { isCompositionKey, scratchNotes } from "../settings/keyboard.ts";
+import { isCalculationScratch } from "./calculation.ts";
+import { calculationLabel, ScratchCalculation } from "./ScratchCalculation.tsx";
 import {
   defaultScratchLanguage,
   ScratchEditor,
@@ -39,6 +41,7 @@ export default function ScratchNotes({ close }: { close: () => void }) {
   const [selection, setSelection] = useState<Selection>({ kind: "empty" });
   const [showArchived, setShowArchived] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [calculationOpen, setCalculationOpen] = useState(false);
   const [error, setError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
   const selectionRequest = useRef(0);
@@ -306,6 +309,7 @@ export default function ScratchNotes({ close }: { close: () => void }) {
         className="dialog grid w-[min(900px,calc(100vw-1rem))]! gap-3 px-4! py-3!"
         aria-busy={saving}
         onKeyDownCapture={(event) => {
+          if (calculationOpen) return;
           if (
             event.key === "F6" &&
             !event.ctrlKey &&
@@ -558,9 +562,27 @@ export default function ScratchNotes({ close }: { close: () => void }) {
                   >
                     <Save aria-hidden="true" /> {tr("保存", "Save")}
                   </button>
+                  {saved && isCalculationScratch(saved) && (
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      disabled={saving || dirty || editing.outdated}
+                      onClick={() => {
+                        if (!composing.current) setCalculationOpen(true);
+                      }}
+                    >
+                      {calculationLabel}
+                    </button>
+                  )}
                 </>
               )}
             </footer>
+            {saved && calculationOpen && (
+              <ScratchCalculation
+                scratch={saved}
+                close={() => setCalculationOpen(false)}
+              />
+            )}
           </>
         ) : (
           !noteChoices?.length && (
