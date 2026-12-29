@@ -341,6 +341,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { path: "../CustomerRepository.java", source: "" },
     ],
     cancelJpaInspection: ["invalid"],
+    findCustomElementRegistrations: [
+      sessionId,
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+      { path: "../index.html", version: "0".repeat(64), source: "", cursor: 0 },
+    ],
+    cancelCustomElementSearch: [sessionId, "invalid"],
     checkKotlin: [
       sessionId,
       "src/sample.kt",
@@ -637,6 +643,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
     searchJpaDeclarations: invalidPath,
+    findCustomElementRegistrations: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
     compareKustomize: invalidPath,
