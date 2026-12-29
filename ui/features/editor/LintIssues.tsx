@@ -7,11 +7,13 @@ export function LintIssues({
   issues,
   pane,
   empty,
+  allowLineOnly = false,
 }: {
   empty: string;
   total: number;
   issues: readonly LintIssue[];
   pane?: React.RefObject<editor.IStandaloneCodeEditor | null>;
+  allowLineOnly?: boolean;
 }) {
   const model = pane?.current?.getModel();
   const version = model?.getVersionId();
@@ -29,8 +31,8 @@ export function LintIssues({
         <ul className="m-0 grid list-none gap-1 p-0">
           {issues.map((issue, index) => {
             const position =
-              issue.line && issue.column
-                ? { lineNumber: issue.line, column: issue.column }
+              issue.line && (issue.column || allowLineOnly)
+                ? { lineNumber: issue.line, column: issue.column ?? 1 }
                 : undefined;
             const valid =
               position && model?.validatePosition(position).equals(position);
@@ -47,7 +49,8 @@ export function LintIssues({
                 </small>
                 {position && (
                   <small>
-                    {position.lineNumber}:{position.column}
+                    {position.lineNumber}
+                    {issue.column && `:${issue.column}`}
                   </small>
                 )}
                 {issue.ruleId && <code>{issue.ruleId}</code>}

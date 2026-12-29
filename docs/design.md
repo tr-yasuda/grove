@@ -47,6 +47,12 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 差分が表示された本文の版と選択範囲を適用前にも照合します。変更は Monaco の Undo にまとめ、通常の下書きと保存経路を使います。データ形式は増えません。旧版へ戻るときは通常どおり編集を保存するか下書きを確認してから終了してください。
 
+## JSHint で承認した設定と未保存の本文を使う
+
+JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13.6 に、対象ファイルのパスと未保存の本文を `--filename` と標準入力で渡します。`overrides` のファイルパターンが通常の CLI と同じ基準で一致するよう、`--filename` には実行ディレクトリからの相対パスを渡します。CLI の既定の探索を使うと作業ツリーの外にある設定や除外が選ばれるため、Grove は作業ツリー内で設定と除外を選び、起動前に承認時の版と照合します。`package.json` を選んだ場合は `jshintConfig` だけを CLI に渡します。除外は確認したファイルを基準に照合できる形で渡し、`extends` と `prereq` を含む設定は拒否します。[JSHint 2.13.6 の CLI](https://github.com/jshint/jshint/blob/2.13.6/src/cli.js)
+
+終了コード 0 は指摘なしと除外の両方で返るため、Grove の reporter が検査したファイルのパスを JSON で返し、実際に検査されたかを判定します。例えば `.jshintignore` のパターンが対象に一致した場合は、**問題** に対象外と表示します。終了コード 2 は有効な診断がある場合に受け付け、設定の診断は設定エラーとして表示します。本文を編集した後に結果が届いても、以前の版の指摘は表示しません。承認と診断はメモリーに保持します。旧版へ戻す場合は Grove を終了してから旧版を起動してください。[JSHint reporter](https://jshint.com/docs/reporters/)
+
 ## Stylelint の設定と実行を照合する
 
 エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)

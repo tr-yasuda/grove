@@ -146,12 +146,12 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.vitejs                               | 中核・部分対応 | [Vite 8 の起動とプレビュー](design.md)               |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
 | intellij.webpack                              | 中核・部分対応 | [別名からファイルへ移動](editor.md)                  |
-| jshint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| jshint                                        | 中核・部分対応 | [未保存の JavaScript を JSHint で検査](editor.md)    |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
 | org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.groovy.live.templates            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
-| org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分けと検査](editor.md)                  |
+| org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
