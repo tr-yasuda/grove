@@ -15,6 +15,7 @@ import {
   bytecode,
   diagnose,
   findJavaFxmlDeclarations,
+  inspectJavaBundleLiteral,
   javaFileStructure,
   springMvcEndpoints,
 } from "../src/modules/java/java.ts";
@@ -329,7 +330,7 @@ ${javaStructureParser}
   },
 );
 
-test("Java 構造は起動できない JDK と入力上限を区別する", async () => {
+test("Java の構造と翻訳参照は起動できない JDK と入力上限を区別する", async () => {
   vi.stubEnv("PATH", "");
   try {
     assert.deepEqual(await javaFileStructure("class A {}", "A.java"), {
@@ -339,6 +340,18 @@ test("Java 構造は起動できない JDK と入力上限を区別する", asyn
       kind: "limit",
     });
     await assert.rejects(javaFileStructure("", "../A.java"), /ファイル名/);
+    assert.deepEqual(
+      await inspectJavaBundleLiteral("class A {}", "A.java", 1),
+      {
+        kind: "jdk",
+      },
+    );
+    assert.deepEqual(
+      await inspectJavaBundleLiteral("字".repeat(180_000), "A.java", 1),
+      {
+        kind: "limit",
+      },
+    );
   } finally {
     vi.unstubAllEnvs();
   }
@@ -385,7 +398,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "Java 構造はコンパイラーを含まない JRE、古い JDK、解析の失敗を区別する",
+  "Java の構造と翻訳参照はコンパイラーを含まない JRE、古い JDK、解析の失敗を区別する",
   async (context) => {
     const directory = await mkdtemp(
       join(tmpdir(), "grove-java-structure-launcher-"),
@@ -416,11 +429,21 @@ if (process.argv.includes("--describe-module") && ${version !== undefined}) {
     assert.deepEqual(await javaFileStructure(source, "Demo.java"), {
       kind: "jdk",
     });
+    assert.deepEqual(await inspectJavaBundleLiteral(source, "Demo.java", 1), {
+      kind: "jdk",
+    });
     await launchWithModule(11);
     assert.deepEqual(await javaFileStructure(source, "Demo.java"), {
       kind: "jdk",
     });
+    assert.deepEqual(await inspectJavaBundleLiteral(source, "Demo.java", 1), {
+      kind: "jdk",
+    });
     await launchWithModule(17);
+    await assert.rejects(
+      inspectJavaBundleLiteral(source, "Demo.java", 1),
+      /Java の翻訳参照を解析できませんでした/,
+    );
     await assert.rejects(
       javaFileStructure(source, "Demo.java"),
       /Java の解析に失敗/,

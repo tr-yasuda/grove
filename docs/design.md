@@ -500,6 +500,12 @@ Grove は、プレビューで例外が発生すると、Chromium が報告し�
 
 診断は `SourcePositions` の UTF-16 位置を使い、モデルと本文の版が検査時と一致する間だけ表示する。解析中に本文を編集した場合は、その結果を選んで別の行へ移動できない。検査結果は保存しないので、旧版への切り戻しにデータ移行は不要。[Java Compiler Tree API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html)
 
+## Java のキー参照から翻訳の定義を開く
+
+キー名と同名の `.properties` を作業ツリー全体から探すと、別モジュールの定義を書き換えるおそれがあります。Grove は Java のパスに対応する同一モジュールの標準リソースルートと、javac が確認した JDK の呼び出しから、対象バンドルのパスとキーを決めます。JVM でアプリケーションを起動して調べる方法ではプロジェクトの初期化処理も実行されるため、既存の隔離 javac 解析を使います。翻訳差分は、選択したロケールについて同じフォルダーの `.properties` を表示します。
+
+翻訳の確認中に別の処理が Java の参照を書き換えると、元の参照から決めたファイルへの移動を拒否します。移動時は Java と翻訳ファイルの両方の版を確認します。追記するキーはコピーするまでクリップボードを変更せず、ファイルへの反映はエディターの保存操作で行います。解析結果は保存しないので、旧版に戻すときにデータ移行は不要です。
+
 ## Java の停止中にオブジェクトを読む
 
 停止中のコマンド処理で、選んだ参照と範囲のインスタンスフィールドまたは配列要素を JDI から取得します。展開時にオブジェクトを文字列化する方法は、処理の実行や副作用を対象 JVM に持ち込むため採用しません。JDI の `allFields()` で取得したインスタンスフィールドには宣言元の型を付け、継承によって隠れたフィールドも表示します。配列では `getValues(index, length)` で現在の範囲だけを取得します。[JDK 21 の ReferenceType](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ReferenceType.html) ・ [JDK 21 の ArrayReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ArrayReference.html)
