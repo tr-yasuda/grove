@@ -80,8 +80,11 @@ import type {
 } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
-import { findCustomElementRegistrations } from "../editor/customElementSearch.ts";
-import type { CustomElementQuery } from "../editor/customElementContract.ts";
+import {
+  findAngularJsControllers,
+  findCustomElementRegistrations,
+} from "../editor/htmlRegistrationSearch.ts";
+import type { HtmlRegistrationQuery } from "../editor/htmlRegistrationContract.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
@@ -111,7 +114,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const pendingEditorScans = new Set<Promise<unknown>>();
   const editorScans = {
     angular: new Map<string, ReadScan>(),
-    customElement: new Map<string, ReadScan>(),
+    htmlRegistration: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
   };
@@ -436,13 +439,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     findCustomElementRegistrations: (
       id: string,
       requestId: string,
-      query: CustomElementQuery,
+      query: HtmlRegistrationQuery,
     ) =>
-      editorScan("customElement", id, requestId, (cwd, signal) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
         findCustomElementRegistrations(cwd, id, query, signal),
       ),
     cancelCustomElementSearch: (id: string, requestId: string) =>
-      cancelScan("customElement", id, requestId),
+      cancelScan("htmlRegistration", id, requestId),
+    findAngularJsControllers: (
+      id: string,
+      requestId: string,
+      query: HtmlRegistrationQuery,
+    ) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
+        findAngularJsControllers(cwd, id, query, signal),
+      ),
+    cancelAngularJsControllerSearch: (id: string, requestId: string) =>
+      cancelScan("htmlRegistration", id, requestId),
     nextRoutes: (id: string, requestId?: string) =>
       editorScan("next", id, requestId, (cwd, signal) =>
         nextRoutes(cwd, id, signal),

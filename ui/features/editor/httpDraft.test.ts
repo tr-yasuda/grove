@@ -72,3 +72,74 @@ test("代入する値の定義がないパス変数を下書きに残さない",
   const target = { method: "GET", path: "/orders/{id}", parameters: [] };
   expect(httpDraft(target, base)).toBeUndefined();
 });
+
+const slashDelimitedTarget = {
+  ...pathTarget,
+  expansion: "openFeign",
+} satisfies RequestDraftTarget;
+
+test("スラッシュ区切りを使うパス値でも、各区間の文字をエンコードする", () => {
+  expect(httpDraft(slashDelimitedTarget, base, ["a/和?b"])).toBe(
+    "GET http://[::1]:4040/api/orders/a/%E5%92%8C%3Fb",
+  );
+});
+
+test.each(["a/../b", "./a", "/a", "a/", "a//b"])(
+  "スラッシュ区切りのパス値 %s がドット区間や空の区間を作るときは下書きを作らない",
+  (value) => {
+    expect(httpDraft(slashDelimitedTarget, base, [value])).toBeUndefined();
+  },
+);
+
+const openFeignTarget = {
+  method: "GET",
+  path: "/items/{id}",
+  expansion: "openFeign",
+  parameters: [
+    { name: "id", location: "path", type: "string" },
+    { name: "q", location: "query", type: "string" },
+  ],
+} as const;
+
+test.each([
+  ["foo%2Fbar", "q/r", "/items/foo/bar?q=q/r"],
+  ["foo%2fbar", "a%20b", "/items/foo%2fbar?q=a%20b"],
+  ["foo%2Fbar", "", "/items/foo/bar?q"],
+  ["a/%2E/b", "a%20b!", "/items/a/%252E/b?q=a%2520b%21"],
+  ["a%2G", "a%2", "/items/a%252G?q=a%252"],
+  ["foo", "a%26mode%3Dadmin", "/items/foo?q=a%26mode%3Dadmin"],
+] as const)(
+  "OpenFeign の値 %s と %s を既定の形式で展開する",
+  (id, query, expected) => {
+    expect(
+      httpDraft(openFeignTarget, "http://localhost:4040/context", [id, query]),
+    ).toBe(`GET http://localhost:4040/context${expected}`);
+  },
+);
+
+test.each(["a%2F%2E%2E%2Fb", "a%2f%2e%2e%2fb", "a%2F%2Fb", "%2Ffoo", "a%20%"])(
+  "エンコード済みのパス値 %s がドット区間や空の区間、不正な URL を作る場合は下書きを出さない",
+  (id) => {
+    expect(
+      httpDraft(openFeignTarget, "http://localhost:4040", [id, ""]),
+    ).toBeUndefined();
+  },
+);
+
+test("OpenFeign の空のパスを接続先のパスに追加せず、明示ルートならスラッシュを残す", () => {
+  const target = {
+    method: "GET",
+    path: "",
+    expansion: "openFeign",
+    parameters: [],
+  } as const;
+  expect(httpDraft(target, "http://localhost:4040/base")).toBe(
+    "GET http://localhost:4040/base",
+  );
+  expect(
+    httpDraft({ ...target, path: "/" }, "http://localhost:4040/base"),
+  ).toBe("GET http://localhost:4040/base/");
+  expect(httpDraft(target, "http://localhost:4040")).toBe(
+    "GET http://localhost:4040/",
+  );
+});

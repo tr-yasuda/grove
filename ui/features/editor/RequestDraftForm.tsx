@@ -1,14 +1,20 @@
 import { useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "./editorStyles.ts";
-import { httpDraft, type RequestDraftTarget } from "./httpDraft.ts";
+import {
+  httpDraft,
+  type RequestDraftParameter,
+  type RequestDraftTarget,
+} from "./httpDraft.ts";
 
 const field =
   "w-full min-w-0 rounded border border-solid border-grove-line bg-grove-dark px-2 py-1 text-[#e2ebe6]";
 
 export type RequestDraftChoice = { label: string } & (
   | {
-      target: Required<RequestDraftTarget>;
+      target: RequestDraftTarget & {
+        parameters: readonly RequestDraftParameter[];
+      };
       problem?: never;
       goToDeclaration?: () => void;
     }
@@ -107,6 +113,15 @@ export function RequestDraftForm({
           />
         </label>
       )}
+      {target?.expansion === "openFeign" &&
+        parameters.some((parameter) => parameter.location === "path") && (
+          <p className="m-0">
+            {tr(
+              "パス変数のスラッシュは区切りになります。送信前に展開後のパスを確認してください。",
+              "Slashes in path values separate path segments. Review the expanded path before sending.",
+            )}
+          </p>
+        )}
       {parameters.length > 0 && (
         <div className="grid min-w-0 gap-2 @[340px]:grid-cols-2">
           {parameters.map(({ name, location, type }, index) => {

@@ -12,15 +12,15 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { SpringMvcChecks } from "./springMvcChecks.ts";
+import { SpringHttpChecks } from "./springHttpChecks.ts";
 
 test(
-  "宣言の解析は同時に2件まで実行し、中断したプロセスの終了と一時ファイルの削除を待つ",
+  "Spring MVC と OpenFeign は計2件まで同時に解析し、中断後の片付けまで実行枠を保持する",
   { skip: process.platform === "win32", timeout: 15_000 },
   async () => {
-    const dir = await mkdtemp(join(tmpdir(), "grove-spring-mvc-cancel-"));
+    const dir = await mkdtemp(join(tmpdir(), "grove-spring-http-cancel-"));
     const java = join(dir, "java");
-    const checks = new SpringMvcChecks();
+    const checks = new SpringHttpChecks();
     try {
       await writeFile(
         java,
@@ -33,8 +33,19 @@ setInterval(() => {}, 1000);
       );
       await chmod(java, 0o700);
       vi.stubEnv("PATH", [dir, process.env.PATH].join(delimiter));
-      const { springMvcEndpoints, cancelSpringMvcEndpoints } = checks.api;
-      const first = springMvcEndpoints("first", "class First {}", "First.java");
+      const {
+        springMvcEndpoints,
+        openFeignEndpoints,
+        cancelSpringMvcEndpoints,
+        cancelOpenFeignEndpoints,
+      } = checks.api;
+      const first = openFeignEndpoints("first", "class First {}", "First.java");
+      assert.deepEqual(
+        await springMvcEndpoints("first", "class Same {}", "Same.java"),
+        {
+          kind: "busy",
+        },
+      );
       const second = springMvcEndpoints(
         "second",
         "class Second {}",
@@ -64,7 +75,7 @@ setInterval(() => {}, 1000);
         { kind: "busy" },
       );
 
-      cancelSpringMvcEndpoints("first");
+      cancelOpenFeignEndpoints("first");
       const blockedDuringCancellation = springMvcEndpoints(
         "third",
         "class Third {}",
@@ -76,6 +87,7 @@ setInterval(() => {}, 1000);
       await assert.rejects(stat(firstProcess.cwd), { code: "ENOENT" });
 
       const next = springMvcEndpoints("next", "class Next {}", "Next.java");
+      cancelSpringMvcEndpoints("second");
       await checks.shutdown();
       assert.deepEqual(await second, { kind: "cancelled" });
       assert.deepEqual(await next, { kind: "cancelled" });
@@ -83,6 +95,12 @@ setInterval(() => {}, 1000);
         code: "ESRCH",
       });
       await assert.rejects(stat(secondProcess.cwd), { code: "ENOENT" });
+      assert.deepEqual(
+        await openFeignEndpoints("closed", "class Closed {}", "Closed.java"),
+        {
+          kind: "cancelled",
+        },
+      );
     } finally {
       await checks.shutdown();
       vi.unstubAllEnvs();
@@ -90,3 +108,30 @@ setInterval(() => {}, 1000);
     }
   },
 );
+
+test("JDK の起動失敗後に同じ要求 ID を受け付け、結果受け取り前の中断を反映する", async () => {
+  const missingJava = await mkdtemp(join(tmpdir(), "grove-spring-no-java-"));
+  const checks = new SpringHttpChecks();
+  const { openFeignEndpoints, cancelOpenFeignEndpoints } = checks.api;
+  const largeSource = "あ".repeat(180_000);
+  try {
+    vi.stubEnv("PATH", missingJava);
+    await assert.rejects(
+      openFeignEndpoints("retry", "interface Client {}", "Client.java"),
+      /JDK 17/,
+    );
+    assert.deepEqual(
+      await openFeignEndpoints("retry", largeSource, "Client.java"),
+      {
+        kind: "tooLarge",
+      },
+    );
+    const pending = openFeignEndpoints("retry", largeSource, "Client.java");
+    cancelOpenFeignEndpoints("retry");
+    assert.deepEqual(await pending, { kind: "cancelled" });
+  } finally {
+    await checks.shutdown();
+    vi.unstubAllEnvs();
+    await rm(missingJava, { recursive: true, force: true });
+  }
+});

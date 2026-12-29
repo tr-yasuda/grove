@@ -30,6 +30,8 @@ function phaseLabel(state: JavaRunState) {
   switch (state.phase) {
     case "compiling":
       return tr("コンパイル中", "Compiling");
+    case "connecting":
+      return tr("Gradle のテスト JVM を起動中", "Starting the Gradle test JVM");
     case "running":
       return state.resuming
         ? tr("再開処理中", "Resuming")
@@ -146,9 +148,15 @@ function JavaRunDetails({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
         <strong>
-          {run.mode === "debug" ? tr("Java デバッグ", "Java debug") : "Java"}
+          {run.gradle
+            ? tr("Gradle テストのデバッグ", "Gradle test debug")
+            : run.mode === "debug"
+              ? tr("Java デバッグ", "Java debug")
+              : "Java"}
         </strong>
-        <code className="min-w-0 wrap-anywhere">{run.path}</code>
+        <code className="min-w-0 wrap-anywhere">
+          {run.gradle?.test ?? run.path}
+        </code>
         <output className="text-[#bdd1c4]">{phaseLabel(run)}</output>
         {run.phase === "finished" ? (
           <button
@@ -191,17 +199,19 @@ function JavaRunDetails({
       )}
       {run.mode === "debug" && run.phase !== "finished" && (
         <div className="flex flex-wrap gap-1 px-3 py-1">
-          {steps.map(([action, ja, en]) => (
-            <button
-              key={action}
-              type="button"
-              className={`${editorAction} aria-disabled:opacity-55`}
-              aria-disabled={!canMove}
-              onClick={() => void move(action)}
-            >
-              {tr(ja, en)}
-            </button>
-          ))}
+          {steps
+            .filter(([action]) => !run.gradle || action === "continue")
+            .map(([action, ja, en]) => (
+              <button
+                key={action}
+                type="button"
+                className={`${editorAction} aria-disabled:opacity-55`}
+                aria-disabled={!canMove}
+                onClick={() => void move(action)}
+              >
+                {tr(ja, en)}
+              </button>
+            ))}
         </div>
       )}
       {failedPause !== undefined && failedPause === pause?.id && (

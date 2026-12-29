@@ -9,7 +9,7 @@ import { springProjectRequest } from "../modules/springInitializr/request.ts";
 import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
-import { MAX_CUSTOM_ELEMENT_SOURCE_BYTES } from "../modules/editor/customElementContract.ts";
+import { MAX_HTML_REGISTRATION_SOURCE_BYTES } from "../modules/editor/htmlRegistrationContract.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
@@ -19,6 +19,7 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
+import { gradleDebugQuery } from "../modules/java/gradleDebugContract.ts";
 import {
   javaMove,
   javaRunOptions,
@@ -34,8 +35,8 @@ import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
+import { MAX_SPRING_HTTP_SOURCE_BYTES } from "../modules/java/springHttpSyntax.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
-import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
   KOTLIN_PATTERN_MAX_QUERY_BYTES,
@@ -110,6 +111,14 @@ const checkoutPath = z.string().transform((path) => {
   validatePath(path);
   return path;
 });
+const htmlRegistrationQuery = z
+  .strictObject({
+    path: checkoutPath,
+    version: fileVersion,
+    source: z.string().max(MAX_HTML_REGISTRATION_SOURCE_BYTES),
+    cursor: z.int().min(0).max(MAX_HTML_REGISTRATION_SOURCE_BYTES),
+  })
+  .refine(({ path }) => /\.html?$/i.test(path));
 const gitRevision = z.string().transform(revision);
 const gitRevisionChoice = z.string().transform(validateGitRevisionChoice);
 const sessionRequest = z.tuple([sessionId]);
@@ -409,10 +418,16 @@ const requestSchemas = {
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
-    z.string().max(MAX_SPRING_MVC_SOURCE_BYTES),
+    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
+  openFeignEndpoints: z.tuple([
+    z.uuid(),
+    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
+    javaSourceName,
+  ]),
+  cancelOpenFeignEndpoints: z.tuple([z.uuid()]),
   springKafkaTopics: z.tuple([
     sessionId,
     checkoutPath.refine((path) => path.endsWith(".java")),
@@ -457,15 +472,17 @@ const requestSchemas = {
   findCustomElementRegistrations: z.tuple([
     sessionId,
     z.uuid(),
-    z.strictObject({
-      path: checkoutPath,
-      version: fileVersion,
-      source: z.string().max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
-      cursor: z.int().min(0).max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
-    }),
+    htmlRegistrationQuery,
   ]),
   cancelCustomElementSearch: z.tuple([sessionId, z.uuid()]),
+  findAngularJsControllers: z.tuple([
+    sessionId,
+    z.uuid(),
+    htmlRegistrationQuery,
+  ]),
+  cancelAngularJsControllerSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareGradleTestDebug: z.tuple([sessionId, gradleDebugQuery]),
   prepareTomcatWar: z.tuple([
     sessionId,
     checkoutPath,

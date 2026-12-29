@@ -28,7 +28,15 @@ const parseErrorMessage = {
   ),
 };
 
-export function XmlTestReport({ id }: { id: string }) {
+type GradleDebugControls = { busy: boolean; started: (close: boolean) => void };
+
+export function XmlTestReport({
+  id,
+  gradle,
+}: {
+  id: string;
+  gradle?: GradleDebugControls;
+}) {
   const panel = useId();
   const [open, setOpen] = useState(false);
   return (
@@ -42,26 +50,48 @@ export function XmlTestReport({ id }: { id: string }) {
         {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
         {tr("XML テストレポート", "XML test report")}
       </button>
-      <div id={panel}>{open && <XmlTestReportBody id={id} />}</div>
+      <div id={panel}>
+        {open && <XmlTestReportBody id={id} gradle={gradle} />}
+      </div>
     </section>
   );
 }
 
-function XmlTestReportBody({ id }: { id: string }) {
+function XmlTestReportBody({
+  id,
+  gradle,
+}: {
+  id: string;
+  gradle?: GradleDebugControls;
+}) {
   const active = useDialogLifetime();
   const pathHelp = useId();
   const [path, setPath] = useState("");
   const [result, setResult] = useState<
     XmlTestReportResult | "reading" | "readFailed"
   >();
+  const [gradleReport, setGradleReport] = useState<{
+    path: string;
+    content: string;
+  }>();
   const reading = result === "reading";
   const loaded = typeof result === "object" && "tests" in result;
 
   async function readReport() {
     setResult("reading");
     try {
-      const text = await call("read", id, path.replace(/^\.\//, ""));
-      if (active.current) setResult(parseXmlTestReport(text));
+      const relativePath = path.replace(/^\.\//, "");
+      const text = await call("read", id, relativePath);
+      if (active.current) {
+        setResult(parseXmlTestReport(text));
+        setGradleReport(
+          /(?:^|\/)build\/test-results\/[\w-]+\/TEST-[^/]+\.xml$/u.test(
+            relativePath,
+          )
+            ? { path: relativePath, content: text }
+            : undefined,
+        );
+      }
     } catch {
       if (active.current) setResult("readFailed");
     }
@@ -141,7 +171,15 @@ function XmlTestReportBody({ id }: { id: string }) {
                   )}
             </output>
           )}
-          <XmlTestResults session={id} report={result} />
+          <XmlTestResults
+            session={id}
+            report={result}
+            gradle={
+              result.format === "junit" && gradle && gradleReport
+                ? { ...gradle, ...gradleReport }
+                : undefined
+            }
+          />
         </>
       )}
     </>
