@@ -1,7 +1,7 @@
 module JavaRun {
   import Exploration.* from "./Exploration"
-  type Phase = Idle | Review | Compiling | Running | Paused | Stopping | Finished
-  type Event = Approve | Compiled | Pause | ExceptionPause | Move | Stop | Cleaned
+  type Phase = Idle | Review | Compiling | Running | Paused | Stopping | Finished | Connecting
+  type Event = Approve | Compiled | Pause | ExceptionPause | Move | Stop | Cleaned | LaunchGradle | AttachGradle
   type ExceptionMode = Off | Uncaught | Caught | Both
   type PauseReason = NoPause | LineOrStep | CaughtException | UncaughtException
   pure val exceptionModes = List(Off, Uncaught, Caught, Both)
@@ -11,10 +11,12 @@ module JavaRun {
     if (not(current)) phase else match event {
       | Approve => if (phase == Review and valid) Compiling else phase
       | Compiled => if (phase != Compiling) phase else if (valid) Running else Stopping
+      | LaunchGradle => if (phase != Compiling) phase else if (valid) Connecting else Stopping
+      | AttachGradle => if (phase != Connecting) phase else if (valid) Running else Stopping
       | Pause => if (phase == Running) Paused else phase
       | ExceptionPause => if (phase == Running and valid) Paused else phase
       | Move => if (phase == Paused and valid) Running else phase
-      | Stop => if (phase == Compiling or phase == Running or phase == Paused) Stopping else phase
+      | Stop => if (phase == Compiling or phase == Connecting or phase == Running or phase == Paused) Stopping else phase
       | Cleaned => if (phase == Stopping and valid) Finished else phase
     }
 
@@ -28,19 +30,22 @@ module JavaRun {
     host: false, target: false, descendants: false, invalidEffect: false,
     exceptionMode: Off, pauseReason: NoPause, invalidException: false
   }
-  pure val phases = List(Idle, Review, Compiling, Running, Paused, Stopping, Finished)
-  pure val events = List(Approve, Compiled, Pause, ExceptionPause, Move, Stop, Cleaned)
+  pure val phases = List(Idle, Review, Compiling, Running, Paused, Stopping, Finished, Connecting)
+  pure val events = List(Approve, Compiled, Pause, ExceptionPause, Move, Stop, Cleaned, LaunchGradle, AttachGradle)
   pure val flags = List(false, true)
-  pure def receive(s: State, fault: str, event: Event, current: bool, matchingPause: bool): State = {
+  pure def receive(s: State, fault: str, event: Event, current: bool, matches: bool): State = {
     val entitled = s.owned and s.versionMatches
-    val inputsMatch = if (event == Move) matchingPause
+    val inputsMatch = if (event == Move) matches
+      else if (event == AttachGradle) entitled and matches
       else if (event == Cleaned) not(s.host or s.target or s.descendants)
       else entitled
     val valid = inputsMatch or (fault == "unverified" and event == Compiled)
       or (fault == "descendants" and event == Cleaned)
       or (fault == "pauseGeneration" and event == Move)
+      or (fault == "workerOwnership" and event == AttachGradle and entitled)
     val following = advance(s.phase, current or fault == "generation", valid, event)
-    val launch = s.phase == Compiling and following == Running
+    val launch = s.phase == Compiling and following.in(Set(Running, Connecting))
+    val attach = s.phase == Connecting and following == Running
     val accept = s.phase == Review and following == Compiling
     {
       ...s,
@@ -52,7 +57,8 @@ module JavaRun {
       target: s.target or launch,
       descendants: s.descendants or launch,
       invalidEffect: s.invalidEffect or (launch and not(entitled and s.approved and current))
-        or (following != s.phase and (not(current) or (event == Move and not(matchingPause)))),
+        or (attach and not(entitled and s.approved and current and matches))
+        or (following != s.phase and (not(current) or (event == Move and not(matches)))),
     }
   }
   pure def receiveException(s: State, fault: str, caught: bool, ownedFrame: bool, current: bool): State = {
@@ -71,12 +77,12 @@ module JavaRun {
         ...s, phase: Review, versionMatches: true, approved: false, exceptionMode: mode
       }))) else Set()
     val edit = Set(false, true).map(owned => { ...s, owned: owned, versionMatches: false })
-    val exit = if (s.phase.in(Set(Compiling, Running, Paused, Stopping)))
+    val exit = if (s.phase.in(Set(Compiling, Connecting, Running, Paused, Stopping)))
       Set({ ...s, phase: Stopping, pauseReason: NoPause, host: false, target: false }) else Set()
     val drained = if (s.phase == Stopping) Set({ ...s, descendants: false }) else Set()
-    val received = Set(Approve, Compiled, Pause, Move, Stop, Cleaned).fold(Set(), (out, event) =>
+    val received = Set(Approve, Compiled, Pause, Move, Stop, Cleaned, LaunchGradle, AttachGradle).fold(Set(), (out, event) =>
       out.union(Set(false, true).fold(Set(), (steps, current) =>
-        steps.union(Set(false, true).map(matchingPause => receive(s, fault, event, current, matchingPause))))))
+        steps.union(Set(false, true).map(matches => receive(s, fault, event, current, matches))))))
     val exceptions = Set(false, true).fold(Set(), (out, caught) =>
       out.union(Set(false, true).fold(Set(), (steps, ownedFrame) =>
         steps.union(Set(false, true).map(current => receiveException(s, fault, caught, ownedFrame, current))))))
