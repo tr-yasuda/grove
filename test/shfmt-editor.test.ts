@@ -469,3 +469,42 @@ setInterval(() => {}, 1000);
     await shfmt.shutdown();
   }
 });
+
+it("作業ツリーの待機中に別の実行が始まると確認も整形も進めず、古い承認を破棄する", async () => {
+  const started = join(root, "unexpected");
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+require("node:fs").writeFileSync(${JSON.stringify(started)}, "started");
+if (process.argv[2] === "--version") console.log("v3.14.1");
+`,
+    { mode: 0o700 },
+  );
+  let busy = false;
+  const shfmt = new ShfmtFormats(service.store, () => busy);
+  async function startOtherRunWhileQueued<T>(request: () => Promise<T>) {
+    const otherRun = withWorktreeLock(session.cwd, async () => {
+      busy = true;
+    });
+    const queued = request();
+    try {
+      await otherRun;
+      return await queued;
+    } finally {
+      busy = false;
+    }
+  }
+  try {
+    const prepare = () => shfmt.api.prepareShfmt(session.id, scriptPath);
+    expect(await startOtherRunWhileQueued(prepare)).toEqual({ kind: "busy" });
+    const target = await prepare();
+    if (!("token" in target)) throw Error("実行先の確認に失敗しました。");
+    const execute = () =>
+      shfmt.api.runShfmt(session.id, scriptPath, target.token, draft);
+    expect(await startOtherRunWhileQueued(execute)).toEqual({ kind: "busy" });
+    expect(await execute()).toEqual({ kind: "changed" });
+    await expect(readFile(started)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await shfmt.shutdown();
+  }
+});
