@@ -186,6 +186,7 @@ export type FileEditorProps = {
   }[];
   encodingError?: string;
   focusAfterReopen?: boolean;
+  claimOpenFocus?: () => boolean;
   onSave?: (
     text: string,
     position?: EditorPoint,
@@ -1052,12 +1053,16 @@ export function FileEditor(props: FileEditorProps) {
     editing.current?.updateOptions({ readOnly: !editable || checkingDraft });
   }, [editable, checkingDraft]);
 
+  const { claimOpenFocus, focusAfterReopen } = props;
   useLayoutEffect(() => {
-    if (!props.focusAfterReopen || document.activeElement !== document.body)
+    if (
+      !claimOpenFocus?.() &&
+      !(focusAfterReopen && document.activeElement === document.body)
+    )
       return;
     if (checkingDraft || checkingBookmarks) draftStatus.current?.focus();
     else editing.current?.focus();
-  }, [props.focusAfterReopen, checkingDraft, checkingBookmarks]);
+  }, [claimOpenFocus, focusAfterReopen, checkingDraft, checkingBookmarks]);
   useLayoutEffect(() => {
     const status = draftStatus.current;
     if (!status || checkingDraft || checkingBookmarks) return;

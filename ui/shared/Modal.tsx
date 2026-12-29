@@ -30,6 +30,7 @@ export function Modal({
     if (!dialog) return;
     const prior = document.activeElement;
     const field =
+      dialog.querySelector<HTMLElement>("[data-dialog-initial-focus]") ??
       dialog.querySelector<HTMLElement>(
         "input:not([disabled]):not([hidden]),textarea,select:not([disabled])",
       ) ??

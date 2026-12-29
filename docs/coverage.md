@@ -85,7 +85,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.modules.json                     | 中核・部分対応 | JSON の診断と整形                                    |
 | com.intellij.modules.pty4j                    | 中核・部分対応 | node-pty による作業ツリー別端末                      |
 | com.intellij.modules.ultimate                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
-| com.intellij.navbar                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.navbar                           | 中核・部分対応 | [周辺のファイルを開く](editor.md)                    |
 | com.intellij.persistence                      | 中核・部分対応 | JPA の明示的なマッピングと宣言位置を確認             |
 | com.intellij.platform.charts                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.daemon                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
