@@ -62,6 +62,7 @@ import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
+import { liquibaseRequest } from "../modules/liquibase/contract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
@@ -577,6 +578,8 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  compareLiquibase: z.tuple([sessionId, liquibaseRequest, z.uuid()]),
+  cancelLiquibase: z.tuple([sessionId, z.uuid()]),
   compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
   cancelKustomize: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),

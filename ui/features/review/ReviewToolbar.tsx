@@ -2,6 +2,10 @@ import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
+import {
+  LiquibaseReview,
+  type OpenLiquibaseLocation,
+} from "./LiquibaseReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
@@ -43,6 +47,7 @@ type Props = {
   tip?: { hash: string; name: string };
   points: Point[];
   open: (file: string) => void;
+  openLiquibaseLocation?: OpenLiquibaseLocation;
 };
 export function ReviewToolbar({
   children,
@@ -64,6 +69,7 @@ export function ReviewToolbar({
   tip,
   points,
   open,
+  openLiquibaseLocation,
 }: Props) {
   const fromRevision = old || base,
     toRevision = target || worktree;
@@ -158,6 +164,15 @@ export function ReviewToolbar({
               session={session}
               base={fromRevision}
               current={current}
+            />
+          )}
+          {session && fromRevision && !target && openLiquibaseLocation && (
+            <LiquibaseReview
+              key={JSON.stringify(["liquibase", session, fromRevision])}
+              session={session}
+              base={fromRevision}
+              current={current}
+              openLocation={openLiquibaseLocation}
             />
           )}
           <select

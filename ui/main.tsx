@@ -668,6 +668,22 @@ function App() {
             tip={tip}
             points={detail.points}
             open={(path) => openView(true, path)}
+            openLiquibaseLocation={(location, signal, report) =>
+              openWorktreeLocation(location, undefined, signal, report, {
+                unsaved: tr(
+                  "変更を保存してから宣言を開いてください。",
+                  "Save your changes before opening the declaration.",
+                ),
+                unreadable: tr(
+                  "宣言を読み込めません。作業ツリーを確認してください。",
+                  "Could not read the declaration. Check the worktree.",
+                ),
+                stale: tr(
+                  "比較後にファイルが変わりました。比較し直してください。",
+                  "The file changed after comparison. Compare again.",
+                ),
+              })
+            }
           >
             {selectedSession && !selectedSession.archived && (
               <button

@@ -77,6 +77,7 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { liquibaseReview } from "../liquibase/review.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
 import {
   decodeEditorUtf8,
@@ -109,8 +110,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await git.assertOwner(cwd, repo, undefined, undefined, signal);
     return cwd;
   }
+  function hasCheckpoint(id: string, rev: string) {
+    return store.points(id).some((point) => point.rev === rev);
+  }
   function assertCheckpoint(id: string, rev: string) {
-    if (!store.points(id).some((point) => point.rev === rev))
+    if (!hasCheckpoint(id, rev))
       throw Error("このセッションのチェックポイントではありません。");
   }
   // Queue before the first await. A read must observe earlier editor saves,
@@ -150,6 +154,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const flyway = flywaySqlApi(
     queuedRead,
@@ -180,6 +185,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    liquibase.cancelAll();
     kustomize.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
@@ -187,7 +193,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled([...pendingEditorScans, kustomize.shutdown()]);
+    await Promise.allSettled([
+      ...pendingEditorScans,
+      kustomize.shutdown(),
+      liquibase.shutdown(),
+    ]);
   }
   const api = {
     diagnose,
@@ -196,6 +206,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
     ...kustomize.api,
+    ...liquibase.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
