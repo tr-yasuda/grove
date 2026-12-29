@@ -13,13 +13,14 @@ export type JpaProjectRequest = {
   path: string;
   source?: string;
   directory?: string;
+  mainJavaOnly?: true;
 };
 
 export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics";
+  purpose?: "kafkaTopics" | "springBeans";
 };
 
 export type JpaSource = {
@@ -33,9 +34,14 @@ type ProjectSources =
   | { kind: "sources"; sources: JpaSource[]; skipped: number }
   | { kind: "projectTooLarge" | "projectMissingDirectory" };
 
+export function mainJavaRoot(path: string) {
+  const root = /^((?:.*\/)?src\/(main|test)\/java)\//u.exec(path);
+  return root?.[2] === "main" ? root[1] : undefined;
+}
+
 export async function collectJpaSources(
   cwd: string,
-  { path: activePath, source, directory }: JpaProjectRequest,
+  { path: activePath, source, directory, mainJavaOnly }: JpaProjectRequest,
   mode: "jpa" | "java",
   signal?: AbortSignal,
 ): Promise<ProjectSources> {
@@ -77,6 +83,8 @@ export async function collectJpaSources(
     return (
       !/^(?:module|package)-info\.java$/i.test(name) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
+      (!mainJavaOnly ||
+        (path.endsWith(".java") && mainJavaRoot(path) === directory)) &&
       jpaSourceName.safeParse(name).success
     );
   });
@@ -151,20 +159,32 @@ export async function collectJpaSources(
   return { kind: "sources", sources, skipped };
 }
 
-export function javaSourceSnapshotVersion(sources: JpaSource[]) {
+export function javaSourceSnapshotVersion(
+  sources: JpaSource[],
+  session?: string,
+) {
+  const files = sources.map(({ path, version }) => [path, version]);
   return fileTextVersion(
-    JSON.stringify(sources.map(({ path, version }) => [path, version])),
+    JSON.stringify(session === undefined ? files : [session, files]),
   );
 }
 
 export async function verifyJavaSourceSnapshot(
   cwd: string,
-  { path, directory, version }: JavaSourceSnapshot,
+  { path, directory, version, purpose }: JavaSourceSnapshot,
+  session: string,
 ) {
-  const snapshot = await collectJpaSources(cwd, { path, directory }, "java");
+  const snapshot = await collectJpaSources(
+    cwd,
+    { path, directory, mainJavaOnly: purpose === "springBeans" || undefined },
+    "java",
+  );
   return (
     snapshot.kind === "sources" &&
     snapshot.skipped === 0 &&
-    javaSourceSnapshotVersion(snapshot.sources) === version
+    javaSourceSnapshotVersion(
+      snapshot.sources,
+      purpose === "springBeans" ? session : undefined,
+    ) === version
   );
 }

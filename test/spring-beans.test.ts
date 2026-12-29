@@ -1,0 +1,598 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
+import { deferred } from "./deferred.ts";
+import { Service } from "../src/service.ts";
+import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
+
+const root = "orders/src/main/java";
+const originPath = `${root}/Consumer.java`;
+const candidatePath = `${root}/Store.java`;
+const consumer = `import org.springframework.beans.factory.annotation.Autowired;
+class Consumer {
+    @Autowired Store storage;
+}
+`;
+const store = `import org.springframework.stereotype.Component;
+@Component class Store {}
+`;
+
+async function withRepository(
+  files: Record<string, string>,
+  operation: (
+    service: Service,
+    session: { id: string; cwd: string },
+    repository: string,
+  ) => Promise<void>,
+) {
+  const scratch = await mkdtemp(join(tmpdir(), "grove-spring-beans-"));
+  const repository = join(scratch, "repo");
+  vi.stubEnv("ADE_WORKTREES", join(scratch, "trees"));
+  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  try {
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(repository, path)), { recursive: true });
+      await writeFile(join(repository, path), content);
+    }
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repository });
+    git("init", "-q");
+    git("add", ".");
+    git(...testGitIdentity, "commit", "-qm", "Initial");
+    const session = await service.create(repository, "Beans");
+    await operation(service, session, repository);
+  } finally {
+    await service.shutdown();
+    vi.unstubAllEnvs();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+const noJdk = !jdkCompilerAvailable();
+test.skipIf(noJdk)(
+  "保存した注入フィールドから同じ型の Spring コンポーネントの宣言を開く",
+  async () => {
+    await withRepository(
+      { [originPath]: consumer, [candidatePath]: store },
+      async (service, { id }) => {
+        const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
+          ...service.api,
+          choose: async () => undefined,
+          terminal: async () => {},
+          input: () => {},
+          terminalDrained: () => {},
+          flushDraftStorage: () => {},
+          reloadRenderer: async () => {},
+          setDialogLanguage: () => {},
+          pluginCatalog: async () => "",
+        };
+        const result = (await dispatchDesktopRequest(
+          handlers,
+          "springBeanCandidates",
+          [
+            id,
+            originPath,
+            crypto.randomUUID(),
+            consumer,
+            consumer.indexOf("storage"),
+          ],
+        )) as Awaited<ReturnType<typeof service.api.springBeanCandidates>>;
+        expect(result.kind).toBe("matches");
+        if (result.kind !== "matches") throw Error("候補がありません。");
+        expect(result.candidates).toEqual([
+          expect.objectContaining({
+            path: candidatePath,
+            line: 2,
+            column: 1,
+            name: "store",
+          }),
+        ]);
+        const { path, line, column, version } = result.candidates[0];
+        expect(
+          await service.api.readWorktreeLocation({
+            session: id,
+            path,
+            line,
+            column,
+            version,
+            javaSnapshot: result.javaSnapshot,
+          }),
+        ).toEqual({ content: store });
+      },
+    );
+  },
+);
+
+const qualifiedConsumer = `import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+@Service class Consumer {
+    @Autowired Port plain;
+    @Autowired @Qualifier("audit") Port qualified;
+    Consumer(@Qualifier("history") Port alias) {}
+    @Qualifier("history") Port notAnInjection;
+}
+interface Port {}
+`;
+const beanConfiguration = `import org.springframework.context.annotation.*;
+import org.springframework.beans.factory.annotation.Qualifier;
+@Configuration(proxyBeanMethods = false)
+@Profile("release")
+class Ports {
+    @Bean(name = {"auditPort", "history"}) @Qualifier("audit")
+    Port makeAudit() { return null; }
+    @Bean(value = "audit", defaultCandidate = false)
+    Port nameMatch() { return null; }
+    @Bean(autowireCandidate = false) @Qualifier("audit")
+    Port excluded() { return null; }
+    @Bean(name = "history")
+    String incompatible() { return null; }
+    @Bean @Primary
+    Port mainPort() { return null; }
+}
+class NotAConfiguration {
+    @Bean Port ignored() { return null; }
+}
+`;
+
+test.skipIf(noJdk).each([
+  [
+    "コンストラクター引数の別名",
+    "Port alias",
+    [
+      expect.objectContaining({
+        name: "auditPort",
+        aliases: ["history"],
+        matchedBy: "alias",
+        line: 6,
+        primary: false,
+        profiles: ["release"],
+      }),
+    ],
+  ],
+  [
+    "フィールドの明示修飾子と Bean 名",
+    "Port qualified",
+    [
+      expect.objectContaining({ name: "auditPort", matchedBy: "qualifier" }),
+      expect.objectContaining({ name: "audit", matchedBy: "name" }),
+    ],
+  ],
+  [
+    "修飾子のないフィールドの型",
+    "Port plain",
+    [
+      expect.objectContaining({
+        name: "auditPort",
+        matchedBy: "type",
+        primary: false,
+      }),
+      expect.objectContaining({
+        name: "mainPort",
+        matchedBy: "type",
+        primary: true,
+      }),
+    ],
+  ],
+])(
+  "%s を同じモジュールの宣言と照合する",
+  async (_label, declaration, expected) => {
+    await withRepository(
+      {
+        [originPath]: qualifiedConsumer,
+        [`${root}/Ports.java`]: beanConfiguration,
+      },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          qualifiedConsumer,
+          qualifiedConsumer.indexOf(declaration),
+        );
+        expect(result.kind).toBe("matches");
+        if (result.kind !== "matches") throw Error("候補がありません。");
+        expect(result.candidates).toEqual(expected);
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)("修飾子だけのフィールドは注入点にならない", async () => {
+  await withRepository(
+    {
+      [originPath]: qualifiedConsumer,
+      [`${root}/Ports.java`]: beanConfiguration,
+    },
+    async ({ api }, { id }) => {
+      expect(
+        await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          qualifiedConsumer,
+          qualifiedConsumer.indexOf("notAnInjection"),
+        ),
+      ).toEqual({ kind: "no-injection" });
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "型引数を照合し、同名の他モジュールの注釈と型が合わない宣言を除く",
+  async () => {
+    const source = `package example;
+import org.springframework.beans.factory.annotation.Autowired;
+class Consumer {
+    @Autowired Port<String> port;
+}
+interface Port<T> {}
+`;
+    const declarations = `package example;
+import org.springframework.stereotype.Component;
+@Component class Matching implements Port<String> {}
+@Component class WrongType implements Port<Integer> {}
+@Component class Unresolved implements Port<Missing> {}
+@Component class MissingParent extends Missing implements Port<String> {}
+@Component abstract class AbstractMatch implements Port<String> {}
+class Local {
+    @interface Component { String value() default ""; }
+    @Component static class Fake implements Port<String> {}
+}
+`;
+    const peerPath = `${root}/Declarations.java`;
+    await withRepository(
+      {
+        [originPath]: source,
+        [peerPath]: declarations,
+        "billing/src/main/java/Declarations.java": declarations,
+        "orders/src/test/java/Declarations.java": declarations,
+        [`${root}/nested/src/test/java/Declarations.java`]: declarations,
+        [`${root}/nested/src/main/java/Declarations.java`]: declarations,
+      },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("port;"),
+        );
+        expect(result.kind).toBe("matches");
+        if (result.kind !== "matches") throw Error("候補がありません。");
+        expect(
+          result.candidates.map(({ path, name }) => ({ path, name })),
+        ).toEqual([{ path: peerPath, name: "matching" }]);
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk).each([
+  [
+    "別パッケージの Autowired",
+    `@interface Autowired {}\nclass Consumer { @Autowired Store storage; }`,
+    "no-injection",
+  ],
+  [
+    "複数コンストラクターの未注釈の引数",
+    `import org.springframework.stereotype.Service;\n@Service class Consumer { Consumer() {} Consumer(Store storage) {} }`,
+    "no-injection",
+  ],
+  [
+    "解決できない注入型",
+    `import org.springframework.beans.factory.annotation.Autowired;\nclass Consumer { @Autowired Missing storage; }`,
+    "unresolved",
+  ],
+  [
+    "Spring の Value で上書きした値",
+    `import org.springframework.beans.factory.annotation.*;\nclass Consumer { @Autowired @Value("other") Store storage; }`,
+    "unsupported",
+  ],
+  [
+    "static フィールド",
+    `import org.springframework.beans.factory.annotation.Autowired;\nclass Consumer { @Autowired static Store storage; }`,
+    "no-injection",
+  ],
+  [
+    "未解決の修飾子定数",
+    `import org.springframework.beans.factory.annotation.*;\nclass Consumer { @Autowired @Qualifier(UNKNOWN) Store storage; }`,
+    "unresolved",
+  ],
+])("%s に移動先を出さない", async (_label, source, kind) => {
+  await withRepository(
+    { [originPath]: source, [candidatePath]: store },
+    async ({ api }, { id }) => {
+      expect(
+        await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("storage"),
+        ),
+      ).toEqual({ kind });
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "明示 Autowired のコンストラクターを認識し、先頭 BOM と CRLF があっても宣言位置がずれない",
+  async () => {
+    const source =
+      "\ufeffimport org.springframework.beans.factory.annotation.Autowired;\r\nclass Consumer {\r\n  Consumer() {}\r\n  @Autowired Consumer(Store storage) {}\r\n}\r\n";
+    const candidate =
+      "\ufeff// 📦\r\nimport org.springframework.stereotype.Component;\r\n\t@Component class Store {}\r\n";
+    await withRepository(
+      { [originPath]: source, [candidatePath]: candidate },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("storage"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        expect(result.candidates).toEqual([
+          expect.objectContaining({ path: candidatePath, line: 3, column: 2 }),
+        ]);
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "実装が追加された後の候補と別の作業先の候補を読み取り時に拒否する",
+  async () => {
+    await withRepository(
+      { [originPath]: consumer, [candidatePath]: store },
+      async (service, { id, cwd }, repository) => {
+        const result = await service.api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          consumer,
+          consumer.indexOf("storage"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        const { path, line, column, version } = result.candidates[0];
+        const location = {
+          session: id,
+          path,
+          line,
+          column,
+          version,
+          javaSnapshot: result.javaSnapshot,
+        };
+        const other = await service.create(repository, "Other");
+        expect(
+          await service.api.readWorktreeLocation({
+            ...location,
+            session: other.id,
+          }),
+        ).toBeUndefined();
+        expect(await service.api.readWorktreeLocation(location)).toEqual({
+          content: store,
+        });
+        await writeFile(
+          join(cwd, root, "Unrelated.java"),
+          "class Unrelated {}\n",
+        );
+        expect(
+          await service.api.readWorktreeLocation(location),
+        ).toBeUndefined();
+      },
+    );
+  },
+);
+
+test("作業先の先行操作が終わらなくても中止済みの検索枠を返して終了できる", async () => {
+  await withRepository(
+    { [originPath]: consumer, [candidatePath]: store },
+    async (service, { id, cwd }, repository) => {
+      const other = await service.create(repository, "Other");
+      const hold = deferred<void>();
+      const lock = withWorktreeLock(cwd, () => hold.promise);
+      try {
+        const request = crypto.randomUUID();
+        const search = (session: string, request: string, source = consumer) =>
+          service.api.springBeanCandidates(
+            session,
+            originPath,
+            request,
+            source,
+            source.indexOf("storage"),
+          );
+        const pending = search(id, request);
+        service.api.cancelSpringBeanCandidates(other.id, request);
+        expect(await search(id, crypto.randomUUID())).toEqual({ kind: "busy" });
+        expect(
+          await search(other.id, crypto.randomUUID(), consumer + " "),
+        ).toEqual({ kind: "sourceChanged" });
+        service.api.cancelSpringBeanCandidates(id, request);
+        expect(await pending).toEqual({ kind: "cancelled" });
+        const next = search(id, crypto.randomUUID());
+        await service.shutdown();
+        expect(await next).toEqual({ kind: "cancelled" });
+        expect(await search(id, crypto.randomUUID())).toEqual({
+          kind: "cancelled",
+        });
+      } finally {
+        hold.resolve();
+        await lock;
+      }
+    },
+  );
+});
+
+test("保存版と作業範囲を照合できないときは検索を始めない", async () => {
+  await withRepository(
+    { [originPath]: consumer, [candidatePath]: store },
+    async ({ api }, { id, cwd }) => {
+      const search = (path: string, source = consumer, offset = 0) =>
+        api.springBeanCandidates(id, path, crypto.randomUUID(), source, offset);
+      expect(await search("Consumer.java")).toEqual({ kind: "outsideRoot" });
+      expect(await search("no-module/src/main/java/Consumer.java")).toEqual({
+        kind: "projectMissingDirectory",
+      });
+      expect(await search(originPath, consumer + " ")).toEqual({
+        kind: "sourceChanged",
+      });
+      expect(await search(originPath, "📦".repeat(131_073))).toEqual({
+        kind: "tooLarge",
+      });
+      expect(await search(originPath, consumer, consumer.length + 1)).toEqual({
+        kind: "no-injection",
+      });
+      await writeFile(join(cwd, candidatePath), " ".repeat(512 * 1024 + 1));
+      expect(await search(originPath)).toEqual({ kind: "incomplete" });
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "プリミティブ型は対応するラッパーだけに一致し、数値の拡大変換を候補にしない",
+  async () => {
+    const client = `import org.springframework.beans.factory.annotation.Autowired;
+class Consumer { @Autowired long number; }
+`;
+    const config = `import org.springframework.context.annotation.*;
+@Configuration(proxyBeanMethods = false) class Ports {
+  @Bean int asInt() { return 42; }
+  @Bean Long asLong() { return 17L; }
+}
+`;
+    await withRepository(
+      { [originPath]: client, [`${root}/Ports.java`]: config },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          client,
+          client.indexOf("number"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        expect(result.candidates.map(({ name }) => name)).toEqual(["asLong"]);
+      },
+    );
+  },
+);
+
+const containerConsumer = `import java.util.*;
+import org.springframework.beans.factory.annotation.*;
+class Consumer {
+  @Autowired @Qualifier("cold") Port qualified;
+  @Autowired Optional<Port> optional;
+  @Autowired List<Port> collection;
+  @Autowired Port[] array;
+}
+interface Port {}
+`;
+const containerBeans = `import java.util.*;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.*;
+@Qualifier("cold")
+class Cold implements Port {}
+@Configuration(proxyBeanMethods = false) class Ports {
+  @Bean Cold coldFactory() { return new Cold(); }
+  @Bean @Qualifier("warm") Cold otherFactory() { return new Cold(); }
+  @Bean Optional<Port> optionalFactory() { return Optional.empty(); }
+  @Bean List<Port> collectionFactory() { return List.of(); }
+  @Bean Port[] arrayFactory() { return new Port[0]; }
+}
+`;
+
+test.skipIf(noJdk).each([
+  [
+    "ファクトリーメソッドに修飾子がなければ宣言された戻り値の型の修飾子を照合する",
+    "Port qualified",
+    {
+      kind: "matches",
+      candidates: [
+        expect.objectContaining({
+          name: "coldFactory",
+          matchedBy: "qualifier",
+        }),
+      ],
+    },
+  ],
+  [
+    "Optional の型引数を照合し Optional を戻す Bean は候補として表示しない",
+    "Optional<Port> optional",
+    {
+      kind: "matches",
+      candidates: [
+        expect.objectContaining({ name: "coldFactory" }),
+        expect.objectContaining({ name: "otherFactory" }),
+      ],
+    },
+  ],
+  [
+    "コレクション注入では単一の Bean の宣言を表示しない",
+    "List<Port> collection",
+    { kind: "unsupported" },
+  ],
+  [
+    "配列注入では単一の Bean の宣言を表示しない",
+    "Port[] array",
+    { kind: "unsupported" },
+  ],
+])("%s", async (_test, site, expected) => {
+  await withRepository(
+    { [originPath]: containerConsumer, [`${root}/Ports.java`]: containerBeans },
+    async ({ api }, { id }) => {
+      const result = await api.springBeanCandidates(
+        id,
+        originPath,
+        crypto.randomUUID(),
+        containerConsumer,
+        containerConsumer.indexOf(site),
+      );
+      expect(result).toMatchObject(expected);
+      expect(result.kind === "matches" ? result.candidates.length : 0).toBe(
+        "candidates" in expected ? expected.candidates.length : 0,
+      );
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "未解決の親の型引数を候補から外し、型変数を持つ健全な親からの継承は照合する",
+  async () => {
+    const source = `import org.springframework.beans.factory.annotation.Autowired;
+class Consumer { @Autowired Port<?> storage; }
+interface Port<T> {}
+`;
+    const candidates = `import org.springframework.stereotype.Component;
+class Unresolved implements Port<Missing> {}
+@Component class Derived extends Unresolved {}
+class Generic<T> implements Port<T> {}
+@Component class Working extends Generic<String> {}
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: candidates },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("storage"),
+        );
+        if (result.kind !== "matches")
+          throw Error(`候補がありません ${result.kind}`);
+        expect(result.candidates.map(({ name }) => name)).toEqual(["working"]);
+      },
+    );
+  },
+);

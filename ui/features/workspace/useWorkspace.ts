@@ -700,6 +700,11 @@ export function useWorkspace(scratchOpen = false) {
           "参照を確認できませんでした。再検索してください。FXML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
           "Could not verify this reference. Search again. If you changed the FXML outside Grove, use Refresh changes first.",
         );
+      } else if (location?.javaSnapshot?.purpose === "springBeans") {
+        message = tr(
+          "検索後に Java ファイルが変わりました。Spring Bean の候補を再検索してください。",
+          "Java files changed after the search. Search for Spring bean candidates again.",
+        );
       } else if (location?.javaSnapshot?.purpose === "kafkaTopics") {
         message = tr(
           "検索後に Java ファイルが変わりました。Kafka トピックを再検索してください。",

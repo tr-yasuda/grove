@@ -34,6 +34,16 @@ Grove は一時ディレクトリで固定の解析プログラムを起動し�
 
 Grove が内蔵の構文解析を使うには、起動環境の `PATH` に JDK 17 以降の `java` と `jdk.compiler` が必要です。ファイル構造を取得できる Java の言語サーバーに接続している場合は、その構造を表示します。構文エラーで一覧が出ない場合は、本文を修正すると再解析します。入力は 512 KiB までです。利用できる宣言の位置は、起動した JDK の構文解析で決まります。依存ライブラリーの型解決や、メソッド内のローカル変数・ローカルクラスの表示は行いません。
 
+## Spring の注入点から Bean の宣言候補を開く
+
+1. セッションの `src/main/java` で Java ファイルを開き、編集を保存します。`@Autowired` フィールドか、`@Autowired` コンストラクターの引数にカーソルを置きます。コンポーネントの宣言済みコンストラクターが一つだけなら、その引数も対象です。
+2. **このファイルの操作** から **Spring Bean の候補** を押します。Grove は同じモジュールの `src/main/java` で、型が合うコンポーネントと `@Configuration` の `@Bean` メソッドを探します。`@Qualifier("history")` を指定した場合は、宣言の修飾子、Bean 名、または `@Bean(name = {"auditPort", "history"})` のような別名で一致した候補を表示します。
+3. 名前、相対パスと行・列を確認して候補を選ぶと、その宣言を開けます。検索後に同じ範囲の Java ファイルが追加、削除、変更された場合は **再検索** してください。現在のファイルを外部で変更していた場合は、先に **変更を再読み込み** してください。
+
+Grove は直接宣言された Spring の `@Component`、`@Service`、`@Repository`、`@Controller`、`@RestController`、`@Configuration` を調べます。`@Bean(autowireCandidate = false)` の宣言は候補から外します。`@Primary`、`@Fallback`、`@Profile`、`@Conditional` は宣言の情報として表示します。実際に注入される Bean は、アプリケーションのコンテキストや有効なプロファイルによって決まります。
+
+Grove が調べるのは、Git が認識するソースで型と注釈を確認できる単一の注入点です。`Optional<Port>` の場合は `Port` の宣言候補を表示します。`@Bean` メソッドに修飾子がなければ、宣言された戻り値の型の修飾子も照合します。合成アノテーションで指定する候補、複数 Bean を集める配列・コレクション、`ObjectProvider`、生成ソース、依存 JAR、XML やコードによる登録は実際のプロジェクトで確かめてください。JDK 17 以降の `java` と `jdk.compiler` が必要です。上限は 1 ファイル 512 KiB、同一ルート内で 1,024 ファイルかつ合計 16 MiB、候補 512 件です。[Spring の @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html) · [Spring の修飾子](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
+
 ## Spring Kafka の送信・受信箇所へ移動する
 
 1. `src/main/java` または `src/test/java` から送信側か受信側の Java ファイルを開き、編集中なら保存します。**Kafka トピック**を押すと、Grove は同じソースルートを調べます。

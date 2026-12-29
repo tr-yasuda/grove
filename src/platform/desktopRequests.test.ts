@@ -389,6 +389,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     jakartaRestEndpoints: [crypto.randomUUID(), "", "../Products.java"],
     cancelJakartaRestEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    cancelSpringBeanCandidates: [sessionId, "invalid"],
+    springBeanCandidates: [
+      sessionId,
+      "../Consumer.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
     cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
       "ef1b9182-dba3-4c89-be11-b02980232ea9",
@@ -775,6 +783,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
+    springBeanCandidates: invalidPath,
     prepareStylelint: invalidPath,
     prepareShfmt: invalidPath,
     checkShell: invalidPath,
@@ -1073,4 +1082,25 @@ it("Java の値の展開は停止 ID、参照番号、配列の範囲を境界�
     expect(() =>
       dispatchDesktopRequest(handlers, "inspectJavaRunValue", args),
     ).toThrow(errorWithMessage("引数が不正"));
+});
+
+it("Spring Bean の候補検索は保存した Java 本文の範囲にあるカーソルだけを受け付ける", () => {
+  const search = vi.spyOn(handlers, "springBeanCandidates");
+  const args = [
+    sessionId,
+    "src/main/java/Consumer.java",
+    crypto.randomUUID(),
+    "class Consumer {}",
+  ];
+  for (const offset of [-1, 0.5, 18, "3"]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "springBeanCandidates", [
+        ...args,
+        offset,
+      ]),
+    ).toThrow(/引数が不正です/);
+  }
+  expect(search).not.toHaveBeenCalled();
+  dispatchDesktopRequest(handlers, "springBeanCandidates", [...args, 17]);
+  expect(search).toHaveBeenCalledWith(...args, 17);
 });
