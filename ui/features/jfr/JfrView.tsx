@@ -26,7 +26,7 @@ export function JfrView(props: ComponentProps<typeof JfrInspector>) {
         </output>
       }
     >
-      <Inspector {...props} />
+      <Inspector key={JSON.stringify([props.session, props.path])} {...props} />
     </Suspense>
   );
 }
