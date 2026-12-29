@@ -129,6 +129,7 @@ export function HttpMockPanel({
       );
       return;
     }
+    setStatusRequest((request) => request + 1);
     setPending(true);
     setError("");
     try {
@@ -167,6 +168,7 @@ export function HttpMockPanel({
 
   async function stop() {
     if (!mock || pending) return;
+    setStatusRequest((request) => request + 1);
     setPending(true);
     setError("");
     try {
@@ -253,9 +255,9 @@ export function HttpMockPanel({
               />
             </label>
             <CopyTextAction
-              key={mock.id}
+              key={`${mock.id}:${statusRequest}`}
               className={editorAction}
-              disabled={pending}
+              disabled={!open || pending}
               text={url}
               field={urlField}
               copyLabel={tr("URL をコピー", "Copy URL")}

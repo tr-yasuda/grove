@@ -47,6 +47,10 @@ export function CopyTextAction({
         : undefined;
 
   useEffect(() => {
+    if (disabled) latestCopy.current++;
+  }, [disabled]);
+
+  useEffect(() => {
     const control = field.current;
     if (!control) return;
 

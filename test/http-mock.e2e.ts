@@ -187,6 +187,9 @@ test("同じモック URL から .http で成功と障害の JSON を受け取�
       await mock.getByText("実行中 · HTTP 503", { exact: true }).waitFor();
       assert.equal(await urlField.inputValue(), url);
       await mock
+        .getByText("URL をコピーしました", { exact: true })
+        .waitFor({ state: "hidden" });
+      await mock
         .getByRole("button", { name: "状態を確認", exact: true })
         .click();
       await mock.getByText("実行中 · HTTP 503", { exact: true }).waitFor();
