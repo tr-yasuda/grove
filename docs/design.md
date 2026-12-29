@@ -71,6 +71,14 @@ JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13
 
 Monaco の標準の上限と同じく、UTF-16 コード単位で20,000以上の行は字句解析を省きます。例えば、生成された長い行の末尾でコメントが閉じても、その行を走査しなければ終端を検出できません。次の行は状態を初期化して判定し、閉じたコメントの色が後続のコードに残るのを防ぎます。[Monaco の行長の上限](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IGlobalEditorOptions.html#maxtokenizationlinelength)
 
+## 保存した Groovy の版を確認して実行する
+
+PATH の絶対パスから `groovy` を選び、利用者が確認した作業ツリー、相対パス、本文の版、起動ファイルを開始前に照合します。元のパスを CLI に渡すと、照合した直後に外部エディターが保存した本文が起動対象になり得ます。シェルスクリプトの実行と同じく、名前を削除した読み取り専用のコピーをファイル記述子で渡します。例えば CLI の起動直後に元のファイルが書き換わっても、確認済みの本文が実行されます。Groovy が後から読み込む依存関係や設定には、実行時点の内容を使います。[シェルスクリプトの版の照合](shell-run.md#確認した版を渡す仕組み)
+
+Groovy 4 の CLI は、オプション終端の `--` より後も `@ファイル名` を展開し、JVM はロケールによって日本語の起動引数を別の文字に変換します。Grove はファイル名と引数を UTF-8 の JSON で本文の前に書き、同じファイル記述子で渡します。`groovy -e` で起動した固定コードがファイル記述子を読み、`GroovyShell.run` に本文と引数を渡し、両出力を UTF-8 にそろえます。通常のファイル実行と同じように、スクリプトが定義したクラスをスレッドのコンテキストクラスローダーから参照できます。確認を作るときは PATH の実行ファイルを調べ、`groovy --version` も含めて起動しません。公式配布版の起動スクリプトが `$HOME/.groovy/startup` を読むのは、利用者が実行を開始した後です。[GroovyShell の API](https://docs.groovy-lang.org/docs/groovy-4.0.33/html/api/groovy/lang/GroovyShell.html)・[picocli の引数ファイル](https://picocli.info/#AtFiles)・[Apache Groovy の起動スクリプト](https://github.com/apache/groovy/blob/GROOVY_4_0_34/src/bin/startGroovy#L52-L55)
+
+確認と結果はメモリーで扱います。DB の移行はなく、元に戻す場合は実行を止めてから旧版を起動します。
+
 ## Stylelint の設定と実行を照合する
 
 エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)
@@ -761,3 +769,11 @@ Helm は Linux の bubblewrap 内で起動します。採取したファイル�
 Maven の出力にはビルドプラグインも任意の文字列を書けるため、画面の実行状態はプロセスの開始と終了で決めます。起動要求への応答を失った場合は、セッションの状態を再取得して開始済みの実行を表示します。監視プロセスだけが先に終了した場合は、Maven の終了結果と区別して表示します。ポートが別のプロセスに占有されていても、その URL をこのセッションの起動結果には結び付けません。HTTP の操作には利用者が選んで送信する既存の [HTTP リクエスト](quarkus-dev.md) を使います。
 
 承認、プロセス状態とログはメモリーに保持し、実行によって生じる作業ファイルは作業ツリー、Maven の依存キャッシュは Grove プロファイルへ保存します。既存データの移行はありません。旧版へ切り替える場合は、開発モードを停止して Grove を終了します。
+
+## TextMate バンドルの取り込みと構文色付け
+
+Electron のフォルダー選択で承認された `.tmbundle` の `Syntaxes` だけを読み、名前と UTF-8 の本文をレンダラーへ返す。IPC はファイルパスを引数に取らない。文法に付属するコマンドを実行したり、外部の文法や XML の宣言を取得したりしない。確認画面に出した読み取り済みデータは有効・無効と合わせてプロファイルに保存し、元フォルダーを置き換えても再起動で別の内容に切り替わらない。
+
+Grove と同梱した専用 Web Worker で文法の検査と色付けを行う。登録時は文法を読み、参照元で有効な `repository` を使って参照をたどる。開始パターンを通らず同じルールに戻る場合は、文法を登録しない。各 Worker に与えるのは選択済みの文法と対象の本文だけで、メインプロセスへの橋渡しを公開しない。Oniguruma の WebAssembly は Worker に埋め込むため、レンダラーの CSP を変更しない。正規表現の評価に時間がかかると、レンダラーが2秒で Worker を停止する。期限超過の Worker から部分的な色付けは受け取らない。
+
+Monaco の公開 API で現在のモデルに装飾を付ける。モデルの作り直しや言語 ID の書き換えが不要なので、設定変更直前の Undo と下書きも使える。本文の変更、設定変更、ペインの切り替えで解析を取り消す。応答の適用時にもモデルと本文の版を確認する。戻す場合は以前の Grove からこのプロファイル設定を参照しないため、データ移行は不要。[TextMate 文法](https://macromates.com/manual/en/language_grammars) · [Monaco の装飾 API](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.ICodeEditor.html#createDecorationsCollection)

@@ -833,3 +833,17 @@ Angular と TypeScript を導入済みのプロジェクトで、対応する [A
 候補がない場合は、このモジュールのメタデータが作成済みかを確認してください。ファイルが読めないと表示された場合は、JSON の構文、ファイルの配置、読み取るメタデータの合計が 8 MiB 以内かを確認してください。候補を開いてからメタデータやエディターの状態が変わった場合は、候補を閉じて開き直してください。設定ファイルの編集は残ります。
 
 [Spring Boot のメタデータ形式](https://docs.spring.io/spring-boot/specification/configuration-metadata/format.html) · [追加メタデータ](https://docs.spring.io/spring-boot/specification/configuration-metadata/annotation-processor.html#appendix.configuration-metadata.annotation-processor.adding-additional-metadata)
+
+## TextMate バンドルで構文に色を付ける
+
+1. ツールバーの設定アイコンから **TextMate 構文色付け** を開き、**TextMate バンドルを選択** を押します。ローカルの `.tmbundle` フォルダーを選びます。
+2. 表示されたバンドル名と拡張子を確認し、**バンドルを登録** を押します。すでに登録済みの場合は **バンドルを入れ替える** が表示されます。
+3. 一覧にある拡張子のファイルをエディターで開きます。レビューの **左右に並べる** でも変更前と変更後の本文に色が付きます。**色付けを有効にする** をオフにすると一時的に無効化できます。**バンドルの登録を解除** を押すと、現在のプロファイルから登録が消えます。
+
+Grove は `Syntaxes` 直下の `.tmLanguage`、`.plist`、`.tmLanguage.json`、`.json` を読みます。文法は UTF-8 の JSON または XML plist で、対応する拡張子は `fileTypes` から取得します。同じバンドルの文法は `scopeName` で相互参照できます。Grove が組み込みの文法を使う拡張子には、引き続き組み込みの色付けが適用されます。Monaco が F# として扱う `.ml` と `.mli` も登録でき、TextMate で得た色を重ねます。拡張子を変更したファイルの左右差分では、変更前と変更後それぞれの拡張子に従って色を付けます。統合差分では、削除行を表示する領域に TextMate の色は付きません。
+
+Grove は確認した文法をプロファイルに保存します。再起動後も元のバンドルを参照せずに使えます。バンドルを変更したら、選び直して入れ替えてください。ファイルへのリンク、文法の書式や参照のエラー、読み込み上限の超過があると登録を止めます。登録済みの文法は、入れ替えの確認と保存が成功するまで使えます。無効化してから入れ替えた場合は無効のままです。`Commands` や `Snippets` は読み込まず、外部の文法、XML の DTD やエンティティは取得しません。
+
+読み込みは `Syntaxes` 直下の256項目、文法32件、1件512 KiB、合計1 MiBまでです。表示は1ファイル256 Ki UTF-16コード単位、1万行、1行16,384コード単位、色の付く範囲2万件までです。上限を超えた本文や、2秒で解析が終わらない本文は通常のテキストとして表示できます。下書きや Undo、比較元や比較先には影響しません。
+
+通常の Chromium 試験は小さな XML・JSON 文法で取り込みと左右差分を確認します。公式 [OCaml バンドルの文法](https://github.com/textmate/ocaml.tmbundle/tree/8158940052861bcf90c28f343dff2c50ab440b3f/Syntaxes) で再確認するときは、4件を含むローカルの `.tmbundle` を `GROVE_TEXTMATE_OCAML_BUNDLE` に指定し、ビルド後に `node --test test/textmate-bundle.e2e.ts` を実行します。配布版では X11 と `xdotool` がある環境で `node test/staged-textmate.ts <ステージ済みアプリのディレクトリー> <OCaml.tmbundle のパス>` を実行すると、フォルダー選択と Electron の再起動後の色付けまで確認できます。
