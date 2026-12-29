@@ -20,7 +20,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans";
+  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "hierarchy";
 };
 
 export type JpaSource = {
@@ -42,7 +42,7 @@ export function mainJavaRoot(path: string) {
 export async function collectJpaSources(
   cwd: string,
   { path: activePath, source, directory, mainJavaOnly }: JpaProjectRequest,
-  mode: "jpa" | "java" | "cdi",
+  mode: "jpa" | "java" | "cdi" | "hierarchy",
   signal?: AbortSignal,
 ): Promise<ProjectSources> {
   validatePath(activePath);
@@ -82,7 +82,9 @@ export async function collectJpaSources(
     const name = posix.basename(path);
     return (
       !/^module-info\.java$/i.test(name) &&
-      (mode === "cdi" || !/^package-info\.java$/i.test(name)) &&
+      (mode === "cdi" ||
+        mode === "hierarchy" ||
+        !/^package-info\.java$/i.test(name)) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
       (!mainJavaOnly ||
         (path.endsWith(".java") && mainJavaRoot(path) === directory)) &&
@@ -175,17 +177,23 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
+  const savedMainSources = purpose === "springBeans" || purpose === "hierarchy";
+  if (
+    purpose === "hierarchy" &&
+    (!directory || directory !== mainJavaRoot(path))
+  )
+    return false;
   const snapshot = await collectJpaSources(
     cwd,
-    { path, directory, mainJavaOnly: purpose === "springBeans" || undefined },
-    purpose === "cdi" ? "cdi" : "java",
+    { path, directory, mainJavaOnly: savedMainSources || undefined },
+    purpose === "cdi" || purpose === "hierarchy" ? purpose : "java",
   );
   return (
     snapshot.kind === "sources" &&
     snapshot.skipped === 0 &&
     javaSourceSnapshotVersion(
       snapshot.sources,
-      purpose === "springBeans" ? session : undefined,
+      savedMainSources ? session : undefined,
     ) === version
   );
 }

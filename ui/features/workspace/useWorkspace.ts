@@ -539,6 +539,8 @@ export function useWorkspace(scratchOpen = false) {
     },
     [
       id,
+      archive,
+      selectedSession?.archived,
       editing,
       file,
       editedFileKey,
@@ -642,6 +644,19 @@ export function useWorkspace(scratchOpen = false) {
       return false;
     }
     const refuseJump = interruptDesktopOpen ?? report;
+    if (
+      "javaSnapshot" in target &&
+      target.javaSnapshot?.purpose === "hierarchy" &&
+      destination.archived
+    ) {
+      refuseJump(
+        tr(
+          "アーカイブ済みのセッションからは型の宣言を開けません。",
+          "Cannot open a type declaration from an archived session.",
+        ),
+      );
+      return false;
+    }
     const canJump = () => {
       if (saving.current) {
         refuseJump(saveInProgress);
@@ -697,6 +712,11 @@ export function useWorkspace(scratchOpen = false) {
         message = tr(
           "参照を確認できませんでした。再検索してください。FXML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
           "Could not verify this reference. Search again. If you changed the FXML outside Grove, use Refresh changes first.",
+        );
+      } else if (location?.javaSnapshot?.purpose === "hierarchy") {
+        message = tr(
+          "解析後に Java ファイルが変わりました。型階層を更新してください。",
+          "Java files changed after analysis. Refresh the type hierarchy.",
         );
       } else if (location?.javaSnapshot?.purpose === "springBeans") {
         message = tr(

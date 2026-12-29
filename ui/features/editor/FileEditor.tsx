@@ -75,6 +75,7 @@ import {
 } from "./JavaCodePatternPanel.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 import { useSpringBeanCandidates } from "./SpringBeanCandidates.tsx";
+import { useJavaHierarchy } from "./JavaHierarchy.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
 import {
   SymbolRenameDialog,
@@ -411,6 +412,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const javaHierarchy = useJavaHierarchy(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const springBeans = useSpringBeanCandidates(
     props.session,
@@ -1349,6 +1358,9 @@ export function FileEditor(props: FileEditorProps) {
           {editable && (
             <>
               {symbols.toolbar}
+              <FileAction terms="Java の型階層 Java type hierarchy extends implements 継承 実装">
+                {javaHierarchy.toolbar}
+              </FileAction>
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入">
                 {springBeans.toolbar}
               </FileAction>
@@ -1946,6 +1958,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {javaHttpDrafts.panel}
+      {javaHierarchy.panel}
       {springBeans.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (

@@ -43,7 +43,6 @@ import {
 } from "../modules/java/jpaDeclarations.ts";
 import { MAX_CDI_SOURCE_BYTES } from "../modules/java/cdi/navigation.ts";
 import { MAX_JAVA_HTTP_SOURCE_BYTES } from "../modules/java/javaHttpSyntax.ts";
-import { MAX_SPRING_BEAN_SOURCE_BYTES } from "../modules/java/springBeans/navigation.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
@@ -159,6 +158,16 @@ const reviewComment = commentSchema
     (note) =>
       note.start > 0 && note.end >= note.start && note.text.trim().length > 0,
   );
+
+const javaSourcePositionRequest = z
+  .tuple([
+    sessionId,
+    checkoutPath.refine((path) => path.endsWith(".java")),
+    z.uuid(),
+    z.string().max(MAX_JPA_SOURCE_BYTES),
+    z.int().nonnegative().max(MAX_JPA_SOURCE_BYTES),
+  ])
+  .refine(([, , , source, offset]) => offset <= source.length);
 
 const javaHttpSourceRequest = z.tuple([
   z.uuid(),
@@ -475,15 +484,9 @@ const requestSchemas = {
     z.uuid(),
     z.string().max(MAX_KAFKA_SOURCE_BYTES),
   ]),
-  springBeanCandidates: z
-    .tuple([
-      sessionId,
-      checkoutPath.refine((path) => path.endsWith(".java")),
-      z.uuid(),
-      z.string().max(MAX_SPRING_BEAN_SOURCE_BYTES),
-      z.int().nonnegative().max(MAX_SPRING_BEAN_SOURCE_BYTES),
-    ])
-    .refine(([, , , source, offset]) => offset <= source.length),
+  javaHierarchy: javaSourcePositionRequest,
+  cancelJavaHierarchy: z.tuple([sessionId, z.uuid()]),
+  springBeanCandidates: javaSourcePositionRequest,
   cancelSpringBeanCandidates: z.tuple([sessionId, z.uuid()]),
   searchCdiInjection: z.tuple([
     sessionId,
@@ -721,7 +724,9 @@ const requestSchemas = {
               .pipe(checkoutPath),
             directory: checkoutPath.optional(),
             version: fileVersion,
-            purpose: z.enum(["kafkaTopics", "cdi", "springBeans"]).optional(),
+            purpose: z
+              .enum(["kafkaTopics", "cdi", "springBeans", "hierarchy"])
+              .optional(),
           })
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
