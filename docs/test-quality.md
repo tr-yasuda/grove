@@ -16,6 +16,17 @@
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
+## CI と同じ Gradle 試験を実行する
+
+Linux で JDK 21、Chromium、[Gradle 8.14.4 の公式配布物](https://gradle.org/release-checksums/#8.14.4)を用意し、JDK 21 のディレクトリを `JAVA_HOME` に設定し、その `bin` を `PATH` の先頭に加えて実行します。インストール済みの Chrome なら `CHROMIUM_CHANNEL=chrome`、任意の Chromium なら `CHROMIUM` に実行ファイルのパスを指定します。
+
+```sh
+pnpm run build
+GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle pnpm run test:gradle
+```
+
+CI の `journeys` は配布物の SHA-256 を照合してから、JUnit デバッグとタスク実行の統合試験とブラウザー試験、依存関係の表示と中断のブラウザー試験を順に実行します。Gradle の未指定、版違い、対象の試験のスキップは失敗になります。`files` の一覧では実 Gradle が必要な試験がスキップされるため、実行結果は `journeys` の Gradle ステップで確認します。
+
 ## Gradle のテストデバッグを確かめる
 
 通常の試験では、JUnit の失敗記録と指定行の照合、起動承認、応答消失時の実行 ID の照合を確認します。実 Gradle を使う試験は、Linux で JDI を含む JDK と Gradle 8.14.4 の展開済み配布物を用意した環境で実行します。テストには Gradle の配布物にある JUnit 4.13.2 を使います。
