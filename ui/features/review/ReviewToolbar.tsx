@@ -7,6 +7,7 @@ import {
   LiquibaseReview,
   type OpenLiquibaseLocation,
 } from "./LiquibaseReview.tsx";
+import { SpringModulithReview } from "./SpringModulithReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
@@ -181,6 +182,15 @@ export function ReviewToolbar({
               base={fromRevision}
               current={current}
               openLocation={openLiquibaseLocation}
+            />
+          )}
+          {session && fromRevision && toRevision && (
+            <SpringModulithReview
+              key={session}
+              session={session}
+              base={fromRevision}
+              target={toRevision}
+              worktree={!target}
             />
           )}
           <div className="bar revision-range">
