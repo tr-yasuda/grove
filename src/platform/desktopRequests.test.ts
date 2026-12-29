@@ -403,6 +403,15 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       comment.target,
       "e0dc23b4-e815-42de-863b-2bb2d11fb029",
     ],
+    thymeleafFragment: [
+      sessionId,
+      "index.html",
+      "bad-version",
+      1,
+      1,
+      "c964640b-2c1e-47bc-a84a-d47ae2340ea0",
+    ],
+    cancelThymeleafFragment: [sessionId, "bad-token"],
     cancelAngularRelatedFiles: [sessionId, "bad-token"],
     nextRoutes: [sessionId, "bad-token"],
     cancelNextRoutes: [sessionId, "bad-token"],
@@ -418,6 +427,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     indentation: [sessionId, ".git/index"],
     image: [sessionId, false],
     bytecode: [sessionId, []],
+    cancelJavaBinaryView: [sessionId, "invalid request"],
+    javaBinaryView: [
+      sessionId,
+      "library.jar",
+      {
+        mode: "source",
+        archive: { entry: "Sample.class", archiveVersion: "invalid version" },
+      },
+      sessionId,
+    ],
     prepareJavaRun: [
       sessionId,
       "Example.java",
