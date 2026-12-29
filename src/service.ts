@@ -217,6 +217,9 @@ export class Service {
   resetFlywaySqlPreviews() {
     this.workspace.resetFlywaySqlPreviews();
   }
+  cancelJavaBinaryViews() {
+    this.workspace.cancelJavaBinaryViews();
+  }
   async shutdown() {
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
@@ -239,6 +242,7 @@ export class Service {
       this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
+      this.workspace.shutdownJavaBinaryViews(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
       this.composeServices.shutdown(),

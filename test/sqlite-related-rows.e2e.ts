@@ -105,6 +105,11 @@ async function holdNextParentReply(page: Page) {
     window.addEventListener("release-parent", () => {
       deliver?.();
       deliver = undefined;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          delete flags.parentReplyHeld;
+        });
+      });
     });
     flags.holdParent = "true";
   });
@@ -175,7 +180,8 @@ async function checkForeignKeyChoiceAndCancel(
   assert(previewWorker);
   await holdNextParentReply(page);
   await opener.press("Enter");
-  await page.locator("html[data-parent-reply-held]").waitFor();
+  const heldReply = page.locator("html[data-parent-reply-held]");
+  await heldReply.waitFor();
   await dialog
     .getByText("Looking up the parent row…", { exact: true })
     .waitFor();
@@ -186,12 +192,8 @@ async function checkForeignKeyChoiceAndCancel(
     .press("Enter");
   await page.locator("html[data-parent-lookup-terminated]").waitFor();
   await dialog.waitFor({ state: "hidden" });
-  await page.evaluate(async () => {
-    window.dispatchEvent(new Event("release-parent"));
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-  });
+  await page.evaluate(() => window.dispatchEvent(new Event("release-parent")));
+  await heldReply.waitFor({ state: "detached" });
   assert.equal(await dialog.count(), 0);
   assert(page.workers().includes(previewWorker));
   assert(await opener.evaluate((button) => button === document.activeElement));
