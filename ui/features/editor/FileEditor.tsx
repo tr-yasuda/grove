@@ -65,6 +65,7 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
+import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
 import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
@@ -391,6 +392,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const springKafka = useSpringKafkaTopics(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const fxml = useFxmlReferences(
     props.session,
@@ -1434,6 +1443,7 @@ export function FileEditor(props: FileEditorProps) {
                 />
               )}
             {springMvc.toolbar}
+            {springKafka.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
             {thymeleaf.toolbar}
@@ -1696,6 +1706,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {springMvc.panel}
+      {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
           key={JSON.stringify([props.session, path])}

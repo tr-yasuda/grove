@@ -337,6 +337,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Controller.java",
     ],
     cancelSpringMvcEndpoints: ["invalid"],
+    springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
       "ef1b9182-dba3-4c89-be11-b02980232ea9",
       "Test.java",
@@ -642,6 +644,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   } satisfies Record<keyof typeof handlers, unknown[]>;
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
+    springKafkaTopics: invalidPath,
     prepareStylelint: invalidPath,
     read: invalidPath,
     readEditorText: invalidPath,

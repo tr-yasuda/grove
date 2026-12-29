@@ -32,6 +32,7 @@ import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaCodePatternChecks } from "./modules/java/javaCodePatternChecks.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
+import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
@@ -64,6 +65,7 @@ export class Service {
   private readonly fxml: FxmlInspections;
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
+  private readonly springKafka: SpringKafkaTopics;
   private readonly springMvc = new SpringMvcChecks();
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
@@ -89,6 +91,7 @@ export class Service {
     this.tomcatWars = new TomcatWars(this.store);
     this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
+    this.springKafka = new SpringKafkaTopics(this.store);
     this.lombok = new LombokSources(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
@@ -190,6 +193,9 @@ export class Service {
   cancelJpaInspections() {
     this.jpa.cancelAll();
   }
+  cancelSpringKafkaTopics() {
+    this.springKafka.cancelAll();
+  }
   cancelSpringMvcChecks() {
     this.springMvc.cancelAll();
   }
@@ -264,6 +270,7 @@ export class Service {
       this.tomcatWars.shutdown(),
       this.lombok.shutdown(),
       this.springMvc.shutdown(),
+      this.springKafka.shutdown(),
       this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
@@ -351,6 +358,7 @@ export class Service {
       ...this.tomcatWars.api,
       ...this.lombok.api,
       ...this.springMvc.api,
+      ...this.springKafka.api,
       ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
