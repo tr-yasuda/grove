@@ -39,6 +39,7 @@ export function EditPreview({
   language,
   editableSource,
   editableReplacement,
+  revealFirstChange = false,
   config,
   children,
   close,
@@ -51,6 +52,7 @@ export function EditPreview({
   language: string;
   editableSource: string;
   editableReplacement: string;
+  revealFirstChange?: boolean;
   config?: string;
   children?: ReactNode;
   close: () => void;
@@ -87,6 +89,7 @@ export function EditPreview({
       useInlineViewWhenSpaceIsLimited: false,
       diffWordWrap: "on",
     });
+    let revealed = false;
     const changes = diff.onDidUpdateDiff(() => {
       const status = diffStatus(diff);
       if (status !== "ready") {
@@ -98,7 +101,19 @@ export function EditPreview({
       if (!edits) setState({ status: "incomplete" });
       else if (edits.length > MAX_PREVIEW_EDITS)
         setState({ status: "tooManyEdits" });
-      else setState({ status, edits });
+      else {
+        const firstChange = mappings?.[0];
+        if (revealFirstChange && !revealed && firstChange) {
+          revealed = true;
+          diff
+            .getModifiedEditor()
+            .revealLineInCenter(
+              Math.max(1, firstChange.modifiedStartLineNumber),
+              editor.ScrollType.Immediate,
+            );
+        }
+        setState({ status, edits });
+      }
     });
     const comparison = diff.createViewModel({ original, modified });
     diff.setModel(comparison);
@@ -112,7 +127,14 @@ export function EditPreview({
       original.dispose();
       modified.dispose();
     };
-  }, [afterLabel, beforeLabel, editableReplacement, editableSource, language]);
+  }, [
+    afterLabel,
+    beforeLabel,
+    editableReplacement,
+    editableSource,
+    language,
+    revealFirstChange,
+  ]);
   return (
     <Modal title={title} close={close}>
       <section className="dialog relative w-[min(920px,calc(100vw-1.5rem))]! p-4!">

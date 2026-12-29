@@ -27,6 +27,8 @@ import { Store, type Comment } from "./store.ts";
 import { TurnCoordinator } from "./modules/execution/TurnCoordinator.ts";
 import { LombokSources } from "./modules/java/lombokSources.ts";
 import { JavaRuns } from "./modules/java/runApi.ts";
+import { dirname, join, resolve } from "node:path";
+import { QuarkusDevRuns } from "./modules/quarkusDev/api.ts";
 import { TomcatWars } from "./modules/tomcatWar/api.ts";
 import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
@@ -67,6 +69,7 @@ export class Service {
   private readonly shellChecks: ShellChecks;
   private readonly javaRuns: JavaRuns;
   readonly tomcatWars: TomcatWars;
+  readonly quarkusDev: QuarkusDevRuns;
   private readonly fxml: FxmlInspections;
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
@@ -95,6 +98,10 @@ export class Service {
   ) {
     this.store = new Store(path);
     this.tomcatWars = new TomcatWars(this.store);
+    this.quarkusDev = new QuarkusDevRuns(
+      this.store,
+      join(dirname(resolve(path)), "quarkus-maven"),
+    );
     this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
     this.springKafka = new SpringKafkaTopics(this.store);
@@ -320,6 +327,7 @@ export class Service {
       this.nodeRuns.shutdown(),
       this.javaRuns.shutdown(),
       this.tomcatWars.shutdown(),
+      this.quarkusDev.shutdown(),
       this.lombok.shutdown(),
       this.javaHttp.shutdown(),
       this.springKafka.shutdown(),
@@ -412,6 +420,7 @@ export class Service {
       ...this.shellChecks.api,
       ...this.javaRuns.api,
       ...this.tomcatWars.api,
+      ...this.quarkusDev.api,
       ...this.lombok.api,
       ...this.javaHttp.api,
       ...this.springKafka.api,
@@ -588,6 +597,7 @@ export class Service {
           this.jshint.busy(id) ||
           this.javaRuns.busy(id) ||
           this.tomcatWars.busy(id) ||
+          this.quarkusDev.busy(id) ||
           this.prettier.busy(id) ||
           this.shfmt.busy(id) ||
           this.nodeRuns.busy(id) ||
@@ -599,6 +609,7 @@ export class Service {
         this.nodeRuns.forgetApproval(id);
         this.javaRuns.forgetApproval(id);
         this.tomcatWars.forgetApproval(id);
+        this.quarkusDev.forgetApproval(id);
         this.stylelint.forgetApproval(id);
         this.jshint.forgetApproval(id);
         this.shfmt.forgetApproval(id);

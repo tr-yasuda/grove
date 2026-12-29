@@ -16,6 +16,7 @@ import { ShfmtFormats } from "../src/modules/editor/shfmt.ts";
 import { deferred } from "./deferred.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 const scriptPath = "scripts/deploy.sh";
 const otherPath = "scripts/other.sh";
@@ -285,10 +286,14 @@ it.each([
   ["v3.14.1", "process.exitCode = 2;", "failed"],
   ["v3.14.1", "process.stdout.write(Buffer.from([0xc0, 0xaf]));", "failed"],
   ["v3.14.1", "process.stdout.write('echo bad\\r\\n');", "failed"],
-  ["v3.14.1", "process.stdout.write(Buffer.alloc(4194305));", "outputLimit"],
+  [
+    "v3.14.1",
+    `process.stdout.write(Buffer.alloc(4 * 1024 * 1024 + 1)); ${waitForTermination}`,
+    "outputLimit",
+  ],
   ["v3.14.1", "", "ignored"],
 ])(
-  "shfmt %s の結果が %s の場合は適用用の本文を返さない",
+  "shfmt $0 で $2 の場合は適用用の本文を返さない（%#）",
   async (version, program, kind) => {
     await install(program, version);
     await expect(run()).resolves.toEqual({ kind });

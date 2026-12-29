@@ -531,6 +531,14 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  searchJakartaFindFields: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath.refine((path) => path.endsWith(".java")),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+    }),
+  ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   findCustomElementRegistrations: z.tuple([
     sessionId,
@@ -546,6 +554,11 @@ const requestSchemas = {
   cancelAngularJsControllerSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   prepareGradleTestDebug: z.tuple([sessionId, gradleDebugQuery]),
+  prepareQuarkusDev: sessionRequest,
+  cancelQuarkusDev: z.tuple([sessionId, z.uuid()]),
+  startQuarkusDev: z.tuple([sessionId, z.uuid()]),
+  quarkusDevStatus: sessionRequest,
+  stopQuarkusDev: z.tuple([sessionId, z.uuid()]),
   prepareTomcatWar: z.tuple([
     sessionId,
     checkoutPath,
@@ -725,7 +738,9 @@ const requestSchemas = {
               .pipe(checkoutPath),
             directory: checkoutPath.optional(),
             version: fileVersion,
-            purpose: z.enum(["kafkaTopics", "cdi", "springBeans"]).optional(),
+            purpose: z
+              .enum(["kafkaTopics", "cdi", "springBeans", "jakartaFind"])
+              .optional(),
           })
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
