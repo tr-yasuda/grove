@@ -212,7 +212,9 @@ ${mode === "spring-repository" ? springRepositoryParser : ""}
 `;
 }
 
-async function isolated<T>(fn: (dir: string) => Promise<T>) {
+export async function inJavaScratchDirectory<T>(
+  fn: (dir: string) => Promise<T>,
+) {
   const dir = await mkdtemp(join(tmpdir(), "grove-java-"));
   try {
     return await fn(dir);
@@ -221,7 +223,11 @@ async function isolated<T>(fn: (dir: string) => Promise<T>) {
   }
 }
 
-async function java(cwd: string, args: string[], signal?: AbortSignal) {
+export async function runJavaAnalysis(
+  cwd: string,
+  args: string[],
+  signal?: AbortSignal,
+) {
   const env = { ...process.env };
   for (const variable of [
     "CLASSPATH",
@@ -334,17 +340,17 @@ async function parseJava(
   stage?: (dir: string) => Promise<void>,
 ) {
   signal?.throwIfAborted();
-  return isolated(async (dir) => {
+  return inJavaScratchDirectory(async (dir) => {
     await writeFile(join(dir, "GroveParser.java"), parser(mode));
     await stageJavaInput(dir, text, fileName);
     await stage?.(dir);
     signal?.throwIfAborted();
     const args = ["GroveParser.java", locale, mode];
     if (mode !== "structure" && mode !== "code-pattern")
-      return java(dir, args, signal);
+      return runJavaAnalysis(dir, args, signal);
 
     try {
-      return await java(dir, ["--source", "17", ...args], signal);
+      return await runJavaAnalysis(dir, ["--source", "17", ...args], signal);
     } catch (error) {
       if (
         error instanceof JavaProcessFailed &&
@@ -367,7 +373,7 @@ async function parseJavaProject(
   signal?: AbortSignal,
 ) {
   if (!sources.length) return [];
-  return isolated(async (directory) => {
+  return inJavaScratchDirectory(async (directory) => {
     await writeFile(join(directory, "GroveParser.java"), parser(check.mode));
     if (check.mode === "fxml")
       await writeFile(join(directory, "Controller.txt"), check.controller);
@@ -382,7 +388,7 @@ async function parseJavaProject(
       );
     }
     signal?.throwIfAborted();
-    const output = await java(
+    const output = await runJavaAnalysis(
       directory,
       ["GroveParser.java", "en", check.mode, String(sources.length)],
       signal,
@@ -425,7 +431,7 @@ export async function findJavaFxmlDeclarations(
 async function hasSourceCompiler(dir: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   try {
-    const description = await java(
+    const description = await runJavaAnalysis(
       dir,
       ["--describe-module", "jdk.compiler"],
       signal,
@@ -536,8 +542,21 @@ export async function inspectJavaCodePattern(
   }
 }
 
+export function disassembleStagedClass(
+  directory: string,
+  file: string,
+  signal?: AbortSignal,
+) {
+  // The javap module can be present even when its standalone binary isn't on PATH.
+  return runJavaAnalysis(
+    directory,
+    ["-m", "jdk.jdeps/com.sun.tools.javap.Main", "-c", "-p", file],
+    signal,
+  );
+}
+
 export async function bytecode(cwd: string, path: string): Promise<string> {
-  if (!path.endsWith(".class"))
+  if (!/\.class$/i.test(path))
     throw Error(".class ファイルを選択してください。");
   const data = await readBytes(cwd, path);
   if (
@@ -546,15 +565,8 @@ export async function bytecode(cwd: string, path: string): Promise<string> {
     data.readUInt32BE(0) !== 0xcafebabe
   )
     throw Error("無効な Java クラスファイルです。");
-  return isolated(async (dir) => {
+  return inJavaScratchDirectory(async (dir) => {
     await writeFile(join(dir, "Input.class"), data);
-    // The javap module is available even when the standalone binary isn't on PATH.
-    return java(dir, [
-      "-m",
-      "jdk.jdeps/com.sun.tools.javap.Main",
-      "-c",
-      "-p",
-      "Input.class",
-    ]);
+    return disassembleStagedClass(dir, "Input.class");
   });
 }

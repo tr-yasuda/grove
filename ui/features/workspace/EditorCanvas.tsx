@@ -1,5 +1,6 @@
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { JavaBinaryPreview } from "../javaBinary/JavaBinaryPreview.tsx";
 import { JfrView } from "../jfr/JfrView.tsx";
 import { NodeRunPanel } from "../nodeRun/NodeRunPanel.tsx";
 import { call } from "../../shared/bridge.ts";
@@ -39,7 +40,9 @@ export function EditorCanvas({
     key,
     isImage,
     isJfr,
-    jfrOpened,
+    isJavaArchive,
+    recordOpenedFile,
+    binaryOpened,
     sqliteOpened,
     readingSnapshot,
     reloadPreview,
@@ -196,7 +199,21 @@ export function EditorCanvas({
         }
       >
         {id && current && isJfr ? (
-          <JfrView key={key} session={id} path={current} onOpened={jfrOpened} />
+          <JfrView
+            key={key}
+            session={id}
+            path={current}
+            onOpened={() => recordOpenedFile(current)}
+          />
+        ) : id && current && (isJavaArchive || compiled) ? (
+          <JavaBinaryPreview
+            key={key}
+            session={id}
+            path={current}
+            archive={isJavaArchive}
+            onOpened={binaryOpened}
+            onReload={() => reloadPreview()}
+          />
         ) : current && preview?.key === key ? (
           preview.sqlite ? (
             <SqliteSnapshot
