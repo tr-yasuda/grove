@@ -199,6 +199,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - JavaScript・TypeScript の編集中に **ESLint で検査** を選び、対象と実行ファイルを確認して実行します。作業ツリーに導入済みの ESLint が未保存の本文を検査し、**問題** の指摘から行へ移動できます。[実行条件と失敗時の確認先](docs/editor.md#eslint-で未保存の本文を調べる)
 - HTML のクラス名にカーソルを置いて **CSS セレクターを探す** と、埋め込みやリンク先の CSS にあるセレクターへ移動できます。[HTML のクラスから CSS セレクターを開く](docs/editor.md#html-のクラスから-css-セレクターを開く)
 - HTML の独自タグ名にカーソルを置いて **カスタム要素の登録を探す** と、作業ツリーの JavaScript や TypeScript にある登録箇所へ移動できます。[カスタム要素の登録を開く](docs/editor.md#カスタム要素の登録を開く)
+- HTML の `ng-controller` の名前にカーソルを置いて **AngularJS** を押すと、作業ツリーの登録候補を開けます。[AngularJS のコントローラー登録を開く](docs/editor.md#angularjs-のコントローラー登録を開く)
 - Thymeleaf の参照式から同じモジュール内の宣言行へ移動できます。[Thymeleaf のフラグメントを開く](docs/editor.md#thymeleaf-の参照からフラグメント宣言を開く)
 - CSS の編集中に **Stylelint で検査** を選ぶと、作業ツリーの設定で未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[Stylelint の実行条件](docs/editor.md#stylelint-で未保存の-css-を調べる)
 - **最近開いたファイル**から**最近の位置**を開くと、同じセッションで閲覧した行や保存した編集箇所へ戻れます。[記録される位置と再開方法](docs/editor.md#最近の閲覧位置や編集箇所へ戻る)を参照してください。

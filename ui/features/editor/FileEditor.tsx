@@ -60,7 +60,7 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
-import { useCustomElementSearch } from "./CustomElementSearch.tsx";
+import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
@@ -443,7 +443,7 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
-  const customElements = useCustomElementSearch(
+  const htmlRegistrations = useHtmlRegistrationSearch(
     props.session,
     path,
     after,
@@ -1448,7 +1448,7 @@ export function FileEditor(props: FileEditorProps) {
             {angularRelated.toolbar}
             {thymeleaf.toolbar}
             {htmlStyle.toolbar}
-            {customElements.toolbar}
+            {htmlRegistrations.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1722,7 +1722,7 @@ export function FileEditor(props: FileEditorProps) {
       {angularRelated.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}
-      {customElements.panel}
+      {htmlRegistrations.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (

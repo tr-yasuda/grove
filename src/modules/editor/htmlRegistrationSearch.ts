@@ -6,64 +6,106 @@ import { pathFields } from "../git/pathFields.ts";
 import { text, validatePath } from "../git/validation.ts";
 import { editorLines, fileTextVersion } from "./location.ts";
 import {
-  MAX_CUSTOM_ELEMENT_MATCHES,
-  MAX_CUSTOM_ELEMENT_SOURCE_BYTES,
-  type CustomElementQuery,
+  MAX_HTML_REGISTRATION_MATCHES,
+  MAX_HTML_REGISTRATION_SOURCE_BYTES,
+  type HtmlRegistrationQuery,
   type CustomElementSearch,
-} from "./customElementContract.ts";
+  type AngularJsControllerSearch,
+  type HtmlRegistrationKind,
+  type HtmlRegistrationSearch,
+} from "./htmlRegistrationContract.ts";
 import type {
-  CustomElementParserReplies,
-  CustomElementParserRequest,
-} from "./customElementWorker.ts";
+  HtmlRegistrationParserReplies,
+  HtmlRegistrationParserRequest,
+} from "./htmlRegistrationWorker.ts";
 
 const MAX_SOURCE_FILES = 1024;
 const MAX_SOURCE_LIST_BYTES = 1024 * 1024;
 const MAX_TOTAL_SOURCE_BYTES = 8 * 1024 * 1024;
 const parserEntry = new URL(
   import.meta.url.endsWith(".ts")
-    ? "./customElementWorker.ts"
-    : "./customElementWorker.js",
+    ? "./htmlRegistrationWorker.ts"
+    : "./htmlRegistrationWorker.js",
   import.meta.url,
 );
 
 export async function findCustomElementRegistrations(
   cwd: string,
   session: string,
-  query: CustomElementQuery,
+  query: HtmlRegistrationQuery,
   signal: AbortSignal,
 ): Promise<CustomElementSearch> {
-  if (Buffer.byteLength(query.source) > MAX_CUSTOM_ELEMENT_SOURCE_BYTES)
+  const result = await findHtmlRegistrations(
+    cwd,
+    session,
+    query,
+    "customElement",
+    signal,
+  );
+  if (result.kind !== "matches")
+    return { kind: result.kind === "missing" ? "noTag" : result.kind };
+  const { name, ...matches } = result;
+  return { ...matches, tag: name };
+}
+
+export async function findAngularJsControllers(
+  cwd: string,
+  session: string,
+  query: HtmlRegistrationQuery,
+  signal: AbortSignal,
+): Promise<AngularJsControllerSearch> {
+  const result = await findHtmlRegistrations(
+    cwd,
+    session,
+    query,
+    "angularJsController",
+    signal,
+  );
+  if (result.kind !== "matches") return result;
+  const { name, ...matches } = result;
+  return { ...matches, controller: name };
+}
+
+async function findHtmlRegistrations(
+  cwd: string,
+  session: string,
+  query: HtmlRegistrationQuery,
+  registration: HtmlRegistrationKind,
+  signal: AbortSignal,
+): Promise<HtmlRegistrationSearch<"name">> {
+  if (Buffer.byteLength(query.source) > MAX_HTML_REGISTRATION_SOURCE_BYTES)
     return { kind: "sourceTooLarge" };
-  if (query.cursor > query.source.length) return { kind: "noTag" };
+  if (query.cursor > query.source.length) return { kind: "missing" };
   validatePath(query.path);
   signal.throwIfAborted();
   const worker = new Worker(parserEntry);
   const stopped = new AbortController();
   worker.on("error", (error) => stopped.abort(error));
   worker.once("exit", () =>
-    stopped.abort(Error("カスタム要素の解析が終了しました。")),
+    stopped.abort(Error("HTML の登録先の解析が終了しました。")),
   );
   const parserSignal = AbortSignal.any([signal, stopped.signal]);
 
-  async function parse<Request extends CustomElementParserRequest>(
+  async function parse<Request extends HtmlRegistrationParserRequest>(
     request: Request,
   ) {
     parserSignal.throwIfAborted();
     const reply = once(worker, "message", { signal: parserSignal });
     worker.postMessage(request);
     const [response] = (await reply) as [
-      CustomElementParserReplies[Request["kind"]],
+      HtmlRegistrationParserReplies[Request["kind"]],
     ];
     return response;
   }
 
   try {
-    const tag = await parse({
-      kind: "tag",
+    const name = await parse({
+      kind: "reference",
+      registration,
       source: query.source,
       cursor: query.cursor,
     });
-    if (!tag) return { kind: "noTag" };
+    if (!name) return { kind: "missing" };
     const listing = await gitReadLocalPreview(
       cwd,
       [
@@ -88,9 +130,12 @@ export async function findCustomElementRegistrations(
     );
     const finalSeparator = listing.stdout.lastIndexOf(0);
     const paths = pathFields(listing.stdout.subarray(0, finalSeparator + 1));
-    const result: Extract<CustomElementSearch, { kind: "matches" }> = {
+    const result: Extract<
+      HtmlRegistrationSearch<"name">,
+      { kind: "matches" }
+    > = {
       kind: "matches",
-      tag,
+      name,
       locations: [],
       incomplete: listing.truncated || paths.length > MAX_SOURCE_FILES,
     };
@@ -104,7 +149,7 @@ export async function findCustomElementRegistrations(
       let source: string;
       try {
         const file = await checked(cwd, path);
-        if (file.stat.size > MAX_CUSTOM_ELEMENT_SOURCE_BYTES) {
+        if (file.stat.size > MAX_HTML_REGISTRATION_SOURCE_BYTES) {
           result.incomplete = true;
           continue;
         }
@@ -116,7 +161,13 @@ export async function findCustomElementRegistrations(
         result.incomplete = true;
         continue;
       }
-      const offsets = await parse({ kind: "script", path, source, tag });
+      const offsets = await parse({
+        kind: "script",
+        registration,
+        path,
+        source,
+        name,
+      });
       if (!offsets) {
         result.incomplete = true;
         continue;
@@ -126,7 +177,7 @@ export async function findCustomElementRegistrations(
       let match = 0;
       for await (const row of editorLines(source, 1, undefined, signal)) {
         while (match < offsets.length && offsets[match] <= row.end) {
-          if (result.locations.length === MAX_CUSTOM_ELEMENT_MATCHES)
+          if (result.locations.length === MAX_HTML_REGISTRATION_MATCHES)
             return { ...result, incomplete: true };
           result.locations.push({
             session,

@@ -31,6 +31,8 @@
 | Java の JAR を調べる | 目的のクラスを実エントリーで選ぶと、Grove が選択した版の Java を表示する。バイトコードに切り替えて同じ版を確認する。                                                                                                                                                   | [Chromium・JDK・Vineflower](../../test/java-decompile.e2e.ts)。                                                                                              |
 | Helm の変更を比べる  | `Chart.yaml` を開き、同じリリース・名前空間と値ファイル順序でセッション開始時と作業ツリーを比較する。追加・削除・変更を確認でき、比較結果は識別情報と変更区分だけを表示し、未保存の編集本文を保持する。                                                                | [Chromium・実 Git・Helm](../../test/helm-review.e2e.ts)と[比較・中止](../../test/helm-review.test.ts)。                                                      |
 
+AngularJS のテンプレートでは、`ng-controller` から同名の候補を選んで登録行へ移動します。検索後に HTML または登録ファイルが変わると移動を止め、未保存の編集は保持します。[Chromium・Git・IPC](../../test/angularjs-controllers.e2e.ts)
+
 ## 並行開発シナリオの選抜
 
 目的は、作業の途中で予定が変わっても、開発者が意図した対象にだけ変更を加え、後で理由をたどれること。3人に利用要件だけを渡した。候補作成時のコード、テスト、他製品の参照は禁止し、先に判定条件を決める。
