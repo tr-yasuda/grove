@@ -20,6 +20,7 @@ import { RecentLocationsList } from "./features/workspace/RecentLocationsList.ts
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
 import { TomcatWarControl } from "./features/tomcatWar/TomcatWarControl.tsx";
 import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.tsx";
+import { KubernetesPodsPanel } from "./features/kubernetes/KubernetesPodsPanel.tsx";
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import {
@@ -258,12 +259,23 @@ function App() {
   const replacementInProgress = useRef(false);
   const flywayWritingSession = useRef<string | undefined>(undefined);
   const springCreating = useRef(false);
+  const commandPaletteButton = useRef<HTMLButtonElement>(null);
   function closeModal() {
     if (modal === createSpringProject && springCreating.current) return;
     if (modal === createFlywaySql && flywayWritingSession.current === id)
       return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
+    if (modal === "Kubernetes Pod")
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          active.closest("dialog.veil")
+        )
+          commandPaletteButton.current?.focus();
+      });
   }
 
   useWorkspaceKeys({
@@ -449,6 +461,7 @@ function App() {
           </button>
           <button
             type="button"
+            ref={commandPaletteButton}
             title={ja("Commands")}
             onClick={() => showModal("Commands")}
           >
@@ -798,6 +811,22 @@ function App() {
             )
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
+          ) : modal === "Kubernetes Pod" ? (
+            selectedSession && !selectedSession.archived ? (
+              <KubernetesPodsPanel
+                key={id}
+                session={id}
+                sessionName={selectedSession.name}
+                close={closeModal}
+              />
+            ) : (
+              <section className="dialog">
+                {tr(
+                  "作業中のセッションを選んでください。",
+                  "Choose an active session.",
+                )}
+              </section>
+            )
           ) : modal === "Open JFR recording" ? (
             <section className="dialog w-[min(960px,94vw)] p-0">
               <div className="flex max-h-[70vh] flex-col overflow-hidden">

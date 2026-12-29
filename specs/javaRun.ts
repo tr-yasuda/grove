@@ -5,6 +5,7 @@ import {
   javaEvents,
   javaExceptionMatches,
   javaPhases,
+  mayInspectJavaValue,
   type JavaExceptionStop,
 } from "../src/modules/java/runContract.ts";
 import { quintLines, typecheckQuint } from "./quintCli.ts";
@@ -33,12 +34,17 @@ const results = quintLines(
   'check("foreignFrame").failures.contains("SelectedException")',
   "result.seen.exists(state => state.phase == Paused) and result.seen.exists(state => state.phase == Finished)",
   "result.seen.exists(state => state.pauseReason == CaughtException and state.exceptionMode == Caught) and result.seen.exists(state => state.pauseReason == UncaughtException and state.exceptionMode == Uncaught and not(state.versionMatches))",
+  'val inspection = checkInspection("none")',
+  "List(inspection.seen.size(),inspection.generated,inspection.depth,inspection.frontier.size(),inspection.failures.size())",
+  'checkInspection("inspectionScope").failures.contains("ExactInspection")',
+  'checkInspection("inspectionRequest").failures.contains("ExactInspection")',
+  "inspection.seen.exists(state => state.pending and state.displayed)",
   ...exceptionCases.map(
     ({ index, caught }) =>
       `matchesException(exceptionModes[${index}], ${caught})`,
   ),
   "transitionMatrix",
-);
+).filter(Boolean);
 const [
   counts,
   unverified,
@@ -50,6 +56,10 @@ const [
   foreignFrame,
   reached,
   reachedExceptions,
+  inspectionCounts,
+  invalidScope,
+  invalidRequest,
+  repeatedInspection,
   ...replay
 ] = results;
 assert.deepEqual(JSON.parse(counts), [139, 668, 7, 0, 0]);
@@ -67,6 +77,11 @@ assert.deepEqual(
   ],
   Array(9).fill("true"),
 );
+assert.deepEqual(JSON.parse(inspectionCounts), [9, 29, 5, 0, 0]);
+assert.deepEqual(
+  [invalidScope, invalidRequest, repeatedInspection],
+  Array(3).fill("true"),
+);
 const phase = z
   .int()
   .min(0)
@@ -76,6 +91,26 @@ const event = z
   .min(0)
   .max(javaEvents.length - 1);
 const flag = z.int().min(0).max(1);
+const inspections = z
+  .array(z.tuple([phase, flag, flag, flag]))
+  .parse(
+    JSON.parse(quintLines(`${model}::JavaRun`, "inspectionMatrix").join("\n")),
+  );
+assert.equal(inspections.length, javaPhases.length * 4);
+assert.equal(
+  new Set(inspections.map((row) => row.slice(0, 3).join(","))).size,
+  inspections.length,
+);
+for (const [before, sameExecution, samePause, allowed] of inspections) {
+  assert.equal(
+    mayInspectJavaValue(
+      javaPhases[before],
+      sameExecution === 1,
+      samePause === 1,
+    ),
+    allowed === 1,
+  );
+}
 for (const [row, { mode, caught }] of exceptionCases.entries()) {
   assert.equal(String(javaExceptionMatches(mode, caught)), replay[row]);
 }
