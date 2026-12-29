@@ -95,6 +95,56 @@ module JavaRun {
       val result = phases.indices().fold(-1, (found, index) => if (phases[index] == following) index else found)
       List(phase, event, current, valid, result)
     })))).flatten().flatten().flatten().fold(List(), (rows, row) => rows.append(row))
+  pure def mayInspectValue(phase: Phase, sameExecution: bool, samePause: bool): bool =
+    phase == Paused and sameExecution and samePause
+
+  type Inspection = {
+    phase: Phase, pending: bool, resuming: bool, displayed: bool, invalid: bool
+  }
+  pure val firstInspection: Inspection = {
+    phase: Running, pending: false, resuming: false, displayed: false, invalid: false
+  }
+  pure def inspectionSteps(s: Inspection, fault: str): Set[Inspection] = {
+    val transitions = Set(Pause, Move, Stop, Cleaned).map(event => {
+      val phase = if (s.resuming and event == Pause) s.phase else advance(s.phase, true, true, event)
+      if (phase == s.phase) s else {
+        ...s, phase: phase, pending: event == Move and s.pending,
+        resuming: event == Move, displayed: false
+      }
+    })
+    val acknowledged = if (s.resuming and not(s.pending)) { ...s, resuming: false } else s
+    val timedOut = if (s.pending or s.resuming) {
+      ...s, phase: Stopping, pending: false, resuming: false, displayed: false
+    } else s
+    val messages = flags.indices().fold(Set(), (states, execution) =>
+      states.union(flags.indices().fold(Set(), (responsesByPause, pause) => {
+        val sameExecution = flags[execution]
+        val samePause = flags[pause]
+        val scoped = mayInspectValue(s.phase, sameExecution, samePause)
+        val request = if (scoped and not(s.pending)) { ...s, pending: true } else s
+        val responses = Set(false, true).map(correlated => {
+          val allowed = scoped or (fault == "inspectionScope" and s.phase == Paused)
+          val received = s.pending and allowed and (correlated or fault == "inspectionRequest")
+          if (received) {
+            ...s, pending: false, displayed: true,
+            invalid: s.invalid or not(scoped and correlated)
+          } else if (s.resuming and s.pending and correlated and sameExecution) {
+            ...s, pending: false
+          } else s
+        })
+        responsesByPause.union(Set(request)).union(responses)
+      })))
+    transitions.union(messages).union(Set(acknowledged, timedOut))
+  }
+  pure def checkInspection(fault: str): ExplorationResult[Inspection] =
+    explore(Set(firstInspection), state => inspectionSteps(state, fault),
+      state => if (state.invalid or (state.displayed and state.phase != Paused))
+        Set("ExactInspection") else Set(), explorationLimit)
+  pure val inspectionMatrix = phases.indices().map(phase =>
+    flags.indices().map(current => flags.indices().map(pause => {
+      val allowed = if (mayInspectValue(phases[phase], flags[current], flags[pause])) 1 else 0
+      List(phase, current, pause, allowed)
+    }))).flatten().flatten().fold(List(), (rows, row) => rows.append(row))
   var execution: State
   action init = execution' = initial
   action step = {

@@ -6,6 +6,8 @@ import { assertOwner } from "../git/worktrees.ts";
 import {
   advanceJavaRun,
   javaRunOptions,
+  mayInspectJavaValue,
+  type JavaValueInspection,
   type JavaEvent,
   type JavaMove,
   type JavaRunFailure,
@@ -97,6 +99,7 @@ export class JavaRuns {
     if (next === "idle" || next === "review") return;
     run.state.phase = next;
     if (next !== "paused") delete run.state.pause;
+    if (next !== "running") delete run.state.resuming;
   }
 
   private stop(run: JavaRun) {
@@ -207,6 +210,9 @@ export class JavaRuns {
                 return;
               this.advance(run, pause.exception ? "exceptionPause" : "pause");
               run.state.pause = { id: randomUUID(), ...pause };
+            },
+            resumed: () => {
+              delete run.state.resuming;
             },
             stopping: () => this.advance(run, "stop"),
           },
@@ -351,6 +357,34 @@ export class JavaRuns {
       const state = this.runs.get(id)?.state;
       return state && structuredClone(state);
     },
+    inspectJavaRunValue: async (
+      id: string,
+      execution: string,
+      pause: string,
+      reference: number,
+      offset: number,
+    ): Promise<JavaValueInspection> => {
+      const run = this.runs.get(id);
+      if (
+        !run?.process ||
+        !mayInspectJavaValue(
+          run.state.phase,
+          run.state.id === execution,
+          run.state.pause?.id === pause,
+        )
+      )
+        return { kind: "stale" };
+      const result = await run.process.inspect(reference, offset);
+      if (
+        !mayInspectJavaValue(
+          run.state.phase,
+          this.runs.get(id) === run,
+          run.state.pause?.id === pause,
+        )
+      )
+        return { kind: "stale" };
+      return result;
+    },
     moveJavaRun: (
       id: string,
       execution: string,
@@ -367,6 +401,7 @@ export class JavaRuns {
         return false;
       if (!run.process?.move(action)) return false;
       this.advance(run, "move");
+      run.state.resuming = true;
       return true;
     },
     stopJavaRun: (id: string, execution: string) => {

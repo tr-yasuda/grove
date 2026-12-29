@@ -53,6 +53,7 @@ export type JavaRunFailure =
   | "busy"
   | "compile"
   | "debugger"
+  | "inspectionTimeout"
   | "process"
   | "timeout"
   | "cleanup";
@@ -83,13 +84,45 @@ export const javaEvents = [
 ] as const;
 export type JavaPhase = (typeof javaPhases)[number];
 export type JavaEvent = (typeof javaEvents)[number];
+export const MAX_JAVA_VALUE_REFERENCES = 1024;
+export const MAX_JAVA_VALUE_PAGE_SIZE = 24;
+export const javaValueReference = z
+  .int()
+  .positive()
+  .max(MAX_JAVA_VALUE_REFERENCES);
+export const javaValueOffset = z.int().nonnegative().max(2_147_483_647);
+
+export function mayInspectJavaValue(
+  phase: JavaPhase,
+  sameExecution: boolean,
+  samePause: boolean,
+) {
+  return phase === "paused" && sameExecution && samePause;
+}
+
+export type JavaDebugValue = {
+  name: string;
+  value: string;
+  reference?: number;
+  referenceLimited?: boolean;
+  declaringType?: string;
+};
+
+export type JavaValueInspection =
+  | {
+      kind: "values";
+      values: JavaDebugValue[];
+      nextOffset?: number;
+    }
+  | { kind: "unavailable" | "busy" | "stale" };
+
 export type JavaFrame = {
   index: number;
   method: string;
   source: string;
   line: number;
   location?: WorktreeLocation;
-  variables: { name: string; value: string }[];
+  variables: JavaDebugValue[];
 };
 export type JavaException = {
   type: string;
@@ -112,6 +145,7 @@ export type JavaRunState = {
   breakpoints: { line: number; bound: boolean }[];
   pause?: JavaPause;
   stopped?: boolean;
+  resuming?: true;
   exitCode?: number;
   error?: JavaRunFailure;
 };
