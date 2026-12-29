@@ -33,6 +33,7 @@ const labels = new Map(
     "Recent files": "最近開いたファイル",
     "Open JFR recording": "JFR 記録を開く",
     "Recent locations": "最近の位置",
+    "Open nearby files": "周辺のファイルを開く",
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
     "Scratch notes": "スクラッチ",

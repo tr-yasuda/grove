@@ -389,6 +389,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     jakartaRestEndpoints: [crypto.randomUUID(), "", "../Products.java"],
     cancelJakartaRestEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    searchCdiInjection: [
+      sessionId,
+      "../Consumer.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
+    cancelCdiInjection: [sessionId, "invalid"],
     cancelSpringKafkaTopics: [sessionId, "invalid"],
     javaCodePattern: [
       "ef1b9182-dba3-4c89-be11-b02980232ea9",
@@ -775,6 +783,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
+    searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,
     prepareShfmt: invalidPath,
     checkShell: invalidPath,
