@@ -107,7 +107,7 @@ grove open --line 42 --column 3 -- 'src/請求 明細.ts'
 
 セッション作成が途中で止まった場合は、新規セッション画面から[作業ツリーを復旧](docs/git.md#セッション作成が中断されたとき)できる。実行結果を保存できないときは、空き容量や権限を確認して **保存を再試行** を選ぶ。依頼は再送されない。未保存の結果はプロセス内にあるため、保存が終わるまで強制終了しない。
 
-レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。**Flyway** では、[指定した SQL フォルダーの移行ファイルの差分と版の衝突](docs/flyway.md#移行ファイルの差分を確認する)を確認できます。
+レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。**Flyway** では、[指定した SQL フォルダーの移行ファイルの差分と版の衝突](docs/flyway.md#移行ファイルの差分を確認する)を確認できます。**Modulith** から、[選んだ版の Spring Modulith の境界宣言](docs/spring-modulith.md)を比較できます。
 
 レビューの **Liquibase** から、[比較元と作業ツリーの changelog の宣言と順序の差分](docs/liquibase-review.md)を確認できます。
 
@@ -207,6 +207,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - HTML の `ng-controller` の名前にカーソルを置いて **AngularJS** を押すと、作業ツリーの登録候補を開けます。[AngularJS のコントローラー登録を開く](docs/editor.md#angularjs-のコントローラー登録を開く)
 - Thymeleaf の参照式から同じモジュール内の宣言行へ移動できます。[Thymeleaf のフラグメントを開く](docs/editor.md#thymeleaf-の参照からフラグメント宣言を開く)
 - CSS の編集中に **Stylelint で検査** を選ぶと、作業ツリーの設定で未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[Stylelint の実行条件](docs/editor.md#stylelint-で未保存の-css-を調べる)
+- シェルスクリプトの編集中に **ShellCheck で検査** を選ぶと、未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[ShellCheck の準備と実行条件](docs/editor.md#shellcheck-で未保存のシェルスクリプトを調べる)
 - **最近開いたファイル**から**最近の位置**を開くと、同じセッションで閲覧した行や保存した編集箇所へ戻れます。[記録される位置と再開方法](docs/editor.md#最近の閲覧位置や編集箇所へ戻る)を参照してください。
 - ファイル本文を右クリックして **固定行を表示** を選ぶと、スクロール中も[クラスやメソッドの宣言へ戻れます](docs/editor.md#スクロール中の宣言を固定する)。
 - **Prettier で整形** から作業ツリーの Prettier を実行し、未保存の本文との差分を確認できます。**適用** した変更はエディターで元に戻せます。[実行条件と差分の確認](docs/editor.md#prettier-で整形する)

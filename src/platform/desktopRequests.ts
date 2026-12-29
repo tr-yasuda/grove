@@ -87,6 +87,10 @@ import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { flywayReviewRequest } from "../modules/flyway/reviewContract.ts";
 import { liquibaseRequest } from "../modules/liquibase/contract.ts";
+import {
+  springModulithComparison,
+  springModulithSelection,
+} from "../modules/modulith/contract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
@@ -292,6 +296,13 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  checkShell: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelShellCheck: z.tuple([sessionId, z.uuid()]),
   searchKotlinCodePattern: z.tuple([
     sessionId,
     z.uuid(),
@@ -737,6 +748,13 @@ const requestSchemas = {
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
   compareLiquibase: z.tuple([sessionId, liquibaseRequest, z.uuid()]),
   cancelLiquibase: z.tuple([sessionId, z.uuid()]),
+  compareSpringModulith: z.tuple([
+    sessionId,
+    springModulithComparison,
+    z.uuid(),
+  ]),
+  cancelSpringModulith: z.tuple([sessionId, z.uuid()]),
+  springModulithSource: z.tuple([sessionId, springModulithSelection]),
   compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
   cancelKustomize: z.tuple([sessionId, z.uuid()]),
   compareFlywayMigrations: z.tuple([sessionId, flywayReviewRequest, z.uuid()]),
