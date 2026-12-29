@@ -153,8 +153,6 @@ printf '%${bytes}s' x
       new AbortController().signal,
     );
     expect(result.kind).toBe(kind);
-    expect("stdout" in result ? result.stdout.length : undefined).toBe(
-      kind === "output" ? bytes : undefined,
-    );
+    expect(result.stdout?.length).toBe(kind === "output" ? bytes : undefined);
   },
 );
