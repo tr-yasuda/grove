@@ -21,13 +21,15 @@ module NodeRun {
 
   type State = { phase: str, generation: int, pauseId: int, group: bool,
                  owner: int, target: int, stamp: int, event: str, previous: str,
-                 mode: str, cancelled: bool, captured: bool, profile: str, profileOwner: int }
+                 mode: str, cancelled: bool, captured: bool, profile: str, profileOwner: int,
+                 preparation: int, approval: str, approvalOwner: int }
   var state: State
 
   action init = state' = {
     phase: "idle", generation: 0, pauseId: 0, group: false,
     owner: 0, target: 0, stamp: 0, event: "", previous: "idle",
-    mode: "run", cancelled: false, captured: false, profile: "none", profileOwner: 0
+    mode: "run", cancelled: false, captured: false, profile: "none", profileOwner: 0,
+    preparation: 0, approval: "none", approvalOwner: 0
   }
 
   action applyEvent(event: str, oldRun: bool, oldPause: bool): bool = {
@@ -58,15 +60,40 @@ module NodeRun {
       owner: if (spawned) state.generation else state.owner,
       target: target, stamp: stamp, event: event, previous: state.phase,
       mode: mode, cancelled: cancelled, captured: captured, profile: profile,
-      profileOwner: if (closed and profile == "ready") state.generation else state.profileOwner
+      profileOwner: if (closed and profile == "ready") state.generation else state.profileOwner,
+      preparation: state.preparation, approval: state.approval, approvalOwner: state.approvalOwner
     }
   }
 
+  pure def confirmationReply(approval: str, requested: int, latest: int): str =
+    if (approval == "pending" and requested == latest) "ready" else "changed"
+
+  action requestConfirmation = state' = {
+    ...state, preparation: state.preparation + 1, approval: "pending", approvalOwner: 0
+  }
+
+  action publishConfirmation(requested: int): bool = {
+    val accepted = confirmationReply(state.approval, requested, state.preparation) == "ready"
+    state' = {
+      ...state,
+      approval: if (accepted) "ready" else state.approval,
+      approvalOwner: if (accepted) requested else state.approvalOwner
+    }
+  }
+
+  action invalidateConfirmation = state' = {
+    ...state, approval: "none", approvalOwner: 0
+  }
+
   action step = {
-    nondet event = Set("start", "startCpu", "spawn", "ready", "pause", "move", "resume", "stop", "exit", "kill", "capture", "close").oneOf()
+    nondet event = Set("start", "startCpu", "spawn", "ready", "pause", "move", "resume", "stop", "exit", "kill", "capture", "close", "prepareConfirmation", "publishConfirmation", "invalidateConfirmation").oneOf()
     nondet oldRun = Set(false, true).oneOf()
     nondet oldPause = Set(false, true).oneOf()
-    applyEvent(event, oldRun, oldPause)
+    if (event == "prepareConfirmation") requestConfirmation
+    else if (event == "publishConfirmation")
+      publishConfirmation(if (oldRun) state.preparation - 1 else state.preparation)
+    else if (event == "invalidateConfirmation") invalidateConfirmation
+    else applyEvent(event, oldRun, oldPause)
   }
 
   val safe = and {
@@ -76,6 +103,8 @@ module NodeRun {
     state.event == "move" and state.stamp != state.pauseId implies state.phase == state.previous,
     state.event == "close" and state.target != state.generation implies state.phase == state.previous,
     state.event == "resume" and state.previous == "stopping" implies state.phase == "stopping",
+    state.approval == "ready" implies (state.approvalOwner == state.preparation and state.preparation > 0),
+    state.approval != "ready" implies state.approvalOwner == 0,
     state.profile == "ready" implies
       (state.phase == "finished" and state.mode == "cpu" and not(state.cancelled)
         and state.captured and state.profileOwner == state.generation),
@@ -84,6 +113,20 @@ module NodeRun {
     not(canLocate(false, true, true)),
     not(canLocate(true, true, false))
   }
+
+  run invalidatedConfirmationTest = init
+    .then(requestConfirmation)
+    .then(invalidateConfirmation)
+    .then(publishConfirmation(1))
+    .expect(state.approval == "none")
+
+  run supersededConfirmationTest = init
+    .then(requestConfirmation)
+    .then(requestConfirmation)
+    .then(publishConfirmation(1))
+    .expect(state.approval == "pending")
+    .then(publishConfirmation(2))
+    .expect(state.approval == "ready")
 
   run stalePauseTest = init
     .then(applyEvent("start", false, false))

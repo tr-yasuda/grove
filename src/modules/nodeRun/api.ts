@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Store } from "../../store.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
@@ -7,42 +8,54 @@ import {
   advanceNodeRun,
   nodeRunOptions,
   profileOnClose,
+  shellRunOptions,
   type NodeDebugMove,
   type NodeRunEvent,
   type NodeRunFailure,
   type NodeRunOptions,
   type NodeRunPreview,
   type NodeRunState,
+  type ShellRunOptions,
 } from "./contract.ts";
-import { appendNodeOutput, spawnNodeScript } from "./process.ts";
+import { appendScriptOutput, spawnScript } from "./process.ts";
 import { readNodeCpuProfile, type NodeCpuWorktree } from "./cpuProfile.ts";
 import {
   AmbiguousNodeLines,
   nodeRuntime,
-  nodeSourceStillPresent,
+  scriptStillPresent,
   verifiedNodeSource,
   worktreeIdentity,
 } from "./target.ts";
+import {
+  InvalidShellSource,
+  shellRuntime,
+  verifiedShellSource,
+} from "./shellTarget.ts";
+import { openShellSnapshot } from "./shellSnapshot.ts";
+
+// The pipe drain and process-group confirmation can take up to five seconds.
+const SHUTDOWN_SETTLE_MS = 6_000;
 
 type Approval = {
   preview: NodeRunPreview;
-  options: NodeRunOptions;
+  version: string;
   rootIdentity: string;
   runtimeVersion: string;
 };
+type Preparation = { approval?: Approval };
+
 type Run = {
   session: string;
   state: NodeRunState;
-  process?: ReturnType<typeof spawnNodeScript>;
+  process?: ReturnType<typeof spawnScript>;
   completion?: Promise<void>;
 };
 
 export class NodeRuns {
   private readonly store: Store;
   private readonly hasOtherExecution: (id: string) => boolean;
-  private readonly approvals = new Map<string, Approval>();
+  private readonly preparations = new Map<string, Preparation>();
   private readonly runs = new Map<string, Run>();
-  private rendererGeneration = 0;
   private closing = false;
 
   constructor(store: Store, hasOtherExecution: (id: string) => boolean) {
@@ -60,7 +73,7 @@ export class NodeRuns {
   }
 
   forgetApproval(id: string) {
-    this.approvals.delete(id);
+    this.preparations.delete(id);
   }
 
   private advance(
@@ -81,7 +94,8 @@ export class NodeRuns {
   private stop(run: Run) {
     if (run.state.phase === "finished") return;
     if (run.state.phase === "stopping") {
-      if (run.state.mode === "cpu")
+      if (run.state.stopFailed) run.process?.stop();
+      else if (run.state.mode === "cpu")
         this.advance(run, "stop", { cpuProfileDiscardRequested: true });
       return;
     }
@@ -91,7 +105,7 @@ export class NodeRuns {
 
   private async cpuWorktree(
     id: string,
-    { preview, options, rootIdentity }: Approval,
+    { preview, version, rootIdentity }: Approval,
     repository: string,
   ): Promise<NodeCpuWorktree | undefined> {
     try {
@@ -106,7 +120,7 @@ export class NodeRuns {
       return {
         session: id,
         cwd: preview.cwd,
-        entry: { path: preview.path, version: options.version },
+        entry: { path: preview.path, version },
       };
     } catch {
       return;
@@ -114,74 +128,98 @@ export class NodeRuns {
   }
 
   private async launch(run: Run, approval: Approval, repository: string) {
-    const { preview, options, rootIdentity, runtimeVersion } = approval;
+    const { preview, version, rootIdentity, runtimeVersion } = approval;
     let failure: NodeRunFailure | undefined;
     try {
       await withWorktreeLock(preview.cwd, async () => {
         if (run.state.phase !== "starting") return;
         await assertOwner(preview.cwd, repository);
-        const source = await verifiedNodeSource(
-          preview.cwd,
-          preview.path,
-          options.version,
-          preview.mode === "debug",
-        );
+        const shell = preview.interpreter
+          ? await verifiedShellSource(preview.cwd, preview.path, version)
+          : undefined;
+        const source =
+          shell ??
+          (await verifiedNodeSource(
+            preview.cwd,
+            preview.path,
+            version,
+            preview.mode === "debug",
+          ));
         if (run.state.phase !== "starting") return;
-        const runtime = nodeRuntime();
-        const session = this.store.get(run.session);
-        if (
-          session.archived ||
-          resolve(session.cwd) !== preview.cwd ||
-          worktreeIdentity(preview.cwd) !== rootIdentity ||
-          runtime?.executable !== preview.executable ||
-          runtime.version !== runtimeVersion ||
-          !nodeSourceStillPresent(source)
-        ) {
-          failure = "changed";
-          return;
+        let snapshot: FileHandle | undefined;
+        if (shell) {
+          try {
+            snapshot = await openShellSnapshot(shell.bytes);
+          } catch {
+            failure = "failed";
+            return;
+          }
         }
-        run.process = spawnNodeScript({
-          cwd: preview.cwd,
-          executable: preview.executable,
-          source: source.file,
-          args: preview.args,
-          profileCpu: preview.mode === "cpu",
-          debug:
-            preview.mode === "debug"
-              ? {
-                  session: run.session,
-                  path: preview.path,
-                  version: options.version,
-                  pauseOnExceptions: preview.pauseOnExceptions,
-                  breakpoints: [...new Set(preview.breakpoints)].sort(
-                    (a, b) => a - b,
-                  ),
-                  paused: (pause, breakpoints) =>
-                    this.advance(run, "pause", { pause, breakpoints }),
-                  resumed: () => this.advance(run, "resume"),
-                }
-              : undefined,
-          output: (stream, chunk) => {
-            if (this.runs.get(run.session) !== run) return;
-            const { tail, clipped } = appendNodeOutput(
-              run.state[stream],
-              chunk,
-            );
-            run.state = {
-              ...run.state,
-              [stream]: tail,
-              clipped: run.state.clipped || clipped,
-            };
-          },
-          onStart: () => {
-            if (preview.mode !== "debug") this.advance(run, "ready");
-          },
-          onError: (error) => {
-            failure ??= error;
-            this.advance(run, "stop");
-          },
-          onExit: () => this.advance(run, "stop"),
-        });
+        try {
+          if (run.state.phase !== "starting") return;
+          const runtime = shell ? shellRuntime(shell) : nodeRuntime();
+          const session = this.store.get(run.session);
+          if (
+            session.archived ||
+            session.repo !== repository ||
+            resolve(session.cwd) !== preview.cwd ||
+            worktreeIdentity(preview.cwd) !== rootIdentity ||
+            shell?.interpreter !== preview.interpreter ||
+            runtime?.executable !== preview.executable ||
+            runtime.version !== runtimeVersion ||
+            !scriptStillPresent(source)
+          ) {
+            failure = "changed";
+            return;
+          }
+          run.process = spawnScript({
+            cwd: preview.cwd,
+            executable: preview.executable,
+            source: source.file,
+            sourceDescriptor: snapshot?.fd,
+            args: preview.args,
+            profileCpu: preview.mode === "cpu",
+            debug:
+              preview.mode === "debug"
+                ? {
+                    session: run.session,
+                    path: preview.path,
+                    version,
+                    pauseOnExceptions: preview.pauseOnExceptions,
+                    breakpoints: [...new Set(preview.breakpoints)].sort(
+                      (a, b) => a - b,
+                    ),
+                    paused: (pause, breakpoints) =>
+                      this.advance(run, "pause", { pause, breakpoints }),
+                    resumed: () => this.advance(run, "resume"),
+                  }
+                : undefined,
+            output: (stream, chunk) => {
+              if (this.runs.get(run.session) !== run) return;
+              const { tail, clipped } = appendScriptOutput(
+                run.state[stream],
+                chunk,
+              );
+              run.state = {
+                ...run.state,
+                [stream]: tail,
+                clipped: run.state.clipped || clipped,
+              };
+            },
+            onStart: () => {
+              if (preview.mode !== "debug") this.advance(run, "ready");
+            },
+            onError: (error) => {
+              failure ??= error;
+              this.advance(run, "stop");
+            },
+            onExit: () => this.advance(run, "stop"),
+            onStopFailure: (failed) =>
+              this.advance(run, "stop", { stopFailed: failed || undefined }),
+          });
+        } finally {
+          await snapshot?.close();
+        }
       });
     } catch (error) {
       failure =
@@ -191,6 +229,7 @@ export class NodeRuns {
     run.process = undefined;
     const data = result?.profileData;
     const acceptsProfile = () =>
+      !this.closing &&
       !run.state.stopped &&
       !run.state.cpuProfileDiscardRequested &&
       this.runs.get(run.session) === run;
@@ -214,6 +253,7 @@ export class NodeRuns {
       Boolean(profile),
     );
     this.advance(run, "stop", {
+      ...(typeof result?.exitCode === "number" && { stopped: undefined }),
       exitCode: result?.exitCode,
       exitSignal: result?.exitSignal,
       ...(failure && !run.state.stopped && { error: failure }),
@@ -233,9 +273,7 @@ export class NodeRuns {
     id: string,
     runId: string,
     pauseId: string,
-    read: (
-      process: ReturnType<typeof spawnNodeScript>,
-    ) => Promise<T> | undefined,
+    read: (process: ReturnType<typeof spawnScript>) => Promise<T> | undefined,
   ): Promise<T | undefined> {
     const run = this.runs.get(id);
     if (
@@ -254,78 +292,113 @@ export class NodeRuns {
     }
   }
 
+  private async prepare(
+    id: string,
+    path: string,
+    options: NodeRunOptions,
+    runner: "node" | "shell",
+  ): Promise<NodeRunPreview | { kind: NodeRunFailure }> {
+    const { version, mode, args, breakpoints, pauseOnExceptions } = options;
+    const session = this.store.get(id);
+    if (this.closing || session.archived) return { kind: "changed" };
+    if (this.hasOtherExecution(id) || this.busy(id)) return { kind: "busy" };
+    const preparation: Preparation = {};
+    this.preparations.set(id, preparation);
+    const cwd = resolve(session.cwd);
+    return withWorktreeLock(cwd, async () => {
+      try {
+        await assertOwner(cwd, session.repo);
+        const rootIdentity = worktreeIdentity(cwd);
+        const shellSource =
+          runner === "shell"
+            ? await verifiedShellSource(cwd, path, version)
+            : undefined;
+        if (!shellSource)
+          await verifiedNodeSource(cwd, path, version, mode === "debug");
+        const current = this.store.get(id);
+        if (
+          this.preparations.get(id) !== preparation ||
+          current.archived ||
+          resolve(current.cwd) !== cwd ||
+          current.repo !== session.repo
+        )
+          return { kind: "changed" };
+        if (this.hasOtherExecution(id) || this.busy(id))
+          return { kind: "busy" };
+        const runtime = shellSource ? shellRuntime(shellSource) : nodeRuntime();
+        if (!runtime) return { kind: "unavailable" };
+        const preview: NodeRunPreview = {
+          kind: "ready",
+          token: randomUUID(),
+          mode,
+          args,
+          breakpoints,
+          pauseOnExceptions: pauseOnExceptions ?? "none",
+          cwd,
+          path,
+          executable: runtime.executable,
+          ...(shellSource && { interpreter: shellSource.interpreter }),
+        };
+        preparation.approval = {
+          preview,
+          version,
+          rootIdentity,
+          runtimeVersion: runtime.version,
+        };
+        return preview;
+      } catch (error) {
+        return {
+          kind:
+            error instanceof AmbiguousNodeLines
+              ? "lineSeparators"
+              : error instanceof InvalidShellSource
+                ? error.kind
+                : "changed",
+        };
+      } finally {
+        if (!preparation.approval && this.preparations.get(id) === preparation)
+          this.forgetApproval(id);
+      }
+    });
+  }
+
   readonly api = {
     prepareNodeRun: async (
       id: string,
       path: string,
       options: NodeRunOptions,
-    ): Promise<NodeRunPreview | { kind: NodeRunFailure }> => {
+    ) => {
       const parsed = nodeRunOptions.safeParse(options);
-      if (!parsed.success) return { kind: "changed" };
-      const session = this.store.get(id);
-      if (this.closing || session.archived) return { kind: "changed" };
-      if (this.hasOtherExecution(id) || this.busy(id)) return { kind: "busy" };
-      this.forgetApproval(id);
-      const generation = this.rendererGeneration;
-      const cwd = resolve(session.cwd);
-      return withWorktreeLock(cwd, async () => {
-        try {
-          await assertOwner(cwd, session.repo);
-          const rootIdentity = worktreeIdentity(cwd);
-          await verifiedNodeSource(
-            cwd,
-            path,
-            parsed.data.version,
-            parsed.data.mode === "debug",
-          );
-          if (
-            this.closing ||
-            generation !== this.rendererGeneration ||
-            this.store.get(id).archived
-          )
-            return { kind: "changed" };
-          if (this.hasOtherExecution(id) || this.busy(id))
-            return { kind: "busy" };
-          const runtime = nodeRuntime();
-          if (!runtime) return { kind: "unavailable" };
-          const { mode, args, breakpoints, pauseOnExceptions } = parsed.data;
-          const preview: NodeRunPreview = {
-            kind: "ready",
-            token: randomUUID(),
-            mode,
-            args,
-            breakpoints,
-            pauseOnExceptions,
-            cwd,
-            path,
-            executable: runtime.executable,
-          };
-          this.approvals.set(id, {
-            preview,
-            options: parsed.data,
-            rootIdentity,
-            runtimeVersion: runtime.version,
-          });
-          return preview;
-        } catch (error) {
-          return {
-            kind:
-              error instanceof AmbiguousNodeLines
-                ? "lineSeparators"
-                : "changed",
-          };
-        }
-      });
+      if (!parsed.success) return { kind: "changed" } as const;
+      return this.prepare(id, path, parsed.data, "node");
+    },
+    prepareShellRun: async (
+      id: string,
+      path: string,
+      options: ShellRunOptions,
+    ) => {
+      const parsed = shellRunOptions.safeParse(options);
+      if (!parsed.success) return { kind: "changed" } as const;
+      return this.prepare(
+        id,
+        path,
+        {
+          ...parsed.data,
+          mode: "run",
+          breakpoints: [],
+        },
+        "shell",
+      );
     },
     cancelNodeRunPreview: (id: string, token: string) => {
-      if (this.approvals.get(id)?.preview.token === token)
+      if (this.preparations.get(id)?.approval?.preview.token === token)
         this.forgetApproval(id);
     },
     startNodeRun: (
       id: string,
       token: string,
     ): { kind: "started"; id: string } | { kind: NodeRunFailure } => {
-      const approval = this.approvals.get(id);
+      const approval = this.preparations.get(id)?.approval;
       const session = this.store.get(id);
       if (
         this.closing ||
@@ -342,6 +415,9 @@ export class NodeRuns {
           id: randomUUID(),
           path: approval.preview.path,
           mode: approval.preview.mode,
+          ...(approval.preview.interpreter && {
+            interpreter: approval.preview.interpreter,
+          }),
           phase: "starting",
           stdout: "",
           stderr: "",
@@ -398,16 +474,34 @@ export class NodeRuns {
   };
 
   cancelAll() {
-    this.rendererGeneration++;
-    this.approvals.clear();
+    this.preparations.clear();
     for (const run of this.runs.values()) this.stop(run);
+  }
+
+  private async waitForShutdown() {
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(
+          [...this.runs.values()].map(({ completion }) => completion),
+        ),
+        new Promise<void>((resolve) => {
+          deadline = setTimeout(resolve, SHUTDOWN_SETTLE_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+
+  async retryShutdown() {
+    for (const run of this.runs.values()) run.process?.stop();
+    await this.waitForShutdown();
   }
 
   async shutdown() {
     this.closing = true;
     this.cancelAll();
-    await Promise.allSettled(
-      [...this.runs.values()].map(({ completion }) => completion),
-    );
+    await this.waitForShutdown();
   }
 }

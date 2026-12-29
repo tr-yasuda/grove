@@ -28,7 +28,7 @@ function phaseLabel(state: NodeRunState) {
     case "running":
       return tr("実行中", "Running");
     case "stopping":
-      if (state.mode === "cpu" && !state.stopped)
+      if (state.mode === "cpu" && !state.stopped && !state.stopFailed)
         return state.cpuProfileDiscardRequested
           ? tr("計測結果を破棄中", "Discarding profile")
           : tr("計測結果を読み込み中", "Reading profile");
@@ -115,7 +115,10 @@ export function NodeRunPanel({
   if (!state || dismissed === state.id) return null;
   const run = state;
   const collectingCpuProfile =
-    run.phase === "stopping" && run.mode === "cpu" && !run.stopped;
+    run.phase === "stopping" &&
+    run.mode === "cpu" &&
+    !run.stopped &&
+    !run.stopFailed;
 
   async function stop() {
     setError(undefined);
@@ -164,7 +167,11 @@ export function NodeRunPanel({
 
   return (
     <section
-      aria-label={tr("Node.js の実行", "Node.js run")}
+      aria-label={
+        run.interpreter
+          ? tr("シェルスクリプトの実行", "Shell script run")
+          : tr("Node.js の実行", "Node.js run")
+      }
       className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-grove-line bg-[#1a231e] px-3 py-1.5">
@@ -173,7 +180,7 @@ export function NodeRunPanel({
             ? tr("Node.js デバッグ", "Node.js debug")
             : run.mode === "cpu"
               ? tr("Node.js CPU 計測", "Node.js CPU profiling")
-              : "Node.js"}
+              : (run.interpreter ?? "Node.js")}
         </strong>
         <code className="min-w-0 wrap-anywhere">{run.path}</code>
         <output className="text-[#b7cbbd]">{phaseLabel(run)}</output>
@@ -193,13 +200,16 @@ export function NodeRunPanel({
               className={editorAction}
               disabled={
                 run.phase === "stopping" &&
+                !run.stopFailed &&
                 (!collectingCpuProfile || run.cpuProfileDiscardRequested)
               }
               onClick={() => void stop()}
             >
-              {collectingCpuProfile
-                ? tr("計測結果を破棄", "Discard profile")
-                : tr("停止", "Stop")}
+              {run.stopFailed
+                ? tr("停止を再試行", "Retry stop")
+                : collectingCpuProfile
+                  ? tr("計測結果を破棄", "Discard profile")
+                  : tr("停止", "Stop")}
             </button>
           )}
         </div>
@@ -218,9 +228,17 @@ export function NodeRunPanel({
             {error.text}
           </p>
         )}
+      {run.stopFailed && (
+        <p role="alert" className="m-2 text-[#ffaaa2]">
+          {tr(
+            "プロセスグループの終了を確認できませんでした。",
+            "Grove could not confirm that the process group stopped.",
+          )}
+        </p>
+      )}
       {run.error && (
         <p role="alert" className="m-2 text-[#ffaaa2]">
-          {nodeRunMessage(run.error)}
+          {nodeRunMessage(run.error, run.interpreter !== undefined)}
         </p>
       )}
       {run.mode === "debug" && run.phase !== "finished" && (

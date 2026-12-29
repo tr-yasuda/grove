@@ -18,25 +18,33 @@ export function nodeSearchPath(inherited = process.env) {
 }
 
 export function nodeRuntime() {
+  return findScriptRuntime("node");
+}
+
+export function inspectScriptRuntime(executable: string) {
+  try {
+    const resolved = realpathSync(executable);
+    const stats = lstatSync(resolved, { bigint: true });
+    if (!stats.isFile()) return;
+    accessSync(executable, constants.X_OK);
+    // Version managers can dispatch by argv[0], so spawn the PATH entry.
+    const entry = lstatSync(executable, { bigint: true });
+    return {
+      executable,
+      version: [resolved, runtimeVersion(entry), runtimeVersion(stats)].join(
+        ":",
+      ),
+    };
+  } catch {
+    return;
+  }
+}
+
+export function findScriptRuntime(command: string) {
   if (process.platform === "win32") return;
   for (const directory of nodeSearchPath()) {
-    try {
-      const executable = join(directory, "node");
-      const resolved = realpathSync(executable);
-      const stats = lstatSync(resolved, { bigint: true });
-      if (!stats.isFile()) continue;
-      accessSync(executable, constants.X_OK);
-      // Version managers can dispatch by argv[0], so spawn the PATH entry.
-      const entry = lstatSync(executable, { bigint: true });
-      return {
-        executable,
-        version: [resolved, runtimeVersion(entry), runtimeVersion(stats)].join(
-          ":",
-        ),
-      };
-    } catch {
-      continue;
-    }
+    const runtime = inspectScriptRuntime(join(directory, command));
+    if (runtime) return runtime;
   }
 }
 
@@ -76,8 +84,8 @@ export async function verifiedNodeSource(
   return target;
 }
 
-export function nodeSourceStillPresent(
-  target: Awaited<ReturnType<typeof verifiedNodeSource>>,
+export function scriptStillPresent(
+  target: Awaited<ReturnType<typeof checked>>,
 ) {
   return (
     sameVersion(lstatSync(target.file), target.stat) &&

@@ -196,6 +196,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - Java の編集中に **Lombok** を選ぶと、公式 `delombok` で生成したソースと未保存の本文を比較できます。[準備と比較の手順](docs/java.md#lombok-の生成前後を比較する)
 - Java の編集中に **OpenFeign の HTTP 下書き** を選び、クライアントメソッドから[ローカル確認用のリクエスト](docs/java.md#openfeign-のクライアントメソッドから-http-リクエストを下書きする)を作れます。
 - 保存済みの JavaScript を開き、**Node.js** から[実行、停止点での調査、ステップ操作](docs/node-run.md)を行えます。
+- 保存済みの `.sh` や `.bash` を開き、**シェル** から[実行内容の確認、出力の確認、停止](docs/shell-run.md)ができます。
 - JavaScript・TypeScript の import 先にカーソルを置き、**型宣言** を選ぶと、編集中の本文を使って依存パッケージの宣言ファイルを読み取り専用で確認できます。[依存の型宣言を調べる](docs/editor.md#依存の型宣言を調べる)
 - JavaScript・TypeScript の編集中に **ESLint で検査** を選び、対象と実行ファイルを確認して実行します。作業ツリーに導入済みの ESLint が未保存の本文を検査し、**問題** の指摘から行へ移動できます。[実行条件と失敗時の確認先](docs/editor.md#eslint-で未保存の本文を調べる)
 - HTML のクラス名にカーソルを置いて **CSS セレクターを探す** と、埋め込みやリンク先の CSS にあるセレクターへ移動できます。[HTML のクラスから CSS セレクターを開く](docs/editor.md#html-のクラスから-css-セレクターを開く)

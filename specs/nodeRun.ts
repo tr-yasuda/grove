@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { logger } from "../src/platform/logger.ts";
+import { replayScriptConfirmations } from "./nodeRunApprovals.ts";
 import {
   advanceNodeRun,
   profileOnClose,
@@ -104,3 +105,14 @@ closures.forEach(({ mode, current, cancelled, signalled, captured }, index) =>
   ),
 );
 logger.info(`Node.js CPU 計測の終了条件 ${profileReplay.length} 通りが一致`);
+
+const confirmationReplay = quintLines(
+  spec + "::NodeRun",
+  'confirmationReply("none", 1, 1)',
+  'confirmationReply("pending", 1, 2)',
+  'confirmationReply("pending", 2, 2)',
+).map((reply) => JSON.parse(reply) as unknown);
+await replayScriptConfirmations(confirmationReplay);
+logger.info(
+  `実作業ツリーでスクリプトの確認に対する応答 ${confirmationReplay.length} 通りが一致`,
+);

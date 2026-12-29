@@ -27,7 +27,11 @@ import {
   javaValueReference,
   javaValueOffset,
 } from "../modules/java/runContract.ts";
-import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import {
+  nodeDebugMove,
+  nodeRunOptions,
+  shellRunOptions,
+} from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -308,6 +312,7 @@ const requestSchemas = {
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
   prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
+  prepareShellRun: z.tuple([sessionId, checkoutPath, shellRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
   nodeRunState: sessionRequest,
