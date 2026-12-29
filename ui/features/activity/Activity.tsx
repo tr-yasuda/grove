@@ -397,6 +397,7 @@ export function Activity({
                 events={events}
                 filter={filter}
                 observed={rev}
+                karmaRunIds={session.archived ? undefined : detail.karmaRunIds}
                 taskRerun={taskRerun}
               />
             )}

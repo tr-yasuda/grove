@@ -186,3 +186,17 @@ it("現在のセッションのタスクだけを再実行でき、実行中は�
     false,
   );
 });
+
+it.each([
+  ["karmaTaskExited", "1", "タスクが失敗しました（1）"],
+  ["karmaTaskInterrupted", "", "タスクを中断しました。"],
+  ["karmaReportRejected", "", "Karma の JUnit 結果を確認してください。"],
+])(
+  "Karma タスクの終了原因 %s を履歴のエラーとして表示する",
+  (kind, text, message) => {
+    render(<ActivityLog events={[entry(1, kind, text)]} filter="Tools" />);
+    expect(screen.getByText(message).closest("article")?.className).toBe(
+      "error",
+    );
+  },
+);

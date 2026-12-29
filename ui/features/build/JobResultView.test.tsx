@@ -662,3 +662,210 @@ it("Gradle が出した採用理由と解決失敗へ移動し、レポート本
     screen.getByText("Gradle は依存関係の解決に失敗した項目を報告しました。"),
   ).toBeTruthy();
 });
+
+const karmaRunId = "6a3d4056-4910-45f8-b360-052c998886c8";
+const karmaEvent: Entry = {
+  ...event,
+  text: "karma fixture",
+  jobResult: {
+    ...event.jobResult!,
+    command: "npm run test:browser",
+    locations: [],
+    summary: undefined,
+    karma: {
+      status: "testsFailed",
+      passed: 1,
+      failed: 1,
+      skipped: 0,
+      errors: 0,
+      suiteErrors: 0,
+      countMismatch: false,
+      runId: karmaRunId,
+    },
+  },
+};
+
+it("タスク結果から同じ実行のテスト名と失敗の詳細を開く", async () => {
+  const invoke = vi.fn().mockResolvedValue([
+    { name: "renders", className: "Invoice", status: "passed", details: [] },
+    {
+      name: "rejects",
+      className: "Invoice",
+      status: "failed",
+      details: [
+        {
+          kind: "failure",
+          type: "",
+          message: "",
+          trace: "Expected value to equal 42",
+        },
+      ],
+    },
+  ]);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog
+      events={[karmaEvent]}
+      filter="Tools"
+      karmaRunIds={[karmaRunId]}
+    />,
+  );
+  expect(screen.getByText(/成功 1.*失敗 1/)).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Karma のテスト結果を開く" }),
+  );
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    "karmaResult",
+    "work",
+    karmaRunId,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "失敗とエラーのみ" }),
+  );
+  expect(screen.queryByText("renders")).toBeNull();
+  const failure = await screen.findByText("rejects");
+  fireEvent.click(failure.closest("summary")!);
+  expect(await screen.findByText("Expected value to equal 42")).toBeTruthy();
+});
+
+it("詳細の保持期間を過ぎても履歴の結果を確認できる", async () => {
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog
+      events={[karmaEvent]}
+      filter="Activity"
+      karmaRunIds={[karmaRunId]}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Karma のテスト結果を開く" }),
+  );
+  expect(await screen.findByText(/詳細の保持期間を過ぎています/)).toBeTruthy();
+  expect(screen.getByText(/成功 1.*失敗 1/)).toBeTruthy();
+});
+
+it("ブラウザーエラーと件数の食い違いを一緒に表示する", () => {
+  const browserFailure: Entry = {
+    ...karmaEvent,
+    jobResult: {
+      ...karmaEvent.jobResult!,
+      karma: {
+        status: "suiteError",
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        errors: 0,
+        suiteErrors: 1,
+        countMismatch: true,
+      },
+    },
+  };
+  render(<ActivityLog events={[browserFailure]} filter="Activity" />);
+  expect(screen.getByText(/ブラウザーでエラー/)).toBeTruthy();
+  expect(screen.getByText(/XML の集計値が明細と一致しません/)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Karma のテスト結果を開く" }),
+  ).toBeNull();
+});
+
+it("閉じた結果の遅い応答を表示せず、読み取りエラーの後に開き直せる", async () => {
+  const late = deferred<unknown[]>();
+  const invoke = vi
+    .fn()
+    .mockReturnValueOnce(late.promise)
+    .mockRejectedValueOnce(Error("response lost"))
+    .mockResolvedValueOnce([
+      { name: "new result", className: "", status: "passed", details: [] },
+    ]);
+  vi.stubGlobal("grove", { invoke });
+  render(
+    <ActivityLog
+      events={[karmaEvent]}
+      filter="Activity"
+      karmaRunIds={[karmaRunId]}
+    />,
+  );
+  const open = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karma のテスト結果を開く" }),
+    );
+  const close = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karma のテスト結果を閉じる" }),
+    );
+  open();
+  expect(screen.getByText("詳細を読み込み中…")).toBeTruthy();
+  close();
+  open();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "詳細を読み込めませんでした",
+  );
+  await act(async () =>
+    late.resolve([
+      { name: "stale", className: "", status: "passed", details: [] },
+    ]),
+  );
+  expect(screen.queryByText("stale")).toBeNull();
+  close();
+  open();
+  expect(await screen.findByText("new result")).toBeTruthy();
+});
+
+it("履歴の集計を保ったまま破棄された詳細を隠し、保留中の応答も表示しない", async () => {
+  const late = deferred<unknown[]>();
+  const retainedDetail = {
+    name: "visible detail",
+    className: "",
+    status: "passed",
+    details: [],
+  };
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce([retainedDetail])
+    .mockReturnValueOnce(late.promise);
+  vi.stubGlobal("grove", { invoke });
+  const otherRun = "c231a397-f474-4c61-8aea-56fcfcd76fbd";
+  const otherEvent: Entry = {
+    ...karmaEvent,
+    seq: karmaEvent.seq + 1,
+    text: "2nd karma fixture",
+    jobResult: {
+      ...karmaEvent.jobResult!,
+      karma: {
+        ...karmaEvent.jobResult!.karma!,
+        runId: otherRun,
+      } as NonNullable<Entry["jobResult"]>["karma"],
+    },
+  };
+  const events = [karmaEvent, otherEvent];
+  const { rerender } = render(
+    <ActivityLog
+      events={events}
+      filter="Activity"
+      karmaRunIds={[karmaRunId, otherRun]}
+    />,
+  );
+  const open = screen.getAllByRole("button", {
+    name: "Karma のテスト結果を開く",
+  });
+  fireEvent.click(open[0]);
+  expect(await screen.findByText("visible detail")).toBeTruthy();
+  fireEvent.click(open[1]);
+  expect(screen.getByText("詳細を読み込み中…")).toBeTruthy();
+
+  rerender(
+    <ActivityLog events={events} filter="Activity" karmaRunIds={[otherRun]} />,
+  );
+  expect(screen.queryByText("visible detail")).toBeNull();
+  expect(screen.getByText("詳細を読み込み中…")).toBeTruthy();
+  expect(screen.getAllByText(/成功 1.*失敗 1/)).toHaveLength(2);
+
+  rerender(<ActivityLog events={events} filter="Activity" />);
+  await act(async () =>
+    late.resolve([{ ...retainedDetail, name: "late detail" }]),
+  );
+  expect(screen.queryByText("late detail")).toBeNull();
+  expect(screen.getAllByText(/詳細の保持期間を過ぎています/)).toHaveLength(2);
+});

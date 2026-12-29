@@ -642,6 +642,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     stopJavaRun: [sessionId, 123],
     jobs: [""],
     runModuleTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
+    runKarmaTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
+    karmaResult: [sessionId, "not-a-run-id"],
     measureReviewCoverage: [
       sessionId,
       "src/price.ts",

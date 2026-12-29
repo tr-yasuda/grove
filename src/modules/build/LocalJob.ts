@@ -16,6 +16,8 @@ import {
   type GradleDependencyQuery,
 } from "./gradleDependencies.ts";
 import { GradleDependencyCapture } from "./gradleDependencyOutput.ts";
+import { KARMA_JUNIT_DIRECTORY, KarmaOutput } from "./karmaOutput.ts";
+import type { KarmaTest } from "./karmaReport.ts";
 // Retain only the tail of bursty output between UI updates.
 const OUTPUT_TAIL_UTF16 = 32768;
 const OUTPUT_FLUSH_MS = 300;
@@ -27,6 +29,22 @@ export class TaskDefinitionChanged extends Error {
   }
 }
 
+export class TaskExitFailure extends Error {
+  readonly reason: string;
+  constructor(code: number | NodeJS.Signals | null) {
+    super(`タスクが失敗しました（${code}）`);
+    this.reason = String(code);
+  }
+}
+
+export class KarmaReportRejected extends Error {
+  constructor() {
+    super("Karma の JUnit 結果を確認してください。");
+  }
+}
+
+type KarmaRun = { id: string; save: (tests: KarmaTest[]) => void };
+
 export class LocalJob {
   private readonly diagnostics: JobDiagnostics;
   private readonly vitestFailures: VitestFailures;
@@ -35,6 +53,8 @@ export class LocalJob {
   private readonly moduleVersion?: string;
   private quint?: JobResult["quint"];
   private readonly gradleDependencies?: GradleDependencyCapture;
+  private readonly karmaRun?: KarmaRun;
+  private karma?: JobResult["karma"];
   evidence(revision: string) {
     if (!this.command) return;
     const testFailures = this.vitestFailures.evidence();
@@ -43,6 +63,7 @@ export class LocalJob {
       ...(!this.quint && { taskKey: this.key }),
       ...(this.modulePath && { modulePath: this.modulePath }),
       ...(testFailures && { testFailures }),
+      ...(this.karma && { karma: this.karma }),
       ...(this.quint && { quint: { ...this.quint } }),
       ...(this.gradleDependencies && {
         gradleDependencies: { ...this.gradleDependencies.result },
@@ -52,6 +73,7 @@ export class LocalJob {
   private child?: ChildProcess;
   private gradleWorkers?: GradleWorkers;
   private stopped = false;
+  private interrupted = false;
   private grace?: NodeJS.Timeout;
   private escalated = false;
   private groupGone = false;
@@ -64,6 +86,7 @@ export class LocalJob {
     log: (kind: string, text: string) => void,
     moduleVersion?: string,
     gradleDependency?: GradleDependencyQuery,
+    karmaRun?: KarmaRun,
   ) {
     this.cwd = cwd;
     this.diagnostics = new JobDiagnostics(cwd);
@@ -71,6 +94,7 @@ export class LocalJob {
     this.key = key;
     this.log = log;
     this.moduleVersion = moduleVersion;
+    this.karmaRun = karmaRun;
     if (gradleDependency)
       this.gradleDependencies = new GradleDependencyCapture(gradleDependency);
   }
@@ -98,7 +122,8 @@ export class LocalJob {
     if (
       !job ||
       job.key !== this.key ||
-      job.moduleVersion !== this.moduleVersion
+      job.moduleVersion !== this.moduleVersion ||
+      (this.karmaRun && (!("script" in job) || job.script === undefined))
     )
       throw new TaskDefinitionChanged();
     return job;
@@ -160,8 +185,12 @@ export class LocalJob {
       throw new TaskDefinitionChanged();
     if (this.stopped)
       throw new DOMException("実行を中断しました", "AbortError");
-    return new Promise<void>((resolve, reject) => {
+    const karmaRun = this.karmaRun;
+    const karmaOutput = karmaRun ? new KarmaOutput() : undefined;
+    let exitCode: number | null = null;
+    const completion = new Promise<void>((resolve, reject) => {
       const environment = worktreeEnvironment(cwd);
+      delete environment[KARMA_JUNIT_DIRECTORY];
       if (job.exe === "pnpm") {
         // Approval covers running the script, not fetching another manager
         // or automatically installing missing dependencies before it runs.
@@ -176,7 +205,12 @@ export class LocalJob {
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
-        env: { ...environment, ...job.env, NO_COLOR: "1" },
+        env: {
+          ...environment,
+          ...job.env,
+          ...(karmaOutput && { [KARMA_JUNIT_DIRECTORY]: karmaOutput.path }),
+          NO_COLOR: "1",
+        },
       });
       this.child = child;
       if (this.gradleDependencies)
@@ -260,6 +294,7 @@ export class LocalJob {
         if (this.stopped) this.escalate();
         this.gradleWorkers = undefined;
         this.child = undefined;
+        if (!failure && !this.stopped) exitCode = code;
         if (failure) reject(failure);
         else if (this.stopped)
           reject(new DOMException("タスクを中断しました", "AbortError"));
@@ -270,7 +305,7 @@ export class LocalJob {
           } catch (e) {
             reject(e);
           }
-        } else reject(Error(`タスクが失敗しました（${signal ?? code}）`));
+        } else reject(new TaskExitFailure(signal ?? code));
       };
       child.once("close", (code, signal) => {
         clearTimeout(inheritedPipes);
@@ -280,6 +315,30 @@ export class LocalJob {
             .then(() => finish(code, signal), reject);
         else finish(code, signal);
       });
+    });
+    if (!karmaOutput || !karmaRun) return completion;
+    return completion.finally(async () => {
+      const capture =
+        exitCode !== null && !this.stopped
+          ? await karmaOutput.read()
+          : undefined;
+      try {
+        await karmaOutput.close();
+      } catch (error) {
+        this.karma = { status: "cleanupFailed" };
+        throw error;
+      }
+      if (this.interrupted) {
+        this.karma = { status: "interrupted" };
+        throw new DOMException("タスクを中断しました", "AbortError");
+      }
+      this.karma = capture?.summary ?? { status: "unavailable" };
+      if (capture && "tests" in capture && capture.tests.length) {
+        karmaRun.save(capture.tests);
+        this.karma = { ...capture.summary, runId: karmaRun.id };
+      }
+      if (exitCode === 0 && this.karma.status !== "passed")
+        throw new KarmaReportRejected();
     });
   }
   private kill(signal: NodeJS.Signals) {
@@ -312,6 +371,7 @@ export class LocalJob {
   }
   interrupt() {
     if (this.stopped) return;
+    this.interrupted = true;
     this.stopped = true;
     if (!this.child) return;
     this.gradleWorkers?.signal("SIGTERM");
