@@ -115,11 +115,15 @@ test("選択した二重の if の差分を確認し、編集中の本文に適�
               return false;
             const row = changed.getBoundingClientRect();
             const bounds = host.getBoundingClientRect();
+            const viewport = changed
+              .closest(".overflow-guard")
+              ?.getBoundingClientRect();
+            if (!viewport) return false;
             return (
               row.width > 0 &&
               row.height > 0 &&
-              row.top >= bounds.top &&
-              row.bottom <= bounds.bottom
+              row.top >= Math.max(bounds.top, viewport.top) &&
+              row.bottom <= Math.min(bounds.bottom, viewport.bottom)
             );
           })
           .catch((cause: unknown) => {
