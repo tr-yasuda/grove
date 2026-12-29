@@ -23,6 +23,7 @@ import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
+import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
@@ -382,6 +383,13 @@ const requestSchemas = {
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
+  springKafkaTopics: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => path.endsWith(".java")),
+    z.uuid(),
+    z.string().max(MAX_KAFKA_SOURCE_BYTES),
+  ]),
+  cancelSpringKafkaTopics: z.tuple([sessionId, z.uuid()]),
   jpaDeclarations: z.tuple([
     z.uuid(),
     z.string().max(MAX_JPA_SOURCE_BYTES),
@@ -550,6 +558,7 @@ const requestSchemas = {
               .pipe(checkoutPath),
             directory: checkoutPath.optional(),
             version: fileVersion,
+            purpose: z.literal("kafkaTopics").optional(),
           })
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),

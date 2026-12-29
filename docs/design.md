@@ -320,6 +320,12 @@ Grove 内で getter や builder の生成規則を再実装する案では、ア
 
 利用者が入力したループバック URL とパス変数に、OpenAPI 用の URL 検査、エンコード、コピーを共用する。通信はコピー先の `.http` で内容を確認して送信する既存の入口を使う。保存形式の移行は不要で、旧版に戻す場合も貼り付けた `.http` ファイルを使える。[JetBrains のエンドポイント表示](https://www.jetbrains.com/help/idea/endpoints-tool-window.html) · [Spring Framework のマッピング仕様](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
+## Spring Kafka のトピック名と移動先を照合する
+
+同名の `send` や `KafkaListener` を文字列で検索すると、別ライブラリーや作業ツリー内の宣言が候補に混ざります。保存済みの Java ソースをソースルートごとに集め、組み込みの Spring Kafka API シグネチャと一緒に隔離した JVM の `JavacTask.parse()` と `analyze()` に渡します。注釈処理を無効にし、プロジェクトのクラスパスは空にします。コンパイラーが組み込みの表現に解決できた要素を採用し、トピック名はソースに直接書いた文字列から取得します。`KafkaTemplate` の公開スーパータイプも解析に使います。例えば `send(String, EventListener)` を持つサブクラスを第2引数に渡すと、そのオーバーロードが呼ばれる場合があります。組み込みのシグネチャは Spring Kafka 3.3.10 と 4.2.1 の公開 JAR と照合しています。各プロジェクトの依存版、コンパイル全体の成否、実行時の構成や配送状況は候補から判断できません。
+
+例えば検索後に別の Java ファイルに同名の型が追加された場合、既に表示していた候補の行は変わらなくても参照先が変わり得ます。移動前に、検索元と移動先を含む同じソースルートのファイル一覧と本文の版を照合します。編集中に検索元のモデルや版が変わった場合と、セッションが切り替わった場合は、保留中の検索・移動を取り消します。検索結果は画面に保持し、以前の版に戻すときにデータの移行は不要です。[JDK のコンパイラー API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
+
 ## JPA の宣言一覧と移動先の照合
 
 アノテーションから永続化ユニットの実効マッピングを組み立てるには、XML の優先規則に加えてプロバイダーのクラスパスや命名設定が必要になる。Grove は Java の構文木と XML の名前空間から、本文に書かれた名前と宣言位置を取得する。`metadata-complete` は XML の指定として表示し、適用範囲の異なるモジュールや永続化ユニットのアノテーションを検索結果から消さない。例えば2つのモジュールに同じ完全修飾名のクラスがある場合は、実行時の選択を推測せず両方の相対パスを提示する。

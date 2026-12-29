@@ -211,6 +211,7 @@ fast-check公式の `@fast-check/vitest` を使ったプロパティベーステ
 - 「問題」で現在のファイルの診断へ移動する。Java の構文検査・型検査と class 表示には [JDK 17 以上](docs/java.md) が必要。[形式検査](specs/README.md)には Java は不要。
 - `.properties` を開いてエディター下の **翻訳差分** を選ぶと、基準文、ロケールの定義、継承元と確認が必要なキーを確認できます。[Java の翻訳差分](docs/java.md#リソースバンドルの翻訳を比較する)を参照してください。
 - `.class` や `.jar` を開き、[Java とバイトコードを表示](docs/java.md#クラスファイルと-jar-の-java-表示)できます。Java 表示には利用者が用意した Vineflower 1.12.0 を使います。
+- **Kafka トピック**では、保存した Java ファイルのトピック名から、同じソースルートの送信・受信候補を開けます。[Spring Kafka の送受信箇所を探す](docs/java.md#spring-kafka-の送信受信箇所へ移動する)
 - 保存した単一の Java ソースは、エディターの **Java** から起動できます。停止点で実行を止め、コールスタックとローカル変数を確認できます。[Java の実行とデバッグ](docs/java.md#保存した-java-ソースを実行する)
 - Kotlin の編集中に **Kotlin で検査** を選ぶと、`kotlinc` が未保存の本文を単体でコンパイルします。**問題** の指摘から行へ移動できます。[Kotlin/JVM の実行条件](docs/kotlin.md)
 - `.ipynb` の **ノートブックを表示** から、[セルと JSON に含まれる出力](docs/editor.md#ノートブックを読む)を確認できます。
