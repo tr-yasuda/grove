@@ -117,6 +117,19 @@ export class HttpMocks {
       };
   }
 
+  hasListeningEndpoint(url: URL) {
+    const endpoint = loopbackEndpoint(url);
+    for (const mock of this.mocks.values()) {
+      const address = mockAddress(mock.server);
+      if (
+        address?.hostname === endpoint.hostname &&
+        address.port === endpoint.port
+      )
+        return true;
+    }
+    return false;
+  }
+
   async send(
     session: string,
     mockId: string,

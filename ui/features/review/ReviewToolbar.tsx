@@ -3,6 +3,10 @@ import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
 import { FlywayReview } from "./FlywayReview.tsx";
+import {
+  LiquibaseReview,
+  type OpenLiquibaseLocation,
+} from "./LiquibaseReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
@@ -44,6 +48,7 @@ type Props = {
   tip?: { hash: string; name: string };
   points: Point[];
   open: (file: string) => void;
+  openLiquibaseLocation?: OpenLiquibaseLocation;
 };
 export function ReviewToolbar({
   children,
@@ -65,6 +70,7 @@ export function ReviewToolbar({
   tip,
   points,
   open,
+  openLiquibaseLocation,
 }: Props) {
   const fromRevision = old || base,
     toRevision = target || worktree;
@@ -80,7 +86,7 @@ export function ReviewToolbar({
   }
   const checkpoints = points.map((p) => (
     <option key={p.rev + p.label + p.time} value={p.rev}>
-      {ja(p.label)} {clock(p.time)} · {p.rev.slice(0, SHORT_REVISION_LENGTH)}
+      {p.rev.slice(0, SHORT_REVISION_LENGTH)} · {ja(p.label)} {clock(p.time)}
     </option>
   ));
   return (
@@ -168,44 +174,55 @@ export function ReviewToolbar({
               base={fromRevision}
             />
           )}
-          <select
-            aria-label={tr("比較元", "From")}
-            value={old}
-            onChange={(e) => from(e.target.value)}
-          >
-            <option value="">
-              {tr("基準", "Base")} · {base?.slice(0, SHORT_REVISION_LENGTH)}
-            </option>
-            {tip && (
-              <option value={tip.hash}>
-                {tip.name} · {tip.hash.slice(0, SHORT_REVISION_LENGTH)}
-              </option>
-            )}
-            {old !== tip?.hash && pinnedRevision(old)}
-            {checkpoints}
-          </select>
-          →
-          <select
-            aria-label={tr("比較先", "To")}
-            value={target}
-            onChange={(e) => to(e.target.value)}
-          >
-            <option value="">
-              {tr("作業ツリー", "Worktree")} ·{" "}
-              {worktree?.slice(0, SHORT_REVISION_LENGTH)}
-            </option>
-            {pinnedRevision(target)}
-            {checkpoints}
-          </select>
-          {current && (
-            <button
-              type="button"
-              title={tr("エディターで開く", "Open in editor")}
-              onClick={() => open(current)}
-            >
-              <FileCode2 />
-            </button>
+          {session && fromRevision && !target && openLiquibaseLocation && (
+            <LiquibaseReview
+              key={JSON.stringify(["liquibase", session, fromRevision])}
+              session={session}
+              base={fromRevision}
+              current={current}
+              openLocation={openLiquibaseLocation}
+            />
           )}
+          <div className="bar revision-range">
+            <select
+              aria-label={tr("比較元", "From")}
+              value={old}
+              onChange={(e) => from(e.target.value)}
+            >
+              <option value="">
+                {tr("基準", "Base")} · {base?.slice(0, SHORT_REVISION_LENGTH)}
+              </option>
+              {tip && (
+                <option value={tip.hash}>
+                  {tip.hash.slice(0, SHORT_REVISION_LENGTH)} · {tip.name}
+                </option>
+              )}
+              {old !== tip?.hash && pinnedRevision(old)}
+              {checkpoints}
+            </select>
+            <span aria-hidden="true">→</span>
+            <select
+              aria-label={tr("比較先", "To")}
+              value={target}
+              onChange={(e) => to(e.target.value)}
+            >
+              <option value="">
+                {tr("作業ツリー", "Worktree")} ·{" "}
+                {worktree?.slice(0, SHORT_REVISION_LENGTH)}
+              </option>
+              {pinnedRevision(target)}
+              {checkpoints}
+            </select>
+            {current && (
+              <button
+                type="button"
+                title={tr("エディターで開く", "Open in editor")}
+                onClick={() => open(current)}
+              >
+                <FileCode2 />
+              </button>
+            )}
+          </div>
         </div>
       )}
       {!editing && !target && stagedChangesDiffer && (

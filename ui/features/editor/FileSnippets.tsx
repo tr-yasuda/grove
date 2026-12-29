@@ -38,7 +38,9 @@ export function FileSnippets({
       onClick={openManager}
     >
       <Pencil size={14} aria-hidden="true" />
-      <span className="@max-[560px]:sr-only">{snippetsTitle}</span>
+      <span data-file-action-label className="@max-[560px]:sr-only">
+        {snippetsTitle}
+      </span>
     </button>
   );
 }

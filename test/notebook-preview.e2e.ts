@@ -154,7 +154,10 @@ try {
     const original = lines[line];
     const column = original.indexOf(before);
     assert.notEqual(column, -1);
-    await editor.locator(".view-line").first().click();
+    await editor.click();
+    assert(
+      await editor.evaluate((host) => host.contains(document.activeElement)),
+    );
     await page.keyboard.press("Control+Home");
     for (let row = 0; row < line; row++) await page.keyboard.press("ArrowDown");
     await page.keyboard.press("End");

@@ -140,6 +140,17 @@ test(
         };
 
         await selectLiteral(page);
+        const actions = page.getByRole("button", {
+          name: label("このファイルの操作", "Actions for this file"),
+          exact: true,
+        });
+        await actions.click();
+        const query = page.getByRole("searchbox", {
+          name: label("ファイルの操作を検索", "Search file actions"),
+        });
+        await query.fill(label("Externalize string", "文字列を翻訳へ移す"));
+        await launch.waitFor();
+        await screenshot("actions");
         await launch.click();
         assert(
           await key.evaluate((element) => document.activeElement === element),

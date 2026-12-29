@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -282,31 +283,36 @@ export function useEslintCheck(
       view?.kind === "running" ||
       view?.kind === "preview";
     const Icon = running ? Square : mode === "fix" ? SquareStack : Run;
-    const label = running
-      ? tr("ESLint を中止", "Stop ESLint")
-      : mode === "fix"
-        ? tr("ESLint の修正を確認", "Preview ESLint fixes")
-        : tr("ESLint で検査", "Check with ESLint");
+    const actionNames =
+      mode === "fix"
+        ? (["ESLint の修正を確認", "Preview ESLint fixes"] as const)
+        : (["ESLint で検査", "Check with ESLint"] as const);
+    const stopNames = ["ESLint を中止", "Stop ESLint"] as const;
+    const [labelJa, labelEn] = running ? stopNames : actionNames;
+    const label = tr(labelJa, labelEn);
+    const searchNames = running ? [...actionNames, ...stopNames] : actionNames;
     return (
-      <button
-        className={editorAction}
-        type="button"
-        title={label}
-        aria-label={label}
-        aria-disabled={pending && !running}
-        disabled={mode === "fix" && !allowFix && !running}
-        onClick={() => {
-          if (running) {
-            cancel();
-            setView({ kind: "cancelled" });
-          } else void prepare(mode);
-        }}
-      >
-        <Icon aria-hidden="true" />
-        <span className="@max-[340px]:sr-only">
-          {mode === "fix" ? tr("ESLint 修正", "ESLint fixes") : "ESLint"}
-        </span>
-      </button>
+      <FileAction terms={searchNames.join(" ")}>
+        <button
+          className={editorAction}
+          type="button"
+          title={label}
+          aria-label={label}
+          aria-disabled={pending && !running}
+          disabled={mode === "fix" && !allowFix && !running}
+          onClick={() => {
+            if (running) {
+              cancel();
+              setView({ kind: "cancelled" });
+            } else void prepare(mode);
+          }}
+        >
+          <Icon aria-hidden="true" />
+          <span data-file-action-label className="@max-[340px]:sr-only">
+            {mode === "fix" ? tr("ESLint 修正", "ESLint fixes") : "ESLint"}
+          </span>
+        </button>
+      </FileAction>
     );
   }
 

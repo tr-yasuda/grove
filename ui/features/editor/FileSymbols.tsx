@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
@@ -295,22 +296,26 @@ export function useFileSymbols(
 
   const toolbar = files && isSymbolSource(path) && (
     <>
-      <button
-        className={editorAction}
-        type="button"
-        onClick={() => void search("definition")}
-        aria-label={tr("定義を調べる", "Find definition")}
-      >
-        {label.definition}
-      </button>
-      <button
-        className={editorAction}
-        type="button"
-        onClick={() => void search("references")}
-        aria-label={tr("参照を調べる", "Find references")}
-      >
-        {label.references}
-      </button>
+      <FileAction terms="定義を調べる Find definition">
+        <button
+          className={editorAction}
+          type="button"
+          onClick={() => void search("definition")}
+          aria-label={tr("定義を調べる", "Find definition")}
+        >
+          {label.definition}
+        </button>
+      </FileAction>
+      <FileAction terms="参照を調べる Find references">
+        <button
+          className={editorAction}
+          type="button"
+          onClick={() => void search("references")}
+          aria-label={tr("参照を調べる", "Find references")}
+        >
+          {label.references}
+        </button>
+      </FileAction>
     </>
   );
   const panel = lookup && (

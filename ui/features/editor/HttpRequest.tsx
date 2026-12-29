@@ -1,3 +1,4 @@
+import { FileAction, restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -19,6 +20,8 @@ import { Preview, Run, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import { HttpMockPanel } from "./HttpMockPanel.tsx";
+import { inspectModulithResponse } from "./modulithResponse.ts";
+import { SpringModulithResponse } from "./SpringModulithDependencies.tsx";
 
 type Status = HttpResult | { kind: "sending" };
 
@@ -143,16 +146,33 @@ function HeaderText({ headers }: { headers: Header[] }) {
 
 function ResponseView({
   response,
+  request,
 }: {
   response: Extract<HttpResult, { kind: "response" }>;
+  request: RequestView["request"];
 }) {
+  const modulith = useMemo(
+    () => inspectModulithResponse(request, response),
+    [request, response],
+  );
+  const body = response.body && (
+    <pre className={`${textPreview} mt-1`}>{response.body}</pre>
+  );
   return (
     <div className="mt-2 border-t border-grove-line pt-2">
       <output className="block font-semibold text-[#dceae2]">
         HTTP {response.status}
       </output>
-      {response.body && (
-        <pre className={`${textPreview} mt-1`}>{response.body}</pre>
+      {modulith && <SpringModulithResponse result={modulith} />}
+      {body && modulith?.kind === "graph" ? (
+        <details className="mt-1">
+          <summary className="cursor-pointer">
+            {tr("応答本文", "Response body")}
+          </summary>
+          {body}
+        </details>
+      ) : (
+        body
       )}
       {response.body === null && (
         <p className="m-0 mt-1">
@@ -274,7 +294,9 @@ function RequestDetails({
           </button>
         </div>
       )}
-      {result?.kind === "response" && <ResponseView response={result} />}
+      {result?.kind === "response" && (
+        <ResponseView response={result} request={request} />
+      )}
       {result && result.kind !== "sending" && result.kind !== "response" && (
         <p role="alert" className="m-0 mt-2 text-[#ffaaa2]">
           {sendMessage(result.kind)}
@@ -303,7 +325,7 @@ export function useHttpRequest(
   const mockOpener = useRef<HTMLButtonElement>(null);
   function closeMock(focus: boolean) {
     if (mockOpen) setMockPanel({ session });
-    if (focus) mockOpener.current?.focus();
+    if (focus) restoreFileActionFocus(mockOpener.current);
   }
   const view = state?.context === context ? state.view : undefined;
   function showView(view: View) {
@@ -328,7 +350,7 @@ export function useHttpRequest(
     (focus: boolean) => {
       releaseAttempt();
       setState(undefined);
-      if (focus) opener.current?.focus();
+      if (focus) restoreFileActionFocus(opener.current);
     },
     [releaseAttempt],
   );
@@ -422,36 +444,40 @@ export function useHttpRequest(
   return {
     toolbar: (
       <>
-        <button
-          ref={opener}
-          type="button"
-          className={editorAction}
-          aria-expanded={!!view}
-          onClick={() => {
-            closeMock(false);
-            if (view) dismiss(true);
-            else void preview();
-          }}
-        >
-          <Preview size={14} aria-hidden="true" />
-          {label}
-        </button>
-        <button
-          ref={mockOpener}
-          type="button"
-          className={editorAction}
-          aria-expanded={mockOpen}
-          onClick={() => {
-            if (mockOpen) closeMock(true);
-            else {
-              dismiss(false);
-              setMockPanel({ session, context });
-            }
-          }}
-        >
-          <Run size={14} aria-hidden="true" />
-          {mockLabel}
-        </button>
+        <FileAction terms="HTTP リクエスト HTTP request">
+          <button
+            ref={opener}
+            type="button"
+            className={editorAction}
+            aria-expanded={!!view}
+            onClick={() => {
+              closeMock(false);
+              if (view) dismiss(true);
+              else void preview();
+            }}
+          >
+            <Preview size={14} aria-hidden="true" />
+            {label}
+          </button>
+        </FileAction>
+        <FileAction terms="ローカル API モック Local API mock">
+          <button
+            ref={mockOpener}
+            type="button"
+            className={editorAction}
+            aria-expanded={mockOpen}
+            onClick={() => {
+              if (mockOpen) closeMock(true);
+              else {
+                dismiss(false);
+                setMockPanel({ session, context });
+              }
+            }}
+          >
+            <Run size={14} aria-hidden="true" />
+            {mockLabel}
+          </button>
+        </FileAction>
       </>
     ),
     panel: (

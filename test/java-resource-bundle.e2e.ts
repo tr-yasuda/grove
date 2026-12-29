@@ -122,10 +122,21 @@ test(
       const english = await openJava("en");
       await english
         .getByRole("button", {
-          name: "Find translation definitions",
+          name: "Actions for this file",
           exact: true,
         })
         .click();
+      const englishActionSearch = english.getByRole("searchbox", {
+        name: "Search file actions",
+      });
+      await englishActionSearch.fill("翻訳の定義を探す");
+      const englishFind = english.getByRole("button", {
+        name: "Find translation definitions",
+        exact: true,
+      });
+      if (screenshots)
+        await english.screenshot({ path: `${screenshots}-en-actions.png` });
+      await englishFind.press("Enter");
       const englishDialog = english.getByRole("dialog", {
         name: "Translation comparison",
       });
@@ -162,6 +173,14 @@ test(
         .waitFor();
       if (screenshots)
         await english.screenshot({ path: `${screenshots}-en.png` });
+      await english.keyboard.press("Escape");
+      await englishDialog.waitFor({ state: "hidden" });
+      assert(
+        await englishFind.evaluate(
+          (button) => document.activeElement === button,
+        ),
+      );
+      assert.equal(await englishActionSearch.inputValue(), "翻訳の定義を探す");
       await english.close();
 
       const page = await openJava("ja");
@@ -176,7 +195,19 @@ test(
       });
       const locale = dialog.getByRole("combobox", { name: "ロケール" });
       await page.keyboard.insertText(" ");
-      await find.click();
+      await page
+        .getByRole("button", {
+          name: "このファイルの操作",
+          exact: true,
+        })
+        .click();
+      const japaneseActionSearch = page.getByRole("searchbox", {
+        name: "ファイルの操作を検索",
+      });
+      await japaneseActionSearch.fill("Find translation definitions");
+      if (screenshots)
+        await page.screenshot({ path: `${screenshots}-ja-actions.png` });
+      await find.press("Enter");
       await page
         .getByRole("status")
         .filter({ hasText: "Java ファイルを保存してから探してください。" })
