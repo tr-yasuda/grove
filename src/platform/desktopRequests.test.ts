@@ -143,6 +143,17 @@ it("Webpack の検索範囲と移動時に再照合する設定パスを検証�
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
   const invalidRequests = {
+    compareHelmChart: [
+      sessionId,
+      crypto.randomUUID(),
+      {
+        chart: "../Chart.yaml",
+        release: "preview",
+        namespace: "default",
+        values: [],
+      },
+    ],
+    cancelHelmChartComparison: [sessionId, "bad"],
     prepareTomcatWar: [sessionId, "app.war", "relative-tomcat"],
     cancelTomcatWar: [sessionId, "bad"],
     startTomcatWar: [sessionId, "bad"],

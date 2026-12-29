@@ -84,6 +84,7 @@ import type {
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
+import { helmReviewApi } from "../helm/review.ts";
 import {
   decodeEditorUtf8,
   decodeWorktreeText,
@@ -159,6 +160,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const javaBinary = javaBinaryApi(queuedRead);
+  const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -189,13 +191,18 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     kustomize.cancelAll();
+    helmReview.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
   }
   async function shutdownEditorScans() {
     closingEditorScans = true;
     cancelEditorScans();
-    await Promise.allSettled([...pendingEditorScans, kustomize.shutdown()]);
+    await Promise.allSettled([
+      ...pendingEditorScans,
+      kustomize.shutdown(),
+      helmReview.shutdown(),
+    ]);
   }
   const api = {
     diagnose,
@@ -249,6 +256,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         ),
       ),
     ...flyway.api,
+    ...helmReview.api,
     jobs: (id: string) => queuedRead(id, availableWorktreeJobs),
     indentation: async (id: string, path: string) =>
       indentation(await ownedCwd(id), path),
