@@ -39,6 +39,7 @@ import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import { useInspection } from "./Inspection.tsx";
+import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
   Bookmark,
@@ -219,6 +220,9 @@ export function FileEditor(props: FileEditorProps) {
   );
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [helmReviewOpen, setHelmReviewOpen] = useState(false);
+  const helmReviewOpener = useRef<HTMLButtonElement>(null);
+  const isHelmChart = path.split("/").at(-1) === "Chart.yaml";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [postfixFeedback, setPostfixFeedback] = useState("");
@@ -1255,6 +1259,17 @@ export function FileEditor(props: FileEditorProps) {
             {javaCodePatternLabel()}
           </button>
         )}
+        {isHelmChart && editable && (
+          <button
+            ref={helmReviewOpener}
+            className={editorAction}
+            type="button"
+            aria-expanded={helmReviewOpen}
+            onClick={() => setHelmReviewOpen((open) => !open)}
+          >
+            {helmReviewTitle}
+          </button>
+        )}
         {editable && (
           <>
             {symbols.toolbar}
@@ -1529,6 +1544,18 @@ export function FileEditor(props: FileEditorProps) {
           language={lang}
           apply={history.apply}
           close={() => setHistory(undefined)}
+        />
+      )}
+      {isHelmChart && editable && helmReviewOpen && (
+        <HelmChartReview
+          key={JSON.stringify([props.session, path])}
+          chart={path}
+          session={props.session}
+          blocked={dirty || waitingForDraft || busy}
+          close={() => {
+            setHelmReviewOpen(false);
+            helmReviewOpener.current?.focus();
+          }}
         />
       )}
       {tools.panel}
