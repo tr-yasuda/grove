@@ -5,6 +5,7 @@ import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
 import { approveKubernetesRead } from "./platform/kubernetesApproval.ts";
 import { DesktopOpenQueue } from "./platform/desktopOpen.ts";
 import { acquireProfile } from "./persistence/lease.ts";
+import { readTextMateBundle } from "./modules/textMate/bundle.ts";
 import { Shells } from "./modules/terminal/shell.ts";
 import { restoreWindow, trackWindow } from "./platform/windowBounds.ts";
 import { app, BrowserWindow, ipcMain, dialog, Menu, screen } from "electron";
@@ -166,6 +167,16 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
           properties: ["openDirectory"],
         })
       ).filePaths[0],
+    chooseTextMateBundle: async () => {
+      const selection = await dialog.showOpenDialog(win, {
+        title: dialogText("TextMate バンドルを選択"),
+        defaultPath: app.getPath("downloads"),
+        buttonLabel: dialogText("選択"),
+        properties: ["openDirectory", "treatPackageAsDirectory"],
+      });
+      const path = selection.filePaths[0];
+      if (!selection.canceled && path) return readTextMateBundle(path);
+    },
     chooseSpringProjectParent: async () => {
       const selection = await dialog.showOpenDialog(win, {
         title: dialogText("Spring プロジェクトの親フォルダーを選択"),

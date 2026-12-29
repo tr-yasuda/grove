@@ -1,3 +1,4 @@
+import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
@@ -549,6 +550,7 @@ export function FileEditor(props: FileEditorProps) {
       },
     });
     editing.current = pane;
+    const stopHighlighting = attachTextMateHighlighting(pane, path);
     const updateShellFile = () =>
       setShellFile(supportsShfmt(path, model.getLineContent(1)));
     updateShellFile();
@@ -907,6 +909,7 @@ export function FileEditor(props: FileEditorProps) {
       renameAction?.dispose();
       bookmarks.dispose();
       trackedBookmarks.current = undefined;
+      stopHighlighting?.();
       pane.dispose();
       model.dispose();
     };

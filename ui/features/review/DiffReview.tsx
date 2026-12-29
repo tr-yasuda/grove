@@ -8,6 +8,7 @@ import {
 } from "../../shared/icons.ts";
 import type { Change } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
+import { attachTextMateHighlighting } from "../editor/textMate/highlighting.ts";
 import { reviewLanguage } from "../editor/languages.ts";
 import {
   editorAction,
@@ -42,6 +43,7 @@ const clearDeletedLineHint = (message: string) =>
   message === deletedLineHint ? "" : message;
 export type DiffReviewProps = ReviewText & {
   path: string;
+  oldPath?: string;
   split: boolean;
   modeChange?: Change["modeChange"];
   anchor?: Omit<Anchor, "code">;
@@ -76,10 +78,14 @@ class DiffHost {
     }
   }
 
-  attach(text: ReviewText, language: string, comment: () => void) {
+  attach(
+    text: ReviewText,
+    languages: { original: string; modified: string },
+    comment: () => void,
+  ) {
     this.comment = comment;
-    if (!this.retained?.matches(text, language)) {
-      return new Comparison(this.view, text, language);
+    if (!this.retained?.matches(text, languages)) {
+      return new Comparison(this.view, text, languages);
     }
     const comparison = this.retained;
     this.retained = undefined;
@@ -174,6 +180,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   const { diffHost } = props;
   const { node, view } = diffHost;
   const { session, path, before, after, split, onComment, modeChange } = props;
+  const oldPath = props.oldPath ?? props.originContext?.oldPath ?? path;
   const missingBefore = missingFinalNewline(before);
   const missingAfter = missingFinalNewline(after);
   const noteKey = `grove.note.${props.revisionKey}`;
@@ -280,7 +287,10 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
     setOrigin((previous) => ({ request, serial: (previous?.serial ?? 0) + 1 }));
   }
   useLayoutEffect(() => {
-    const lang = reviewLanguage(language(path));
+    const languages = {
+      original: reviewLanguage(language(oldPath)),
+      modified: reviewLanguage(language(path)),
+    };
     view.updateOptions({
       hideUnchangedRegions: {
         enabled: before.length + after.length < FOLDING_LIMIT_UTF16,
@@ -299,7 +309,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       else setError("");
     };
     node.addEventListener("pointerdown", track, true);
-    const comparison = diffHost.attach(latest.current, lang, comment);
+    const comparison = diffHost.attach(latest.current, languages, comment);
     const { modified } = comparison;
     active.current = modified.getValueLength() ? "new" : "old";
     const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
@@ -330,6 +340,11 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       },
     );
     view.setModel(comparison.viewModel);
+    const originalHighlight = attachTextMateHighlighting(
+      view.getOriginalEditor(),
+      oldPath,
+    );
+    const modifiedHighlight = attachTextMateHighlighting(modifiedEditor, path);
     let firstUpdate = true;
     const updateChanges = () => {
       const changes = view.getLineChanges();
@@ -351,9 +366,11 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       originalFocus.dispose();
       modifiedFocus.dispose();
       modifiedSelection.dispose();
+      originalHighlight?.();
+      modifiedHighlight?.();
       diffHost.detach(comparison, !firstUpdate);
     };
-  }, [path, before, after, comment, node, view, diffHost]);
+  }, [path, oldPath, before, after, comment, node, view, diffHost]);
   useLayoutEffect(() => {
     view.updateOptions({ renderSideBySide: split });
     deletedZone.current = false;

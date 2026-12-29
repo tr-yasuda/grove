@@ -1,3 +1,4 @@
+import { TextMateSettings } from "./TextMateSettings.tsx";
 import { useState } from "react";
 import { english, ja, savedLocale, tr } from "../../shared/ja.ts";
 import { storeWithRecentFilesEviction } from "../../shared/reviewStorage.ts";
@@ -86,6 +87,8 @@ export function Settings({
               )}
         </output>
       )}
+      <TextMateSettings />
+      <h4 className="mb-2 font-semibold">{ja("Key bindings")}</h4>
       {(Object.keys(bindings) as Action[]).map((action) => (
         <label className="bar" key={action}>
           {ja(action)}

@@ -17,8 +17,9 @@ import { deferred } from "../../../test/deferred.ts";
 import { DiffReview } from "./DiffReview.tsx";
 
 const monaco = vi.hoisted(() => {
-  const createModel = vi.fn((text: string) => ({
+  const createModel = vi.fn((text: string, language: string) => ({
     dispose: vi.fn(),
+    getLanguageId: () => language,
     getValue: () => text,
     getValueLength: () => text.length,
     getLineMaxColumn: () => text.length + 1,
@@ -114,11 +115,16 @@ const monaco = vi.hoisted(() => {
   };
 });
 vi.mock("../editor/monaco.ts", () => ({
-  language: () => "plaintext",
+  language: (path: string) =>
+    path.endsWith(".js") ? "javascript" : "plaintext",
   options: {},
 }));
 vi.mock("../editor/languages.ts", () => ({
-  reviewLanguage: () => "plaintext",
+  reviewLanguage: (language: string) =>
+    language === "javascript" ? "grove-js" : language,
+}));
+vi.mock("../editor/textMate/highlighting.ts", () => ({
+  attachTextMateHighlighting: vi.fn(),
 }));
 vi.mock("monaco-editor/editor/editor.api.js", () => ({
   KeyMod: { Alt: 1 },
@@ -1160,4 +1166,32 @@ it("パネルを閉じた後に計測が失敗しても、開き直したパネ�
   expect(coveragePanel().queryByRole("alert")).toBeNull();
   expect(coveragePanel().queryByRole("list")).toBeNull();
   expect(measureCoverage().getAttribute("aria-disabled")).toBe("false");
+});
+
+it("拡張子を変更した差分では変更前と変更後にそれぞれ元の言語を使う", () => {
+  for (const [oldPath, path, originalLanguage, modifiedLanguage] of [
+    ["sample.mll", "sample.js", "plaintext", "grove-js"],
+    ["sample.js", "sample.mll", "grove-js", "plaintext"],
+  ] as const) {
+    const rendered = render(
+      <DiffReview
+        path={path}
+        split
+        revisionKey={path}
+        before="before"
+        after="after"
+        oldPath={oldPath}
+      />,
+    );
+    expect(monaco.editor.createModel).toHaveBeenCalledWith(
+      "before",
+      originalLanguage,
+    );
+    expect(monaco.editor.createModel).toHaveBeenCalledWith(
+      "after",
+      modifiedLanguage,
+    );
+    rendered.unmount();
+    monaco.editor.createModel.mockClear();
+  }
 });
