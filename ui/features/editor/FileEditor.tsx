@@ -81,7 +81,7 @@ import {
 } from "./SymbolRenameDialog.tsx";
 import { LombokPreview } from "./LombokPreview.tsx";
 import { javaStructureReader } from "./javaStructure.ts";
-import { FileOutline } from "./FileOutline.tsx";
+import { useFileOutline } from "./FileOutline.tsx";
 import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
@@ -379,6 +379,7 @@ export function FileEditor(props: FileEditorProps) {
     },
     props.projectFiles,
   );
+  const outline = useFileOutline(lang, editing);
   const symbols = useFileSymbols(
     props.session,
     path,
@@ -1097,7 +1098,7 @@ export function FileEditor(props: FileEditorProps) {
       >
         <FileActionGroup label={tr("検索と移動", "Find and navigate")}>
           <FileAction terms="ファイル構造 File structure outline">
-            <FileOutline language={lang} editorRef={editing} />
+            {outline.toolbar}
           </FileAction>
           <FileAction terms="構造ツリー Structure tree">
             {hasStructureTree && (
@@ -1418,16 +1419,6 @@ export function FileEditor(props: FileEditorProps) {
                 />
               </button>
             )}
-            {editable && cursorCount >= 2 && (
-              <output>
-                {tr(
-                  `カーソル ${cursorCount.toLocaleString("ja")} 個`,
-                  `${cursorCount.toLocaleString("en")} cursors`,
-                )}
-                {cursorCount === MAX_EDITOR_CURSORS &&
-                  tr("（上限）", " (limit)")}
-              </output>
-            )}
           </FileAction>
           {editable && (
             <>
@@ -1597,6 +1588,21 @@ export function FileEditor(props: FileEditorProps) {
           )}
         </FileActionGroup>
       </FileActionBar>
+      {(editMacros.indicator || (editable && cursorCount >= 2)) && (
+        <div className="flex shrink-0 flex-wrap gap-x-3 px-2 py-1">
+          {editMacros.indicator}
+          {editable && cursorCount >= 2 && (
+            <output>
+              {tr(
+                `カーソル ${cursorCount.toLocaleString("ja")} 個`,
+                `${cursorCount.toLocaleString("en")} cursors`,
+              )}
+              {cursorCount === MAX_EDITOR_CURSORS && tr("（上限）", " (limit)")}
+            </output>
+          )}
+        </div>
+      )}
+      {outline.notice}
       {checkingBookmarks && !checkingDraft && (
         <>
           <div className="border-b border-grove-line px-2 py-1 text-amber-300">

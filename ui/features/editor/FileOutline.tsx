@@ -19,16 +19,13 @@ const outlineLanguages = new Set([
   "less",
 ]);
 
-export function FileOutline({
-  language,
-  editorRef,
-}: {
-  language: string;
-  editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
-}) {
+export function useFileOutline(
+  language: string,
+  editorRef: RefObject<editor.IStandaloneCodeEditor | null>,
+) {
   const [status, setStatus] = useState<"loading" | "failed" | "changed">();
   const pending = useRef<symbol | undefined>(undefined);
-  if (!outlineLanguages.has(language)) return null;
+  if (!outlineLanguages.has(language)) return {};
   const label = tr("ファイル構造", "File structure");
 
   function cancelWait() {
@@ -77,8 +74,8 @@ export function FileOutline({
     }
   }
 
-  return (
-    <>
+  return {
+    toolbar: (
       <button
         className={editorAction}
         type="button"
@@ -102,10 +99,9 @@ export function FileOutline({
           {label}
         </span>
       </button>
-      <output
-        hidden={!status}
-        className="order-last basis-full whitespace-normal pb-1 text-[#a8b6ae]"
-      >
+    ),
+    notice: (
+      <output hidden={!status} className="shrink-0 px-2 py-1 text-[#a8b6ae]">
         {status === "loading" && tr("構造を読み込み中…", "Loading structure…")}
         {status === "failed" &&
           tr(
@@ -118,8 +114,8 @@ export function FileOutline({
             "The file changed. Reopen File structure.",
           )}
       </output>
-    </>
-  );
+    ),
+  };
 }
 
 function closeOutlineWhenEdited(
