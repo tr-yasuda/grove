@@ -20,7 +20,7 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans";
+  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "jakartaFind";
 };
 
 export type JpaSource = {
@@ -177,7 +177,12 @@ export async function verifyJavaSourceSnapshot(
 ) {
   const snapshot = await collectJpaSources(
     cwd,
-    { path, directory, mainJavaOnly: purpose === "springBeans" || undefined },
+    {
+      path,
+      directory,
+      mainJavaOnly:
+        purpose === "springBeans" || purpose === "jakartaFind" || undefined,
+    },
     purpose === "cdi" ? "cdi" : "java",
   );
   return (

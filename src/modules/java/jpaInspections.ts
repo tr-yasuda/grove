@@ -1,5 +1,6 @@
 import type { Store } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
+import { searchJakartaFind } from "./jakartaFindProject.ts";
 import { searchJpaProject } from "./jpaProject.ts";
 import type { JpaProjectRequest } from "./jpaSources.ts";
 import { javaJpaDeclarations } from "./java.ts";
@@ -37,6 +38,11 @@ export class JpaInspections {
       requestId: string,
       query: JpaProjectRequest & { source: string },
     ) => this.inspectProject(session, requestId, query, searchSpringRepository),
+    searchJakartaFindFields: (
+      session: string,
+      requestId: string,
+      query: { path: string; source: string },
+    ) => this.inspectProject(session, requestId, query, searchJakartaFind),
     cancelJpaInspection: (requestId: string) => {
       this.pending.get(requestId)?.controller.abort();
     },

@@ -1,3 +1,4 @@
+import { JakartaFindMatches } from "./JakartaFindMatches.tsx";
 import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
@@ -18,7 +19,11 @@ import { call } from "../../shared/bridge.ts";
 import { FileCode2 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
-import { editorAction, editorPanel } from "./editorStyles.ts";
+import {
+  editorAction,
+  editorLocationRow,
+  editorPanel,
+} from "./editorStyles.ts";
 
 const MAX_JPA_BUFFER_CODE_UNITS = 512 * 1024;
 
@@ -27,12 +32,13 @@ type Request = {
   version: number;
   pending?: string;
   navigation?: AbortController;
-  repository?: true;
+  mode: "file" | "project" | "repository" | "jakartaFind";
 };
 type State =
   | Awaited<ReturnType<typeof call<"jpaDeclarations">>>
   | Awaited<ReturnType<typeof call<"searchJpaDeclarations">>>
   | Awaited<ReturnType<typeof call<"searchJpaRepositoryProperties">>>
+  | Awaited<ReturnType<typeof call<"searchJakartaFindFields">>>
   | { kind: "idle" | "loading" | "failed" };
 
 export function useJpaDeclarations(
@@ -61,7 +67,7 @@ export function useJpaDeclarations(
     const request = current.current;
     current.current = undefined;
     request?.navigation?.abort();
-    if (request?.repository) setOpeningRepositoryLink(false);
+    if (request?.navigation) setOpeningRepositoryLink(false);
     if (request?.pending)
       void call("cancelJpaInspection", request.pending).catch(() => {});
   }, []);
@@ -106,14 +112,13 @@ export function useJpaDeclarations(
     );
   }
 
-  async function inspect(mode: "file" | "project" | "repository") {
+  async function inspect(mode: Request["mode"]) {
     const model = editing.current?.getModel();
     if (!model) return;
     cancel();
     setFailure("");
     setQuery("");
-    const request: Request = { model, version: model.getVersionId() };
-    if (mode === "repository") request.repository = true;
+    const request: Request = { model, version: model.getVersionId(), mode };
     current.current = request;
     const overLimit = model.getValueLength() > MAX_JPA_BUFFER_CODE_UNITS;
     if (overLimit && mode !== "project") {
@@ -126,17 +131,24 @@ export function useJpaDeclarations(
     try {
       const scope = directory.replace(/([^/])\/+$/, "$1") || undefined;
       let result;
-      if (mode === "repository") {
+      if (mode === "repository" || mode === "jakartaFind") {
         const buffer = model.getValue(undefined, true);
         // Monaco normalizes mixed line endings, but navigation checks the saved bytes.
         const matchesSaved =
           buffer === savedSource ||
           buffer === savedSource.replace(/\r\n?|\n/g, model.getEOL());
-        result = await call("searchJpaRepositoryProperties", session, pending, {
-          path,
-          source: matchesSaved ? savedSource : buffer,
-          directory: scope,
-        });
+        const source = matchesSaved ? savedSource : buffer;
+        result =
+          mode === "repository"
+            ? await call("searchJpaRepositoryProperties", session, pending, {
+                path,
+                source,
+                directory: scope,
+              })
+            : await call("searchJakartaFindFields", session, pending, {
+                path,
+                source,
+              });
       } else if (mode === "project") {
         result = await call("searchJpaDeclarations", session, pending, {
           path,
@@ -288,7 +300,7 @@ export function useJpaDeclarations(
               value={directory}
               onChange={(event) => {
                 setDirectory(event.target.value);
-                if (current.current?.repository) {
+                if (current.current?.mode === "repository") {
                   cancel();
                   setState({ kind: "idle" });
                   setFailure("");
@@ -311,13 +323,31 @@ export function useJpaDeclarations(
               )}
             </button>
           )}
+          {canInspectFile && fileName.endsWith(".java") && (
+            <button
+              type="button"
+              className={editorAction}
+              onClick={() => void inspect("jakartaFind")}
+            >
+              {tr(
+                "Jakarta Data の @Find 引数を調べる",
+                "Inspect Jakarta Data @Find parameters",
+              )}
+            </button>
+          )}
         </form>
         {failure && (
           <p role="alert" className="mb-1 text-[#ffaaa2]">
             {failure}
           </p>
         )}
-        {state.kind === "repository" ? (
+        {state.kind === "jakartaFind" ? (
+          <JakartaFindMatches
+            matches={state.matches}
+            busy={openingRepositoryLink}
+            open={(field) => void goTo(field.line, field, state.snapshot)}
+          />
+        ) : state.kind === "repository" ? (
           <RepositoryMethods
             methods={state.methods}
             busy={openingRepositoryLink}
@@ -357,7 +387,7 @@ export function useJpaDeclarations(
                   <li key={index}>
                     <button
                       type="button"
-                      className={rowClass}
+                      className={editorLocationRow}
                       onClick={() => void goTo(declaration.line, declaration)}
                     >
                       <span className="block">
@@ -389,7 +419,7 @@ export function useJpaDeclarations(
               <li key={index}>
                 <button
                   type="button"
-                  className={rowClass}
+                  className={editorLocationRow}
                   onClick={() => void goTo(declaration.line)}
                 >
                   {declarationTitle(declaration)}
@@ -406,8 +436,6 @@ export function useJpaDeclarations(
     ),
   };
 }
-
-const rowClass = `${editorAction} block! h-auto! min-h-[25px] w-full min-w-0 py-0.5 text-left! whitespace-normal! wrap-anywhere`;
 
 function RepositoryMethods({
   methods,
@@ -439,7 +467,7 @@ function RepositoryMethods({
               <li key={index}>
                 <button
                   type="button"
-                  className={`${rowClass} aria-disabled:opacity-50`}
+                  className={`${editorLocationRow} aria-disabled:opacity-50`}
                   aria-disabled={busy}
                   onClick={() => open(property)}
                 >
@@ -471,7 +499,7 @@ function JavaCandidates({
         <li key={`${candidate.path}:${candidate.line}`}>
           <button
             type="button"
-            className={rowClass}
+            className={editorLocationRow}
             onClick={() => open(candidate)}
           >
             {candidate.path}{" "}
@@ -509,7 +537,10 @@ function declarationTitle({
 }
 
 function message(
-  kind: Exclude<State["kind"], "project" | "repository" | "idle">,
+  kind: Exclude<
+    State["kind"],
+    "project" | "repository" | "jakartaFind" | "idle"
+  >,
 ) {
   switch (kind) {
     case "declarations":
@@ -534,6 +565,11 @@ function message(
         "JPA の宣言が上限の 512 件を超えています。",
         "More than 512 JPA declarations were found.",
       );
+    case "jakartaFindTooLarge":
+      return tr(
+        "同じモジュールの Java ファイルが 1,024 件、または合計 16 MiB を超えています。",
+        "Java files in this module exceed 1,024 files or 16 MiB.",
+      );
     case "projectTooLarge":
       return tr(
         "対象ファイルが 1,024 件か合計 16 MiB を超えています。対象ディレクトリを指定してください。",
@@ -544,15 +580,35 @@ function message(
         "作業ツリー内に対象ディレクトリが見つかりません。",
         "The directory was not found in this worktree.",
       );
+    case "jakartaFindIncomplete":
+      return tr(
+        "同じモジュールに解析できない Java ファイルがあります。構文やファイルサイズを確認して再検索してください。",
+        "Some Java files in this module could not be inspected. Check their syntax and size, then search again.",
+      );
     case "repositoryIncomplete":
       return tr(
         "解析できない Java ファイルがあります。構文やファイルサイズを確認するか、対象ディレクトリを絞ってください。",
         "Some Java files could not be inspected. Check their syntax and size, or narrow the directory.",
       );
+    case "jakartaFindOutsideRoot":
+      return tr(
+        "モジュールの src/main/java にある Jakarta Data リポジトリーを開いてください。",
+        "Open a Jakarta Data repository in the module’s src/main/java.",
+      );
+    case "unresolved":
+      return tr(
+        "Java の型や宣言を一意に特定できませんでした。同名の型や構文を確認して再検索してください。",
+        "Java types or declarations could not be resolved unambiguously. Check for duplicate types and source errors, then search again.",
+      );
     case "repositoryOutsideDirectory":
       return tr(
         "開いている Java ファイルを含むディレクトリを指定してください。",
         "Specify a directory that contains the open Java file.",
+      );
+    case "jakartaFindTooMany":
+      return tr(
+        "Jakarta Data の @Find から開ける候補が上限の 512 件を超えています。",
+        "More than 512 Jakarta Data @Find field candidates were found.",
       );
     case "projectTooMany":
       return tr(

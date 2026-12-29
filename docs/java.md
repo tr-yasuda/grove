@@ -214,6 +214,17 @@ Grove は JDK 17 以降の `java` で本文の構文木を読みます。直接�
 
 解析する Java ファイルは Git 管理下または無視対象外の作業ツリーにあるものです。上限は 1,024 ファイル、1 ファイル 512 KiB、合計 16 MiB、プロパティへのリンク 1,024 件です。メソッド名には 256 文字までの ASCII の英数字と区切りの `_` が使えます。ファイルを読み取れない場合や構文エラーがある場合は、表示された案内に従って対象を絞るか本文を修正してください。実行時の名前付きクエリや永続化マッピングの適用、実際のクエリの動作はプロジェクトのテストで確認してください。
 
+## Jakarta Data の @Find 引数から Java フィールドを開く
+
+1. セッションで `src/main/java` にある Jakarta Data の `@Repository` インターフェースを開きます。**JPA の宣言**（幅が狭いときは **JPA**）から **Jakarta Data の @Find 引数を調べる** を選びます。同じモジュールの `src/main/java` にある Java ソースが対象です。
+2. 表示されたメソッドの下で、引数名、Java フィールド名、相対パスを確認して移動先を選びます。例えば `@Find Invoice lookup(@By("invoiceNumber") String number)` から `Invoice.invoiceNumber` を開けます。`@Column(name = "invoice_no")` で指定された DB 列名は検索に使いません。
+3. `@Find Optional<Invoice> lookup(String invoiceNumber)` のように、引数名から見つけた候補には **Java ソース候補** と表示します。Jakarta Data は、この書き方ではビルドで引数名が保存されること（例 `javac -parameters`）を求めています。Grove はプロジェクトのビルド設定を確認しません。
+4. リポジトリーを編集中なら、保存して検索し直してから宣言を開きます。検索後に Java ファイルが追加、削除、編集された場合も、検索し直すと現在の宣言に移動できます。
+
+メソッド名の付け方に制約はありません。戻り値が `jakarta.persistence.Entity` を指定したクラスか、そのクラスを包んだ `java.util.Optional` で、引数と Java フィールドの型が一致する場合を調べます。プロパティアクセス、メンバーごとの `@Access` 指定、`Object` 以外を継承するエンティティ、複合属性のパス、型や宣言元が一意に決まらない場合は候補を表示しません。同じメソッドに `@Find` と `@Query` が付いている場合も対象外です。実行時の XML マッピング、依存関係、プロバイダーによるクエリ生成はビルドやテストで確認してください。[Jakarta Data 1.0 仕様](https://jakarta.ee/specifications/data/1.0/jakarta-data-1.0#_parameter_based_automatic_query_methods) · [Hibernate Data Repositories](https://docs.hibernate.org/stable/orm/repositories/html_single/)
+
+JDK 17 以降の `java` が必要です。検索には Git が追跡するファイルと無視されていない未追跡ファイルを使います。上限は 1,024 ファイル、1 ファイル 512 KiB、合計 16 MiB、リンク 512 件です。
+
 ## 保存した Java ソースを実行する
 
 Linux または macOS で、`jdk.compiler` と `jdk.jdi` を含む JDK 17 以降の `bin` ディレクトリを Grove の起動環境の `PATH` に追加します。`PATH` から利用できる JDK が見つからない場合、Grove は絶対パスで指定した `JAVA_HOME` の JDK を確認します。セッションの作業ツリーにある `.java` ファイルを開きます。ファイル名と同名のクラスに `public static void main(String[] args)` を定義してください。パッケージを宣言したクラスも実行できます。

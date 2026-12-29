@@ -676,3 +676,189 @@ it("大きすぎる現在の本文を解析に送らず、別ファイルの宣�
   );
   await waitFor(() => expectCurrentFile(xmlPath, xml));
 });
+
+it.each([
+  [
+    { kind: "jakartaFindOutsideRoot" },
+    "モジュールの src/main/java にある Jakarta Data リポジトリーを開いてください。",
+  ],
+  [
+    { kind: "unresolved" },
+    "Java の型や宣言を一意に特定できませんでした。同名の型や構文を確認して再検索してください。",
+  ],
+  [
+    { kind: "jakartaFindTooLarge" },
+    "同じモジュールの Java ファイルが 1,024 件、または合計 16 MiB を超えています。",
+  ],
+  [
+    { kind: "jakartaFindTooMany" },
+    "Jakarta Data の @Find から開ける候補が上限の 512 件を超えています。",
+  ],
+  [
+    { kind: "jakartaFindIncomplete" },
+    "同じモジュールに解析できない Java ファイルがあります。構文やファイルサイズを確認して再検索してください。",
+  ],
+  [
+    { kind: "jakartaFind", matches: [] },
+    "Java フィールドを特定できる Jakarta Data の @Find 引数がありません。",
+  ],
+])(
+  "@Find の候補を開けない状態 %o では理由を表示し、開いている本文を保つ",
+  async (result, message) => {
+    await openFile(javaPath, java, async (operation) => {
+      if (operation === "jpaDeclarations")
+        return { kind: "declarations", declarations: [] };
+      if (operation === "searchJakartaFindFields") return result;
+      throw Error(operation);
+    });
+    click(title);
+    click("Jakarta Data の @Find 引数を調べる");
+    await screen.findByText(message);
+    expectCurrentFile(javaPath, java);
+    fireEvent.keyDown(screen.getByRole("region", { name: title }), {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+  },
+);
+
+it("編集中の @Find の結果を閉じ、再検索では引数名で照合した候補を表示する", async () => {
+  const path = "billing/src/main/java/InvoiceRepository.java";
+  const fieldPath = "billing/src/main/java/Invoice.java";
+  const source =
+    "@jakarta.data.repository.Repository interface InvoiceRepository {}\n";
+  const fieldSource = "class Invoice {\n  String invoiceNumber;\n}\n";
+  const snapshot = {
+    path,
+    directory: "billing/src/main/java",
+    purpose: "jakartaFind",
+    version: version("module-snapshot"),
+  } as const;
+  const findMatches = {
+    kind: "jakartaFind",
+    snapshot,
+    matches: [
+      {
+        method: "lookup",
+        methodLine: 1,
+        parameter: "invoiceNumber",
+        mappedBy: "parameterName",
+        field: "invoiceNumber",
+        line: 2,
+        path: fieldPath,
+        version: version(fieldSource),
+      },
+    ],
+  } as const;
+  const delayed = deferred<typeof findMatches>();
+  let requestCount = 0;
+  const invoke = await openFile(path, source, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchJakartaFindFields") {
+      if (requestCount++ === 0) return delayed.promise;
+      return findMatches;
+    }
+    if (operation === "cancelJpaInspection") return undefined;
+    throw Error(operation);
+  });
+  click(title);
+  click("Jakarta Data の @Find 引数を調べる");
+  const pendingRequest = invoke.mock.calls.find(
+    ([operation]) => operation === "searchJakartaFindFields",
+  );
+  expect(pendingRequest).toEqual([
+    "searchJakartaFindFields",
+    billingWorkspaceId,
+    expect.any(String),
+    { path, source },
+  ]);
+  prepend("// draft\n");
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: title })).toBeNull(),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "cancelJpaInspection",
+    pendingRequest?.[2],
+  );
+  await act(async () => delayed.resolve(findMatches));
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+
+  click(title);
+  click("Jakarta Data の @Find 引数を調べる");
+  const candidate = await screen.findByRole("button", {
+    name: /invoiceNumber → invoiceNumber.*Invoice\.java.*2 行.*Java ソース候補/u,
+  });
+  expect(invoke).toHaveBeenCalledWith(
+    "searchJakartaFindFields",
+    billingWorkspaceId,
+    expect.any(String),
+    { path, source: "// draft\n" + source },
+  );
+  await screen.findByText(/javac -parameters/u);
+  fireEvent.click(candidate);
+  expect((await declarationPanel().findByRole("alert")).textContent).toBe(
+    "編集中のファイルを保存してから、もう一度検索してください。",
+  );
+  expect(
+    invoke.mock.calls.some(
+      ([operation]) => operation === "readWorktreeLocation",
+    ),
+  ).toBe(false);
+  expectCurrentFile(path, "// draft\n" + source);
+});
+
+it("@By の候補を開く時点で別の Java ファイルが変わったら、検索し直してから移動する", async () => {
+  const declareFind = "Jakarta Data の @Find 引数を調べる";
+  const candidateName = /number → invoiceNumber.*Order\.java.*2 行.*@By/u;
+  const snapshot = {
+    path: javaPath,
+    directory: "active/src/main/java",
+    purpose: "jakartaFind",
+    version: version("latest scope"),
+  };
+  let refresh = false;
+  const invoke = await openFile(javaPath, java, async (operation) => {
+    if (operation === "jpaDeclarations")
+      return { kind: "declarations", declarations: [] };
+    if (operation === "searchJakartaFindFields")
+      return {
+        kind: "jakartaFind",
+        snapshot,
+        matches: [
+          {
+            method: "lookup",
+            methodLine: 2,
+            parameter: "number",
+            mappedBy: "by",
+            field: "invoiceNumber",
+            line: 2,
+            path: duplicatePath,
+            version: version(java),
+          },
+        ],
+      };
+    if (operation === "readWorktreeLocation")
+      return refresh ? { content: java } : undefined;
+    throw Error(operation);
+  });
+  click(title);
+  click(declareFind);
+  fireEvent.click(await screen.findByRole("button", { name: candidateName }));
+  expect((await declarationPanel().findByRole("alert")).textContent).toBe(
+    "検索後に Java ファイルが変わりました。Jakarta Data の @Find 引数を調べ直してください。",
+  );
+  expectCurrentFile(javaPath, java);
+  expect(invoke).toHaveBeenCalledWith("readWorktreeLocation", {
+    session: billingWorkspaceId,
+    line: 2,
+    path: duplicatePath,
+    version: version(java),
+    javaSnapshot: snapshot,
+  });
+  refresh = true;
+  click(declareFind);
+  fireEvent.click(await screen.findByRole("button", { name: candidateName }));
+  await waitFor(() => expectCurrentFile(duplicatePath, java));
+  expectPosition(2, 1);
+});

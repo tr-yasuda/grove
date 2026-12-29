@@ -450,6 +450,14 @@ JDK の構文木から Java 型、フィールド、メソッドを取得しま�
 
 例えば検索後に別モジュールへ同じ完全修飾名の型が追加されると、元のファイルに差分がなくても型を一意に決められなくなります。宣言を開く時点で作業ツリーロックのもと、対象範囲の Java ファイルの集合と本文の版を照合します。版が合わなければ開いているエディターを保ち、再検索を案内します。照合情報と解析結果はパネルを閉じると破棄され、DB の移行なしで旧版に戻れます。
 
+## Jakarta Data の @Find 引数と JPA フィールドを照合する
+
+利用者の Maven や Gradle で Hibernate Processor を実行すれば、依存関係やビルドオプションを反映できます。Grove はエディターからその処理を起動せず、同一モジュールの `src/main/java` と組み込みの Jakarta Data・Jakarta Persistence の宣言を、クラスパスとソースパスを空にした `JavacTask.parse()`、`analyze()` に渡します。アノテーション処理を無効にし、実際に解決した型と注釈の定義元を照合します。実行時のマッピングを適用する前に、ファイルに書かれた Java の宣言を確認できます。[IntelliJ IDEA の Jakarta Data サポート](https://www.jetbrains.com/help/idea/jakarta-data.html) · [Jakarta Data 1.0 仕様](https://jakarta.ee/specifications/data/1.0/jakarta-data-1.0) · [Jakarta Persistence のアクセス方式](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a113)
+
+`@Find` のメソッド名から条件を推測せず、引数の `@By` または名前、引数型、戻り値のエンティティ型を照合します。フィールドアクセスを確認できるクラスで、対象の直接宣言を見つけたときに移動先を表示します。Hibernate Processor 7.1.0.Final で、`@By("invoiceNumber")` および `Optional<Invoice>` を返す同名引数による照合が、`@Column(name = "invoice_no")` を持つ `Invoice_.invoiceNumber` を条件に使うことを確認しました。引数名由来の項目では、コンパイルで引数名を保存したかどうかは未確認と表示します。
+
+例えば同じ完全修飾名の型が検索後に追加された場合、元のファイルと移動先の版が一致していても、候補を一意に選べなくなります。既存の JPA の移動と同じ作業ツリーロックの下で、対象モジュールの Java ファイル集合と全本文、移動先の版を再確認します。Monaco の本文が変われば古いパネルを閉じ、未保存の編集があれば移動を止めます。解析結果に永続化データはなく、旧版へ戻す場合の移行は不要です。
+
 ## ステージ済みの差分の参照先
 
 ステージ後に作業ファイルを元に戻した場合も、コミットに含まれる内容を確認できるよう、専用の画面を開いたときだけセッションの HEAD と実際のインデックスを比較します。インデックスから tree を作る案では、未解決の競合が1件でもあると他のステージ済み変更を表示できず、オブジェクトへの書き込みも伴います。Git の `diff-index --cached` で変更前後のオブジェクト ID、モード、パスを取得し、競合パスも表示します。Git が split index を使う場合、読み取りで共有インデックスの更新時刻が延長されることがあります。[Git の比較](https://git-scm.com/docs/git-diff-index) · [split index の期限管理](https://git-scm.com/docs/git-update-index)
