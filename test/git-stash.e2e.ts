@@ -163,6 +163,37 @@ try {
     const viewport = page.viewportSize();
     assert(viewport);
     await page.setViewportSize({ width: 780, height: viewport.height });
+    const toolbar = page.locator(".revisions");
+    const controls = await toolbar.evaluate((bar) => {
+      const bounds = bar.getBoundingClientRect();
+      return Array.from(bar.querySelectorAll("button, select"), (element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          visible:
+            rect.width > 0 &&
+            rect.left >= bounds.left &&
+            rect.right <= Math.min(bounds.right, window.innerWidth) &&
+            rect.top >= bounds.top &&
+            rect.bottom <= bounds.bottom,
+          fits:
+            element.tagName === "SELECT" ||
+            element.scrollWidth <= element.clientWidth,
+          select: element.tagName === "SELECT",
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          right: rect.right,
+        };
+      });
+    });
+    for (const [index, control] of controls.entries()) {
+      assert(control.visible && control.fits, JSON.stringify(control));
+      for (const other of controls.slice(index + 1))
+        assert(control.right <= other.left || control.bottom <= other.top);
+    }
+    const revisions = controls.filter((control) => control.select);
+    assert.equal(revisions.length, 2);
+    assert.equal(revisions[0]?.top, revisions[1]?.top);
     const heading = page
       .locator(".work .tabs")
       .getByText(language("レビュー", "Review"), { exact: true });
