@@ -9,6 +9,7 @@ import {
 import type {
   JavaDebugValue,
   JavaValueInspection,
+  JavaValueView,
 } from "../../../src/modules/java/runContract.ts";
 import { call } from "../../shared/bridge.ts";
 import { ChevronDown, ChevronRight } from "../../shared/icons.ts";
@@ -166,16 +167,20 @@ function ValueChildren({
   reference: number;
   expander: RefObject<HTMLButtonElement | null>;
 }) {
-  const [requested, setRequested] = useState<{ offset: number; retry?: true }>({
-    offset: 0,
-  });
+  const [requested, setRequested] = useState<{
+    offset: number;
+    view?: JavaValueView;
+    retry?: true;
+  }>({ offset: 0 });
+  const [listElementsAvailable, setListElementsAvailable] = useState(false);
   const [page, setPage] = useState<{
     request: typeof requested;
     result: JavaValueInspection;
   }>();
   const [pageSize, setPageSize] = useState<number>();
   const { session, execution, pause } = selection;
-  const { offset } = requested;
+  const { offset, view } = requested;
+  const showingFields = view === "fields";
   const result = page?.request === requested ? page.result : undefined;
   const attachRetryButton = useCallback(
     (button: HTMLButtonElement | null) => {
@@ -197,18 +202,32 @@ function ValueChildren({
       pause,
       reference,
       offset,
+      ...(view ? ([view] as const) : []),
     )
       .catch((): JavaValueInspection => ({ kind: "unavailable" }))
       .then((result) => {
         if (!active) return;
-        if (result.kind === "values" && result.nextOffset !== undefined)
-          setPageSize(result.nextOffset - offset);
+        if (result.kind === "values") {
+          if (result.nextOffset !== undefined)
+            setPageSize(result.nextOffset - offset);
+          if (result.listElements) setListElementsAvailable(true);
+        }
         setPage({ request: requested, result });
       });
     return () => {
       active = false;
     };
-  }, [session, execution, pause, reference, offset, requested, moving, result]);
+  }, [
+    session,
+    execution,
+    pause,
+    reference,
+    offset,
+    view,
+    requested,
+    moving,
+    result,
+  ]);
   const previous =
     result && pageSize && offset > 0
       ? Math.max(0, offset - pageSize)
@@ -221,6 +240,35 @@ function ValueChildren({
 
   return (
     <>
+      {listElementsAvailable && (
+        <div className="flex flex-wrap items-center gap-x-2 py-0.5">
+          <span className="text-grove-dim">
+            {showingFields
+              ? tr("フィールド", "Fields")
+              : tr(
+                  "要素（停止時の内部状態）",
+                  "Elements (internal state at pause)",
+                )}
+          </span>
+          <button
+            type="button"
+            aria-disabled={!result}
+            className={`${editorAction} aria-disabled:opacity-55`}
+            onClick={() => {
+              if (!result) return;
+              setPageSize(undefined);
+              setRequested({
+                offset: 0,
+                view: showingFields ? undefined : "fields",
+              });
+            }}
+          >
+            {showingFields
+              ? tr("要素を表示", "Show elements")
+              : tr("フィールドを表示", "Show fields")}
+          </button>
+        </div>
+      )}
       {pageSize !== undefined && (
         <div className="flex flex-wrap gap-x-1">
           {navigation.map(([label, destination]) => (
@@ -231,7 +279,7 @@ function ValueChildren({
               className={`${editorAction} aria-disabled:opacity-55`}
               onClick={() => {
                 if (destination !== undefined)
-                  setRequested({ offset: destination });
+                  setRequested({ offset: destination, view });
               }}
             >
               {label}
@@ -258,10 +306,12 @@ function ValueChildren({
         />
       ) : (
         <p className="m-0 text-grove-dim">
-          {tr(
-            "表示できるフィールドや要素はありません。",
-            "No fields or elements to display.",
-          )}
+          {result.listElements
+            ? tr("要素がありません。", "No elements.")
+            : tr(
+                "表示できるフィールドや要素はありません。",
+                "No fields or elements to display.",
+              )}
         </p>
       )}
       {(result ? result.kind !== "values" : requested.retry) && (
@@ -271,7 +321,7 @@ function ValueChildren({
           aria-disabled={!result}
           className={`${editorAction} aria-disabled:opacity-55`}
           onClick={() => {
-            if (result) setRequested({ offset, retry: true });
+            if (result) setRequested({ offset, view, retry: true });
           }}
         >
           {tr("もう一度読み取る", "Read again")}

@@ -610,6 +610,8 @@ Java の文字列をテキスト置換すると、式を定数として使う場
 
 停止中のコマンド処理で、選んだ参照と範囲のインスタンスフィールドまたは配列要素を JDI から取得します。展開時にオブジェクトを文字列化する方法は、処理の実行や副作用を対象 JVM に持ち込むため採用しません。JDI の `allFields()` で取得したインスタンスフィールドには宣言元の型を付け、継承によって隠れたフィールドも表示します。配列では `getValues(index, length)` で現在の範囲だけを取得します。[JDK 21 の ReferenceType](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ReferenceType.html) ・ [JDK 21 の ArrayReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ArrayReference.html)
 
+OpenJDK のリストは、対象の実クラスがブートストラップローダーの `java.base` に属し、必要なフィールドの宣言を照合できる場合に添字付きで表示します。`ArrayList` は `size` と内部配列の範囲を照合し、`ListN` は内部配列を読み、`List12` は `e1` と `ImmutableCollections.EMPTY` の参照を比較します。対象 JVM の `size()` や `get()` を呼び出すと、読み取りのために対象の処理を再開する必要があります。停止中に JDI から読める状態を表示するため、内部配列がまだ設定されていない `ArrayList` の復元途中などはフィールド表示を使います。[OpenJDK の ArrayList](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ArrayList.java) ・ [OpenJDK の ImmutableCollections](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ImmutableCollections.java) ・ [JDI の ObjectReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ObjectReference.html)
+
 同じオブジェクトはその停止の間だけ共通の参照番号を使います。例えば展開中にステップ操作が受理された場合は、待機中の展開を失効させ、次の停止で同じ参照番号が現れても前の応答を捨てます。IPC の受付と応答で実行 ID と停止 ID を照合し、ヘルパーとの応答は要求番号でも照合します。値を読み取り中に対象 JVM が応答しなくなると、ヘルパーは再開コマンドを処理できません。Grove はヘルパーの通知を待って再開を表示し、読み取りが 3 秒で終わらない場合は JVM を終了します。参照と展開結果はメモリーに置くため、旧版に戻すときはデバッガーを停止してアプリを終了すればデータ移行は不要です。
 
 ## Java 例外のソースを照合する
