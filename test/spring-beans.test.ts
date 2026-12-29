@@ -110,6 +110,338 @@ test.skipIf(noJdk)(
   },
 );
 
+test.skipIf(noJdk)(
+  "PreAuthorize の Bean 名からコンポーネントの宣言を開く",
+  async () => {
+    const source = `import org.springframework.security.access.prepost.PreAuthorize;
+class Consumer {
+  @PreAuthorize("@store.canRead()")
+  void find() {}
+}
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: store },
+      async (service, { id, cwd }, repository) => {
+        const { api } = service;
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("@store") + 2,
+        );
+        expect(result).toMatchObject({
+          kind: "matches",
+          reference: "store",
+          candidates: [
+            expect.objectContaining({
+              kind: "component",
+              path: candidatePath,
+              line: 2,
+              column: 1,
+              name: "store",
+              matchedBy: "name",
+            }),
+          ],
+        });
+        if (result.kind !== "matches") throw Error("候補がありません。");
+        const { path, line, column, version } = result.candidates[0];
+        const target = {
+          session: id,
+          path,
+          line,
+          column,
+          version,
+          javaSnapshot: result.javaSnapshot,
+        };
+        expect(await api.readWorktreeLocation(target)).toEqual({
+          content: store,
+        });
+        const other = await service.create(repository, "Other orders");
+        expect(
+          await api.readWorktreeLocation({ ...target, session: other.id }),
+        ).toBeUndefined();
+        await writeFile(
+          join(cwd, originPath),
+          source.replace("@store", "@another"),
+        );
+        expect(await api.readWorktreeLocation(target)).toBeUndefined();
+      },
+    );
+  },
+);
+
+const spelConsumer = String.raw`import org.springframework.security.access.prepost.PreAuthorize;
+class Consumer {
+  @org.springframework.security.access.prepost.PostAuthorize(value = "@'orders.audit'.canRead(returnObject)")
+  void readAudit() {}
+  @PreAuthorize("hasAuthority('ROLE_''@store') and @store.canRead()")
+  void checkRole() {}
+  @PreAuthorize("hasAuthority(\"ROLE_\"\"@store\") and @\"orders.audit\".canRead()")
+  void checkQuotedRole() {}
+  @PreAuthorize("@missing.canRead()")
+  void missing() {}
+  static class Local {
+    @interface PreAuthorize { String value(); }
+    @PreAuthorize("@store.canRead()")
+    void read() {}
+  }
+}
+`;
+const spelBeans = `import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
+@Configuration
+class Ports {
+  @Bean(name = {"auditPort", "orders.audit"}, autowireCandidate = false)
+  String audit() { return ""; }
+}
+@Component("orders.audit")
+class Audit {}
+`;
+
+test.skipIf(noJdk)(
+  "PostAuthorize の引用名を別名と明示した Bean 名の両方に照合する",
+  async () => {
+    const portsPath = `${root}/Ports.java`;
+    await withRepository(
+      {
+        [originPath]: spelConsumer,
+        [portsPath]: spelBeans,
+        "billing/src/main/java/OtherPorts.java": spelBeans,
+      },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          spelConsumer,
+          spelConsumer.indexOf("orders.audit"),
+        );
+        expect(result).toMatchObject({
+          kind: "matches",
+          reference: "orders.audit",
+          candidates: [
+            expect.objectContaining({
+              path: portsPath,
+              line: 6,
+              column: 3,
+              kind: "bean",
+              name: "auditPort",
+              aliases: ["orders.audit"],
+              matchedBy: "alias",
+            }),
+            expect.objectContaining({
+              path: portsPath,
+              line: 9,
+              column: 1,
+              kind: "component",
+              name: "orders.audit",
+              matchedBy: "name",
+            }),
+          ],
+        });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk).each([
+  ["単一引用符の中の @store", "''@store", 3, { kind: "no-injection" }],
+  [
+    "二重引用符の中の @store",
+    String.raw`\"\"@store`,
+    5,
+    { kind: "no-injection" },
+  ],
+  [
+    "SpEL 内の次の Bean 名",
+    "and @store",
+    6,
+    {
+      kind: "matches",
+      reference: "store",
+      candidates: [
+        expect.objectContaining({ name: "store", path: candidatePath }),
+      ],
+    },
+  ],
+  [
+    "Java でエスケープした二重引用符の Bean 名",
+    String.raw`@\"orders.audit\"`,
+    4,
+    {
+      kind: "matches",
+      reference: "orders.audit",
+      candidates: [
+        expect.objectContaining({ name: "auditPort", matchedBy: "alias" }),
+        expect.objectContaining({ name: "orders.audit", matchedBy: "name" }),
+      ],
+    },
+  ],
+  [
+    "探した名前の候補がない場合",
+    "@missing",
+    4,
+    {
+      kind: "matches",
+      reference: "missing",
+      candidates: [],
+    },
+  ],
+  ["独自の同名注釈", "@store.canRead()", 2, { kind: "no-injection" }],
+  ["コードのメソッド名", ".canRead(returnObject)", 4, { kind: "no-injection" }],
+])("%s のカーソル位置を照合する", async (_label, marker, index, expected) => {
+  await withRepository(
+    {
+      [originPath]: spelConsumer,
+      [candidatePath]: store,
+      [`${root}/Ports.java`]: spelBeans,
+    },
+    async ({ api }, { id }) => {
+      expect(
+        await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          spelConsumer,
+          spelConsumer.lastIndexOf(marker) + index,
+        ),
+      ).toMatchObject(expected);
+    },
+  );
+});
+
+test.skipIf(noJdk).each([
+  ["エスケープした @ と Bean 名", String.raw`"\100stor\145.canRead()"`, "145"],
+  [
+    "Unicode エスケープの後の Bean 名",
+    String.raw`"hasAuthority('\u0040admin') and @store.canRead()"`,
+    "@store",
+  ],
+  [
+    "テキストブロック",
+    `"""
+    hasAuthority("ROLE_@store") and
+      @store.canRead()
+    """`,
+    "@store.canRead",
+  ],
+  [
+    "行継続を含むテキストブロック",
+    `"""
+    @sto\\
+    re.canRead()
+    """`,
+    "re.canRead",
+  ],
+  ["SpEL の空白を挟んだ Bean 名", String.raw`"@ \tstore.canRead()"`, "store"],
+])(
+  "%s から元のカーソル位置で Bean 名を調べる",
+  async (_label, argument, marker) => {
+    const source =
+      `\ufeffimport org.springframework.security.access.prepost.PreAuthorize;
+class Consumer {
+  @PreAuthorize(${argument})
+  void read() {}
+}
+`.replaceAll("\n", "\r\n");
+    await withRepository(
+      { [originPath]: source, [candidatePath]: store },
+      async ({ api }, { id }) => {
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf(marker),
+          ),
+        ).toMatchObject({
+          kind: "matches",
+          reference: "store",
+          candidates: [
+            expect.objectContaining({ name: "store", path: candidatePath }),
+          ],
+        });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk).each([
+  ["存在しない注釈の属性", `invalid = "@store.canRead()"`, "@store"],
+  ["連結した文字列", `"@" + "store.canRead()"`, "store.canRead"],
+  ["参照名を持たない @", `"@"`, '@"'],
+  ["数字で始まる引用なしの参照名", `"@1store"`, "1store"],
+  ["演算子の名前に一致する引用なしの参照名", `"@gt"`, "@gt"],
+  ["閉じていない SpEL の文字列", `"'@store"`, "@store"],
+  ["閉じていない SpEL の引用名", `"@'store"`, "'store"],
+  ["空の SpEL の引用名", `"@''"`, "@''"],
+])("%s では Bean 名を確定しない", async (_label, argument, marker) => {
+  const source = `import org.springframework.security.access.prepost.PreAuthorize;
+class Consumer { @PreAuthorize(${argument}) void read() {} }
+`;
+  await withRepository(
+    { [originPath]: source, [candidatePath]: store },
+    async ({ api }, { id }) => {
+      expect(
+        await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf(marker),
+        ),
+      ).toEqual({ kind: "no-injection" });
+    },
+  );
+});
+
+test.skipIf(noJdk)(
+  "依存ライブラリーの型が未解決でも、同じモジュールで確認できた Bean 名を表示する",
+  async () => {
+    const source = `import org.springframework.security.access.prepost.PreAuthorize;
+class Consumer { @PreAuthorize("@policy.canRead()") void read() {} }
+`;
+    const declarations = `import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
+@Configuration
+class Policies {
+  @Bean ExternalPolicy policy() { return null; }
+  @Bean(name = UNKNOWN) ExternalPolicy invalid() { return null; }
+}
+@Component("policy")
+class LocalPolicy extends ExternalPolicy {}
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: declarations },
+      async ({ api }, { id }) => {
+        const result = await api.springBeanCandidates(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          source,
+          source.indexOf("@policy"),
+        );
+        expect(result).toMatchObject({
+          kind: "matches",
+          reference: "policy",
+          candidates: [
+            expect.objectContaining({ kind: "bean", line: 6, name: "policy" }),
+            expect.objectContaining({
+              kind: "component",
+              line: 9,
+              name: "policy",
+            }),
+          ],
+        });
+      },
+    );
+  },
+);
+
 const qualifiedConsumer = `import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
