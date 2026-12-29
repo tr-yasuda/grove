@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
+import { editorRequests } from "./fixtures/editorRequests.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const path = "report.ts";
@@ -17,6 +18,7 @@ test("選択した文の差分を確認し、編集中のファイルだけに�
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const repository = join(scratch, "repo");
   const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  const requests = editorRequests(service.api);
   try {
     await mkdir(repository);
     await writeFile(join(repository, path), original);
@@ -36,16 +38,7 @@ test("選択した文の差分を確認し、編集中のファイルだけに�
         page.setDefaultTimeout(8_000);
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
-        await page.exposeFunction(
-          "invoke",
-          (operation: string, ...args: unknown[]) => {
-            if (operation === "setDialogLanguage") return;
-            assert(Object.hasOwn(service.api, operation), operation);
-            const handler: unknown = Reflect.get(service.api, operation);
-            assert(typeof handler === "function", operation);
-            return Reflect.apply(handler, service.api, args) as unknown;
-          },
-        );
+        await page.exposeFunction("invoke", requests.invoke);
         await page.addInitScript(
           ({ id, path, locale }) => {
             localStorage.setItem("grove.locale", locale);
@@ -142,6 +135,7 @@ test("選択した文の差分を確認し、編集中のファイルだけに�
       await browser.close();
     }
   } finally {
+    await requests.drain();
     await service.shutdown();
     service.store.db.close();
     await rm(scratch, { recursive: true, force: true });
