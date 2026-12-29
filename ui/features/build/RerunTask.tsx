@@ -171,6 +171,14 @@ function RerunConfirmation({
                 </pre>
               </dd>
             </dl>
+            {preview.karma && (
+              <p>
+                {tr(
+                  "この再実行でも Karma の JUnit 結果を取り込みます。テスト名や失敗の詳細は一時保存します。",
+                  "This rerun also collects Karma JUnit results. Test names and failure details are held temporarily.",
+                )}
+              </p>
+            )}
             <p>
               {tr(
                 "ローカルユーザーの権限で実行します。フックやビルド定義も確認してください。",

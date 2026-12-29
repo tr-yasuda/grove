@@ -36,6 +36,7 @@ export function RunTasks({
   const [jobs, setJobs] = useState<Job[]>(),
     [selectedJob, setSelectedJob] = useState<Job>(),
     [modulePath, setModulePath] = useState(""),
+    [karma, setKarma] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     let current = true;
@@ -63,6 +64,7 @@ export function RunTasks({
   function select(job: Job) {
     setModulePath(job.modulePath ?? "");
     setSelectedJob(job);
+    setKarma(false);
   }
   return (
     <section className="dialog run-tasks max-w-[calc(100vw-1.5rem)]">
@@ -96,6 +98,7 @@ export function RunTasks({
             onChange={(event) => {
               setModulePath(event.target.value);
               setSelectedJob(undefined);
+              setKarma(false);
               setError("");
             }}
           >
@@ -172,13 +175,46 @@ export function RunTasks({
               "Runs locally with your user permissions. Only run trusted build files and hooks.",
             )}
           </p>
+          {selectedJob.script !== undefined && (
+            <div className="mb-3">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="m-0 size-4 flex-none p-0 accent-grove-green"
+                  checked={karma}
+                  onChange={(event) => setKarma(event.target.checked)}
+                />
+                {tr(
+                  "Karma の JUnit 結果を取り込む",
+                  "Collect Karma JUnit results",
+                )}
+              </label>
+              {karma && (
+                <p className="mb-0 text-xs text-grove-dim">
+                  {tr(
+                    "テスト名や失敗の詳細はメモリーに一時保存します。履歴には集計と結果の状態を残します。",
+                    "Test names and failure details are held temporarily in memory. The history keeps the totals and result status.",
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           <button
             className="primary"
             type="button"
             disabled={busy}
             onClick={async () => {
               try {
-                if (selectedJob.moduleVersion) {
+                if (karma) {
+                  if (selectedJob.moduleVersion)
+                    await call(
+                      "runKarmaTask",
+                      id,
+                      selectedJob.key,
+                      selectedJob.moduleVersion,
+                    );
+                  else await call("runKarmaTask", id, selectedJob.key);
+                } else if (selectedJob.moduleVersion) {
                   await call(
                     "runModuleTask",
                     id,

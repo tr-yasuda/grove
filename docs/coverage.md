@@ -18,7 +18,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
-| Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Karma                                         | 中核・部分対応 | [Karma の実行結果と失敗の詳細](karma-results.md)     |
 | Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

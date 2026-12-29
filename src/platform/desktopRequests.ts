@@ -736,6 +736,8 @@ const requestSchemas = {
   cancelFlywaySqlPreview: z.tuple([sessionId, z.uuid()]),
   jobs: sessionRequest,
   runModuleTask: z.tuple([sessionId, taskKeySchema, taskKeySchema]),
+  runKarmaTask: z.tuple([sessionId, taskKeySchema, taskKeySchema.optional()]),
+  karmaResult: z.tuple([sessionId, z.uuid()]),
   measureReviewCoverage: z.tuple([
     sessionId,
     checkoutPath,

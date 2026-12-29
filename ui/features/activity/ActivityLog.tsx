@@ -55,6 +55,23 @@ function LogText({ event }: { event: Entry }) {
     return <pre>{taskModuleTreeChangedMessage()}</pre>;
   if (kind === "taskModuleChanged" || kind === "taskRerunDefinitionChanged")
     return <pre>{taskDefinitionChangedMessage()}</pre>;
+  if (kind === "karmaTaskExited")
+    return (
+      <pre>
+        {tr(`タスクが失敗しました（${text}）`, `The task failed (${text}).`)}
+      </pre>
+    );
+  if (kind === "karmaReportRejected")
+    return (
+      <pre>
+        {tr(
+          "Karma の JUnit 結果を確認してください。",
+          "Check the Karma JUnit result.",
+        )}
+      </pre>
+    );
+  if (kind === "karmaTaskInterrupted")
+    return <pre>{tr("タスクを中断しました。", "The task was stopped.")}</pre>;
   if (kind === "decision") {
     const decision = /^(#\d+) (accept|decline|cancel)$/.exec(text);
     return (
@@ -109,6 +126,7 @@ function ActivityRowContent(
   activityEntry: Entry & {
     observed?: string;
     agent: string;
+    karmaDetailsRetained?: boolean;
     taskRerun?: TaskRerunControls;
   },
 ) {
@@ -116,7 +134,10 @@ function ActivityRowContent(
     activityEntry.kind === "taskRerunTreeChanged" ||
     activityEntry.kind === "taskRerunDefinitionChanged" ||
     activityEntry.kind === "taskModuleChanged" ||
-    activityEntry.kind === "taskModuleTreeChanged"
+    activityEntry.kind === "taskModuleTreeChanged" ||
+    activityEntry.kind === "karmaTaskExited" ||
+    activityEntry.kind === "karmaReportRejected" ||
+    activityEntry.kind === "karmaTaskInterrupted"
       ? "error"
       : activityEntry.kind;
   return (
@@ -142,6 +163,7 @@ function ActivityRowContent(
           result={activityEntry.jobResult}
           session={activityEntry.sid}
           observed={activityEntry.observed}
+          karmaDetailsRetained={activityEntry.karmaDetailsRetained}
         />
       ) : (
         <LogText event={activityEntry} />
@@ -166,6 +188,7 @@ const ActivityRow = memo(
     previous.agent === next.agent &&
     previous.observed === next.observed &&
     previous.taskRerun === next.taskRerun &&
+    previous.karmaDetailsRetained === next.karmaDetailsRetained &&
     !!previous.jobResult === !!next.jobResult,
 );
 
@@ -175,12 +198,14 @@ export const ActivityLog = memo(function ActivityLog({
   agent = "Codex",
   filter,
   observed,
+  karmaRunIds,
   taskRerun,
 }: {
   events: Entry[];
   agent?: string;
   filter: string;
   observed?: string;
+  karmaRunIds?: string[];
   taskRerun?: TaskRerunControls;
 }) {
   const visibleEntries: Entry[] = [];
@@ -195,20 +220,27 @@ export const ActivityLog = memo(function ActivityLog({
 
   return (
     <>
-      {visibleEntries.map((activityEntry) => (
-        <ActivityRow
-          agent={agent}
-          key={activityEntry.seq}
-          {...activityEntry}
-          observed={activityEntry.jobResult ? observed : undefined}
-          taskRerun={
-            activityEntry.jobResult?.taskKey &&
-            activityEntry.sid === taskRerun?.session
-              ? taskRerun
-              : undefined
-          }
-        />
-      ))}
+      {visibleEntries.map((activityEntry) => {
+        const karma = activityEntry.jobResult?.karma;
+        const runId = karma && "runId" in karma && karma.runId;
+        return (
+          <ActivityRow
+            agent={agent}
+            key={activityEntry.seq}
+            {...activityEntry}
+            observed={activityEntry.jobResult ? observed : undefined}
+            karmaDetailsRetained={
+              runId ? karmaRunIds?.includes(runId) : undefined
+            }
+            taskRerun={
+              activityEntry.jobResult?.taskKey &&
+              activityEntry.sid === taskRerun?.session
+                ? taskRerun
+                : undefined
+            }
+          />
+        );
+      })}
       {!visibleEntries.length && (
         <div className="hint">
           {filter === "Tools"

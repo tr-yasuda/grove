@@ -13,6 +13,7 @@ type TaskPreview = {
   tree: string;
   job: Job;
   confirmation?: string;
+  karma?: true;
 };
 
 export class GradleConfirmations {
@@ -70,7 +71,7 @@ export function confirmedTaskApi(
   run: (
     id: string,
     key: string,
-    startTree: string | { rerunTree: string },
+    startTree: string | { rerunTree: string; karma?: true },
     moduleVersion?: string,
     gradleDependency?: GradleDependencyQuery,
   ) => void,
@@ -81,6 +82,7 @@ export function confirmedTaskApi(
     return {
       key: result.taskKey,
       gradleDependency: result.gradleDependencies?.query,
+      karma: result.karma ? (true as const) : undefined,
     };
   }
 
@@ -121,9 +123,13 @@ export function confirmedTaskApi(
       run(id, preview.job.key, preview.tree, preview.job.moduleVersion, query);
     },
     previewTaskRerun: async (id: string, sequence: number) => {
-      const { key, gradleDependency } = taskFromHistory(id, sequence);
-      if (!gradleDependency)
-        return previewTask(id, (cwd) => findWorktreeJob(cwd, key));
+      const { key, gradleDependency, karma } = taskFromHistory(id, sequence);
+      if (!gradleDependency) {
+        const preview = await previewTask(id, (cwd) =>
+          findWorktreeJob(cwd, key),
+        );
+        return preview && karma ? { ...preview, karma } : preview;
+      }
       return gradleConfirmations.preview(
         id,
         gradleDependency,
@@ -159,7 +165,8 @@ export function confirmedTaskApi(
           preview.job.moduleVersion,
           query,
         );
-      } else run(id, key, { rerunTree: tree }, moduleVersion);
+      } else
+        run(id, key, { rerunTree: tree, karma: previous.karma }, moduleVersion);
     },
   };
 }

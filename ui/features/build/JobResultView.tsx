@@ -5,6 +5,7 @@ import { jobRevision } from "./jobRevision.ts";
 import { SourceLine } from "./SourceLine.tsx";
 import { TestFailureList } from "./TestFailureList.tsx";
 import { GradleDependencyReport } from "./GradleDependencyReport.tsx";
+import { KarmaTaskResult } from "./KarmaTaskResult.tsx";
 
 const SHORT_REVISION_LENGTH = 8;
 
@@ -12,10 +13,12 @@ export function JobResultView({
   result,
   session,
   observed,
+  karmaDetailsRetained,
 }: {
   result: JobResult;
   session: string;
   observed?: string;
+  karmaDetailsRetained?: boolean;
 }) {
   const [selected, setSelected] = useState<number>();
   const { command, revision, state, summary, locations } = result;
@@ -46,6 +49,13 @@ export function JobResultView({
           </small>
           <pre>{summary}</pre>
         </>
+      )}
+      {result.karma && (
+        <KarmaTaskResult
+          result={result.karma}
+          session={session}
+          retained={karmaDetailsRetained}
+        />
       )}
       {result.gradleDependencies && (
         <GradleDependencyReport report={result.gradleDependencies} />
