@@ -621,7 +621,7 @@ test("Jakarta REST は宣言ごとに選べ、同じパスの候補と必要な�
         method: "GET",
         path: "/catalog/{id}",
         declaration: "Catalog.plain",
-        produces: true,
+        produces: false,
         consumes: false,
         sharedRoute: true,
       },
@@ -642,7 +642,12 @@ test("Jakarta REST は宣言ごとに選べ、同じパスの候補と必要な�
   await user.click(opener(title));
   const area = panel(title);
   const select = await area.findByRole("combobox", { name: "エンドポイント" });
-  expect(operation("Catalog.plain · GET /catalog/{id}（2 行）")).toBeTruthy();
+  await user.selectOptions(
+    select,
+    operation("Catalog.plain · GET /catalog/{id}（2 行）"),
+  );
+  expect(area.getByText(/同じ HTTP メソッドとパス/)).toBeTruthy();
+  expect(area.getByText(/Accept.*Content-Type/)).toBeTruthy();
   await user.selectOptions(
     select,
     operation("Catalog.json · GET /catalog/{id}（3 行）"),
@@ -666,4 +671,117 @@ test("Jakarta REST は宣言ごとに選べ、同じパスの候補と必要な�
   expect(invoke.mock.calls).toEqual([
     ["jakartaRestEndpoints", expect.any(String), javaSource, "Orders.java"],
   ]);
+});
+
+test.each([
+  [
+    "OpenFeign",
+    "候補がない",
+    { kind: "endpoints", endpoints: [] },
+    /@FeignClient.*マッピング.*明示インポート.*パス/,
+  ],
+  [
+    "Jakarta REST",
+    "候補がない",
+    { kind: "endpoints", endpoints: [] },
+    /jakarta\.ws\.rs .*公開メソッド.*@Path.*\.http に直接記述/,
+  ],
+  [
+    "Jakarta REST",
+    "宣言が上限を超えた",
+    { kind: "tooMany" },
+    /宣言は 256 件まで/,
+  ],
+] as const)(
+  "%s で%sときは下書きの代わりに確認事項を表示する",
+  async (source, _, result, message) => {
+    attachEditor(javaSource);
+    invoke.mockResolvedValueOnce(result);
+    render(<SpringEditor />);
+    const title = `${source} の HTTP 下書き`;
+    await userEvent.setup().click(opener(title));
+    const area = panel(title);
+    const notice =
+      result.kind === "tooMany"
+        ? await area.findByRole("alert")
+        : await area.findByText(message);
+    expect(notice.textContent).toMatch(message);
+    expect(area.queryByRole("combobox")).toBeNull();
+    expect(area.queryByRole("button", { name: copyLabel })).toBeNull();
+  },
+);
+
+test("Jakarta REST の宣言を切り替えると選んだ宣言に対応するヘッダーだけを案内する", async () => {
+  attachEditor(javaSource);
+  invoke.mockResolvedValueOnce({
+    kind: "endpoints",
+    endpoints: [
+      {
+        line: 2,
+        declaration: "Orders.list",
+        method: "GET",
+        path: "/orders",
+        produces: true,
+        consumes: false,
+        sharedRoute: false,
+      },
+      {
+        line: 3,
+        declaration: "Orders.add",
+        method: "POST",
+        path: "/orders",
+        produces: false,
+        consumes: true,
+        sharedRoute: false,
+      },
+      {
+        line: 4,
+        declaration: "Orders.edit",
+        method: "PUT",
+        path: "/orders/{id}",
+        produces: true,
+        consumes: true,
+        sharedRoute: false,
+      },
+      {
+        line: 5,
+        declaration: "Orders.remove",
+        method: "DELETE",
+        path: "/orders/{id}",
+        produces: false,
+        consumes: false,
+        sharedRoute: false,
+      },
+    ],
+  });
+  render(<SpringEditor />);
+  const user = userEvent.setup();
+  const title = "Jakarta REST の HTTP 下書き";
+  await user.click(opener(title));
+  const area = panel(title);
+  const select = await area.findByRole("combobox", { name: "エンドポイント" });
+  await user.selectOptions(
+    select,
+    operation("Orders.list · GET /orders（2 行）"),
+  );
+  expect(area.getByText(/Accept \(@Produces\)/)).toBeTruthy();
+  expect(area.queryByText(/Content-Type|同じ HTTP メソッド/)).toBeNull();
+  await user.selectOptions(
+    select,
+    operation("Orders.add · POST /orders（3 行）"),
+  );
+  expect(area.getByText(/Content-Type \(@Consumes\)/)).toBeTruthy();
+  expect(area.queryByText(/Accept|同じ HTTP メソッド/)).toBeNull();
+  await user.selectOptions(
+    select,
+    operation("Orders.edit · PUT /orders/{id}（4 行）"),
+  );
+  expect(area.getByText(/Accept.*Content-Type/)).toBeTruthy();
+  expect(area.queryByText(/同じ HTTP メソッド/)).toBeNull();
+  await user.selectOptions(
+    select,
+    operation("Orders.remove · DELETE /orders/{id}（5 行）"),
+  );
+  expect(area.getByRole("textbox", { name: "パス id" })).toBeTruthy();
+  expect(area.queryByText(/Accept|Content-Type|同じ HTTP メソッド/)).toBeNull();
 });
