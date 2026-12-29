@@ -34,8 +34,8 @@ import {
   jpaSourceName,
   MAX_JPA_SOURCE_BYTES,
 } from "../modules/java/jpaDeclarations.ts";
+import { MAX_SPRING_HTTP_SOURCE_BYTES } from "../modules/java/springHttpSyntax.ts";
 import { MAX_KAFKA_SOURCE_BYTES } from "../modules/java/springKafkaTopics.ts";
-import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
   KOTLIN_PATTERN_MAX_QUERY_BYTES,
@@ -417,10 +417,16 @@ const requestSchemas = {
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
-    z.string().max(MAX_SPRING_MVC_SOURCE_BYTES),
+    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
     javaSourceName,
   ]),
   cancelSpringMvcEndpoints: z.tuple([z.uuid()]),
+  openFeignEndpoints: z.tuple([
+    z.uuid(),
+    z.string().max(MAX_SPRING_HTTP_SOURCE_BYTES),
+    javaSourceName,
+  ]),
+  cancelOpenFeignEndpoints: z.tuple([z.uuid()]),
   springKafkaTopics: z.tuple([
     sessionId,
     checkoutPath.refine((path) => path.endsWith(".java")),

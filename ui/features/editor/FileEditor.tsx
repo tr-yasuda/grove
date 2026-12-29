@@ -65,8 +65,8 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
+import { useSpringEndpoints } from "./SpringEndpoints.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
-import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
   symbolRenameLabel,
@@ -388,7 +388,7 @@ export function FileEditor(props: FileEditorProps) {
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
-  const springMvc = useSpringMvcEndpoints(
+  const springEndpoints = useSpringEndpoints(
     path,
     editable && !checkingDraft,
     editing,
@@ -1442,7 +1442,7 @@ export function FileEditor(props: FileEditorProps) {
                   editing={editing}
                 />
               )}
-            {springMvc.toolbar}
+            {springEndpoints.toolbar}
             {springKafka.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
@@ -1705,7 +1705,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
-      {springMvc.panel}
+      {springEndpoints.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
