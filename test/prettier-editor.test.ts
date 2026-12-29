@@ -402,45 +402,122 @@ export default { semi: true };
   });
 });
 
-test("導入した版の EditorConfig ルールで設定を解決し、作業ツリー外に遡らない", async () => {
+const editorConfigSource = "function answer(){\nreturn {value:42};\n}\n";
+
+async function installEditorConfigFixture(cwd: string) {
+  await installPrettierFixture(cwd);
+  await writeFile(
+    join(cwd, "..", ".editorconfig"),
+    "root = true\n[*]\nindent_style = tab\n",
+  );
+  const marker = join(cwd, "config-loaded");
+  await writeFile(
+    join(cwd, configName),
+    `import {writeFileSync} from "node:fs";
+    writeFileSync(${JSON.stringify(marker)}, "loaded");
+    export default {};`,
+  );
+  return marker;
+}
+
+test("作業ツリー外にある親の EditorConfig を整形に使わない", async () => {
   await inWorktree(async (service, { id, cwd }) => {
-    await installPrettierFixture(cwd);
-    const binary = join(cwd, "node_modules/prettier/bin/prettier.cjs");
-    const source = "function answer(){\nreturn {value:42};\n}\n";
-    await writeFile(
-      join(cwd, "..", ".editorconfig"),
-      "[*]\nindent_style = tab\n",
-    );
-    await writeFile(join(cwd, configName), "export default {};\n");
-    const defaultTarget = await prepare(service, id);
+    await installEditorConfigFixture(cwd);
+    const target = await prepare(service, id);
     assert.deepEqual(
-      await service.api.runPrettier(id, path, defaultTarget.token, source),
+      await service.api.runPrettier(id, path, target.token, editorConfigSource),
       {
         kind: "formatted",
         config: join(cwd, configName),
         text: "function answer() {\n  return { value: 42 };\n}\n",
       },
     );
-    for (const indentSize of ["0", "tab", "3"]) {
+  });
+});
+
+test.each(["0", "tab", "3"])(
+  "indent_size = %s の整形結果が導入した版の Prettier CLI と一致する",
+  async (indentSize) => {
+    await inWorktree(async (service, { id, cwd }) => {
+      const marker = await installEditorConfigFixture(cwd);
+      const binary = join(cwd, "node_modules/prettier/bin/prettier.cjs");
+      const before = await prepare(service, id);
       await writeFile(
         join(cwd, ".editorconfig"),
         `root = true\n[*]\nindent_style = space\nindent_size = ${indentSize}\nmax_line_length = ${indentSize === "3" ? "off" : "0"}\n`,
       );
+      assert.deepEqual(
+        await service.api.runPrettier(
+          id,
+          path,
+          before.token,
+          editorConfigSource,
+        ),
+        { kind: "changed" },
+      );
+      await assert.rejects(lstat(marker), { code: "ENOENT" });
+      const target = await prepare(service, id);
+      const result = await service.api.runPrettier(
+        id,
+        path,
+        target.token,
+        editorConfigSource,
+      );
+      assert.equal(await readFile(marker, "utf8"), "loaded");
       const expected = execFileSync(
         process.execPath,
         [binary, "--stdin-filepath", path],
-        { cwd, input: source, encoding: "utf8" },
-      );
-      const target = await prepare(service, id);
-      assert.deepEqual(
-        await service.api.runPrettier(id, path, target.token, source),
         {
-          kind: "formatted",
-          config: join(cwd, configName),
-          text: expected,
+          cwd,
+          input: editorConfigSource,
+          encoding: "utf8",
+          timeout: 3_000,
+          killSignal: "SIGKILL",
         },
       );
-    }
+      assert.deepEqual(result, {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: expected,
+      });
+    });
+  },
+);
+
+test("同じ作業ツリーで EditorConfig を上書きすると再確認後の整形に新しい字下げを使う", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    const marker = await installEditorConfigFixture(cwd);
+    const settings = join(cwd, ".editorconfig");
+    await writeFile(settings, "root = true\n[*]\nindent_style = tab\n");
+    const first = await prepare(service, id);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, first.token, editorConfigSource),
+      {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: "function answer() {\n\treturn { value: 42 };\n}\n",
+      },
+    );
+    await rm(marker);
+    const before = await prepare(service, id);
+    await writeFile(
+      settings,
+      "root = true\n[*]\nindent_style = space\nindent_size = 4\n",
+    );
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, before.token, editorConfigSource),
+      { kind: "changed" },
+    );
+    await assert.rejects(lstat(marker), { code: "ENOENT" });
+    const after = await prepare(service, id);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, after.token, editorConfigSource),
+      {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: "function answer() {\n    return { value: 42 };\n}\n",
+      },
+    );
   });
 });
 
