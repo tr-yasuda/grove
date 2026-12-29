@@ -101,7 +101,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
-import { usePrettierFormat } from "./PrettierFormat.tsx";
+import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
 import {
   FileHistory,
@@ -397,8 +397,9 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     !editable || !builtInStructure || checkingDraft || busy,
   );
-  const formatting = usePrettierFormat(props.session, path, editing, mixedOrCr);
+  const formatting = useFileFormatting(props.session, path, editing, mixedOrCr);
   const { clear: clearFormatting } = formatting;
+  const [shellFile, setShellFile] = useState(false);
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
@@ -526,6 +527,9 @@ export function FileEditor(props: FileEditorProps) {
       },
     });
     editing.current = pane;
+    const updateShellFile = () =>
+      setShellFile(supportsShfmt(path, model.getLineContent(1)));
+    updateShellFile();
     callbacks.current.setShellCheckModel(model);
     const bookmarks = trackLineBookmarks(model);
     trackedBookmarks.current = bookmarks;
@@ -676,6 +680,8 @@ export function FileEditor(props: FileEditorProps) {
             if (oldest !== undefined) editPositions.delete(oldest);
           }
         }
+        if (changes.some(({ range }) => range.startLineNumber === 1))
+          updateShellFile();
         callbacks.current.clearEslint();
         clearFormatting();
         callbacks.current.clearInspection(
@@ -1464,7 +1470,8 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               {!checkingDraft && (
                 <>
-                  {formatting.toolbar}
+                  {formatting.prettier}
+                  {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
                     {(lang === "javascript" || lang === "typescript") && (
                       <SurroundStatements
