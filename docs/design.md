@@ -55,6 +55,14 @@ JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13
 
 終了コード 0 は指摘なしと除外の両方で返るため、Grove の reporter が検査したファイルのパスを JSON で返し、実際に検査されたかを判定します。例えば `.jshintignore` のパターンが対象に一致した場合は、**問題** に対象外と表示します。終了コード 2 は有効な診断がある場合に受け付け、設定の診断は設定エラーとして表示します。本文を編集した後に結果が届いても、以前の版の指摘は表示しません。承認と診断はメモリーに保持します。旧版へ戻す場合は Grove を終了してから旧版を起動してください。[JSHint reporter](https://jshint.com/docs/reporters/)
 
+## Groovy と Gradle の本文を色分けする
+
+`.groovy` と `.gradle` は同じ Groovy の字句解析器で色分けします。Java の定義を使うと、Groovy の文字列補間とスラッシュで囲んだ文字列を判定できません。Monaco のトークンプロバイダーに、行末で開いている文字列、補間、括弧と直前のトークンを渡します。丸括弧や角括弧の中で Groovy が改行を文の区切りとして扱わない場合は、改行前のトークンを保持します。例えば `(42` の次の行に `/ 7)` が続くと、数値の直後のスラッシュを除算として扱います。[Monaco の TokensProvider](https://microsoft.github.io/monaco-editor/typedoc/interfaces/languages.TokensProvider.html) · [Groovy 3.0.25 の字句規則](https://github.com/apache/groovy/blob/GROOVY_3_0_25/src/antlr/GroovyLexer.g4)
+
+差分では Monaco が変更前と変更後の本文を別々のモデルで読み込みます。片側で文字列の閉じ記号が追加されても、もう片側の色はその版の本文から決まります。ファイルやセッションの保存形式の変更はなく、旧版に戻すには Grove を終了して旧版を起動します。
+
+Monaco の標準の上限と同じく、UTF-16 コード単位で20,000以上の行は字句解析を省きます。例えば、生成された長い行の末尾でコメントが閉じても、その行を走査しなければ終端を検出できません。次の行は状態を初期化して判定し、閉じたコメントの色が後続のコードに残るのを防ぎます。[Monaco の行長の上限](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IGlobalEditorOptions.html#maxtokenizationlinelength)
+
 ## Stylelint の設定と実行を照合する
 
 エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)
