@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  MAX_SPRING_HTTP_ENDPOINTS,
-  springHttpMethod,
-} from "./springHttpSyntax.ts";
+import { MAX_JAVA_HTTP_ENDPOINTS, javaHttpMethod } from "./javaHttpSyntax.ts";
 
 const parameterName = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$/;
 
@@ -21,7 +18,7 @@ const parameterField = z
 const endpointRow = z.tuple(
   [
     z.coerce.number().int().positive(),
-    springHttpMethod,
+    javaHttpMethod,
     z.union([z.literal(""), z.string().startsWith("/")]),
   ],
   parameterField,
@@ -29,7 +26,7 @@ const endpointRow = z.tuple(
 
 type OpenFeignEndpoint = {
   line: number;
-  method: z.infer<typeof springHttpMethod>;
+  method: z.infer<typeof javaHttpMethod>;
   path: string;
   parameters: z.output<typeof parameterField>[];
 };
@@ -41,7 +38,7 @@ export type OpenFeignResult =
 export function readOpenFeignResult(output: string): OpenFeignResult {
   const [status, ...rows] = output.replace(/\r?\n$/, "").split(/\r?\n/);
   if (status === "syntax" || status === "tooMany") return { kind: status };
-  if (status !== "endpoints" || rows.length > MAX_SPRING_HTTP_ENDPOINTS)
+  if (status !== "endpoints" || rows.length > MAX_JAVA_HTTP_ENDPOINTS)
     throw Error("OpenFeign の解析結果を読み取れませんでした。");
   return {
     kind: "endpoints",
@@ -66,12 +63,12 @@ class OpenFeignParser {
 
   private final CompilationUnitTree unit;
   private final SourcePositions positions;
-  private final SpringHttpSyntax syntax;
+  private final JavaHttpSyntax syntax;
 
   OpenFeignParser(CompilationUnitTree unit, SourcePositions positions) {
     this.unit = unit;
     this.positions = positions;
-    this.syntax = new SpringHttpSyntax(unit);
+    this.syntax = new JavaHttpSyntax(unit);
   }
 
   void printEndpoints() {
@@ -83,6 +80,7 @@ class OpenFeignParser {
         continue;
       var prefix = clientPrefix(client);
       if (prefix == null) continue;
+      var bodySyntax = syntax.inClassBody(client);
       for (var member : client.getMembers()) {
         if (!(member instanceof MethodTree method) || method.getBody() != null ||
             method.getReturnType() == null) continue;
@@ -90,9 +88,9 @@ class OpenFeignParser {
         if (flags.contains(javax.lang.model.element.Modifier.STATIC) ||
             flags.contains(javax.lang.model.element.Modifier.PRIVATE) ||
             flags.contains(javax.lang.model.element.Modifier.DEFAULT)) continue;
-        var mapping = methodMapping(method);
+        var mapping = methodMapping(method, bodySyntax);
         if (mapping == null) continue;
-        var parameters = parameters(method, mapping.path());
+        var parameters = parameters(method, mapping.path(), bodySyntax.inMethodSignature(method));
         if (parameters == null) continue;
         var position = positions.getStartPosition(unit, method.getReturnType());
         if (position < 0) continue;
@@ -103,7 +101,7 @@ class OpenFeignParser {
         for (var parameter : parameters)
           row.add(parameter.location() + ":" + parameter.name() + ":" + parameter.type());
         rows.add(row.toString());
-        if (rows.size() > ${MAX_SPRING_HTTP_ENDPOINTS}) {
+        if (rows.size() > ${MAX_JAVA_HTTP_ENDPOINTS}) {
           System.out.println("tooMany");
           return;
         }
@@ -114,7 +112,7 @@ class OpenFeignParser {
   }
 
   private String clientPrefix(ClassTree client) {
-    var annotations = annotationsExceptDeprecated(client.getModifiers());
+    var annotations = annotationsExceptDeprecated(client.getModifiers(), syntax);
     if (annotations.size() != 1 ||
         !syntax.typeName(annotations.get(0).getAnnotationType().toString()).equals(FEIGN_CLIENT))
       return null;
@@ -134,8 +132,8 @@ class OpenFeignParser {
     return path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
   }
 
-  private Mapping methodMapping(MethodTree method) {
-    var annotations = annotationsExceptDeprecated(method.getModifiers());
+  private static Mapping methodMapping(MethodTree method, JavaHttpSyntax syntax) {
+    var annotations = annotationsExceptDeprecated(method.getModifiers(), syntax);
     if (annotations.size() != 1) return null;
     var mapping = annotations.get(0);
     var type = syntax.typeName(mapping.getAnnotationType().toString());
@@ -144,7 +142,7 @@ class OpenFeignParser {
 
     String verb;
     if (type.equals(SpringHttpSyntax.SPRING + "RequestMapping")) {
-      verb = requestMappingVerb(attributes.remove("method"));
+      verb = requestMappingVerb(attributes.remove("method"), syntax);
     } else {
       if (!type.startsWith(SpringHttpSyntax.SPRING)) return null;
       verb = SpringHttpSyntax.SHORTCUTS.get(type.substring(SpringHttpSyntax.SPRING.length()));
@@ -165,7 +163,7 @@ class OpenFeignParser {
     return new Mapping(verb, encodedPath);
   }
 
-  private String requestMappingVerb(ExpressionTree expression) {
+  private static String requestMappingVerb(ExpressionTree expression, JavaHttpSyntax syntax) {
     if (expression == null) return "GET";
     var methods = SpringHttpSyntax.expressions(expression);
     if (methods.isEmpty()) return "GET";
@@ -175,10 +173,10 @@ class OpenFeignParser {
                .equals(SpringHttpSyntax.SPRING + "RequestMethod"))
       return null;
     var verb = method.getIdentifier().toString();
-    return SpringHttpSyntax.METHODS.contains(verb) ? verb : null;
+    return JavaHttpSyntax.METHODS.contains(verb) ? verb : null;
   }
 
-  private List<Parameter> parameters(MethodTree method, String path) {
+  private static List<Parameter> parameters(MethodTree method, String path, JavaHttpSyntax syntax) {
     var unboundVariables = new HashSet<String>();
     for (var segment : path.split("/"))
       if (segment.startsWith("{")) unboundVariables.add(segment.substring(1, segment.length() - 1));
@@ -201,14 +199,14 @@ class OpenFeignParser {
       if (!(expression instanceof LiteralTree literal) || !(literal.getValue() instanceof String name) ||
           !name.matches(${JSON.stringify(parameterName.source)}) || !declaredNames.add(name))
         return null;
-      var type = scalarType(declaration.getType());
+      var type = scalarType(declaration.getType(), syntax);
       if (type == null || (location.equals("path") && !unboundVariables.remove(name))) return null;
       result.add(new Parameter(location, name, type));
     }
     return unboundVariables.isEmpty() ? result : null;
   }
 
-  private String scalarType(Tree type) {
+  private static String scalarType(Tree type, JavaHttpSyntax syntax) {
     if (type instanceof PrimitiveTypeTree primitive) {
       return switch (primitive.getPrimitiveTypeKind()) {
         case BOOLEAN -> "boolean";
@@ -224,7 +222,8 @@ class OpenFeignParser {
     };
   }
 
-  private List<? extends AnnotationTree> annotationsExceptDeprecated(ModifiersTree declaration) {
+  private static List<? extends AnnotationTree> annotationsExceptDeprecated(ModifiersTree declaration,
+                                                                         JavaHttpSyntax syntax) {
     return declaration.getAnnotations().stream()
         .filter(annotation -> !syntax.typeName(annotation.getAnnotationType().toString(), "java.lang.")
                                      .equals("java.lang.Deprecated"))

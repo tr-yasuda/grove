@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "./editorStyles.ts";
 import {
   httpDraft,
+  JAKARTA_PATH_SEPARATOR,
   type RequestDraftParameter,
   type RequestDraftTarget,
 } from "./httpDraft.ts";
@@ -16,29 +17,41 @@ export type RequestDraftChoice = { label: string } & (
         parameters: readonly RequestDraftParameter[];
       };
       problem?: never;
+      note?: string;
       goToDeclaration?: () => void;
     }
-  | { problem: string; target?: never; goToDeclaration?: never }
+  | { problem: string; target?: never; note?: never; goToDeclaration?: never }
 );
 
 export function RequestDraftForm({
   choices,
   label,
   placeholder,
+  baseHint,
 }: {
   choices: readonly RequestDraftChoice[];
   label: string;
   placeholder: string;
+  baseHint?: string;
 }) {
   const [operationIndex, selectOperation] = useState("");
   const [base, setBase] = useState("");
   const [values, setValues] = useState<(string | undefined)[]>([]);
   const [copied, setCopied] = useState<{ draft: string; manual: boolean }>();
+  const baseHintId = useId();
   const output = useRef<HTMLTextAreaElement>(null);
   const choice = choices[Number.parseInt(operationIndex)];
   const target = choice?.target;
   const parameters = target?.parameters ?? [];
   const draft = target && httpDraft(target, base.trim(), values);
+  const jakartaRest = target?.expansion === "jakartaRest";
+  const hasPathSeparator =
+    jakartaRest &&
+    parameters.some(
+      (parameter, index) =>
+        parameter.location === "path" &&
+        JAKARTA_PATH_SEPARATOR.test(values[index] ?? ""),
+    );
 
   function changeValue(index: number, value: string | undefined) {
     setValues((current) =>
@@ -89,6 +102,7 @@ export function RequestDraftForm({
       {choice?.problem && (
         <p className="m-0 text-[#ffaaa2]">{choice.problem}</p>
       )}
+      {choice?.note && <p className="m-0">{choice.note}</p>}
       {choice?.goToDeclaration && (
         <button
           type="button"
@@ -99,19 +113,27 @@ export function RequestDraftForm({
         </button>
       )}
       {target && (
-        <label className="grid min-w-0 gap-1">
-          {tr("ローカルサーバー URL", "Local server URL")}
-          <input
-            className={`${field} font-mono`}
-            placeholder="http://127.0.0.1:3000"
-            value={base}
-            spellCheck={false}
-            onChange={(event) => {
-              setBase(event.currentTarget.value);
-              setCopied(undefined);
-            }}
-          />
-        </label>
+        <div className="grid min-w-0 gap-1">
+          <label className="grid min-w-0 gap-1">
+            {tr("ローカルサーバー URL", "Local server URL")}
+            <input
+              className={`${field} font-mono`}
+              placeholder="http://127.0.0.1:3000"
+              value={base}
+              spellCheck={false}
+              aria-describedby={baseHint ? baseHintId : undefined}
+              onChange={(event) => {
+                setBase(event.currentTarget.value);
+                setCopied(undefined);
+              }}
+            />
+          </label>
+          {baseHint && (
+            <p id={baseHintId} className="m-0">
+              {baseHint}
+            </p>
+          )}
+        </div>
       )}
       {target?.expansion === "openFeign" &&
         parameters.some((parameter) => parameter.location === "path") && (
@@ -179,10 +201,15 @@ export function RequestDraftForm({
         base.trim() &&
         !draft && (
           <p className="m-0 text-[#ffaaa2]">
-            {tr(
-              "http://localhost、http://127.0.0.1、http://[::1] のいずれかの URL と、パスやパラメーターの形式を確認してください。",
-              "Use http://localhost, http://127.0.0.1, or http://[::1], and check the path and parameter formats.",
-            )}
+            {hasPathSeparator
+              ? tr(
+                  "パス変数にはスラッシュを含められません。",
+                  "Path values cannot contain slashes.",
+                )
+              : tr(
+                  "http://localhost、http://127.0.0.1、http://[::1] のいずれかの URL と、パスやパラメーターの形式を確認してください。",
+                  "Use http://localhost, http://127.0.0.1, or http://[::1], and check the path and parameter formats.",
+                )}
           </p>
         )}
       {draft && (
@@ -190,7 +217,7 @@ export function RequestDraftForm({
           <label className="grid min-w-0 gap-1">
             {tr(".http 下書き", ".http draft")}
             <textarea
-              className={`${field} resize-none font-mono`}
+              className={`${field} resize-none font-mono ${jakartaRest ? "min-h-[4rem] max-h-[9rem] [field-sizing:content]" : ""}`}
               ref={output}
               readOnly
               rows={3}
