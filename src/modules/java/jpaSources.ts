@@ -30,6 +30,8 @@ export type JpaSource = {
   version: string;
 };
 
+type SourceMode = "jpa" | "java" | "cdi" | "hierarchy";
+
 type ProjectSources =
   | { kind: "sources"; sources: JpaSource[]; skipped: number }
   | { kind: "projectTooLarge" | "projectMissingDirectory" };
@@ -39,12 +41,12 @@ export function mainJavaRoot(path: string) {
   return root?.[2] === "main" ? root[1] : undefined;
 }
 
-export async function collectJpaSources(
+async function listProjectSourcePaths(
   cwd: string,
   { path: activePath, source, directory, mainJavaOnly }: JpaProjectRequest,
-  mode: "jpa" | "java" | "cdi" | "hierarchy",
+  mode: SourceMode,
   signal?: AbortSignal,
-): Promise<ProjectSources> {
+) {
   validatePath(activePath);
   if (directory !== undefined) {
     validatePath(directory);
@@ -54,29 +56,41 @@ export async function collectJpaSources(
       !stat?.isDirectory() ||
       (await realpath(target).catch(() => undefined)) !== target
     )
-      return { kind: "projectMissingDirectory" };
+      return undefined;
   }
   const scope = directory ? ["--", `${directory}/`] : [];
-  const files = new Set(
-    nulFields(
-      await git(
-        cwd,
-        [
-          "ls-files",
-          "--cached",
-          "--others",
-          "--exclude-standard",
-          "--deduplicate",
-          "-z",
-          ...scope,
-        ],
-        undefined,
-        undefined,
-        signal,
-      ),
+  const hierarchy = mode === "hierarchy";
+  const entries = nulFields(
+    await git(
+      cwd,
+      [
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        ...(hierarchy ? ["--deleted", "-t"] : ["--deduplicate"]),
+        "-z",
+        ...scope,
+      ],
+      undefined,
+      undefined,
+      signal,
     ),
   );
-  if (!directory || activePath.startsWith(`${directory}/`))
+  const files = new Set(
+    hierarchy ? entries.map((entry) => entry.slice(2)) : entries,
+  );
+  if (hierarchy) {
+    for (const entry of entries) {
+      if (entry.startsWith("R ")) files.delete(entry.slice(2));
+    }
+  }
+  if (
+    (!directory || activePath.startsWith(`${directory}/`)) &&
+    (!hierarchy ||
+      files.has(activePath) ||
+      (await lstat(resolve(cwd, activePath)).catch(() => undefined))?.isFile())
+  )
     files.add(activePath);
   let filePaths = [...files].sort().filter((path) => {
     const name = posix.basename(path);
@@ -91,7 +105,11 @@ export async function collectJpaSources(
       jpaSourceName.safeParse(name).success
     );
   });
-  if (mode !== "jpa" && filePaths.length > MAX_PROJECT_SOURCE_FILES) {
+  if (
+    mode !== "jpa" &&
+    !hierarchy &&
+    filePaths.length > MAX_PROJECT_SOURCE_FILES
+  ) {
     const deleted = new Set(
       nulFields(
         await git(
@@ -108,6 +126,40 @@ export async function collectJpaSources(
         (path === activePath && source !== undefined) || !deleted.has(path),
     );
   }
+  if (hierarchy && filePaths.length <= MAX_PROJECT_SOURCE_FILES) {
+    const candidates = new Set(filePaths);
+    for (const entry of entries) {
+      if (!entry.startsWith("S ")) continue;
+      const path = entry.slice(2);
+      if (!candidates.has(path)) continue;
+      signal?.throwIfAborted();
+      validatePath(path);
+      try {
+        await lstat(resolve(cwd, path));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          candidates.delete(path);
+        else throw error;
+      }
+    }
+    return [...candidates];
+  }
+  return filePaths;
+}
+
+export async function collectJpaSources(
+  cwd: string,
+  request: JpaProjectRequest,
+  mode: SourceMode,
+  signal?: AbortSignal,
+): Promise<ProjectSources> {
+  const { path: activePath, source } = request;
+  const filePaths = await listProjectSourcePaths(cwd, request, mode, signal);
+  if (!filePaths) return { kind: "projectMissingDirectory" };
   if (filePaths.length > MAX_PROJECT_SOURCE_FILES)
     return { kind: "projectTooLarge" };
 
@@ -183,17 +235,32 @@ export async function verifyJavaSourceSnapshot(
     (!directory || directory !== mainJavaRoot(path))
   )
     return false;
+  const request = {
+    path,
+    directory,
+    mainJavaOnly: savedMainSources || undefined,
+  } as const;
   const snapshot = await collectJpaSources(
     cwd,
-    { path, directory, mainJavaOnly: savedMainSources || undefined },
+    request,
     purpose === "cdi" || purpose === "hierarchy" ? purpose : "java",
   );
-  return (
-    snapshot.kind === "sources" &&
-    snapshot.skipped === 0 &&
+  if (
+    snapshot.kind !== "sources" ||
+    snapshot.skipped !== 0 ||
     javaSourceSnapshotVersion(
       snapshot.sources,
       savedMainSources ? session : undefined,
-    ) === version
+    ) !== version
+  )
+    return false;
+  if (purpose !== "hierarchy") return true;
+  // A Java source can be added between ls-files and the last file read.
+  const currentPaths = await listProjectSourcePaths(cwd, request, "hierarchy");
+  return (
+    currentPaths?.length === snapshot.sources.length &&
+    currentPaths.every(
+      (filePath, index) => filePath === snapshot.sources[index].path,
+    )
   );
 }

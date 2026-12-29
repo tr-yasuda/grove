@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import * as javaSources from "../src/modules/java/jpaSources.ts";
+import { fileTextVersion } from "../src/modules/editor/location.ts";
+import * as gitFiles from "../src/modules/git/files.ts";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { deferred } from "./deferred.ts";
 import { Service } from "../src/service.ts";
@@ -290,34 +292,66 @@ test.skipIf(noJdk)(
   },
 );
 
+test("保存内容と範囲の照合で解析できない場合は場所を返さない", async () => {
+  await withRepository(
+    { [paymentPath]: payment },
+    async ({ api }, { id, cwd }) => {
+      const search = (path: string, source: string) =>
+        api.javaHierarchy(id, path, crypto.randomUUID(), source, 0);
+      expect(await search("Payment.java", payment)).toEqual({
+        kind: "outsideRoot",
+      });
+      expect(
+        await search("missing/src/main/java/Payment.java", payment),
+      ).toEqual({ kind: "projectMissingDirectory" });
+      expect(await search(paymentPath, payment + " ")).toEqual({
+        kind: "sourceChanged",
+      });
+      expect(await search(paymentPath, "🍀".repeat(131_073))).toEqual({
+        kind: "tooLarge",
+      });
+      await writeFile(join(cwd, cardPath), " ".repeat(512 * 1024 + 1));
+      expect(await search(paymentPath, payment)).toEqual({
+        kind: "incomplete",
+      });
+    },
+  );
+});
+
 test.skipIf(noJdk)(
-  "型宣言の外や構文エラーがあるときは宣言位置を返さない",
+  "カーソルが型宣言の外にあるときは宣言位置を返さない",
   async () => {
     await withRepository(
       { [paymentPath]: payment },
-      async ({ api }, { id, cwd }) => {
-        const search = (path: string, source: string, offset = 0) =>
-          api.javaHierarchy(id, path, crypto.randomUUID(), source, offset);
-        expect(await search("Payment.java", payment)).toEqual({
-          kind: "outsideRoot",
-        });
+      async ({ api }, { id }) => {
         expect(
-          await search("missing/src/main/java/Payment.java", payment),
-        ).toEqual({ kind: "projectMissingDirectory" });
-        expect(await search(paymentPath, payment + " ")).toEqual({
-          kind: "sourceChanged",
-        });
-        expect(await search(paymentPath, "🍀".repeat(131_073))).toEqual({
-          kind: "tooLarge",
-        });
-        expect(await search(paymentPath, payment)).toEqual({ kind: "no-type" });
-        await writeFile(join(cwd, cardPath), " ".repeat(512 * 1024 + 1));
-        expect(await search(paymentPath, payment)).toEqual({
-          kind: "incomplete",
-        });
-        await writeFile(join(cwd, cardPath), "package example; class Card {\n");
+          await api.javaHierarchy(
+            id,
+            paymentPath,
+            crypto.randomUUID(),
+            payment,
+            0,
+          ),
+        ).toEqual({ kind: "no-type" });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "同じモジュールの Java に構文エラーがあるときは宣言位置を返さない",
+  async () => {
+    await withRepository(
+      { [paymentPath]: payment, [cardPath]: "package example; class Card {\n" },
+      async ({ api }, { id }) => {
         expect(
-          await search(paymentPath, payment, payment.indexOf("Payment")),
+          await api.javaHierarchy(
+            id,
+            paymentPath,
+            crypto.randomUUID(),
+            payment,
+            payment.indexOf("Payment"),
+          ),
         ).toEqual({ kind: "syntax" });
       },
     );
@@ -457,55 +491,102 @@ test.skipIf(noJdk).each([
   );
 });
 
-test.skipIf(noJdk)(
-  "宣言の照合中にセッションをアーカイブすると一致した版も開かない",
-  async () => {
-    await withRepository(
-      { [paymentPath]: payment },
-      async ({ api }, { id }) => {
-        const graph = await api.javaHierarchy(
+function paymentLocation(session: string) {
+  const version = fileTextVersion(payment);
+  return {
+    session,
+    path: paymentPath,
+    line: 1,
+    column: 18,
+    version,
+    javaSnapshot: {
+      path: paymentPath,
+      directory: root,
+      purpose: "hierarchy" as const,
+      version: javaSources.javaSourceSnapshotVersion(
+        [
+          {
+            path: paymentPath,
+            fileName: "Payment.java",
+            content: payment,
+            version,
+          },
+        ],
+        session,
+      ),
+    },
+  };
+}
+
+test("宣言の照合中にセッションをアーカイブすると一致した版も開かない", async () => {
+  await withRepository({ [paymentPath]: payment }, async ({ api }, { id }) => {
+    const location = paymentLocation(id);
+    const reached = deferred<boolean>();
+    const proceed = deferred<void>();
+    const verify = javaSources.verifyJavaSourceSnapshot;
+    const spy = vi
+      .spyOn(javaSources, "verifyJavaSourceSnapshot")
+      .mockImplementation(async (...args) => {
+        const matches = await verify(...args);
+        reached.resolve(matches);
+        await proceed.promise;
+        return matches;
+      });
+    const opening = api.readWorktreeLocation(location);
+    try {
+      expect(await reached.promise).toBe(true);
+      api.archive(id, true);
+      proceed.resolve();
+      expect(await opening).toBeUndefined();
+      expect(await api.readWorktreeLocation(location)).toBeUndefined();
+      expect(
+        await api.javaHierarchy(
           id,
           paymentPath,
           crypto.randomUUID(),
           payment,
-          payment.indexOf("Payment"),
-        );
-        if (graph.kind !== "hierarchy")
-          throw Error("型階層を解析できませんでした。");
-        const { path, line, column, version } =
-          graph.declarations[graph.center];
-        const location = {
-          session: id,
-          path,
-          line,
-          column,
-          version,
-          javaSnapshot: graph.javaSnapshot,
-        };
-        const reached = deferred<boolean>();
-        const proceed = deferred<void>();
-        const verify = javaSources.verifyJavaSourceSnapshot;
-        const spy = vi
-          .spyOn(javaSources, "verifyJavaSourceSnapshot")
-          .mockImplementation(async (...args) => {
-            const matches = await verify(...args);
-            reached.resolve(matches);
-            await proceed.promise;
-            return matches;
-          });
-        const opening = api.readWorktreeLocation(location);
-        try {
-          expect(await reached.promise).toBe(true);
-          api.archive(id, true);
-          proceed.resolve();
-          expect(await opening).toBeUndefined();
-          expect(await api.readWorktreeLocation(location)).toBeUndefined();
-        } finally {
-          proceed.resolve();
-          spy.mockRestore();
-          await opening;
-        }
-      },
-    );
-  },
-);
+          18,
+        ),
+      ).toEqual({ kind: "cancelled" });
+    } finally {
+      proceed.resolve();
+      spy.mockRestore();
+      await opening;
+    }
+  });
+});
+
+test("移動前に最終ソースを開く間に同名型が増えたら古い一覧で宣言を開かない", async () => {
+  await withRepository(
+    { [paymentPath]: payment, [cardPath]: "package example; class Card {}\n" },
+    async ({ api }, { id, cwd }) => {
+      execFileSync("git", ["update-index", "--skip-worktree", "--", cardPath], {
+        cwd,
+      });
+      await rm(join(cwd, cardPath));
+      const location = paymentLocation(id);
+      expect(await api.readWorktreeLocation(location)).toEqual({
+        content: payment,
+      });
+      const conflictPath = join(cwd, root, "example/Conflict.java");
+      const checked = gitFiles.checked;
+      const spy = vi
+        .spyOn(gitFiles, "checked")
+        .mockImplementation(async (...args) => {
+          const entry = await checked(...args);
+          if (args[1] === paymentPath)
+            await writeFile(
+              conflictPath,
+              "package example; interface Payment {}\n",
+            );
+          return entry;
+        });
+      try {
+        expect(await api.readWorktreeLocation(location)).toBeUndefined();
+        expect(spy).toHaveBeenCalledWith(cwd, paymentPath);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+});
