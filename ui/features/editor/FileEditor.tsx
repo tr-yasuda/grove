@@ -74,6 +74,7 @@ import {
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
+import { useSpringBeanCandidates } from "./SpringBeanCandidates.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
 import {
   SymbolRenameDialog,
@@ -411,6 +412,14 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft,
     editing,
+  );
+  const springBeans = useSpringBeanCandidates(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
   );
   const springKafka = useSpringKafkaTopics(
     props.session,
@@ -1341,6 +1350,9 @@ export function FileEditor(props: FileEditorProps) {
           {editable && (
             <>
               {symbols.toolbar}
+              <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入">
+                {springBeans.toolbar}
+              </FileAction>
               <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
                 {cdi.toolbar}
               </FileAction>
@@ -1947,6 +1959,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {javaHttpDrafts.panel}
+      {springBeans.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
