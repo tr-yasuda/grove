@@ -49,6 +49,8 @@ const englishDialogs = {
     "Could not verify that the Java process group exited.",
   "Vite のプロセスグループが終了したか確認できませんでした。":
     "Could not verify that the Vite process group exited.",
+  "Tomcat のプロセスと一時ファイルが片付いたか確認できませんでした。":
+    "Could not verify that Tomcat stopped and its temporary files were removed.",
   終了を再確認: "Check exit again",
   確認せずに終了: "Quit without verification",
 } as const;
