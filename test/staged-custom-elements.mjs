@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,7 +9,9 @@ const app = resolve(process.argv[2]);
 const { findCustomElementRegistrations } = await import(
   pathToFileURL(join(app, "out/modules/editor/customElementSearch.js")).href
 );
-const cwd = await mkdtemp(join(tmpdir(), "grove-staged-custom-elements-"));
+const cwd = await mkdtemp(
+  join(await realpath(tmpdir()), "grove-staged-custom-elements-"),
+);
 try {
   execFileSync("git", ["init", "-q"], { cwd });
   const source = "<x-card></x-card>";
