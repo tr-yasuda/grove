@@ -33,6 +33,7 @@ import { JpaInspections } from "./modules/java/jpaInspections.ts";
 import { JavaCodePatternChecks } from "./modules/java/javaCodePatternChecks.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { SpringHttpChecks } from "./modules/java/springHttpChecks.ts";
+import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
@@ -40,6 +41,7 @@ import { KubernetesPods } from "./modules/kubernetes/api.ts";
 import type { ApproveKubernetes } from "./modules/kubernetes/contracts.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
+import { KotlinCodePatternSearches } from "./modules/kotlin/codePatternSearches.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
 import { ProjectReplace } from "./modules/workspace/projectReplace.ts";
@@ -64,9 +66,11 @@ export class Service {
   private readonly lombok: LombokSources;
   private readonly jpa: JpaInspections;
   private readonly springHttp = new SpringHttpChecks();
+  private readonly springKafka: SpringKafkaTopics;
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
+  private readonly kotlinCodePatterns: KotlinCodePatternSearches;
   private readonly jfr: JfrInspections;
   private readonly kubernetes: KubernetesPods;
   private readonly prettier: PrettierFormats;
@@ -87,6 +91,7 @@ export class Service {
     this.tomcatWars = new TomcatWars(this.store);
     this.fxml = new FxmlInspections(this.store);
     this.jpa = new JpaInspections(this.store);
+    this.springKafka = new SpringKafkaTopics(this.store);
     this.lombok = new LombokSources(this.store);
     this.gitHistory = new GitHistoryReads(this.store);
     this.notify = notify;
@@ -147,6 +152,9 @@ export class Service {
     );
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
+    this.kotlinCodePatterns = new KotlinCodePatternSearches((id) =>
+      this.store.get(id),
+    );
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.kubernetes = new KubernetesPods(this.store, approveKubernetes);
     this.api = this.compose();
@@ -188,6 +196,9 @@ export class Service {
   cancelSpringHttpChecks() {
     this.springHttp.cancelAll();
   }
+  cancelSpringKafkaTopics() {
+    this.springKafka.cancelAll();
+  }
   cancelJavaCodePatternChecks() {
     this.javaCodePatterns.cancelAll();
   }
@@ -196,6 +207,7 @@ export class Service {
   }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
+    this.kotlinCodePatterns.cancelAll();
   }
   cancelKubernetesReads() {
     this.kubernetes.cancelAll();
@@ -250,6 +262,7 @@ export class Service {
       this.eslint.shutdown(),
       this.stylelint.shutdown(),
       this.kotlin.shutdown(),
+      this.kotlinCodePatterns.shutdown(),
       this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.nodeRuns.shutdown(),
@@ -257,6 +270,7 @@ export class Service {
       this.tomcatWars.shutdown(),
       this.lombok.shutdown(),
       this.springHttp.shutdown(),
+      this.springKafka.shutdown(),
       this.fxml.shutdown(),
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
@@ -344,11 +358,13 @@ export class Service {
       ...this.tomcatWars.api,
       ...this.lombok.api,
       ...this.springHttp.api,
+      ...this.springKafka.api,
       ...this.fxml.api,
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.javaCodePatterns.api,
       ...this.kotlin.api,
+      ...this.kotlinCodePatterns.api,
       ...this.jfr.api,
       ...this.kubernetes.api,
       ...this.prettier.api,

@@ -27,6 +27,7 @@ import {
   lintPath,
   savedLintSource,
 } from "./fixtures/editorEslint.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 async function fixture(context: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "grove-eslint-"));
@@ -403,7 +404,9 @@ test.skipIf(process.platform === "win32")(
       );
     await installEslintFixture(
       session.cwd,
-      cli('process.stdout.write("x".repeat(4 * 1024 * 1024 + 1));\n'),
+      cli(
+        `process.stdout.write("x".repeat(4 * 1024 * 1024 + 1)); ${waitForTermination}`,
+      ),
     );
     assert.deepEqual(await run("界".repeat(350_000)), { kind: "inputLimit" });
     assert.deepEqual(await run(lintDraft), { kind: "outputLimit" });

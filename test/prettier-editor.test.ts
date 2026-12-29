@@ -21,6 +21,7 @@ import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
 import { installPrettierFixture } from "./fixtures/editorPrettier.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 const path = "src/例.js";
 const saved = "\uFEFFconst saved = 1;\r\n";
@@ -315,7 +316,7 @@ test("整形処理が結果を返さず終了するか出力上限を超える�
     for (const [configuration, kind] of [
       ["process.exit(0); export default {};\n", "failed"],
       [
-        "process.stderr.write('x'.repeat(9 * 1024 * 1024)); export default {};\n",
+        `process.stderr.write('x'.repeat(9 * 1024 * 1024)); ${waitForTermination} export default {};`,
         "outputLimit",
       ],
     ]) {

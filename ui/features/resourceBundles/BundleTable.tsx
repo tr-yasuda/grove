@@ -87,7 +87,9 @@ function DefinitionLinks({
 export function BundleTable({
   rows,
   open,
+  baseOnly = false,
 }: {
+  baseOnly?: boolean;
   rows: BundleRow[];
   open: OpenBundleDefinition;
 }) {
@@ -101,7 +103,7 @@ export function BundleTable({
           <th scope="col" className="w-[34%] px-2 py-2">
             {tr("基準文", "Base text")}
           </th>
-          <th scope="col" className="px-2 py-2">
+          <th scope="col" className="px-2 py-2" hidden={baseOnly}>
             {tr("選んだロケール", "Selected locale")}
           </th>
         </tr>
@@ -152,7 +154,7 @@ export function BundleTable({
                     </div>
                   )}
                 </td>
-                <td className={cellClass}>
+                <td className={cellClass} hidden={baseOnly}>
                   {translationUnchanged && (
                     <div className="mb-1 text-amber-200">
                       {tr(

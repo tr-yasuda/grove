@@ -109,6 +109,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.tomcatWars.resetRequests();
     service.cancelLombokSources();
     service.cancelSpringHttpChecks();
+    service.cancelSpringKafkaTopics();
     service.cancelFxmlInspections();
     service.cancelJpaInspections();
     service.cancelJavaStructureChecks();

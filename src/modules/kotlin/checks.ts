@@ -1,6 +1,4 @@
-import { realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { basename } from "node:path";
 import type { Store } from "../../store.ts";
 import { checked } from "../git/files.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
@@ -10,17 +8,13 @@ import {
   KOTLIN_INPUT_MAX_BYTES,
   type KotlinResult,
 } from "./compiler.ts";
+import { kotlinTemporaryRoot } from "./toolProcess.ts";
 
 type Check = {
   requestId: string;
   controller: AbortController;
   result: Promise<KotlinResult>;
 };
-
-function isInCheckout(root: string, directory: string) {
-  const path = relative(root, directory);
-  return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
-}
 
 export class KotlinChecks {
   private readonly running = new Map<string, Check>();
@@ -63,13 +57,8 @@ export class KotlinChecks {
           return { kind: signal.aborted ? "cancelled" : "changed" };
         }
         try {
-          const temporaryRoot = await realpath(tmpdir()).catch(() => undefined);
-          if (
-            !temporaryRoot ||
-            isInCheckout(cwd, temporaryRoot) ||
-            isInCheckout(repo, temporaryRoot)
-          )
-            return { kind: "temporaryDirectory" };
+          const temporaryRoot = await kotlinTemporaryRoot(cwd, repo);
+          if (!temporaryRoot) return { kind: "temporaryDirectory" };
           return await compileBuffer(
             basename(path),
             text,
