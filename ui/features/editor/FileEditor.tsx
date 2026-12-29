@@ -1604,27 +1604,27 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {outline.notice}
       {checkingBookmarks && !checkingDraft && (
-        <>
-          <div className="border-b border-grove-line px-2 py-1 text-amber-300">
+        <div className="border-b border-grove-line px-2 py-1 text-amber-300">
+          <span>
             {tr(
               "読み込み前に編集すると、登録した行を追跡できないことがあります。",
               "Editing before bookmarks load can lose track of bookmarked lines.",
             )}
-            <button
-              className={editorAction}
-              type="button"
-              onClick={() => {
-                setSkipBookmarkWait(true);
-                draftStatus.current?.focus();
-              }}
-            >
-              {tr(
-                "ブックマークを待たずに編集",
-                "Edit without waiting for bookmarks",
-              )}
-            </button>
-          </div>
-        </>
+          </span>
+          <button
+            className={editorAction}
+            type="button"
+            onClick={() => {
+              setSkipBookmarkWait(true);
+              draftStatus.current?.focus();
+            }}
+          >
+            {tr(
+              "ブックマークを待たずに編集",
+              "Edit without waiting for bookmarks",
+            )}
+          </button>
+        </div>
       )}
 
       {editable &&
