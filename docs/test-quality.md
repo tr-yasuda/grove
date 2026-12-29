@@ -88,6 +88,12 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
 
+## Ktor のルートから HTTP リクエストを下書きする
+
+`GROVE_TEST_KOTLINC=1 pnpm exec vitest run test/ktor-routes.test.ts ui/features/editor/httpDraft.test.ts` では、Kotlin/JVM 2.4.21 と JDK 21 の解析結果を固定した本文位置と照合します。別名、引数内のラムダ、ルートの入れ子、末尾スラッシュと IgnoreTrailingSlash、固定ルートと変数の競合、無効なパス、制限を検査します。実サーバーとの照合には、依存を一時領域へ導入した Ktor 3.6.3 を使います。
+
+`pnpm run build` の後に `GROVE_TEST_KOTLINC=1 node --test test/ktor-http-draft.e2e.ts` を実行します。日英の Chromium で未保存の本文を編集し、古い解析結果の破棄、宣言への移動、競合時にコピーできないこと、マウント先を含む `.http` の明示送信を確かめます。`GROVE_KTOR_SCREENSHOTS` に既存のディレクトリーを指定すると、操作の検索、下書き、応答の画面を保存します。
+
 ## Karma のテスト結果を確かめる
 
 通常の試験では、今回の出力先と履歴の照合、失敗・中断・無効なレポート、終了コードが 0 のときのテスト失敗、詳細を別のセッションから読めないことを確かめます。実 Karma を使うブラウザー試験には、Grove と別の試験用ディレクトリーに導入した `karma@6.4.4`、`karma-chrome-launcher@3.2.0`、`karma-junit-reporter@2.0.1`、`karma-jasmine@5.1.0`、`jasmine-core@4.6.1` と Chromium が必要です。

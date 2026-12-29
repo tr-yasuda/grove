@@ -1,6 +1,5 @@
 import type { KotlinToolFailure } from "./toolProcess.ts";
 
-export const KOTLIN_PATTERN_MAX_SOURCE_BYTES = 1024 * 1024;
 export const KOTLIN_PATTERN_MAX_QUERY_BYTES = 8 * 1024;
 export const KOTLIN_PATTERN_MAX_MATCHES = 200;
 

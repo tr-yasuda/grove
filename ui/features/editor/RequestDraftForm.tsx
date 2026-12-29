@@ -49,7 +49,7 @@ export function RequestDraftForm({
   const draft = preview?.kind === "ready" ? preview.draft : undefined;
   const jakartaRest = target?.expansion === "jakartaRest";
   const hasPathSeparator =
-    jakartaRest &&
+    (jakartaRest || target?.expansion === "ktor") &&
     parameters.some(
       (parameter, index) =>
         parameter.location === "path" &&

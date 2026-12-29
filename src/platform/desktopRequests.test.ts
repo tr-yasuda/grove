@@ -486,6 +486,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "1",
     ],
     cancelKotlinCodePattern: ["invalid request ID"],
+    inspectKtorRoutes: [sessionId, "invalid request ID", "private source"],
+    cancelKtorRoutes: ["invalid request ID"],
     analyzeJfr: [sessionId, "../outside.jfr", "invalid request ID"],
     chooseJfr: [sessionId, "invalid request ID", "/outside.jfr"],
     cancelJfrAnalysis: [sessionId, "invalid request ID"],
