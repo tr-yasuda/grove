@@ -1,6 +1,3 @@
-import { once } from "node:events";
-import { Worker } from "node:worker_threads";
-import { deferred } from "./deferred.ts";
 import { execFileSync } from "node:child_process";
 import {
   mkdir,
@@ -12,15 +9,22 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { setImmediate, setTimeout } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import * as helmRender from "../src/modules/helm/render.ts";
 import * as helmResources from "../src/modules/helm/resources.ts";
+import * as helmReview from "../src/modules/helm/review.ts";
 import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const chart = "deploy/Chart.yaml";
 const template = "deploy/templates/settings.yaml";
+const sandboxTemplate = "/input/chart/templates/settings.yaml";
+const EXECUTABLE_PROBE_TIMEOUT_MS = 2_000;
+const CONCURRENT_READ_TIMEOUT_MS = 2_000;
 const request = {
   chart,
   namespace: "preview",
@@ -39,22 +43,67 @@ data:
 `;
 }
 
-const largeConfigMap = `${configMap("test-marker")}{{- range $i := until 45000 }}
+function renderedConfigMap(value: string) {
+  return configMap(value)
+    .replace("{{ .Release.Name }}", "review")
+    .replace("{{ .Release.Namespace }}", "preview");
+}
+
+function largeConfigMap(useRenderFixture: boolean) {
+  if (!useRenderFixture) {
+    return `${configMap("test-marker")}{{- range $i := until 45000 }}
   fixture-{{ $i }}: "same-payload"
 {{- end }}
 `;
+  }
+  return (
+    renderedConfigMap("test-marker") +
+    Array.from(
+      { length: 45_000 },
+      (_, index) => `  fixture-${index}: "same-payload"
+`,
+    ).join("")
+  );
+}
 
 function hasHelm() {
   if (process.platform !== "linux") return false;
   try {
-    execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
-    execFileSync("bwrap", ["--version"], { stdio: "ignore" });
+    const options = {
+      stdio: "ignore",
+      timeout: EXECUTABLE_PROBE_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    } as const;
+    execFileSync("helm", ["version", "--short"], options);
+    execFileSync("bwrap", ["--version"], options);
     return true;
   } catch {
     if (process.env.GROVE_TEST_HELM === "1")
-      throw Error("Helm と bubblewrap を PATH に入れてください。");
+      throw Error(
+        "Helm と bubblewrap のバージョンを確認できません。PATH と実行環境を確認してください。",
+      );
     return false;
   }
+}
+
+const hasRealHelm = hasHelm();
+
+const sandboxFixture = { helm: "/fixture/helm", bubblewrap: "/fixture/bwrap" };
+
+function stubSandboxLookup() {
+  return vi.spyOn(helmRender, "helmSandbox").mockResolvedValue(sandboxFixture);
+}
+
+// The fixture stores rendered YAML as a template so the real snapshot controls the renderer's reply.
+function stubRendererWithManifestFromSnapshot() {
+  stubSandboxLookup();
+  return vi
+    .spyOn(helmRender, "renderHelm")
+    .mockImplementation(async (_, files) => {
+      const input = files.find(({ path }) => path === sandboxTemplate);
+      if (!input) throw Error("試験用マニフェストがありません。");
+      return { kind: "rendered", manifest: input.bytes };
+    });
 }
 
 async function createChartSession(
@@ -109,7 +158,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.skipIf(!hasHelm())(
+it.skipIf(!hasRealHelm)(
   "実 Git と Helm で開始時と保存後を比較し値を返さずに ConfigMap の変更を示す",
   async () => {
     const { session, service, close } = await createChartSession();
@@ -142,7 +191,7 @@ it.skipIf(!hasHelm())(
   },
 );
 
-it.skipIf(!hasHelm())(
+it.skipIf(!hasRealHelm)(
   "同じ保存済み入力の再描画で生成値が変わると差分を確定しない",
   async () => {
     const { session, service, close } = await createChartSession();
@@ -164,8 +213,8 @@ it.skipIf(!hasHelm())(
   },
 );
 
-it.skipIf(!hasHelm())(
-  "値ファイルを指定順に両方の版へ適用し、作業ツリーだけにある値ファイルでは比較を止める",
+it.skipIf(!hasRealHelm)(
+  "値ファイルを指定順にセッション開始時と作業ツリーの両方へ適用する",
   async () => {
     const { session, service, close } = await createChartSession(
       configMap("{{ .Values.password | quote }}"),
@@ -202,41 +251,19 @@ it.skipIf(!hasHelm())(
         kind: "compared",
         resources: [],
       });
-
-      await writeFile(
-        join(session.cwd, "only-current.yaml"),
-        "password: ignores",
-      );
-      expect(await compare(["only-current.yaml"])).toEqual({
-        kind: "valuesMissing",
-        side: "base",
-      });
-      await rm(join(session.cwd, "override.yaml"));
-      expect(await compare(["override.yaml"])).toEqual({
-        kind: "valuesMissing",
-        side: "workspace",
-      });
     } finally {
       await close();
     }
   },
 );
 
-it.skipIf(!hasHelm())(
-  "リンクを読み込まず、Helm の生エラーや不足依存の値を表示に渡さない",
+it.skipIf(!hasRealHelm)(
+  "Helm の生エラーや不足依存の値を表示に渡さない",
   async () => {
     const { session, service, close } = await createChartSession();
     try {
       const compare = () =>
         service.api.compareHelmChart(session.id, crypto.randomUUID(), request);
-      const target = join(session.cwd, "deploy", "outside.yaml");
-      await symlink(join(session.repo, "override.yaml"), target);
-      expect(await compare()).toEqual({
-        kind: "unsafeInput",
-        side: "workspace",
-      });
-      await rm(target);
-
       await writeFile(
         join(session.cwd, template),
         configMap('{{ fail "sensitive-render-message" }}'),
@@ -267,7 +294,7 @@ dependencies:
   },
 );
 
-it.skipIf(!hasHelm())(
+it.skipIf(!hasRealHelm)(
   "中止の対象を要求 ID で限定し、同じセッションで再試行する",
   async () => {
     const { session, service, close } = await createChartSession();
@@ -324,7 +351,7 @@ it("信頼できる Helm を見つけられない場合に比較を実行しな�
   }
 });
 
-it.skipIf(!hasHelm())(
+it.skipIf(!hasRealHelm)(
   "起動済みの隔離プロセスを停止し、出力上限を超えた描画を比較用に返さない",
   async () => {
     const sandbox = await helmRender.helmSandbox([]);
@@ -378,27 +405,13 @@ it.skipIf(!hasHelm())(
   15_000,
 );
 
-it.skipIf(!hasHelm())(
-  "Chart.yaml が欠けた版と、識別情報が重複する描画を区別する",
+it.skipIf(!hasRealHelm)(
+  "識別情報が重複する描画とリソース名がない描画を区別する",
   async () => {
     const { session, service, close } = await createChartSession();
     try {
-      const compare = (chartPath = chart) =>
-        service.api.compareHelmChart(session.id, crypto.randomUUID(), {
-          ...request,
-          chart: chartPath,
-        });
-      expect(await compare("unknown/Chart.yaml")).toEqual({
-        kind: "chartMissing",
-        side: "base",
-      });
-      const target = join(session.cwd, chart);
-      await rm(target);
-      expect(await compare()).toEqual({
-        kind: "chartMissing",
-        side: "workspace",
-      });
-      await writeFile(target, "apiVersion: v2\nname: sample\nversion: 0.1.0\n");
+      const compare = () =>
+        service.api.compareHelmChart(session.id, crypto.randomUUID(), request);
       const resource = configMap("identical-identity");
       await writeFile(
         join(session.cwd, template),
@@ -422,209 +435,369 @@ it.skipIf(!hasHelm())(
   },
 );
 
-it.skipIf(!hasHelm())(
-  "入力ファイルが上限を超えた場合は一部のファイルで比較しない",
-  async () => {
-    const { session, service, close } = await createChartSession();
-    try {
-      const assets = join(session.cwd, "deploy", "assets");
+it.each([
+  {
+    name: "開始コミットに Chart.yaml がない",
+    configure: async () => ({ ...request, chart: "unknown/Chart.yaml" }),
+    result: { kind: "chartMissing", side: "base" },
+  },
+  {
+    name: "作業ツリーに Chart.yaml がない",
+    configure: async (cwd: string) => {
+      await rm(join(cwd, chart));
+      return request;
+    },
+    result: { kind: "chartMissing", side: "workspace" },
+  },
+  {
+    name: "指定した値ファイルが作業ツリーにしかない",
+    configure: async (cwd: string) => {
+      await writeFile(join(cwd, "only-current.yaml"), "password: fixture");
+      return { ...request, values: ["only-current.yaml"] };
+    },
+    result: { kind: "valuesMissing", side: "base" },
+  },
+  {
+    name: "指定した値ファイルが開始コミットにしかない",
+    configure: async (cwd: string) => {
+      await rm(join(cwd, "override.yaml"));
+      return { ...request, values: ["override.yaml"] };
+    },
+    result: { kind: "valuesMissing", side: "workspace" },
+  },
+  {
+    name: "作業ツリーのチャートにリンクがある",
+    configure: async (cwd: string, repo: string) => {
+      await symlink(
+        join(repo, "override.yaml"),
+        join(cwd, "deploy", "outside.yaml"),
+      );
+      return request;
+    },
+    result: { kind: "unsafeInput", side: "workspace" },
+  },
+  {
+    name: "作業ツリーのチャートのファイル数が上限を超える",
+    configure: async (cwd: string) => {
+      const assets = join(cwd, "deploy", "assets");
       await mkdir(assets);
       for (let index = 0; index < 257; index++)
         await writeFile(join(assets, `file-${index}`), "fixture");
-      expect(
-        await service.api.compareHelmChart(
-          session.id,
-          crypto.randomUUID(),
-          request,
-        ),
-      ).toEqual({ kind: "limited" });
-    } finally {
-      await close();
-    }
+      return request;
+    },
+    result: { kind: "limited" },
   },
-);
+])("$name 場合は描画せず比較を止める", async ({ configure, result }) => {
+  const { session, service, close } = await createChartSession();
+  try {
+    const input = await configure(session.cwd, session.repo);
+    stubSandboxLookup();
+    const render = vi.spyOn(helmRender, "renderHelm");
+    expect(
+      await service.api.compareHelmChart(
+        session.id,
+        crypto.randomUUID(),
+        input,
+      ),
+    ).toEqual(result);
+    expect(render).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
 
-it.skipIf(!hasHelm())(
-  "同じ作業ツリーへの保存と比較を受付順に実行する",
-  async () => {
-    const { session, service, close } = await createChartSession();
-    try {
-      const compare = () =>
-        service.api.compareHelmChart(session.id, crypto.randomUUID(), request);
-      const beforeSave = compare();
-      const save = withWorktreeLock(session.cwd, () =>
-        writeFile(join(session.cwd, template), configMap("saved-test-change")),
-      );
-      expect(await beforeSave).toEqual({ kind: "compared", resources: [] });
-      await save;
-      expect(await compare()).toMatchObject({
-        kind: "compared",
-        resources: [{ change: "changed", name: "review-settings" }],
-      });
-    } finally {
-      await close();
-    }
-  },
-);
+it("同じ作業ツリーへの保存と比較を受付順に実行する", async () => {
+  const { session, service, close } = await createChartSession(
+    renderedConfigMap("base-test-secret"),
+  );
+  try {
+    stubRendererWithManifestFromSnapshot();
+    const compare = () =>
+      service.api.compareHelmChart(session.id, crypto.randomUUID(), request);
+    const beforeSave = compare();
+    const save = withWorktreeLock(session.cwd, () =>
+      writeFile(
+        join(session.cwd, template),
+        renderedConfigMap("saved-test-change"),
+      ),
+    );
+    expect(await beforeSave).toEqual({ kind: "compared", resources: [] });
+    await save;
+    expect(await compare()).toEqual({
+      kind: "compared",
+      resources: [
+        {
+          change: "changed",
+          group: "",
+          kind: "ConfigMap",
+          namespace: "preview",
+          name: "review-settings",
+        },
+      ],
+    });
+  } finally {
+    await close();
+  }
+});
 
-it.skipIf(!hasHelm())(
-  "Helm が除外するディレクトリーを両方の版で採取・出力上限に数えない",
-  async () => {
-    const { session, service, close } = await createChartSession(
-      undefined,
-      async (repository) => {
-        const cache = join(repository, "deploy", ".cache");
-        await mkdir(cache);
-        await writeFile(join(repository, "deploy", ".helmignore"), ".cache/\n");
-        for (let index = 0; index < 257; index++)
-          await writeFile(join(cache, `file-${index}`), "fixture");
-        await symlink(
-          join(repository, "override.yaml"),
-          join(cache, "outside"),
-        );
+it("描画中に別ファイルを読み込めて、終了時は描画の終了を待つ", async () => {
+  const helmStopped = vi.fn();
+  const createReview = helmReview.helmReviewApi;
+  vi.spyOn(helmReview, "helmReviewApi").mockImplementation((...args) => {
+    const review = createReview(...args);
+    return {
+      ...review,
+      async shutdown() {
+        await review.shutdown();
+        helmStopped();
+      },
+    };
+  });
+  const { session, service, close } = await createChartSession();
+  const renderStarted = deferred<AbortSignal>();
+  const readDeadline = new AbortController();
+  let reading: Promise<string> | undefined;
+  const renderFinished = deferred<{ kind: "cancelled" }>();
+  try {
+    stubSandboxLookup();
+    vi.spyOn(helmRender, "renderHelm").mockImplementation(
+      async (_, _files, _request, signal) => {
+        renderStarted.resolve(signal);
+        return renderFinished.promise;
       },
     );
-    try {
-      await writeFile(
-        join(session.cwd, "deploy", ".cache", "new-file"),
-        "fixture",
-      );
-      expect(
-        await service.api.compareHelmChart(
-          session.id,
-          crypto.randomUUID(),
-          request,
-        ),
-      ).toEqual({ kind: "compared", resources: [] });
-    } finally {
-      await close();
-    }
-  },
-);
+    const compare = () =>
+      service.api.compareHelmChart(session.id, crypto.randomUUID(), request);
+    const pending = compare();
+    const signal = await Promise.race([
+      renderStarted.promise,
+      pending.then(({ kind }) => {
+        throw Error(`描画の開始前に比較が終了しました (${kind})。`);
+      }),
+    ]);
+    reading = service.api.read(session.id, "primary.yaml");
+    const content = await Promise.race([
+      reading,
+      setTimeout(CONCURRENT_READ_TIMEOUT_MS, undefined, {
+        signal: readDeadline.signal,
+        ref: false,
+      }).then(() => {
+        throw Error("描画の完了を待たずにファイルを読み込めませんでした。");
+      }),
+    ]);
+    readDeadline.abort();
+    expect(content).toBe("password: primary-marker\n");
 
-it.skipIf(!hasHelm())(
-  "大きい Helm 出力を比較してもサービスのスレッドで YAML を解析しない",
-  async () => {
-    const { session, service, close } = await createChartSession();
-    try {
-      const parserInService = vi.spyOn(helmResources, "helmResources");
-      await writeFile(join(session.cwd, template), largeConfigMap);
-      expect(
-        await service.api.compareHelmChart(
-          session.id,
-          crypto.randomUUID(),
-          request,
-        ),
-      ).toEqual({
-        kind: "compared",
-        resources: [
-          {
-            change: "changed",
-            group: "",
-            kind: "ConfigMap",
-            namespace: "preview",
-            name: "review-settings",
-          },
-        ],
-      });
-      expect(parserInService.mock.calls.length).toBe(0);
-    } finally {
-      await close();
-    }
-  },
-  15_000,
-);
+    const serviceStopped = vi.fn();
+    const shutdown = service.shutdown().then(serviceStopped);
+    expect(signal.aborted).toBe(true);
+    expect(await compare()).toEqual({ kind: "unavailable" });
+    await setImmediate();
+    expect(helmStopped).not.toHaveBeenCalled();
+    expect(serviceStopped).not.toHaveBeenCalled();
 
-it.skipIf(!hasHelm())(
-  "重いマニフェストの解析中も別ファイルを読めて、中止するとワーカーが終了する",
-  async () => {
-    const { session, service, close } = await createChartSession();
-    try {
-      await writeFile(join(session.cwd, template), largeConfigMap);
-      const workerReady = deferred<Worker>();
-      const emit = Worker.prototype.emit;
-      vi.spyOn(Worker.prototype, "emit").mockImplementation(function (
-        this: Worker,
-        event,
-        ...args
-      ) {
-        if (event === "online") workerReady.resolve(this);
-        return emit.call(this, event, ...args);
-      });
-      const requestId = crypto.randomUUID();
-      let settled = false;
-      const comparison = service.api
-        .compareHelmChart(session.id, requestId, request)
-        .finally(() => {
-          settled = true;
-        });
-      const worker = await workerReady.promise;
-      const stopped = once(worker, "exit");
-      expect(await service.api.read(session.id, "primary.yaml")).toBe(
-        "password: primary-marker\n",
-      );
-      expect(settled).toBe(false);
-      await service.api.cancelHelmChartComparison(session.id, requestId);
-      expect(await comparison).toEqual({ kind: "cancelled" });
-      await stopped;
-      await writeFile(join(session.cwd, template), configMap("after-stop"));
-      expect(
-        await service.api.compareHelmChart(
-          session.id,
-          crypto.randomUUID(),
-          request,
-        ),
-      ).toMatchObject({
-        kind: "compared",
-        resources: [{ name: "review-settings" }],
-      });
-    } finally {
-      await close();
-    }
-  },
-  15_000,
-);
+    renderFinished.resolve({ kind: "cancelled" });
+    await shutdown;
+    expect(helmStopped).toHaveBeenCalledOnce();
+    expect(serviceStopped).toHaveBeenCalledOnce();
+    expect(await pending).toEqual({ kind: "cancelled" });
+  } finally {
+    readDeadline.abort();
+    renderFinished.resolve({ kind: "cancelled" });
+    if (reading) await Promise.allSettled([reading]);
+    await close();
+  }
+});
 
-it.skipIf(!hasHelm())(
-  "所有権の確認後に同じコミットを持つ別 checkout に入れ替わった場合は描画しない",
-  async () => {
-    const { session, service, close } = await createChartSession();
-    const replacement = await mkdtemp(
-      join(dirname(session.cwd), "helm-replacement-"),
-    );
-    const foreign = join(replacement, "other-repository");
-    const parked = join(replacement, "owned-worktree");
-    let ownedMoved = false;
-    let foreignMoved = false;
-    try {
-      execFileSync("git", ["clone", "--local", "-q", session.repo, foreign], {
-        stdio: "ignore",
-      });
-      await writeFile(join(foreign, template), configMap("foreign-fixture"));
-      const lookup = helmRender.helmSandbox;
-      vi.spyOn(helmRender, "helmSandbox").mockImplementationOnce(
-        async (excluded) => {
-          const sandbox = await lookup(excluded);
-          await rename(session.cwd, parked);
-          ownedMoved = true;
-          await rename(foreign, session.cwd);
-          foreignMoved = true;
-          return sandbox;
+describe.each([
+  { renderer: "描画済みマニフェストを使う", useRenderFixture: true },
+  { renderer: "実 Helm で描画する", useRenderFixture: false },
+])("$renderer", ({ useRenderFixture }) => {
+  const makeConfigMap = useRenderFixture ? renderedConfigMap : configMap;
+  it.skipIf(!useRenderFixture && !hasRealHelm)(
+    "Helm が除外するディレクトリーを両方の版で採取・出力上限に数えない",
+    async () => {
+      const { session, service, close } = await createChartSession(
+        makeConfigMap("base-test-secret"),
+        async (repository) => {
+          const cache = join(repository, "deploy", ".cache");
+          await mkdir(cache);
+          await writeFile(
+            join(repository, "deploy", ".helmignore"),
+            ".cache/\n",
+          );
+          for (let index = 0; index < 257; index++)
+            await writeFile(join(cache, `file-${index}`), "fixture");
+          await symlink(
+            join(repository, "override.yaml"),
+            join(cache, "outside"),
+          );
         },
       );
-      const rendered = vi.spyOn(helmRender, "renderHelm");
-      expect(
-        await service.api.compareHelmChart(
+      try {
+        const render = useRenderFixture
+          ? stubRendererWithManifestFromSnapshot()
+          : vi.spyOn(helmRender, "renderHelm");
+        await writeFile(
+          join(session.cwd, "deploy", ".cache", "new-file"),
+          "fixture",
+        );
+        expect(
+          await service.api.compareHelmChart(
+            session.id,
+            crypto.randomUUID(),
+            request,
+          ),
+        ).toEqual({ kind: "compared", resources: [] });
+        expect(render).toHaveBeenCalledTimes(4);
+        for (const [, files] of render.mock.calls) {
+          expect(files.map(({ path }) => path).sort()).toEqual([
+            "/input/chart/.helmignore",
+            "/input/chart/Chart.yaml",
+            sandboxTemplate,
+          ]);
+        }
+      } finally {
+        await close();
+      }
+    },
+  );
+
+  it.skipIf(!useRenderFixture && !hasRealHelm)(
+    "大きい Helm 出力を比較してもサービスのスレッドで YAML を解析しない",
+    async () => {
+      const { session, service, close } = await createChartSession(
+        makeConfigMap("base-test-secret"),
+      );
+      try {
+        if (useRenderFixture) stubRendererWithManifestFromSnapshot();
+        const parserInService = vi.spyOn(helmResources, "helmResources");
+        await writeFile(
+          join(session.cwd, template),
+          largeConfigMap(useRenderFixture),
+        );
+        expect(
+          await service.api.compareHelmChart(
+            session.id,
+            crypto.randomUUID(),
+            request,
+          ),
+        ).toEqual({
+          kind: "compared",
+          resources: [
+            {
+              change: "changed",
+              group: "",
+              kind: "ConfigMap",
+              namespace: "preview",
+              name: "review-settings",
+            },
+          ],
+        });
+        expect(parserInService.mock.calls.length).toBe(0);
+      } finally {
+        await close();
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(!useRenderFixture && !hasRealHelm)(
+    "重いマニフェストの比較を中止するとワーカーが終了し、再試行できる",
+    async () => {
+      const { session, service, close } = await createChartSession(
+        makeConfigMap("base-test-secret"),
+      );
+      try {
+        if (useRenderFixture) stubRendererWithManifestFromSnapshot();
+        await writeFile(
+          join(session.cwd, template),
+          largeConfigMap(useRenderFixture),
+        );
+        const workerReady = deferred<Worker>();
+        const emit = Worker.prototype.emit;
+        vi.spyOn(Worker.prototype, "emit").mockImplementation(function (
+          this: Worker,
+          event,
+          ...args
+        ) {
+          if (event === "online") workerReady.resolve(this);
+          return emit.call(this, event, ...args);
+        });
+        const requestId = crypto.randomUUID();
+        const comparison = service.api.compareHelmChart(
           session.id,
-          crypto.randomUUID(),
+          requestId,
           request,
-        ),
-      ).toEqual({ kind: "inputsChanged", side: "workspace" });
-      expect(rendered).not.toHaveBeenCalled();
-    } finally {
-      if (foreignMoved) await rename(session.cwd, foreign);
-      if (ownedMoved) await rename(parked, session.cwd);
-      await close();
-    }
-  },
-);
+        );
+        const worker = await Promise.race([
+          workerReady.promise,
+          comparison.then(({ kind }) => {
+            throw Error(`ワーカーの起動前に比較が終了しました (${kind})。`);
+          }),
+        ]);
+        const stopped = vi.fn();
+        worker.once("exit", stopped);
+        const terminate = vi.spyOn(worker, "terminate");
+        await service.api.cancelHelmChartComparison(session.id, requestId);
+        expect(await comparison).toEqual({ kind: "cancelled" });
+        expect(terminate).toHaveBeenCalledOnce();
+        expect(stopped).toHaveBeenCalledOnce();
+        await writeFile(
+          join(session.cwd, template),
+          makeConfigMap("after-stop"),
+        );
+        expect(
+          await service.api.compareHelmChart(
+            session.id,
+            crypto.randomUUID(),
+            request,
+          ),
+        ).toMatchObject({
+          kind: "compared",
+          resources: [{ name: "review-settings" }],
+        });
+      } finally {
+        await close();
+      }
+    },
+    15_000,
+  );
+});
+
+it("所有権の確認後に同じコミットを持つ別 checkout に入れ替わった場合は描画しない", async () => {
+  const { session, service, close } = await createChartSession();
+  const replacement = await mkdtemp(
+    join(dirname(session.cwd), "helm-replacement-"),
+  );
+  const foreign = join(replacement, "other-repository");
+  const parked = join(replacement, "owned-worktree");
+  let ownedMoved = false;
+  let foreignMoved = false;
+  try {
+    execFileSync("git", ["clone", "--local", "-q", session.repo, foreign], {
+      stdio: "ignore",
+    });
+    await writeFile(join(foreign, template), configMap("foreign-fixture"));
+    stubSandboxLookup().mockImplementationOnce(async () => {
+      await rename(session.cwd, parked);
+      ownedMoved = true;
+      await rename(foreign, session.cwd);
+      foreignMoved = true;
+      return sandboxFixture;
+    });
+    const rendered = vi.spyOn(helmRender, "renderHelm");
+    expect(
+      await service.api.compareHelmChart(
+        session.id,
+        crypto.randomUUID(),
+        request,
+      ),
+    ).toEqual({ kind: "inputsChanged", side: "workspace" });
+    expect(rendered).not.toHaveBeenCalled();
+  } finally {
+    if (foreignMoved) await rename(session.cwd, foreign);
+    if (ownedMoved) await rename(parked, session.cwd);
+    await close();
+  }
+});

@@ -31,30 +31,157 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
-  "隔離の起動に失敗した診断を返さず、診断が長くても同じ状態を返す",
-  async () => {
+const request = {
+  chart: "deploy/Chart.yaml",
+  namespace: "preview",
+  release: "review",
+  values: [],
+};
+
+it.skipIf(process.platform !== "linux").each([
+  ["bwrap: fixture-diagnostic", "unavailable"],
+  [
+    "Error: An error occurred while checking for chart dependencies.",
+    "missingDependencies",
+  ],
+  ["Error: invalid fixture template", "renderFailed"],
+])(
+  "隔離プロセスの終了診断 (%s) を分類し、診断本文を返さない",
+  async (diagnostic, kind) => {
     const fixture = await mkdtemp(join(tmpdir(), "grove-helm-sandbox-test-"));
     try {
-      const bwrap = join(fixture, "fixture-bwrap");
+      const bubblewrap = join(fixture, "fixture-bwrap");
       await writeFile(
-        bwrap,
-        `#!/bin/sh\nprintf '%s' 'bwrap: fixture-diagnostic' >&2\nprintf '%s' '${"x".repeat(4000)}' >&2\nexit 1\n`,
+        bubblewrap,
+        `#!/bin/sh
+printf '%s' '${diagnostic}${"x".repeat(4000)}' >&2
+exit 1
+`,
         { mode: 0o700 },
       );
       expect(
         await renderHelm(
-          { helm: bwrap, bubblewrap: bwrap },
+          { helm: "/fixture/helm", bubblewrap },
           [],
-          {
-            chart: "Chart.yaml",
-            namespace: "preview",
-            release: "review",
-            values: [],
-          },
+          request,
           new AbortController().signal,
         ),
-      ).toEqual({ kind: "unavailable" });
+      ).toEqual({ kind });
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "採取した入力を値ファイルの指定順に別々の記述子で隔離プロセスへ渡す",
+  async () => {
+    const fixture = await mkdtemp(join(tmpdir(), "grove-helm-render-test-"));
+    try {
+      const bubblewrap = join(fixture, "fixture-bwrap");
+      await writeFile(
+        bubblewrap,
+        `#!${process.execPath}
+const { readFileSync } = require("node:fs");
+process.stdout.write(JSON.stringify({
+  args: process.argv.slice(2),
+  input: [3, 4, 5].map((fd) => readFileSync(fd, "utf8")),
+  inherited: process.env.GROVE_TEST_HELM_HOST_MARKER ?? null,
+}));
+`,
+        { mode: 0o700 },
+      );
+      vi.stubEnv("GROVE_TEST_HELM_HOST_MARKER", "host-only-fixture");
+
+      const result = await renderHelm(
+        { helm: "/fixture/helm", bubblewrap },
+        [
+          {
+            path: "/input/chart/Chart.yaml",
+            bytes: Buffer.from("chart-fixture"),
+          },
+          { path: "/input/value-0.yaml", bytes: Buffer.from("first-value") },
+          { path: "/input/value-1.yaml", bytes: Buffer.from("second-value") },
+        ],
+        { ...request, values: ["primary.yaml", "override.yaml"] },
+        new AbortController().signal,
+      );
+      expect(result.kind).toBe("rendered");
+      if (result.kind !== "rendered")
+        throw Error("試験用プロセスの応答がありません。");
+      expect(JSON.parse(result.manifest.toString("utf8"))).toEqual({
+        args: [
+          "--unshare-all",
+          "--die-with-parent",
+          "--new-session",
+          "--clearenv",
+          "--ro-bind",
+          "/fixture/helm",
+          "/helm",
+          "--tmpfs",
+          "/tmp",
+          "--setenv",
+          "HOME",
+          "/tmp",
+          "--setenv",
+          "KUBECONFIG",
+          "/tmp/kubeconfig",
+          "--setenv",
+          "GOMEMLIMIT",
+          "128MiB",
+          "--ro-bind-data",
+          "3",
+          "/input/chart/Chart.yaml",
+          "--ro-bind-data",
+          "4",
+          "/input/value-0.yaml",
+          "--ro-bind-data",
+          "5",
+          "/input/value-1.yaml",
+          "--",
+          "/helm",
+          "template",
+          "review",
+          "/input/chart",
+          "--namespace",
+          "preview",
+          "--dry-run=client",
+          "--include-crds",
+          "--values",
+          "/input/value-0.yaml",
+          "--values",
+          "/input/value-1.yaml",
+        ],
+        input: ["chart-fixture", "first-value", "second-value"],
+        inherited: null,
+      });
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "出力が 8 MiB を超えたときは途中までのマニフェストを返さない",
+  async () => {
+    const fixture = await mkdtemp(join(tmpdir(), "grove-helm-output-test-"));
+    try {
+      const bubblewrap = join(fixture, "fixture-bwrap");
+      await writeFile(
+        bubblewrap,
+        `#!${process.execPath}
+process.stdout.write(Buffer.alloc(8 * 1024 * 1024 + 1, "x"));
+`,
+        { mode: 0o700 },
+      );
+      expect(
+        await renderHelm(
+          { helm: "/fixture/helm", bubblewrap },
+          [],
+          request,
+          new AbortController().signal,
+        ),
+      ).toEqual({ kind: "limited" });
     } finally {
       await rm(fixture, { recursive: true, force: true });
     }
