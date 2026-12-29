@@ -37,6 +37,10 @@ import {
 import { MAX_SPRING_MVC_SOURCE_BYTES } from "../modules/java/springMvcParser.ts";
 import { KOTLIN_INPUT_MAX_BYTES } from "../modules/kotlin/compiler.ts";
 import {
+  KOTLIN_PATTERN_MAX_QUERY_BYTES,
+  KOTLIN_PATTERN_MAX_SOURCE_BYTES,
+} from "../modules/kotlin/codePatternContract.ts";
+import {
   searchTextCursor,
   searchTextQuery,
 } from "../modules/workspace/searchText.ts";
@@ -274,6 +278,13 @@ const requestSchemas = {
     z.string().max(KOTLIN_INPUT_MAX_BYTES),
   ]),
   cancelKotlinCheck: z.tuple([sessionId, z.uuid()]),
+  searchKotlinCodePattern: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().max(KOTLIN_PATTERN_MAX_SOURCE_BYTES),
+    z.string().max(KOTLIN_PATTERN_MAX_QUERY_BYTES),
+  ]),
+  cancelKotlinCodePattern: z.tuple([z.uuid()]),
   prepareVitePreview: sessionRequest,
   cancelVitePreviewApproval: z.tuple([sessionId, z.uuid()]),
   startVitePreview: z.tuple([sessionId, z.uuid()]),

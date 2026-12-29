@@ -216,7 +216,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - `.class` や `.jar` を開き、[Java とバイトコードを表示](docs/java.md#クラスファイルと-jar-の-java-表示)できます。Java 表示には利用者が用意した Vineflower 1.12.0 を使います。
 - 保存した単一の Java ソースは、エディターの **Java** から起動できます。停止点で実行を止め、コールスタックとローカル変数を確認できます。[Java の実行とデバッグ](docs/java.md#保存した-java-ソースを実行する)
 - **ビルド・テスト** の **XML テストレポート** から、[失敗した Gradle の Java テストを1件選んでデバッグ](docs/java.md#失敗した-gradle-の-java-テストをデバッグする)できます。
-- Kotlin の編集中に **Kotlin で検査** を選ぶと、`kotlinc` が未保存の本文を単体でコンパイルします。**問題** の指摘から行へ移動できます。[Kotlin/JVM の実行条件](docs/kotlin.md)
+- Kotlin の編集中に **Kotlin で検査** を選ぶと、`kotlinc` が未保存の本文を単体でコンパイルします。**問題** の指摘から行へ移動できます。[Kotlin/JVM の実行条件](docs/kotlin.md) **構文検索** では、[未保存の本文から同じ構造の式を探せます](docs/kotlin.md#現在の-kotlin-ファイルで式を探す)。
 - `.ipynb` の **ノートブックを表示** から、[セルと JSON に含まれる出力](docs/editor.md#ノートブックを読む)を確認できます。
 - Markdown の **プレビュー** では、[Mermaid の図とソースを確認できます](docs/editor.md#markdown-の-mermaid-図を読む)。
 - SQL の「一時DBで実行」は実行ごとに空の SQLite から始まり、作業ファイルやセッション DB に接続しない。制限は5秒、10表、各200行、合計5千セル・50万文字まで。長いセルは表示を省略する。 既存データがある場合は **移行を試す** から[静止コピーで SQL の移行を試せます](docs/editor.md#sql-の移行を静止コピーで試す)。
