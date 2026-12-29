@@ -394,6 +394,12 @@ Spring MVC と OpenFeign の解析は合計2件までとし、ファイルを編
 
 例えば検索後に別の Java ファイルに同名の型が追加された場合、既に表示していた候補の行は変わらなくても参照先が変わり得ます。移動前に、検索元と移動先を含む同じソースルートのファイル一覧と本文の版を照合します。編集中に検索元のモデルや版が変わった場合と、セッションが切り替わった場合は、保留中の検索・移動を取り消します。検索結果は画面に保持し、以前の版に戻すときにデータの移行は不要です。[JDK のコンパイラー API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
 
+## Jakarta CDI の注入点から宣言へ移動する
+
+Grove は同じモジュールの `src/main/java` を、固定の Jakarta CDI API 署名と一緒に `JavacTask.parse()` と `analyze()` で調べます。クラスパスを空にして注釈処理を無効にするため、ビルドや実行中のコンテナーは不要です。単純名から参照先を推測すると、別パッケージの型や独自の `@Inject` が候補に混ざります。Grove は javac が解決した型とメタ注釈を照合し、producer の修飾にはメソッド・フィールド自身の qualifier を使います。Bean を定義する注釈がない宣言は、CDI Full の発見方式に応じて実行時の候補が変わります。[Jakarta CDI 4.1 の Bean の発見方式](https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1#default_bean_discovery)
+
+例えば検索後に `package-info.java` に `@Vetoed` が追加された場合、移動先の行が同じでも候補の意味が変わります。Grove は移動前に、同じルートの Java ファイルの集合と保存版、および選んだ移動先の本文を照合します。元のファイルで編集を始めたときやセッションを切り替えたときは、保留中の検索と移動を取り消します。結果は画面に保持するため、以前のビルドへ戻してもデータ移行は不要です。[JDK の JavacTask API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
+
 ## JPA の宣言一覧と移動先の照合
 
 アノテーションから永続化ユニットの実効マッピングを組み立てるには、XML の優先規則に加えてプロバイダーのクラスパスや命名設定が必要になる。Grove は Java の構文木と XML の名前空間から、本文に書かれた名前と宣言位置を取得する。`metadata-complete` は XML の指定として表示し、適用範囲の異なるモジュールや永続化ユニットのアノテーションを検索結果から消さない。例えば2つのモジュールに同じ完全修飾名のクラスがある場合は、実行時の選択を推測せず両方の相対パスを提示する。

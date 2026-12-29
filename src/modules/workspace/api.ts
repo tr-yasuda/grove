@@ -49,6 +49,7 @@ import { bytecode, diagnose } from "../java/java.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
 import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
+import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
@@ -186,6 +187,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const modulith = springModulithReview(queuedRead);
   const javaBinary = javaBinaryApi(queuedRead);
+  const cdi = cdiNavigation(store);
   const bundleReference = javaBundleReferenceApi(queuedRead);
   const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
   const flyway = flywaySqlApi(
@@ -222,6 +224,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     modulith.cancelAll();
     helmReview.cancelAll();
     bundleReference.cancelAll();
+    cdi.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
   }
@@ -235,10 +238,13 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       modulith.shutdown(),
       helmReview.shutdown(),
       bundleReference.shutdown(),
+      cdi.shutdown(),
     ]);
   }
   const api = {
     diagnose,
+    searchCdiInjection: cdi.searchCdiInjection,
+    cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
