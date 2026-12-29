@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "./editorStyles.ts";
 import {
-  httpDraft,
+  inspectHttpDraft,
   JAKARTA_PATH_SEPARATOR,
   type RequestDraftParameter,
   type RequestDraftTarget,
@@ -28,11 +28,13 @@ export function RequestDraftForm({
   label,
   placeholder,
   baseHint,
+  fitDraftToContent = false,
 }: {
   choices: readonly RequestDraftChoice[];
   label: string;
   placeholder: string;
   baseHint?: string;
+  fitDraftToContent?: boolean;
 }) {
   const [operationIndex, selectOperation] = useState("");
   const [base, setBase] = useState("");
@@ -43,10 +45,11 @@ export function RequestDraftForm({
   const choice = choices[Number.parseInt(operationIndex)];
   const target = choice?.target;
   const parameters = target?.parameters ?? [];
-  const draft = target && httpDraft(target, base.trim(), values);
+  const preview = target && inspectHttpDraft(target, base.trim(), values);
+  const draft = preview?.kind === "ready" ? preview.draft : undefined;
   const jakartaRest = target?.expansion === "jakartaRest";
   const hasPathSeparator =
-    jakartaRest &&
+    (jakartaRest || target?.expansion === "ktor") &&
     parameters.some(
       (parameter, index) =>
         parameter.location === "path" &&
@@ -200,16 +203,24 @@ export function RequestDraftForm({
         parameters.every((_, index) => values[index] !== undefined) &&
         base.trim() &&
         !draft && (
-          <p className="m-0 text-[#ffaaa2]">
-            {hasPathSeparator
+          <p
+            className="m-0 text-[#ffaaa2]"
+            role={preview?.kind === "overlappingPath" ? "alert" : undefined}
+          >
+            {preview?.kind === "overlappingPath"
               ? tr(
-                  "パス変数にはスラッシュを含められません。",
-                  "Path values cannot contain slashes.",
+                  "このパスは同じ HTTP メソッドの別の宣言にも一致します。",
+                  "This path also matches another declaration for the same HTTP method.",
                 )
-              : tr(
-                  "http://localhost、http://127.0.0.1、http://[::1] のいずれかの URL と、パスやパラメーターの形式を確認してください。",
-                  "Use http://localhost, http://127.0.0.1, or http://[::1], and check the path and parameter formats.",
-                )}
+              : hasPathSeparator
+                ? tr(
+                    "パス変数にはスラッシュを含められません。",
+                    "Path values cannot contain slashes.",
+                  )
+                : tr(
+                    "http://localhost、http://127.0.0.1、http://[::1] のいずれかの URL と、パスやパラメーターの形式を確認してください。",
+                    "Use http://localhost, http://127.0.0.1, or http://[::1], and check the path and parameter formats.",
+                  )}
           </p>
         )}
       {draft && (
@@ -217,7 +228,7 @@ export function RequestDraftForm({
           <label className="grid min-w-0 gap-1">
             {tr(".http 下書き", ".http draft")}
             <textarea
-              className={`${field} resize-none font-mono ${jakartaRest ? "min-h-[4rem] max-h-[9rem] [field-sizing:content]" : ""}`}
+              className={`${field} resize-none font-mono ${jakartaRest || fitDraftToContent ? "min-h-[4rem] max-h-[9rem] [field-sizing:content]" : ""}`}
               ref={output}
               readOnly
               rows={3}

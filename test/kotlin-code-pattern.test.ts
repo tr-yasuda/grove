@@ -15,7 +15,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { inspectKotlinCodePattern } from "../src/modules/kotlin/codePatternProcess.ts";
-import { KotlinCodePatternSearches } from "../src/modules/kotlin/codePatternSearches.ts";
+import { KotlinPsiChecks } from "../src/modules/kotlin/psiChecks.ts";
 import { confirmProcessGroupExited } from "../src/platform/processGroup.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
@@ -163,7 +163,7 @@ test.skipIf(process.platform === "win32")(
     vi.stubEnv("TMPDIR", root);
     vi.stubEnv("CLASSPATH", "project.jar");
     vi.stubEnv("JAVA_TOOL_OPTIONS", "malformed");
-    const searches = new KotlinCodePatternSearches(() => ({
+    const searches = new KotlinPsiChecks(() => ({
       cwd: join(root, "tree"),
       repo: join(root, "repo"),
       archived: 0,
@@ -201,7 +201,12 @@ setInterval(() => {}, 1000);
 `,
       { mode: 0o700 },
     );
-    const { searchKotlinCodePattern, cancelKotlinCodePattern } = searches.api;
+    const {
+      searchKotlinCodePattern,
+      cancelKotlinCodePattern,
+      inspectKtorRoutes,
+      cancelKtorRoutes,
+    } = searches.api;
     const active = searchKotlinCodePattern(
       "session",
       "current",
@@ -217,6 +222,10 @@ setInterval(() => {}, 1000);
         return workingDirectory;
       })
       .toMatch(/grove-kotlin-pattern-/);
+    cancelKtorRoutes("current");
+    await expect(
+      inspectKtorRoutes("session", "other", "val a = 42"),
+    ).resolves.toEqual({ kind: "busy" });
     cancelKotlinCodePattern("later");
     await expect(
       searchKotlinCodePattern("session", "later", "val a = 42", "42"),
@@ -355,7 +364,7 @@ test("作業ツリーや元のリポジトリにある一時領域を拒否す�
     { mode: 0o700 },
   );
   vi.stubEnv("PATH", tools);
-  const searches = new KotlinCodePatternSearches(() => ({
+  const searches = new KotlinPsiChecks(() => ({
     cwd,
     repo,
     archived: 0,
@@ -430,7 +439,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test("アーカイブ済みと取得できないセッションから JVM を起動しない", async () => {
-  const searches = new KotlinCodePatternSearches((session) => {
+  const searches = new KotlinPsiChecks((session) => {
     if (session !== "archived") throw Error("セッションがありません。");
     return { cwd: "/tree", repo: "/repo", archived: 1 };
   });

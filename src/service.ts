@@ -43,7 +43,7 @@ import { KubernetesPods } from "./modules/kubernetes/api.ts";
 import type { ApproveKubernetes } from "./modules/kubernetes/contracts.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
-import { KotlinCodePatternSearches } from "./modules/kotlin/codePatternSearches.ts";
+import { KotlinPsiChecks } from "./modules/kotlin/psiChecks.ts";
 import { ShfmtFormats } from "./modules/editor/shfmt.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
 import { workspaceApi } from "./modules/workspace/api.ts";
@@ -75,7 +75,7 @@ export class Service {
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
-  private readonly kotlinCodePatterns: KotlinCodePatternSearches;
+  private readonly kotlinPsi: KotlinPsiChecks;
   private readonly jfr: JfrInspections;
   private readonly kubernetes: KubernetesPods;
   private readonly prettier: PrettierFormats;
@@ -194,9 +194,7 @@ export class Service {
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
     this.shellChecks = new ShellChecks(this.store);
-    this.kotlinCodePatterns = new KotlinCodePatternSearches((id) =>
-      this.store.get(id),
-    );
+    this.kotlinPsi = new KotlinPsiChecks((id) => this.store.get(id));
     this.jfr = new JfrInspections(this.store, chooseJfr);
     this.kubernetes = new KubernetesPods(this.store, approveKubernetes);
     this.api = this.compose();
@@ -251,7 +249,7 @@ export class Service {
   }
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
-    this.kotlinCodePatterns.cancelAll();
+    this.kotlinPsi.cancelAll();
   }
   cancelKubernetesReads() {
     this.kubernetes.cancelAll();
@@ -315,7 +313,7 @@ export class Service {
       this.jshint.shutdown(),
       this.shellChecks.shutdown(),
       this.kotlin.shutdown(),
-      this.kotlinCodePatterns.shutdown(),
+      this.kotlinPsi.shutdown(),
       this.jfr.shutdown(),
       this.prettier.shutdown(),
       this.shfmt.shutdown(),
@@ -422,7 +420,7 @@ export class Service {
       ...this.javaStructure.api,
       ...this.javaCodePatterns.api,
       ...this.kotlin.api,
-      ...this.kotlinCodePatterns.api,
+      ...this.kotlinPsi.api,
       ...this.jfr.api,
       ...this.kubernetes.api,
       ...this.prettier.api,

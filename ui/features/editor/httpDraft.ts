@@ -7,11 +7,17 @@ export type RequestDraftParameter = {
   type: (typeof SCALAR_TYPES)[number];
 };
 
+type OverlappingPaths = {
+  paths: readonly string[];
+  indexes: readonly number[];
+};
+
 export type RequestDraftTarget = {
   method: string;
   path: string;
   parameters?: readonly RequestDraftParameter[];
-  expansion?: "openFeign" | "jakartaRest";
+  expansion?: "openFeign" | "jakartaRest" | "ktor";
+  overlappingPaths?: OverlappingPaths;
 };
 
 const LOOPBACK_BASE =
@@ -20,6 +26,7 @@ const LOOPBACK_BASE =
 // URL normalizes dot segments, including encoded dots, before a request is sent.
 const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
 const UNSAFE_PATH_TEXT = /[\p{Cc}\uD800-\uDFFF]|%(?![\da-f]{2})/iu;
+const UNSAFE_KTOR_MOUNT = /\/\/|%(?:[01][\da-f]|2f|5c|7f)/i;
 const MAX_HTTP_DRAFT_BYTES = 512 * 1024;
 
 function encodeParameter(value: string) {
@@ -56,11 +63,50 @@ function validInput(type: RequestDraftParameter["type"], value: string) {
   }
 }
 
+function matchesOtherPath(
+  path: string,
+  { paths, indexes }: OverlappingPaths,
+  decodedConstants: boolean,
+  bareRoot: boolean,
+) {
+  const pathSegments = path.split("/");
+  return indexes.some((index) => {
+    if (bareRoot && paths[index] === "/") return true;
+    const templateSegments = paths[index]?.split("/");
+    return (
+      templateSegments?.length === pathSegments.length &&
+      templateSegments.every((segment, position) => {
+        const actual = pathSegments[position];
+        return (
+          segment === actual ||
+          segment.startsWith("{") ||
+          (decodedConstants &&
+            encodeParameter(segment.replaceAll("%20", " ")) === actual)
+        );
+      })
+    );
+  });
+}
+
+type HttpDraftPreview =
+  | { kind: "ready"; draft: string }
+  | { kind: "overlappingPath" }
+  | undefined;
+
 export function httpDraft(
   operation: RequestDraftTarget,
   base: string,
   values: readonly (string | undefined)[] = [],
 ) {
+  const preview = inspectHttpDraft(operation, base, values);
+  return preview?.kind === "ready" ? preview.draft : undefined;
+}
+
+export function inspectHttpDraft(
+  operation: RequestDraftTarget,
+  base: string,
+  values: readonly (string | undefined)[] = [],
+): HttpDraftPreview {
   if (
     !operation.parameters ||
     !LOOPBACK_BASE.test(base) ||
@@ -71,6 +117,8 @@ export function httpDraft(
   const server = URL.parse(base);
   if (!server || server.port === "0") return undefined;
 
+  const ktor = operation.expansion === "ktor";
+  if (ktor && UNSAFE_KTOR_MOUNT.test(server.pathname)) return undefined;
   const openFeign = operation.expansion === "openFeign";
   const encodeValue = openFeign ? encodeOpenFeignValue : encodeParameter;
   const pathValues = new Map<string, string>();
@@ -83,8 +131,9 @@ export function httpDraft(
     if (UNSAFE_PATH_TEXT.test(encoded)) return undefined;
     if (parameter.location === "path") {
       if (
-        operation.expansion === "jakartaRest" &&
-        JAKARTA_PATH_SEPARATOR.test(value)
+        ((ktor || operation.expansion === "jakartaRest") &&
+          JAKARTA_PATH_SEPARATOR.test(value)) ||
+        (ktor && /[\p{Cc}]/u.test(value))
       )
         return undefined;
       const pathValue = openFeign ? encoded.replace(/%2f/gi, "/") : encoded;
@@ -99,7 +148,7 @@ export function httpDraft(
     PATH_PARAMETER,
     (original, name: string) => pathValues.get(name) ?? original,
   );
-  const hasNoPath = openFeign && path === "";
+  const hasNoPath = (openFeign || ktor) && path === "";
   const pathForValidation = openFeign ? path.replace(/%2f/gi, "/") : path;
   if (
     (!hasNoPath && !/^\/(?!\/)[^\s?#\\{}]*$/u.test(path)) ||
@@ -108,9 +157,21 @@ export function httpDraft(
   )
     return undefined;
 
-  const target = new URL(
-    server.origin + server.pathname.replace(/\/$/, "") + path,
-  );
+  const mount = server.pathname.replace(/\/$/, "");
+  if (
+    operation.overlappingPaths &&
+    matchesOtherPath(
+      path,
+      operation.overlappingPaths,
+      ktor,
+      ktor && hasNoPath && mount === "",
+    )
+  )
+    return { kind: "overlappingPath" };
+
+  const target = new URL(server.origin + mount + path);
   const draft = `${operation.method} ${target.href}${query.length ? `?${query.join("&")}` : ""}`;
-  return draft.length <= MAX_HTTP_DRAFT_BYTES ? draft : undefined;
+  return draft.length <= MAX_HTTP_DRAFT_BYTES
+    ? { kind: "ready", draft }
+    : undefined;
 }

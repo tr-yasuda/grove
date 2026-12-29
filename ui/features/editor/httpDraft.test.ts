@@ -143,3 +143,77 @@ test("OpenFeign の空のパスを接続先のパスに追加せず、明示ル�
     "GET http://localhost:4040/",
   );
 });
+
+test("Ktor の展開済みパスが同じメソッドの別ルートに一致すると下書きを作らない", () => {
+  const target = {
+    method: "GET",
+    path: "/items/{id}",
+    parameters: [{ location: "path", name: "id", type: "string" }],
+    expansion: "ktor",
+    overlappingPaths: {
+      paths: [
+        "/items/café",
+        "/items/latest",
+        "/items/jp/",
+        "/items/latest!",
+        "/items/日本%20語",
+      ],
+      indexes: [0, 1, 2, 3, 4],
+    },
+  } as const;
+  const base = "http://127.0.0.1:8080/mount/";
+  expect(httpDraft(target, base, ["café"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest!"])).toBeUndefined();
+  expect(httpDraft(target, base, ["日本 語"])).toBeUndefined();
+  expect(httpDraft(target, base, ["jp"])).toBe(
+    "GET http://127.0.0.1:8080/mount/items/jp",
+  );
+  expect(httpDraft(target, base, ["日本 語+%"])).toBe(
+    "GET http://127.0.0.1:8080/mount/items/%E6%97%A5%E6%9C%AC%20%E8%AA%9E%2B%25",
+  );
+  for (const unsafe of [
+    "",
+    ".",
+    "..",
+    "folder/file",
+    "folder\\file",
+    "a\u0000b",
+  ])
+    expect(httpDraft(target, base, [unsafe])).toBeUndefined();
+  for (const unsafe of [
+    "https://127.0.0.1:8080",
+    "http://example.com:8080",
+    "http://localhost:8080/base%2fpath",
+    "http://localhost:8080/path//mount",
+    "http://localhost:8080/path/%2e%2e",
+  ])
+    expect(httpDraft(target, unsafe, ["12"])).toBeUndefined();
+});
+
+test("Ktor のパス指定なしと末尾スラッシュをマウント先に適用する", () => {
+  const root = {
+    method: "GET",
+    path: "",
+    parameters: [],
+    expansion: "ktor",
+  } as const;
+  const origin = "http://127.0.0.1:8080";
+  const distinct = { paths: ["", "/"], indexes: [1] };
+  expect(httpDraft(root, origin)).toBe("GET http://127.0.0.1:8080/");
+  expect(
+    httpDraft({ ...root, overlappingPaths: distinct }, origin),
+  ).toBeUndefined();
+  expect(
+    httpDraft({ ...root, overlappingPaths: distinct }, `${origin}/mount/`),
+  ).toBe("GET http://127.0.0.1:8080/mount");
+  expect(
+    httpDraft(
+      { ...root, path: "/", overlappingPaths: { ...distinct, indexes: [0] } },
+      `${origin}/mount`,
+    ),
+  ).toBe("GET http://127.0.0.1:8080/mount/");
+  expect(httpDraft({ ...root, path: "/" }, origin)).toBe(
+    "GET http://127.0.0.1:8080/",
+  );
+});
