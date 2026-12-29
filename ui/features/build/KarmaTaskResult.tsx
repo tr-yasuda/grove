@@ -130,8 +130,8 @@ function UnavailableKarmaDetails({
     <output className="mt-1 block text-xs">
       {sourceSession
         ? tr(
-            "詳細を確認するには分岐元のセッションを開いてください。",
-            "Open the source session to check the test details.",
+            "保持されている詳細は分岐元のセッションで確認できます。",
+            "Open the source session to view any retained details.",
           )
         : tr(
             "詳細の保持期間を過ぎています。タスクを再実行すると、新しい詳細を確認できます。",

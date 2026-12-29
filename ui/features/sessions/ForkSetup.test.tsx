@@ -209,7 +209,7 @@ it("分岐元のタスク結果は明細の保持期間を推定せず、元の�
   fireEvent.click(screen.getByRole("button", { name: /分岐元の履歴/ }));
   expect(await screen.findByText(/成功 0 · 失敗 1/)).toBeTruthy();
   expect(
-    screen.getByText("詳細を確認するには分岐元のセッションを開いてください。"),
+    screen.getByText("保持されている詳細は分岐元のセッションで確認できます。"),
   ).toBeTruthy();
   expect(screen.queryByText(/詳細の保持期間を過ぎています/)).toBeNull();
   expect(

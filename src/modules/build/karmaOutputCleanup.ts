@@ -1,9 +1,7 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import {
   lstatSync,
   opendirSync,
-  renameSync,
   rmdirSync,
   unlinkSync,
   type BigIntStats,
@@ -70,15 +68,6 @@ function cleanupFromCurrentDirectory(
   verifyDirectory(".", parentIdentity);
   verifyDirectory(KARMA_RESULTS_DIRECTORY, outputIdentity);
 
-  process.chdir("..");
-  verifyDirectory(".", rootIdentity);
-  verifyDirectory(parentName, parentIdentity);
-  const cleanupName = `grove-karma-cleanup-${randomUUID()}`;
-  renameSync(parentName, cleanupName);
-  verifyDirectory(cleanupName, parentIdentity);
-  process.chdir(cleanupName);
-  verifyDirectory(".", parentIdentity);
-  verifyDirectory(KARMA_RESULTS_DIRECTORY, outputIdentity);
   process.chdir(KARMA_RESULTS_DIRECTORY);
   verifyDirectory(".", outputIdentity);
 
@@ -98,8 +87,8 @@ function cleanupFromCurrentDirectory(
   rmdirSync(KARMA_RESULTS_DIRECTORY);
   process.chdir("..");
   verifyDirectory(".", rootIdentity);
-  verifyDirectory(cleanupName, parentIdentity);
-  rmdirSync(cleanupName);
+  verifyDirectory(parentName, parentIdentity);
+  rmdirSync(parentName);
 }
 
 if (import.meta.main) {

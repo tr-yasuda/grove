@@ -177,7 +177,7 @@ test.each([
   }
 });
 
-test.each(["出力", "親"])(
+test.each(["出力", "親", "親の名前"])(
   "%s ディレクトリーを照合後に差し替えても別ディレクトリーのファイルを消さない",
   async (swap) => {
     const root = await realpath(
@@ -200,19 +200,41 @@ test.each(["出力", "親"])(
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
-const unlink = fs.unlinkSync;
-fs.unlinkSync = (name) => {
-  const output = process.cwd();
-  const swapParent = ${swap === "親"};
-  const original = swapParent ? dirname(output) : output;
-  const moved = original + "-moved";
-  fs.renameSync(original, moved);
-  fs.mkdirSync(output, { recursive: true });
-  fs.writeFileSync(join(output, ${JSON.stringify(candidate)}), "別のデータ");
-  const movedOutput = swapParent ? join(moved, "junit") : moved;
-  fs.writeFileSync(${JSON.stringify(paths)}, JSON.stringify([output, movedOutput]));
-  unlink(name);
-};
+const observed = ${JSON.stringify(paths)};
+const report = ${JSON.stringify(candidate)};
+if (${swap === "親の名前"}) {
+  const parentName = ${JSON.stringify(basename(parent))};
+  const lstat = fs.lstatSync;
+  let parentChecks = 0;
+  fs.lstatSync = (name, options) => {
+    const result = lstat(name, options);
+    if (name === parentName && ++parentChecks === 2) {
+      const moved = parentName + "-moved";
+      fs.renameSync(parentName, moved);
+      fs.mkdirSync(parentName);
+      fs.writeFileSync(join(parentName, report), "別のデータ");
+      fs.writeFileSync(observed, JSON.stringify([
+        join(process.cwd(), parentName),
+        join(process.cwd(), moved, "junit"),
+      ]));
+    }
+    return result;
+  };
+} else {
+  const unlink = fs.unlinkSync;
+  fs.unlinkSync = (name) => {
+    const output = process.cwd();
+    const swapParent = ${swap === "親"};
+    const original = swapParent ? dirname(output) : output;
+    const moved = original + "-moved";
+    fs.renameSync(original, moved);
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(join(output, report), "別のデータ");
+    const movedOutput = swapParent ? join(moved, "junit") : moved;
+    fs.writeFileSync(observed, JSON.stringify([output, movedOutput]));
+    unlink(name);
+  };
+}
 syncBuiltinESMExports();
 `,
     );

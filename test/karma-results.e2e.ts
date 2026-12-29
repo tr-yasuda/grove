@@ -292,9 +292,10 @@ test(
 
         await startWithCapture();
         await log.locator("article.jobResult").first().waitFor();
-        assert.equal(
-          await readFile(join(cwd, "TESTS-Previous.xml"), "utf8"),
-          oldReport,
+        assert.ok(
+          (await readFile(join(cwd, "TESTS-Previous.xml"), "utf8")) ===
+            oldReport,
+          "固定出力先の以前の JUnit XML が更新されました。",
         );
         const completed = task(tr("完了", "Completed"));
         await completed

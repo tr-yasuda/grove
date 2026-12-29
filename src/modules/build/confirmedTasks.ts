@@ -166,7 +166,12 @@ export function confirmedTaskApi(
           query,
         );
       } else
-        run(id, key, { rerunTree: tree, karma: previous.karma }, moduleVersion);
+        run(
+          id,
+          key,
+          { rerunTree: tree, ...(previous.karma && { karma: previous.karma }) },
+          moduleVersion,
+        );
     },
   };
 }
