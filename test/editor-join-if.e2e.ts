@@ -101,21 +101,33 @@ test("選択した二重の if の差分を確認し、編集中の本文に適�
         });
         await preview.locator('[aria-busy="false"]').waitFor();
         assert.equal(await readFile(join(session.cwd, path), "utf8"), original);
-        const changedLine = preview
-          .locator(".view-line")
-          .filter({ hasText: "&&" });
-        await changedLine.waitFor();
-        const changedBounds = await changedLine.boundingBox();
-        const previewBounds = await preview
-          .locator('[aria-busy="false"]')
-          .boundingBox();
-        assert(changedBounds && previewBounds);
-        assert(
-          changedBounds.y >= previewBounds.y &&
-            changedBounds.y + changedBounds.height <=
-              previewBounds.y + previewBounds.height,
-          "変換後の行が差分の表示範囲に入っています。",
-        );
+        // Monaco は差分の再描画で行要素を入れ替えるため、同じフレームで両方を測る。
+        await page
+          .waitForFunction(() => {
+            const host = document.querySelector(
+              'dialog[open] [aria-busy="false"]',
+            );
+            if (!host) return false;
+            const changed = Array.from(
+              host.querySelectorAll(".view-line"),
+            ).find((line) => line.textContent?.includes("&&"));
+            if (!changed?.checkVisibility({ visibilityProperty: true }))
+              return false;
+            const row = changed.getBoundingClientRect();
+            const bounds = host.getBoundingClientRect();
+            return (
+              row.width > 0 &&
+              row.height > 0 &&
+              row.top >= bounds.top &&
+              row.bottom <= bounds.bottom
+            );
+          })
+          .catch((cause: unknown) => {
+            throw new Error(
+              "変換後の && を含む行が差分の表示範囲に収まりませんでした。",
+              { cause },
+            );
+          });
         const screenshot = process.env.GROVE_JOIN_IF_SCREENSHOTS;
         if (screenshot)
           await page.screenshot({ path: `${screenshot}-${locale}.png` });
