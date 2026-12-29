@@ -69,6 +69,7 @@ import { invariantName } from "../modules/build/quint.ts";
 import { comparisonPngPath } from "../modules/build/comparisonScreenshot.ts";
 import { taskKeySchema } from "../modules/build/jobs.ts";
 import { gradleDependencyQuerySchema } from "../modules/build/gradleDependencies.ts";
+import { gradleTaskQuerySchema } from "../modules/build/gradleTask.ts";
 import { MAX_HTTP_FILE_BYTES } from "../modules/http/request.ts";
 import { MAX_IMPACT_SOURCE_BYTES } from "../modules/impact/api.ts";
 import {
@@ -814,6 +815,8 @@ const requestSchemas = {
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
+  previewGradleTask: z.tuple([sessionId, gradleTaskQuerySchema]),
+  runGradleTask: z.tuple([sessionId, z.uuid()]),
   cancelGradleConfirmation: z.tuple([sessionId, z.uuid()]),
   previewTaskRerun: z.tuple([sessionId, z.int().positive()]),
   rerunTask: z.tuple([

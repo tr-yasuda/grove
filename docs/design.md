@@ -273,6 +273,18 @@ Node のスクリプトは、選んだディレクトリからルートに向け
 
 履歴に作業先の相対パスを追加する。DB の移行は不要で、旧版に戻すと追加属性を無視して履歴を読み込む。ルートのタスクキーは従来の形式を使う。追加されたモジュールのタスクは、対応する版の Grove で再び選べる。
 
+## 指定した Gradle タスクを実行する
+
+1. **ビルド・テスト** で対象の Gradle ビルドがある **作業先** を選びます。**Gradle タスク** を開き、ルートの `:check` や子プロジェクトの `:app:verifyRules` のように、先頭のコロンからタスクの完全なパスを1件入力します。対象は、その作業先から Gradle が開くビルドのルートとサブプロジェクトです。複合ビルドに含まれる別のビルドを対象にするには、そのビルドのディレクトリが **作業先** の一覧にある場合に選び直します。
+2. **実行内容を確認** を押し、作業ツリー、作業先、コマンドを確認します。**Gradle タスクを実行** を押したときに、Gradle Wrapper または PATH 上の Gradle が起動します。Gradle はローカルユーザーの権限でビルドを設定し、`buildSrc` などのビルドロジックを実行します。指定タスクに依存タスクや後続処理があれば、それらも実行します。信頼できるビルドで実行してください。
+3. **履歴とツール** で出力と結果を確認します。実行中は **中断** を押せます。Gradle の起動プロセスが終了しても追跡中の子プロセスが残っている場合は、その終了を待っていることを履歴に表示します。その状態でも **中断** を押せます。中断は起動時のプロセスグループに送ります。Linux では Grove が追跡できた別グループの子プロセスも対象です。追跡前に切り離された子プロセスや、macOS で別セッションへ移ったプロセスの終了は確認できません。もう一度実行するには、結果の **再実行を確認** を押し、現在の作業ツリーと同じタスクのパスを確かめます。確認後に Git のスナップショット、検出に使ったビルド定義、Wrapper や Gradle の実行ファイルが変わると起動を拒否します。保存内容を確かめ、もう一度実行内容を確認してください。たとえば、Git が無視する `local.gradle` を `apply` で読み込む場合、その変更は Git のスナップショットに含まれません。外部の依存関係の更新もこの照合の範囲外です。
+
+Gradle は `:app:verR` のようなパスでも名前を補って別のタスクを実行できます。Grove は固定の init script に承認済みのパスを渡し、Wrapper が Gradle に渡した引数と照合します。設定の評価後に、指定パスと一致するプロジェクトを取得します。実行グラフができた時点で、指定パスのタスクと、その依存タスクや後続処理だけが含まれ、要求されたパスが維持されていることを照合します。一致しない場合は、指定タスクとその実行グラフを開始する前に Gradle がエラーを返します。この照合までに、設定に伴う `buildSrc` などのビルドロジックは実行されることがあります。実行ごとに照合するため、この起動では configuration cache と configuration on demand を無効にします。[Gradle の名前の省略](https://docs.gradle.org/current/userguide/command_line_interface.html#sec:name_abbreviation) · [Gradle の実行グラフ](https://docs.gradle.org/current/javadoc/org/gradle/api/execution/TaskExecutionGraph.html)
+
+この起動方法には configuration cache の起動オプションを導入した Gradle 6.6 以降と、その版に対応する JDK が必要です。Gradle 8.14.4 と JDK 21 で動作を確認しています。Isolated Projects を有効にしたビルドは configuration cache を必要とするため、Gradle が起動時にエラーを返します。[Gradle 6.6 のリリースノート](https://docs.gradle.org/6.6/release-notes.html#configuration-caching) · [Isolated Projects と configuration cache](https://docs.gradle.org/current/userguide/isolated_projects.html)
+
+履歴の JSON に作業先とタスクパスを保存します。Grove の DB やプロジェクトのビルド定義の移行は不要です。旧版ではこの方法で指定したタスクを履歴から再実行する機能を使えません。
+
 ## Gradle の失敗テストをデバッグする
 
 `--debug-jvm` の既定ポートを使うと、複数のセッションが並行する環境では、どの JVM に接続したかをポートだけで確かめられません。Grove の JDI ヘルパーが IPv4 ループバックで一時ポートを確保し、確認した Gradle の `Test` タスクのテスト JVM を接続元にします。接続ごとに指定した値、Gradle プロセスの子孫、Linux が記録する両端のソケットを照合してから、その JVM に停止点を設定します。テストタスクの構成は一時 init script から行い、元のビルド定義やレポートを変更しません。[Gradle の JavaDebugOptions](https://docs.gradle.org/current/javadoc/org/gradle/process/JavaDebugOptions.html) · [JDI の ListeningConnector](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/connect/ListeningConnector.html)

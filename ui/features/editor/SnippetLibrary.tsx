@@ -2,6 +2,7 @@ import {
   createContext,
   type ReactNode,
   type RefObject,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -32,7 +33,8 @@ import { useSnippetUnloadWarning } from "./useSnippetUnloadWarning.ts";
 export const snippetsTitle = tr("定型コード", "Snippets");
 
 type SnippetLibraryContext = {
-  insertTexts: RefObject<ReadonlyMap<string, string>>;
+  insertTexts: RefObject<ReadonlyMap<string, string> | undefined>;
+  readInsertTexts: () => Promise<ReadonlyMap<string, string> | undefined>;
   attachEditor: (focus: () => void) => () => void;
   openManager: () => void;
 };
@@ -45,17 +47,50 @@ export function useSnippetLibrary() {
   return library;
 }
 
+function insertionTextByName(snippets: readonly Snippet[]) {
+  return new Map(
+    snippets.map(({ name, body }) => [name, toMonacoSnippet(body)]),
+  );
+}
+
 export function SnippetLibrary({ children }: { children: ReactNode }) {
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>();
   const [readFailed, setReadFailed] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
-  const insertTexts = useRef<ReadonlyMap<string, string>>(new Map());
+  const insertTexts = useRef<ReadonlyMap<string, string> | undefined>(
+    undefined,
+  );
   const focusEditor = useRef<(() => void) | undefined>(undefined);
+  const profileRevision = useRef(0);
+  const updateSnippets = useCallback((saved: Snippet[]) => {
+    profileRevision.current++;
+    const texts = insertionTextByName(saved);
+    insertTexts.current = texts;
+    setSnippets(saved);
+    setReadFailed(false);
+    return texts;
+  }, []);
   const library = useMemo<SnippetLibraryContext>(
     () => ({
       insertTexts,
+      async readInsertTexts() {
+        const readRevision = ++profileRevision.current;
+        try {
+          const { snippets } = await profileSnippets();
+          return profileRevision.current === readRevision
+            ? updateSnippets(snippets)
+            : undefined;
+        } catch (error) {
+          if (profileRevision.current === readRevision) {
+            insertTexts.current = undefined;
+            setSnippets(undefined);
+            setReadFailed(true);
+          }
+          throw error;
+        }
+      },
       openManager: () => setOpen(true),
       attachEditor(focus) {
         setEnabled(true);
@@ -65,15 +100,8 @@ export function SnippetLibrary({ children }: { children: ReactNode }) {
         };
       },
     }),
-    [],
+    [updateSnippets],
   );
-
-  function updateSnippets(saved: Snippet[]) {
-    insertTexts.current = new Map(
-      saved.map(({ name, body }) => [name, toMonacoSnippet(body)]),
-    );
-    setSnippets(saved);
-  }
 
   useEffect(() => {
     if (!enabled) return;
@@ -89,7 +117,7 @@ export function SnippetLibrary({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [enabled, readAttempt]);
+  }, [enabled, readAttempt, updateSnippets]);
 
   return (
     <LibraryContext.Provider value={library}>

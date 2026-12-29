@@ -10,7 +10,8 @@ export function FileSnippets({
 }: {
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
 }) {
-  const { attachEditor, insertTexts, openManager } = useSnippetLibrary();
+  const { attachEditor, insertTexts, readInsertTexts, openManager } =
+    useSnippetLibrary();
 
   useEffect(() => {
     const pane = editorRef.current;
@@ -22,12 +23,13 @@ export function FileSnippets({
       pane,
       model,
       () => insertTexts.current,
+      readInsertTexts,
     );
     return () => {
       completion.dispose();
       detach();
     };
-  }, [editorRef, attachEditor, insertTexts]);
+  }, [editorRef, attachEditor, insertTexts, readInsertTexts]);
 
   return (
     <button
