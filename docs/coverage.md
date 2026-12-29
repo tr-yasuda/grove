@@ -28,7 +28,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.android.tools.gradle.dcl                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.deadlock.scsyntax                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij                                  | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
-| com.intellij.LineProfiler                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.LineProfiler                     | 中核・部分対応 | [JFR の行別実行サンプル](jfr.md)                     |
 | com.intellij.air                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.aop                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.beanValidation                   | 中核・部分対応 | Java の標準制約の引数を検査                          |
@@ -78,7 +78,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.micronaut                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.jvm                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.microservices.ui                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.modules.asyncProfiler            | 中核・部分対応 | JFR の実行サンプルと呼び出し経路の分析               |
+| com.intellij.modules.asyncProfiler            | 中核・部分対応 | [JFR の呼び出し経路と採取行](jfr.md)                 |
 | com.intellij.modules.compose                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.modules.jcef                     | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.modules.jna                      | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |

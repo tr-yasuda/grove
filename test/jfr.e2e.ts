@@ -33,7 +33,7 @@ const jfrAvailable =
   spawnSync("jfr", ["version"], { timeout: 3_000 }).status === 0;
 
 test(
-  "Chromium で JFR の日英表示、キーボード操作、空の記録と破損を確認する",
+  "Chromium で JFR の行別サンプル、日英表示、キーボード操作、空の記録と破損を確認する",
   { skip: jfrAvailable ? false : "JDK 17 以降の Flight Recorder が必要です。" },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "grove-jfr-browser-"));
@@ -137,6 +137,80 @@ test(
         assert(!(await japanese.innerText()).includes("synthetic-private"));
         if (screenshots)
           await ja.screenshot({ path: `${screenshots}-ja-methods.png` });
+        const japaneseSearch = japanese.getByRole("searchbox", {
+          name: "メソッドを検索",
+        });
+        await japaneseSearch.fill("profilefixture.loop");
+        const japaneseMethod = japanese.getByRole("button", {
+          name: /^GrooveProfileFixture\.loop/,
+        });
+        const signature = japanese
+          .getByRole("rowheader", { name: /^GrooveProfileFixture\.loop/ })
+          .locator("code");
+        await signature.scrollIntoViewIfNeeded();
+        const { start, end } = await signature.evaluate((code) => {
+          const methodName = code.firstChild;
+          const descriptor = code.lastElementChild?.firstChild;
+          if (!(methodName instanceof Text) || !(descriptor instanceof Text))
+            throw Error("メソッド名と記述子が表示されていません。");
+          const range = document.createRange();
+          range.setStart(methodName, 0);
+          range.setEnd(methodName, 1);
+          const first = range.getBoundingClientRect();
+          range.setStart(descriptor, descriptor.length - 1);
+          range.setEnd(descriptor, descriptor.length);
+          const last = range.getBoundingClientRect();
+          return {
+            start: { x: first.left + 1, y: first.top + first.height / 2 },
+            end: { x: last.right - 1, y: last.top + last.height / 2 },
+          };
+        });
+        await ja.mouse.move(start.x, start.y);
+        await ja.mouse.down();
+        await ja.mouse.move(end.x, end.y, { steps: 12 });
+        await ja.mouse.up();
+        const selectedSignature = await ja.evaluate(() =>
+          window.getSelection()?.toString(),
+        );
+        assert.equal(selectedSignature, "GrooveProfileFixture.loop(I)V");
+        assert.equal(
+          await japaneseMethod.getAttribute("aria-expanded"),
+          "false",
+        );
+        await ja.keyboard.press("Control+c");
+        await japaneseSearch.focus();
+        await ja.keyboard.press("Control+a");
+        await ja.keyboard.press("Control+v");
+        assert.equal(await japaneseSearch.inputValue(), selectedSignature);
+
+        await japaneseMethod.press("Enter");
+        const japaneseLines = japanese.getByRole("table", {
+          name: "採取行",
+          exact: true,
+        });
+        await japaneseLines
+          .getByRole("rowheader", { name: /^\d+$/ })
+          .first()
+          .waitFor();
+        assert.equal(
+          await japaneseMethod.getAttribute("aria-expanded"),
+          "true",
+        );
+        assert.equal(
+          await japaneseMethod.evaluate(
+            (button) => document.activeElement === button,
+          ),
+          true,
+        );
+        assert.match(await japaneseLines.innerText(), /\d+(?:\.\d+)?%/);
+        assert.equal(
+          await japanese
+            .getByRole("rowheader", { name: /^GrooveProfileFixture\.busy/ })
+            .count(),
+          0,
+        );
+        if (screenshots)
+          await ja.screenshot({ path: `${screenshots}-ja-lines.png` });
         await japanese
           .getByRole("button", { name: /^呼び出し経路/ })
           .press("Enter");
@@ -229,6 +303,53 @@ test(
         await english
           .getByRole("button", { name: "Analyze", exact: true })
           .click();
+        const englishSearch = english.getByRole("searchbox", {
+          name: "Search methods",
+        });
+        await englishSearch.fill("(I)V");
+        const englishMethod = english.getByRole("button", {
+          name: /^Sampled lines for GrooveProfileFixture\.loop/,
+        });
+        await en.setViewportSize({ width: 760, height: 620 });
+        await englishMethod.press("Enter");
+        const englishLines = english.getByRole("table", {
+          name: "Sampled lines",
+          exact: true,
+        });
+        await englishLines
+          .getByRole("columnheader", { name: "Share" })
+          .waitFor();
+        assert.match(await englishLines.innerText(), /\d+(?:\.\d+)?%/);
+        const pane = await english.boundingBox();
+        const footer = await en.locator("footer.bar").boundingBox();
+        const methodBounds = await englishMethod.boundingBox();
+        const firstSample = await englishLines
+          .getByRole("rowheader", { name: /^\d+$/ })
+          .first()
+          .boundingBox();
+        assert(pane && footer && methodBounds && firstSample);
+        assert(
+          methodBounds.y >= pane.y,
+          "The selected method is above the panel",
+        );
+        assert(
+          firstSample.y + firstSample.height <=
+            Math.min(pane.y + pane.height, footer.y),
+          "The first sampled line is below the panel",
+        );
+        assert.equal(
+          await englishLines.evaluate((table) => {
+            const pane = table.closest("section");
+            return (
+              !!pane &&
+              table.getBoundingClientRect().right <=
+                pane.getBoundingClientRect().right
+            );
+          }),
+          true,
+        );
+        if (screenshots)
+          await en.screenshot({ path: `${screenshots}-en-lines.png` });
         await english.getByRole("button", { name: /^Threads/ }).press("Enter");
         await english
           .getByRole("rowheader", { name: /^Thread #/ })

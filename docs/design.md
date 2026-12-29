@@ -27,13 +27,15 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 ## JFR の実行サンプル
 
-作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数を受け取り、Grove 側でランキングを集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数に加えて、先頭の Java フレームの行番号とクラス ID を受け取り、Grove 側で集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+
+先頭フレームの行番号を比較するときは、同じクラス名でも記録内のクラス ID が異なれば別々に数えます。これにより、別のクラスローダーで読み込まれた同名クラスの行を混ぜずに調べられます。呼び出し経路の集計にはスレッド ID、スタックの打ち切り状態、記録されたメソッド列を使います。同じメソッド列は JDK の出力に一度だけ記録し、実行サンプルはその列を参照するため、長いスタックが繰り返し記録されても出力が膨らみにくくなります。作業ツリーの同じ行に移動する案では、記録後の編集や別版のバイナリで別の文を示す可能性があるため、記録上の行番号を結果に表示します。[JDK API の行番号](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedFrame.html#getLineNumber()>)・[JDK API のクラス ID](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClass.html#getId()>)
 
 ファイル選択ダイアログでは、作業ツリー外と Git の無視対象の記録も開けます。Electron の main が選択を受け取り、一度の分析に限って読み出すため、renderer が作業ツリー外のパスを指定する権限は増えません。実体を開いてから名前を外した FD にコピーし、JDK はその記録だけを読みます。JDK は開始時と解析中に main プロセスの生存を確認します。
 
 読み取り中にターミナルで記録ファイルが差し替えられると、一つの記録から作ったと誤解する結果が表示されるおそれがあります。ファイルを開いた時点と一時コピーの直後に実体と版を照合し、リンクと読み取り中に変化したファイルは拒否します。作業ツリーのロックはコピーの取得までで解放し、JDK の解析中も編集操作が進みます。制限や中断で読み取りが完了しない場合は結果を公開しません。
 
-記録と JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
+記録と解析結果、JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
 
 ## TypeScript のシンボル改名
 
