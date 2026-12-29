@@ -71,6 +71,7 @@ try {
     });
     await dialog.getByLabel("モード").selectOption("debug");
     await dialog.getByLabel("停止点の行番号").fill("");
+    await dialog.getByLabel("引数（JSON 配列）").fill('["最初の引数"]');
     await dialog.getByRole("button", { name: "実行内容を確認" }).click();
     const startJava = dialog.getByRole("button", { name: "実行を開始" });
     const reviewError = dialog.getByRole("alert");
@@ -94,13 +95,17 @@ try {
     await panel
       .getByRole("button", { name: /Example\.main.*Example\.java:6/ })
       .waitFor();
+    const variables = panel.getByRole("region", { name: "ローカル変数" });
+    await variables.getByRole("button", { name: "args を展開" }).press("Enter");
+    await variables.getByText("[0]", { exact: true }).waitFor();
+    await variables.getByText('"最初の引数"', { exact: true }).waitFor();
     await panel.getByRole("button", { name: "停止", exact: true }).click();
     await panel.getByText("停止しました", { exact: true }).waitFor();
     await assert.rejects(readFile(join(session.cwd, "observed.txt")), {
       code: "ENOENT",
     });
     process.stdout.write(
-      "Electron の Java デバッグが main の先頭で停止し、停止操作で JVM を終了しました。\n",
+      "Electron で停止中の Java の引数を展開し、停止操作で JVM を終了しました。\n",
     );
   } finally {
     await app.close();

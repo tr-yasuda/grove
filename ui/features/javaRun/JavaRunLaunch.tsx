@@ -39,6 +39,11 @@ export function javaRunMessage(kind: JavaRunFailure) {
         "コンパイルに失敗しました。標準エラーでソースの指摘を確認してください。",
         "Compilation failed. Check standard error for source diagnostics.",
       );
+    case "inspectionTimeout":
+      return tr(
+        "変数の読み取りに JVM が応答しなかったため、実行を終了しました。",
+        "The JVM stopped responding while reading variables. The run was ended.",
+      );
     case "debugger":
       return tr(
         "起動した JVM のデバッガーを利用できませんでした。標準エラーと JDK を確認してください。",

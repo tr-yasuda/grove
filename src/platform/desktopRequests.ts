@@ -1,3 +1,7 @@
+import {
+  kubernetesLogSelection,
+  kubernetesTarget,
+} from "../modules/kubernetes/contracts.ts";
 import { isAbsolute } from "node:path";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
@@ -6,6 +10,7 @@ import { MAX_LOMBOK_SOURCE_BYTES } from "../modules/java/lombokSources.ts";
 import { WEBPACK_SOURCE_MAX_BYTES } from "../modules/webpack/contracts.ts";
 import { DEPENDENCY_SOURCE_MAX_BYTES } from "../modules/editor/dependencyTypeContract.ts";
 import { SYMBOL_SOURCE_LIMIT } from "../modules/editor/symbolSourceFiles.ts";
+import { MAX_CUSTOM_ELEMENT_SOURCE_BYTES } from "../modules/editor/customElementContract.ts";
 import { SYMBOL_CONFIG_PROBE_LIMIT } from "../modules/editor/symbolConfigFiles.ts";
 import { PRETTIER_INPUT_MAX_BYTES } from "../modules/editor/prettierProcess.ts";
 import { composeConfigSelection } from "../modules/compose/configContract.ts";
@@ -15,7 +20,12 @@ import {
   fxmlControllerName,
   MAX_FXML_SOURCE_BYTES,
 } from "../modules/java/fxml/document.ts";
-import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
+import {
+  javaMove,
+  javaRunOptions,
+  javaValueReference,
+  javaValueOffset,
+} from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -126,6 +136,14 @@ const reviewComment = commentSchema
 const requestSchemas = {
   list: z.tuple([]),
   composeConfig: z.tuple([sessionId, z.uuid(), composeConfigSelection]),
+  kubernetesCancel: z.tuple([sessionId, z.uuid()]),
+  kubernetesPodStatus: z.tuple([sessionId, z.uuid(), kubernetesTarget]),
+  kubernetesPodLogs: z.tuple([
+    sessionId,
+    z.uuid(),
+    kubernetesTarget,
+    kubernetesLogSelection,
+  ]),
   composeStatus: z.tuple([sessionId, z.uuid()]),
   composeCancel: z.tuple([sessionId, z.uuid()]),
   composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),
@@ -417,6 +435,17 @@ const requestSchemas = {
     }),
   ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
+  findCustomElementRegistrations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      source: z.string().max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+      cursor: z.int().min(0).max(MAX_CUSTOM_ELEMENT_SOURCE_BYTES),
+    }),
+  ]),
+  cancelCustomElementSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   prepareTomcatWar: z.tuple([
     sessionId,
@@ -434,6 +463,13 @@ const requestSchemas = {
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
+  inspectJavaRunValue: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    javaValueReference,
+    javaValueOffset,
+  ]),
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),
   indentation: fileRequest,

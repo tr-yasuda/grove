@@ -20,6 +20,7 @@ import type {
   JavaRunOptions,
   JavaRunPreview,
   JavaRunState,
+  JavaValueInspection,
 } from "../src/modules/java/runContract.ts";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { javaRuntime } from "../src/modules/java/runTarget.ts";
@@ -686,6 +687,331 @@ test(
 );
 
 test(
+  "Java の停止点でローカル変数を展開してインスタンスのフィールドを読む",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = `package example;
+public class Example {
+  int quantity = 42;
+  public static void main(String[] args) {
+    Example order = new Example();
+    System.out.println(order.quantity);
+  }
+}
+`;
+    const { request, session, prepare, phase, state } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare({ mode: "debug", breakpoints: [6] });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const { id, pause } = await phase("paused");
+    assert(pause);
+    const order = pause.frames[0].variables.find(
+      ({ name }) => name === "order",
+    );
+    assert(order && "reference" in order, "停止中の order を展開できる");
+    assert.deepEqual(
+      await request(
+        "inspectJavaRunValue",
+        session.id,
+        id,
+        pause.id,
+        order.reference,
+        0,
+      ),
+      {
+        kind: "values",
+        values: [
+          { name: "quantity", value: "42", declaringType: "example.Example" },
+        ],
+      },
+    );
+    assert.equal(state()?.pause?.id, pause.id);
+  },
+);
+
+test(
+  "this、隠れた親クラスのフィールドと配列を現在の停止から読み、再開すると参照を失効させる",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = `package example;
+class Base {
+  private int count = 5;
+  static int staticOnly = 9;
+}
+public class Example extends Base {
+  int count = 91;
+  Object[] elements = new Object[1053];
+  Example self = this;
+  int[] primitive = { 8, 9 };
+  Object[] empty = {};
+  Example() {
+    for (int index = 0; index < elements.length; index++) elements[index] = new Object();
+    elements[1] = this;
+    elements[2] = null;
+  }
+  void inspect() {
+    System.out.println(count); // first
+    count++;
+    System.out.println(count); // second
+  }
+  @Override public String toString() { throw new AssertionError("toString called"); }
+  public static void main(String[] args) { new Example().inspect(); }
+}
+`;
+    const { request, session, prepare, phase, move, state } = await fixture(
+      context,
+      code,
+    );
+    const at = (marker: string) =>
+      code.split("\n").findIndex((line) => line.includes(marker)) + 1;
+    const approval = await prepare({
+      mode: "debug",
+      breakpoints: [at("// first"), at("// second")],
+    });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const first = await phase("paused");
+    assert(first.pause);
+    const receiver = first.pause.frames[0].variables.find(
+      ({ name }) => name === "this",
+    );
+    assert(receiver?.reference !== undefined);
+    assert.equal(
+      first.pause.frames[1].variables.some(({ name }) => name === "this"),
+      false,
+    );
+    async function inspect(run: JavaRunState, reference: number, offset = 0) {
+      assert(run.pause);
+      return (await request(
+        "inspectJavaRunValue",
+        session.id,
+        run.id,
+        run.pause.id,
+        reference,
+        offset,
+      )) as JavaValueInspection;
+    }
+    const fields = await inspect(first, receiver.reference);
+    assert(fields.kind === "values");
+    assert.deepEqual(
+      fields.values
+        .filter(({ name }) => name === "count")
+        .sort((a, b) => a.value.localeCompare(b.value)),
+      [
+        { name: "count", value: "5", declaringType: "example.Base" },
+        { name: "count", value: "91", declaringType: "example.Example" },
+      ],
+    );
+    assert.equal(
+      fields.values.some(({ name }) => name === "staticOnly"),
+      false,
+    );
+    assert.equal(
+      fields.values.find(({ name }) => name === "self")?.reference,
+      receiver.reference,
+    );
+    const primitive = fields.values.find(
+      ({ name }) => name === "primitive",
+    )?.reference;
+    const empty = fields.values.find(({ name }) => name === "empty")?.reference;
+    const elements = fields.values.find(
+      ({ name }) => name === "elements",
+    )?.reference;
+    assert(
+      primitive !== undefined && empty !== undefined && elements !== undefined,
+    );
+    assert.deepEqual(await inspect(first, primitive), {
+      kind: "values",
+      values: [
+        { name: "[0]", value: "8" },
+        { name: "[1]", value: "9" },
+      ],
+    });
+    assert.deepEqual(await inspect(first, empty), {
+      kind: "values",
+      values: [],
+    });
+    assert.deepEqual(await inspect(first, primitive, 3), {
+      kind: "unavailable",
+    });
+    assert.deepEqual(await inspect(first, receiver.reference, 77), {
+      kind: "unavailable",
+    });
+    assert.deepEqual(await inspect(first, 1024), { kind: "unavailable" });
+    const start = await inspect(first, elements);
+    assert(start.kind === "values");
+    assert.equal(start.nextOffset, 24);
+    assert.equal(start.values.length, 24);
+    assert.equal(start.values[1].reference, receiver.reference);
+    assert.deepEqual(start.values[2], { name: "[2]", value: "null" });
+    assert.equal(start.values.at(-1)?.name, "[23]");
+    const last = await inspect(first, elements, 1050);
+    assert(last.kind === "values");
+    assert.equal(last.nextOffset, undefined);
+    assert.deepEqual(
+      last.values.map(({ name }) => name),
+      ["[1050]", "[1051]", "[1052]"],
+    );
+    const registered = new Set<number>();
+    for (const value of [
+      ...first.pause.frames.flatMap(({ variables }) => variables),
+      ...fields.values,
+      ...start.values,
+      ...last.values,
+    ])
+      if (value.reference !== undefined) registered.add(value.reference);
+    for (let offset = 24; offset < 1050; offset += 24) {
+      const page = await inspect(first, elements, offset);
+      assert(page.kind === "values");
+      for (const { reference } of page.values)
+        if (reference !== undefined) registered.add(reference);
+    }
+    assert.equal(registered.size, 1024);
+    const capped = await inspect(first, elements, 1032);
+    assert(capped.kind === "values");
+    assert(capped.values.some(({ referenceLimited }) => referenceLimited));
+    assert.deepEqual(await inspect(first, elements, 1050), last);
+    assert.equal(state()?.pause?.id, first.pause.id);
+    assert.equal(state()?.stdout, "");
+    assert.equal(state()?.stderr, "");
+
+    const beforeMove = inspect(first, elements);
+    assert.equal(move(first, "continue"), true);
+    assert.deepEqual(await beforeMove, { kind: "stale" });
+    const second = await phase("paused");
+    assert(second.pause && second.pause.id !== first.pause.id);
+    assert.deepEqual(await inspect(first, elements), { kind: "stale" });
+    const current = second.pause.frames[0].variables.find(
+      ({ name }) => name === "this",
+    )?.reference;
+    assert(current !== undefined);
+    const updated = await inspect(second, current);
+    assert(updated.kind === "values");
+    assert.equal(
+      updated.values.find(
+        ({ name, declaringType }) =>
+          name === "count" && declaringType === "example.Example",
+      )?.value,
+      "92",
+    );
+    const beforeStop = inspect(second, current);
+    assert.equal(request("stopJavaRun", session.id, second.id), true);
+    assert.deepEqual(await beforeStop, { kind: "stale" });
+    const finished = await phase("finished");
+    assert.equal(finished.stopped, true);
+    assert.equal(finished.stdout, "91\n");
+    assert.equal(finished.stderr, "");
+  },
+);
+
+test(
+  "長いパッケージ名でも継承階層で同名のフィールドの宣言元を見分けられる",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const namespace = `p${"a".repeat(240)}`;
+    const code = `package ${namespace};
+class Parent {
+  Object value = new Object();
+}
+public class Example extends Parent {
+  Object value = new Object();
+  public static void main(String[] args) {
+    Example node = new Example();
+    System.out.println(node.value);
+  }
+}
+`;
+    const { request, session, prepare, phase } = await fixture(context, code);
+    const approval = await prepare({ mode: "debug", breakpoints: [9] });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause);
+    const node = paused.pause.frames[0].variables.find(
+      ({ name }) => name === "node",
+    );
+    assert(node?.reference !== undefined);
+    const result = (await request(
+      "inspectJavaRunValue",
+      session.id,
+      paused.id,
+      paused.pause.id,
+      node.reference,
+      0,
+    )) as JavaValueInspection;
+    assert(result.kind === "values");
+    const owners = result.values
+      .filter(({ name }) => name === "value")
+      .map(({ declaringType }) => declaringType);
+    assert.equal(owners.length, 2);
+    assert.notEqual(owners[0], owners[1]);
+    assert(owners.some((owner) => owner?.includes(".Example")));
+    assert(owners.some((owner) => owner?.includes(".Parent")));
+    assert(owners.every((owner) => owner && owner.length <= 240));
+  },
+);
+
+test(
+  "変数の応答を待つ間に再開を要求しても JVM の停止で実行表示が取り残されない",
+  { skip, timeout: 35000 },
+  async (context) => {
+    const code = `package example;
+import java.nio.file.*;
+public class Example {
+  public int quantity = 42;
+  public static void main(String[] args) throws Exception {
+    Files.writeString(Path.of("jvm.pid"), Long.toString(ProcessHandle.current().pid()));
+    Example order = new Example();
+    System.out.println(order.quantity);
+  }
+}
+`;
+    const { request, session, prepare, phase, state, move } = await fixture(
+      context,
+      code,
+    );
+    const approval = await prepare({ mode: "debug", breakpoints: [8] });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause);
+    const order = paused.pause.frames[0].variables.find(
+      ({ name }) => name === "order",
+    );
+    assert(order?.reference !== undefined);
+    const pid = Number(await readFile(join(session.cwd, "jvm.pid"), "utf8"));
+    assert(Number.isSafeInteger(pid) && pid > 1 && (await liveProcess(pid)));
+    process.kill(pid, "SIGSTOP");
+    const reading = request(
+      "inspectJavaRunValue",
+      session.id,
+      paused.id,
+      paused.pause.id,
+      order.reference,
+      0,
+    );
+    assert.equal(move(paused, "continue"), true);
+    assert.deepEqual(await reading, { kind: "stale" });
+    const startedResuming = state();
+    try {
+      await vi.waitFor(() => assert.equal(state()?.phase, "finished"), {
+        timeout: 7000,
+      });
+      assert.equal(state()?.error, "inspectionTimeout");
+      assert.equal(state()?.stdout, "");
+      assert.equal(await liveProcess(pid), false);
+      assert(
+        startedResuming &&
+          "resuming" in startedResuming &&
+          startedResuming.resuming,
+      );
+    } finally {
+      // Never leave the fixture's JVM suspended if the application misses its timeout.
+      if (await liveProcess(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+);
+
+test(
   "未捕捉の例外を投げた時点の値を調べ、再開後に JVM の終了コードを受け取る",
   { skip, timeout: 35000 },
   async (context) => {
@@ -1159,6 +1485,17 @@ test(
     assert.equal(finished.pause, undefined);
     assert.equal(await liveProcess(child), false);
     assert.equal(move(paused, "continue"), false);
+    assert.deepEqual(
+      await request(
+        "inspectJavaRunValue",
+        session.id,
+        paused.id,
+        paused.pause.id,
+        1,
+        0,
+      ),
+      { kind: "stale" },
+    );
   },
 );
 
