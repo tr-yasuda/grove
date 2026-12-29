@@ -15,6 +15,7 @@ import {
   javaRunOptions,
   mayInspectJavaValue,
   type JavaValueInspection,
+  type JavaValueView,
   type JavaEvent,
   type JavaMove,
   type JavaRunFailure,
@@ -492,6 +493,7 @@ export class JavaRuns {
       pause: string,
       reference: number,
       offset: number,
+      view?: JavaValueView,
     ): Promise<JavaValueInspection> => {
       const run = this.runs.get(id);
       if (
@@ -503,7 +505,7 @@ export class JavaRuns {
         )
       )
         return { kind: "stale" };
-      const result = await run.process.inspect(reference, offset);
+      const result = await run.process.inspect(reference, offset, view);
       if (
         !mayInspectJavaValue(
           run.state.phase,

@@ -64,6 +64,7 @@ const runtimePackages = new Set([
   "editorconfig",
   "entities",
   "fast-xml-parser",
+  "jsonc-parser",
   "node-pty",
   "loglevel",
   "monaco-editor",

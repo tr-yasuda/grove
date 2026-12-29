@@ -36,6 +36,7 @@ import { JavaHttpChecks } from "./modules/java/javaHttpChecks.ts";
 import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
+import { JshintChecks } from "./modules/editor/jshint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
 import { ShellChecks } from "./modules/editor/shellCheck.ts";
 import { KubernetesPods } from "./modules/kubernetes/api.ts";
@@ -62,6 +63,7 @@ export class Service {
   private readonly reviewCoverage: ReviewCoverage;
   private readonly eslint: EslintChecks;
   private readonly stylelint: StylelintChecks;
+  private readonly jshint: JshintChecks;
   private readonly shellChecks: ShellChecks;
   private readonly javaRuns: JavaRuns;
   readonly tomcatWars: TomcatWars;
@@ -120,6 +122,7 @@ export class Service {
       this.reviewCoverage.busy(id) ||
       this.eslint.busy(id) ||
       this.stylelint.busy(id) ||
+      this.jshint.busy(id) ||
       this.prettier.busy(id) ||
       this.shfmt.busy(id);
     this.workspace = workspaceApi(this.store, turnBusy);
@@ -128,6 +131,7 @@ export class Service {
       (id) =>
         runningCode(id) ||
         this.stylelint.busy(id) ||
+        this.jshint.busy(id) ||
         this.prettier.busy(id) ||
         this.shfmt.busy(id),
     );
@@ -136,6 +140,16 @@ export class Service {
       (id) =>
         runningCode(id) ||
         this.eslint.busy(id) ||
+        this.jshint.busy(id) ||
+        this.prettier.busy(id) ||
+        this.shfmt.busy(id),
+    );
+    this.jshint = new JshintChecks(
+      this.store,
+      (id) =>
+        runningCode(id) ||
+        this.eslint.busy(id) ||
+        this.stylelint.busy(id) ||
         this.prettier.busy(id) ||
         this.shfmt.busy(id),
     );
@@ -145,6 +159,7 @@ export class Service {
         runningCode(id) ||
         this.eslint.busy(id) ||
         this.stylelint.busy(id) ||
+        this.jshint.busy(id) ||
         this.shfmt.busy(id),
     );
     this.shfmt = new ShfmtFormats(
@@ -153,6 +168,7 @@ export class Service {
         runningCode(id) ||
         this.eslint.busy(id) ||
         this.stylelint.busy(id) ||
+        this.jshint.busy(id) ||
         this.prettier.busy(id),
     );
     this.nodeRuns = new NodeRuns(
@@ -169,6 +185,7 @@ export class Service {
         turnBusy(id) ||
         this.eslint.busy(id) ||
         this.stylelint.busy(id) ||
+        this.jshint.busy(id) ||
         this.prettier.busy(id) ||
         this.shfmt.busy(id) ||
         this.nodeRuns.busy(id) ||
@@ -196,6 +213,7 @@ export class Service {
   cancelEditorLintChecks() {
     this.eslint.cancelAll();
     this.stylelint.cancelAll();
+    this.jshint.cancelAll();
     this.shellChecks.cancelAll();
   }
   get hasJavaRuns() {
@@ -294,6 +312,7 @@ export class Service {
       this.reviewCoverage.shutdown(),
       this.eslint.shutdown(),
       this.stylelint.shutdown(),
+      this.jshint.shutdown(),
       this.shellChecks.shutdown(),
       this.kotlin.shutdown(),
       this.kotlinCodePatterns.shutdown(),
@@ -350,6 +369,7 @@ export class Service {
       if (this.javaRuns.busy(args[0])) throw Error("Java を実行中です。");
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
+      if (this.jshint.busy(args[0])) throw Error("JSHint を実行中です。");
       if (this.prettier.busy(args[0])) throw Error("Prettier を実行中です。");
       if (this.nodeRuns.busy(args[0])) throw Error("スクリプトを実行中です。");
       if (this.shfmt.busy(args[0])) throw Error("shfmt を実行中です。");
@@ -390,6 +410,7 @@ export class Service {
       ...this.replacements.api,
       ...this.eslint.api,
       ...this.stylelint.api,
+      ...this.jshint.api,
       ...this.shellChecks.api,
       ...this.javaRuns.api,
       ...this.tomcatWars.api,
@@ -552,6 +573,7 @@ export class Service {
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
           this.stylelint.busy(id) ||
+          this.jshint.busy(id) ||
           this.javaRuns.busy(id) ||
           this.tomcatWars.busy(id) ||
           this.prettier.busy(id) ||
@@ -566,6 +588,7 @@ export class Service {
         this.javaRuns.forgetApproval(id);
         this.tomcatWars.forgetApproval(id);
         this.stylelint.forgetApproval(id);
+        this.jshint.forgetApproval(id);
         this.shfmt.forgetApproval(id);
         this.store.archive(id, value);
         if (value) {
