@@ -61,6 +61,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
+import { useCdiNavigation } from "./CdiNavigation.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
@@ -413,6 +414,15 @@ export function FileEditor(props: FileEditorProps) {
     path,
     editable && !checkingDraft && !busy,
     dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
+  const cdi = useCdiNavigation(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    after,
+    dirty,
     editing,
     props.openLocation,
   );
@@ -1314,6 +1324,9 @@ export function FileEditor(props: FileEditorProps) {
           {editable && (
             <>
               {symbols.toolbar}
+              <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
+                {cdi.toolbar}
+              </FileAction>
               <FileAction terms="依存の型宣言 Dependency type declaration">
                 {builtInStructure && dependencyTypes.toolbar}
               </FileAction>
@@ -1917,6 +1930,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {jpa.panel}
       {fxml.panel}
+      {cdi.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}
