@@ -10,7 +10,11 @@ import {
   within,
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { editor, Selection } from "monaco-editor/editor/editor.api.js";
+import {
+  editor,
+  languages,
+  Selection,
+} from "monaco-editor/editor/editor.api.js";
 import { useLayoutEffect, useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
@@ -160,15 +164,17 @@ afterEach(() => {
 function CodeEditor({
   text = "",
   path = "file:///first.txt",
+  language = "plaintext",
 }: {
   text?: string;
   path?: string;
+  language?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const pane = useRef<editor.IStandaloneCodeEditor>(null);
   useLayoutEffect(() => {
     if (!container.current) throw Error("エディターを配置できません");
-    const model = editor.createModel(text, "plaintext");
+    const model = editor.createModel(text, language);
     const active = editor.create(container.current, {
       ...options,
       model,
@@ -180,7 +186,7 @@ function CodeEditor({
       active.dispose();
       model.dispose();
     };
-  }, [text]);
+  }, [text, language]);
   return (
     <section aria-label={path}>
       <div ref={container} />
@@ -927,3 +933,263 @@ it.each(["成功", "失敗"])(
     expect(reopened.queryByRole("alert")).toBeNull();
   },
 );
+
+it("Groovy の空行から登録不要の反復を開いて展開できる", async () => {
+  snippetDatabase();
+  render(
+    <SnippetLibrary>
+      <CodeEditor text="    " language="groovy" />
+    </SnippetLibrary>,
+  );
+  const dialog = openManager();
+  await dialog.findByRole("button", { name: "新規登録" });
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  const [pane] = editor.getEditors();
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  act(() => pane.setPosition({ lineNumber: 1, column: 5 }));
+  const action = pane.getAction("grove.file.snippetSuggestions");
+  if (!action) throw Error("定型コードの候補を開けません");
+  await act(async () => action.run());
+  await screen.findByRole("option", { name: /each_item.*要素を順に処理/ });
+  act(() => pane.trigger("keyboard", "toggleSuggestionDetails", undefined));
+  await screen.findByText(/items\.each \{ item ->/);
+  const input = screen.getByRole("textbox", { name: "Editor content" });
+  fireEvent.compositionStart(input, { data: "入力中" });
+  await waitFor(() =>
+    expect(screen.queryByRole("option", { name: /each_item/ })).toBeNull(),
+  );
+  await act(async () => action.run());
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+  fireEvent.compositionEnd(input, { data: "" });
+  await act(async () => action.run());
+  await screen.findByRole("option", { name: /each_item.*要素を順に処理/ });
+  act(() => pane.trigger("keyboard", "acceptSelectedSuggestion", undefined));
+  expect(pane.getValue()).toBe("    items.each { item ->\n        \n    }");
+  await act(async () => pane.getModel()?.undo());
+  expect(pane.getValue()).toBe("    ");
+});
+
+it("同名の登録を読み込む前と失敗時は組み込み候補を保留し、再試行後は登録した本文を使う", async () => {
+  const release = deferred<void>();
+  const storage = snippetDatabase([
+    { name: "each_item", body: "println 'registered'" },
+  ]);
+  storage.holdOpen(release.promise);
+  storage.setDenied(true);
+  render(
+    <SnippetLibrary>
+      <CodeEditor text="each_item" language="groovy" />
+    </SnippetLibrary>,
+  );
+  const [pane] = editor.getEditors();
+  const action = pane.getAction("grove.file.snippetSuggestions");
+  if (!action) throw Error("定型コードの候補を開けません");
+  const trigger = async () => {
+    await act(async () => action.run());
+  };
+  pane.focus();
+  act(() => pane.setPosition({ lineNumber: 1, column: 10 }));
+  await trigger();
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+
+  const dialog = openManager();
+  expect(dialog.getByText("読み込み中…")).toBeDefined();
+  await act(async () => release.resolve());
+  await dialog.findByText("定型コードを読み込めませんでした。");
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  await trigger();
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+
+  storage.setDenied(false);
+  const retryDialog = openManager();
+  fireEvent.click(retryDialog.getByRole("button", { name: "再試行" }));
+  await retryDialog.findByRole("button", { name: "編集 · each_item" });
+  fireEvent.click(retryDialog.getByRole("button", { name: "閉じる" }));
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  await trigger();
+  await screen.findByRole("option", { name: /^each_item,.*定型コード/ });
+  expect(screen.queryByRole("option", { name: /要素を順に処理/ })).toBeNull();
+  act(() => pane.trigger("keyboard", "acceptSelectedSuggestion", undefined));
+  expect(pane.getValue()).toBe("println 'registered'");
+});
+
+it("Groovy の略名だけを照合し、単語やレシーバの途中で組み込み候補を出さない", async () => {
+  snippetDatabase([{ name: "local", body: "registered" }]);
+  render(
+    <SnippetLibrary>
+      <CodeEditor
+        text={"items?.each_item\neach_items\neach_item;\nif_\nitems.local"}
+        language="groovy"
+      />
+      <CodeEditor text="each_item" path="file:///second.txt" />
+    </SnippetLibrary>,
+  );
+  const dialog = openManager();
+  await dialog.findByRole("button", { name: "編集 · local" });
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  const [pane, other] = editor.getEditors();
+  await waitFor(() => expect(other.hasTextFocus()).toBe(true));
+  pane.focus();
+  const action = pane.getAction("grove.file.snippetSuggestions");
+  if (!action) throw Error("定型コードの候補を開けません");
+  const openAt = async (lineNumber: number, column: number) => {
+    act(() => pane.setPosition({ lineNumber, column }));
+    await act(async () => action.run());
+  };
+  for (const [line, column] of [
+    [1, 17],
+    [2, 10],
+    [3, 10],
+  ]) {
+    await openAt(line, column);
+    await expect(
+      screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+    ).rejects.toThrow(/Unable to find role/);
+  }
+
+  await openAt(4, 4);
+  await screen.findByRole("option", { name: /if_null.*null の場合に処理/ });
+  expect(
+    screen.getByRole("option", { name: /if_not_null.*null でなければ処理/ }),
+  ).toBeDefined();
+  expect(
+    screen.queryByRole("option", { name: /each_item|filter_items/ }),
+  ).toBeNull();
+  act(() => pane.trigger("keyboard", "hideSuggestWidget", undefined));
+  await openAt(5, 12);
+  await screen.findByRole("option", { name: /^local,.*定型コード/ });
+  act(() => pane.trigger("keyboard", "hideSuggestWidget", undefined));
+  act(() => {
+    other.focus();
+    other.setPosition({ lineNumber: 1, column: 10 });
+  });
+  await act(async () =>
+    other.getAction("grove.file.snippetSuggestions")?.run(),
+  );
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+});
+
+it("Groovy の最新登録の読込中に本文を編集した場合や読込に失敗した場合は候補を出さない", async () => {
+  const storage = snippetDatabase();
+  render(
+    <SnippetLibrary>
+      <CodeEditor text="    " language="groovy" />
+    </SnippetLibrary>,
+  );
+  const dialog = openManager();
+  await dialog.findByRole("button", { name: "新規登録" });
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  const [pane] = editor.getEditors();
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  act(() => pane.setPosition({ lineNumber: 1, column: 5 }));
+  const action = pane.getAction("grove.file.snippetSuggestions");
+  if (!action) throw Error("定型コードの候補を開けません");
+
+  const release = deferred<void>();
+  storage.holdOpen(release.promise);
+  const opening = action.run();
+  await waitFor(() => expect(storage.open).toHaveBeenCalledTimes(2));
+  act(() => pane.trigger("keyboard", "type", { text: "each" }));
+  await act(async () => {
+    release.resolve();
+    await opening;
+  });
+  expect(pane.getValue()).toBe("    each");
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+
+  storage.setDenied(true);
+  await act(async () => action.run());
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+
+  const failedDialog = openManager();
+  await failedDialog.findByText("定型コードを読み込めませんでした。");
+  storage.setDenied(false);
+  fireEvent.click(failedDialog.getByRole("button", { name: "再試行" }));
+  await failedDialog.findByRole("button", { name: "新規登録" });
+  fireEvent.click(failedDialog.getByRole("button", { name: "閉じる" }));
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  await act(async () => pane.getModel()?.undo());
+  expect(pane.getValue()).toBe("    ");
+  act(() => pane.setPosition({ lineNumber: 1, column: 5 }));
+  await act(async () => action.run());
+  await screen.findByRole("option", { name: /each_item.*要素を順に処理/ });
+});
+
+it("別の補完が応答待ちでも、IME変換を始めた後に古い Groovy の候補を表示しない", async () => {
+  snippetDatabase();
+  render(
+    <SnippetLibrary>
+      <CodeEditor text="    " language="groovy" />
+    </SnippetLibrary>,
+  );
+  const dialog = openManager();
+  await dialog.findByRole("button", { name: "新規登録" });
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  const [pane] = editor.getEditors();
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  act(() => pane.setPosition({ lineNumber: 1, column: 5 }));
+
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const competingProvider = languages.registerCompletionItemProvider(
+    { language: "groovy", scheme: "inmemory" },
+    {
+      async provideCompletionItems() {
+        entered.resolve();
+        await release.promise;
+        return { suggestions: [] };
+      },
+    },
+  );
+  try {
+    const action = pane.getAction("grove.file.snippetSuggestions");
+    if (!action) throw Error("定型コードの候補を開けません");
+    await act(async () => action.run());
+    await entered.promise;
+    const input = screen.getByRole("textbox", { name: "Editor content" });
+    fireEvent.compositionStart(input, { data: "入力中" });
+    await act(async () => release.resolve());
+    await expect(
+      screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+    ).rejects.toThrow(/Unable to find role/);
+    expect(pane.getValue()).toBe("    ");
+  } finally {
+    release.resolve();
+    competingProvider.dispose();
+  }
+});
+
+it("Groovy の組み込み候補は登録した定型コードと同じく略名の大文字と小文字を区別する", async () => {
+  snippetDatabase();
+  render(
+    <SnippetLibrary>
+      <CodeEditor text="EACH_ITEM" language="groovy" />
+    </SnippetLibrary>,
+  );
+  const dialog = openManager();
+  await dialog.findByRole("button", { name: "新規登録" });
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  const [pane] = editor.getEditors();
+  await waitFor(() => expect(pane.hasTextFocus()).toBe(true));
+  act(() => pane.setPosition({ lineNumber: 1, column: 10 }));
+  const action = pane.getAction("grove.file.snippetSuggestions");
+  if (!action) throw Error("定型コードの候補を開けません");
+  await act(async () => action.run());
+  await expect(
+    screen.findByRole("option", { name: /each_item/ }, { timeout: 500 }),
+  ).rejects.toThrow(/Unable to find role/);
+  expect(pane.getValue()).toBe("EACH_ITEM");
+});
