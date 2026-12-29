@@ -45,7 +45,11 @@ async function checkout(
     writeFileSync(join(repo, path), content);
   git("add", ".");
   git(...testGitIdentity, "commit", "-qm", "初期版");
-  return { api: service.api, session: await service.api.create(repo, "確認") };
+  return {
+    service,
+    api: service.api,
+    session: await service.api.create(repo, "確認"),
+  };
 }
 
 it("Shift_JIS を指定すると作業ツリーの Windows-31J を読み取り専用で開く", async (context) => {
@@ -215,6 +219,101 @@ it("未保存の import から依存の型宣言と導入版を確認できる",
     provider: { name: "widget", version: "1.2.3" },
     content: declaration,
   });
+});
+
+it.for(["検索", "移動"] as const)(
+  "作業ツリーの保存を待つ Webpack の %s をエディターの一括中断で取り消す",
+  async (operation, context) => {
+    const source = 'import "example";';
+    const path = "main.js";
+    const { service, api, session } = await checkout(context, {
+      [path]: source,
+      "webpack.config.cjs":
+        'module.exports = { resolve: { alias: { example: "./target.js" } } };',
+      "target.js": "export {};",
+    });
+    const request = {
+      source,
+      offset: 9,
+      sourceVersion: fileTextVersion(source),
+    };
+    const search = () =>
+      api.webpackImport(session.id, path, request, crypto.randomUUID());
+    const match = await search();
+    assert(match.status === "found");
+    const hold = deferred<void>();
+    const queuedSave = withWorktreeLock(session.cwd, () => hold.promise);
+    try {
+      const lookup =
+        operation === "検索"
+          ? search()
+          : api.readWorktreeLocation({
+              session: session.id,
+              path: match.path,
+              line: 1,
+              version: match.version,
+              sourceFile: { path, version: match.sourceVersion },
+              webpackAlias: {
+                requestId: crypto.randomUUID(),
+                specifier: match.specifier,
+                configPath: match.configPath,
+                configVersion: match.configVersion,
+              },
+            });
+      service.cancelEditorScans();
+      hold.resolve();
+      await expect(lookup).rejects.toMatchObject({ name: "AbortError" });
+      expect(await search()).toEqual(match);
+    } finally {
+      hold.resolve();
+      await queuedSave;
+    }
+  },
+);
+
+it("Webpack の設定や優先する移動先が変わったら検索時のファイルを開かない", async (context) => {
+  const source = 'import "example";';
+  const config =
+    'module.exports = { resolve: { alias: { example: "./target" } } };';
+  const content = "export {};";
+  const {
+    api,
+    session: { id, cwd },
+  } = await checkout(context, {
+    "main.js": source,
+    "webpack.config.cjs": config,
+    "target.js": content,
+  });
+  const location = {
+    session: id,
+    path: "target.js",
+    line: 1,
+    version: fileTextVersion(content),
+    sourceFile: { path: "main.js", version: fileTextVersion(source) },
+    webpackAlias: {
+      requestId: crypto.randomUUID(),
+      specifier: "example",
+      configPath: "webpack.config.cjs",
+      configVersion: fileTextVersion(config),
+    },
+  };
+  expect(await api.readWorktreeLocation(location)).toEqual({ content });
+  const changed = { webpackAliasChanged: true };
+  const path = join(cwd, "webpack.config.cjs");
+  writeFileSync(path, config + "\n");
+  expect(await api.readWorktreeLocation(location)).toEqual(changed);
+  writeFileSync(path, config);
+  const renamed = join(cwd, "webpack.config.js");
+  renameSync(path, renamed);
+  expect(await api.readWorktreeLocation(location)).toEqual(changed);
+  renameSync(renamed, path);
+  expect(await api.readWorktreeLocation(location)).toEqual({ content });
+  renameSync(path, join(cwd, "other.cjs"));
+  expect(await api.readWorktreeLocation(location)).toEqual(changed);
+  writeFileSync(path, config);
+  expect(await api.readWorktreeLocation(location)).toEqual({ content });
+  writeFileSync(join(cwd, "target"), content);
+  expect(await api.readWorktreeLocation(location)).toEqual(changed);
 });
 
 it("定義へ移動する前に、設定と依存ソースの版、以前なかった候補を照合する", async (context) => {

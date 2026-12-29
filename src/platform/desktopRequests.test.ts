@@ -6,6 +6,7 @@ import { dispatchDesktopRequest } from "./desktopRequests.ts";
 const invalidPath = "作業ツリー内の相対パスを指定してください。";
 const invalidRevision = "Git オブジェクト ID は省略せずに指定してください。";
 const sessionId = "test-session";
+const webpackRequestId = "14510967-f313-499e-ae78-6c695a1cd3da";
 const comment = {
   path: "src/hello.ts",
   oldPath: "src/hello.ts",
@@ -101,6 +102,43 @@ it("ファイル読み込みの任意の上限は正の整数だけを受け付�
     ]),
   ).toBe("body");
   expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, "main.css", 256);
+});
+
+it("Webpack の検索範囲と移動時に再照合する設定パスを検証する", () => {
+  const lookup = vi.spyOn(handlers, "webpackImport");
+  const open = vi.spyOn(handlers, "readWorktreeLocation");
+  for (const request of [
+    { source: 'import "entry";', offset: -1 },
+    { source: 'import "entry";', offset: 1.25 },
+    { source: "x".repeat(1_048_577), offset: 0 },
+    { source: "", offset: 0, config: "../outside" },
+  ]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "webpackImport", [
+        sessionId,
+        "app.ts",
+        { sourceVersion: comment.target, ...request },
+        webpackRequestId,
+      ]),
+    ).toThrow("引数が不正です（webpackImport）。");
+  }
+  const location = {
+    session: sessionId,
+    path: "entry.js",
+    line: 1,
+    sourceFile: { path: "app.ts", version: comment.target },
+    webpackAlias: {
+      requestId: webpackRequestId,
+      specifier: "entry",
+      configPath: "../webpack.config.js",
+      configVersion: comment.target,
+    },
+  };
+  expect(() =>
+    dispatchDesktopRequest(handlers, "readWorktreeLocation", [location]),
+  ).toThrow(invalidPath);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("デスクトップ操作はどのハンドラーでも実行前に引数を検証する", () => {
@@ -420,6 +458,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     readEditorText: [sessionId, "../secret"],
     readWithEncoding: [sessionId, "../secret", "utf-16"],
     dependencyType: [sessionId, "../source.ts", { source: "", offset: 0 }],
+    webpackImport: [
+      sessionId,
+      "../source.ts",
+      { source: "", offset: 0, sourceVersion: comment.target },
+      webpackRequestId,
+    ],
+    cancelWebpackImport: [sessionId, "invalid request"],
     readSymbolConfig: [sessionId, "../tsconfig.json"],
     readSymbolSource: [sessionId, "../source.ts"],
     verifySymbolProject: [
@@ -686,6 +731,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     compareJobs: invalidPath,
     readSpringConfiguration: invalidPath,
     dependencyType: invalidPath,
+    webpackImport: invalidPath,
     readSymbolConfig: invalidPath,
     readSymbolSource: invalidPath,
     verifySymbolProject: invalidPath,

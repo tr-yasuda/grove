@@ -714,6 +714,15 @@ export function useWorkspace(scratchOpen = false) {
       report(message);
       return false;
     }
+    if ("webpackAliasChanged" in opened) {
+      report(
+        tr(
+          "Webpack の設定や移動先が変わりました。再検索してください。",
+          "The Webpack configuration or destination changed. Search again.",
+        ),
+      );
+      return false;
+    }
     if ("symbolConfigChanged" in opened) {
       report(
         tr(

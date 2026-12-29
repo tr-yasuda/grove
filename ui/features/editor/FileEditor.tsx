@@ -277,6 +277,7 @@ export function FileEditor(props: FileEditorProps) {
   const draftStatus = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  const savedText = useRef(after);
   const save = useRef<() => void>(() => {});
   const applyCheckpoint = useRef<
     | ((
@@ -375,6 +376,7 @@ export function FileEditor(props: FileEditorProps) {
     props.projectFiles,
     editing,
     props.openLocation,
+    savedText,
   );
   const { clear: clearSymbols } = symbols;
   const dependencyTypes = useDependencyTypes(
@@ -539,6 +541,7 @@ export function FileEditor(props: FileEditorProps) {
     // Chromium EditContext's composition events do not reach workspace shortcuts.
     const compositionStart = pane.onDidCompositionStart(() => {
       container.dataset.editorComposing = "true";
+      clearSymbols();
     });
     const compositionEnd = pane.onDidCompositionEnd(endComposition);
     const compositionBlur = pane.onDidBlurEditorText(endComposition);
@@ -558,6 +561,7 @@ export function FileEditor(props: FileEditorProps) {
     );
     let cleanVersion = model.getAlternativeVersionId();
     let expected = latest.current.after;
+    savedText.current = expected;
     // Remember the original buffer rather than normalizing line endings on open.
     const normalized = model.getValue(undefined, true) !== expected;
     let changed = false;
@@ -762,6 +766,7 @@ export function FileEditor(props: FileEditorProps) {
         uncertainSaveText = undefined;
         pendingSaveText = undefined;
         expected = text;
+        savedText.current = text;
         if (model.isDisposed()) return;
         cleanVersion = version;
         notifyLanguageServerSaved.current(model, savedBufferVersion);
