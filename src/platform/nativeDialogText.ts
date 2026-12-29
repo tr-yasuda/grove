@@ -4,6 +4,7 @@ const englishDialogs = {
   作業に戻る: "Keep working",
   保存せずに離れる: "Leave without saving",
   "Git リポジトリを選択": "Choose a Git repository",
+  "TextMate バンドルを選択": "Choose a TextMate bundle",
   "Spring プロジェクトの親フォルダーを選択":
     "Choose a parent folder for the Spring project",
   "Spring プロジェクトの作成結果を確認してから終了してください。":

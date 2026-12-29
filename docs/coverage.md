@@ -169,7 +169,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.remote-run              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.sass                    | 中核・部分対応 | Monaco の SCSS 支援                                  |
 | org.jetbrains.plugins.terminal                | 中核・部分対応 | xterm.js による入出力                                |
-| org.jetbrains.plugins.textmate                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.textmate                | 中核・部分対応 | [TextMate 文法で編集と差分を色分け](editor.md)       |
 | org.jetbrains.plugins.vue                     | 中核・部分対応 | [Vue 3 の属性・スロット補完と定義移動](editor.md)    |
 | org.jetbrains.plugins.yaml                    | 中核・部分対応 | 構文診断                                             |
 | org.jetbrains.security.package-checker        | 中核・部分対応 | 保存済みの pnpm audit レポートを確認                 |
