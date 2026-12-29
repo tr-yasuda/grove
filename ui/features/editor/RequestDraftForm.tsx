@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { CopyTextAction } from "../../shared/CopyTextAction.tsx";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "./editorStyles.ts";
 import {
@@ -39,7 +40,6 @@ export function RequestDraftForm({
   const [operationIndex, selectOperation] = useState("");
   const [base, setBase] = useState("");
   const [values, setValues] = useState<(string | undefined)[]>([]);
-  const [copied, setCopied] = useState<{ draft: string; manual: boolean }>();
   const baseHintId = useId();
   const output = useRef<HTMLTextAreaElement>(null);
   const choice = choices[Number.parseInt(operationIndex)];
@@ -62,21 +62,6 @@ export function RequestDraftForm({
         position === index ? value : current[position],
       ),
     );
-    setCopied(undefined);
-  }
-
-  async function copyDraft() {
-    if (!draft) return;
-    try {
-      await navigator.clipboard.writeText(draft);
-      setCopied({ draft, manual: false });
-    } catch {
-      const textarea = output.current;
-      if (textarea?.value !== draft) return;
-      textarea.focus();
-      textarea.select();
-      setCopied({ draft, manual: true });
-    }
   }
 
   return (
@@ -89,7 +74,6 @@ export function RequestDraftForm({
           onChange={(event) => {
             selectOperation(event.currentTarget.value);
             setValues([]);
-            setCopied(undefined);
           }}
         >
           <option value="" disabled>
@@ -127,7 +111,6 @@ export function RequestDraftForm({
               aria-describedby={baseHint ? baseHintId : undefined}
               onChange={(event) => {
                 setBase(event.currentTarget.value);
-                setCopied(undefined);
               }}
             />
           </label>
@@ -237,26 +220,19 @@ export function RequestDraftForm({
             />
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <CopyTextAction
+              key={draft}
               className="primary"
-              onClick={() => void copyDraft()}
-            >
-              {tr("下書きをコピー", "Copy draft")}
-            </button>
-            {copied?.draft === draft && (
-              <output>
-                {copied.manual
-                  ? tr(
-                      "下書きを選択しました。Ctrl/Cmd+C でコピーしてください。",
-                      "Draft selected. Press Ctrl/Cmd+C to copy.",
-                    )
-                  : tr(
-                      ".http ファイルに貼り付けてください。",
-                      "Paste into a .http file.",
-                    )}
-              </output>
-            )}
+              text={draft}
+              field={output}
+              copyLabel={tr("下書きをコピー", "Copy draft")}
+              selectLabel={tr("下書きを選択", "Select draft")}
+              copiedMessage={tr(
+                ".http ファイルに貼り付けてください。",
+                "Paste into a .http file.",
+              )}
+              selectedMessage={tr("下書きを選択しました。", "Draft selected.")}
+            />
           </div>
         </>
       )}

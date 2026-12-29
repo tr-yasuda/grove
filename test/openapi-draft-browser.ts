@@ -186,13 +186,16 @@ paths:
     );
 
     const screenshots = process.env.GROVE_OPENAPI_SCREENSHOTS;
-    if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
     await panel.getByRole("button", { name: "下書きをコピー" }).click();
-    const clipboard = panel.getByRole("status");
-    await clipboard.waitFor();
-    if ((await clipboard.innerText()).includes("選択")) {
-      await page.keyboard.press(`${modifier}+c`);
-    }
+    await panel.getByText(".http ファイルに貼り付けてください。").waitFor();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      expected,
+    );
+    if (screenshots) await page.screenshot({ path: `${screenshots}-ja.png` });
 
     await page.keyboard.press("Escape");
     assert.equal(await panel.count(), 0);
@@ -313,21 +316,22 @@ paths:
     await productId.fill("..");
     assert.equal(await englishDraft.count(), 0);
     await productId.fill("A/B");
-    if (screenshots)
-      await english.screenshot({ path: `${screenshots}-en-narrow.png` });
-
     await englishPanel
       .getByRole("button", { name: "Copy draft" })
       .press("Enter");
-    const manualCopy = englishPanel.getByRole("status");
+    const manualCopy = englishPanel
+      .getByRole("status")
+      .filter({ hasText: /\S/ });
     await manualCopy.waitFor();
-    assert.match(await manualCopy.innerText(), /Draft selected/);
+    assert.match(await manualCopy.innerText(), /Press Ctrl\/Cmd\+C/);
     assert.equal(
       await englishDraft.evaluate((element: HTMLTextAreaElement) =>
         element.value.slice(element.selectionStart, element.selectionEnd),
       ),
       await englishDraft.inputValue(),
     );
+    if (screenshots)
+      await english.screenshot({ path: `${screenshots}-en-narrow.png` });
     const fallbackDraft = await englishDraft.inputValue();
     await english.keyboard.press(`${modifier}+c`);
     await english.keyboard.press("Escape");

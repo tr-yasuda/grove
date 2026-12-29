@@ -294,14 +294,86 @@ test("同じモック URL から .http で成功と障害の JSON を受け取�
         requestSource + "\n",
       );
       await english.bringToFront();
+      await english.evaluate(() => {
+        let firstCopy = true;
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: () => {
+              const denied = new DOMException("Denied", "NotAllowedError");
+              if (!firstCopy) return Promise.reject(denied);
+              firstCopy = false;
+              return new Promise<void>((_resolve, reject) => {
+                window.addEventListener(
+                  "test-reject-copy",
+                  () => reject(denied),
+                  { once: true },
+                );
+              });
+            },
+          },
+        });
+      });
+      const copyUrl = catalogMock.getByRole("button", {
+        name: "Copy URL",
+        exact: true,
+      });
+      const checkStatus = catalogMock.getByRole("button", {
+        name: "Check status",
+        exact: true,
+      });
+      const nextField = catalogMock.getByRole("textbox", {
+        name: "Path",
+        exact: true,
+      });
+      await copyUrl.press("Enter");
+      await english.keyboard.press("Tab");
+      assert(
+        await nextField.evaluate((field) => field === document.activeElement),
+      );
+      const checkStatusBounds = await checkStatus.boundingBox();
+      assert(checkStatusBounds);
+      await english.evaluate(() =>
+        window.dispatchEvent(new Event("test-reject-copy")),
+      );
+      const copyFailure = catalogMock.getByText(
+        "Couldn't copy. Press the copy button again.",
+      );
+      await copyFailure.waitFor();
+      assert(
+        await nextField.evaluate((field) => field === document.activeElement),
+      );
+      assert.deepEqual(await checkStatus.boundingBox(), checkStatusBounds);
+      if (screenshots)
+        await english.screenshot({ path: `${screenshots}-en-copy-failed.png` });
+      const dismissCopyFailure = catalogMock.getByRole("button", {
+        name: "Dismiss copy failure notification",
+      });
+      await english.keyboard.press("Shift+Tab");
+      assert(
+        await dismissCopyFailure.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
+      await english.keyboard.press("Enter");
+      await copyFailure.waitFor({ state: "detached" });
+      assert(
+        await copyUrl.evaluate((button) => button === document.activeElement),
+      );
+
+      await copyUrl.click();
       await catalogMock
-        .getByRole("button", { name: "Copy URL", exact: true })
-        .click();
-      await catalogMock.getByText(/URL copied|The URL is selected/).waitFor();
+        .getByText("Press Ctrl/Cmd+C to copy selected text.")
+        .waitFor();
+      const selectionAnnouncement = catalogMock.getByText(
+        "The URL is selected.",
+        { exact: true },
+      );
+      await selectionAnnouncement.waitFor({ state: "attached" });
       service.api.archive(catalog.id, true);
-      await catalogMock
-        .getByRole("button", { name: "Check status", exact: true })
-        .click();
+      await checkStatus.hover();
+      await english.mouse.down();
+      await selectionAnnouncement.waitFor({ state: "detached" });
+      await english.mouse.up();
       await catalogMock
         .getByText("Restore the archived session to start a mock.", {
           exact: true,

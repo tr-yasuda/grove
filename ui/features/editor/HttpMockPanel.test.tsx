@@ -343,9 +343,7 @@ test.each(["成功", "失敗"])(
     expect(field.value).toBe(url);
     expect(field).toBe(document.activeElement);
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, url.length]);
-    expect(panel().getByRole("alert").textContent).toBe(
-      "URL を選択しました。コピーしてください。",
-    );
+    expect(panel().getByText(/Ctrl\/Cmd\+C でコピーできます/)).toBeTruthy();
 
     await user.click(command("URL をコピー"));
     await user.click(command("状態を確認"));
@@ -366,6 +364,7 @@ test.each(["成功", "失敗"])(
     await act(() => pendingCopy.resolve());
     expect(updatedField).not.toBe(document.activeElement);
     expect(panel().queryByRole("alert")).toBeNull();
+    expect(panel().queryByText(/Ctrl\/Cmd\+C でコピーできます/)).toBeNull();
     expect(panel().queryByText("URL をコピーしました")).toBeNull();
     expect(writeText.mock.calls).toEqual([[url], [url]]);
   },
