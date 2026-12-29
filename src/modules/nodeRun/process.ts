@@ -10,10 +10,13 @@ import {
   type NodeRunFailure,
   type NodeRunState,
   type ScriptGroupSignal,
+  type ScriptInterpreter,
   type ScriptStopTrigger,
 } from "./contract.ts";
 import { NodeDebugger, type NodeDebugSettings } from "./debugger.ts";
 import { nodeSearchPath } from "./target.ts";
+import { groovyLauncher } from "./groovyLaunch.ts";
+import { SCRIPT_SOURCE_FD } from "./scriptSnapshot.ts";
 import { captureNodeCpuProfile } from "./cpuProfile.ts";
 import {
   NODE_CPU_PROFILE_ENV,
@@ -28,8 +31,6 @@ const INSPECTOR_STARTUP_LOG =
   /^(?:For help, see: https:\/\/nodejs.org\/(?:en\/docs\/inspector|learn\/getting-started\/debugging)|Debugger attached\.)\r?\n/gm;
 const LISTENING =
   /^Debugger listening on (ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
-
-const SHELL_SOURCE_FD = 3;
 
 type DebugProcess = Omit<NodeDebugSettings, "cwd" | "failed">;
 
@@ -75,6 +76,7 @@ export function spawnScript({
   executable,
   source,
   sourceDescriptor,
+  interpreter,
   args,
   debug,
   profileCpu,
@@ -88,6 +90,7 @@ export function spawnScript({
   executable: string;
   source: string;
   sourceDescriptor?: number;
+  interpreter?: ScriptInterpreter;
   args: string[];
   debug?: DebugProcess;
   profileCpu: boolean;
@@ -111,8 +114,12 @@ export function spawnScript({
     env[NODE_CPU_PROFILE_ENV] = "1";
   }
   const entry =
-    sourceDescriptor === undefined ? source : `/dev/fd/${SHELL_SOURCE_FD}`;
-  const child = spawn(executable, [...flags, "--", entry, ...args], {
+    sourceDescriptor === undefined ? source : `/dev/fd/${SCRIPT_SOURCE_FD}`;
+  const commandLine =
+    interpreter === "groovy"
+      ? ["-e", groovyLauncher]
+      : [...flags, "--", entry, ...args];
+  const child = spawn(executable, commandLine, {
     cwd,
     detached: true,
     stdio: [
