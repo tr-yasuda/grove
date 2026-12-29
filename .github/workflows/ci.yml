@@ -72,12 +72,14 @@ jobs:
             coverage/
             reports/mutation/
           if-no-files-found: error
-  e2e:
+  journeys:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 25
-    steps:
+    env:
+      BROWSER_SUITE: journeys
+    steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -109,9 +111,28 @@ jobs:
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           echo "CHROMIUM_CHANNEL=chrome" >> "$GITHUB_ENV"
       - run: pnpm run build
-      - run: pnpm run e2e
+      - run: pnpm run "e2e:$BROWSER_SUITE"
         env:
           GROVE_LCOV_VITEST_PROJECT: ${{ github.workspace }}
+  files:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    env:
+      BROWSER_SUITE: files
+    steps: *browser-steps
+  e2e:
+    needs: [journeys, files]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 両方のブラウザー試験が成功したことを確認する
+        env:
+          JOURNEYS: ${{ needs.journeys.result }}
+          FILES: ${{ needs.files.result }}
+        run: test "$JOURNEYS" = success && test "$FILES" = success
   linux:
     runs-on: ubuntu-24.04
     permissions:

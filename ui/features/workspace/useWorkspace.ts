@@ -713,6 +713,11 @@ export function useWorkspace(scratchOpen = false) {
           "検索後に Java ファイルが変わりました。Kafka トピックを再検索してください。",
           "Java files changed after the search. Search for Kafka topics again.",
         );
+      } else if (location?.javaSnapshot?.purpose === "jakartaFind") {
+        message = tr(
+          "検索後に Java ファイルが変わりました。Jakarta Data の @Find 引数を調べ直してください。開いているリポジトリーを外部で変更した場合は、先に「変更を再読み込み」を押してください。",
+          "Java files changed after the search. Inspect Jakarta Data @Find parameters again. If you changed the open repository outside Grove, use Refresh changes first.",
+        );
       } else if (location?.javaSnapshot) {
         message = tr(
           "対象範囲の Java ファイルが変わりました。派生クエリのプロパティを調べ直してください。",

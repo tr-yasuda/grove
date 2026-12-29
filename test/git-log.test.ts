@@ -326,60 +326,74 @@ describe("Git のコミット履歴", () => {
     ).resolves.toEqual({ before: "", after: "追加の確認事項\n" });
     expect(missingObjects()).toContain("?" + missing);
   });
-  it("別セッションの取り消しでは中断せず、終了時は履歴の Git プロセスを止める", async () => {
-    await commit("料金", "100");
-    const session = await service.api.create(repo, "履歴を調査");
-    const other = await service.api.create(repo, "別の作業");
-    const bin = join(directory, "bin");
-    const pidFile = join(directory, "history-git-pid");
-    const realGit = execFileSync("sh", ["-c", "command -v git"], {
-      encoding: "utf8",
-    }).trim();
-    await mkdir(bin);
-    await writeFile(
-      join(bin, "git"),
-      `#!${process.execPath}
-const { spawnSync } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-if (args[2] === "log") {
-  writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-  setInterval(() => {}, 1000);
-} else {
-  const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit" });
-  process.exit(result.status ?? 1);
-}
+  it.each(["同じセッションからの取り消し", "サービスの終了"])(
+    "別セッションの取り消しを無視し、%sで履歴の Git プロセスを止める",
+    async (operation) => {
+      await commit("料金", "100");
+      const session = await service.api.create(repo, "履歴を調査");
+      const other = await service.api.create(repo, "別の作業");
+      const bin = join(directory, "bin");
+      const pidFile = join(directory, "history-git-pid");
+      const realGit = execFileSync("sh", ["-c", "command -v git"], {
+        encoding: "utf8",
+      }).trim();
+      await mkdir(bin);
+      // rev-parse も Node 経由で起動すると、履歴の中断時に V8 の記録が途中で切れる。
+      // 中断されなかった場合も Vitest の期限内に終了し、終了理由を検査できるようにする。
+      const fallbackMs = 2000;
+      await writeFile(
+        join(bin, "git"),
+        `#!/bin/sh
+if [ "$3" = log ]; then
+  # The disposable stand-in runs no Grove code and may be stopped mid-write.
+  unset NODE_V8_COVERAGE
+  exec "$GROVE_TEST_NODE" -e '
+    const { writeFileSync } = require("node:fs");
+    const pidFile = process.env.GROVE_TEST_LOG_PID;
+    writeFileSync(pidFile, String(process.pid));
+    setTimeout(() => writeFileSync(pidFile, "expired"), ${fallbackMs});
+  '
+fi
+exec "$GROVE_TEST_REAL_GIT" "$@"
 `,
-    );
-    await chmod(join(bin, "git"), 0o755);
-    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
-    try {
-      const request = crypto.randomUUID();
-      const read = service.api.gitCommitHistory(
-        session.id,
-        "HEAD",
-        null,
-        request,
       );
-      const outcome = read.catch((error: unknown) => error);
-      const pid = await vi.waitFor(async () =>
-        Number(await readFile(pidFile, "utf8")),
-      );
-      const abort = vi.spyOn(AbortController.prototype, "abort");
+      await chmod(join(bin, "git"), 0o755);
+      vi.stubEnv("GROVE_TEST_REAL_GIT", realGit);
+      vi.stubEnv("GROVE_TEST_LOG_PID", pidFile);
+      vi.stubEnv("GROVE_TEST_NODE", process.execPath);
+      vi.stubEnv("PATH", bin + ":" + process.env.PATH);
       try {
-        service.api.gitCommitHistoryCancel(other.id, request);
-        expect(abort).not.toHaveBeenCalled();
+        const request = crypto.randomUUID();
+        const read = service.api.gitCommitHistory(
+          session.id,
+          "HEAD",
+          null,
+          request,
+        );
+        const outcome = read.catch((error: unknown) => error);
+        const pid = await vi.waitFor(async () => {
+          const value = Number(await readFile(pidFile, "utf8"));
+          expect(value).toBeGreaterThan(0);
+          return value;
+        });
+        const abort = vi.spyOn(AbortController.prototype, "abort");
+        try {
+          service.api.gitCommitHistoryCancel(other.id, request);
+          expect(abort).not.toHaveBeenCalled();
+        } finally {
+          abort.mockRestore();
+        }
+        expect(() => process.kill(pid, 0)).not.toThrow();
+        if (operation === "サービスの終了") await service.shutdown();
+        else service.api.gitCommitHistoryCancel(session.id, request);
+        expect(await outcome).toMatchObject({ name: "AbortError" });
+        expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/));
+        expect(await readFile(pidFile, "utf8")).toBe(String(pid));
       } finally {
-        abort.mockRestore();
+        vi.unstubAllEnvs();
       }
-      expect(() => process.kill(pid, 0)).not.toThrow();
-      await service.shutdown();
-      expect(await outcome).toMatchObject({ name: "AbortError" });
-      expect(() => process.kill(pid, 0)).toThrow(errorWithMessage(/ESRCH/));
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
+    },
+  );
   it("直近150件を返し、それ以前にたどれるコミットがあれば知らせる", async () => {
     const root = await commit("最初の料金", "100");
     const tree = git("rev-parse", "HEAD^{tree}");
