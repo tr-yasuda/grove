@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
+import { searchThymeleafFragment } from "../thymeleaf/fragmentTask.ts";
 import { matchesFxmlControllerSources } from "../java/fxml/controllerSources.ts";
 import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
@@ -44,6 +45,7 @@ import {
   sqliteSnapshotPair,
 } from "../preview/sqliteSnapshot.ts";
 import { bytecode, diagnose } from "../java/java.ts";
+import { javaBinaryApi } from "../java/binaryApi.ts";
 import { verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
@@ -97,11 +99,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   };
   let closingEditorScans = false;
   const pendingEditorScans = new Set<Promise<unknown>>();
-  const activeScans = {
-    text: new Map<string, ReadScan>(),
+  const editorScans = {
     angular: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
+    thymeleaf: new Map<string, ReadScan>(),
   };
+  const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
   async function ownedCwd(id: string, signal?: AbortSignal) {
     const { cwd, repo } = store.get(id);
     await git.assertOwner(cwd, repo, undefined, undefined, signal);
@@ -149,6 +152,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
+  const javaBinary = javaBinaryApi(queuedRead);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -163,7 +167,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       active.controller.abort();
   }
   async function editorScan<T>(
-    kind: "angular" | "next",
+    kind: keyof typeof editorScans,
     id: string,
     requestId: string | undefined,
     read: (cwd: string, signal: AbortSignal) => Promise<T>,
@@ -179,9 +183,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     kustomize.cancelAll();
-    for (const active of activeScans.angular.values())
-      active.controller.abort();
-    for (const active of activeScans.next.values()) active.controller.abort();
+    for (const scans of Object.values(editorScans))
+      for (const active of scans.values()) active.controller.abort();
   }
   async function shutdownEditorScans() {
     closingEditorScans = true;
@@ -232,6 +235,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     image: async (id: string, path: string) => image(await ownedCwd(id), path),
     bytecode: async (id: string, path: string) =>
       bytecode(await ownedCwd(id), path),
+    ...javaBinary.api,
     quintChecks: (id: string, path: string, invariant: string) =>
       queuedRead(id, async (cwd) =>
         (await quintJobs(cwd, path, invariant)).map(
@@ -368,6 +372,22 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
+    thymeleafFragment: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+      requestId: string,
+    ) =>
+      editorScan("thymeleaf", id, requestId, (cwd, signal) =>
+        searchThymeleafFragment(
+          { cwd, session: id, path, version, line, column },
+          signal,
+        ),
+      ),
+    cancelThymeleafFragment: (id: string, requestId: string) =>
+      cancelScan("thymeleaf", id, requestId),
     angularRelatedFiles: (
       id: string,
       path: string,
@@ -572,6 +592,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   return {
     api,
     resetFlywaySqlPreviews: flyway.reset,
+    shutdownJavaBinaryViews: javaBinary.shutdown,
+    cancelJavaBinaryViews: javaBinary.cancelAll,
     cancelEditorScans,
     shutdownEditorScans,
   };

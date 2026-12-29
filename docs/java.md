@@ -64,7 +64,7 @@ Grove は Java ファイルのディレクトリーから作業ツリーのル�
 
 ## バイトコード表示
 
-`bytecode` は作業ツリー内の通常の `.class` ファイルだけを対象とし、リンクと作業ツリー外のパスを拒否します。先頭のマジックナンバーを確認し、一時ディレクトリに複製して JDK の `javap -c -p` でメソッドの命令列と非公開メンバーを表示します。クラスの初期化や実行は行いません。Java ソースへの逆コンパイルや JAR 内のクラス選択には対応していません。
+`bytecode` は作業ツリー内の通常の `.class` ファイルだけを対象とし、リンクと作業ツリー外のパスを拒否します。先頭のマジックナンバーを確認し、一時ディレクトリに複製して JDK の `javap -c -p` でメソッドの命令列と非公開メンバーを表示します。クラスの初期化や実行は行いません。[Java 表示と JAR 内のクラス選択](#クラスファイルと-jar-の-java-表示)はファイル画面から選べます。
 
 構文検査・型検査・バイトコード表示の入力と出力はそれぞれ 8 MiB まで、JVM の起動から終了までは 20 秒、最大ヒープサイズは 256 MiB です。処理終了後に一時ディレクトリを削除します。
 
@@ -166,3 +166,31 @@ OpenJDK 21 の仮想スレッドは、処理から外へ出た例外を内部で
 [Java SE のスタックフレーム書式](<https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StackTraceElement.html#toString()>) · [例外の出力形式](<https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html#printStackTrace()>)
 
 貼り付けは最大 256 Ki UTF-16 単位です。長いトレースは対象の例外に絞って貼り付けます。XML の解析では先頭 256 Ki UTF-16 単位を表示し、ソース行を含む先頭 256 フレームからコードを開けます。
+
+## クラスファイルと JAR の Java 表示
+
+1. Grove の起動時に `GROVE_VINEFLOWER_JAR` へ、[Maven Central の Vineflower 1.12.0](https://repo.maven.apache.org/maven2/org/vineflower/vineflower/1.12.0/) にある `vineflower-1.12.0.jar` の絶対パスを渡します。JDK 17 以降の `java` を `PATH` に含めます。
+2. セッションの **ファイル** から `.class` または `.jar` を開きます。JAR では **エントリーを絞り込む** にクラス名を入力し、**クラスのエントリー** から実パスを選びます。マルチリリース JAR の `META-INF/versions/` にあるクラスを選ぶと、そのリリース番号も表示します。Git の無視設定などで対象が一覧に出ないときは、同じセッションの作業ツリー内で一覧に表示される場所へコピーして開いてください。
+3. **Java を表示** を押すと、Grove が Vineflower を起動します。表示する Java は読み取り専用の復元結果です。**バイトコードを表示** で同じクラスを JDK の `javap` で確認できます。ツールが見つからない場合は、起動環境の設定を直して Grove を起動し直してください。
+
+Grove は公式配布 JAR の SHA-256 と一致するコピーで Vineflower を実行します。対象のクラスはバイナリーデータとして渡し、クラスの初期化や実行は行いません。ファイルとツールは標準の一時ディレクトリーに複製し、処理終了後にコピーを削除します。Grove がネットワークからツールを取得することはありません。
+
+JAR では、選んだエントリーと同じディレクトリーにある、クラス名の後に `$` が付く関連エントリーを復元に使います。単独の `.class` では選んだファイルだけを読みます。Java のコメントや元のソース行はバイナリーから復元できない場合があります。復元できないメソッドの表示が出た場合や Java が表示できない場合は、バイトコードを確認してください。
+
+単独クラスと JAR から取り出すクラスの合計は 8 MiB、JAR は 32 MiB までです。JAR の総エントリー数は 20,000 件、関連クラスは 128 件までです。各 JVM の実行時間は 20 秒、出力は 8 MiB までです。Grove は内部のパスをファイルの展開先に使いません。ファイルが読み込み中に変わった場合や、クラスまたは JAR が表示後に別の版へ差し替わった場合は **再読み込み** で開き直し、対象を選び直してください。
+
+[Vineflower の CLI](https://vineflower.org/usage/) · [JAR のマルチリリース仕様](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#multi-release-jar-files)
+
+実際の Vineflower と Chromium を使った再検証には、次の手順を使います。公開 JAR と [Vineflower のリリース](https://github.com/Vineflower/vineflower/releases/tag/1.12.0) のアセットに表示される SHA-256 を確認してから実行してください。
+
+```sh
+cd /path/to/download
+printf '%s  %s\n' '1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d' 'vineflower-1.12.0.jar' | sha256sum -c -
+export GROVE_TEST_VINEFLOWER_JAR="$PWD/vineflower-1.12.0.jar"
+cd /path/to/grove
+pnpm exec vitest run test/java-decompile.test.ts test/java-binary-lifecycle.test.ts
+pnpm run build
+node --test test/java-decompile.e2e.ts
+```
+
+試験用 JAR を設定していない場合も、通常の Vitest は JAR の一覧とバイトコード、開始済み処理の中断、復元結果と失敗時の画面を検査します。実物を使う試験には上記の環境変数が必要です。
