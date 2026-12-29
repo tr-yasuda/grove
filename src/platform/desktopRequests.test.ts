@@ -313,6 +313,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "../Controller.java",
     ],
     cancelSpringMvcEndpoints: ["invalid"],
+    javaCodePattern: [
+      "ef1b9182-dba3-4c89-be11-b02980232ea9",
+      "Test.java",
+      {
+        text: "",
+        pattern: "x()",
+        replace: { expression: "y()", ranges: [{ start: -1, end: 4 }] },
+      },
+    ],
+    cancelJavaCodePattern: ["invalid"],
     jpaDeclarations: [
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       "",
