@@ -642,7 +642,7 @@ export function Activity({
             }
           }}
         />
-        <div className="bar">
+        <div className="bar flex-wrap">
           <span className="dot" />
           {agent}{" "}
           <small>
@@ -660,7 +660,7 @@ export function Activity({
           {isRunning ? (
             <button
               type="button"
-              className="stop"
+              className="stop shrink-0"
               onClick={() => call("interrupt", sessionId)}
             >
               <Square />

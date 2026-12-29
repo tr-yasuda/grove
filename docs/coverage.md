@@ -49,7 +49,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.diagram                          | 中核・部分対応 | [Java 型階層](java.md)・[参照経路](impact.md)        |
 | com.intellij.findusages.ml                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.flyway                           | 中核・部分対応 | [SQL の作成と複数ルートの変更比較](flyway.md)        |
-| com.intellij.gradle                           | 中核・部分対応 | モジュール別タスク、依存経路、採用版の調査           |
+| com.intellij.gradle                           | 中核・部分対応 | 完全パスでのタスク実行、依存経路、採用版の調査       |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.groovy.scripting                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.hibernate                        | 中核・部分対応 | [名前付き HQL の宣言移動](java.md)                   |

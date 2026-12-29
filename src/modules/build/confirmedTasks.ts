@@ -3,10 +3,12 @@ import { withSnapshot } from "../../git.ts";
 import type { Session, Store } from "../../store.ts";
 import { findWorktreeJob, presentJob, type Job } from "./jobs.ts";
 import { TaskDefinitionChanged } from "./LocalJob.ts";
+import type { GradleDependencyQuery } from "./gradleDependencies.ts";
+import type { GradleTaskQuery } from "./gradleTask.ts";
 import {
-  findGradleDependencyJob,
-  type GradleDependencyQuery,
-} from "./gradleDependencies.ts";
+  findSelectedGradleJob,
+  type GradleSelection,
+} from "./gradleSelection.ts";
 
 type TaskPreview = {
   cwd: string;
@@ -14,13 +16,14 @@ type TaskPreview = {
   job: Job;
   confirmation?: string;
   karma?: true;
+  gradleTask?: true;
 };
 
 export class GradleConfirmations {
   private pending?: {
     id: string;
     sequence?: number;
-    query: GradleDependencyQuery;
+    selection: GradleSelection;
     preview: TaskPreview;
     confirmation: string;
   };
@@ -33,7 +36,7 @@ export class GradleConfirmations {
 
   async preview(
     id: string,
-    query: GradleDependencyQuery,
+    selection: GradleSelection,
     discover: () => Promise<TaskPreview | undefined>,
     sequence?: number,
   ) {
@@ -42,8 +45,12 @@ export class GradleConfirmations {
     const preview = await discover();
     if (!preview || this.generation !== generation) return;
     const confirmation = randomUUID();
-    this.pending = { id, sequence, query, preview, confirmation };
-    return { ...preview, confirmation };
+    this.pending = { id, sequence, selection, preview, confirmation };
+    return {
+      ...preview,
+      confirmation,
+      ...(selection.kind === "task" && { gradleTask: true as const }),
+    };
   }
 
   cancel(id: string, confirmation: string) {
@@ -51,11 +58,17 @@ export class GradleConfirmations {
       this.reset();
   }
 
-  consume(id: string, confirmation: string | undefined, sequence?: number) {
+  consume(
+    id: string,
+    confirmation: string | undefined,
+    kind: GradleSelection["kind"],
+    sequence?: number,
+  ) {
     const pending = this.pending;
     if (
       pending?.id !== id ||
       pending.confirmation !== confirmation ||
+      pending.selection.kind !== kind ||
       pending.sequence !== sequence
     )
       throw Error("Gradle の実行内容を確認し直してください。");
@@ -73,15 +86,21 @@ export function confirmedTaskApi(
     key: string,
     startTree: string | { rerunTree: string; karma?: true },
     moduleVersion?: string,
-    gradleDependency?: GradleDependencyQuery,
+    gradleSelection?: GradleSelection,
   ) => void,
 ) {
   function taskFromHistory(id: string, sequence: number) {
     const result = store.jobResult(id, sequence);
     if (!result?.taskKey) throw Error("このタスク結果は再実行できません。");
+    const gradle: GradleSelection | undefined = result.gradleTask
+      ? { kind: "task", query: result.gradleTask }
+      : result.gradleDependencies && {
+          kind: "dependencies",
+          query: result.gradleDependencies.query,
+        };
     return {
       key: result.taskKey,
-      gradleDependency: result.gradleDependencies?.query,
+      gradle,
       karma: result.karma ? (true as const) : undefined,
     };
   }
@@ -111,35 +130,58 @@ export function confirmedTaskApi(
     }
   }
 
+  function previewGradle(
+    id: string,
+    selection: GradleSelection,
+    history?: { key: string; sequence: number },
+  ) {
+    return gradleConfirmations.preview(
+      id,
+      selection,
+      () =>
+        previewTask(id, async (cwd) => {
+          const job = await findSelectedGradleJob(cwd, selection);
+          if (!history || job?.key === history.key) return job;
+        }),
+      history?.sequence,
+    );
+  }
+
+  function runGradle(
+    id: string,
+    confirmation: string,
+    kind: GradleSelection["kind"],
+  ) {
+    const { preview, selection } = gradleConfirmations.consume(
+      id,
+      confirmation,
+      kind,
+    );
+    run(
+      id,
+      preview.job.key,
+      preview.tree,
+      preview.job.moduleVersion,
+      selection,
+    );
+  }
+
   return {
     previewGradleDependencies: (id: string, query: GradleDependencyQuery) =>
-      gradleConfirmations.preview(id, query, () =>
-        previewTask(id, (cwd) => findGradleDependencyJob(cwd, query)),
-      ),
+      previewGradle(id, { kind: "dependencies", query }),
+    previewGradleTask: (id: string, query: GradleTaskQuery) =>
+      previewGradle(id, { kind: "task", query }),
     cancelGradleConfirmation: (id: string, confirmation: string) =>
       gradleConfirmations.cancel(id, confirmation),
-    runGradleDependencies: (id: string, confirmation: string) => {
-      const { preview, query } = gradleConfirmations.consume(id, confirmation);
-      run(id, preview.job.key, preview.tree, preview.job.moduleVersion, query);
-    },
+    runGradleDependencies: (id: string, confirmation: string) =>
+      runGradle(id, confirmation, "dependencies"),
+    runGradleTask: (id: string, confirmation: string) =>
+      runGradle(id, confirmation, "task"),
     previewTaskRerun: async (id: string, sequence: number) => {
-      const { key, gradleDependency, karma } = taskFromHistory(id, sequence);
-      if (!gradleDependency) {
-        const preview = await previewTask(id, (cwd) =>
-          findWorktreeJob(cwd, key),
-        );
-        return preview && karma ? { ...preview, karma } : preview;
-      }
-      return gradleConfirmations.preview(
-        id,
-        gradleDependency,
-        () =>
-          previewTask(id, async (cwd) => {
-            const job = await findGradleDependencyJob(cwd, gradleDependency);
-            if (job?.key === key) return job;
-          }),
-        sequence,
-      );
+      const { key, gradle, karma } = taskFromHistory(id, sequence);
+      if (gradle) return previewGradle(id, gradle, { key, sequence });
+      const preview = await previewTask(id, (cwd) => findWorktreeJob(cwd, key));
+      return preview && karma ? { ...preview, karma } : preview;
     },
     rerunTask: (
       id: string,
@@ -152,10 +194,11 @@ export function confirmedTaskApi(
       const previous = taskFromHistory(id, sequence);
       if (key !== previous.key)
         throw Error("タスク結果が確認した内容と一致しません。");
-      if (previous.gradleDependency) {
-        const { preview, query } = gradleConfirmations.consume(
+      if (previous.gradle) {
+        const { preview, selection } = gradleConfirmations.consume(
           id,
           gradleConfirmation,
+          previous.gradle.kind,
           sequence,
         );
         run(
@@ -163,7 +206,7 @@ export function confirmedTaskApi(
           preview.job.key,
           { rerunTree: preview.tree },
           preview.job.moduleVersion,
-          query,
+          selection,
         );
       } else
         run(

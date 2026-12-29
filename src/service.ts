@@ -464,8 +464,8 @@ export class Service {
           delivery.assertIdle(id);
           return this.turns.requireIdleSession(id);
         },
-        (id, key, startTree, moduleVersion, gradleDependency) =>
-          run(id, "", [], key, [], startTree, moduleVersion, gradleDependency),
+        (id, key, startTree, moduleVersion, gradleSelection) =>
+          run(id, "", [], key, [], startTree, moduleVersion, gradleSelection),
       ),
       run,
       submitPrompt: (id: string, prompt: string, submissionId: string) =>

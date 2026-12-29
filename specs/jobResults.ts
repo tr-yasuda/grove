@@ -5,6 +5,7 @@ import {
   confirmedTaskApi,
   GradleConfirmations,
 } from "../src/modules/build/confirmedTasks.ts";
+import type { GradleSelection } from "../src/modules/build/gradleSelection.ts";
 import { TurnCoordinator } from "../src/modules/execution/TurnCoordinator.ts";
 import { jobRevision } from "../ui/features/build/jobRevision.ts";
 import { typecheckQuint, quintLines } from "./quintCli.ts";
@@ -124,23 +125,45 @@ const confirmationTraces = [
   ["replace", "run"],
   ["wrongSession", "run"],
   ["wrongSequence", "run"],
+  ["wrongKind", "run"],
 ];
+const selections: GradleSelection[] = [
+  { kind: "dependencies", query: {} },
+  { kind: "task", query: { taskPath: ":check" } },
+];
+const confirmationCases = selections.flatMap((selection) =>
+  confirmationTraces.map((trace) => ({ selection, trace })),
+);
 const confirmationOutcomes = quintLines(
   file + "::JobResults",
-  ...confirmationTraces.map(
-    (trace) =>
-      `gradleAttempts(List(${trace.map((action) => JSON.stringify(action)).join(",")}))`,
-  ),
+  ...confirmationCases.map(({ selection, trace }) => {
+    const opposite = selection.kind === "task" ? "dependencies" : "task";
+    const operations = trace.map((action) =>
+      JSON.stringify(
+        action === "run"
+          ? selection.kind
+          : action === "wrongKind"
+            ? opposite
+            : action,
+      ),
+    );
+    return `gradleAttempts(${JSON.stringify(selection.kind)}, List(${operations.join(",")}))`;
+  }),
 );
-assert.equal(confirmationOutcomes.length, confirmationTraces.length);
-for (const [index, trace] of confirmationTraces.entries()) {
+assert.equal(confirmationOutcomes.length, confirmationCases.length);
+for (const [index, { selection, trace }] of confirmationCases.entries()) {
   const confirmations = new GradleConfirmations();
   const discover = async () => ({
     cwd: "source",
     tree: confirmedTree,
-    job: { key: rerunKey, group: "Gradle", command: "gradle dependencies" },
+    job: {
+      key: rerunKey,
+      group: "Gradle",
+      command:
+        selection.kind === "task" ? "gradle :check" : "gradle dependencies",
+    },
   });
-  const preview = await confirmations.preview("source", {}, discover, 1);
+  const preview = await confirmations.preview("source", selection, discover, 1);
   assert(preview);
   const { confirmation } = preview;
   const accepted: boolean[] = [];
@@ -153,13 +176,15 @@ for (const [index, trace] of confirmationTraces.entries()) {
         confirmations.reset();
         break;
       case "replace":
-        assert(await confirmations.preview("source", {}, discover, 1));
+        assert(await confirmations.preview("source", selection, discover, 1));
         break;
       default:
         try {
           const session = action === "wrongSession" ? "other" : "source";
           const sequence = action === "wrongSequence" ? 2 : 1;
-          confirmations.consume(session, confirmation, sequence);
+          const opposite = selection.kind === "task" ? "dependencies" : "task";
+          const kind = action === "wrongKind" ? opposite : selection.kind;
+          confirmations.consume(session, confirmation, kind, sequence);
           accepted.push(true);
         } catch (error) {
           assert.match(String(error), /確認/u);
@@ -170,6 +195,6 @@ for (const [index, trace] of confirmationTraces.entries()) {
   assert.deepEqual(
     accepted,
     JSON.parse(confirmationOutcomes[index]!),
-    trace.join(", "),
+    [selection.kind, ...trace].join(", "),
   );
 }

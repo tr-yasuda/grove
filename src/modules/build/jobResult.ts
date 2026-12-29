@@ -10,6 +10,7 @@ import { testFailuresSchema } from "./vitestFailures.ts";
 import { taskKeySchema } from "./jobs.ts";
 import { modulePathSchema } from "./moduleTarget.ts";
 import { gradleDependencyOutputSchema } from "./gradleDependencyOutput.ts";
+import { gradleTaskQuerySchema } from "./gradleTask.ts";
 import { karmaEvidenceSchema } from "./karmaReport.ts";
 
 // One event per job. Limit both stored diagnostics and work on untrusted output.
@@ -29,6 +30,7 @@ const resultSchema = z.object({
   modulePath: modulePathSchema.optional(),
   quint: quintResult.optional(),
   gradleDependencies: gradleDependencyOutputSchema.optional(),
+  gradleTask: gradleTaskQuerySchema.optional(),
   karma: karmaEvidenceSchema.optional(),
   revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   summary: z.string().max(MAX_SUMMARY_CHARS).optional(),
