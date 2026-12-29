@@ -1,3 +1,7 @@
+import {
+  kubernetesLogSelection,
+  kubernetesTarget,
+} from "../modules/kubernetes/contracts.ts";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
 import { springProjectRequest } from "../modules/springInitializr/request.ts";
@@ -122,6 +126,14 @@ const reviewComment = commentSchema
 const requestSchemas = {
   list: z.tuple([]),
   composeConfig: z.tuple([sessionId, z.uuid(), composeConfigSelection]),
+  kubernetesCancel: z.tuple([sessionId, z.uuid()]),
+  kubernetesPodStatus: z.tuple([sessionId, z.uuid(), kubernetesTarget]),
+  kubernetesPodLogs: z.tuple([
+    sessionId,
+    z.uuid(),
+    kubernetesTarget,
+    kubernetesLogSelection,
+  ]),
   composeStatus: z.tuple([sessionId, z.uuid()]),
   composeCancel: z.tuple([sessionId, z.uuid()]),
   composeLogs: z.tuple([sessionId, z.uuid(), composeLogTarget]),

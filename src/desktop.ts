@@ -2,6 +2,7 @@ import { macPath } from "./platform/macPath.ts";
 import { pluginCatalog } from "./platform/pluginCatalog.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
 import { dispatchDesktopRequest } from "./platform/desktopRequests.ts";
+import { approveKubernetesRead } from "./platform/kubernetesApproval.ts";
 import { DesktopOpenQueue } from "./platform/desktopOpen.ts";
 import { acquireProfile } from "./persistence/lease.ts";
 import { Shells } from "./modules/terminal/shell.ts";
@@ -94,6 +95,8 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
       });
       return choice.canceled ? undefined : choice.filePaths[0];
     },
+    (approval, signal) =>
+      approveKubernetesRead(win, dialogText, approval, signal),
   );
   const vitePreviews = new VitePreviews(service.store, createVitePreviewWindow);
   function resetRendererRequests() {
@@ -110,6 +113,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     service.cancelJavaStructureChecks();
     service.cancelKotlinChecks();
     service.cancelJfrAnalysis();
+    service.cancelKubernetesReads();
     service.cancelPrettierFormats();
     service.cancelNodeRuns();
     service.resetHttpRequests();
@@ -138,6 +142,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     pluginCatalog,
     flushDraftStorage: () => wc.session.flushStorageData(),
     reloadRenderer: () => {
+      service.cancelKubernetesReads();
       service.resetGradleConfirmation();
       service.resetFlywaySqlPreviews();
       service.cancelReviewCoverage();

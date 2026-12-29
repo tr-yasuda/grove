@@ -10,6 +10,22 @@ const englishDialogs = {
     "Wait for the Spring project result before quitting.",
   "Spring プロジェクトを作成中です。画面を再読み込みして、作成結果を確認してください。":
     "Spring project creation is in progress. Reload the window to check the result.",
+  "この Pod の状態を取得しますか？": "Read the status of this Pod?",
+  "このコンテナのログを取得しますか？": "Read logs from this container?",
+  セッション: "Session",
+  作業ツリー: "Worktree",
+  "API サーバー": "API server",
+  名前空間: "Namespace",
+  コンテナ: "Container",
+  "既定のログ（直前の終了ログが返る場合があります）":
+    "Default logs (may return logs from the previous terminated container)",
+  直前の終了ログ: "Previous terminated container",
+  "Bearer トークンを送信します。": "Send the bearer token to this server.",
+  "資格情報を送信せずに接続します。": "Connect without sending credentials.",
+  "入力した CA 証明書を使います。": "Use the CA certificate you entered.",
+  "既定の CA 証明書を使います。": "Use the default CA certificates.",
+  キャンセル: "Cancel",
+  取得を許可: "Allow read",
   "JFR 記録を選択": "Choose a JFR recording",
   選択: "Open",
   "未保存の実行結果があります。終了すると保存を再試行できません。作業に戻り、実行結果を保存してください。":

@@ -34,6 +34,8 @@ import { SpringMvcChecks } from "./modules/java/springMvcChecks.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
+import { KubernetesPods } from "./modules/kubernetes/api.ts";
+import type { ApproveKubernetes } from "./modules/kubernetes/contracts.ts";
 import { JfrInspections } from "./modules/jfr/inspections.ts";
 import { KotlinChecks } from "./modules/kotlin/checks.ts";
 import { PrettierFormats } from "./modules/editor/prettier.ts";
@@ -62,6 +64,7 @@ export class Service {
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
   private readonly jfr: JfrInspections;
+  private readonly kubernetes: KubernetesPods;
   private readonly prettier: PrettierFormats;
   private readonly replacements: ProjectReplace;
   private readonly nodeRuns: NodeRuns;
@@ -74,6 +77,7 @@ export class Service {
     path: string,
     notify: (id: string) => void,
     chooseJfr?: () => Promise<string | undefined>,
+    approveKubernetes?: ApproveKubernetes,
   ) {
     this.store = new Store(path);
     this.fxml = new FxmlInspections(this.store);
@@ -139,6 +143,7 @@ export class Service {
     this.replacements = new ProjectReplace(this.store, turnBusy);
     this.kotlin = new KotlinChecks(this.store);
     this.jfr = new JfrInspections(this.store, chooseJfr);
+    this.kubernetes = new KubernetesPods(this.store, approveKubernetes);
     this.api = this.compose();
   }
   get tasks() {
@@ -184,6 +189,9 @@ export class Service {
   cancelKotlinChecks() {
     this.kotlin.cancelAll();
   }
+  cancelKubernetesReads() {
+    this.kubernetes.cancelAll();
+  }
   cancelJfrAnalysis() {
     this.jfr.cancel();
   }
@@ -221,6 +229,7 @@ export class Service {
     this.workspace.cancelJavaBinaryViews();
   }
   async shutdown() {
+    this.kubernetes.shutdown();
     this.resetCherryPickPreview();
     this.resetGradleConfirmation();
     this.resetFlywaySqlPreviews();
@@ -329,6 +338,7 @@ export class Service {
       ...this.javaStructure.api,
       ...this.kotlin.api,
       ...this.jfr.api,
+      ...this.kubernetes.api,
       ...this.prettier.api,
       ...this.nodeRuns.api,
       ...this.languageServers.api,
@@ -489,6 +499,7 @@ export class Service {
         this.stylelint.forgetApproval(id);
         this.store.archive(id, value);
         if (value) {
+          this.kubernetes.cancelSession(id);
           this.languageServers.retire(id);
           void this.httpMocks.stopSession(id);
         }

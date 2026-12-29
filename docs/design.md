@@ -7,6 +7,12 @@
 - CLI テキスト解析より、承認と thread ID を明示できる App Server を採用。各ターンのプロセスを独立させ、会話継続には保存した ID を使う。
 - 新規作業は必ず HEAD から分岐。元の未コミット差分を持ち込まない。履歴は private ref で保護した tree を参照。アーカイブ後も Git 履歴と作業ツリーを保持する。
 
+## Kubernetes Pod の読み取り
+
+Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼びます。既存の kubeconfig を kubectl に渡す案では、Grove のセッションとは別の現在のコンテキストや、設定内の認証コマンドが実行される可能性があります。そこで明示入力された API サーバー、対象、CA、Bearer トークンを、その一回の照会に使います。Grove は接続先を表示し、承認後に再検査してから送信します。リダイレクトは拒否し、CA の検証は保ちます。
+
+ログ API では UID を指定できません。取得前後で Pod の UID と、API が返した再起動回数・現在のコンテナ ID・直前に終了したコンテナ ID を照合し、違いを検出したら表示を止めます。kubelet が状態を同期する前の入れ替わりは、この照合で判別できません。画面を閉じた場合、再読み込みした場合、セッションをアーカイブした場合は、承認待ちも含めて要求を中断します。照会と入力はメモリーで扱います。DB の移行はなく、旧版に戻す場合は Grove を終了して旧版を起動してください。[Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
+
 ## JFR の実行サンプル
 
 作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数を受け取り、Grove 側でランキングを集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
