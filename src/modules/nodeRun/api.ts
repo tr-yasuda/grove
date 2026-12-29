@@ -8,21 +8,25 @@ import {
   advanceNodeRun,
   nodeRunOptions,
   profileOnClose,
-  shellRunOptions,
+  scriptRunOptions,
   type NodeDebugMove,
   type NodeRunEvent,
   type NodeRunFailure,
   type NodeRunOptions,
   type NodeRunPreview,
   type NodeRunState,
-  type ShellRunOptions,
+  type ScriptRunner,
+  type ScriptRunOptions,
 } from "./contract.ts";
 import { appendScriptOutput, spawnScript } from "./process.ts";
 import { readNodeCpuProfile, type NodeCpuWorktree } from "./cpuProfile.ts";
 import {
   AmbiguousNodeLines,
+  findScriptRuntime,
+  GroovySourceBom,
   nodeRuntime,
   scriptStillPresent,
+  verifiedGroovySource,
   verifiedNodeSource,
   worktreeIdentity,
 } from "./target.ts";
@@ -31,13 +35,15 @@ import {
   shellRuntime,
   verifiedShellSource,
 } from "./shellTarget.ts";
-import { openShellSnapshot } from "./shellSnapshot.ts";
+import { openScriptSnapshot } from "./scriptSnapshot.ts";
+import { openGroovySnapshot } from "./groovyLaunch.ts";
 
 // The pipe drain and process-group confirmation can take up to five seconds.
 const SHUTDOWN_SETTLE_MS = 6_000;
 
 type Approval = {
   preview: NodeRunPreview;
+  runner: ScriptRunner;
   version: string;
   rootIdentity: string;
   runtimeVersion: string;
@@ -128,28 +134,31 @@ export class NodeRuns {
   }
 
   private async launch(run: Run, approval: Approval, repository: string) {
-    const { preview, version, rootIdentity, runtimeVersion } = approval;
+    const { preview, runner, version, rootIdentity, runtimeVersion } = approval;
     let failure: NodeRunFailure | undefined;
     try {
       await withWorktreeLock(preview.cwd, async () => {
         if (run.state.phase !== "starting") return;
         await assertOwner(preview.cwd, repository);
-        const shell = preview.interpreter
-          ? await verifiedShellSource(preview.cwd, preview.path, version)
-          : undefined;
-        const source =
-          shell ??
-          (await verifiedNodeSource(
-            preview.cwd,
-            preview.path,
-            version,
-            preview.mode === "debug",
-          ));
+        const source = await verifiedRunSource(
+          runner,
+          preview.cwd,
+          preview.path,
+          version,
+          preview.mode === "debug",
+        );
         if (run.state.phase !== "starting") return;
         let snapshot: FileHandle | undefined;
-        if (shell) {
+        if (source.bytes) {
           try {
-            snapshot = await openShellSnapshot(shell.bytes);
+            snapshot =
+              source.interpreter === "groovy"
+                ? await openGroovySnapshot(
+                    preview.path,
+                    preview.args,
+                    source.bytes,
+                  )
+                : await openScriptSnapshot(source.bytes);
           } catch {
             failure = "failed";
             return;
@@ -157,14 +166,14 @@ export class NodeRuns {
         }
         try {
           if (run.state.phase !== "starting") return;
-          const runtime = shell ? shellRuntime(shell) : nodeRuntime();
+          const runtime = runRuntime(source);
           const session = this.store.get(run.session);
           if (
             session.archived ||
             session.repo !== repository ||
             resolve(session.cwd) !== preview.cwd ||
             worktreeIdentity(preview.cwd) !== rootIdentity ||
-            shell?.interpreter !== preview.interpreter ||
+            source.interpreter !== preview.interpreter ||
             runtime?.executable !== preview.executable ||
             runtime.version !== runtimeVersion ||
             !scriptStillPresent(source)
@@ -177,6 +186,7 @@ export class NodeRuns {
             executable: preview.executable,
             source: source.file,
             sourceDescriptor: snapshot?.fd,
+            interpreter: source.interpreter,
             args: preview.args,
             profileCpu: preview.mode === "cpu",
             debug:
@@ -296,7 +306,7 @@ export class NodeRuns {
     id: string,
     path: string,
     options: NodeRunOptions,
-    runner: "node" | "shell",
+    runner: ScriptRunner,
   ): Promise<NodeRunPreview | { kind: NodeRunFailure }> {
     const { version, mode, args, breakpoints, pauseOnExceptions } = options;
     const session = this.store.get(id);
@@ -309,12 +319,13 @@ export class NodeRuns {
       try {
         await assertOwner(cwd, session.repo);
         const rootIdentity = worktreeIdentity(cwd);
-        const shellSource =
-          runner === "shell"
-            ? await verifiedShellSource(cwd, path, version)
-            : undefined;
-        if (!shellSource)
-          await verifiedNodeSource(cwd, path, version, mode === "debug");
+        const source = await verifiedRunSource(
+          runner,
+          cwd,
+          path,
+          version,
+          mode === "debug",
+        );
         const current = this.store.get(id);
         if (
           this.preparations.get(id) !== preparation ||
@@ -325,7 +336,7 @@ export class NodeRuns {
           return { kind: "changed" };
         if (this.hasOtherExecution(id) || this.busy(id))
           return { kind: "busy" };
-        const runtime = shellSource ? shellRuntime(shellSource) : nodeRuntime();
+        const runtime = runRuntime(source);
         if (!runtime) return { kind: "unavailable" };
         const preview: NodeRunPreview = {
           kind: "ready",
@@ -337,10 +348,11 @@ export class NodeRuns {
           cwd,
           path,
           executable: runtime.executable,
-          ...(shellSource && { interpreter: shellSource.interpreter }),
+          ...(source.interpreter && { interpreter: source.interpreter }),
         };
         preparation.approval = {
           preview,
+          runner,
           version,
           rootIdentity,
           runtimeVersion: runtime.version,
@@ -349,19 +361,32 @@ export class NodeRuns {
       } catch (error) {
         if (this.preparations.get(id) !== preparation)
           return { kind: "changed" };
-        return {
-          kind:
-            error instanceof AmbiguousNodeLines
-              ? "lineSeparators"
-              : error instanceof InvalidShellSource
-                ? error.kind
-                : "changed",
-        };
+        if (error instanceof AmbiguousNodeLines)
+          return { kind: "lineSeparators" };
+        if (error instanceof InvalidShellSource) return { kind: error.kind };
+        if (error instanceof GroovySourceBom) return { kind: "groovyBom" };
+        return { kind: "changed" };
       } finally {
         if (!preparation.approval && this.preparations.get(id) === preparation)
           this.forgetApproval(id);
       }
     });
+  }
+
+  private async prepareScript(
+    id: string,
+    path: string,
+    options: ScriptRunOptions,
+    runner: "shell" | "groovy",
+  ) {
+    const parsed = scriptRunOptions.safeParse(options);
+    if (!parsed.success) return { kind: "changed" } as const;
+    return this.prepare(
+      id,
+      path,
+      { ...parsed.data, mode: "run", breakpoints: [] },
+      runner,
+    );
   }
 
   readonly api = {
@@ -374,24 +399,10 @@ export class NodeRuns {
       if (!parsed.success) return { kind: "changed" } as const;
       return this.prepare(id, path, parsed.data, "node");
     },
-    prepareShellRun: async (
-      id: string,
-      path: string,
-      options: ShellRunOptions,
-    ) => {
-      const parsed = shellRunOptions.safeParse(options);
-      if (!parsed.success) return { kind: "changed" } as const;
-      return this.prepare(
-        id,
-        path,
-        {
-          ...parsed.data,
-          mode: "run",
-          breakpoints: [],
-        },
-        "shell",
-      );
-    },
+    prepareShellRun: (id: string, path: string, options: ScriptRunOptions) =>
+      this.prepareScript(id, path, options, "shell"),
+    prepareGroovyRun: (id: string, path: string, options: ScriptRunOptions) =>
+      this.prepareScript(id, path, options, "groovy"),
     cancelNodeRunPreview: (id: string, token: string) => {
       if (this.preparations.get(id)?.approval?.preview.token === token)
         this.forgetApproval(id);
@@ -505,5 +516,38 @@ export class NodeRuns {
     this.closing = true;
     this.cancelAll();
     await this.waitForShutdown();
+  }
+}
+
+async function verifiedRunSource(
+  runner: ScriptRunner,
+  cwd: string,
+  path: string,
+  version: string,
+  debug: boolean,
+) {
+  switch (runner) {
+    case "shell":
+      return verifiedShellSource(cwd, path, version);
+    case "groovy":
+      return verifiedGroovySource(cwd, path, version);
+    case "node":
+      return {
+        ...(await verifiedNodeSource(cwd, path, version, debug)),
+        bytes: undefined,
+        interpreter: undefined,
+      };
+  }
+}
+
+function runRuntime(source: Awaited<ReturnType<typeof verifiedRunSource>>) {
+  switch (source.interpreter) {
+    case "sh":
+    case "bash":
+      return shellRuntime(source);
+    case "groovy":
+      return findScriptRuntime("groovy");
+    case undefined:
+      return nodeRuntime();
   }
 }

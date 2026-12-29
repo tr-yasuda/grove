@@ -214,6 +214,7 @@ function CheckpointComparison({
       <ReadOnlyDiff
         before={historical}
         after={current}
+        path={path}
         language={language}
         originalLabel={tr("過去の本文", "Checkpoint text")}
         modifiedLabel={tr("現在の編集内容", "Current editor text")}

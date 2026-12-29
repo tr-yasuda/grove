@@ -262,6 +262,7 @@ export function EditorCanvas({
               renameWorkspace={canvas.renameWorkspace}
               historyPoints={canvas.historyPoints}
               path={current}
+              oldPath={previous}
               before={preview.before}
               after={preview.after}
               location={canvas.fileLocation}

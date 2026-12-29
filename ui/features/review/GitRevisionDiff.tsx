@@ -80,6 +80,9 @@ export function GitRevisionDiff({
         before={text.before}
         after={text.after}
         language={language(path)}
+        originalLanguage={language(oldPath)}
+        path={path}
+        oldPath={oldPath}
         originalLabel={
           status === "A"
             ? tr("比較元にファイルなし", "No base file")

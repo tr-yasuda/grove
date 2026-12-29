@@ -1,10 +1,27 @@
-import type { NodeRunFailure } from "../../../src/modules/nodeRun/contract.ts";
+import type {
+  NodeRunFailure,
+  ScriptRunner,
+} from "../../../src/modules/nodeRun/contract.ts";
 import { tr } from "../../shared/ja.ts";
 
-export function nodeRunMessage(kind: NodeRunFailure, shell = false) {
+export const scriptLaunchTitles: Record<
+  ScriptRunner,
+  readonly [string, string]
+> = {
+  node: ["Node.js を実行またはデバッグ", "Run or debug Node.js"],
+  shell: ["シェルスクリプトを実行", "Run shell script"],
+  groovy: ["Groovy スクリプトを実行", "Run Groovy script"],
+};
+
+export function nodeRunMessage(kind: NodeRunFailure, runner: ScriptRunner) {
   switch (kind) {
     case "unavailable":
-      if (shell)
+      if (runner === "groovy")
+        return tr(
+          "Groovy を起動できません。Grove の起動環境の PATH に groovy と対応する JDK があることを確認してください。",
+          "Groovy is unavailable. Check that groovy and a compatible JDK are on the PATH Grove was started with.",
+        );
+      if (runner === "shell")
         return tr(
           "シェルを起動できません。先頭行で指定した実行ファイル、または Grove の起動環境の PATH を確認してください。",
           "The shell is unavailable. Check the executable in the first line or the PATH Grove was started with.",
@@ -43,6 +60,7 @@ export function nodeRunMessage(kind: NodeRunFailure, shell = false) {
         "確認した JavaScript と読み込まれた内容が一致しなかったため停止しました。ファイルを開き直して再確認してください。",
         "The JavaScript loaded by Node.js did not match the confirmed file. Reopen it and confirm a new run.",
       );
+    case "groovyBom":
     case "shellBom":
       return tr(
         "先頭の UTF-8 BOM を取り除き、保存してから実行してください。",
@@ -54,7 +72,12 @@ export function nodeRunMessage(kind: NodeRunFailure, shell = false) {
         "Grove could not use the interpreter in the first line. Specify sh or bash without options.",
       );
     case "failed":
-      return shell
+      if (runner === "groovy")
+        return tr(
+          "Groovy スクリプトの実行に失敗しました。",
+          "The Groovy script run failed.",
+        );
+      return runner === "shell"
         ? tr(
             "シェルスクリプトの実行に失敗しました。",
             "The shell script run failed.",

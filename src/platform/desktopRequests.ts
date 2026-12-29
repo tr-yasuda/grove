@@ -31,7 +31,7 @@ import {
 import {
   nodeDebugMove,
   nodeRunOptions,
-  shellRunOptions,
+  scriptRunOptions,
 } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
@@ -83,6 +83,7 @@ import {
   languageServerSnapshot,
 } from "../modules/lsp/contracts.ts";
 import { z } from "zod";
+import type { TextMateBundleSource } from "../modules/textMate/bundle.ts";
 import type { DesktopOpenTarget } from "./desktopOpen.ts";
 import type { VitePreviewApi } from "../modules/vitePreview/contract.ts";
 import type { Api } from "../service.ts";
@@ -109,6 +110,7 @@ type DesktopHandlers = Api & {
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
+  chooseTextMateBundle?: () => Promise<TextMateBundleSource | undefined>;
   chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
   terminal: Shells["attach"];
   input: Shells["input"];
@@ -257,6 +259,7 @@ const requestSchemas = {
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
+  chooseTextMateBundle: z.tuple([]),
   chooseSpringProjectParent: z.tuple([]),
   springProjectStatus: z.tuple([]),
   dismissSpringProjectResult: z.tuple([]),
@@ -359,7 +362,8 @@ const requestSchemas = {
   chooseJfr: z.tuple([sessionId, z.uuid()]),
   cancelJfrAnalysis: z.tuple([sessionId, z.uuid()]),
   prepareNodeRun: z.tuple([sessionId, checkoutPath, nodeRunOptions]),
-  prepareShellRun: z.tuple([sessionId, checkoutPath, shellRunOptions]),
+  prepareShellRun: z.tuple([sessionId, checkoutPath, scriptRunOptions]),
+  prepareGroovyRun: z.tuple([sessionId, checkoutPath, scriptRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
   nodeRunState: sessionRequest,

@@ -51,7 +51,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.flyway                           | 中核・部分対応 | [SQL の作成と複数ルートの変更比較](flyway.md)        |
 | com.intellij.gradle                           | 中核・部分対応 | 完全パスでのタスク実行、依存経路、採用版の調査       |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.groovy.scripting                 | 中核・部分対応 | [スクラッチで JavaScript を実行](editor.md)          |
+| com.intellij.groovy.scripting | 中核・部分対応 | [Groovy](groovy-run.md)・[文字列計算](editor.md) |
 | com.intellij.hibernate                        | 中核・部分対応 | [名前付き HQL の宣言移動](java.md)                   |
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
@@ -169,7 +169,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.remote-run              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.sass                    | 中核・部分対応 | Monaco の SCSS 支援                                  |
 | org.jetbrains.plugins.terminal                | 中核・部分対応 | xterm.js による入出力                                |
-| org.jetbrains.plugins.textmate                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.plugins.textmate                | 中核・部分対応 | [TextMate 文法で編集と差分を色分け](editor.md)       |
 | org.jetbrains.plugins.vue                     | 中核・部分対応 | [Vue 3 の属性・スロット補完と定義移動](editor.md)    |
 | org.jetbrains.plugins.yaml                    | 中核・部分対応 | 構文診断                                             |
 | org.jetbrains.security.package-checker        | 中核・部分対応 | 保存済みの pnpm audit レポートを確認                 |
