@@ -45,6 +45,7 @@ export function ReplacementHistory({
                   path,
                   state,
                   restoreKey,
+                  restoreAfter,
                   backupKey,
                   durabilityUnconfirmed,
                 }) => (
@@ -71,6 +72,14 @@ export function ReplacementHistory({
                         {tr(
                           "書き込みの永続化は未確認です。ファイルの内容を確認してください。",
                           "Durability unconfirmed. Check the file contents.",
+                        )}
+                      </span>
+                    )}
+                    {restoreAfter && (
+                      <span className="col-span-full break-all text-[#acbcb2]">
+                        {tr(
+                          `先に ${restoreAfter} を復元してください。`,
+                          `Restore ${restoreAfter} first.`,
                         )}
                       </span>
                     )}

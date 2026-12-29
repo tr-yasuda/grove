@@ -96,6 +96,17 @@ Grove は Java ファイルのディレクトリーから作業ツリーのル�
 
 再実行には `pnpm exec vitest run test/java.test.ts` を使用します。テスト専用の固定コードでクラスファイルを生成し、静的初期化時に例外を投げるクラスも読み取れることを確認しています。JDK モジュールがない場合は、該当モジュールが必要なテストをスキップします。
 
+## Java の表示文字列を翻訳へ移す
+
+1. **ファイル** で保存済みの Java を開きます。引用符を含む文字列リテラルを一つ選び、**文字列を翻訳へ移す** を押します。同じクラスに `private static final ResourceBundle` フィールドを一つ置き、引数一つの `ResourceBundle.getBundle("example.labels")` で直接初期化してください。
+2. `screen.title` のような新しい翻訳キーを入力し、**差分を確認** を押します。キーは先頭を英数字にし、後続には英数字・ピリオド・アンダースコア・ハイフンを使えます。同じバンドルのロケールにキーが存在するときは、別のキーを指定します。
+3. Java と既定ロケールの `.properties` の差分を確認し、**翻訳へ移す** を押します。Grove は先にプロパティを保存し、Java の文字列を既存のバンドルの参照に置き換えます。編集が未保存なら保存し、外部でファイルが変わった場合は読み込み直してから、もう一度差分を確認してください。
+4. 元に戻すときや適用が中断したときは、**作業ツリー内を検索** の **置換対象を選ぶ** を開き、**前回の置換結果** を確認します。両方が保存されている場合は Java を先に復元します。Java を復元すると `.properties` も戻せます。Java が外部で編集されて復元ボタンが出ない場合は、退避内容と現状を比較し、残す編集を確保してください。Java の保存本文を外部化する前の内容に戻せば、翻訳を復元できます。Grove が Java の書き込み準備に入る前にファイル末尾へ追加された行コメントは、そのまま保持して翻訳を復元できます。書き込みの成否を確認できない場合は、Java の保存本文を外部化前の内容と照合するまで翻訳の復元を止めます。
+
+対象はメソッド内で JDK の `System.out`・`System.err` の `print(String)`・`println(String)`、Swing の `JLabel`・`JButton` コンストラクターの先頭の文字列引数、`JLabel`・`AbstractButton` の `setText(String)` に直接渡す通常のリテラルです。定数、注釈、`case`、比較式、文字列の連結、テキストブロックは対象外です。Grove は保存済みの一ファイルを JDK 17 以降の javac で解析します。バンドルと表示に使う JDK の型は、`import java.util.ResourceBundle;` や `import java.lang.System;` のように個別にインポートし、呼び出しで単純名を使ってください。Java のクラス宣言では `extends` と `implements` を使わず、継承先の初期化に依存しない場合に操作できます。プロジェクトの依存が必要なときや、フィールドが局所変数に隠れているときは対象を確認できないことがあります。[JDK の文字列リテラル](https://docs.oracle.com/en/java/javase/21/docs/specs/jls/jls-3.html#jls-3.10.5) · [Swing の JLabel](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/JLabel.html) · [Swing の AbstractButton](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/AbstractButton.html)
+
+`src/main/java` では同じモジュールの `src/main/resources`、`src/test/java` では `src/test/resources` の既存の既定ロケールファイルを使います。このファイルは UTF-8 で開ける必要があります。訳を補うときは [Java のキー参照から翻訳を補う](#java-のキー参照から翻訳を補う) に進みます。同じモジュールの標準ルートに同名やロケール別のバンドルクラスがある場合、Grove は操作を止めます。独自のクラスパスを使うプロジェクトでは、アプリケーションが開くバンドルを実行環境で確認してください。[JDK の ResourceBundle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ResourceBundle.html)
+
 ## Java のキー参照から翻訳を補う
 
 1. **ファイル** で保存済みの Java を開き、`ResourceBundle.getBundle("example.labels").getString("welcome")` の `"welcome"` にカーソルを置いて **翻訳の定義を探す** を押します。同じクラスで `private static final` なバンドルフィールドを `ResourceBundle.getBundle("example.labels")` で直接初期化している場合は、そのフィールドの `getString("welcome")` からも探せます。
