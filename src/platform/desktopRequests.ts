@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { javaBinaryRequest } from "../modules/java/binaryContract.ts";
 import type { SpringProjectChoice } from "../modules/springInitializr/requests.ts";
 import { springProjectRequest } from "../modules/springInitializr/request.ts";
@@ -16,6 +17,7 @@ import {
 } from "../modules/java/fxml/document.ts";
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
+import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import {
@@ -369,6 +371,8 @@ const requestSchemas = {
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
     javaSourceName,
   ]),
+  javaCodePattern: z.tuple([z.uuid(), javaSourceName, javaCodePatternQuery]),
+  cancelJavaCodePattern: z.tuple([z.uuid()]),
   cancelJavaFileStructure: z.tuple([z.uuid()]),
   springMvcEndpoints: z.tuple([
     z.uuid(),
@@ -411,6 +415,19 @@ const requestSchemas = {
   ]),
   cancelJpaInspection: z.tuple([z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
+  prepareTomcatWar: z.tuple([
+    sessionId,
+    checkoutPath,
+    z
+      .string()
+      .max(4096)
+      .refine((path) => !/[\0\uD800-\uDFFF]/u.test(path) && isAbsolute(path)),
+  ]),
+  cancelTomcatWar: z.tuple([sessionId, z.uuid()]),
+  startTomcatWar: z.tuple([sessionId, z.uuid()]),
+  tomcatWarStatus: sessionRequest,
+  probeTomcatWar: z.tuple([sessionId, z.uuid()]),
+  stopTomcatWar: z.tuple([sessionId, z.uuid()]),
   cancelJavaRunReview: z.tuple([sessionId, z.uuid()]),
   startJavaRun: z.tuple([sessionId, z.uuid()]),
   javaRunState: sessionRequest,
