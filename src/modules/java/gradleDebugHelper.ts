@@ -58,13 +58,25 @@ class GroveGradleDebug {
       build.getOutputStream().close();
       Thread stdout = GroveJavaRun.forward("stdout", build.getInputStream());
       Thread stderr = GroveJavaRun.forward("stderr", build.getErrorStream());
+      // stopListening が accept に先行すると JDI は別の待受を開始する。
+      // ビルド終了を接続待ちの終了条件にして、待受を閉じる順序に依存させない。
+      var connection = new CompletableFuture<VirtualMachine>();
       build.onExit().thenRun(() -> {
         commands.offer("target-exit");
-        closeListener(connector, settings);
+        connection.completeExceptionally(new IOException("Gradle exited before the test JVM connected"));
       });
+      Thread listener = new Thread(() -> {
+        try {
+          connection.complete(connector.accept(settings));
+        } catch (Exception failure) {
+          connection.completeExceptionally(failure);
+        }
+      }, "grove-gradle-listener");
+      listener.setDaemon(true);
+      listener.start();
       boolean hit;
       try {
-        var vm = connector.accept(settings);
+        var vm = connection.get();
         if (!ownedWorker(build, port, marker)) throw new IOException("Gradle test worker ownership mismatch");
         closeListener(connector, settings);
         GroveJavaRun.emit("online");

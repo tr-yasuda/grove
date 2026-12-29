@@ -15,7 +15,7 @@ export const debugSource = "app/src/test/java/example/AmountTest.java";
 export const defaultPackageReport =
   "app/build/test-results/test/TEST-AmountTest.xml";
 export const debugLine = 11;
-const java = `package example;
+export const debugJavaSource = `package example;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 public class AmountTest {
@@ -67,22 +67,22 @@ subprojects {
   await writeFile(join(repo, "other/build.gradle"), "");
   await writeFile(
     join(repo, "other/src/test/java/example/AmountTest.java"),
-    java.replaceAll("SELECTED TEST", "OTHER PROJECT"),
+    debugJavaSource.replaceAll("SELECTED TEST", "OTHER PROJECT"),
   );
   await writeFile(
     join(repo, debugSource),
-    java.replace("SELECTED TEST", "PACKAGED TEST"),
+    debugJavaSource.replace("SELECTED TEST", "PACKAGED TEST"),
   );
   await mkdir(join(repo, "app/src/test/java/Example"), { recursive: true });
   await writeFile(
     join(repo, "app/src/test/java/Example/AmountTest.java"),
-    java
+    debugJavaSource
       .replace("package example;", "package Example;")
       .replace("SELECTED TEST", "UPPERCASE PACKAGE TEST"),
   );
   await writeFile(
     join(repo, "app/src/test/java/AmountTest.java"),
-    java.replace("package example;", ""),
+    debugJavaSource.replace("package example;", ""),
   );
   await writeFile(
     join(repo, ".gitignore"),
