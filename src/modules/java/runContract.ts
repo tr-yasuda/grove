@@ -98,6 +98,8 @@ export const javaValueReference = z
   .positive()
   .max(MAX_JAVA_VALUE_REFERENCES);
 export const javaValueOffset = z.int().nonnegative().max(2_147_483_647);
+export const javaValueView = z.literal("fields");
+export type JavaValueView = z.infer<typeof javaValueView>;
 
 export function mayInspectJavaValue(
   phase: JavaPhase,
@@ -120,6 +122,7 @@ export type JavaValueInspection =
       kind: "values";
       values: JavaDebugValue[];
       nextOffset?: number;
+      listElements?: true;
     }
   | { kind: "unavailable" | "busy" | "stale" };
 

@@ -5,6 +5,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -111,7 +112,56 @@ async function fixture(
     assert(run.pause);
     return request("moveJavaRun", session.id, run.id, run.pause.id, action);
   }
-  return { service, session, request, prepare, phase, move, state, scratch };
+  function inspectLocal(
+    run: JavaRunState,
+    name: string,
+    offset = 0,
+    view?: "fields",
+  ) {
+    assert(run.pause);
+    const reference = run.pause.frames[0].variables.find(
+      (value) => value.name === name,
+    )?.reference;
+    assert(reference !== undefined, name);
+    return request(
+      "inspectJavaRunValue",
+      session.id,
+      run.id,
+      run.pause.id,
+      reference,
+      offset,
+      ...(view ? [view] : []),
+    ) as Promise<JavaValueInspection>;
+  }
+  return {
+    service,
+    session,
+    request,
+    prepare,
+    phase,
+    move,
+    state,
+    scratch,
+    inspectLocal,
+  };
+}
+
+async function useTestJavaLauncher(scratch: string, script: string) {
+  const standInJdk = join(scratch, "controlled-jdk");
+  const bin = join(standInJdk, "bin");
+  await mkdir(bin, { recursive: true });
+  await mkdir(join(standInJdk, "lib"));
+  await writeFile(
+    join(standInJdk, "release"),
+    'JAVA_VERSION="21.0.0"\nMODULES="jdk.compiler jdk.jdi"\n',
+  );
+  await writeFile(join(standInJdk, "lib", "modules"), "test JDK manifest");
+  const launcher = join(bin, "java");
+  await writeFile(launcher, `#!${process.execPath}\n${script}`, {
+    mode: 0o700,
+  });
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+  return realpath(launcher);
 }
 
 async function waitFor<T>(read: () => T | undefined) {
@@ -464,22 +514,12 @@ test(
   async (context) => {
     const { request, session, prepare, phase, scratch } =
       await fixture(context);
-    const standInJdk = join(scratch, "controlled-jdk");
-    const bin = join(standInJdk, "bin");
-    await mkdir(bin, { recursive: true });
-    await mkdir(join(standInJdk, "lib"));
-    await writeFile(
-      join(standInJdk, "release"),
-      'JAVA_VERSION="21.0.0"\nMODULES="jdk.compiler jdk.jdi"\n',
-    );
-    await writeFile(join(standInJdk, "lib", "modules"), "test JDK manifest");
     const waiting = join(scratch, "compiling");
     const release = join(scratch, "release-compile");
     const started = join(scratch, "execution-started");
-    await writeFile(
-      join(bin, "java"),
-      `#!${process.execPath}
-const fs = require("node:fs");
+    const launcher = await useTestJavaLauncher(
+      scratch,
+      `const fs = require("node:fs");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   if (line === "start") {
     fs.writeFileSync(${JSON.stringify(started)}, "");
@@ -493,11 +533,9 @@ const timer = setInterval(() => {
   process.stdout.write("compiled\\n");
 }, 10);
 `,
-      { mode: 0o700 },
     );
-    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     const approval = await prepare();
-    assert.equal(approval.executable, await realpath(join(bin, "java")));
+    assert.equal(approval.executable, launcher);
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
     const staging = await vi.waitFor(
       async () => {
@@ -521,6 +559,71 @@ const timer = setInterval(() => {
     assert.equal(result.exitCode, undefined);
     await assert.rejects(access(started), { code: "ENOENT" });
     await assert.rejects(access(staging), { code: "ENOENT" });
+  },
+);
+
+test(
+  "未知の応答の後に正常終了が届いてもデバッグを成功扱いしない",
+  { skip },
+  async (context) => {
+    const { request, session, prepare, phase, scratch } =
+      await fixture(context);
+    await useTestJavaLauncher(
+      scratch,
+      String.raw`process.stdout.write("unknown\nexit\t0\n");`,
+    );
+    const approval = await prepare({ mode: "debug" });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const ended = await phase("finished");
+    assert.equal(ended.error, "process");
+    assert.equal(ended.stdout, "");
+  },
+);
+
+test.for([
+  {
+    stream: "標準出力",
+    arguments: ["-Xms4m", "-Xmx2m", "-version"],
+    diagnostic: undefined,
+  },
+  {
+    stream: "標準エラー",
+    arguments: ["-XX:ThisIsNotAGroveVMFlag", "-version"],
+    diagnostic: /Unrecognized VM option/,
+  },
+] as const)(
+  "JVM が $stream に起動失敗を出す場合はデバッグを終了し一時ファイルを回収する",
+  { skip, timeout: 35_000 },
+  async ({ arguments: javaArguments, diagnostic }, context) => {
+    const runtime = javaRuntime();
+    assert(runtime);
+    const { request, session, prepare, phase, scratch } =
+      await fixture(context);
+    const stagingFile = join(scratch, "launch-directory");
+    const launcher = await useTestJavaLauncher(
+      scratch,
+      `const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(stagingFile)}, process.cwd());
+const result = require("node:child_process").spawnSync(${JSON.stringify(runtime.executable)},
+  ${JSON.stringify(javaArguments)}, { stdio: "inherit" });
+process.exitCode = result.status ?? 1;
+`,
+    );
+    const approval = await prepare({ mode: "debug" });
+    assert.equal(approval.executable, launcher);
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const ended = await phase("finished");
+    assert.equal(ended.error, "process");
+    assert.equal(ended.pause, undefined);
+    assert.equal(ended.stdout, "");
+    if (diagnostic) assert.match(ended.stderr, diagnostic);
+    await assert.rejects(access(await readFile(stagingFile, "utf8")), {
+      code: "ENOENT",
+    });
+    await assert.rejects(access(join(session.cwd, "observed.txt")), {
+      code: "ENOENT",
+    });
+    assert.equal(await readFile(join(session.cwd, path), "utf8"), source);
   },
 );
 
@@ -728,6 +831,303 @@ public class Example {
       },
     );
     assert.equal(state()?.pause?.id, pause.id);
+  },
+);
+
+test(
+  "停止中のリストを展開し、要素と内部フィールドを調べる",
+  { skip, timeout: 35_000 },
+  async (context) => {
+    const code = `package example;
+import java.util.*;
+public class Example {
+  public static void main(String[] args) {
+    var normalObject = new Object();
+    var single = List.of("only");
+    var pair = List.of("left", normalObject);
+    var empty = List.of();
+    var three = List.of("one", "two", "three");
+    var nullable = java.util.stream.Stream.of("one", null).toList();
+    var longList = List.of(java.util.stream.IntStream.range(0, 25)
+        .mapToObj(index -> "item-" + index).toArray(String[]::new));
+    System.out.println("ready"); // stop
+  }
+}
+`;
+    const { request, session, prepare, phase, inspectLocal } = await fixture(
+      context,
+      code,
+    );
+    const line =
+      code.split("\n").findIndex((line) => line.includes("// stop")) + 1;
+    const approval = await prepare({ mode: "debug", breakpoints: [line] });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    assert(paused.pause);
+    const { frames } = paused.pause;
+    const referenceOf = (name: string) => {
+      const reference = frames[0].variables.find(
+        (value) => value.name === name,
+      )?.reference;
+      assert(reference !== undefined, name);
+      return reference;
+    };
+    const inspect = (name: string, offset = 0, view?: "fields") =>
+      inspectLocal(paused, name, offset, view);
+    assert.deepEqual(await inspect("single"), {
+      kind: "values",
+      listElements: true,
+      values: [{ name: "[0]", value: '"only"' }],
+    });
+    const pair = await inspect("pair");
+    assert(pair.kind === "values" && pair.listElements);
+    assert.equal(pair.values.length, 2);
+    assert.deepEqual(pair.values[0], { name: "[0]", value: '"left"' });
+    assert.equal(pair.values[1].name, "[1]");
+    assert.equal(pair.values[1].reference, referenceOf("normalObject"));
+    const fields = await inspect("single", 0, "fields");
+    assert(fields.kind === "values" && !fields.listElements);
+    assert.deepEqual(fields.values.map(({ name }) => name).sort(), [
+      "e0",
+      "e1",
+    ]);
+    assert.deepEqual(await inspect("single", 2), { kind: "unavailable" });
+    assert.deepEqual(await inspect("empty"), {
+      kind: "values",
+      listElements: true,
+      values: [],
+    });
+    assert.deepEqual(await inspect("three"), {
+      kind: "values",
+      listElements: true,
+      values: [
+        { name: "[0]", value: '"one"' },
+        { name: "[1]", value: '"two"' },
+        { name: "[2]", value: '"three"' },
+      ],
+    });
+    assert.deepEqual(await inspect("nullable"), {
+      kind: "values",
+      listElements: true,
+      values: [
+        { name: "[0]", value: '"one"' },
+        { name: "[1]", value: "null" },
+      ],
+    });
+    assert.deepEqual(await inspect("longList"), {
+      kind: "values",
+      listElements: true,
+      values: Array.from({ length: 24 }, (_, index) => ({
+        name: `[${index}]`,
+        value: `"item-${index}"`,
+      })),
+      nextOffset: 24,
+    });
+    assert.deepEqual(await inspect("longList", 24), {
+      kind: "values",
+      listElements: true,
+      values: [{ name: "[24]", value: '"item-24"' }],
+    });
+    assert.deepEqual(await inspect("longList", 26), { kind: "unavailable" });
+    const listNFields = await inspect("three", 0, "fields");
+    assert(listNFields.kind === "values" && !listNFields.listElements);
+    assert.deepEqual(listNFields.values.map(({ name }) => name).sort(), [
+      "allowNulls",
+      "elements",
+    ]);
+  },
+);
+
+test(
+  "ArrayList の要素だけを読み、再開と停止で古い読み取りを失効させる",
+  { skip, timeout: 35_000 },
+  async (context) => {
+    const code = `package example;
+import java.util.*;
+public class Example {
+  static class CustomList extends ArrayList<Object> {
+    int size = 1;
+    Object[] elementData = { "custom" };
+    int sizeCalls;
+    int getCalls;
+    int toStringCalls;
+    @Override public int size() {
+      sizeCalls++;
+      throw new AssertionError("size called");
+    }
+    @Override public Object get(int index) {
+      getCalls++;
+      throw new AssertionError("get called");
+    }
+    @Override public String toString() {
+      toStringCalls++;
+      throw new AssertionError("toString called");
+    }
+  }
+  public static void main(String[] args) {
+    var empty = new ArrayList<>(4096);
+    var list = new ArrayList<>(4096);
+    list.add("first");
+    list.add(null);
+    list.add(list);
+    for (int index = 3; index < 25; index++) list.add("item-" + index);
+    var custom = new CustomList();
+    var wrapped = Arrays.asList("wrapped");
+    var many = new ArrayList<>();
+    for (int index = 0; index < 1050; index++) many.add(new Object());
+    System.out.println("first"); // before
+    list.set(0, "changed");
+    System.out.println("second"); // after
+  }
+}
+`;
+    const { request, session, prepare, phase, move, state, inspectLocal } =
+      await fixture(context, code);
+    const at = (marker: string) =>
+      code.split("\n").findIndex((line) => line.includes(marker)) + 1;
+    const approval = await prepare({
+      mode: "debug",
+      breakpoints: [at("// before"), at("// after")],
+    });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const first = await phase("paused");
+    assert(first.pause);
+    const list = first.pause.frames[0].variables.find(
+      ({ name }) => name === "list",
+    );
+    assert(list?.reference);
+    const expected = Array.from({ length: 24 }, (_, index) => ({
+      name: `[${index}]`,
+      value: `"item-${index}"`,
+    }));
+    assert.deepEqual(await inspectLocal(first, "list"), {
+      kind: "values",
+      listElements: true,
+      values: [
+        { name: "[0]", value: '"first"' },
+        { name: "[1]", value: "null" },
+        { name: "[2]", value: list.value, reference: list.reference },
+        ...expected.slice(3),
+      ],
+      nextOffset: 24,
+    });
+    assert.deepEqual(await inspectLocal(first, "list", 24), {
+      kind: "values",
+      listElements: true,
+      values: [{ name: "[24]", value: '"item-24"' }],
+    });
+    assert.deepEqual(await inspectLocal(first, "empty"), {
+      kind: "values",
+      listElements: true,
+      values: [],
+    });
+    assert.deepEqual(await inspectLocal(first, "list", 26), {
+      kind: "unavailable",
+    });
+    const fields = await inspectLocal(first, "custom");
+    assert(fields.kind === "values" && !fields.listElements);
+    assert(
+      fields.values.some(
+        ({ name, value, declaringType }) =>
+          name === "size" &&
+          value === "1" &&
+          declaringType === "example.Example$CustomList",
+      ),
+    );
+    for (const name of ["sizeCalls", "getCalls", "toStringCalls"]) {
+      assert.deepEqual(
+        fields.values.find((field) => field.name === name),
+        { name, value: "0", declaringType: "example.Example$CustomList" },
+      );
+    }
+    const wrapped = await inspectLocal(first, "wrapped");
+    assert(wrapped.kind === "values" && !wrapped.listElements);
+    assert(wrapped.values.some(({ name }) => name === "a"));
+    const references = new Set<number>();
+    let limited = false;
+    for (let offset = 0; offset < 1050; offset += 24) {
+      const page = await inspectLocal(first, "many", offset);
+      assert(page.kind === "values" && page.listElements);
+      for (const value of page.values) {
+        if (value.reference !== undefined) references.add(value.reference);
+        if (value.referenceLimited) limited = true;
+      }
+    }
+    assert(limited);
+    assert(references.size > 0 && references.size <= 1024);
+    const beforeMove = inspectLocal(first, "list");
+    assert.equal(move(first, "continue"), true);
+    assert.deepEqual(await beforeMove, { kind: "stale" });
+    const second = await phase("paused");
+    assert(second.pause && second.pause.id !== first.pause.id);
+    assert.deepEqual(await inspectLocal(first, "list"), { kind: "stale" });
+    const current = await inspectLocal(second, "list");
+    assert(current.kind === "values" && current.listElements);
+    assert.deepEqual(current.values[0], { name: "[0]", value: '"changed"' });
+    await vi.waitFor(() => assert.equal(state()?.stdout, "first\n"), {
+      timeout: 5_000,
+    });
+    const beforeStop = inspectLocal(second, "list", 0, "fields");
+    assert.equal(request("stopJavaRun", session.id, second.id), true);
+    assert.deepEqual(await beforeStop, { kind: "stale" });
+    const ended = await phase("finished");
+    assert.equal(ended.stopped, true);
+    assert.equal(ended.stdout, "first\n");
+    assert.equal(ended.stderr, "");
+  },
+);
+
+test(
+  "復元中の ArrayList に内部配列がない場合はフィールドで状態を確かめられる",
+  { skip, timeout: 35_000 },
+  async (context) => {
+    const code = `package example;
+import java.io.*;
+import java.util.ArrayList;
+public class Example {
+  static class Payload implements Serializable {
+    ArrayList<Payload> owner;
+    private void readObject(ObjectInputStream input) throws Exception {
+      input.defaultReadObject();
+      var restoring = owner;
+      System.out.println("restoring"); // stop
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    var original = new ArrayList<Payload>();
+    var payload = new Payload();
+    original.add(payload);
+    payload.owner = original;
+    var buffer = new ByteArrayOutputStream();
+    try (var output = new ObjectOutputStream(buffer)) { output.writeObject(original); }
+    try (var input = new ObjectInputStream(new ByteArrayInputStream(buffer.toByteArray()))) {
+      var restored = (ArrayList<?>) input.readObject();
+      System.out.println(restored.size());
+    }
+  }
+}
+`;
+    const { request, session, prepare, phase, move, inspectLocal } =
+      await fixture(context, code);
+    const line =
+      code.split("\n").findIndex((line) => line.includes("// stop")) + 1;
+    const approval = await prepare({ mode: "debug", breakpoints: [line] });
+    assert.equal(request("startJavaRun", session.id, approval.approval), true);
+    const paused = await phase("paused");
+    const fields = await inspectLocal(paused, "restoring");
+    assert(fields.kind === "values" && !fields.listElements);
+    assert(
+      fields.values.some(({ name, value }) => name === "size" && value === "1"),
+    );
+    assert(
+      fields.values.some(
+        ({ name, value }) => name === "elementData" && value === "null",
+      ),
+    );
+    assert.equal(move(paused, "continue"), true);
+    const ended = await phase("finished");
+    assert.equal(ended.exitCode, 0);
+    assert.equal(ended.stdout, "restoring\n1\n");
   },
 );
 
@@ -951,52 +1351,73 @@ public class Example extends Parent {
   },
 );
 
-test(
-  "変数の応答を待つ間に再開を要求しても JVM の停止で実行表示が取り残されない",
-  { skip, timeout: 35000 },
-  async (context) => {
+async function waitForJvmStop(pid: number) {
+  await vi.waitFor(async () => {
+    if (process.platform === "linux") {
+      // 代表スレッドの停止後も JDWP が再開要求に応答できる間がある。
+      const tasks = `/proc/${pid}/task`;
+      const threads = await readdir(tasks);
+      assert(threads.length > 0);
+      for (const tid of threads) {
+        const stat = await readFile(join(tasks, tid, "stat"), "utf8");
+        assert.equal(stat[stat.lastIndexOf(")") + 2], "T");
+      }
+      assert.deepEqual(new Set(await readdir(tasks)), new Set(threads));
+      return;
+    }
+    const state = execFileSync("/bin/ps", ["-p", String(pid), "-o", "stat="], {
+      encoding: "utf8",
+      timeout: 1_000,
+    });
+    assert.match(state.trim(), /^T/);
+  });
+}
+
+test.for([
+  {
+    moment: "リストの取得中",
+    reading: true,
+    error: "inspectionTimeout",
+  },
+  {
+    moment: "リストの取得後",
+    reading: false,
+    error: "debugger",
+  },
+] as const)(
+  "$moment に JVM が応答しなくなると再開待ちを終了する",
+  { skip, timeout: 35_000 },
+  async ({ reading, error }, context) => {
     const code = `package example;
 import java.nio.file.*;
 public class Example {
-  public int quantity = 42;
   public static void main(String[] args) throws Exception {
     Files.writeString(Path.of("jvm.pid"), Long.toString(ProcessHandle.current().pid()));
-    Example order = new Example();
-    System.out.println(order.quantity);
+    var list = new java.util.ArrayList<>(java.util.List.of("waiting"));
+    System.out.println(list.size());
   }
 }
 `;
-    const { request, session, prepare, phase, state, move } = await fixture(
-      context,
-      code,
-    );
-    const approval = await prepare({ mode: "debug", breakpoints: [8] });
+    const { request, session, prepare, phase, state, move, inspectLocal } =
+      await fixture(context, code);
+    const approval = await prepare({ mode: "debug", breakpoints: [7] });
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
     const paused = await phase("paused");
-    assert(paused.pause);
-    const order = paused.pause.frames[0].variables.find(
-      ({ name }) => name === "order",
-    );
-    assert(order?.reference !== undefined);
     const pid = Number(await readFile(join(session.cwd, "jvm.pid"), "utf8"));
     assert(Number.isSafeInteger(pid) && pid > 1 && (await liveProcess(pid)));
-    process.kill(pid, "SIGSTOP");
-    const reading = request(
-      "inspectJavaRunValue",
-      session.id,
-      paused.id,
-      paused.pause.id,
-      order.reference,
-      0,
-    );
-    assert.equal(move(paused, "continue"), true);
-    assert.deepEqual(await reading, { kind: "stale" });
-    const startedResuming = state();
+    const displayed = await inspectLocal(paused, "list");
+    assert(displayed.kind === "values" && displayed.listElements);
     try {
+      process.kill(pid, "SIGSTOP");
+      await waitForJvmStop(pid);
+      const pending = reading ? inspectLocal(paused, "list") : undefined;
+      assert.equal(move(paused, "continue"), true);
+      if (pending) assert.deepEqual(await pending, { kind: "stale" });
+      const startedResuming = state();
       await vi.waitFor(() => assert.equal(state()?.phase, "finished"), {
         timeout: 7000,
       });
-      assert.equal(state()?.error, "inspectionTimeout");
+      assert.equal(state()?.error, error);
       assert.equal(state()?.stdout, "");
       assert.equal(await liveProcess(pid), false);
       assert(

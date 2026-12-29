@@ -435,6 +435,99 @@ it("停止中のローカル変数を開くと、その停止のインスタン�
   expect(variables.getByText("42")).toBeTruthy();
 });
 
+it("リストの末尾からフィールドを開き、読み直してから要素の先頭に戻る", async () => {
+  const unavailable = deferred<unknown>();
+  const fields = deferred<unknown>();
+  const firstPage = {
+    kind: "values",
+    listElements: true,
+    values: Array.from({ length: 24 }, (_, index) => ({
+      name: `[${index}]`,
+      value: `"要素 ${index}"`,
+    })),
+    nextOffset: 24,
+  };
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce(firstPage)
+    .mockResolvedValueOnce({
+      kind: "values",
+      listElements: true,
+      values: [{ name: "[24]", value: '"末尾"' }],
+    })
+    .mockReturnValueOnce(unavailable.promise)
+    .mockReturnValueOnce(fields.promise)
+    .mockResolvedValueOnce(firstPage);
+  vi.stubGlobal("grove", {
+    invoke: async (method: string, ...args: unknown[]) => {
+      if (method === "javaRunState") return pausedWithOrder;
+      if (method === "inspectJavaRunValue") return inspect(...args.slice(4));
+      throw Error(`予期しない要求 ${method}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByText('"要素 0"')).toBeTruthy();
+  await act(async () => fireEvent.click(button("次の範囲")));
+  expect(panel().getByText('"末尾"')).toBeTruthy();
+  await act(async () => fireEvent.click(button("フィールドを表示")));
+  expect(button("要素を表示").getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(button("要素を表示")));
+  expect(inspect.mock.calls).toEqual([[0], [24], [0, "fields"]]);
+  unavailable.resolve({ kind: "unavailable" });
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("もう一度読み取る")));
+  expect(button("もう一度読み取る").getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(button("もう一度読み取る")));
+  expect(inspect.mock.calls.slice(3)).toEqual([[0, "fields"]]);
+  fields.resolve({
+    kind: "values",
+    values: [
+      { name: "size", value: "25", declaringType: "java.util.ArrayList" },
+    ],
+  });
+  await act(async () => {});
+  expect(panel().getByText("size")).toBeTruthy();
+  expect(panel().queryByRole("button", { name: "次の範囲" })).toBeNull();
+  await act(async () => fireEvent.click(button("要素を表示")));
+  expect(panel().getByText('"要素 0"')).toBeTruthy();
+  expect(panel().queryByText("size")).toBeNull();
+  expect(inspect.mock.calls).toEqual([
+    [0],
+    [24],
+    [0, "fields"],
+    [0, "fields"],
+    [0],
+  ]);
+});
+
+it("空のリストを展開してもフィールドを開ける", async () => {
+  vi.stubGlobal("grove", {
+    invoke: async (method: string, ...args: unknown[]) => {
+      if (method === "javaRunState") return pausedWithOrder;
+      if (method === "inspectJavaRunValue")
+        return args[5] === "fields"
+          ? { kind: "values", values: [{ name: "size", value: "0" }] }
+          : { kind: "values", listElements: true, values: [] };
+      throw Error(`予期しない要求 ${method}`);
+    },
+  });
+  render(
+    <JavaRunPanel session={session} revision={0} openLocation={vi.fn()} />,
+  );
+  await act(async () => {});
+  await act(async () => fireEvent.click(button("order を展開")));
+  expect(panel().getByText("要素がありません。")).toBeTruthy();
+  expect(panel().queryByRole("button", { name: "次の範囲" })).toBeNull();
+  await act(async () => fireEvent.click(button("フィールドを表示")));
+  expect(panel().getByText("size")).toBeTruthy();
+  expect(panel().getByText("0")).toBeTruthy();
+});
+
 it("変数の展開中に再開すると、前の停止の応答を表示しない", async () => {
   const late = deferred<unknown>();
   const move = deferred<boolean>();
@@ -456,10 +549,12 @@ it("変数の展開中に再開すると、前の停止の応答を表示しな�
   await act(async () => fireEvent.click(button("再開")));
   late.resolve({
     kind: "values",
+    listElements: true,
     values: [{ name: "古い数量", value: "999" }],
   });
   await act(async () => {});
   expect(panel().queryByText("古い数量")).toBeNull();
+  expect(panel().queryByText("要素（停止時の内部状態）")).toBeNull();
   move.resolve(true);
   state = {
     ...pausedWithOrder,
@@ -468,6 +563,7 @@ it("変数の展開中に再開すると、前の停止の応答を表示しな�
   await readAgain();
   expect(button("order を展開").getAttribute("aria-expanded")).toBe("false");
   expect(panel().queryByText("古い数量")).toBeNull();
+  expect(panel().queryByText("要素（停止時の内部状態）")).toBeNull();
 });
 
 it("フレームを選び直すと、以前のフレームの遅い応答と展開状態を表示しない", async () => {

@@ -27,13 +27,15 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 ## JFR の実行サンプル
 
-作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数を受け取り、Grove 側でランキングを集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数に加えて、先頭の Java フレームの行番号とクラス ID を受け取り、Grove 側で集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+
+先頭フレームの行番号を比較するときは、同じクラス名でも記録内のクラス ID が異なれば別々に数えます。これにより、別のクラスローダーで読み込まれた同名クラスの行を混ぜずに調べられます。呼び出し経路の集計にはスレッド ID、スタックの打ち切り状態、記録されたメソッド列を使います。同じメソッド列は JDK の出力に一度だけ記録し、実行サンプルはその列を参照するため、長いスタックが繰り返し記録されても出力が膨らみにくくなります。作業ツリーの同じ行に移動する案では、記録後の編集や別版のバイナリで別の文を示す可能性があるため、記録上の行番号を結果に表示します。[JDK API の行番号](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedFrame.html#getLineNumber()>)・[JDK API のクラス ID](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClass.html#getId()>)
 
 ファイル選択ダイアログでは、作業ツリー外と Git の無視対象の記録も開けます。Electron の main が選択を受け取り、一度の分析に限って読み出すため、renderer が作業ツリー外のパスを指定する権限は増えません。実体を開いてから名前を外した FD にコピーし、JDK はその記録だけを読みます。JDK は開始時と解析中に main プロセスの生存を確認します。
 
 読み取り中にターミナルで記録ファイルが差し替えられると、一つの記録から作ったと誤解する結果が表示されるおそれがあります。ファイルを開いた時点と一時コピーの直後に実体と版を照合し、リンクと読み取り中に変化したファイルは拒否します。作業ツリーのロックはコピーの取得までで解放し、JDK の解析中も編集操作が進みます。制限や中断で読み取りが完了しない場合は結果を公開しません。
 
-記録と JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
+記録と解析結果、JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
 
 ## TypeScript のシンボル改名
 
@@ -46,6 +48,12 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 選択範囲を文字列として置き換えるだけでは、文の途中を囲んだり、ブロック外にある参照から元の宣言が見えなくなったりします。編集中の JavaScript・TypeScript を既存の Babel パーサーで読み、同じ文の並びに属する範囲だけを対象にします。直接選んだ宣言を含む範囲は拒否します。改行を含むテンプレート文字列などの途中には字下げを追加しません。Grove は条件式や後処理を解析して差分を作り、実行はしません。
 
 差分が表示された本文の版と選択範囲を適用前にも照合します。変更は Monaco の Undo にまとめ、通常の下書きと保存経路を使います。データ形式は増えません。旧版へ戻るときは通常どおり編集を保存するか下書きを確認してから終了してください。
+
+## JSHint で承認した設定と未保存の本文を使う
+
+JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13.6 に、対象ファイルのパスと未保存の本文を `--filename` と標準入力で渡します。`overrides` のファイルパターンが通常の CLI と同じ基準で一致するよう、`--filename` には実行ディレクトリからの相対パスを渡します。CLI の既定の探索を使うと作業ツリーの外にある設定や除外が選ばれるため、Grove は作業ツリー内で設定と除外を選び、起動前に承認時の版と照合します。`package.json` を選んだ場合は `jshintConfig` だけを CLI に渡します。除外は確認したファイルを基準に照合できる形で渡し、`extends` と `prereq` を含む設定は拒否します。[JSHint 2.13.6 の CLI](https://github.com/jshint/jshint/blob/2.13.6/src/cli.js)
+
+終了コード 0 は指摘なしと除外の両方で返るため、Grove の reporter が検査したファイルのパスを JSON で返し、実際に検査されたかを判定します。例えば `.jshintignore` のパターンが対象に一致した場合は、**問題** に対象外と表示します。終了コード 2 は有効な診断がある場合に受け付け、設定の診断は設定エラーとして表示します。本文を編集した後に結果が届いても、以前の版の指摘は表示しません。承認と診断はメモリーに保持します。旧版へ戻す場合は Grove を終了してから旧版を起動してください。[JSHint reporter](https://jshint.com/docs/reporters/)
 
 ## Stylelint の設定と実行を照合する
 
@@ -400,13 +408,25 @@ Grove 内で getter や builder の生成規則を再実装する案では、ア
 
 `@FeignClient(url = …)` やアプリの設定から宛先を自動入力すると、利用者が送信先の環境を取り違えるおそれがある。Grove は入力されたループバック URL と Java の宣言からローカル確認用の下書きを作る。パス変数の `a/b` は Feign の既定と同じ2区間に展開する。展開後にドット区間があると URL 解析で別のパスに送られるため、下書きを表示しない。実行環境のクライアント設定やインターセプターは利用者が確認する。
 
-Spring MVC、OpenFeign、Jakarta REST の解析は合計2件までとし、ファイルを編集したり別の解析に切り替えたりした時点で古い要求を取り消す。エディターのモデルと版が一致するときにだけ結果を表示する。下書き自体の保存データはなく、旧版でも貼り付け済みの `.http` を開ける。
+Spring MVC、OpenFeign、Jakarta REST、Micronaut の解析は合計2件までとし、ファイルを編集したり別の解析に切り替えたりした時点で古い要求を取り消す。エディターのモデルと版が一致するときにだけ結果を表示する。下書き自体の保存データはなく、旧版でも貼り付け済みの `.http` を開ける。
+
+## Micronaut の宣言から作るリクエストの下書き
+
+実行中のルーターから取得する方式では保存前の編集を読めず、アプリケーションの起動も必要になる。Grove は現在の本文を既存の隔離した JDK で構文解析し、Micronaut の注釈を明示インポートか完全修飾名から解決する。固定パスと区間を占める単純な変数だけを展開する。例えば未保存の `@Get("/from-buffer/{id}")` を読み取った後にソースが変わると、候補と下書きを閉じ、旧版への移動や旧版の解析結果の表示を防ぐ。
+
+明示的な空文字や複数の `uris` を一つのルートに置き換えると誤ったパスを下書きするため、候補を出さない。例えば `@Get("/")` とパスを省略した `@Get` はどちらもコントローラーのパスに対応するが、明示的な `@Get("")` では Micronaut はメソッド名からパスを決める。複数の `uris` とパスの別名で読み取れた値、`@Get` が自動登録する HEAD も、同じファイルの候補との衝突判定に使う。`DELETE /users/{id}` に `id=all` を入力した場合に固定の `DELETE /users/all` があると、別のメソッドが選ばれるため下書きを止める。固定の候補は残し、変数付きの候補もほかの宣言に一致しない値で使える。実際のポートとコンテキストパスは利用者がループバック URL に含め、既存の `.http` から確認して送信する。下書きの保存形式は追加しないため、旧版でも貼り付けた `.http` は使える。[Micronaut の HTTP Routing](https://docs.micronaut.io/4.10.x/http/#routing)
 
 ## Jakarta REST の宣言から作るリクエストの下書き
 
 実行中のサーバーからエンドポイントを取得する案では、起動前の編集内容を表示できず、配備先によって取得方法も異なる。Grove は編集中の Java を隔離した JVM で構文解析し、明示インポートまたは完全修飾名で特定できる宣言からローカル確認用の下書きを作る。型名は注釈や引数を書く位置で有効な宣言と照合する。クラスとメソッドの `@Path` を相対パスとして合成し、同じ区間に複数の変数がある場合はサーバーが値を分ける位置を特定できないため候補から外す。実際の配備先に使うコンテキストパスとアプリケーションのパスを含む URL は利用者が入力する。[Jakarta REST 4.0 のリソース仕様](https://jakarta.ee/specifications/restful-ws/4.0/jakarta-restful-ws-spec-4.0.html#resources)
 
 同じ GET パスに `@Produces("text/plain")` と `@Produces("application/json")` を付けた別のメソッドがある場合、Grove はそれぞれの宣言へ移動できる候補を表示し、`.http` で利用者が `Accept` を指定できるよう案内する。サーバーはリソースクラスとパスを先に照合し、残ったメソッドをメディア型で絞り込む。利用者が既存の HTTP 送信画面で宛先と内容を確認して送信する。固定の配備設定や下書きデータは保存しない。旧版に戻した場合も、貼り付けた `.http` は開ける。
+
+## Spring の注入点と Bean の宣言候補を照合する
+
+稼働中の `ApplicationContext` から実際の注入先を調べる方式では、利用者のアプリケーションを起動し、同じプロファイルと依存関係を用意する必要があります。Grove は既存の Java ソース収集と位置の照合を使い、保存済みの同一モジュール `src/main/java` と組み込みの Spring 注釈定義を隔離した `javac` に渡します。クラスパスとソースパスは空にし、アノテーションプロセッサーを無効にします。解析時は注釈の定義元を確認し、型関係と `@Qualifier` の値を照合します。プリミティブ型は対応するラッパー型で照合し、`Optional<Port>` は `Port` の候補を求めます。名前と別名での一致は宣言の修飾子での一致と区別します。`@Bean` メソッド自身に修飾子がない場合は、宣言された戻り値の型の修飾子を確認します。`@Primary`、`@Profile` などは選択の手掛かりとして表示します。実 Spring 7.1.1 では、プロファイルを切り替えると `@Primary` の注入結果が変わり、同じ型で別名を明示した場合はその別名の Bean が注入されました。[Spring の Bean 名と別名](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html) · [Spring の @Profile](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/Profile.html)
+
+検索後に第三の Java ファイルが増えると、既存候補の行や本文は変わらなくても候補集合が変わります。移動時は作業ツリーの所有権と、検索元・移動先を含む同じルートのファイル一覧と本文の版を確かめます。エディターのモデルまたは版が変わったときは、検索と移動を取り消します。作業ツリーの先行操作を待っている検索を取り消した場合は、解析枠と終了待ちを解除します。取得済みの読み取りや `javac` の終了は待ちます。一つのソースに多数の候補がある場合も、位置の計算はソースごとに本文を一度読み、一定間隔で中止を確認します。検索結果は画面を閉じると破棄され、旧版への切り替えにデータの移行は不要です。
 
 ## Spring Kafka のトピック名と移動先を照合する
 
@@ -609,6 +629,8 @@ Java の文字列をテキスト置換すると、式を定数として使う場
 ## Java の停止中にオブジェクトを読む
 
 停止中のコマンド処理で、選んだ参照と範囲のインスタンスフィールドまたは配列要素を JDI から取得します。展開時にオブジェクトを文字列化する方法は、処理の実行や副作用を対象 JVM に持ち込むため採用しません。JDI の `allFields()` で取得したインスタンスフィールドには宣言元の型を付け、継承によって隠れたフィールドも表示します。配列では `getValues(index, length)` で現在の範囲だけを取得します。[JDK 21 の ReferenceType](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ReferenceType.html) ・ [JDK 21 の ArrayReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ArrayReference.html)
+
+OpenJDK のリストは、対象の実クラスがブートストラップローダーの `java.base` に属し、必要なフィールドの宣言を照合できる場合に添字付きで表示します。`ArrayList` は `size` と内部配列の範囲を照合し、`ListN` は内部配列を読み、`List12` は `e1` と `ImmutableCollections.EMPTY` の参照を比較します。対象 JVM の `size()` や `get()` を呼び出すと、読み取りのために対象の処理を再開する必要があります。停止中に JDI から読める状態を表示するため、内部配列がまだ設定されていない `ArrayList` の復元途中などはフィールド表示を使います。[OpenJDK の ArrayList](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ArrayList.java) ・ [OpenJDK の ImmutableCollections](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ImmutableCollections.java) ・ [JDI の ObjectReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ObjectReference.html)
 
 同じオブジェクトはその停止の間だけ共通の参照番号を使います。例えば展開中にステップ操作が受理された場合は、待機中の展開を失効させ、次の停止で同じ参照番号が現れても前の応答を捨てます。IPC の受付と応答で実行 ID と停止 ID を照合し、ヘルパーとの応答は要求番号でも照合します。値を読み取り中に対象 JVM が応答しなくなると、ヘルパーは再開コマンドを処理できません。Grove はヘルパーの通知を待って再開を表示し、読み取りが 3 秒で終わらない場合は JVM を終了します。参照と展開結果はメモリーに置くため、旧版に戻すときはデバッガーを停止してアプリを終了すればデータ移行は不要です。
 

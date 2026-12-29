@@ -42,10 +42,11 @@ test("古い要求の応答を捨てて、現在の要求の応答だけを読�
     ["inspect\t2\t7\t24"],
   ]);
   requests.reply(["1", "-", ...field("[0]", "古い値")]);
-  requests.reply(["2", "-", ...field("[24]", "新しい値")]);
+  requests.reply(["2", "-", ...field("[24]", "新しい値")], true);
   assert.deepEqual(await current, {
     kind: "values",
     values: [{ name: "[24]", value: "新しい値" }],
+    listElements: true,
   });
 });
 

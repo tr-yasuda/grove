@@ -388,7 +388,17 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelOpenFeignEndpoints: ["invalid"],
     jakartaRestEndpoints: [crypto.randomUUID(), "", "../Products.java"],
     cancelJakartaRestEndpoints: ["invalid"],
+    micronautHttpEndpoints: [crypto.randomUUID(), "", "../Products.java"],
+    cancelMicronautHttpEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    cancelSpringBeanCandidates: [sessionId, "invalid"],
+    springBeanCandidates: [
+      sessionId,
+      "../Consumer.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
     searchCdiInjection: [
       sessionId,
       "../Consumer.java",
@@ -473,6 +483,9 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     prepareStylelint: [sessionId, "../outside.css"],
     runStylelint: [sessionId, "src/app.css", "invalid", "private source"],
     cancelStylelint: [sessionId, "invalid"],
+    prepareJshint: [sessionId, "../outside.js"],
+    runJshint: [sessionId, "src/demo.js", "invalid", "private source"],
+    cancelJshint: [sessionId, "invalid"],
     preparePrettier: [sessionId, false],
     runPrettier: [sessionId, "src/app.js", "invalid", "private source"],
     cancelPrettier: [sessionId, "invalid"],
@@ -631,6 +644,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     stopJavaRun: [sessionId, 123],
     jobs: [""],
     runModuleTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
+    runKarmaTask: [sessionId, comment.target.padEnd(64, "0"), "../outside"],
+    karmaResult: [sessionId, "not-a-run-id"],
     measureReviewCoverage: [
       sessionId,
       "src/price.ts",
@@ -783,8 +798,10 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
+    springBeanCandidates: invalidPath,
     searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,
+    prepareJshint: invalidPath,
     prepareShfmt: invalidPath,
     checkShell: invalidPath,
     read: invalidPath,
@@ -1058,7 +1075,7 @@ it("文字コードを指定する読み込みは対応する文字コードと�
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it("Java の値の展開は停止 ID、参照番号、配列の範囲を境界で検査する", async () => {
+it("Java の値の展開は停止 ID、参照番号、範囲と表示方法を境界で検査する", async () => {
   const execution = "ec0fbf27-49a3-469a-a15e-a157a8bb0463";
   const pause = "094a1b14-ac71-45bc-b7f3-0e6516a8cf82";
   expect(
@@ -1078,8 +1095,30 @@ it("Java の値の展開は停止 ID、参照番号、配列の範囲を境界�
     [sessionId, execution, pause, 1, -1],
     [sessionId, execution, pause, 1, 2_147_483_648],
     [sessionId, execution, pause, 1, "0"],
+    [sessionId, execution, pause, 1, 0, "unknown"],
   ])
     expect(() =>
       dispatchDesktopRequest(handlers, "inspectJavaRunValue", args),
     ).toThrow(errorWithMessage("引数が不正"));
+});
+
+it("Spring Bean の候補検索は保存した Java 本文の範囲にあるカーソルだけを受け付ける", () => {
+  const search = vi.spyOn(handlers, "springBeanCandidates");
+  const args = [
+    sessionId,
+    "src/main/java/Consumer.java",
+    crypto.randomUUID(),
+    "class Consumer {}",
+  ];
+  for (const offset of [-1, 0.5, 18, "3"]) {
+    expect(() =>
+      dispatchDesktopRequest(handlers, "springBeanCandidates", [
+        ...args,
+        offset,
+      ]),
+    ).toThrow(/引数が不正です/);
+  }
+  expect(search).not.toHaveBeenCalled();
+  dispatchDesktopRequest(handlers, "springBeanCandidates", [...args, 17]);
+  expect(search).toHaveBeenCalledWith(...args, 17);
 });

@@ -4,6 +4,7 @@ import {
   javaValueReference,
   type JavaDebugValue,
   type JavaValueInspection,
+  type JavaValueView,
 } from "./runContract.ts";
 
 const VALUE_INSPECTION_TIMEOUT_MS = 3_000;
@@ -49,11 +50,14 @@ export class JavaValueRequests {
     send: (command: string) => boolean,
     reference: number,
     offset: number,
+    view?: JavaValueView,
   ): Promise<JavaValueInspection> {
     if (this.pending) return Promise.resolve({ kind: "busy" });
     const id = String(++this.sequence);
     return new Promise((resolve) => {
-      if (!send(["inspect", id, reference, offset].join("\t"))) {
+      const command = ["inspect", id, reference, offset];
+      if (view) command.push(view);
+      if (!send(command.join("\t"))) {
         resolve({ kind: "stale" });
         return;
       }
@@ -66,11 +70,13 @@ export class JavaValueRequests {
     });
   }
 
-  reply(fields: string[]) {
+  reply(fields: string[], listElements = false) {
     const [id, next, ...entries] = fields;
     const pending = this.pending;
     if (!pending || pending.id !== id) return;
-    this.finish(readPage(next, entries, pending.offset));
+    const result = readPage(next, entries, pending.offset);
+    if (result.kind === "values" && listElements) result.listElements = true;
+    this.finish(result);
   }
 
   resume() {

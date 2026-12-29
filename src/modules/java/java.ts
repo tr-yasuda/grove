@@ -14,6 +14,11 @@ import {
   javaHttpSyntax,
   MAX_JAVA_HTTP_SOURCE_BYTES,
 } from "./javaHttpSyntax.ts";
+import {
+  micronautHttpParser,
+  readMicronautHttpResult,
+  type MicronautHttpResult,
+} from "./micronautHttpParser.ts";
 import { springHttpSyntax } from "./springHttpSyntax.ts";
 import {
   openFeignParser,
@@ -85,6 +90,7 @@ type JavaParseMode =
   | "spring-mvc"
   | "openfeign"
   | "jakarta-rest"
+  | "micronaut-http"
   | "structure"
   | "jpa"
   | "code-pattern"
@@ -110,6 +116,10 @@ const inspectSpringMvc = String.raw`
 const inspectOpenFeign = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new OpenFeignParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
+`;
+const inspectMicronautHttp = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) new MicronautHttpParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
 `;
 const inspectJakartaRest = String.raw`
       ${rejectSyntaxErrors}
@@ -187,6 +197,7 @@ const inspectJava = {
   "spring-mvc": inspectSpringMvc,
   openfeign: inspectOpenFeign,
   "jakarta-rest": inspectJakartaRest,
+  "micronaut-http": inspectMicronautHttp,
   jpa: inspectJpa,
   fxml: inspectFxml,
   "spring-repository": inspectSpringRepository,
@@ -201,11 +212,18 @@ function parser(mode: JavaParseMode) {
   // javac の定数畳み込みで連結した文字列が単一のリテラルになり、構文検索の範囲や
   // 注釈の引数、翻訳キーを誤って判定する。
   const bundleAnalysis = mode === "bundle-reference" || mode === "externalize";
+  const httpAnalysis = [
+    "spring-mvc",
+    "openfeign",
+    "jakarta-rest",
+    "micronaut-http",
+  ].includes(mode);
   const preserveStringExpressions =
     mode === "code-pattern" ||
     mode === "spring-modulith" ||
     bundleAnalysis ||
-    mode === "jakarta-rest"
+    mode === "jakarta-rest" ||
+    mode === "micronaut-http"
       ? ', "-XDallowStringFolding=false"'
       : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
@@ -274,11 +292,12 @@ class GroveParser {
         List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
   }
 }
-${mode === "spring-mvc" || mode === "openfeign" || mode === "jakarta-rest" ? javaHttpSyntax : ""}
+${httpAnalysis ? javaHttpSyntax : ""}
 ${mode === "spring-mvc" || mode === "openfeign" ? springHttpSyntax : ""}
 ${mode === "spring-mvc" ? springMvcParser : ""}
 ${mode === "openfeign" ? openFeignParser : ""}
 ${mode === "jakarta-rest" ? jakartaRestParser : ""}
+${mode === "micronaut-http" ? micronautHttpParser : ""}
 ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
@@ -611,6 +630,19 @@ export async function jakartaRestEndpoints(
     return { kind: "tooLarge" };
   return readJakartaRestResult(
     await parseJava(text, name, "en", "jakarta-rest", signal),
+  );
+}
+
+export async function micronautHttpEndpoints(
+  text: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<MicronautHttpResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_JAVA_HTTP_SOURCE_BYTES)
+    return { kind: "tooLarge" };
+  return readMicronautHttpResult(
+    await parseJava(text, name, "en", "micronaut-http", signal),
   );
 }
 

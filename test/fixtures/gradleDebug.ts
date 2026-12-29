@@ -14,7 +14,7 @@ export const debugReport =
 export const debugSource = "app/src/test/java/example/AmountTest.java";
 export const defaultPackageReport =
   "app/build/test-results/test/TEST-AmountTest.xml";
-export const debugLine = 11;
+export const debugLine = 12;
 export const debugJavaSource = `package example;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
@@ -24,6 +24,7 @@ public class AmountTest {
         java.nio.file.Files.writeString(java.nio.file.Path.of("grove-debug-worker.pid"), Long.toString(ProcessHandle.current().pid()));
         int amount = -7;
         int[] samples = {amount, 19};
+        var stages = java.util.List.of("before", "active", "after");
         try {
             assertEquals(0, amount);
         } finally {
