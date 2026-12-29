@@ -18,6 +18,10 @@ import {
 
 const debugAndExceptionSource = javaDebugSource
   .replace(
+    "    int input = 7;",
+    "    int input = 7; var samples = new Samples();",
+  )
+  .replace(
     "  }\n  static int calculate",
     `    if (args.length == 1 && args[0].equals("--fail")) throw new IllegalStateException("total: " + result);
     if (args.length == 1 && args[0].equals("--deep")) writeDeep();
@@ -27,6 +31,15 @@ const debugAndExceptionSource = javaDebugSource
   .replace(
     /\n}\n$/,
     `
+  static class SampleBase {
+    int count = 3;
+  }
+  static class Samples extends SampleBase {
+    int count = 7;
+    int[] elements = java.util.stream.IntStream.range(100, 128).toArray();
+    Samples self = this;
+    @Override public String toString() { throw new AssertionError("toString called"); }
+  }
   static void writeDeep() throws java.io.IOException {
     Object nested = new Object();
     for (int level = 0; level < 160; level++) nested = new Object[] { nested };
@@ -135,10 +148,20 @@ test(
           setDialogLanguage: () => {},
           pluginCatalog: async () => "",
         };
+        let failFirstNextRange = ja;
         await page.exposeFunction(
           "invoke",
-          (operation: string, ...args: unknown[]) =>
-            dispatchDesktopRequest(handlers, operation, args),
+          (operation: string, ...args: unknown[]) => {
+            if (
+              failFirstNextRange &&
+              operation === "inspectJavaRunValue" &&
+              args[4] === 24
+            ) {
+              failFirstNextRange = false;
+              return { kind: "unavailable" };
+            }
+            return dispatchDesktopRequest(handlers, operation, args);
+          },
         );
         await page.addInitScript(
           ({ language, id, path }) => {
@@ -317,6 +340,81 @@ test(
           .waitFor();
         await variables.getByText("input", { exact: true }).waitFor();
         await variables.getByText("7", { exact: true }).waitFor();
+        const expandSamples = variables.getByRole("button", {
+          name: text("samples を展開", "Expand samples"),
+        });
+        await expandSamples.focus();
+        await page.keyboard.press("Enter");
+        await variables
+          .getByText(text("循環参照", "Circular reference"), { exact: true })
+          .waitFor();
+        await variables
+          .getByText("example.Example$SampleBase", { exact: true })
+          .waitFor();
+        await variables.getByText("3", { exact: true }).waitFor();
+        assert.equal(
+          await variables
+            .getByRole("button", {
+              name: text("samples を折りたたむ", "Collapse samples"),
+            })
+            .getAttribute("aria-expanded"),
+          "true",
+        );
+        const elements = variables.getByRole("button", {
+          name: text(
+            "elements (example.Example$Samples) を展開",
+            "Expand elements (example.Example$Samples)",
+          ),
+        });
+        await elements.click();
+        await variables.getByText("123", { exact: true }).waitFor();
+        const nextRange = variables.getByRole("button", {
+          name: text("次の範囲", "Next range"),
+        });
+        await nextRange.focus();
+        await page.keyboard.press("Enter");
+        if (ja) {
+          await variables
+            .getByRole("alert")
+            .filter({ hasText: "値を取得できませんでした。" })
+            .waitFor();
+          const retry = variables.getByRole("button", {
+            name: "もう一度読み取る",
+          });
+          await retry.focus();
+          await page.keyboard.press("Enter");
+          await retry.waitFor({ state: "hidden" });
+          const collapsedElements = variables.getByRole("button", {
+            name: "elements (example.Example$Samples) を折りたたむ",
+          });
+          assert(
+            await collapsedElements.evaluate(
+              (element) => document.activeElement === element,
+            ),
+          );
+        }
+        await variables.getByText("[27]", { exact: true }).waitFor();
+        await variables.getByText("127", { exact: true }).waitFor();
+        assert.equal(await nextRange.getAttribute("aria-disabled"), "true");
+        if (!ja)
+          assert(
+            await nextRange.evaluate(
+              (element) => document.activeElement === element,
+            ),
+          );
+        if (screenshot) {
+          await variables
+            .getByText("[27]", { exact: true })
+            .scrollIntoViewIfNeeded();
+          await page.screenshot({
+            path: `${screenshot}-${locale}-variables.png`,
+          });
+        }
+        await variables
+          .getByRole("button", {
+            name: text("samples を折りたたむ", "Collapse samples"),
+          })
+          .click();
         await panel
           .getByRole("button", { name: text("7 行へ移動", "Go to line 7") })
           .click();
