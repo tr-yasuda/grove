@@ -14,7 +14,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | Docker                                        | 中核・部分対応 | build と [Compose の構成・状態・ログ](compose.md)    |
 | Git4Idea                                      | 中核・部分対応 | 行の由来、履歴、比較、競合、ステージ、コミット取込   |
 | HtmlTools                                     | 中核・部分対応 | [HTML のクラス名から CSS へ移動](editor.md)          |
-| JSIntentionPowerPack                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| JSIntentionPowerPack                          | 中核・部分対応 | [入れ子の if の結合](editor.md)                      |
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
