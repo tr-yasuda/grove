@@ -11,6 +11,7 @@ import { SpringModulithReview } from "./SpringModulithReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
 import type { Point } from "../../../src/store.ts";
+import { nearbyFiles } from "../settings/keyboard.ts";
 import { clock } from "../../shared/common.tsx";
 import {
   ChevronRight,
@@ -49,6 +50,7 @@ type Props = {
   tip?: { hash: string; name: string };
   points: Point[];
   open: (file: string) => void;
+  browseNearby?: () => void;
   openLiquibaseLocation?: OpenLiquibaseLocation;
 };
 export function ReviewToolbar({
@@ -71,6 +73,7 @@ export function ReviewToolbar({
   tip,
   points,
   open,
+  browseNearby,
   openLiquibaseLocation,
 }: Props) {
   const fromRevision = old || base,
@@ -98,14 +101,27 @@ export function ReviewToolbar({
           {editing ? tr("エディター", "Editor") : tr("レビュー", "Review")}
         </span>
         <ChevronRight />
-        <span
-          className="ellipsis max-w-1/3 shrink-0"
-          title={
-            current ? tr("ファイル", "File") + " · " + current : sessionName
-          }
-        >
-          {current || sessionName}
-        </span>
+        {editing && current && browseNearby ? (
+          <button
+            type="button"
+            className="max-w-1/3 min-w-0 shrink-0"
+            title={`${ja(nearbyFiles)} · ${current}`}
+            aria-label={`${ja(nearbyFiles)} · ${current}`}
+            aria-haspopup="dialog"
+            onClick={browseNearby}
+          >
+            <span className="ellipsis">{current}</span>
+          </button>
+        ) : (
+          <span
+            className="ellipsis max-w-1/3 shrink-0"
+            title={
+              current ? tr("ファイル", "File") + " · " + current : sessionName
+            }
+          >
+            {current || sessionName}
+          </span>
+        )}
         <div className="push" />
         {children}
         {!editing && session && (
