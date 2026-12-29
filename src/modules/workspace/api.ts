@@ -80,13 +80,21 @@ import type {
 } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
-import { findCustomElementRegistrations } from "../editor/customElementSearch.ts";
-import type { CustomElementQuery } from "../editor/customElementContract.ts";
+import {
+  findAngularJsControllers,
+  findCustomElementRegistrations,
+} from "../editor/htmlRegistrationSearch.ts";
+import type { HtmlRegistrationQuery } from "../editor/htmlRegistrationContract.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { compareFlywayMigrations } from "../flyway/review.ts";
+import type {
+  FlywayReviewRequest,
+  FlywayReviewResult,
+} from "../flyway/reviewContract.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
 import { helmReviewApi } from "../helm/review.ts";
 import {
@@ -111,9 +119,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const pendingEditorScans = new Set<Promise<unknown>>();
   const editorScans = {
     angular: new Map<string, ReadScan>(),
-    customElement: new Map<string, ReadScan>(),
+    htmlRegistration: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
+    flyway: new Map<string, ReadScan>(),
   };
   const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
   async function ownedCwd(id: string, signal?: AbortSignal) {
@@ -218,6 +227,29 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
     ...kustomize.api,
+    compareFlywayMigrations: (
+      id: string,
+      request: FlywayReviewRequest,
+      requestId: string,
+    ) =>
+      editorScan("flyway", id, requestId, async (cwd, signal) => {
+        const verifyOwner = () =>
+          git.assertOwner(
+            cwd,
+            store.get(id).repo,
+            id.slice(0, 8),
+            undefined,
+            signal,
+          );
+        await verifyOwner();
+        return compareFlywayMigrations(cwd, request, signal, verifyOwner);
+      }).catch((error: unknown): FlywayReviewResult =>
+        error instanceof Error && error.name === "AbortError"
+          ? { kind: "cancelled" }
+          : { kind: "input", side: "worktree" },
+      ),
+    cancelFlywayMigrationReview: (id: string, requestId: string) =>
+      cancelScan("flyway", id, requestId),
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
@@ -436,13 +468,23 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     findCustomElementRegistrations: (
       id: string,
       requestId: string,
-      query: CustomElementQuery,
+      query: HtmlRegistrationQuery,
     ) =>
-      editorScan("customElement", id, requestId, (cwd, signal) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
         findCustomElementRegistrations(cwd, id, query, signal),
       ),
     cancelCustomElementSearch: (id: string, requestId: string) =>
-      cancelScan("customElement", id, requestId),
+      cancelScan("htmlRegistration", id, requestId),
+    findAngularJsControllers: (
+      id: string,
+      requestId: string,
+      query: HtmlRegistrationQuery,
+    ) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
+        findAngularJsControllers(cwd, id, query, signal),
+      ),
+    cancelAngularJsControllerSearch: (id: string, requestId: string) =>
+      cancelScan("htmlRegistration", id, requestId),
     nextRoutes: (id: string, requestId?: string) =>
       editorScan("next", id, requestId, (cwd, signal) =>
         nextRoutes(cwd, id, signal),

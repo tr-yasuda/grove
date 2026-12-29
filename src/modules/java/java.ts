@@ -6,7 +6,15 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { readBytes } from "../../git.ts";
 import {
-  MAX_SPRING_MVC_SOURCE_BYTES,
+  MAX_SPRING_HTTP_SOURCE_BYTES,
+  springHttpSyntax,
+} from "./springHttpSyntax.ts";
+import {
+  openFeignParser,
+  readOpenFeignResult,
+  type OpenFeignResult,
+} from "./openFeignParser.ts";
+import {
   readSpringMvcResult,
   springMvcParser,
   type SpringMvcResult,
@@ -59,6 +67,7 @@ const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してくださ�
 type JavaParseMode =
   | JavaInspectionMode
   | "spring-mvc"
+  | "openfeign"
   | "structure"
   | "jpa"
   | "code-pattern"
@@ -78,6 +87,10 @@ const rejectSyntaxErrors = String.raw`
 const inspectSpringMvc = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new SpringMvcParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
+`;
+const inspectOpenFeign = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) new OpenFeignParser(unit, Trees.instance(task).getSourcePositions()).printEndpoints();
 `;
 const inspectJpa = String.raw`
       ${rejectSyntaxErrors}
@@ -138,6 +151,7 @@ const inspectJava = {
   types: inspectDiagnostics,
   "bean-validation": inspectBeanValidation,
   "spring-mvc": inspectSpringMvc,
+  openfeign: inspectOpenFeign,
   jpa: inspectJpa,
   fxml: inspectFxml,
   "spring-repository": inspectSpringRepository,
@@ -220,7 +234,9 @@ class GroveParser {
         List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
   }
 }
+${mode === "spring-mvc" || mode === "openfeign" ? springHttpSyntax : ""}
 ${mode === "spring-mvc" ? springMvcParser : ""}
+${mode === "openfeign" ? openFeignParser : ""}
 ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
@@ -479,10 +495,23 @@ export async function springMvcEndpoints(
   signal?: AbortSignal,
 ): Promise<SpringMvcResult> {
   const name = javaSourceName.parse(fileName);
-  if (Buffer.byteLength(text) > MAX_SPRING_MVC_SOURCE_BYTES)
+  if (Buffer.byteLength(text) > MAX_SPRING_HTTP_SOURCE_BYTES)
     return { kind: "tooLarge" };
   return readSpringMvcResult(
     await parseJava(text, name, "en", "spring-mvc", signal),
+  );
+}
+
+export async function openFeignEndpoints(
+  text: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<OpenFeignResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_SPRING_HTTP_SOURCE_BYTES)
+    return { kind: "tooLarge" };
+  return readOpenFeignResult(
+    await parseJava(text, name, "en", "openfeign", signal),
   );
 }
 

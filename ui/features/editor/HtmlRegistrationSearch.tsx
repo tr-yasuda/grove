@@ -7,20 +7,29 @@ import {
   type RefObject,
 } from "react";
 import type { editor } from "monaco-editor/editor/editor.api.js";
-import type { CustomElementSearch } from "../../../src/modules/editor/customElementContract.ts";
+import type {
+  AngularJsControllerSearch,
+  CustomElementSearch,
+  HtmlRegistrationKind,
+} from "../../../src/modules/editor/htmlRegistrationContract.ts";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import { call } from "../../shared/bridge.ts";
-import { Code } from "../../shared/icons.ts";
+import { Code, FileCode2 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { editorAction, editorError, editorPanel } from "./editorStyles.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { textVersion } from "./textVersion.ts";
 
-type Results = CustomElementSearch | { kind: "loading" | "failed" };
+type Results =
+  | CustomElementSearch
+  | AngularJsControllerSearch
+  | { kind: "loading" | "failed" };
+
+const registrations = ["customElement", "angularJsController"] as const;
 const MAX_HTML_CODE_UNITS = 512 * 1024;
 
-export function useCustomElementSearch(
+export function useHtmlRegistrationSearch(
   session: string,
   path: string,
   savedSource: string,
@@ -37,15 +46,28 @@ export function useCustomElementSearch(
   const panel = useRef<HTMLElement>(null);
   const [result, setResult] = useState<{
     context: typeof context;
+    registration: HtmlRegistrationKind;
     view: Results;
     error?: string;
   }>();
   const shown = result?.context === context ? result : undefined;
   const view = shown?.view;
-  const title = tr(
-    "カスタム要素の登録を探す",
-    "Find custom element registrations",
-  );
+  const actions = {
+    customElement: {
+      title: tr(
+        "カスタム要素の登録を探す",
+        "Find custom element registrations",
+      ),
+      icon: Code,
+    },
+    angularJsController: {
+      title: tr(
+        "AngularJS のコントローラーを探す",
+        "Find AngularJS controller registrations",
+      ),
+      icon: FileCode2,
+    },
+  };
   const close = useCallback(() => {
     pending.current?.abort();
     setResult(undefined);
@@ -65,13 +87,19 @@ export function useCustomElementSearch(
     }
     results.addEventListener("keydown", escape);
     return () => results.removeEventListener("keydown", escape);
-  }, [view?.kind, close]);
+  }, [shown?.registration, view?.kind, close]);
 
-  async function search() {
+  async function search(registration: HtmlRegistrationKind) {
     const active = pane.current;
     const model = active?.getModel();
     const position = active?.getPosition();
-    if (!active || !model || !position) return;
+    if (
+      !active ||
+      !model ||
+      !position ||
+      active.getDomNode()?.closest("[data-editor-composing]")
+    )
+      return;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
@@ -82,6 +110,8 @@ export function useCustomElementSearch(
     const listeners = [
       model.onDidChangeContent(invalidate),
       active.onDidChangeCursorPosition(invalidate),
+      active.onDidChangeModel(invalidate),
+      active.onDidCompositionStart(invalidate),
     ];
     request.signal.addEventListener(
       "abort",
@@ -91,7 +121,7 @@ export function useCustomElementSearch(
       { once: true },
     );
     const show = (view: Results) => {
-      if (!request.signal.aborted) setResult({ context, view });
+      if (!request.signal.aborted) setResult({ context, registration, view });
     };
     if (model.getValueLength() > MAX_HTML_CODE_UNITS) {
       show({ kind: "sourceTooLarge" });
@@ -104,13 +134,21 @@ export function useCustomElementSearch(
       const version = await textVersion(savedSource);
       if (request.signal.aborted) return;
       const id = crypto.randomUUID();
+      const operation =
+        registration === "customElement"
+          ? "findCustomElementRegistrations"
+          : "findAngularJsControllers";
+      const cancelOperation =
+        registration === "customElement"
+          ? "cancelCustomElementSearch"
+          : "cancelAngularJsControllerSearch";
       function cancel() {
-        void call("cancelCustomElementSearch", session, id).catch(() => {});
+        void call(cancelOperation, session, id).catch(() => {});
       }
       request.signal.addEventListener("abort", cancel, { once: true });
       try {
         show(
-          await call("findCustomElementRegistrations", session, id, {
+          await call(operation, session, id, {
             path,
             version,
             source,
@@ -158,34 +196,47 @@ export function useCustomElementSearch(
 
   if (!enabled) return {};
   return {
-    toolbar: (
-      <button
-        type="button"
-        className={editorAction}
-        title={title}
-        aria-label={title}
-        aria-expanded={!!view}
-        onClick={() => (view ? close() : void search())}
-      >
-        <Code size={14} aria-hidden="true" />
-        <span className="@max-[640px]:sr-only">{title}</span>
-      </button>
-    ),
-    panel: view && (
+    toolbar: registrations.map((registration) => {
+      const { title, icon: Icon } = actions[registration];
+      const expanded = shown?.registration === registration;
+      return (
+        <button
+          key={registration}
+          type="button"
+          className={`${editorAction} aria-expanded:bg-[#29342e]`}
+          title={title}
+          aria-label={title}
+          aria-expanded={expanded}
+          onClick={() => (expanded ? close() : void search(registration))}
+        >
+          <Icon size={14} aria-hidden="true" />
+          {registration === "angularJsController" ? (
+            <span className="@max-[360px]:sr-only">AngularJS</span>
+          ) : (
+            <span className="@max-[640px]:sr-only">{title}</span>
+          )}
+        </button>
+      );
+    }),
+    panel: shown && view && (
       <section
         ref={panel}
-        aria-label={title}
+        aria-label={actions[shown.registration].title}
         aria-busy={view.kind === "loading"}
         className={editorPanel}
         tabIndex={-1}
       >
-        <div className="bar justify-between">
-          {view.kind === "matches" && <code>{view.tag}</code>}
+        <div className="bar flex-wrap justify-between">
+          {view.kind === "matches" && (
+            <code className="min-w-0 wrap-anywhere">
+              {"tag" in view ? view.tag : view.controller}
+            </code>
+          )}
           {view.kind !== "loading" && (
             <button
               type="button"
               className={`${editorAction} ms-auto`}
-              onClick={() => void search()}
+              onClick={() => void search(shown.registration)}
             >
               {tr("再検索", "Search again")}
             </button>
@@ -205,6 +256,14 @@ export function useCustomElementSearch(
               {tr(
                 "カスタム要素のタグ名にカーソルを置いてください。",
                 "Place the cursor on a custom element tag name.",
+              )}
+            </p>
+          )}
+          {view.kind === "missing" && (
+            <p>
+              {tr(
+                "ng-controller のコントローラー名にカーソルを置いてください。",
+                "Place the cursor on the controller name in ng-controller.",
               )}
             </p>
           )}
@@ -254,7 +313,7 @@ export function useCustomElementSearch(
                 <li key={label}>
                   <button
                     type="button"
-                    className={`${editorAction} max-w-full !h-auto min-h-[25px] text-left wrap-anywhere`}
+                    className={`${editorAction} max-w-full !h-auto min-h-[25px] text-left whitespace-normal wrap-anywhere`}
                     onClick={() => void open(location)}
                   >
                     {label}

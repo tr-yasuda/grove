@@ -10,6 +10,7 @@ export type RequestDraftTarget = {
   method: string;
   path: string;
   parameters?: readonly RequestDraftParameter[];
+  expansion?: "openFeign";
 };
 
 const LOOPBACK_BASE =
@@ -24,6 +25,16 @@ function encodeParameter(value: string) {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+function encodeOpenFeignValue(value: string) {
+  // Feign preserves whole pre-encoded scalar values and decodes uppercase %2F.
+  const alreadyEncoded =
+    /^[A-Za-z0-9._~%-]*$/.test(value) && /%[0-9a-f]{2}/i.test(value);
+  return (alreadyEncoded ? value : encodeParameter(value)).replaceAll(
+    "%2F",
+    "/",
   );
 }
 
@@ -59,32 +70,35 @@ export function httpDraft(
   const server = URL.parse(base);
   if (!server || server.port === "0") return undefined;
 
+  const openFeign = operation.expansion === "openFeign";
+  const encodeValue = openFeign ? encodeOpenFeignValue : encodeParameter;
   const pathValues = new Map<string, string>();
   const query: string[] = [];
   for (const [index, parameter] of operation.parameters.entries()) {
     const value = values[index];
-    if (
-      value === undefined ||
-      (parameter.location === "path" && value === "") ||
-      !validInput(parameter.type, value)
-    )
+    if (value === undefined || !validInput(parameter.type, value))
       return undefined;
+    const encoded = encodeValue(value);
+    if (UNSAFE_PATH_TEXT.test(encoded)) return undefined;
     if (parameter.location === "path") {
-      pathValues.set(parameter.name, encodeParameter(value));
+      const pathValue = openFeign ? encoded.replace(/%2f/gi, "/") : encoded;
+      if (pathValue.split("/").includes("")) return undefined;
+      pathValues.set(parameter.name, encoded);
     } else {
-      query.push(
-        `${encodeParameter(parameter.name)}=${encodeParameter(value)}`,
-      );
+      const name = encodeParameter(parameter.name);
+      query.push(openFeign && value === "" ? name : `${name}=${encoded}`);
     }
   }
   const path = operation.path.replace(
     PATH_PARAMETER,
     (original, name: string) => pathValues.get(name) ?? original,
   );
+  const hasNoPath = openFeign && path === "";
+  const pathForValidation = openFeign ? path.replace(/%2f/gi, "/") : path;
   if (
-    !/^\/(?!\/)[^\s?#\\{}]*$/u.test(path) ||
+    (!hasNoPath && !/^\/(?!\/)[^\s?#\\{}]*$/u.test(path)) ||
     UNSAFE_PATH_TEXT.test(path) ||
-    DOT_SEGMENT.test(path)
+    DOT_SEGMENT.test(pathForValidation)
   )
     return undefined;
 

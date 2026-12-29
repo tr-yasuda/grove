@@ -8,7 +8,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 
 | 同梱 ID                                       | 優先度と状態   | 対応範囲・判断                                       |
 | --------------------------------------------- | -------------- | ---------------------------------------------------- |
-| AngularJS                                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| AngularJS                                     | 中核・部分対応 | [コントローラー登録へ移動](editor.md)                |
 | ByteCodeViewer                                | 中核・部分対応 | JDK の javap による class 表示                       |
 | Coverage                                      | 中核・部分対応 | [LCOV と追加行](lcov.md)・[JaCoCo](jacoco.md)        |
 | Docker                                        | 中核・部分対応 | build と [Compose の構成・状態・ログ](compose.md)    |
@@ -48,7 +48,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.diagram                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.findusages.ml                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.flyway                           | 中核・部分対応 | 作業ツリー内で SQL マイグレーションを新規作成        |
+| com.intellij.flyway                           | 中核・部分対応 | [SQL の作成と複数ルートの変更比較](flyway.md)        |
 | com.intellij.gradle                           | 中核・部分対応 | モジュール別タスク、依存経路、採用版の調査           |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.groovy.scripting                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -109,7 +109,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
 | com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
-| com.intellij.spring.cloud                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.cloud                     | 中核・部分対応 | [OpenFeign の HTTP 下書き](java.md)                  |
 | com.intellij.spring.data                      | 中核・部分対応 | [派生クエリのプロパティをたどる](java.md)            |
 | com.intellij.spring.messaging                 | 中核・部分対応 | Kafka の送信元と受信候補をトピック名で照合           |
 | com.intellij.spring.modulith                  | 中核・部分対応 | [実行中の依存関係](editor.md)                        |
@@ -162,7 +162,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.plugins.docker.gateway          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.plugins.github                  | 中核・部分対応 | [GitHub.com の PR・Issue・Actions](github.md)        |
 | org.jetbrains.plugins.gitlab                  | 中核・部分対応 | [GitLab.com の公開 MR の差分と会話を照合](gitlab.md) |
-| org.jetbrains.plugins.gradle                  | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
+| org.jetbrains.plugins.gradle                  | 中核・部分対応 | ビルド・[失敗したテストのデバッグ](java.md)          |
 | org.jetbrains.plugins.javaFX                  | 中核・部分対応 | [FXML からコントローラーへ移動](java.md)             |
 | org.jetbrains.plugins.less                    | 中核・部分対応 | Monaco の Less 支援                                  |
 | org.jetbrains.plugins.node-remote-interpreter | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

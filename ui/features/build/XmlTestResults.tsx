@@ -1,5 +1,10 @@
 import { useId, useMemo, useState } from "react";
 import { tr } from "../../shared/ja.ts";
+import {
+  failedGradleMethod,
+  GradleTestDebug,
+  type GradleDebugReport,
+} from "./GradleTestDebug.tsx";
 import { JavaTraceAnalysis } from "./JavaTraceAnalysis.tsx";
 import { parseJavaTrace } from "./parseJavaTrace.ts";
 import type { JUnitStatus } from "./junit.ts";
@@ -86,9 +91,21 @@ function ReportTrace({ session, trace }: { session: string; trace: string }) {
   );
 }
 
-function TestCase({ session, test }: { session: string; test: ReportRow }) {
+function TestCase({
+  session,
+  test,
+  gradle,
+}: {
+  session: string;
+  test: ReportRow;
+  gradle?: GradleDebugReport;
+}) {
   const [expanded, setExpanded] = useState(false);
   const testNg = "parameters" in test ? test : undefined;
+  const gradleMethod =
+    gradle && !("parameters" in test) && expanded
+      ? failedGradleMethod(test, gradle.path)
+      : undefined;
   const location = testNg
     ? [
         testNg.suiteName,
@@ -133,6 +150,24 @@ function TestCase({ session, test }: { session: string; test: ReportRow }) {
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary className="cursor-pointer py-2">{label}</summary>
+      {gradle &&
+        expanded &&
+        (test.status === "failed" || test.status === "error") &&
+        (gradleMethod ? (
+          <GradleTestDebug
+            session={session}
+            report={gradle}
+            selection={gradleMethod}
+          />
+        ) : (
+          <p className="mb-2 text-xs text-grove-dim">
+            {tr(
+              "この失敗から Java のテストメソッドと停止行を特定できません。",
+              "This failure does not identify a Java test method and breakpoint.",
+            )}
+          </p>
+        ))}
+
       {parameters.length > 0 && (
         <dl
           className="m-0 mb-2 rounded border border-grove-line p-2 text-xs"
@@ -268,9 +303,11 @@ function TestCounts({ report }: { report: XmlTestReportData }) {
 export function XmlTestResults({
   session,
   report,
+  gradle,
 }: {
   session: string;
   report: XmlTestReportData;
+  gradle?: GradleDebugReport;
 }) {
   const { tests } = report;
   const [query, setQuery] = useState("");
@@ -357,7 +394,7 @@ export function XmlTestResults({
       <ul className="mt-1 list-none p-0 wrap-anywhere">
         {visible.map(({ test, index }) => (
           <li key={index} className="border-t border-grove-line">
-            <TestCase session={session} test={test} />
+            <TestCase session={session} test={test} gradle={gradle} />
           </li>
         ))}
       </ul>

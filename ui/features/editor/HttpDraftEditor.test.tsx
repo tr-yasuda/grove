@@ -10,12 +10,12 @@ import {
 import { userEvent } from "@testing-library/user-event";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { SpringMvcCheckResult } from "../../../src/modules/java/springMvcChecks.ts";
+import type { SpringMvcCheckResult } from "../../../src/modules/java/springHttpChecks.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { openApiSharedParameters } from "../../../test/fixtures/openApiSharedParameters.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
-import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
+import { useSpringEndpoints } from "./SpringEndpoints.tsx";
 
 const openApiTitle = "OpenAPI の操作";
 const springTitle = "Spring MVC のエンドポイント";
@@ -48,7 +48,7 @@ function OpenApiEditor({ path = "openapi.json", enabled = true }) {
 }
 
 function SpringEditor({ path = javaPath, enabled = true }) {
-  const { toolbar, panel } = useSpringMvcEndpoints(path, enabled, editing);
+  const { toolbar, panel } = useSpringEndpoints(path, enabled, editing);
   return (
     <>
       {toolbar}
@@ -527,3 +527,86 @@ test.each(["本文を編集", "モデルを切り替え", "開いたボタンを
     }
   },
 );
+
+test("OpenFeign ではパスのスラッシュを区切りとして展開し、クエリも入力してから URL を組み立てる", async () => {
+  attachEditor(javaSource);
+  invoke.mockResolvedValueOnce({
+    kind: "endpoints",
+    endpoints: [
+      {
+        line: 2,
+        method: "GET",
+        path: "/catalog/{id}",
+        parameters: [
+          { name: "id", location: "path", type: "string" },
+          { name: "filter", location: "query", type: "string" },
+        ],
+      },
+    ],
+  });
+  render(<SpringEditor />);
+  const user = userEvent.setup();
+  const title = "OpenFeign の HTTP 下書き";
+  await user.click(opener(title));
+  const area = panel(title);
+  const select = await area.findByRole("combobox", {
+    name: "クライアントメソッド",
+  });
+  await user.selectOptions(select, operation("GET /catalog/{id}（2 行）"));
+  expect(area.getByText(/スラッシュは区切り/)).toBeTruthy();
+  const localUrl = area.getByRole("textbox", { name: localServerLabel });
+  expect((localUrl as HTMLInputElement).value).toBe("");
+  await user.type(localUrl, "https://products.example.invalid");
+  await user.type(area.getByRole("textbox", { name: "パス id" }), "a/b");
+  await user.type(
+    area.getByRole("textbox", { name: "クエリ filter" }),
+    "red & blue",
+  );
+  expect(area.queryByRole("textbox", { name: draftLabel })).toBeNull();
+
+  await user.clear(localUrl);
+  await user.type(localUrl, baseUrl);
+  expect(
+    area.getByRole<HTMLTextAreaElement>("textbox", { name: draftLabel }).value,
+  ).toBe("GET http://localhost:4040/api/catalog/a/b?filter=red%20%26%20blue");
+  expect(invoke.mock.calls).toEqual([
+    ["openFeignEndpoints", expect.any(String), javaSource, "Orders.java"],
+  ]);
+});
+
+test("OpenFeign の読み取り中に Spring MVC を開くと古い応答で候補を上書きしない", async () => {
+  attachEditor(javaSource);
+  const delayed = deferred<unknown>();
+  invoke.mockImplementation(async (operation) => {
+    if (operation === "openFeignEndpoints") return delayed.promise;
+    if (operation === "springMvcEndpoints")
+      return {
+        kind: "endpoints",
+        endpoints: [{ line: 2, method: "GET", path: "/mvc" }],
+      };
+  });
+  render(<SpringEditor />);
+  const user = userEvent.setup();
+  const title = "OpenFeign の HTTP 下書き";
+  await user.click(opener(title));
+  expect(panel(title).getByRole("status").textContent).toBe(
+    "宣言を調べています…",
+  );
+  await user.click(opener(springTitle));
+  const area = panel(springTitle);
+  await area.findByRole("option", { name: "GET /mvc（2 行）" });
+  await act(() =>
+    delayed.resolve({
+      kind: "endpoints",
+      endpoints: [{ line: 2, method: "GET", path: "/old", parameters: [] }],
+    }),
+  );
+  expect(area.queryByRole("option", { name: "GET /old（2 行）" })).toBeNull();
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+  expect(invoke.mock.calls).toContainEqual([
+    "cancelOpenFeignEndpoints",
+    invoke.mock.calls[0]?.[1],
+  ]);
+  await user.keyboard("{Escape}");
+  expect(opener(springTitle)).toBe(document.activeElement);
+});

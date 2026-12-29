@@ -43,3 +43,13 @@ test("範囲の件数が上限を超えている出力を拒否する", () => {
     kind: "invalidOutput",
   });
 });
+
+test.each(["querySyntax", "sourceSyntax"])(
+  "検索式と本文の構文エラーを区別し、位置が付いた %s は拒否する",
+  (kind) => {
+    expect(readKotlinPatternResult(kind + "\r\n", 1)).toEqual({ kind });
+    expect(readKotlinPatternResult(kind + "\n0\t1\n", 1)).toEqual({
+      kind: "invalidOutput",
+    });
+  },
+);
