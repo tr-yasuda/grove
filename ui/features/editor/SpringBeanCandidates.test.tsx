@@ -76,7 +76,7 @@ function bridge(search: (...args: unknown[]) => unknown) {
   vi.stubGlobal("grove", {
     invoke: async (operation: string, ...args: unknown[]) => {
       if (operation === "springBeanCandidates") return search(...args);
-      if (operation === "cancelSpringBeanCandidates") cancel(...args);
+      if (operation === "cancelSpringBeanCandidates") return cancel(...args);
     },
     on: () => () => {},
   });
@@ -312,4 +312,66 @@ it("修飾子で一致したコンポーネントと Bean 名で一致したメ�
   fireEvent.click(opener);
   expect(screen.queryByRole("region", { name: title })).toBeNull();
   expect(openLocation).not.toHaveBeenCalled();
+});
+
+it("保存の完了後、表示中の本文と検索元がまだ一致しない間は候補を取得しない", async () => {
+  const search = vi.fn().mockResolvedValue(results);
+  bridge(search);
+  const openLocation = vi.fn<OpenEditorLocation>();
+  const view = render(file(openLocation));
+  await screen.findByText("保存済み");
+  const edited = "class Consumer { Port changed; }";
+  act(() => editor.getEditors()[0]?.getModel()?.setValue(edited));
+  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  const { controls } = await inspect();
+  expect(controls.getByText(/表示中の本文と保存版が一致しません/)).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
+  view.rerender(file(openLocation, session, edited));
+  const refreshed = await inspect();
+  expect(
+    await refreshed.controls.findByRole("button", { name: /^auditPort/ }),
+  ).toBeTruthy();
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(search.mock.calls[0][3]).toBe(edited);
+});
+
+it.each([512 * 1024, 512 * 1024 + 1])(
+  "検索元が ASCII %i バイトのとき上限を超えた本文を送らない",
+  async (bytes) => {
+    const search = vi.fn().mockResolvedValue(results);
+    bridge(search);
+    const openLocation = vi.fn<OpenEditorLocation>();
+    const content = "class Consumer { Port audit; }".padEnd(bytes);
+    render(file(openLocation, session, content));
+    const { controls } = await inspect();
+    if (bytes === 512 * 1024) {
+      expect(
+        await controls.findByRole("button", { name: /^auditPort/ }),
+      ).toBeTruthy();
+      expect(search.mock.calls[0][3]).toBe(content);
+    } else {
+      expect(controls.getByText(/512 KiB を超えています/)).toBeTruthy();
+      expect(search).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it("モデル切替後に中止の通知が失敗しても遅れた候補に移動させない", async () => {
+  const pending = deferred<typeof results>();
+  const search = vi.fn().mockReturnValue(pending.promise);
+  const cancel = bridge(search).mockRejectedValue(Error("disconnected"));
+  const openLocation = vi.fn<OpenEditorLocation>();
+  render(file(openLocation));
+  await inspect();
+  const pane = editor.getEditors()[0];
+  const model = pane.getModel();
+  try {
+    act(() => pane.setModel(null));
+    expect(cancel).toHaveBeenCalledWith(session, search.mock.calls[0][2]);
+    await act(async () => pending.resolve(results));
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+    expect(openLocation).not.toHaveBeenCalled();
+  } finally {
+    act(() => pane.setModel(model));
+  }
 });
