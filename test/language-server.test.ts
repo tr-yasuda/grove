@@ -18,7 +18,7 @@ import { beforeAll, describe, test, vi, type TestContext } from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
-import { quintLines } from "../specs/quintCli.ts";
+import { evaluateQuint, quintLines } from "../specs/quintCli.ts";
 import { z } from "zod";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { deferred } from "./deferred.ts";
@@ -1975,30 +1975,45 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.for(["hover", "documentSymbol"] as const)(
-  "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない（%s）",
-  { skip: process.platform === "win32", timeout: 20_000 },
-  async (feature, context) => {
-    const rows = z
-      .array(
-        z.tuple([
-          z.enum(["same", "edited", "switched", "reconnected", "replaced"]),
-          z.enum(["displayed", "ignored"]),
-        ]),
-      )
-      .length(5)
-      .parse(
-        JSON.parse(
-          quintLines(
-            "specs/LanguageServer.qnt::LanguageServer",
-            'receipts(check("none").seen)',
-          ).join("\n"),
+describe.skipIf(process.platform === "win32")("Quint の応答判定の再生", () => {
+  const replayTimeoutMs = 20_000;
+  const operations = z.enum([
+    "same",
+    "edited",
+    "switched",
+    "reconnected",
+    "replaced",
+  ]);
+  const receiptTable = z
+    .array(z.tuple([operations, z.enum(["displayed", "ignored"])]))
+    .length(operations.options.length)
+    .refine(
+      (rows) =>
+        new Set(rows.map(([operation]) => operation)).size === rows.length,
+      "各操作の応答判定が1件ずつ必要です",
+    );
+  let expectedReceipts: z.infer<typeof receiptTable>;
+
+  beforeAll(() => {
+    expectedReceipts = receiptTable.parse(
+      JSON.parse(
+        evaluateQuint(
+          "specs/LanguageServer.qnt::LanguageServer",
+          ['receipts(check("none").seen)'],
+          replayTimeoutMs,
         ),
-      );
-    const { root, repo, service } = await fixture(context);
-    const { config } = await installServer(
-      root,
-      `
+      ),
+    );
+  }, replayTimeoutMs);
+
+  test.for(["hover", "documentSymbol"] as const)(
+    "Quint の古い応答は編集・画面切り替え・再接続・worktree の差し替え後に反映されない（%s）",
+    { timeout: replayTimeoutMs },
+    async (feature, context) => {
+      const { root, repo, service } = await fixture(context);
+      const { config } = await installServer(
+        root,
+        `
       if (method === "textDocument/${feature}") {
         fs.writeFileSync(marker, "received");
         const wait = setInterval(() => {
@@ -2007,68 +2022,81 @@ test.for(["hover", "documentSymbol"] as const)(
           answer(id, method === "textDocument/hover" ? { contents: "answer" } : []);
         }, 10);
       }
-    `,
-    );
-    if (feature === "documentSymbol") config.args.push("document-symbols");
-    const { api } = service;
-    for (const [operation, expected] of rows) {
-      const session = await api.create(repo, operation);
-      const connection = await connect(service, session.id, config);
-      const snapshot = { path, version: 1, view: 1, text: saved };
-      const receipt =
-        feature === "hover"
-          ? api.languageServerQuery(session.id, connection, snapshot, feature, {
-              line: 0,
-              character: 0,
-            })
-          : api.languageServerDocumentSymbols(session.id, connection, snapshot);
-      await vi.waitFor(async () =>
-        assert.equal(await readFile(config.args[0], "utf8"), "received"),
+        `,
       );
-      if (operation === "edited") {
-        await api.languageServerSync(session.id, connection, {
-          ...snapshot,
-          version: 2,
-          text: saved + "// newer\n",
-        });
-      }
-      if (operation === "switched")
-        api.languageServerClose(session.id, connection, 1);
-      if (operation === "reconnected") {
-        await api.languageServerStop(session.id, connection);
-        await connect(service, session.id, config);
-      }
-      let original: string | undefined;
-      if (operation === "replaced") {
-        original = session.cwd + "-original";
-        await rename(session.cwd, original);
-        await mkdir(session.cwd);
-      }
-      try {
-        await writeFile(config.args[0] + "-reply", "");
-        const response = await receipt;
-        assert.equal(
-          response.kind === feature ? "displayed" : "ignored",
-          expected,
-          operation,
+      if (feature === "documentSymbol") config.args.push("document-symbols");
+      const { api } = service;
+      for (const [operation, expected] of expectedReceipts) {
+        const session = await api.create(repo, operation);
+        const connection = await connect(service, session.id, config);
+        const snapshot = { path, version: 1, view: 1, text: saved };
+        const receipt =
+          feature === "hover"
+            ? api.languageServerQuery(
+                session.id,
+                connection,
+                snapshot,
+                feature,
+                {
+                  line: 0,
+                  character: 0,
+                },
+              )
+            : api.languageServerDocumentSymbols(
+                session.id,
+                connection,
+                snapshot,
+              );
+        await vi.waitFor(async () =>
+          assert.equal(await readFile(config.args[0], "utf8"), "received"),
         );
-        if (original) {
-          const status = api.languageServerStatus(session.id);
-          assert.ok(status?.state === "failed" && status.reason === "changed");
+        if (operation === "edited") {
+          await api.languageServerSync(session.id, connection, {
+            ...snapshot,
+            version: 2,
+            text: saved + "// newer\n",
+          });
         }
-      } finally {
-        const active = api.languageServerStatus(session.id);
-        if (active) await api.languageServerStop(session.id, active.id);
-        if (original) {
-          await rm(session.cwd, { recursive: true });
-          await rename(original, session.cwd);
+        if (operation === "switched")
+          api.languageServerClose(session.id, connection, 1);
+        if (operation === "reconnected") {
+          await api.languageServerStop(session.id, connection);
+          await connect(service, session.id, config);
         }
-        await rm(config.args[0] + "-reply", { force: true });
-        await rm(config.args[0], { force: true });
+        let original: string | undefined;
+        if (operation === "replaced") {
+          original = session.cwd + "-original";
+          await rename(session.cwd, original);
+          await mkdir(session.cwd);
+        }
+        try {
+          await writeFile(config.args[0] + "-reply", "");
+          const response = await receipt;
+          assert.equal(
+            response.kind === feature ? "displayed" : "ignored",
+            expected,
+            operation,
+          );
+          if (original) {
+            const status = api.languageServerStatus(session.id);
+            assert.ok(
+              status?.state === "failed" && status.reason === "changed",
+            );
+          }
+        } finally {
+          const active = api.languageServerStatus(session.id);
+          if (active) await api.languageServerStop(session.id, active.id);
+          if (original) {
+            await rm(session.cwd, { recursive: true });
+            await rename(original, session.cwd);
+          }
+          await rm(config.args[0] + "-reply", { force: true });
+          await rm(config.args[0], { force: true });
+        }
       }
-    }
-  },
-);
+    },
+  );
+});
 
 test.skipIf(process.platform === "win32")(
   "実際に保存された本文の版にだけ didSave を送って診断を更新する",
