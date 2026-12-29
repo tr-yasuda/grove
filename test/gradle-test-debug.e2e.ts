@@ -22,7 +22,7 @@ import {
 } from "./fixtures/gradleDebug.ts";
 
 test(
-  "Gradle の失敗メソッドを XML で選び、停止中に配列を展開して再開・停止する",
+  "Gradle の失敗メソッドを XML で選び、配列とリストを展開して再開・停止する",
   {
     skip:
       !gradleDebugAvailable &&
@@ -184,6 +184,29 @@ test(
             .press("Enter");
           await variables.getByText("[1]", { exact: true }).waitFor();
           await variables.getByText("19", { exact: true }).waitFor();
+          await variables
+            .getByRole("button", {
+              name: t("samples を折りたたむ", "Collapse samples"),
+            })
+            .press("Enter");
+          await variables
+            .getByRole("button", {
+              name: t("stages を展開", "Expand stages"),
+            })
+            .press("Enter");
+          await variables
+            .getByText(
+              t(
+                "要素（停止時の内部状態）",
+                "Elements (internal state at pause)",
+              ),
+              {
+                exact: true,
+              },
+            )
+            .waitFor();
+          await variables.getByText("[1]", { exact: true }).waitFor();
+          await variables.getByText('"active"', { exact: true }).waitFor();
           const worker = Number(
             await readFile(
               join(session.cwd, "app/grove-debug-worker.pid"),
@@ -193,7 +216,7 @@ test(
           const processes = await gradleProcesses(worker);
           if (prefix) {
             await variables
-              .getByText("19", { exact: true })
+              .getByText('"after"', { exact: true })
               .scrollIntoViewIfNeeded();
             await page.screenshot({ path: `${prefix}-${locale}-paused.png` });
           }

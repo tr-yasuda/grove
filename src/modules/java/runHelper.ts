@@ -381,32 +381,46 @@ class GroveJavaRun {
       try {
         var object = references.get(handle - 1);
         if (object instanceof ArrayReference array) {
-          int total = array.length();
-          if (offset <= total) {
-            int count = Math.min(total - offset, PAGE_SIZE);
-            var values = array.getValues(offset, count);
-            for (int index = 0; index < count; index++) {
-              addValue(row, "[" + (offset + index) + "]", values.get(index), "");
-            }
-            if (count < total - offset) row.set(2, Integer.toString(offset + count));
-          } else row.set(2, "unavailable");
+          var page = GroveJavaIndexedValues.arrayPage(array, array.length(), offset, PAGE_SIZE);
+          addIndexedPage(row, page, offset);
         } else {
-          var fields = object.referenceType().allFields().stream().filter(field -> !field.isStatic()).toList();
-          if (offset <= fields.size()) {
-            int end = offset + Math.min(fields.size() - offset, PAGE_SIZE);
-            var selected = fields.subList(offset, end);
-            var values = object.getValues(selected);
-            for (var field : selected) {
-              addValue(row, field.name(), values.get(field), declaringTypeLabel(field.declaringType()));
-            }
-            if (end < fields.size()) row.set(2, Integer.toString(end));
-          } else row.set(2, "unavailable");
+          boolean showFields = parts.length == 5 && parts[4].equals("fields");
+          var page = showFields ? null : GroveJavaIndexedValues.listPage(object, offset, PAGE_SIZE);
+          if (page != null) {
+            row.set(0, "inspectedList");
+            addIndexedPage(row, page, offset);
+          } else addFields(row, object, offset);
         }
       } catch (ObjectCollectedException | ClassNotPreparedException unavailable) {
         emit("inspected", request, "unavailable");
         return;
       }
       emit(row.toArray(String[]::new));
+    }
+
+    private void addIndexedPage(List<String> row, GroveJavaIndexedValues.Page page, int offset) {
+      if (offset > page.size()) {
+        row.set(2, "unavailable");
+        return;
+      }
+      int index = offset;
+      for (var value : page.values()) addValue(row, "[" + index++ + "]", value, "");
+      if (index < page.size()) row.set(2, Integer.toString(index));
+    }
+
+    private void addFields(List<String> row, ObjectReference object, int offset) {
+      var fields = object.referenceType().allFields().stream().filter(field -> !field.isStatic()).toList();
+      if (offset > fields.size()) {
+        row.set(2, "unavailable");
+        return;
+      }
+      int end = offset + Math.min(fields.size() - offset, PAGE_SIZE);
+      var selected = fields.subList(offset, end);
+      var values = object.getValues(selected);
+      for (var field : selected) {
+        addValue(row, field.name(), values.get(field), declaringTypeLabel(field.declaringType()));
+      }
+      if (end < fields.size()) row.set(2, Integer.toString(end));
     }
 
     private String declaringTypeLabel(ReferenceType type) {

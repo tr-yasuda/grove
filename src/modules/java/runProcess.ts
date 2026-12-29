@@ -10,12 +10,14 @@ import {
   type JavaPause,
   type JavaRunFailure,
   type JavaRunPreview,
+  type JavaValueView,
 } from "./runContract.ts";
 import {
   JavaValueRequests,
   decodeJavaDebugValue,
 } from "./runValueInspection.ts";
 import { javaRunHelper } from "./runHelper.ts";
+import { javaIndexedValueHelper } from "./runIndexedValueHelper.ts";
 import { gradleDebugHelper } from "./gradleDebugHelper.ts";
 import { gradleDebugInit } from "./gradleDebugInit.ts";
 import { GradleWorkers } from "../../platform/gradleWorkers.ts";
@@ -42,7 +44,7 @@ export async function stageJavaSource(
     }
     await writeFile(
       join(staging, "GroveJavaRun.java"),
-      javaRunHelper + gradleDebugHelper,
+      javaRunHelper + javaIndexedValueHelper + gradleDebugHelper,
     );
     return staging;
   } catch (error) {
@@ -234,7 +236,8 @@ export function spawnJavaRun(
         break;
       }
       case "inspected":
-        values.reply(fields);
+      case "inspectedList":
+        values.reply(fields, kind === "inspectedList");
         break;
       case "resumed":
         clearTimeout(resumeTimeout);
@@ -316,8 +319,8 @@ export function spawnJavaRun(
     confirmCleanup,
     release: () => send("start"),
     attach: () => send("attach"),
-    inspect: (reference: number, offset: number) =>
-      values.inspect(send, reference, offset),
+    inspect: (reference: number, offset: number, view?: JavaValueView) =>
+      values.inspect(send, reference, offset, view),
     move: (action: JavaMove) => {
       if (!send(action)) return false;
       values.resume();

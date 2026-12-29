@@ -26,6 +26,7 @@ import {
   javaRunOptions,
   javaValueReference,
   javaValueOffset,
+  javaValueView,
 } from "../modules/java/runContract.ts";
 import {
   nodeDebugMove,
@@ -548,6 +549,7 @@ const requestSchemas = {
     z.uuid(),
     javaValueReference,
     javaValueOffset,
+    javaValueView.optional(),
   ]),
   moveJavaRun: z.tuple([sessionId, z.uuid(), z.uuid(), javaMove]),
   stopJavaRun: z.tuple([sessionId, z.uuid()]),

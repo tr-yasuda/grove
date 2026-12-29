@@ -43,7 +43,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.cron                             | 中核・部分対応 | [Spring cron の時刻と変更前後の比較](spring-cron.md) |
 | com.intellij.css                              | 中核・部分対応 | [CSS 支援とセレクターへの移動](editor.md)            |
 | com.intellij.database                         | 中核・部分対応 | SQLite の定義・行比較、抽出、親行、計画、移行試行    |
-| com.intellij.debugger.collections.visualizer  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.debugger.collections.visualizer  | 中核・部分対応 | [停止中の Java リストの要素とフィールド](java.md)    |
 | com.intellij.dev                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.dfa.analysis                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.diagram                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -151,7 +151,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.groovy.live.templates            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
-| org.intellij.plugins.postcss                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分けと検査](editor.md)                  |
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

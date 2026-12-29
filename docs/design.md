@@ -49,6 +49,8 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 ## Stylelint の設定と実行を照合する
 
+エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)
+
 CSS の検査は、セッションの作業ツリーに導入済みの Stylelint を、利用者が実行ファイルと設定を確認してから起動します。端末で複数モジュールをまとめて検査する案では、未保存の本文とモジュールごとの設定を対応させにくいため、開いているファイルのパスを `--stdin-filename` に指定して本文を標準入力で渡します。直接選んだ設定、無視設定、実行ファイルとパッケージの版を起動前に照合します。依存関係やプラグインを含め、作業ツリーを信頼できる場合に実行します。[Stylelint の CLI](https://stylelint.io/user-guide/cli/)
 
 確認後に設定ファイルが差し替わった場合は、起動を拒否します。検査中に編集を続けても、古い本文の診断で移動先が変わらないよう、結果をエディターの本文の版に対応づけます。検査後に本文の書き換えが検出できる Stylelint 18.1 以上の 18 系を使用します。承認と診断はメモリーに保持し、既存のセッション DB の移行はありません。旧版へ戻す場合は Grove を終了してから旧版を起動してください。
@@ -607,6 +609,8 @@ Java の文字列をテキスト置換すると、式を定数として使う場
 ## Java の停止中にオブジェクトを読む
 
 停止中のコマンド処理で、選んだ参照と範囲のインスタンスフィールドまたは配列要素を JDI から取得します。展開時にオブジェクトを文字列化する方法は、処理の実行や副作用を対象 JVM に持ち込むため採用しません。JDI の `allFields()` で取得したインスタンスフィールドには宣言元の型を付け、継承によって隠れたフィールドも表示します。配列では `getValues(index, length)` で現在の範囲だけを取得します。[JDK 21 の ReferenceType](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ReferenceType.html) ・ [JDK 21 の ArrayReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ArrayReference.html)
+
+OpenJDK のリストは、対象の実クラスがブートストラップローダーの `java.base` に属し、必要なフィールドの宣言を照合できる場合に添字付きで表示します。`ArrayList` は `size` と内部配列の範囲を照合し、`ListN` は内部配列を読み、`List12` は `e1` と `ImmutableCollections.EMPTY` の参照を比較します。対象 JVM の `size()` や `get()` を呼び出すと、読み取りのために対象の処理を再開する必要があります。停止中に JDI から読める状態を表示するため、内部配列がまだ設定されていない `ArrayList` の復元途中などはフィールド表示を使います。[OpenJDK の ArrayList](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ArrayList.java) ・ [OpenJDK の ImmutableCollections](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/ImmutableCollections.java) ・ [JDI の ObjectReference](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/ObjectReference.html)
 
 同じオブジェクトはその停止の間だけ共通の参照番号を使います。例えば展開中にステップ操作が受理された場合は、待機中の展開を失効させ、次の停止で同じ参照番号が現れても前の応答を捨てます。IPC の受付と応答で実行 ID と停止 ID を照合し、ヘルパーとの応答は要求番号でも照合します。値を読み取り中に対象 JVM が応答しなくなると、ヘルパーは再開コマンドを処理できません。Grove はヘルパーの通知を待って再開を表示し、読み取りが 3 秒で終わらない場合は JVM を終了します。参照と展開結果はメモリーに置くため、旧版に戻すときはデバッガーを停止してアプリを終了すればデータ移行は不要です。
 
