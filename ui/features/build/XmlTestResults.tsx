@@ -57,13 +57,16 @@ const detailLabels = {
   rerunError: tr("再試行でのエラー", "Error on retry"),
 };
 
-function ReportTrace({ session, trace }: { session: string; trace: string }) {
+function ReportTrace({ session, trace }: { session?: string; trace: string }) {
   const panel = useId();
   const [analyzing, setAnalyzing] = useState(false);
-  const analysis = useMemo(() => parseJavaTrace(trace), [trace]);
+  const analysis = useMemo(
+    () => (session ? parseJavaTrace(trace) : undefined),
+    [session, trace],
+  );
   return (
     <div className="mt-1">
-      {(analysis.frames.length > 0 || analysis.textLimited) && (
+      {analysis && (analysis.frames.length > 0 || analysis.textLimited) && (
         <button
           type="button"
           aria-controls={panel}
@@ -74,7 +77,7 @@ function ReportTrace({ session, trace }: { session: string; trace: string }) {
         </button>
       )}
       <div id={panel}>
-        {analyzing ? (
+        {analyzing && session && analysis ? (
           <JavaTraceAnalysis session={session} analysis={analysis} />
         ) : (
           <section
@@ -96,7 +99,7 @@ function TestCase({
   test,
   gradle,
 }: {
-  session: string;
+  session?: string;
   test: ReportRow;
   gradle?: GradleDebugReport;
 }) {
@@ -151,6 +154,7 @@ function TestCase({
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary className="cursor-pointer py-2">{label}</summary>
       {gradle &&
+        session &&
         expanded &&
         (test.status === "failed" || test.status === "error") &&
         (gradleMethod ? (
@@ -304,10 +308,12 @@ export function XmlTestResults({
   session,
   report,
   gradle,
+  source,
 }: {
   session: string;
   report: XmlTestReportData;
   gradle?: GradleDebugReport;
+  source?: "karma";
 }) {
   const { tests } = report;
   const [query, setQuery] = useState("");
@@ -355,12 +361,17 @@ export function XmlTestResults({
       aria-label={tr("XML のテスト結果", "XML test results")}
     >
       <p className="mt-0 mb-2">
-        {tr(
-          "作業ツリーに保存された結果です。実行時のソース版は未確認です。",
-          "Results from an XML file in the worktree. Source version unverified.",
-        )}
+        {source === "karma"
+          ? tr(
+              "この実行の XML に記録された結果です。",
+              "Results recorded in the XML from this run.",
+            )
+          : tr(
+              "作業ツリーに保存された結果です。実行時のソース版は未確認です。",
+              "Results from an XML file in the worktree. Source version unverified.",
+            )}
       </p>
-      <TestCounts report={report} />
+      {source !== "karma" && <TestCounts report={report} />}
       <label>
         {report.format === "testng"
           ? tr(
@@ -369,6 +380,11 @@ export function XmlTestResults({
             )
           : tr("テスト名やクラス名で絞り込む", "Filter by test or class name")}
         <input
+          className={
+            source === "karma"
+              ? "mt-1 block w-full rounded border border-grove-line bg-grove-dark px-2 py-1"
+              : undefined
+          }
           value={query}
           spellCheck={false}
           onChange={(event) => {
@@ -394,7 +410,11 @@ export function XmlTestResults({
       <ul className="mt-1 list-none p-0 wrap-anywhere">
         {visible.map(({ test, index }) => (
           <li key={index} className="border-t border-grove-line">
-            <TestCase session={session} test={test} gradle={gradle} />
+            <TestCase
+              session={source === "karma" ? undefined : session}
+              test={test}
+              gradle={gradle}
+            />
           </li>
         ))}
       </ul>

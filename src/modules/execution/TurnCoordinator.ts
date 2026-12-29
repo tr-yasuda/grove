@@ -22,7 +22,13 @@ import type {
 } from "../build/comparisonScreenshot.ts";
 import { Claude } from "../claude/client.ts";
 import { Codex } from "../../codex.ts";
-import { LocalJob, TaskDefinitionChanged } from "../build/LocalJob.ts";
+import {
+  KarmaReportRejected,
+  LocalJob,
+  TaskDefinitionChanged,
+  TaskExitFailure,
+} from "../build/LocalJob.ts";
+import { KarmaResults } from "../build/karmaResults.ts";
 import type { GradleDependencyQuery } from "../build/gradleDependencies.ts";
 import type {
   Store,
@@ -39,8 +45,8 @@ const TOKEN_FLUSH_MS = 120;
 // when work starts, since the plan revision only identifies session history.
 type StartTree =
   | string
-  | { pinBefore: true }
-  | { rerunTree: string }
+  | { pinBefore: true; karma?: true }
+  | { rerunTree: string; karma?: true }
   | { comparisonTree: string; screenshot: ScreenshotRequest };
 type Ask = AgentEvent & {
   approvalSeq?: number;
@@ -76,6 +82,13 @@ export class TurnCoordinator {
   }
   readonly tasks = new Map<string, Task>();
   private readonly persistence: TurnPersistence;
+  private readonly karmaResults = new KarmaResults();
+  retainedKarmaRunIds(id: string) {
+    return this.karmaResults.retainedRunIds(id);
+  }
+  forgetKarmaResults(id: string) {
+    this.karmaResults.forget(id);
+  }
   get hasPendingOutcomes() {
     return this.persistence.hasPending;
   }
@@ -94,6 +107,7 @@ export class TurnCoordinator {
     this.closing = true;
     for (const id of this.tasks.keys()) this.api.interrupt(id);
     await Promise.allSettled(this.pending);
+    this.karmaResults.clear();
   }
   // Available only to the main-process shutdown handler, never renderer IPC.
   retryAfterShutdown() {
@@ -221,6 +235,14 @@ export class TurnCoordinator {
           },
           moduleVersion,
           gradleDependency,
+          typeof startTree === "object" &&
+            "karma" in startTree &&
+            startTree.karma
+            ? {
+                id: runId,
+                save: (tests) => this.karmaResults.save(id, runId, tests),
+              }
+            : undefined,
         );
       }
       if (session.provider === "claude") {
@@ -455,12 +477,24 @@ export class TurnCoordinator {
               taskFailure = "taskModuleChanged";
           }
         }
+        const evidence = jobEvidence();
+        let activityError: TurnError = taskFailure
+          ? { kind: taskFailure, text }
+          : text;
+        if (evidence?.karma) {
+          if (error instanceof TaskExitFailure)
+            activityError = { kind: "karmaTaskExited", text: error.reason };
+          else if (error instanceof KarmaReportRejected)
+            activityError = { kind: "karmaReportRejected", text: "" };
+          else if (evidence.karma.status === "interrupted")
+            activityError = { kind: "karmaTaskInterrupted", text: "" };
+        }
         this.persistence.settle(id, {
           state,
           reviewIds,
-          error: taskFailure ? { kind: taskFailure, text } : text,
+          error: activityError,
           bufferedOutput: bufferedOutput(),
-          jobEvidence: jobEvidence(),
+          jobEvidence: evidence,
           screenshot,
         });
         finalized = true;
@@ -494,6 +528,10 @@ export class TurnCoordinator {
     return session;
   }
   api = {
+    karmaResult: (id: string, runId: string) => {
+      if (!this.store.get(id).archived)
+        return this.karmaResults.read(id, runId);
+    },
     retryOutcome: (id: string) => {
       if (this.tasks.has(id) || this.closing)
         throw Error("保存を再試行できません。");

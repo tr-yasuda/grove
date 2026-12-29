@@ -38,9 +38,8 @@ test("周辺のファイルを同じ作業ツリーでたどり、編集中の�
   const service = new Service(join(scratch, "sessions.sqlite"), () => {});
   const browser = await launchChromium();
   let holdWrite = false;
-  let holdInspection = true;
   let useLargeFolder = false;
-  const releaseInspection = deferred<void>();
+  let releaseInspection = deferred<void>();
   const releaseWrite = deferred<void>();
   try {
     mkdirSync(join(repository, folder), { recursive: true });
@@ -93,7 +92,7 @@ test("周辺のファイルを同じ作業ツリーでたどり、編集中の�
         if (method === "readEditorText" && args[1] === westPath) westReads++;
         if (method === "write" && holdWrite) await releaseWrite.promise;
         if (method === "inspect" && args[0] === otherSession.id) {
-          if (holdInspection) await releaseInspection.promise;
+          await releaseInspection.promise;
           const actual = await service.api.inspect(otherSession.id);
           if (useLargeFolder)
             return {
@@ -390,7 +389,6 @@ test("周辺のファイルを同じ作業ツリーでたどり、編集中の�
     await page.keyboard.press("Control+Alt+o");
     await nearby.getByText(otherSession.cwd, { exact: true }).waitFor();
     await nearby.getByText("ファイル一覧を確認中…", { exact: true }).waitFor();
-    holdInspection = false;
     releaseInspection.resolve();
     await nearby
       .getByRole("button", { name: "フォルダー src/", exact: true })
@@ -561,6 +559,7 @@ test("周辺のファイルを同じ作業ツリーでたどり、編集中の�
     await openEast.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Escape");
 
+    releaseInspection = deferred<void>();
     await page.setViewportSize({ width: 560, height: 670 });
     await page.getByTestId("settings").click();
     await page
@@ -601,14 +600,20 @@ test("周辺のファイルを同じ作業ツリーでたどり、編集中の�
       "長い作業先のパスでも末尾の作業ツリー名が見える",
     );
     await english.getByText(folder + "/", { exact: true }).waitFor();
+    await english
+      .getByText("Checking the file list…", { exact: true })
+      .waitFor();
+    releaseInspection.resolve();
+    await english
+      .getByRole("button", { name: eastPath, exact: true })
+      .and(page.locator(":focus"))
+      .waitFor();
     const englishWest = english.getByRole("button", {
       name: westPath,
       exact: true,
     });
     await page.keyboard.press("ArrowDown");
-    assert(
-      await englishWest.evaluate((button) => button === document.activeElement),
-    );
+    await englishWest.and(page.locator(":focus")).waitFor();
     const spaceWidths = await english
       .locator("button[aria-label]")
       .evaluateAll((buttons) =>

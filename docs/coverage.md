@@ -18,7 +18,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | JUnit                                         | 中核・部分対応 | [JUnit XML の失敗と例外を確認](junit-report.md)      |
 | JavaScript                                    | 中核・部分対応 | [移動・改名・型・変換](editor.md)・[循環](impact.md) |
 | JavaScriptDebugger                            | 中核・部分対応 | [Node.js](node-run.md)・[Vite の例外](design.md)     |
-| Karma                                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Karma                                         | 中核・部分対応 | [Karma の実行結果と失敗の詳細](karma-results.md)     |
 | Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
 | Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
@@ -106,7 +106,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.recentFiles                      | 中核・部分対応 | 最近開いたファイルと閲覧・編集した位置へ戻る         |
 | com.intellij.searcheverywhere.ml              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.settingsSync                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring                           | 中核・部分対応 | [Spring Bean の宣言候補を開く](java.md)              |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
 | com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
 | com.intellij.spring.cloud                     | 中核・部分対応 | [OpenFeign の HTTP 下書き](java.md)                  |
@@ -146,12 +146,12 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | intellij.vitejs                               | 中核・部分対応 | [Vite 8 の起動とプレビュー](design.md)               |
 | intellij.webp                                 | 中核・部分対応 | WebP 表示                                            |
 | intellij.webpack                              | 中核・部分対応 | [別名からファイルへ移動](editor.md)                  |
-| jshint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| jshint                                        | 中核・部分対応 | [未保存の JavaScript を JSHint で検査](editor.md)    |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
 | org.intellij.groovy                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.groovy.live.templates            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
-| org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分けと検査](editor.md)                  |
+| org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

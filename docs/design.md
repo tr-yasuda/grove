@@ -47,6 +47,12 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 差分が表示された本文の版と選択範囲を適用前にも照合します。変更は Monaco の Undo にまとめ、通常の下書きと保存経路を使います。データ形式は増えません。旧版へ戻るときは通常どおり編集を保存するか下書きを確認してから終了してください。
 
+## JSHint で承認した設定と未保存の本文を使う
+
+JavaScript の検査は、利用者が確認した作業ツリーの JSHint 2.13.6 に、対象ファイルのパスと未保存の本文を `--filename` と標準入力で渡します。`overrides` のファイルパターンが通常の CLI と同じ基準で一致するよう、`--filename` には実行ディレクトリからの相対パスを渡します。CLI の既定の探索を使うと作業ツリーの外にある設定や除外が選ばれるため、Grove は作業ツリー内で設定と除外を選び、起動前に承認時の版と照合します。`package.json` を選んだ場合は `jshintConfig` だけを CLI に渡します。除外は確認したファイルを基準に照合できる形で渡し、`extends` と `prereq` を含む設定は拒否します。[JSHint 2.13.6 の CLI](https://github.com/jshint/jshint/blob/2.13.6/src/cli.js)
+
+終了コード 0 は指摘なしと除外の両方で返るため、Grove の reporter が検査したファイルのパスを JSON で返し、実際に検査されたかを判定します。例えば `.jshintignore` のパターンが対象に一致した場合は、**問題** に対象外と表示します。終了コード 2 は有効な診断がある場合に受け付け、設定の診断は設定エラーとして表示します。本文を編集した後に結果が届いても、以前の版の指摘は表示しません。承認と診断はメモリーに保持します。旧版へ戻す場合は Grove を終了してから旧版を起動してください。[JSHint reporter](https://jshint.com/docs/reporters/)
+
 ## Stylelint の設定と実行を照合する
 
 エディターと差分では、Monaco の CSS ワーカーが知らない `@custom-media` をエラーとして表示することを避けるため、`.pcss` と `.postcss` を専用の Monaco 言語で色分けします。字句の色分けは Grove に同梱した定義だけを使います。診断は利用者が承認した Stylelint の設定に従います。[Monaco Monarch](https://microsoft.github.io/monaco-editor/monarch-static.html)
@@ -413,6 +419,12 @@ Spring MVC、OpenFeign、Jakarta REST、Micronaut の解析は合計2件まで�
 実行中のサーバーからエンドポイントを取得する案では、起動前の編集内容を表示できず、配備先によって取得方法も異なる。Grove は編集中の Java を隔離した JVM で構文解析し、明示インポートまたは完全修飾名で特定できる宣言からローカル確認用の下書きを作る。型名は注釈や引数を書く位置で有効な宣言と照合する。クラスとメソッドの `@Path` を相対パスとして合成し、同じ区間に複数の変数がある場合はサーバーが値を分ける位置を特定できないため候補から外す。実際の配備先に使うコンテキストパスとアプリケーションのパスを含む URL は利用者が入力する。[Jakarta REST 4.0 のリソース仕様](https://jakarta.ee/specifications/restful-ws/4.0/jakarta-restful-ws-spec-4.0.html#resources)
 
 同じ GET パスに `@Produces("text/plain")` と `@Produces("application/json")` を付けた別のメソッドがある場合、Grove はそれぞれの宣言へ移動できる候補を表示し、`.http` で利用者が `Accept` を指定できるよう案内する。サーバーはリソースクラスとパスを先に照合し、残ったメソッドをメディア型で絞り込む。利用者が既存の HTTP 送信画面で宛先と内容を確認して送信する。固定の配備設定や下書きデータは保存しない。旧版に戻した場合も、貼り付けた `.http` は開ける。
+
+## Spring の注入点と Bean の宣言候補を照合する
+
+稼働中の `ApplicationContext` から実際の注入先を調べる方式では、利用者のアプリケーションを起動し、同じプロファイルと依存関係を用意する必要があります。Grove は既存の Java ソース収集と位置の照合を使い、保存済みの同一モジュール `src/main/java` と組み込みの Spring 注釈定義を隔離した `javac` に渡します。クラスパスとソースパスは空にし、アノテーションプロセッサーを無効にします。解析時は注釈の定義元を確認し、型関係と `@Qualifier` の値を照合します。プリミティブ型は対応するラッパー型で照合し、`Optional<Port>` は `Port` の候補を求めます。名前と別名での一致は宣言の修飾子での一致と区別します。`@Bean` メソッド自身に修飾子がない場合は、宣言された戻り値の型の修飾子を確認します。`@Primary`、`@Profile` などは選択の手掛かりとして表示します。実 Spring 7.1.1 では、プロファイルを切り替えると `@Primary` の注入結果が変わり、同じ型で別名を明示した場合はその別名の Bean が注入されました。[Spring の Bean 名と別名](https://docs.spring.io/spring-framework/reference/core/beans/java/bean-annotation.html) · [Spring の @Profile](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/annotation/Profile.html)
+
+検索後に第三の Java ファイルが増えると、既存候補の行や本文は変わらなくても候補集合が変わります。移動時は作業ツリーの所有権と、検索元・移動先を含む同じルートのファイル一覧と本文の版を確かめます。エディターのモデルまたは版が変わったときは、検索と移動を取り消します。作業ツリーの先行操作を待っている検索を取り消した場合は、解析枠と終了待ちを解除します。取得済みの読み取りや `javac` の終了は待ちます。一つのソースに多数の候補がある場合も、位置の計算はソースごとに本文を一度読み、一定間隔で中止を確認します。検索結果は画面を閉じると破棄され、旧版への切り替えにデータの移行は不要です。
 
 ## Spring Kafka のトピック名と移動先を照合する
 

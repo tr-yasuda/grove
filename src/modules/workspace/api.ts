@@ -101,6 +101,7 @@ import type {
   FlywayReviewRequest,
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
+import { springBeanNavigation } from "../java/springBeans/navigation.ts";
 import { liquibaseReview } from "../liquibase/review.ts";
 import { springModulithReview } from "../modulith/review.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
@@ -183,6 +184,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const springBeans = springBeanNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const modulith = springModulithReview(queuedRead);
@@ -219,6 +221,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    springBeans.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
     modulith.cancelAll();
@@ -233,6 +236,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     cancelEditorScans();
     await Promise.allSettled([
       ...pendingEditorScans,
+      springBeans.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
       modulith.shutdown(),
@@ -243,6 +247,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   const api = {
     diagnose,
+    ...springBeans.api,
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
@@ -530,6 +535,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
         if (
+          location.javaSnapshot?.purpose === "springBeans" &&
+          store.get(location.session).archived
+        )
+          return undefined;
+        if (
           location.fxmlScope &&
           !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
         )
@@ -561,7 +571,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         if (
           result &&
           location.javaSnapshot &&
-          !(await verifyJavaSourceSnapshot(cwd, location.javaSnapshot))
+          !(await verifyJavaSourceSnapshot(
+            cwd,
+            location.javaSnapshot,
+            location.session,
+          ))
         )
           return undefined;
         if (result && location.symbolConfigs) {

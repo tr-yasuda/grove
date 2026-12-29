@@ -25,16 +25,16 @@ export type LintConfiguration = VersionedLintFile & {
 
 export class UnsupportedLintVersion extends Error {}
 
-type EditorLinter<Mode, Report> = {
+type EditorLinter<Mode, Report, Config extends LintConfiguration> = {
   supported: (path: string) => boolean;
   executable: (cwd: string, filename: string) => Target;
   configuration: (
     cwd: string,
     filename: string,
     signal?: AbortSignal,
-  ) => Promise<LintConfiguration | undefined>;
+  ) => Promise<Config | undefined>;
   run: (
-    config: LintConfiguration,
+    config: Config,
     executable: string,
     filename: string,
     content: string,
@@ -114,7 +114,11 @@ export function verifiedLintExecutable(
   };
 }
 
-export class EditorLintChecks<Mode, Report> {
+export class EditorLintChecks<
+  Mode,
+  Report,
+  Config extends LintConfiguration = LintConfiguration,
+> {
   private readonly approvals = new Map<string, Approval<Mode>>();
   private readonly running = new Map<string, RunningCheck<Report>>();
   private closing = false;
@@ -123,12 +127,12 @@ export class EditorLintChecks<Mode, Report> {
   private readonly isWorktreeBusy: (id: string) => boolean;
   private rendererGeneration = 0;
 
-  private readonly tool: EditorLinter<Mode, Report>;
+  private readonly tool: EditorLinter<Mode, Report, Config>;
 
   constructor(
     store: Store,
     isWorktreeBusy: (id: string) => boolean,
-    tool: EditorLinter<Mode, Report>,
+    tool: EditorLinter<Mode, Report, Config>,
   ) {
     this.store = store;
     this.isWorktreeBusy = isWorktreeBusy;
