@@ -146,16 +146,26 @@ export class LocalHttp {
       const controller = new AbortController();
       this.sending = { session, path, confirmation, controller };
       try {
-        if (mock && (destination === "mock" || mock.fileTargetsMock))
-          return await this.mocks.send(
-            session,
-            mock.id,
-            destination === "mock"
-              ? { ...preview.request, url: mock.url }
-              : preview.request,
-            controller.signal,
-          );
-        return await sendHttp(preview.request, controller.signal);
+        const sessionMock =
+          mock && (destination === "mock" || mock.fileTargetsMock)
+            ? mock
+            : undefined;
+        const targetsMock =
+          sessionMock !== undefined ||
+          this.mocks.hasListeningEndpoint(new URL(preview.request.url));
+        const result = sessionMock
+          ? await this.mocks.send(
+              session,
+              sessionMock.id,
+              destination === "mock"
+                ? { ...preview.request, url: sessionMock.url }
+                : preview.request,
+              controller.signal,
+            )
+          : await sendHttp(preview.request, controller.signal);
+        return result.kind === "response" && targetsMock
+          ? { ...result, source: "mock" }
+          : result;
       } finally {
         this.sending = undefined;
       }

@@ -307,11 +307,15 @@ test(${JSON.stringify(discountTestName)}, () => assert.equal(discountPercent, 15
       const to = page.getByLabel("比較先", { exact: true });
       const beforeReview = from
         .locator("option")
-        .filter({ hasText: /^実行前/u })
+        .filter({ hasText: /^[0-9a-f]{7} · 実行前/u })
         .first();
       await beforeReview.waitFor({ state: "attached" });
       const beforeReviewTree = await beforeReview.getAttribute("value");
       assert(beforeReviewTree);
+      assert.equal(
+        (await beforeReview.innerText()).split(" · ")[0],
+        beforeReviewTree.slice(0, 7),
+      );
       await from.selectOption(beforeReviewTree);
       await to.selectOption("");
       await changeRow(page).click();
