@@ -311,6 +311,12 @@ if (file('hold-gradle').exists()) {
     await insight.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(screenshots, "gradle-insight-en.png") });
   }
+  assert.deepEqual(
+    grove.api
+      .detail(session.id)
+      .events.flatMap(({ jobResult }) => (jobResult ? [jobResult.state] : [])),
+    ["completed", "completed"],
+  );
   const runs = readFileSync(
     join(session.cwd, "app", ".gradle-wrapper-runs"),
     "utf8",
