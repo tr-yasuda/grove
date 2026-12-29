@@ -26,6 +26,7 @@ async function withEditor(
   const scratch = await mkdtemp(join(tmpdir(), "grove-groovy-snippets-"));
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const repository = join(scratch, "repo");
+  const inFlight = new Set<Promise<unknown>>();
   const service = new Service(join(scratch, "profile.sqlite"), () => {});
   try {
     await mkdir(repository);
@@ -56,7 +57,11 @@ async function withEditor(
           assert(Object.hasOwn(service.api, method), method);
           const handler: unknown = Reflect.get(service.api, method);
           assert(typeof handler === "function", method);
-          return Reflect.apply(handler, service.api, args);
+          const pending = Promise.resolve(
+            Reflect.apply(handler, service.api, args),
+          );
+          inFlight.add(pending);
+          return pending.finally(() => inFlight.delete(pending));
         },
       );
       await context.addInitScript(
@@ -77,6 +82,8 @@ async function withEditor(
       await browser.close();
     }
   } finally {
+    // 保存済みの表示後も inspect が Git オブジェクトを書き込むことがある。
+    await Promise.allSettled(inFlight);
     await service.shutdown();
     service.store.db.close();
     await rm(scratch, { recursive: true, force: true });
