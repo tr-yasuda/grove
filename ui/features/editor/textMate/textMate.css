@@ -1,0 +1,24 @@
+.monaco-editor .view-line .gc-textmate-comment {
+  color: #7d9589;
+}
+.monaco-editor .view-line .gc-textmate-keyword {
+  color: #c2a6ea;
+}
+.monaco-editor .view-line .gc-textmate-string {
+  color: #d7bb94;
+}
+.monaco-editor .view-line .gc-textmate-number {
+  color: #8cccb0;
+}
+.gc-textmate-status {
+  max-width: min(320px, 100%);
+  padding: 4px 8px;
+  border: 1px solid #39453e;
+  border-radius: 4px;
+  background: #1a201d;
+  color: #d7dfdb;
+  font:
+    12px system-ui,
+    sans-serif;
+  white-space: normal;
+}

@@ -8,8 +8,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export async function openShellSnapshot(bytes: Buffer) {
-  const directory = await mkdtemp(join(tmpdir(), "grove-shell-"));
+export const SCRIPT_SOURCE_FD = 3;
+
+export async function openScriptSnapshot(bytes: Buffer) {
+  const directory = await mkdtemp(join(tmpdir(), "grove-script-"));
   const snapshot = join(directory, "script");
   let source: FileHandle | undefined;
   try {

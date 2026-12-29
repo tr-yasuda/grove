@@ -542,12 +542,8 @@ it("復旧記録の読み取り失敗を閉じ、設定の再読み込み失敗�
     await dialog.findByRole("button", { name: /復旧記録を読み取れません/ }),
   );
   await user.click(dialog.getByRole("button", { name: "キャンセル" }));
-  await user.click(
-    screen.getByRole("button", { name: "キーボードショートカット" }),
-  );
-  const settings = within(
-    await screen.findByRole("dialog", { name: "キーボードショートカット" }),
-  );
+  await user.click(screen.getByRole("button", { name: "設定" }));
+  const settings = within(await screen.findByRole("dialog", { name: "設定" }));
   await user.selectOptions(
     settings.getByRole("combobox", { name: "言語 / Language" }),
     "en",

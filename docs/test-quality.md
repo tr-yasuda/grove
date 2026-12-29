@@ -123,3 +123,7 @@ node --test test/karma-results.e2e.ts
 ```
 
 Chromium から作業先を選び、成功、失敗の詳細、中断を確認します。Karma はループバック上の空きポートで起動し、ChromeHeadless のデバッグ用ポートも実行ごとに選ばせます。中断後は、起動した Karma とブラウザーが終了したことを確認します。`GROVE_KARMA_SCREENSHOTS` を指定すると、日本語と英語の確認画面と結果を保存します。
+
+## Groovy スクリプトを実行する Chromium 試験
+
+JDK と Apache Groovy 4.0.34 を Linux の PATH に入れます。`pnpm run build` の後に `GROVE_TEST_GROOVY="$(command -v groovy)" node --test test/groovy-run.e2e.ts` を実行します。日本語と英語の画面で確認をキャンセルし、実行後に両出力と終了コードを読みます。`LC_ALL=C` で日本語と絵文字、先頭が `@` の引数を表示どおり受け取ること、スクリプトで定義したクラスをコンテキストクラスローダーから読み込めること、確認だけでは `.groovy/startup` が呼ばれないこと、停止後に子プロセスが終了すること、確認後に本文が変わった場合に実行しないことも確かめます。`GROVE_GROOVY_RUN_SCREENSHOTS` に画像ファイル名の共通部分を指定すると、検索、確認、結果、停止、変更拒否の画面を撮影します。

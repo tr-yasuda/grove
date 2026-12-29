@@ -2,6 +2,7 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
+import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { options } from "./monaco.ts";
 import { formattingEdits } from "./formattingEdits.ts";
 
@@ -117,7 +118,17 @@ export function EditPreview({
     });
     const comparison = diff.createViewModel({ original, modified });
     diff.setModel(comparison);
+    const originalHighlight = attachTextMateHighlighting(
+      diff.getOriginalEditor(),
+      path,
+    );
+    const modifiedHighlight = attachTextMateHighlighting(
+      diff.getModifiedEditor(),
+      path,
+    );
     return () => {
+      originalHighlight?.();
+      modifiedHighlight?.();
       changes.dispose();
       diff.setModel(null);
       // The worker can reply after the text models are gone. Disposing the
@@ -133,6 +144,7 @@ export function EditPreview({
     editableReplacement,
     editableSource,
     language,
+    path,
     revealFirstChange,
   ]);
   return (

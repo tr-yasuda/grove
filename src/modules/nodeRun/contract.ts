@@ -15,11 +15,13 @@ const scriptArgs = z
   .max(64);
 
 export type ShellInterpreter = "sh" | "bash";
-export const shellRunOptions = z.strictObject({
+export type ScriptInterpreter = ShellInterpreter | "groovy";
+export type ScriptRunner = "node" | "shell" | "groovy";
+export const scriptRunOptions = z.strictObject({
   version: scriptVersion,
   args: scriptArgs,
 });
-export type ShellRunOptions = z.input<typeof shellRunOptions>;
+export type ScriptRunOptions = z.input<typeof scriptRunOptions>;
 
 export const nodeRunOptions = z
   .strictObject({
@@ -46,7 +48,8 @@ export type NodeRunFailure =
   | "sourceChanged"
   | "lineSeparators"
   | "shellShebang"
-  | "shellBom";
+  | "shellBom"
+  | "groovyBom";
 export type NodeRunPreview = Pick<
   z.output<typeof nodeRunOptions>,
   "mode" | "args" | "breakpoints" | "pauseOnExceptions"
@@ -56,7 +59,7 @@ export type NodeRunPreview = Pick<
   path: string;
   cwd: string;
   executable: string;
-  interpreter?: ShellInterpreter;
+  interpreter?: ScriptInterpreter;
 };
 
 export type NodeRunPhase =
@@ -144,7 +147,7 @@ export type NodeRunState = {
   id: string;
   path: string;
   mode: NodeRunOptions["mode"];
-  interpreter?: ShellInterpreter;
+  interpreter?: ScriptInterpreter;
   phase: NodeRunPhase;
   stdout: string;
   stderr: string;

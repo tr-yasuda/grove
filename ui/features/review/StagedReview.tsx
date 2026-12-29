@@ -240,7 +240,7 @@ function StagedPreview({
   return (
     <ReadOnlyReviewDiff
       {...preview}
-      file={{ path: file.path, status: file.status }}
+      file={{ path: file.path, status: file.status, oldPath: file.oldPath }}
       label={tr("ファイルの差分", "File diff")}
       revisionKey={JSON.stringify([request, file.path])}
     />
