@@ -144,6 +144,27 @@ test("OpenFeign の空のパスを接続先のパスに追加せず、明示ル�
   );
 });
 
+test("別の変数付きルートにも届く値で Micronaut の下書きを作らない", () => {
+  const target: RequestDraftTarget = {
+    method: "GET",
+    path: "/orders/{id}/view",
+    parameters: [{ name: "id", location: "path", type: "string" }],
+    overlappingPaths: {
+      paths: ["/orders/other/{action}", "/orders/latest/{action}"],
+      indexes: [1],
+    },
+  };
+  expect(
+    httpDraft(target, "http://localhost:4040/api", ["latest"]),
+  ).toBeUndefined();
+  expect(httpDraft(target, "http://localhost:4040/api", ["42"])).toBe(
+    "GET http://localhost:4040/api/orders/42/view",
+  );
+  expect(httpDraft(target, "http://localhost:4040/api", ["other"])).toBe(
+    "GET http://localhost:4040/api/orders/other/view",
+  );
+});
+
 test("Ktor の展開済みパスが同じメソッドの別ルートに一致すると下書きを作らない", () => {
   const target = {
     method: "GET",
@@ -215,5 +236,37 @@ test("Ktor のパス指定なしと末尾スラッシュをマウント先に適
   ).toBe("GET http://127.0.0.1:8080/mount/");
   expect(httpDraft({ ...root, path: "/" }, origin)).toBe(
     "GET http://127.0.0.1:8080/",
+  );
+});
+
+test("Ktor が同じ固定区間として読む値なら表記の違いがあっても可変ルートを下書きできない", () => {
+  const target = {
+    method: "POST",
+    path: "/users/{id}",
+    parameters: [{ location: "path", name: "id", type: "string" }],
+    expansion: "ktor",
+    overlappingPaths: {
+      paths: [
+        "/users/latest*",
+        "/users/latest%5Bstable%5D",
+        "/users/日本%20語",
+        "/users/%7Bliteral%7D",
+        "/users/cat%3Fdog%23bird",
+      ],
+      indexes: [0, 1, 2, 3, 4],
+    },
+  } as const;
+  const base = "http://127.0.0.1:8080";
+  for (const value of [
+    "latest*",
+    "latest[stable]",
+    "日本 語",
+    "{literal}",
+    "cat?dog#bird",
+  ])
+    expect(httpDraft(target, base, [value])).toBeUndefined();
+  expect(httpDraft(target, base, ["\uFFFD"])).toBeUndefined();
+  expect(httpDraft(target, base, ["latest%5Bstable%5D"])).toBe(
+    "POST http://127.0.0.1:8080/users/latest%255Bstable%255D",
   );
 });

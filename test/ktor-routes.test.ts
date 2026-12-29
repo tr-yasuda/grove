@@ -178,7 +178,7 @@ test.skipIf(!realCompiler)(
         {
           method: "GET",
           path: "/items/{id}",
-          overlappingRouteIndexes: [1, 3, 4, 6],
+          overlappingRouteIndexes: [1, 3, 4, 6, 9, 10],
         },
         { method: "GET", path: "/items/café", overlappingRouteIndexes: [3] },
         { method: "GET", path: "/items/café/" },
@@ -192,13 +192,15 @@ test.skipIf(!realCompiler)(
         {
           method: "GET",
           path: "/items/{other}",
-          overlappingRouteIndexes: [0, 1, 3, 4],
+          overlappingRouteIndexes: [0, 1, 3, 4, 9, 10],
         },
         { method: "GET", path: "/items" },
         { method: "GET", path: "/items/" },
+        { method: "GET", path: "/items/foo%3Fignored" },
+        { method: "GET", path: "/items/foo%23ignored" },
       ].map((route, index) => ({
         ...route,
-        offset: source.indexOf(declarations[index]!),
+        offset: source.indexOf(declarations[index < 9 ? index : index + 4]!),
       })),
     });
   },
@@ -447,6 +449,63 @@ test.skipIf(!realCompiler)(
       await inspectKtorRoutes(source, AbortSignal.timeout(10_000)),
     ).toEqual({
       kind: "ambiguousRoot",
+    });
+  },
+);
+
+test.skipIf(!realCompiler)(
+  "Ktor のハンドラー指定や固定区間の表記にかかわらず、可変ルートと競合する宣言を返す",
+  async () => {
+    const declarations = [
+      'post("/users/{id}") {}',
+      'post<String>("/users/all") { _ -> }',
+      'post("/users/registered", handler)',
+      'post(body = handler, path = "/users/registered-named")',
+      'post("/users/latest[stable]") {}',
+      'post("/users/latest*") {}',
+      'post("/users/%7Bliteral%7D") {}',
+      'post("/users/cat%3Fdog%23bird") {}',
+      'route("/tasks", HttpMethod.Post) { handle(handler) }',
+      'route("/uploads") { put<String>(handler) }',
+      'patch<String>(body = handler, path = "/body")',
+      'post("/users/a\uFEFFb") {}',
+      'get<String>("/invalid-overload") {}',
+    ];
+    const source = [
+      "import io.ktor.http.HttpMethod",
+      "import io.ktor.server.application.Application",
+      "import io.ktor.server.routing.*",
+      "fun Application.module() = routing {",
+      ...declarations,
+      "}",
+    ].join("\n");
+    expect(
+      await inspectKtorRoutes(source, AbortSignal.timeout(10_000)),
+    ).toEqual({
+      kind: "routes",
+      routes: [
+        {
+          method: "POST",
+          path: "/users/{id}",
+          overlappingRouteIndexes: [1, 2, 3, 4, 5, 6, 7, 11],
+        },
+        { method: "POST", path: "/users/all" },
+        { method: "POST", path: "/users/registered" },
+        { method: "POST", path: "/users/registered-named" },
+        { method: "POST", path: "/users/latest%5Bstable%5D" },
+        { method: "POST", path: "/users/latest*" },
+        { method: "POST", path: "/users/%7Bliteral%7D" },
+        { method: "POST", path: "/users/cat%3Fdog%23bird" },
+        { method: "POST", path: "/tasks" },
+        { method: "PUT", path: "/uploads" },
+        { method: "PATCH", path: "/body" },
+        { method: "POST", path: "/users/a%EF%BB%BFb" },
+      ].map((route, index) => ({
+        ...route,
+        offset: source.indexOf(
+          index === 9 ? "put<String>" : declarations[index]!,
+        ),
+      })),
     });
   },
 );

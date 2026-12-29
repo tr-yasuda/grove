@@ -22,7 +22,8 @@ export type KtorRoute = {
   overlappingRouteIndexes?: number[];
 };
 
-const PATH_SEGMENT = /^(?:[-\p{L}\p{M}\p{N}\p{S}._~!$&'()+,;=:@]|%20)+$/u;
+const PATH_SEGMENT = /^(?:[^%/\\\s{}?#\p{Cc}\p{Cs}]|%[a-f\d]{2})+$/iu;
+const INVALID_DECODED_SEGMENT = /[/\\\p{Cc}\p{Cs}\uFFFD]/u;
 const PATH_VARIABLE = /^\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 function isRoutePath(path: string) {
@@ -37,12 +38,19 @@ function isRoutePath(path: string) {
         variables.add(segment);
         return true;
       }
-      return segment === ""
-        ? index === segments.length - 2
-        : segment !== "." &&
-            segment !== ".." &&
-            !segment.includes("\uFFFD") &&
-            PATH_SEGMENT.test(segment);
+      if (segment === "") return index === segments.length - 2;
+      if (!PATH_SEGMENT.test(segment)) return false;
+      try {
+        const decoded = decodeURIComponent(segment);
+        return (
+          decoded !== "." &&
+          decoded !== ".." &&
+          decoded !== "*" &&
+          !INVALID_DECODED_SEGMENT.test(decoded)
+        );
+      } catch {
+        return false;
+      }
     })
   );
 }

@@ -63,6 +63,14 @@ function validInput(type: RequestDraftParameter["type"], value: string) {
   }
 }
 
+function sameDecodedSegment(left: string, right: string) {
+  try {
+    return decodeURIComponent(left) === decodeURIComponent(right);
+  } catch {
+    return false;
+  }
+}
+
 function matchesOtherPath(
   path: string,
   { paths, indexes }: OverlappingPaths,
@@ -80,8 +88,7 @@ function matchesOtherPath(
         return (
           segment === actual ||
           segment.startsWith("{") ||
-          (decodedConstants &&
-            encodeParameter(segment.replaceAll("%20", " ")) === actual)
+          (decodedConstants && sameDecodedSegment(segment, actual))
         );
       })
     );
@@ -133,7 +140,7 @@ export function inspectHttpDraft(
       if (
         ((ktor || operation.expansion === "jakartaRest") &&
           JAKARTA_PATH_SEPARATOR.test(value)) ||
-        (ktor && /[\p{Cc}]/u.test(value))
+        (ktor && /[\p{Cc}\uFFFD]/u.test(value))
       )
         return undefined;
       const pathValue = openFeign ? encoded.replace(/%2f/gi, "/") : encoded;

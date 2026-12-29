@@ -27,6 +27,9 @@ test.each([
   ["パラメーターの重複", "routes\n2\tGET\t/{id}/{id}\n"],
   ["入力先の変わるドット区間", "routes\n2\tGET\t/a/../b\n"],
   ["途中の空区間", "routes\n2\tGET\t/a//b\n"],
+  ["不正な UTF-8", "routes\n2\tGET\t/a/%80\n"],
+  ["デコードして区間が増えるパス", "routes\n2\tGET\t/a%2Fb\n"],
+  ["デコードしてワイルドカードになる区間", "routes\n2\tGET\t/a/%2A\n"],
   ["余分な列", "routes\n2\tGET\t/a\tunexpected\n"],
   ["パス長上限超過", `routes\n2\tGET\t/${"a".repeat(4096)}\n`],
 ])("解析結果の%sを検出したらルートを返さない", (_, output) => {

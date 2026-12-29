@@ -16,6 +16,8 @@ import org.jetbrains.kotlin.psi.*;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -43,7 +45,7 @@ class GroveKtorRoutes {
   private static final Set<String> HTTP_METHOD_PROPERTIES = Set.of(
       ${KTOR_ROUTE_METHODS.map((method) => JSON.stringify(method[0] + method.slice(1).toLowerCase())).join(", ")}
   );
-  private static final Pattern LITERAL_SEGMENT = Pattern.compile("[-\\p{L}\\p{M}\\p{N}\\p{S}._~!$&'()+,;=:@ ]+");
+  private static final Set<String> TYPED_HTTP_METHODS = Set.of("post", "put", "patch");
   private static final Pattern VARIABLE_SEGMENT = Pattern.compile("\\{[A-Za-z_][A-Za-z0-9_]*\\}");
 
   private record Imports(Map<String, String> names, Set<String> wildcardPackages, boolean unknownWildcard) {
@@ -205,18 +207,24 @@ class GroveKtorRoutes {
       if (!(statement instanceof KtCallExpression call)) continue;
       var symbol = symbol(call, imports, names);
       if (symbol.isEmpty() || symbol.equals("routing")) continue;
-      var isRoute = symbol.equals("route");
-      var handler = callBody(call, isRoute ? "build" : "body");
-      if (handler == null) continue;
-      var values = handler.values();
-      var isGroup = isRoute && values.size() == 1;
-      if ((isRoute && values.isEmpty()) || (!isRoute && values.size() > 1)) continue;
-      String method = null;
-      if (!isGroup) {
-        method = isRoute ? explicitMethod(handler, imports, names) : symbol.toUpperCase(Locale.ROOT);
-        if (method == null) continue;
+      CallBody group = null;
+      String child;
+      String method;
+      if (symbol.equals("route")) {
+        var route = callBody(call, "build");
+        if (route == null || route.values().isEmpty()) continue;
+        child = literalPath(value(route.values(), "path", 0));
+        if (route.values().size() == 1) {
+          group = route;
+          method = null;
+        } else {
+          method = explicitMethod(route, imports, names);
+          if (method == null) continue;
+        }
+      } else {
+        child = verbPath(call);
+        method = symbol.toUpperCase(Locale.ROOT);
       }
-      var child = values.isEmpty() ? "" : literalPath(value(values, "path", 0));
       if (child == null) continue;
       var path = normalizePath(joinPaths(parent.path(), child));
       if (path == null) continue;
@@ -226,8 +234,8 @@ class GroveKtorRoutes {
       int trailingSelectors = child.isEmpty() ? parent.trailingSelectors()
           : child.matches("/+") ? parent.trailingSelectors() + 1
           : child.endsWith("/") ? 1 : 0;
-      if (isGroup) {
-        var limit = readRoutes(handler.body(), imports, names, new Prefix(path, trailingSelectors), offsets, routes);
+      if (group != null) {
+        var limit = readRoutes(group.body(), imports, names, new Prefix(path, trailingSelectors), offsets, routes);
         if (limit != null) return limit;
       } else {
         if (trailingSelectors > 1) {
@@ -243,8 +251,34 @@ class GroveKtorRoutes {
 
   private static String symbol(KtCallExpression call, Imports imports, Set<String> names) {
     if (!(call.getCalleeExpression() instanceof KtNameReferenceExpression reference)
-        || !call.getTypeArguments().isEmpty() || names.contains(reference.getReferencedName())) return "";
-    return imports.resolve(reference.getReferencedName(), ROUTING, ROUTING_SYMBOLS);
+        || names.contains(reference.getReferencedName())) return "";
+    var symbol = imports.resolve(reference.getReferencedName(), ROUTING, ROUTING_SYMBOLS);
+    int types = call.getTypeArguments().size();
+    return types == 0 || (types == 1 && TYPED_HTTP_METHODS.contains(symbol)) ? symbol : "";
+  }
+
+  private static String verbPath(KtCallExpression call) {
+    var values = arguments(call);
+    int trailing = call.getLambdaArguments().size();
+    if (trailing == 1) {
+      if (values.isEmpty()) return "";
+      return values.size() == 1 ? literalPath(value(values, "path", 0)) : null;
+    }
+    if (trailing != 0) return null;
+    if (values.size() == 2 && value(values, "body", 1) != null)
+      return literalPath(value(values, "path", 0));
+    if (values.size() == 1 && hasHandler(call)) return "";
+    return null;
+  }
+
+  private static boolean hasHandler(KtCallExpression call) {
+    var values = arguments(call);
+    int trailing = call.getLambdaArguments().size();
+    if (trailing == 1) return values.isEmpty();
+    if (trailing != 0 || values.size() != 1) return false;
+    var body = value(values, "body", 0);
+    return body != null && body.getArgumentExpression() != null
+        && !(body.getArgumentExpression() instanceof KtStringTemplateExpression);
   }
 
   private static List<KtValueArgument> arguments(KtCallExpression call) {
@@ -300,8 +334,7 @@ class GroveKtorRoutes {
       if (!(statement instanceof KtCallExpression call)
           || !(call.getCalleeExpression() instanceof KtNameReferenceExpression name)
           || !name.getReferencedName().equals("handle") || !call.getTypeArguments().isEmpty()) return false;
-      var body = callBody(call, "body");
-      return body != null && body.values().isEmpty();
+      return hasHandler(call);
     }).count();
     return handlers == 1 ? property.getReferencedName().toUpperCase(Locale.ROOT) : null;
   }
@@ -356,23 +389,30 @@ class GroveKtorRoutes {
       if (VARIABLE_SEGMENT.matcher(segment).matches()) {
         if (!parameters.add(segment)) return null;
       } else {
-        if (segment.contains("%")) {
-          try {
-            var uri = URI.create("/" + segment);
-            if (!uri.getRawPath().equals("/" + segment)) return null;
-            segment = uri.getPath().substring(1);
-          } catch (IllegalArgumentException invalidEscape) {
-            return null;
-          }
-        }
-        // URI replaces malformed UTF-8 with U+FFFD. Drafting that replacement could target another route.
-        if (segment.equals(".") || segment.equals("..") || segment.indexOf('\uFFFD') >= 0
-            || !LITERAL_SEGMENT.matcher(segment).matches()) return null;
+        segment = fixedSegment(segment);
+        if (segment == null) return null;
       }
-      normalized.append('/').append(segment.replace(" ", "%20"));
+      normalized.append('/').append(segment);
     }
     if (path.endsWith("/")) normalized.append('/');
     return normalized.toString();
+  }
+
+  private static String fixedSegment(String literal) {
+    // Ktor treats braces in the declaration as a selector before it decodes constants.
+    if (literal.contains("{") && literal.contains("}")) return null;
+    try {
+      var decoded = URLDecoder.decode(literal.replace("+", "%2B"), StandardCharsets.UTF_8);
+      if (decoded.equals("*") || decoded.equals(".") || decoded.equals("..")
+          || decoded.indexOf('/') >= 0 || decoded.indexOf('\\') >= 0 || decoded.indexOf('\uFFFD') >= 0
+          || decoded.codePoints().anyMatch(cp -> Character.isISOControl(cp)
+              || (Character.MIN_SURROGATE <= cp && cp <= Character.MAX_SURROGATE))) return null;
+      // Java URI は U+FEFF を残すが、下書き側では未エスケープの空白として拒否される。
+      return new URI(null, null, "/" + decoded, null).getRawPath().substring(1)
+          .replace("\uFEFF", "%EF%BB%BF");
+    } catch (IllegalArgumentException | URISyntaxException invalid) {
+      return null;
+    }
   }
 }
 `;

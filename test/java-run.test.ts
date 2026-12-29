@@ -5,6 +5,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -1350,6 +1351,28 @@ public class Example extends Parent {
   },
 );
 
+async function waitForJvmStop(pid: number) {
+  await vi.waitFor(async () => {
+    if (process.platform === "linux") {
+      // 代表スレッドの停止後も JDWP が再開要求に応答できる間がある。
+      const tasks = `/proc/${pid}/task`;
+      const threads = await readdir(tasks);
+      assert(threads.length > 0);
+      for (const tid of threads) {
+        const stat = await readFile(join(tasks, tid, "stat"), "utf8");
+        assert.equal(stat[stat.lastIndexOf(")") + 2], "T");
+      }
+      assert.deepEqual(new Set(await readdir(tasks)), new Set(threads));
+      return;
+    }
+    const state = execFileSync("/bin/ps", ["-p", String(pid), "-o", "stat="], {
+      encoding: "utf8",
+      timeout: 1_000,
+    });
+    assert.match(state.trim(), /^T/);
+  });
+}
+
 test.for([
   {
     moment: "リストの取得中",
@@ -1386,6 +1409,7 @@ public class Example {
     assert(displayed.kind === "values" && displayed.listElements);
     try {
       process.kill(pid, "SIGSTOP");
+      await waitForJvmStop(pid);
       const pending = reading ? inspectLocal(paused, "list") : undefined;
       assert.equal(move(paused, "continue"), true);
       if (pending) assert.deepEqual(await pending, { kind: "stale" });
