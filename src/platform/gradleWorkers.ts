@@ -9,6 +9,7 @@ type ProcessIdentity = {
 };
 
 const GRADLE_PROCESS_POLL_MS = 250;
+const GRADLE_EXIT_SETTLE_MS = 3_000;
 
 function kernelProcess(pid: number): ProcessIdentity | undefined {
   try {
@@ -111,6 +112,19 @@ export class GradleWorkers {
         // Drain still waits for a worker if the signal fails.
       }
     }
+  }
+
+  async confirmExit() {
+    const deadline = performance.now() + GRADLE_EXIT_SETTLE_MS;
+    do {
+      this.signal("SIGKILL");
+      if (this.children.size === 0) {
+        clearInterval(this.poll);
+        return true;
+      }
+      await setTimeout(GRADLE_PROCESS_POLL_MS);
+    } while (performance.now() < deadline);
+    return false;
   }
 
   async drain() {

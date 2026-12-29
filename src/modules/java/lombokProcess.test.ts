@@ -132,21 +132,27 @@ it("JDK が報告する Lombok 自身の既知の警告だけなら生成結果�
   ).toEqual({ kind: "diagnostics" });
 });
 
-it("生成出力が 4 MiB を超えると途中までの本文を表示しない", async () => {
-  const runner = join(directory, "java");
-  await writeFile(
-    runner,
-    `#!/bin/sh
-exec "${process.execPath}" -e 'process.stdout.write(Buffer.alloc(4 * 1024 * 1024 + 1, 120))'
+it.each([
+  [4 * 1024 * 1024, "output"],
+  [4 * 1024 * 1024 + 1, "failed"],
+] as const)(
+  "生成出力を 4 MiB まで受け取り、超過時は本文を返さない（%i バイト）",
+  async (bytes, kind) => {
+    const runner = join(directory, "java");
+    await writeFile(
+      runner,
+      `#!/bin/sh
+printf '%${bytes}s' x
 `,
-    { mode: 0o700 },
-  );
-  await expect(
-    runDelombok(
+      { mode: 0o700 },
+    );
+    const result = await runDelombok(
       runner,
       directory,
       "tree/Product.java",
       new AbortController().signal,
-    ),
-  ).resolves.toEqual({ kind: "failed" });
-});
+    );
+    expect(result.kind).toBe(kind);
+    expect(result.stdout?.length).toBe(kind === "output" ? bytes : undefined);
+  },
+);

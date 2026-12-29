@@ -1,4 +1,4 @@
-import { Worker } from "node:worker_threads";
+import { runBoundedLookup } from "./boundedLookup.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
@@ -18,25 +18,10 @@ export type DependencyTypeLookup = {
   request: DependencyTypeRequest;
 };
 
-export async function lookupDependencyType(
-  lookup: DependencyTypeLookup,
-): Promise<DependencyTypeResult> {
-  try {
-    const worker = new Worker(workerEntry, { workerData: lookup });
-    return await new Promise((done) => {
-      const deadline = setTimeout(() => {
-        done({ status: "timeout" });
-        void worker.terminate().catch(() => {});
-      }, LOOKUP_DEADLINE_MS);
-      function finish(result: DependencyTypeResult) {
-        clearTimeout(deadline);
-        done(result);
-      }
-      worker.once("message", finish);
-      worker.once("error", () => finish({ status: "unreadable" }));
-      worker.once("exit", () => finish({ status: "unreadable" }));
-    });
-  } catch {
-    return { status: "unreadable" };
-  }
+export function lookupDependencyType(lookup: DependencyTypeLookup) {
+  return runBoundedLookup<DependencyTypeResult>(
+    workerEntry,
+    lookup,
+    LOOKUP_DEADLINE_MS,
+  );
 }

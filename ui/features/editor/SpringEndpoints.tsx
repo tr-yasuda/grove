@@ -6,7 +6,10 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { SpringMvcCheckResult } from "../../../src/modules/java/springMvcChecks.ts";
+import type {
+  OpenFeignCheckResult,
+  SpringMvcCheckResult,
+} from "../../../src/modules/java/springHttpChecks.ts";
 import { call } from "../../shared/bridge.ts";
 import { FileCode2 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -16,19 +19,42 @@ import { RequestDraftForm } from "./RequestDraftForm.tsx";
 
 const MAX_JAVA_BUFFER_CODE_UNITS = 512 * 1024;
 
+const sources = {
+  mvc: {
+    inspect: "springMvcEndpoints",
+    cancel: "cancelSpringMvcEndpoints",
+    title: () => tr("Spring MVC のエンドポイント", "Spring MVC endpoints"),
+    compact: "Spring MVC",
+  },
+  openFeign: {
+    inspect: "openFeignEndpoints",
+    cancel: "cancelOpenFeignEndpoints",
+    title: () => tr("OpenFeign の HTTP 下書き", "OpenFeign HTTP drafts"),
+    compact: "OpenFeign",
+  },
+} as const;
+type Source = keyof typeof sources;
+
 type Inspection = {
+  source: Source;
   model: editor.ITextModel;
   version: number;
   pendingId?: string;
 };
-type State = SpringMvcCheckResult | { kind: "loading" | "failed" };
+type State =
+  | SpringMvcCheckResult
+  | OpenFeignCheckResult
+  | { kind: "loading" | "failed" };
 
-export function useSpringMvcEndpoints(
+export function useSpringEndpoints(
   path: string,
   enabled: boolean,
   editing: RefObject<editor.IStandaloneCodeEditor | null>,
 ) {
-  const [state, setState] = useState<State>();
+  const [openPanel, setOpenPanel] = useState<{
+    source: Source;
+    state: State;
+  }>();
   const opener = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const inspection = useRef<Inspection>(undefined);
@@ -37,18 +63,21 @@ export function useSpringMvcEndpoints(
     enabled &&
     /\.java$/i.test(fileName) &&
     !/^(?:module|package)-info\.java$/i.test(fileName);
-  const visible = offered && state !== undefined;
+  const visible = offered && openPanel !== undefined;
 
   const cancelInspection = useCallback(() => {
-    const pending = inspection.current?.pendingId;
+    const request = inspection.current;
     inspection.current = undefined;
-    if (pending) void call("cancelSpringMvcEndpoints", pending).catch(() => {});
+    if (request?.pendingId)
+      void call(sources[request.source].cancel, request.pendingId).catch(
+        () => {},
+      );
   }, []);
 
   const dismiss = useCallback(
     (restoreFocus: boolean) => {
       cancelInspection();
-      setState(undefined);
+      setOpenPanel(undefined);
       if (restoreFocus) opener.current?.focus();
     },
     [cancelInspection],
@@ -79,7 +108,7 @@ export function useSpringMvcEndpoints(
     const section = panel.current;
     if (section && section === document.activeElement)
       section.querySelector("select")?.focus();
-  }, [state]);
+  }, [openPanel]);
 
   function stillCurrent(request: Inspection) {
     return (
@@ -90,13 +119,21 @@ export function useSpringMvcEndpoints(
     );
   }
 
-  async function toggle() {
-    if (visible) return dismiss(true);
+  async function toggle(source: Source, button: HTMLButtonElement) {
+    if (openPanel?.source === source) return dismiss(true);
     const pane = editing.current;
     const model = pane?.getModel();
     if (!pane || !model || pane.getRawOptions().readOnly) return;
-    const request: Inspection = { model, version: model.getVersionId() };
+    cancelInspection();
+    opener.current = button;
+    panel.current?.focus();
+    const request: Inspection = {
+      source,
+      model,
+      version: model.getVersionId(),
+    };
     inspection.current = request;
+    const setState = (state: State) => setOpenPanel({ source, state });
     if (model.getValueLength() > MAX_JAVA_BUFFER_CODE_UNITS) {
       setState({ kind: "tooLarge" });
       return;
@@ -105,7 +142,7 @@ export function useSpringMvcEndpoints(
     setState({ kind: "loading" });
     try {
       const result = await call(
-        "springMvcEndpoints",
+        sources[source].inspect,
         request.pendingId,
         model.getValue(),
         fileName,
@@ -133,28 +170,34 @@ export function useSpringMvcEndpoints(
   }
 
   if (!offered) return {};
-  const title = tr("Spring MVC のエンドポイント", "Spring MVC endpoints");
+  const title = openPanel && sources[openPanel.source].title();
+  const state = openPanel?.state;
+  const feign = openPanel?.source === "openFeign";
   return {
-    toolbar: (
-      <button
-        type="button"
-        className={editorAction}
-        title={title}
-        aria-label={title}
-        ref={opener}
-        aria-expanded={visible}
-        onClick={() => void toggle()}
-      >
-        <FileCode2
-          size={14}
-          aria-hidden="true"
-          className="hidden @min-[700px]:inline"
-        />
-        <span className="@min-[700px]:hidden">Spring MVC</span>
-        <span className="hidden @min-[700px]:inline">{title}</span>
-      </button>
-    ),
-    panel: visible && (
+    toolbar: (["mvc", "openFeign"] as const).map((source) => {
+      const action = sources[source];
+      const label = action.title();
+      return (
+        <button
+          key={source}
+          type="button"
+          className={editorAction}
+          title={label}
+          aria-label={label}
+          aria-expanded={openPanel?.source === source}
+          onClick={(event) => void toggle(source, event.currentTarget)}
+        >
+          <FileCode2
+            size={14}
+            aria-hidden="true"
+            className="hidden @min-[700px]:inline"
+          />
+          <span className="@min-[700px]:hidden">{action.compact}</span>
+          <span className="hidden @min-[700px]:inline">{label}</span>
+        </button>
+      );
+    }),
+    panel: state && (
       <section
         aria-label={title}
         tabIndex={-1}
@@ -179,33 +222,53 @@ export function useSpringMvcEndpoints(
         {state.kind === "endpoints" &&
           (state.endpoints.length === 0 ? (
             <p className="m-0">
-              {tr(
-                "下書きにできる宣言が見つかりません。Spring の明示インポートとパスの指定を確認してください。",
-                "No declarations can be drafted. Check the explicit Spring imports and paths.",
-              )}
+              {feign
+                ? tr(
+                    "下書きにできるメソッドが見つかりません。@FeignClient とマッピングの明示インポート、パスの指定を確認してください。",
+                    "No client methods can be drafted. Check the explicit FeignClient and mapping imports and paths.",
+                  )
+                : tr(
+                    "下書きにできる宣言が見つかりません。Spring の明示インポートとパスの指定を確認してください。",
+                    "No declarations can be drafted. Check the explicit Spring imports and paths.",
+                  )}
             </p>
           ) : (
             <RequestDraftForm
-              label={tr("エンドポイント", "Endpoint")}
-              placeholder={tr("エンドポイントを選択", "Select an endpoint")}
-              choices={state.endpoints.map(({ line, method, path }) => ({
-                label: tr(
-                  `${method} ${path}（${line} 行）`,
-                  `${method} ${path} (line ${line})`,
-                ),
-                target: {
-                  method,
-                  path,
-                  parameters: [...path.matchAll(PATH_PARAMETER)].map(
-                    ([, name]) => ({
-                      name,
-                      location: "path",
-                      type: "string",
-                    }),
+              key={openPanel?.source}
+              label={
+                feign
+                  ? tr("クライアントメソッド", "Client method")
+                  : tr("エンドポイント", "Endpoint")
+              }
+              placeholder={
+                feign
+                  ? tr("メソッドを選択", "Select a method")
+                  : tr("エンドポイントを選択", "Select an endpoint")
+              }
+              choices={state.endpoints.map((endpoint) => {
+                const { line, method, path } = endpoint;
+                const parameters =
+                  "parameters" in endpoint
+                    ? endpoint.parameters
+                    : [...path.matchAll(PATH_PARAMETER)].map(([, name]) => ({
+                        name,
+                        location: "path" as const,
+                        type: "string" as const,
+                      }));
+                return {
+                  label: tr(
+                    `${method} ${path || "（パス指定なし）"}（${line} 行）`,
+                    `${method} ${path || "(no path specified)"} (line ${line})`,
                   ),
-                },
-                goToDeclaration: () => goToDeclaration(line),
-              }))}
+                  target: {
+                    method,
+                    path,
+                    parameters,
+                    expansion: feign ? "openFeign" : undefined,
+                  },
+                  goToDeclaration: () => goToDeclaration(line),
+                };
+              })}
             />
           ))}
         {state.kind === "syntax" && (

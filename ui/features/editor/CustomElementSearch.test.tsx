@@ -11,7 +11,10 @@ import {
 } from "@testing-library/react";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CustomElementSearch } from "../../../src/modules/editor/customElementContract.ts";
+import type {
+  AngularJsControllerSearch,
+  CustomElementSearch,
+} from "../../../src/modules/editor/htmlRegistrationContract.ts";
 import { deferred } from "../../../test/deferred.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { getDraft, putDraft } from "./drafts.ts";
@@ -44,6 +47,9 @@ const matches = {
 } satisfies CustomElementSearch;
 const search = vi.fn<(...args: unknown[]) => Promise<CustomElementSearch>>();
 const cancel = vi.fn();
+const searchControllers =
+  vi.fn<(...args: unknown[]) => Promise<AngularJsControllerSearch>>();
+const cancelControllers = vi.fn();
 
 beforeEach(() => {
   vi.mocked(getDraft).mockResolvedValue(undefined);
@@ -52,6 +58,10 @@ beforeEach(() => {
     async invoke(method: string, ...args: unknown[]) {
       if (method === "findCustomElementRegistrations") return search(...args);
       if (method === "cancelCustomElementSearch") cancel(...args);
+      if (method === "findAngularJsControllers")
+        return searchControllers(...args);
+      if (method === "cancelAngularJsControllerSearch")
+        cancelControllers(...args);
     },
     on: () => () => {},
   });
@@ -222,4 +232,87 @@ test("案内、検索エラー、移動エラーから操作をやり直せる",
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: title })).toBeNull(),
   );
+});
+
+const controllerTitle = "AngularJS のコントローラーを探す";
+
+test("HTML のコントローラー名で検索し、選んだ登録場所を開く", async () => {
+  const after = '<main ng-controller="ReceiptController as receipt"></main>';
+  searchControllers.mockResolvedValue({
+    kind: "matches",
+    controller: "ReceiptController",
+    locations: [location],
+    incomplete: false,
+  });
+  const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(true);
+  renderEditor({ after, openLocation });
+  await screen.findByText("保存済み");
+  const offset = after.indexOf("ReceiptController") + 1;
+  act(() =>
+    editor.getEditors()[0].setPosition({ lineNumber: 1, column: offset + 1 }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: controllerTitle }));
+  const results = screen.getByRole("region", { name: controllerTitle });
+  fireEvent.click(
+    await within(results).findByRole("button", { name: "cards.ts:3:5" }),
+  );
+  expect(searchControllers).toHaveBeenCalledWith(
+    "session-a",
+    expect.any(String),
+    {
+      path,
+      version: createHash("sha256").update(after).digest("hex"),
+      source: after,
+      cursor: offset,
+    },
+  );
+  expect(openLocation).toHaveBeenCalledWith(
+    location,
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: controllerTitle })).toBeNull(),
+  );
+});
+
+test("AngularJS の結果待ちで変換を始めたり別の検索を選んだりすると応答を破棄する", async () => {
+  const waiting = deferred<AngularJsControllerSearch>();
+  searchControllers
+    .mockReturnValueOnce(waiting.promise)
+    .mockResolvedValueOnce({ kind: "missing" });
+  search.mockResolvedValue(matches);
+  renderEditor();
+  await screen.findByText("保存済み");
+  const tool = screen.getByRole("button", { name: controllerTitle });
+  fireEvent.click(tool);
+  await waitFor(() => expect(searchControllers).toHaveBeenCalledTimes(1));
+  const pane = editor.getEditors()[0];
+  act(() => pane.trigger("keyboard", "compositionStart", undefined));
+  expect(cancelControllers).toHaveBeenCalledExactlyOnceWith(
+    "session-a",
+    searchControllers.mock.calls[0][1],
+  );
+  expect(screen.queryByRole("region", { name: controllerTitle })).toBeNull();
+  act(() => pane.trigger("keyboard", "compositionEnd", undefined));
+  fireEvent.click(tool);
+  const angularResults = screen.getByRole("region", { name: controllerTitle });
+  expect(
+    await within(angularResults).findByText(
+      "ng-controller のコントローラー名にカーソルを置いてください。",
+    ),
+  ).toBeDefined();
+  fireEvent.click(toolbar());
+  await within(panel()).findByText("x-card");
+  await act(() =>
+    waiting.resolve({
+      kind: "matches",
+      controller: "Late",
+      locations: [location],
+      incomplete: false,
+    }),
+  );
+  expect(screen.queryByRole("region", { name: controllerTitle })).toBeNull();
+  expect(within(panel()).queryByText("Late")).toBeNull();
 });

@@ -79,14 +79,27 @@ import type {
   BundleRequest,
 } from "../resourceBundles/contracts.ts";
 import { inspectCheckout } from "../git/checkpoint.ts";
+import { lookupWebpackImport } from "../webpack/lookup.ts";
+import type {
+  WebpackAliasResult,
+  WebpackImportRequest,
+} from "../webpack/contracts.ts";
 import { lookupDependencyType } from "../editor/dependencyTypeLookup.ts";
-import { findCustomElementRegistrations } from "../editor/customElementSearch.ts";
-import type { CustomElementQuery } from "../editor/customElementContract.ts";
+import {
+  findAngularJsControllers,
+  findCustomElementRegistrations,
+} from "../editor/htmlRegistrationSearch.ts";
+import type { HtmlRegistrationQuery } from "../editor/htmlRegistrationContract.ts";
 import type {
   DependencyTypeRequest,
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { compareFlywayMigrations } from "../flyway/review.ts";
+import type {
+  FlywayReviewRequest,
+  FlywayReviewResult,
+} from "../flyway/reviewContract.ts";
 import { liquibaseReview } from "../liquibase/review.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
 import { helmReviewApi } from "../helm/review.ts";
@@ -112,9 +125,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const pendingEditorScans = new Set<Promise<unknown>>();
   const editorScans = {
     angular: new Map<string, ReadScan>(),
-    customElement: new Map<string, ReadScan>(),
+    htmlRegistration: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
+    webpack: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
+    flyway: new Map<string, ReadScan>(),
   };
   const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
   async function ownedCwd(id: string, signal?: AbortSignal) {
@@ -225,6 +240,29 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
     ...kustomize.api,
+    compareFlywayMigrations: (
+      id: string,
+      request: FlywayReviewRequest,
+      requestId: string,
+    ) =>
+      editorScan("flyway", id, requestId, async (cwd, signal) => {
+        const verifyOwner = () =>
+          git.assertOwner(
+            cwd,
+            store.get(id).repo,
+            id.slice(0, 8),
+            undefined,
+            signal,
+          );
+        await verifyOwner();
+        return compareFlywayMigrations(cwd, request, signal, verifyOwner);
+      }).catch((error: unknown): FlywayReviewResult =>
+        error instanceof Error && error.name === "AbortError"
+          ? { kind: "cancelled" }
+          : { kind: "input", side: "worktree" },
+      ),
+    cancelFlywayMigrationReview: (id: string, requestId: string) =>
+      cancelScan("flyway", id, requestId),
     ...liquibase.api,
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
@@ -361,6 +399,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         dependencyLookups.delete(checkout);
       }
     },
+    webpackImport: (
+      id: string,
+      path: string,
+      request: WebpackImportRequest,
+      requestId: string,
+    ): Promise<WebpackAliasResult> =>
+      editorScan("webpack", id, requestId, (root, signal) =>
+        lookupWebpackImport({ root, path, request }, signal),
+      ),
+    cancelWebpackImport: (id: string, requestId: string) =>
+      cancelScan("webpack", id, requestId),
     readSymbolConfig: (id: string, path: string) =>
       queuedRead(id, (cwd) => readSymbolConfigFile(cwd, path)),
     readSymbolSource: (id: string, path: string) =>
@@ -444,27 +493,60 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     findCustomElementRegistrations: (
       id: string,
       requestId: string,
-      query: CustomElementQuery,
+      query: HtmlRegistrationQuery,
     ) =>
-      editorScan("customElement", id, requestId, (cwd, signal) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
         findCustomElementRegistrations(cwd, id, query, signal),
       ),
     cancelCustomElementSearch: (id: string, requestId: string) =>
-      cancelScan("customElement", id, requestId),
+      cancelScan("htmlRegistration", id, requestId),
+    findAngularJsControllers: (
+      id: string,
+      requestId: string,
+      query: HtmlRegistrationQuery,
+    ) =>
+      editorScan("htmlRegistration", id, requestId, (cwd, signal) =>
+        findAngularJsControllers(cwd, id, query, signal),
+      ),
+    cancelAngularJsControllerSearch: (id: string, requestId: string) =>
+      cancelScan("htmlRegistration", id, requestId),
     nextRoutes: (id: string, requestId?: string) =>
       editorScan("next", id, requestId, (cwd, signal) =>
         nextRoutes(cwd, id, signal),
       ),
     cancelNextRoutes: (id: string, requestId: string) =>
       cancelScan("next", id, requestId),
-    readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) =>
-      queuedRead(location.session, async (cwd) => {
+    readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
+      const readLocation = async (cwd: string, signal?: AbortSignal) => {
         if (
           location.fxmlScope &&
           !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
         )
           return undefined;
         const result = await readWorktreeLocation(cwd, location, exactColumn);
+        signal?.throwIfAborted();
+        if (result && location.webpackAlias && signal) {
+          const { sourceFile, webpackAlias: expected } = location;
+          if (!sourceFile) return undefined;
+          const current = await lookupWebpackImport(
+            {
+              root: cwd,
+              path: sourceFile.path,
+              request: { specifier: expected.specifier },
+            },
+            signal,
+          );
+          signal.throwIfAborted();
+          if (
+            current.status !== "found" ||
+            current.configPath !== expected.configPath ||
+            current.configVersion !== expected.configVersion ||
+            current.sourceVersion !== sourceFile.version ||
+            current.path !== location.path ||
+            current.version !== location.version
+          )
+            return { webpackAliasChanged: true as const };
+        }
         if (
           result &&
           location.javaSnapshot &&
@@ -485,7 +567,16 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
             return { symbolScopeChanged: true as const };
         }
         return result;
-      }),
+      };
+      return location.webpackAlias
+        ? editorScan(
+            "webpack",
+            location.session,
+            location.webpackAlias.requestId,
+            readLocation,
+          )
+        : queuedRead(location.session, readLocation);
+    },
     write: async (id: string, path: string, expected: string, text: string) => {
       const { cwd, repo } = store.get(id);
       await git.write(cwd, path, expected, text, repo);

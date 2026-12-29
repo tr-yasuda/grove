@@ -1889,3 +1889,55 @@ it("応答前に読み取り専用になった本文を後置テンプレート�
   });
   expect(active.getModel()?.getValue()).toBe(after);
 });
+
+it.each(["Escape", "構文検索ボタン"])(
+  "Kotlin の検索中に %s で閉じると本文に戻り、取り消し要求が失敗しても次の検索を送れる",
+  async (method) => {
+    const reply = deferred<{ kind: "sourceSyntax" }>();
+    const invoke = vi.mocked(window.grove.invoke);
+    invoke.mockImplementation(async (operation, ...args) => {
+      if (operation === "searchKotlinCodePattern") {
+        if (args[3] === "other()")
+          return { kind: "matches", matches: [], limited: false };
+        return reply.promise;
+      }
+      if (operation === "cancelKotlinCodePattern") throw Error("応答消失");
+      return {};
+    });
+    renderEditor({ path: "Main.kt", after: "val a = build()" });
+    await screen.findByText("保存済み");
+    const trigger = screen.getByRole("button", { name: "構文検索" });
+    fireEvent.click(trigger);
+    const field = screen.getByRole("textbox", { name: "検索式" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "build()" } });
+    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    const request = invoke.mock.calls.find(
+      ([operation]) => operation === "searchKotlinCodePattern",
+    );
+    expect(request).toEqual([
+      "searchKotlinCodePattern",
+      session,
+      expect.any(String),
+      "val a = build()",
+      "build()",
+    ]);
+    if (method === "Escape") fireEvent.keyDown(field, { key: "Escape" });
+    else fireEvent.click(trigger);
+    expect(invoke).toHaveBeenCalledWith(
+      "cancelKotlinCodePattern",
+      request?.[2],
+    );
+    expect(pane().hasTextFocus()).toBe(true);
+    expect(screen.queryByRole("region", { name: "構文検索" })).toBeNull();
+    fireEvent.click(trigger);
+    const next = screen.getByRole("textbox", { name: "検索式" });
+    fireEvent.change(next, { target: { value: "other()" } });
+    fireEvent.keyDown(next, { key: "Enter", ctrlKey: true });
+    const panel = within(screen.getByRole("region", { name: "構文検索" }));
+    await panel.findByText("0 件");
+    await act(async () => reply.resolve({ kind: "sourceSyntax" }));
+    expect(document.activeElement).toBe(next);
+    expect(panel.getByText("0 件")).toBeTruthy();
+  },
+);

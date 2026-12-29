@@ -60,13 +60,13 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
-import { useCustomElementSearch } from "./CustomElementSearch.tsx";
+import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
 import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
+import { useSpringEndpoints } from "./SpringEndpoints.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
-import { useSpringMvcEndpoints } from "./SpringMvcEndpoints.tsx";
 import {
   SymbolRenameDialog,
   symbolRenameLabel,
@@ -277,6 +277,7 @@ export function FileEditor(props: FileEditorProps) {
   const draftStatus = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  const savedText = useRef(after);
   const save = useRef<() => void>(() => {});
   const applyCheckpoint = useRef<
     | ((
@@ -375,6 +376,7 @@ export function FileEditor(props: FileEditorProps) {
     props.projectFiles,
     editing,
     props.openLocation,
+    savedText,
   );
   const { clear: clearSymbols } = symbols;
   const dependencyTypes = useDependencyTypes(
@@ -388,7 +390,7 @@ export function FileEditor(props: FileEditorProps) {
   const callbacks = useRef(tools);
   const http = useHttpRequest(props.session, path, editable, editing);
   const openApi = useOpenApiOperations(path, editable, editing);
-  const springMvc = useSpringMvcEndpoints(
+  const springEndpoints = useSpringEndpoints(
     path,
     editable && !checkingDraft,
     editing,
@@ -443,7 +445,7 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
-  const customElements = useCustomElementSearch(
+  const htmlRegistrations = useHtmlRegistrationSearch(
     props.session,
     path,
     after,
@@ -539,6 +541,7 @@ export function FileEditor(props: FileEditorProps) {
     // Chromium EditContext's composition events do not reach workspace shortcuts.
     const compositionStart = pane.onDidCompositionStart(() => {
       container.dataset.editorComposing = "true";
+      clearSymbols();
     });
     const compositionEnd = pane.onDidCompositionEnd(endComposition);
     const compositionBlur = pane.onDidBlurEditorText(endComposition);
@@ -558,6 +561,7 @@ export function FileEditor(props: FileEditorProps) {
     );
     let cleanVersion = model.getAlternativeVersionId();
     let expected = latest.current.after;
+    savedText.current = expected;
     // Remember the original buffer rather than normalizing line endings on open.
     const normalized = model.getValue(undefined, true) !== expected;
     let changed = false;
@@ -762,6 +766,7 @@ export function FileEditor(props: FileEditorProps) {
         uncertainSaveText = undefined;
         pendingSaveText = undefined;
         expected = text;
+        savedText.current = text;
         if (model.isDisposed()) return;
         cleanVersion = version;
         notifyLanguageServerSaved.current(model, savedBufferVersion);
@@ -1442,13 +1447,13 @@ export function FileEditor(props: FileEditorProps) {
                   editing={editing}
                 />
               )}
-            {springMvc.toolbar}
+            {springEndpoints.toolbar}
             {springKafka.toolbar}
             {jpa.toolbar}
             {angularRelated.toolbar}
             {thymeleaf.toolbar}
             {htmlStyle.toolbar}
-            {customElements.toolbar}
+            {htmlRegistrations.toolbar}
             {languageServer.toolbar}
           </>
         )}
@@ -1705,7 +1710,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {http.panel}
       {openApi.panel}
-      {springMvc.panel}
+      {springEndpoints.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
@@ -1722,7 +1727,7 @@ export function FileEditor(props: FileEditorProps) {
       {angularRelated.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}
-      {customElements.panel}
+      {htmlRegistrations.panel}
       {languageServer.panel}
       {languageServer.dialog}
       {bookmarkError && (
