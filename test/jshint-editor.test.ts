@@ -281,7 +281,6 @@ describe("作業ツリーの JSHint 検査", () => {
       code: "W117",
       line: 1,
       character: 1,
-      scope: "(main)",
       reason: "'missing' is not defined.",
     };
     const report = async (value: unknown, exitCode: number) => {
@@ -343,6 +342,107 @@ describe("作業ツリーの JSHint 検査", () => {
       issues: [{ severity: 2, line: undefined, column: undefined }],
     });
   });
+
+  async function prepareStringInspection(fixture: string) {
+    await writeFile(
+      join(project, ".jshintrc"),
+      '{"browser":true,"undef":true}',
+    );
+    if (!process.env.GROVE_TEST_JSHINT_MODULES)
+      await writeFile(
+        executable,
+        `#!${process.execPath}
+const args = process.argv.slice(2);
+const file = args[args.indexOf("--filename") + 1];
+const { reporter } = require(args[args.indexOf("--reporter") + 1]);
+${fixture}
+process.exitCode = 2;
+`,
+      );
+    return prepare();
+  }
+
+  it("文字列内の循環スコープを持つ指摘と外側の警告を両方表示する", async () => {
+    const approval = await prepareStringInspection(`const scope = {};
+scope.parent = scope;
+reporter([
+  { file, error: { code: "W066", reason: "Implied eval. Consider passing a function instead of a string.", line: 2, character: 1, scope: "(main)" } },
+  { file, error: { code: "W117", reason: "'missing' is not defined.", line: 2, character: 1, scope } },
+], [{ file }]);`);
+    await expect(
+      check(approval.token, '// outer\nsetTimeout("missing();", 1);'),
+    ).resolves.toMatchObject({
+      kind: "checked",
+      total: 2,
+      issues: [
+        { ruleId: "W066", line: 2, column: 1 },
+        { ruleId: "W117", line: undefined, column: undefined },
+      ],
+    });
+  });
+
+  it("文字列の評価中に本文と同じスコープで返された致命的エラーに移動先を付けない", async () => {
+    const approval = await prepareStringInspection(`reporter([
+  { file, error: { code: "E041", reason: "Unrecoverable syntax error.", line: 1, character: 1, scope: "(main)" } },
+], [{ file, options: { scope: {} } }]);`);
+    await expect(
+      check(approval.token, '/*jshint -W066 */\nsetTimeout("}", 1);'),
+    ).resolves.toMatchObject({
+      kind: "checked",
+      total: 1,
+      issues: [{ ruleId: "E041", line: undefined, column: undefined }],
+    });
+  });
+
+  it.runIf(Boolean(process.env.GROVE_TEST_JSHINT_MODULES))(
+    "実 CLI が文字列内の致命的な指摘を誤った位置に結び付けない",
+    async () => {
+      const config = join(project, ".jshintrc");
+      await writeFile(config, '{"browser":true,"undef":true}');
+      await expect(
+        check(
+          (await prepare()).token,
+          'var value;\nsetTimeout("function () {", 1);',
+        ),
+      ).resolves.toMatchObject({
+        kind: "checked",
+        total: 4,
+        issues: [
+          { ruleId: "W066", line: 2, column: 1 },
+          { ruleId: "W025", line: undefined, column: undefined },
+          { ruleId: "E019", line: undefined, column: undefined },
+          { ruleId: "E041", line: undefined, column: undefined },
+        ],
+      });
+      await expect(
+        check((await prepare()).token, "var value;\nfunction () {"),
+      ).resolves.toMatchObject({
+        kind: "checked",
+        total: 3,
+        issues: [
+          { ruleId: "W025", line: 2, column: 10 },
+          { ruleId: "E019", line: 2, column: 13 },
+          { ruleId: "E041", line: 2, column: 13 },
+        ],
+      });
+      await writeFile(config, '{"browser":true,"undef":true,"maxerr":1}');
+      await expect(
+        check(
+          (await prepare()).token,
+          'var value;\nsetTimeout("function () {", 1);',
+        ),
+      ).resolves.toMatchObject({
+        kind: "checked",
+        total: 4,
+        issues: [
+          { ruleId: "W066", line: 2, column: 1 },
+          { ruleId: "W025", line: undefined, column: undefined },
+          { ruleId: "E019", line: undefined, column: undefined },
+          { ruleId: "E043", line: undefined, column: undefined },
+        ],
+      });
+    },
+  );
 
   it.runIf(Boolean(process.env.GROVE_TEST_JSHINT_MODULES))(
     "実 CLI が設定エラーと本文の指示のエラーを区別する",

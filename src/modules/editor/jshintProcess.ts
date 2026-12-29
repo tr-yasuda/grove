@@ -29,7 +29,6 @@ const reportSchema = z.object({
       reason: z.string(),
       line: z.int().nonnegative().optional(),
       character: z.int().nonnegative().optional(),
-      scope: z.string(),
     }),
   ),
 });
@@ -93,8 +92,8 @@ function readDiagnostics(
     total: issues.length,
     issues: issues
       .slice(0, LINT_ISSUE_LIMIT)
-      .map(({ code, reason, line, character, scope }) => {
-        const source = line && scope === "(main)" ? lines[line - 1] : undefined;
+      .map(({ code, reason, line, character }) => {
+        const source = line ? lines[line - 1] : undefined;
         // JSHint reports columns after expanding tabs using its indent option.
         const column =
           source !== undefined &&
