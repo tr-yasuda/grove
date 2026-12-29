@@ -76,6 +76,10 @@ import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts"
 import { revision, validatePath } from "../modules/git/validation.ts";
 import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
+import {
+  springModulithComparison,
+  springModulithSelection,
+} from "../modules/modulith/contract.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
@@ -641,6 +645,13 @@ const requestSchemas = {
   ]),
   candidateBoard: z.tuple([z.uuid()]),
   reviewCandidate: z.tuple([z.uuid(), sessionId, gitRevision]),
+  compareSpringModulith: z.tuple([
+    sessionId,
+    springModulithComparison,
+    z.uuid(),
+  ]),
+  cancelSpringModulith: z.tuple([sessionId, z.uuid()]),
+  springModulithSource: z.tuple([sessionId, springModulithSelection]),
   compareKustomize: z.tuple([sessionId, kustomizeRequest, z.uuid()]),
   cancelKustomize: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),

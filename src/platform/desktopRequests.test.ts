@@ -527,6 +527,23 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     createCandidates: [sessionId, comment.target, "test", 5],
     candidateBoard: ["invalid"],
     reviewCandidate: ["invalid", sessionId, comment.target],
+    compareSpringModulith: [
+      sessionId,
+      { base: comment.base, target: "HEAD" },
+      "bb5b80b9-eedd-46b7-a3af-1a742720f405",
+    ],
+    cancelSpringModulith: [sessionId, "not-a-request"],
+    springModulithSource: [
+      sessionId,
+      {
+        revision: comment.base,
+        path: "../package-info.java",
+        start: 0,
+        end: 3,
+        version: "a".repeat(64),
+        worktree: false,
+      },
+    ],
     compareKustomize: [
       sessionId,
       { base: comment.base, root: "../outside", overlay: "." },
@@ -664,6 +681,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     findCustomElementRegistrations: invalidPath,
     searchJpaRepositoryProperties: invalidPath,
     changes: invalidRevision,
+    compareSpringModulith: invalidRevision,
+    springModulithSource: invalidPath,
     compareKustomize: invalidPath,
     gitStagedFile: invalidPath,
     gitStashChanges: invalidRevision,

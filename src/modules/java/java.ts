@@ -29,6 +29,10 @@ import {
   readSpringRepositoryUnit,
   springRepositoryParser,
 } from "./springRepositoryParser.ts";
+import {
+  readSpringModulithUnit,
+  springModulithParser,
+} from "./springModulithParser.ts";
 import { beanValidationParser } from "./beanValidationParser.ts";
 
 import {
@@ -57,7 +61,8 @@ type JavaParseMode =
   | "jpa"
   | "code-pattern"
   | "fxml"
-  | "spring-repository";
+  | "spring-repository"
+  | "spring-modulith";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -84,6 +89,10 @@ const inspectFxml = String.raw`
 const inspectSpringRepository = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new SpringRepositoryParser(unit, Trees.instance(task).getSourcePositions(), source).printUnit();
+`;
+const inspectSpringModulith = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) SpringModulithParser.print(unit, Trees.instance(task).getSourcePositions());
 `;
 const inspectStructure = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -128,15 +137,19 @@ const inspectJava = {
   jpa: inspectJpa,
   fxml: inspectFxml,
   "spring-repository": inspectSpringRepository,
+  "spring-modulith": inspectSpringModulith,
   structure: inspectStructure,
   "code-pattern": inspectCodePattern,
 };
 
 function parser(mode: JavaParseMode) {
   // javac folds constant String concatenation during parse() by default, which
-  // removes the operand spans that structural search needs to capture.
-  const codePatternOptions =
-    mode === "code-pattern" ? ', "-XDallowStringFolding=false"' : "";
+  // hides boundaries used by structural search and makes nonliteral annotation
+  // arguments indistinguishable from source literals.
+  const preserveStringExpressions =
+    mode === "code-pattern" || mode === "spring-modulith"
+      ? ', "-XDallowStringFolding=false"'
+      : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
   const boundedInspect =
     mode === "code-pattern"
@@ -199,7 +212,7 @@ class GroveParser {
       }
     };
     return (JavacTask) compiler.getTask(null, manager, diagnostics,
-        List.of("-proc:none", "-Xmaxerrs", "100"${codePatternOptions}), null, List.of(input));
+        List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
   }
 }
 ${mode === "spring-mvc" ? springMvcParser : ""}
@@ -209,6 +222,7 @@ ${mode === "jpa" ? jpaParser : ""}
 ${mode === "code-pattern" ? javaCodePatternParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
 ${mode === "spring-repository" ? springRepositoryParser : ""}
+${mode === "spring-modulith" ? springModulithParser : ""}
 `;
 }
 
@@ -335,7 +349,10 @@ async function parseJava(
   text: string,
   fileName: string,
   locale: "ja" | "en",
-  mode: Exclude<JavaParseMode, "fxml" | "spring-repository">,
+  mode: Exclude<
+    JavaParseMode,
+    "fxml" | "spring-repository" | "spring-modulith"
+  >,
   signal?: AbortSignal,
   stage?: (dir: string) => Promise<void>,
 ) {
@@ -364,7 +381,7 @@ async function parseJava(
 
 type JavaProjectSource = { content: string; fileName: string };
 type JavaProjectCheck =
-  | { mode: "jpa" | "spring-repository" }
+  | { mode: "jpa" | "spring-repository" | "spring-modulith" }
   | { mode: "fxml"; controller: string };
 
 async function parseJavaProject(
@@ -388,11 +405,24 @@ async function parseJavaProject(
       );
     }
     signal?.throwIfAborted();
-    const output = await runJavaAnalysis(
-      directory,
-      ["GroveParser.java", "en", check.mode, String(sources.length)],
-      signal,
-    );
+    const args = ["GroveParser.java", "en", check.mode, String(sources.length)];
+    const requiresCompiler = check.mode === "spring-modulith";
+    let output: string;
+    try {
+      output = await runJavaAnalysis(
+        directory,
+        requiresCompiler ? ["--source", "17", ...args] : args,
+        signal,
+      );
+    } catch (error) {
+      if (
+        requiresCompiler &&
+        error instanceof JavaProcessFailed &&
+        !(await hasSourceCompiler(directory, signal))
+      )
+        throw new JavaUnavailable(JAVA_REQUIRED);
+      throw error;
+    }
     const results = output.split(/^--end-source--\r?\n/gm);
     if (results.pop() !== "" || results.length !== sources.length)
       throw Error("Java の作業ツリー解析結果を読み取れませんでした。");
@@ -407,6 +437,31 @@ export async function javaJpaProjectDeclarations(
   return (await parseJavaProject(sources, { mode: "jpa" }, signal)).map(
     readJpaDeclarations,
   );
+}
+
+export async function javaSpringModulithSources(
+  sources: readonly JavaProjectSource[],
+  signal: AbortSignal,
+) {
+  try {
+    const results = await parseJavaProject(
+      sources,
+      { mode: "spring-modulith" },
+      signal,
+    );
+    return {
+      kind: "parsed" as const,
+      units: results.map((output, index) =>
+        readSpringModulithUnit(
+          output,
+          sources[index].content.replace(/^\ufeff/, "").length,
+        ),
+      ),
+    };
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" as const };
+    throw error;
+  }
 }
 
 export async function javaSpringRepositorySources(
