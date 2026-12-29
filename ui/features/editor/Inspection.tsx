@@ -1,6 +1,6 @@
 import { FileAction } from "./FileActionBar.tsx";
 import { useEslintCheck } from "./EslintCheck.tsx";
-import { useStylelintCheck } from "./StylelintCheck.tsx";
+import { useManualLintCheck } from "./ManualLintCheck.tsx";
 import { useKotlinCheck } from "./KotlinCheck.tsx";
 import { useShellCheck } from "./ShellCheck.tsx";
 import { ActivePlugins, markdown } from "../plugins/bundled.ts";
@@ -35,15 +35,21 @@ export function useInspection(
 ) {
   const [issues, report] = useState<editor.IMarker[]>([]);
   const [visible, setIssuesVisible] = useState(false);
-  const eslint = useEslintCheck(
+  const showProblems = () => setIssuesVisible(true);
+  const eslint = useEslintCheck(sessionId, path, pane, showProblems, eslintFix);
+  const stylelint = useManualLintCheck(
+    "Stylelint",
     sessionId,
     path,
     pane,
-    () => setIssuesVisible(true),
-    eslintFix,
+    showProblems,
   );
-  const stylelint = useStylelintCheck(sessionId, path, pane, () =>
-    setIssuesVisible(true),
+  const jshint = useManualLintCheck(
+    "JSHint",
+    sessionId,
+    path,
+    pane,
+    showProblems,
   );
   const kotlin = useKotlinCheck(sessionId, path, pane, () =>
     setIssuesVisible(true),
@@ -171,6 +177,7 @@ export function useInspection(
     <>
       {eslint.toolbar}
       {stylelint.toolbar}
+      {jshint.toolbar}
       {kotlin.toolbar}
       {shell.toolbar}
       {providers.map((provider) => {
@@ -279,7 +286,7 @@ export function useInspection(
           <span data-file-action-label className="@max-[430px]:sr-only">
             {tr("問題", "Problems")}
           </span>{" "}
-          {issues.length + eslint.count + stylelint.count}
+          {issues.length + eslint.count + stylelint.count + jshint.count}
         </button>
       </FileAction>
     </>
@@ -294,6 +301,7 @@ export function useInspection(
     <>
       {eslint.confirmation}
       {stylelint.confirmation}
+      {jshint.confirmation}
       {visible && (
         <section
           aria-label={tr("問題", "Problems")}
@@ -301,6 +309,7 @@ export function useInspection(
         >
           {eslint.results}
           {stylelint.results}
+          {jshint.results}
           {kotlin.result}
           {shell.result}
           {inspection === "changed" && (
@@ -344,6 +353,7 @@ export function useInspection(
             issues.length === 0 &&
             !eslint.results &&
             !stylelint.results &&
+            !jshint.results &&
             !kotlin.result &&
             !shell.result &&
             tr("現在の診断結果はありません", "No diagnostics")}
@@ -421,6 +431,7 @@ export function useInspection(
       kotlin.clear();
       shell.clear(firstLineChanged);
       stylelint.clear();
+      jshint.clear();
       setInspection(undefined);
       setExcerpt(undefined);
     },

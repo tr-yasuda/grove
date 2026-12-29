@@ -396,6 +396,14 @@ const requestSchemas = {
     z.string().max(LINT_INPUT_MAX_BYTES),
   ]),
   cancelStylelint: z.tuple([sessionId, z.uuid()]),
+  prepareJshint: fileRequest,
+  runJshint: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.uuid(),
+    z.string().max(LINT_INPUT_MAX_BYTES),
+  ]),
+  cancelJshint: z.tuple([sessionId, z.uuid()]),
   preparePrettier: fileRequest,
   runPrettier: z.tuple([
     sessionId,

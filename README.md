@@ -203,6 +203,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - 保存済みの `.sh` や `.bash` を開き、**シェル** から[実行内容の確認、出力の確認、停止](docs/shell-run.md)ができます。
 - JavaScript・TypeScript の import 先にカーソルを置き、**型宣言** を選ぶと、編集中の本文を使って依存パッケージの宣言ファイルを読み取り専用で確認できます。[依存の型宣言を調べる](docs/editor.md#依存の型宣言を調べる)
 - JavaScript・TypeScript の編集中に **ESLint で検査** を選び、対象と実行ファイルを確認して実行します。作業ツリーに導入済みの ESLint が未保存の本文を検査し、**問題** の指摘から行へ移動できます。[実行条件と失敗時の確認先](docs/editor.md#eslint-で未保存の本文を調べる)
+- JavaScript の編集中に **JSHint で検査** を選ぶと、承認した作業ツリーの設定で未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[JSHint の準備と実行条件](docs/editor.md#jshint-で未保存の-javascript-を調べる)
 - HTML のクラス名にカーソルを置いて **CSS セレクターを探す** と、埋め込みやリンク先の CSS にあるセレクターへ移動できます。[HTML のクラスから CSS セレクターを開く](docs/editor.md#html-のクラスから-css-セレクターを開く)
 - HTML の独自タグ名にカーソルを置いて **カスタム要素の登録を探す** と、作業ツリーの JavaScript や TypeScript にある登録箇所へ移動できます。[カスタム要素の登録を開く](docs/editor.md#カスタム要素の登録を開く)
 - HTML の `ng-controller` の名前にカーソルを置いて **AngularJS** を押すと、作業ツリーの登録候補を開けます。[AngularJS のコントローラー登録を開く](docs/editor.md#angularjs-のコントローラー登録を開く)
