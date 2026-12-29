@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { gradleFiles } from "./gradleDependencies.ts";
+import { gradleFiles } from "./gradleLauncher.ts";
 import {
   buildTool,
   installedTypeScriptLauncher,
