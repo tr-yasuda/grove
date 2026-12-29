@@ -135,27 +135,27 @@ export async function resourceBundleReport(
     throw Error("対象は .properties です。");
   const folder = posix.dirname(request.path);
   const seed = posix.basename(request.path);
-  const { review } = request;
+  const { review, reference } = request;
   let remainingBytes = MAX_BUNDLE_BYTES;
   let remainingDefinitions = MAX_BUNDLE_DEFINITIONS;
   let choices: BundleChoices | undefined;
   try {
     const after = review
       ? await snapshotProperties(cwd, review.target, folder)
-      : await worktreeProperties(cwd, folder);
+      : await worktreeProperties(cwd, folder, !!reference);
     const oldPath = review?.oldPath ?? request.path;
     validatePath(oldPath);
     const oldFolder = posix.dirname(oldPath);
     const oldSeed = posix.basename(oldPath);
     const before =
       review && (await snapshotProperties(cwd, review.base, oldFolder));
-    if (!after.names.has(seed) && !before?.names.has(oldSeed))
+    if (!reference && !after.names.has(seed) && !before?.names.has(oldSeed))
       return { issue: "changed", path: request.path };
     const possibleNames =
       seed === oldSeed
         ? new Set([...after.names, ...(before?.names ?? [])])
         : after.names;
-    const roots = preferredRoots(seed, possibleNames);
+    const roots = reference ? [seed] : preferredRoots(seed, possibleNames);
     const root = request.root ?? roots[0];
     if (!roots.includes(root))
       throw Error(
@@ -187,17 +187,19 @@ export async function resourceBundleReport(
     const previous =
       before && oldRoot ? await load(before, oldFolder, oldRoot) : undefined;
     if ("verify" in after) await after.verify(current.selected);
-    const keys = [
-      ...new Set(
-        current.files
-          .flatMap(({ values }) => [...values.keys()])
-          .concat(
-            previous
-              ? previous.files.flatMap(({ values }) => [...values.keys()])
-              : [],
+    const keys = reference
+      ? [reference.key]
+      : [
+          ...new Set(
+            current.files
+              .flatMap(({ values }) => [...values.keys()])
+              .concat(
+                previous
+                  ? previous.files.flatMap(({ values }) => [...values.keys()])
+                  : [],
+              ),
           ),
-      ),
-    ].sort();
+        ].sort();
     const rows = keys.map((key): BundleRow => {
       const base = current.base?.values.get(key);
       const explicit = current.explicit?.values.get(key);
@@ -238,10 +240,24 @@ export async function resourceBundleReport(
         }),
       };
     });
+    const selectedFile = current.explicit?.file;
+    const selectedPosition = current.candidates.findIndex(
+      ({ file }) => file === selectedFile,
+    );
+    const precedingDefinition =
+      reference && selectedPosition > 0
+        ? current.candidates
+            .slice(0, selectedPosition)
+            .find(({ values }) => values.has(reference.key))?.file.path
+        : undefined;
+    const localeShadowedBy =
+      reference && (current.aliasPath ?? precedingDefinition);
     return {
       ...choices,
       rootPresent: !!current.base,
       localePresent: !!current.explicit,
+      ...(reference && selectedFile && { localeFile: selectedFile }),
+      ...(localeShadowedBy && { localeShadowedBy }),
       rows,
     };
 
@@ -266,6 +282,11 @@ export async function resourceBundleReport(
         const available = aliases.find((name) => source.names.has(name));
         return available ? [available] : [];
       });
+      const exactAlias =
+        exact &&
+        candidateGroups
+          .find((aliases) => aliases.includes(exact))
+          ?.find((name) => source.names.has(name));
       const files = new Map<string, PropertyFile>();
       for (const name of new Set([
         baseName,
@@ -304,6 +325,10 @@ export async function resourceBundleReport(
         selected,
         base: files.get(baseName),
         explicit: exact ? files.get(exact) : undefined,
+        aliasPath:
+          exactAlias && exactAlias !== exact
+            ? posix.join(directory, exactAlias)
+            : undefined,
         candidates: candidateNames.flatMap((name) => {
           const file = files.get(name);
           return file ? [file] : [];
