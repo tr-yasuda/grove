@@ -103,6 +103,10 @@ SQLite のバージョン 4 ではセッションと登録途中の作業ツリ�
 
 起動前に作業ツリーと実行ファイルを再照合します。要求を送った文書・接続から切り替わったら、返ってきた結果は表示対象から外します。閉じているファイルへの定義・参照・実装検索の応答は対象ファイルの版を含まないため、検索中に更新されたファイルは候補から外します。選択時には受信後に確認した内容の版も照合します。保存通知は、現在の文書の版が実際にディスクへ保存されたことを確認できる場合に送ります。
 
+Java の定義検索での `jdt://contents` は、元の接続と同期済み本文に結び付けた候補 ID で扱います。JDT LS の URI はプロジェクト内のクラスハンドルを含みます。同名のライブラリが別セッションで使われている場合、表示名の一致で内容を共有すると別版を開くおそれがあります。Grove は候補を選んだ接続にだけ、受け取った URI をそのまま返します。LSP 3.18 の `workspace.textDocumentContent` に `jdt` が広告されていれば `workspace/textDocumentContent` を使い、それ以外の JDT LS では `java/classFileContents` を使います。`file:` が示すテキストファイルは従来の作業ツリーと版の照合を通ります。[JDT LS の本文取得](https://github.com/eclipse-jdtls/eclipse.jdt.ls/pull/3855) · [LSP 3.18 の Text Document Content](https://raw.githubusercontent.com/microsoft/language-server-protocol/gh-pages/_specifications/lsp/3.18/workspace/textDocumentContent.md)
+
+例えば同じクラス名を扱うセッション A で取得を始めた後、セッション B に移ると、A の遅い応答は B のプレビューに表示されません。プレビューは作業ツリー内のファイルを開く処理と分け、本文と定義行を読み取り専用で表示します。読み込みに失敗したときも編集中の本文と保存状態を保ちます。候補と本文は接続中のメモリーに保持し、旧版への切り替えにデータ移行はありません。
+
 Vue Language Server 3 と TypeScript Language Server は、同じ承認と作業ツリーに属する一組として起動します。Vue Language Tools 3 がクライアントに求める TypeScript 要求の中継を Grove が担い、両方のサーバーに同じ編集中の本文を渡します。別ファイルへ移った後に、前のファイルの TypeScript 応答が Vue の補完へ反映されると、誤った子コンポーネントを選ぶおそれがあります。Grove は現在の文書を指定した Vue の解析要求だけを同じ接続の TypeScript サーバーに渡し、編集や画面移動で文書が切り替わったときは取り消しを通知し、古い応答を除外します。停止時は両方を終了します。[Vue Language Tools 3 の変更点](https://github.com/vuejs/language-tools/discussions/5456)
 
 構造ツリーでは既存の表示と移動操作を共有します。JavaScript と TypeScript では宣言の結合やオーバーロードを扱う内蔵の解析を使い、それ以外の言語では承認済みのサーバーが文書シンボルに対応するときに表示します。応答を待っている間に宣言の行が変わると、古い行を開くおそれがあります。編集中のモデルと版に結び付けて要求し、本文が変わった時点で古い一覧の項目を消し、新しい版を読み直します。深さ64を超える応答や、祖先名を各行に展開する際に規定の容量を超える応答は読み込み失敗として扱います。

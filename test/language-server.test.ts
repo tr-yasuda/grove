@@ -14,7 +14,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { VueTypeScript } from "../src/modules/lsp/vueTypeScript.ts";
-import { beforeAll, describe, test, vi, type TestContext } from "vitest";
+import {
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+  type TestContext,
+} from "vitest";
 import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
@@ -233,6 +240,283 @@ async function connect(
   assert.equal(connection.state, "connected", JSON.stringify(connection));
   return connection.id;
 }
+
+test.skipIf(process.platform === "win32")(
+  "Java の定義を返した接続から依存クラスの本文を選んで取得する",
+  async (context) => {
+    const { root, session, service, request } = await fixture(context);
+    const path = "Caller.java";
+    const source = "class Caller { int value = lib.Library.answer(); }";
+    const jdtUri =
+      "jdt://contents/lib.jar/lib/Library.class?=project/%5Cdep%5Clib.jar";
+    const dependency = "package lib;\npublic class Library {}\n";
+    await writeFile(join(session.cwd, path), source);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/definition") answer(id, [
+        { uri: ${JSON.stringify(jdtUri)}, range: { start: { line: 1, character: 13 }, end: { line: 1, character: 20 } } },
+        { uri: ${JSON.stringify(jdtUri)}, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } },
+      ]);
+      if (method === "java/classFileContents") {
+        if (params.uri !== ${JSON.stringify(jdtUri)}) throw Error("Unexpected class URI");
+        fs.writeFileSync(marker, "requested");
+        answer(id, ${JSON.stringify(dependency)});
+      }
+      `,
+    );
+    const connection = await connect(service, session.id, {
+      ...config,
+      language: "java",
+      suffix: ".java",
+    });
+    const result = await request(
+      "languageServerQuery",
+      session.id,
+      connection,
+      { path, view: 1, version: 1, text: source },
+      "definition",
+      { line: 0, character: 39 },
+    );
+    const range = {
+      start: { line: 1, character: 13 },
+      end: { line: 1, character: 20 },
+    };
+    expect(result).toEqual({
+      kind: "definition",
+      excluded: false,
+      targets: [],
+      javaTargets: [
+        { id: expect.any(String), label: "lib.jar/lib/Library.class", range },
+        { id: expect.any(String), label: "lib.jar/lib/Library.class" },
+      ],
+    });
+    assert.ok(result && typeof result === "object" && "javaTargets" in result);
+    const [target, withoutPosition] = z
+      .array(z.object({ id: z.uuid() }))
+      .parse(result.javaTargets);
+    await assert.rejects(readFile(config.args[0]), { code: "ENOENT" });
+    expect(
+      await request(
+        "languageServerJavaSource",
+        session.id,
+        connection,
+        target!.id,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "source", text: dependency, range });
+    expect(await readFile(config.args[0], "utf8")).toBe("requested");
+    expect(
+      await request(
+        "languageServerJavaSource",
+        session.id,
+        connection,
+        withoutPosition!.id,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "source", text: dependency });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "JDT LS の候補を検索した作業ツリーと本文に限定し、別の場所を取得しない",
+  async (context) => {
+    const { root, repo, session, service, request } = await fixture(context);
+    const other = await service.api.create(repo, "別の Java 作業");
+    const [currentReceipt, staleReceipt] = z
+      .tuple([z.literal("source"), z.literal("stale")])
+      .parse(
+        JSON.parse(
+          quintLines(
+            "specs/LanguageServer.qnt::LanguageServer",
+            "javaSourceReceipts(checkJavaSource(false).seen)",
+          )[0] ?? "",
+        ),
+      );
+    const path = "Caller.java";
+    const text = "class Caller { int value = lib.Library.answer(); }";
+    for (const { cwd } of [session, other])
+      await writeFile(join(cwd, path), text);
+    const dependencyUri =
+      "jdt://contents/lib.jar/lib/Library.java?=project/%5Cdep%5Clib.jar";
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/definition")
+        answer(id, [
+          { targetUri: ${JSON.stringify(dependencyUri)}, targetRange: range, targetSelectionRange: range },
+          { targetUri: "https://example.test/Library.java", targetRange: range, targetSelectionRange: range },
+        ]);
+      if (method === "textDocument/references" || method === "textDocument/implementation")
+        answer(id, [
+          ...Array.from({ length: 101 }, () => ({ uri: ${JSON.stringify(dependencyUri)}, range })),
+          { uri: pathToFileURL(path.join(process.cwd(), "Caller.java")).href, range },
+        ]);
+      if (method === "workspace/textDocumentContent") {
+        if (params.uri !== ${JSON.stringify(dependencyUri)}) throw Error("Unexpected class URI");
+        fs.writeFileSync(marker, "requested");
+        if (fs.existsSync(marker + "-reject")) {
+          send({ id, error: { code: -32603, message: "Source attachment failed" } });
+          continue;
+        }
+        const reply = () => answer(id, { text: path.basename(process.cwd()) });
+        if (fs.existsSync(marker + "-hold")) {
+          const timer = setInterval(() => {
+            if (!fs.existsSync(marker + "-release")) return;
+            clearInterval(timer);
+            reply();
+          }, 10);
+        } else reply();
+      }
+      `,
+      {
+        capabilities: {
+          ...usualCapabilities,
+          implementationProvider: true,
+          workspace: { textDocumentContent: { schemes: ["jdt"] } },
+        },
+      },
+    );
+    const java = { ...config, language: "java", suffix: ".java" };
+    const first = await connect(service, session.id, java);
+    const second = await connect(service, other.id, java);
+    const snapshot = { path, view: 1, version: 1, text };
+    const query = (
+      session: string,
+      connection: string,
+      feature = "definition",
+      document = snapshot,
+    ) =>
+      request("languageServerQuery", session, connection, document, feature, {
+        line: 0,
+        character: 39,
+      });
+    const target = (reply: unknown) =>
+      z
+        .object({ javaTargets: z.tuple([z.object({ id: z.uuid() })]) })
+        .parse(reply).javaTargets[0].id;
+    const read = (
+      session: string,
+      connection: string,
+      target: string,
+      requestId = crypto.randomUUID(),
+    ) =>
+      request(
+        "languageServerJavaSource",
+        session,
+        connection,
+        target,
+        requestId,
+      );
+    const definition = await query(session.id, first);
+    assert.ok(
+      definition && typeof definition === "object" && "excluded" in definition,
+    );
+    assert.equal(definition.excluded, true);
+    const firstTarget = target(definition);
+    const secondTarget = target(await query(other.id, second));
+    assert.notEqual(firstTarget, secondTarget);
+    assert.deepEqual(await read(session.id, second, firstTarget), {
+      kind: "stale",
+    });
+    assert.deepEqual(await read(other.id, second, firstTarget), {
+      kind: "stale",
+    });
+    await assert.rejects(readFile(config.args[0]), { code: "ENOENT" });
+
+    await writeFile(config.args[0] + "-reject", "");
+    assert.deepEqual(await read(session.id, first, firstTarget), {
+      kind: "failed",
+    });
+    assert.equal(
+      service.api.languageServerStatus(session.id)?.state,
+      "connected",
+    );
+    await rm(config.args[0] + "-reject");
+
+    const range = {
+      start: { line: 0, character: 0 },
+      end: { line: 0, character: 7 },
+    };
+    for (const [owner, connection, candidate] of [
+      [session, first, firstTarget],
+      [other, second, secondTarget],
+    ] as const) {
+      assert.deepEqual(await read(owner.id, connection, candidate), {
+        kind: currentReceipt,
+        text: owner.cwd.split("/").at(-1),
+        range,
+      });
+    }
+    for (const feature of ["references", "implementation"]) {
+      assert.deepEqual(await query(session.id, first, feature), {
+        kind: feature,
+        targets: [{ path, range }],
+        excluded: true,
+      });
+    }
+    await rm(config.args[0]);
+    await writeFile(config.args[0] + "-hold", "");
+    const requestId = crypto.randomUUID();
+    const pending = read(session.id, first, firstTarget, requestId);
+    await vi.waitFor(async () =>
+      assert.equal(await readFile(config.args[0], "utf8"), "requested"),
+    );
+    assert.deepEqual(await read(session.id, first, firstTarget, requestId), {
+      kind: "failed",
+    });
+    const refreshedTarget = target(await query(session.id, first));
+    await writeFile(config.args[0] + "-release", "");
+    assert.deepEqual(await pending, { kind: staleReceipt });
+    assert.deepEqual(await read(session.id, first, firstTarget), {
+      kind: "stale",
+    });
+
+    await rm(join(session.cwd, path));
+    assert.deepEqual(await read(session.id, first, refreshedTarget), {
+      kind: "stale",
+    });
+    assert.equal(
+      service.api.languageServerStatus(session.id)?.state,
+      "connected",
+    );
+    await writeFile(join(session.cwd, path), text);
+    assert.equal(
+      await service.api.languageServerSync(session.id, first, {
+        ...snapshot,
+        version: 2,
+        text: text + "\n// draft",
+      }),
+      "synced",
+    );
+    assert.deepEqual(await read(session.id, first, refreshedTarget), {
+      kind: "stale",
+    });
+    service.api.languageServerClose(other.id, second, snapshot.view);
+    assert.deepEqual(await read(other.id, second, secondTarget), {
+      kind: "stale",
+    });
+    const nextView = { ...snapshot, view: 2 };
+    const reopened = target(
+      await query(other.id, second, "definition", nextView),
+    );
+    const movedWorktree = other.cwd + "-moved";
+    await rename(other.cwd, movedWorktree);
+    try {
+      await mkdir(other.cwd);
+      assert.deepEqual(await read(other.id, second, reopened), {
+        kind: "stale",
+      });
+      expect(service.api.languageServerStatus(other.id)).toMatchObject({
+        state: "failed",
+        reason: "changed",
+      });
+    } finally {
+      await rm(other.cwd, { recursive: true });
+      await rename(movedWorktree, other.cwd);
+    }
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "Tailwind の起動承認は選んだ CSS に限り、リンクや承認後の差し替えを拒否する",

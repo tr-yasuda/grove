@@ -402,6 +402,7 @@ const requestSchemas = {
     languageServerPosition,
     z.uuid().optional(),
   ]),
+  languageServerJavaSource: z.tuple([sessionId, z.uuid(), z.uuid(), z.uuid()]),
   languageServerDocumentSymbols: z.tuple([
     sessionId,
     z.uuid(),

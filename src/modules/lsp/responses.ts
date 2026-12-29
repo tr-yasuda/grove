@@ -228,20 +228,40 @@ export function worktreePathForUri(cwd: string, documentUri: string) {
   }
 }
 
-export function locations(value: unknown, cwd: string) {
+export function locations(
+  value: unknown,
+  cwd: string,
+  {
+    acceptExternal,
+    skipJdt = false,
+  }: {
+    acceptExternal?: (uri: string, range: Range) => boolean;
+    skipJdt?: boolean;
+  } = {},
+) {
   const candidates = Array.isArray(value)
     ? value
     : value === null || value === undefined
       ? []
       : [value];
   const targets: Target[] = [];
-  for (const candidate of candidates.slice(0, MAX_RESULTS)) {
+  let externalCount = 0;
+  let inspected = 0;
+  for (const candidate of candidates) {
+    if (inspected === MAX_RESULTS) break;
     const parsed = location.safeParse(candidate);
+    if (skipJdt && parsed.data?.uri.startsWith("jdt:")) continue;
+    inspected++;
     if (!parsed.success) continue;
     const path = worktreePathForUri(cwd, parsed.data.uri);
     if (path) targets.push({ path, range: parsed.data.range });
+    else if (acceptExternal?.(parsed.data.uri, parsed.data.range))
+      externalCount++;
   }
-  return { targets, excluded: targets.length < candidates.length };
+  return {
+    targets,
+    excluded: targets.length + externalCount < candidates.length,
+  };
 }
 
 // Tab stops and literal defaults keep completion within the current text edit.

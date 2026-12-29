@@ -227,7 +227,15 @@ async function verify(model: keyof typeof models) {
       : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
-    ...(model === "LanguageServer" ? ["reachable(normal.seen)"] : []),
+    ...(model === "LanguageServer"
+      ? [
+          "reachable(normal.seen)",
+          "val java = checkJavaSource(false)",
+          "List(java.seen.size(),java.generated,java.depth,java.frontier.size(),java.failures.size())",
+          "javaSourceReceipts(java.seen)",
+          'checkJavaSource(true).failures.contains("CurrentDefinitionOnly")',
+        ]
+      : []),
   );
   const count = z.number().int().nonnegative();
   const [distinct, generated, depth, frontier, failureCount] = z
@@ -252,12 +260,20 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "LanguageServer")
+  if (model === "LanguageServer") {
     assert.equal(
       result.shift(),
       "true",
       "言語サーバーの成功・失効経路が不足しています",
     );
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), [8, 16, 4, 0, 0]);
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), ["source", "stale"]);
+    assert.equal(
+      result.shift(),
+      "true",
+      "古い定義の本文を表示する反例がありません",
+    );
+  }
   if (model === "GitHubDelivery") {
     assert.equal(
       result.shift(),
