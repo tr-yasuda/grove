@@ -154,6 +154,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     cancelHelmChartComparison: [sessionId, "bad"],
+    prepareQuarkusDev: [sessionId, "unexpected"],
+    cancelQuarkusDev: [sessionId, "bad"],
+    startQuarkusDev: [sessionId, "bad"],
+    quarkusDevStatus: [],
+    stopQuarkusDev: [sessionId, "bad"],
     prepareTomcatWar: [sessionId, "app.war", "relative-tomcat"],
     cancelTomcatWar: [sessionId, "bad"],
     startTomcatWar: [sessionId, "bad"],
@@ -391,6 +396,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     micronautHttpEndpoints: [crypto.randomUUID(), "", "../Products.java"],
     cancelMicronautHttpEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
+    javaHierarchy: [sessionId, "../Payment.java", crypto.randomUUID(), "", 0],
+    cancelJavaHierarchy: [sessionId, "invalid"],
     cancelSpringBeanCandidates: [sessionId, "invalid"],
     springBeanCandidates: [
       sessionId,
@@ -808,6 +815,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
   const specificErrors: Partial<Record<keyof typeof handlers, string>> = {
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
+    javaHierarchy: invalidPath,
     springBeanCandidates: invalidPath,
     searchHqlDeclarations: invalidPath,
     searchJakartaFindFields: invalidPath,

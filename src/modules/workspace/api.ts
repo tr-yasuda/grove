@@ -49,6 +49,7 @@ import { bytecode, diagnose } from "../java/java.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
 import { mainJavaRoot, verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
+import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
@@ -185,6 +186,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const springBeans = springBeanNavigation(store);
+  const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
   const modulith = springModulithReview(queuedRead);
@@ -222,6 +224,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     springBeans.cancelAll();
+    javaHierarchy.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
     modulith.cancelAll();
@@ -237,6 +240,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await Promise.allSettled([
       ...pendingEditorScans,
       springBeans.shutdown(),
+      javaHierarchy.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
       modulith.shutdown(),
@@ -248,6 +252,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const api = {
     diagnose,
     ...springBeans.api,
+    ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
@@ -537,17 +542,17 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         const snapshot = location.javaSnapshot;
         if (
           snapshot?.purpose === "hql" &&
-          (store.get(location.session).archived ||
-            !location.version ||
+          (!location.version ||
             !snapshot.directory ||
             snapshot.directory !== mainJavaRoot(snapshot.path) ||
             snapshot.directory !== mainJavaRoot(location.path))
         )
           return undefined;
-        if (
-          snapshot?.purpose === "springBeans" &&
-          store.get(location.session).archived
-        )
+        const needsActiveSession =
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springBeans" ||
+          snapshot?.purpose === "hierarchy";
+        if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         if (
           location.fxmlScope &&
@@ -614,7 +619,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           )
             return { symbolScopeChanged: true as const };
         }
-        if (snapshot?.purpose === "hql" && store.get(location.session).archived)
+        if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         return result;
       };

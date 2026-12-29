@@ -215,3 +215,7 @@ Tailwind のプロジェクトの再読込は接続と文書の版を保った�
 ## Tomcat の起動確認と HTTP 照合
 
 [TomcatWar.qnt](TomcatWar.qnt) は二つのセッションで、承認の失効と消費、作業版の照合、デプロイの成立、HTTP の応答元の確認、停止と片付けを扱います。停止前のデプロイ結果や以前の実行の HTTP 応答を受け付けず、片付けが未確認の間は起動を許可しません。`node specs/tomcatWar.ts` で安全条件、これらの操作順、TypeScript との32通りの遷移照合を確認します。
+
+## Quarkus 開発プロセス
+
+[QuarkusDev.qnt](QuarkusDev.qnt) は、2セッションで承認の失効と消費、起動版の照合、Maven プロセスの開始、停止、アーカイブを扱います。以前の実行の通知で状態が進まず、プロセスの終了と一時ファイルの片付けを確認できるまでアーカイブと再起動を受け付けないことを調べます。`node specs/quarkusDev.ts` は固定シードの操作列と具体的な履歴を実行し、80通りの遷移を TypeScript に照合します。開始準備中の画面リセットから片付けまでの状態列は [Service の統合試験](../test/quarkus-dev.test.ts) で再生します。アプリの HTTP 応答と子 JVM の終了は [Chromium 試験](../test/quarkus-dev.e2e.ts) で確かめます。

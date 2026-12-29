@@ -336,67 +336,76 @@ class BookQueries { static final String QUERY = "from CatalogBook b"; }
   20_000,
 );
 
-it("宣言を開く際に最初の一覧を読んだ後で別のエンティティが加われば移動を止める", async (context) => {
-  const { session, service } = await project(context);
-  const version = fileTextVersion(hqlEntityJava);
-  const location = {
-    session: session.id,
-    path: hqlEntityPath,
-    line: 8,
-    version,
-    javaSnapshot: {
-      path: hqlQueriesPath,
-      directory: "catalog/src/main/java",
-      purpose: "hql" as const,
-      version: javaSources.javaSourceSnapshotVersion(
-        [
-          {
-            path: hqlEntityPath,
-            fileName: "Book.java",
-            content: hqlEntityJava,
-            version,
-          },
-          {
-            path: hqlQueriesPath,
-            fileName: "BookQueries.java",
-            content: hqlQueriesJava,
-            version: fileTextVersion(hqlQueriesJava),
-          },
-        ],
-        session.id,
-      ),
-    },
-  };
-  await expect(service.api.readWorktreeLocation(location)).resolves.toEqual({
-    content: hqlEntityJava,
-  });
-  const checked = gitFiles.checked;
-  const spy = vi
-    .spyOn(gitFiles, "checked")
-    .mockImplementation(async (cwd, path) => {
-      const candidate = await checked(cwd, path);
-      if (path === hqlQueriesPath) {
-        await writeSource(
-          cwd,
-          "catalog/src/main/java/other/Book.java",
-          hqlEntityJava.replace("package shop;", "package other;"),
-        );
-      }
-      return candidate;
+it.for(["追加", "変更", "再照合時に追加"])(
+  "宣言を開くまでにエンティティが%sされたら移動を止める",
+  async (change, context) => {
+    const { session, service } = await project(context);
+    const version = fileTextVersion(hqlEntityJava);
+    const location = {
+      session: session.id,
+      path: hqlEntityPath,
+      line: 8,
+      version,
+      javaSnapshot: {
+        path: hqlQueriesPath,
+        directory: "catalog/src/main/java",
+        purpose: "hql" as const,
+        version: javaSources.javaSourceSnapshotVersion(
+          [
+            {
+              path: hqlEntityPath,
+              fileName: "Book.java",
+              content: hqlEntityJava,
+              version,
+            },
+            {
+              path: hqlQueriesPath,
+              fileName: "BookQueries.java",
+              content: hqlQueriesJava,
+              version: fileTextVersion(hqlQueriesJava),
+            },
+          ],
+          session.id,
+        ),
+      },
+    };
+    await expect(service.api.readWorktreeLocation(location)).resolves.toEqual({
+      content: hqlEntityJava,
     });
-  try {
+    const checked = gitFiles.checked;
+    let queryReads = 0;
+    const spy = vi
+      .spyOn(gitFiles, "checked")
+      .mockImplementation(async (cwd, path) => {
+        const candidate = await checked(cwd, path);
+        if (
+          path === hqlQueriesPath &&
+          ++queryReads === (change === "再照合時に追加" ? 2 : 1)
+        ) {
+          await writeSource(
+            cwd,
+            change !== "変更"
+              ? "catalog/src/main/java/other/Book.java"
+              : hqlEntityPath,
+            hqlEntityJava.replace("package shop;", "package other;"),
+          );
+        }
+        return candidate;
+      });
+    try {
+      await expect(
+        service.api.readWorktreeLocation(location),
+      ).resolves.toBeUndefined();
+      expect(spy).toHaveBeenCalledWith(session.cwd, hqlQueriesPath);
+    } finally {
+      spy.mockRestore();
+    }
+    await rm(join(session.cwd, hqlEntityPath));
     await expect(
       service.api.readWorktreeLocation(location),
     ).resolves.toBeUndefined();
-    expect(spy).toHaveBeenCalledWith(session.cwd, hqlQueriesPath);
-  } finally {
-    spy.mockRestore();
-  }
-  await rm(join(session.cwd, hqlEntityPath));
-  await expect(
-    service.api.readWorktreeLocation(location),
-  ).resolves.toBeUndefined();
-});
+  },
+);
 
 it.skipIf(!jdkCompilerAvailable())(
   "未解決の import で同名アノテーションに誤解決せず、完全修飾した宣言を照合する",

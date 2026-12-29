@@ -20,7 +20,13 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "jakartaFind" | "hql";
+  purpose?:
+    | "kafkaTopics"
+    | "cdi"
+    | "springBeans"
+    | "jakartaFind"
+    | "hql"
+    | "hierarchy";
 };
 
 export type JpaSource = {
@@ -229,7 +235,7 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
-  const recheckScope = purpose === "hql";
+  const recheckScope = purpose === "hql" || purpose === "hierarchy";
   const sessionBound = purpose === "springBeans" || recheckScope;
   if (recheckScope && (!directory || directory !== mainJavaRoot(path)))
     return false;
@@ -253,12 +259,19 @@ export async function verifyJavaSourceSnapshot(
   )
     return false;
   if (!recheckScope) return true;
-  // 最後の本文を読むまでに候補が増えた場合は、版が一致していても移動を止める。
+  // 先に読んだファイルが別の候補の読み取り中に書き換わっても、パス一覧は変わらない。
+  const current = await collectJpaSources(cwd, request, "scopedJava");
+  if (
+    current.kind !== "sources" ||
+    current.skipped !== 0 ||
+    javaSourceSnapshotVersion(current.sources, session) !== version
+  )
+    return false;
   const currentPaths = await listProjectSourcePaths(cwd, request, "scopedJava");
   return (
-    currentPaths?.length === snapshot.sources.length &&
+    currentPaths?.length === current.sources.length &&
     currentPaths.every(
-      (filePath, index) => filePath === snapshot.sources[index].path,
+      (filePath, index) => filePath === current.sources[index].path,
     )
   );
 }

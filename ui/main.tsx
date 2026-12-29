@@ -19,6 +19,7 @@ import { NearbyFiles } from "./features/workspace/NearbyFiles.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { QuarkusDevControl } from "./features/quarkusDev/QuarkusDevControl.tsx";
 import { TomcatWarControl } from "./features/tomcatWar/TomcatWarControl.tsx";
 import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.tsx";
 import { KubernetesPodsPanel } from "./features/kubernetes/KubernetesPodsPanel.tsx";
@@ -735,7 +736,10 @@ function App() {
             }
           >
             {selectedSession && !selectedSession.archived && (
-              <TomcatWarControl key={id} session={id} />
+              <>
+                <TomcatWarControl key={id} session={id} />
+                <QuarkusDevControl key={`quarkus-${id}`} session={id} />
+              </>
             )}
             {selectedSession && !selectedSession.archived && (
               <button
