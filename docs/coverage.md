@@ -109,7 +109,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.spring.boot                      | 中核・部分対応 | 設定メタデータによる properties の補完               |
 | com.intellij.spring.boot.initializr           | 中核・部分対応 | [Spring Boot を作成](spring-initializr.md)           |
-| com.intellij.spring.cloud                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.cloud                     | 中核・部分対応 | [OpenFeign の HTTP 下書き](java.md)                  |
 | com.intellij.spring.data                      | 中核・部分対応 | [派生クエリのプロパティをたどる](java.md)            |
 | com.intellij.spring.messaging                 | 中核・部分対応 | Kafka の送信元と受信候補をトピック名で照合           |
 | com.intellij.spring.modulith                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
