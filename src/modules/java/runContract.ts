@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GradleDebugPreview } from "./gradleDebugContract.ts";
 import type { WorktreeLocation } from "../editor/location.ts";
 
 const MAX_ARGUMENT_BYTES = 32 * 1024;
@@ -56,13 +57,16 @@ export type JavaRunFailure =
   | "inspectionTimeout"
   | "process"
   | "timeout"
-  | "cleanup";
+  | "cleanup"
+  | "gradle"
+  | "breakpoint";
 export type JavaRunPreview = JavaRunOptions & {
   approval: string;
   path: string;
   cwd: string;
   executable: string;
   jdk: string;
+  gradle?: GradleDebugPreview;
 };
 export const javaPhases = [
   "idle",
@@ -72,6 +76,7 @@ export const javaPhases = [
   "paused",
   "stopping",
   "finished",
+  "connecting",
 ] as const;
 export const javaEvents = [
   "approve",
@@ -81,6 +86,8 @@ export const javaEvents = [
   "move",
   "stop",
   "cleaned",
+  "launchGradle",
+  "attachGradle",
 ] as const;
 export type JavaPhase = (typeof javaPhases)[number];
 export type JavaEvent = (typeof javaEvents)[number];
@@ -143,6 +150,7 @@ export type JavaRunState = {
   stderr: string;
   clipped: boolean;
   breakpoints: { line: number; bound: boolean }[];
+  gradle?: { task: string; test: string };
   pause?: JavaPause;
   stopped?: boolean;
   resuming?: true;
@@ -162,6 +170,14 @@ export function advanceJavaRun(
       return phase === "review" && valid ? "compiling" : phase;
     case "compiled":
       return phase === "compiling" ? (valid ? "running" : "stopping") : phase;
+    case "launchGradle":
+      return phase === "compiling"
+        ? valid
+          ? "connecting"
+          : "stopping"
+        : phase;
+    case "attachGradle":
+      return phase === "connecting" ? (valid ? "running" : "stopping") : phase;
     case "pause":
       return phase === "running" ? "paused" : phase;
     case "exceptionPause":
@@ -169,7 +185,10 @@ export function advanceJavaRun(
     case "move":
       return phase === "paused" && valid ? "running" : phase;
     case "stop":
-      return phase === "compiling" || phase === "running" || phase === "paused"
+      return phase === "compiling" ||
+        phase === "connecting" ||
+        phase === "running" ||
+        phase === "paused"
         ? "stopping"
         : phase;
     case "cleaned":

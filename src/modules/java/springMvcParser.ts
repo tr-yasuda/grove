@@ -1,20 +1,12 @@
 import { z } from "zod";
 
-export const MAX_SPRING_MVC_SOURCE_BYTES = 512 * 1024;
-const MAX_SPRING_MVC_ENDPOINTS = 256;
-const MAX_MAPPING_PATH_LENGTH = 2048;
+import {
+  MAX_SPRING_HTTP_ENDPOINTS,
+  springHttpMethod,
+} from "./springHttpSyntax.ts";
 
-const endpointMethod = z.enum([
-  "GET",
-  "POST",
-  "PUT",
-  "DELETE",
-  "PATCH",
-  "HEAD",
-  "OPTIONS",
-]);
 export type SpringMvcEndpoint = {
-  method: z.infer<typeof endpointMethod>;
+  method: z.infer<typeof springHttpMethod>;
   path: string;
   line: number;
 };
@@ -26,12 +18,12 @@ export type SpringMvcResult =
 export function readSpringMvcResult(output: string): SpringMvcResult {
   const [status, ...rows] = output.replace(/\r?\n$/, "").split(/\r?\n/);
   if (status === "syntax" || status === "tooMany") return { kind: status };
-  if (status !== "endpoints" || rows.length > MAX_SPRING_MVC_ENDPOINTS)
+  if (status !== "endpoints" || rows.length > MAX_SPRING_HTTP_ENDPOINTS)
     throw Error("Spring MVC の解析結果を読み取れませんでした。");
   const endpoints = rows.map((row) => {
     const [sourceLine, verb, path, extra] = row.split("\t");
     const line = Number(sourceLine);
-    const method = endpointMethod.safeParse(verb);
+    const method = springHttpMethod.safeParse(verb);
     if (
       !Number.isSafeInteger(line) ||
       line < 1 ||
@@ -47,48 +39,26 @@ export function readSpringMvcResult(output: string): SpringMvcResult {
 
 export const springMvcParser = String.raw`
 class SpringMvcParser {
-  private static final String SPRING = "org.springframework.web.bind.annotation.";
-  private static final Map<String, String> SHORTCUTS = Map.of(
-      "GetMapping", "GET", "PostMapping", "POST", "PutMapping", "PUT",
-      "DeleteMapping", "DELETE", "PatchMapping", "PATCH");
-  private static final Set<String> METHODS = Set.of(
-      "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS");
   private static final Set<String> NON_MAPPING = Set.of(
       "java.lang.Deprecated", "java.lang.Override", "java.lang.SuppressWarnings",
-      SPRING + "ResponseBody", SPRING + "ResponseStatus", SPRING + "CrossOrigin");
+      SpringHttpSyntax.SPRING + "ResponseBody", SpringHttpSyntax.SPRING + "ResponseStatus", SpringHttpSyntax.SPRING + "CrossOrigin");
 
   private record Mapping(List<String> paths, Set<String> methods) {}
   private record Endpoint(long line, String method, String path) {}
 
   private final CompilationUnitTree unit;
   private final SourcePositions positions;
-  private final Map<String, String> imports = new HashMap<>();
-  private final Set<String> declaredTypes = new HashSet<>();
+  private final SpringHttpSyntax syntax;
 
   SpringMvcParser(CompilationUnitTree unit, SourcePositions positions) {
     this.unit = unit;
     this.positions = positions;
-    for (var imported : unit.getImports()) {
-      var type = imported.getQualifiedIdentifier().toString();
-      var name = type.substring(type.lastIndexOf('.') + 1);
-      if (!imported.isStatic() && !name.equals("*"))
-        imports.merge(name, type, (first, last) -> first.equals(last) ? first : "");
-    }
-    new TreeScanner<Void, Void>() {
-      @Override public Void visitClass(ClassTree type, Void unused) {
-        declaredTypes.add(type.getSimpleName().toString());
-        return super.visitClass(type, unused);
-      }
-      @Override public Void visitTypeParameter(TypeParameterTree type, Void unused) {
-        declaredTypes.add(type.getName().toString());
-        return super.visitTypeParameter(type, unused);
-      }
-    }.scan(unit.getTypeDecls(), null);
+    this.syntax = new SpringHttpSyntax(unit);
   }
 
   void printEndpoints() {
     var endpoints = new LinkedHashSet<Endpoint>();
-    long remainingCandidates = ${MAX_SPRING_MVC_ENDPOINTS};
+    long remainingCandidates = ${MAX_SPRING_HTTP_ENDPOINTS};
     for (var declaration : unit.getTypeDecls()) {
       if (!(declaration instanceof ClassTree controller) ||
           controller.getKind() != Tree.Kind.CLASS || controller.getExtendsClause() != null ||
@@ -132,24 +102,14 @@ class SpringMvcParser {
       System.out.println(endpoint.line() + "\t" + endpoint.method() + "\t" + endpoint.path());
   }
 
-  private String typeName(String written) {
-    var dot = written.indexOf('.');
-    if (dot >= 0) {
-      var qualifier = written.substring(0, dot);
-      return declaredTypes.contains(qualifier) || imports.containsKey(qualifier) ? "" : written;
-    }
-    if (declaredTypes.contains(written)) return "";
-    return imports.getOrDefault(written, "");
-  }
-
   private Mapping controllerMapping(ModifiersTree modifiers) {
     boolean restController = false;
     Mapping mapping = null;
     for (var annotation : modifiers.getAnnotations()) {
-      var type = typeName(annotation.getAnnotationType().toString());
-      if (type.equals(SPRING + "RestController") && !restController) {
+      var type = syntax.typeName(annotation.getAnnotationType().toString());
+      if (type.equals(SpringHttpSyntax.SPRING + "RestController") && !restController) {
         restController = true;
-      } else if (type.equals(SPRING + "RequestMapping") && mapping == null) {
+      } else if (type.equals(SpringHttpSyntax.SPRING + "RequestMapping") && mapping == null) {
         mapping = mappingArguments(annotation, "", true);
         if (mapping == null) return null;
       } else if (!NON_MAPPING.contains(type)) {
@@ -163,14 +123,14 @@ class SpringMvcParser {
   private Mapping methodMapping(ModifiersTree modifiers) {
     Mapping mapping = null;
     for (var annotation : modifiers.getAnnotations()) {
-      var type = typeName(annotation.getAnnotationType().toString());
+      var type = syntax.typeName(annotation.getAnnotationType().toString());
       if (NON_MAPPING.contains(type)) continue;
-      if (mapping != null || !type.startsWith(SPRING)) return null;
-      var simpleName = type.substring(SPRING.length());
+      if (mapping != null || !type.startsWith(SpringHttpSyntax.SPRING)) return null;
+      var simpleName = type.substring(SpringHttpSyntax.SPRING.length());
       if (simpleName.equals("RequestMapping"))
         mapping = mappingArguments(annotation, "", false);
-      else if (SHORTCUTS.containsKey(simpleName))
-        mapping = mappingArguments(annotation, SHORTCUTS.get(simpleName), false);
+      else if (SpringHttpSyntax.SHORTCUTS.containsKey(simpleName))
+        mapping = mappingArguments(annotation, SpringHttpSyntax.SHORTCUTS.get(simpleName), false);
       if (mapping == null) return null;
     }
     return mapping;
@@ -189,7 +149,7 @@ class SpringMvcParser {
       }
       if (annotations.size() != 1) return null;
       var annotation = annotations.get(0);
-      if (!typeName(annotation.getAnnotationType().toString()).equals(SPRING + "PathVariable"))
+      if (!syntax.typeName(annotation.getAnnotationType().toString()).equals(SpringHttpSyntax.SPRING + "PathVariable"))
         return null;
 
       String name = null;
@@ -213,7 +173,7 @@ class SpringMvcParser {
         }
       }
       var rawType = type instanceof ParameterizedTypeTree generic ? generic.getType() : type;
-      var qualifiedType = typeName(rawType.toString());
+      var qualifiedType = syntax.typeName(rawType.toString());
       if (qualifiedType.equals("java.util.Map")) {
         if (name != null && !name.isEmpty()) return null;
         continue;
@@ -240,16 +200,16 @@ class SpringMvcParser {
       }
       if ((name.equals("value") || name.equals("path")) && paths == null) {
         paths = new LinkedHashSet<>();
-        for (var expression : expressions(value)) {
-          var path = literalPath(expression);
+        for (var expression : SpringHttpSyntax.expressions(value)) {
+          var path = SpringHttpSyntax.literalPath(expression);
           if (path == null) return null;
           paths.add(path);
         }
       } else if (name.equals("method") && !controller && verb.isEmpty() && methods.isEmpty()) {
-        for (var expression : expressions(value)) {
+        for (var expression : SpringHttpSyntax.expressions(value)) {
           if (!(expression instanceof MemberSelectTree method) ||
-              !typeName(method.getExpression().toString()).equals(SPRING + "RequestMethod") ||
-              !METHODS.contains(method.getIdentifier().toString()))
+              !syntax.typeName(method.getExpression().toString()).equals(SpringHttpSyntax.SPRING + "RequestMethod") ||
+              !SpringHttpSyntax.METHODS.contains(method.getIdentifier().toString()))
             return null;
           methods.add(method.getIdentifier().toString());
         }
@@ -260,32 +220,6 @@ class SpringMvcParser {
     }
     if (!controller && methods.isEmpty()) return null;
     return new Mapping(paths == null || paths.isEmpty() ? List.of("") : List.copyOf(paths), methods);
-  }
-
-  private static List<? extends ExpressionTree> expressions(ExpressionTree expression) {
-    if (expression instanceof NewArrayTree array && array.getType() == null &&
-        array.getInitializers() != null) return array.getInitializers();
-    return List.of(expression);
-  }
-
-  private String literalPath(ExpressionTree expression) {
-    if (!(expression instanceof LiteralTree literal) || !(literal.getValue() instanceof String path) ||
-        path.length() > ${MAX_MAPPING_PATH_LENGTH})
-      return null;
-    if (path.isEmpty()) return "";
-    var normalized = path.startsWith("/") ? path : "/" + path;
-    if (normalized.contains("//")) return null;
-    for (var segment : normalized.substring(1).split("/", -1)) {
-      if (segment.matches("\\{[A-Za-z_][A-Za-z0-9_]*\\}")) continue;
-      if (segment.equals(".") || segment.equals("..") ||
-          segment.codePoints().anyMatch(character ->
-              Character.isISOControl(character) || Character.isWhitespace(character) ||
-              Character.isSpaceChar(character) || character == 0xFEFF ||
-              Character.getType(character) == Character.SURROGATE ||
-              "{}?*#%\\;<>".indexOf(character) >= 0))
-        return null;
-    }
-    return normalized;
   }
 
   private static String combine(String prefix, String suffix) {

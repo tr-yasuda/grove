@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -16,23 +16,34 @@ import {
   decodeJavaDebugValue,
 } from "./runValueInspection.ts";
 import { javaRunHelper } from "./runHelper.ts";
+import { gradleDebugHelper } from "./gradleDebugHelper.ts";
+import { gradleDebugInit } from "./gradleDebugInit.ts";
+import { GradleWorkers } from "../../platform/gradleWorkers.ts";
 import { confirmProcessGroupExited } from "../../platform/processGroup.ts";
 import { javaEnvironment, javaTemporaryRoot } from "./runTarget.ts";
 
 const JAVA_START_TIMEOUT_MS = 35_000;
+const GRADLE_START_TIMEOUT_MS = 65_000;
 const JAVA_RESUME_TIMEOUT_MS = 5_000;
 const MAX_JAVA_OUTPUT_UNITS = 32 * 1024;
 export async function stageJavaSource(
   fileName: string,
   content: string,
   { worktree, repository }: { worktree: string; repository: string },
+  gradle = false,
 ) {
   const temporaryRoot = await javaTemporaryRoot(worktree, repository);
   const staging = await mkdtemp(join(temporaryRoot, "grove-java-run-"));
   try {
-    await mkdir(join(staging, "source"));
-    await writeFile(join(staging, "source", fileName), content);
-    await writeFile(join(staging, "GroveJavaRun.java"), javaRunHelper);
+    if (gradle) await writeFile(join(staging, "debug.gradle"), gradleDebugInit);
+    else {
+      await mkdir(join(staging, "source"));
+      await writeFile(join(staging, "source", fileName), content);
+    }
+    await writeFile(
+      join(staging, "GroveJavaRun.java"),
+      javaRunHelper + gradleDebugHelper,
+    );
     return staging;
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
@@ -53,6 +64,7 @@ export function appendJavaOutput(previous: string, chunk: string) {
 
 type JavaProcessEvents = {
   compiled: () => void;
+  attached: () => void;
   output: (stream: Stream, text: string) => void;
   bound: (line: number) => void;
   paused: (pause: Omit<JavaPause, "id">) => void;
@@ -66,7 +78,43 @@ export function spawnJavaRun(
   preview: JavaRunPreview,
   session: string,
   events: JavaProcessEvents,
+  buildRoot?: string,
 ) {
+  const gradle = preview.gradle;
+  const argumentsForHelper =
+    gradle && buildRoot
+      ? [
+          "--gradle-debug",
+          staging,
+          gradle.executable,
+          buildRoot,
+          gradle.directory,
+          gradle.task,
+          gradle.className,
+          gradle.method,
+          String(preview.breakpoints[0]),
+          relative(
+            join(gradle.directory, "src/test/java"),
+            join(preview.cwd, preview.path),
+          ),
+        ]
+      : [
+          staging,
+          fileName,
+          preview.cwd,
+          preview.executable,
+          preview.mode,
+          preview.breakpoints.join(","),
+          String(javaExceptionMatches(preview.exceptionStop, true)),
+          String(javaExceptionMatches(preview.exceptionStop, false)),
+          "é漢🌱",
+          ...preview.args,
+        ];
+  const env = javaEnvironment();
+  if (gradle) {
+    env.JAVA_HOME = dirname(dirname(preview.executable));
+    env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME;
+  }
   const child = spawn(
     preview.executable,
     [
@@ -76,24 +124,16 @@ export function spawnJavaRun(
       "--add-modules",
       "jdk.jdi",
       join(staging, "GroveJavaRun.java"),
-      staging,
-      fileName,
-      preview.cwd,
-      preview.executable,
-      preview.mode,
-      preview.breakpoints.join(","),
-      String(javaExceptionMatches(preview.exceptionStop, true)),
-      String(javaExceptionMatches(preview.exceptionStop, false)),
-      "é漢🌱",
-      ...preview.args,
+      ...argumentsForHelper,
     ],
     {
       cwd: staging,
-      env: javaEnvironment(),
+      env,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
+  const gradleWorkers = gradle ? GradleWorkers.track(child.pid) : undefined;
   let failure: JavaRunFailure | undefined;
   let exitCode: number | undefined;
   let signalled = false;
@@ -106,6 +146,7 @@ export function spawnJavaRun(
     if (!child.pid || signalled) return;
     signalled = true;
     try {
+      gradleWorkers?.signal("SIGKILL");
       process.kill(-child.pid, "SIGKILL");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH")
@@ -122,7 +163,10 @@ export function spawnJavaRun(
     child.stdin.write(`${command}\n`);
     return true;
   }
-  const startup = setTimeout(() => fail("timeout"), JAVA_START_TIMEOUT_MS);
+  const startup = setTimeout(
+    () => fail("timeout"),
+    gradle ? GRADLE_START_TIMEOUT_MS : JAVA_START_TIMEOUT_MS,
+  );
   child.stdin.on("error", () => {
     if (!signalled) fail("process");
   });
@@ -148,6 +192,7 @@ export function spawnJavaRun(
         break;
       case "online":
         clearTimeout(startup);
+        if (gradle) events.attached();
         break;
       case "stdout":
       case "stderr":
@@ -226,7 +271,9 @@ export function spawnJavaRun(
         fail(
           fields[0] === "compile" || fields[0] === "encoding"
             ? fields[0]
-            : "debugger",
+            : gradle && (fields[0] === "gradle" || fields[0] === "breakpoint")
+              ? fields[0]
+              : "debugger",
         );
         break;
       case "exit":
@@ -237,10 +284,13 @@ export function spawnJavaRun(
         fail("process");
     }
   });
-  const confirmCleanup = () =>
-    child.pid === undefined
-      ? Promise.resolve(true)
-      : confirmProcessGroupExited(child.pid);
+  const confirmCleanup = async () => {
+    const [group, workers] = await Promise.all([
+      child.pid === undefined ? true : confirmProcessGroupExited(child.pid),
+      gradleWorkers?.confirmExit() ?? true,
+    ]);
+    return group && workers;
+  };
   const completion = new Promise<{
     exitCode?: number;
     error?: JavaRunFailure;
@@ -265,6 +315,7 @@ export function spawnJavaRun(
     stop,
     confirmCleanup,
     release: () => send("start"),
+    attach: () => send("attach"),
     inspect: (reference: number, offset: number) =>
       values.inspect(send, reference, offset),
     move: (action: JavaMove) => {

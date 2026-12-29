@@ -10,6 +10,19 @@
 | 文字間の距離で検索順位が逆転する                     | [プロパティ試験](properties.md)で他の順位条件が同じ候補を作り、短い間隔で一致する方が先に来ることを確かめる。                                |
 | 投稿直後の強制終了で同じ内容を再送する               | [Quint の履歴](../specs/README.md)を Service に再生し、SQLite を開き直して確認記録と外部への送信件数を照合する。                             |
 
+## Gradle のテストデバッグを確かめる
+
+通常の試験では、JUnit の失敗記録と指定行の照合、起動承認、応答消失時の実行 ID の照合を確認します。実 Gradle を使う試験は、Linux で JDI を含む JDK と Gradle 8.14.4 の展開済み配布物を用意した環境で実行します。テストには Gradle の配布物にある JUnit 4.13.2 を使います。
+
+```sh
+export GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle
+pnpm exec vitest run test/gradle-debug-lifecycle.test.ts
+pnpm run build
+node --test test/gradle-test-debug.e2e.ts
+```
+
+統合試験では Gradle の起動前後にビルド定義を変え、テスト JVM を再開しないことを確認します。Chromium では失敗を選んで変数を確認し、再開・停止後に同じテスト JVM と Gradle の起動元が残っていないことを確かめます。
+
 ## Vitest が実行した範囲
 
 通常と厳格モードのカバレッジ計測では、同時に実行する試験ファイルを2つまでにする。子プロセスを使う試験が重なったときに Node.js と Compose の試験で待機期限を超えたため、並列数を変えるときは `test/` の `java-run.test.ts`、`language-server.test.ts`、`node-run.test.ts`、`compose-services.test.ts` を一緒に実行して全件の成功を確認し、所要時間を比べる。4ファイルに絞ると全体のカバレッジは下限に届かないため、試験の成否は Vitest の Tests 欄で確認する。変異試験を含む CI の test-quality が25分以内に完了することも確認する。
@@ -63,6 +76,7 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 ## Vitest の計測で分からないこと
 
 - [エディター](../ui/features/editor/FileEditor.test.tsx)の保存・競合の試験では実際の Monaco に入力する。jsdom では Worker を必要とする言語機能を止めている。型診断の復旧は[応答を制御する試験](../ui/features/editor/typescriptDiagnostics.test.ts)と[ブラウザーでの操作](../test/editor-symbols.ts)を併せて確認する。
+- [AngularJS の登録への移動](../test/angularjs-controllers.e2e.ts)は Chromium から実 Git の作業ツリーを検索し、同名の候補の選択、HTML と登録ファイルの版、未保存の変更の保持を確かめる。[IPC の試験](../test/angularjs-controller-search.test.ts)では、古い取消要求が後続の検索に影響しないことも調べる。
 - [依存の型宣言](../test/dependency-types.e2e.ts)はビルド後の Chromium で、未保存の import、実 Git の作業ツリー、IPC 検証、pnpm 配置の読み取りを通す。[解決の試験](../src/modules/editor/dependencyTypes.test.ts)は外部リンクや優先順位を検査し、[画面の試験](../ui/features/editor/DependencyTypes.test.tsx)は編集やセッション変更後に遅い応答が表示されないことを確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。

@@ -2,6 +2,7 @@ import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
 import { GitStash } from "./GitStash.tsx";
+import { FlywayReview } from "./FlywayReview.tsx";
 import { SpringModulithReview } from "./SpringModulithReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
@@ -159,6 +160,13 @@ export function ReviewToolbar({
               session={session}
               base={fromRevision}
               current={current}
+            />
+          )}
+          {session && fromRevision && !target && (
+            <FlywayReview
+              key={JSON.stringify(["flyway", session, fromRevision])}
+              session={session}
+              base={fromRevision}
             />
           )}
           {session && fromRevision && toRevision && (
