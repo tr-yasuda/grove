@@ -1,6 +1,7 @@
 export type BundleRequest = {
   path: string;
   root?: string;
+  reference?: { key: string; sourceFile: { path: string; version: string } };
   locale?: string;
   review?: { base: string; target: string; oldPath?: string };
 };
@@ -45,12 +46,37 @@ export type BundleChoices = {
 export type BundleReport = BundleChoices & {
   rootPresent: boolean;
   localePresent: boolean;
+  localeFile?: BundleFile;
+  localeShadowedBy?: string;
   rows: BundleRow[];
 };
 
 export type BundleIssue = {
   choices?: BundleChoices;
-  issue: "invalid" | "unreadable" | "changed" | "limit";
+  issue: "invalid" | "unreadable" | "changed" | "limit" | "source-changed";
   path: string;
   line?: number;
 };
+
+export type JavaBundleSource = {
+  path: string;
+  version: string;
+  line: number;
+  column: number;
+};
+
+export type JavaBundleReference =
+  | { kind: "found"; basePath: string; resourceRoot: string; key: string }
+  | {
+      kind:
+        | "none"
+        | "syntax"
+        | "jdk"
+        | "limit"
+        | "layout"
+        | "changed"
+        | "base-name"
+        | "busy"
+        | "cancelled"
+        | "unreadable";
+    };

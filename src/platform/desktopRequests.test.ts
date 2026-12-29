@@ -420,6 +420,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { scope: "changed", marker: "all", filter: "one\ntwo" },
     ],
     cancelTextSearch: [sessionId, "missing request ID"],
+    javaBundleReference: [
+      sessionId,
+      { path: "../Messages.java", version: "c".repeat(64), line: 1, column: 1 },
+      "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
+    ],
+    cancelJavaBundleReference: [sessionId, "bad-token"],
     resourceBundle: [
       sessionId,
       { path: "messages.properties", root: "../messages.properties" },
@@ -615,6 +621,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
     previewSymbolRename: invalidPath,
+    javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,

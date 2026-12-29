@@ -17,6 +17,7 @@ import {
 import { javaMove, javaRunOptions } from "../modules/java/runContract.ts";
 import { nodeDebugMove, nodeRunOptions } from "../modules/nodeRun/contract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
+import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
 import { javaInspection, javaSourceName } from "../modules/java/java.ts";
 import {
@@ -482,11 +483,31 @@ const requestSchemas = {
   cancelTextReplacementPreview: z.tuple([sessionId, z.uuid()]),
   readTextReplacementBackup: z.tuple([sessionId, z.uuid(), z.uuid()]),
   restoreTextReplacement: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  javaBundleReference: z.tuple([
+    sessionId,
+    z.strictObject({
+      path: checkoutPath,
+      version: fileVersion,
+      line: z.int().positive(),
+      column: z.int().positive(),
+    }),
+    z.uuid(),
+  ]),
+  cancelJavaBundleReference: z.tuple([sessionId, z.uuid()]),
   resourceBundle: z.tuple([
     sessionId,
     z.strictObject({
       path: checkoutPath,
       root: checkoutPath.optional(),
+      reference: z
+        .strictObject({
+          key: z.string().max(MAX_JAVA_BUNDLE_SOURCE_BYTES),
+          sourceFile: z.strictObject({
+            path: checkoutPath,
+            version: fileVersion,
+          }),
+        })
+        .optional(),
       locale: z
         .string()
         .regex(/^[A-Za-z0-9_-]+$/)

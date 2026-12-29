@@ -76,6 +76,7 @@ import { FileStructureTree, structureTreeLabel } from "./FileStructureTree.tsx";
 import { JavaRunLaunch } from "../javaRun/JavaRunLaunch.tsx";
 import { MultiCursorActions } from "./MultiCursorActions.tsx";
 import { PnpmPathsPanel, pnpmPathsLabel } from "./PnpmPathsPanel.tsx";
+import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
@@ -1237,6 +1238,16 @@ export function FileEditor(props: FileEditorProps) {
           </button>
         )}
         {fxml.toolbar}
+        {javaCodePatternAvailable && editable && !waitingForDraft && (
+          <JavaBundleReference
+            session={props.session}
+            path={path}
+            saved={after}
+            dirty={dirty}
+            pane={editing}
+            openLocation={props.openLocation}
+          />
+        )}
         {lang === "xml" && (
           <button
             className={editorAction}
