@@ -202,3 +202,115 @@ it("解析に失敗しても開き直せ、表示上限と途中を省略した�
     Array.from({ length: 3 }, () => ["impact", "s", "old", "new"]),
   );
 });
+
+it.each([false, true])(
+  "選び直した参照行へ古い応答を反映しない（古い要求の失敗 %s）",
+  async (rejectStale) => {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    const user = userEvent.setup();
+    const coverage = { skipped: 0, parseErrors: 0, unresolved: 0 };
+    const status = {
+      parsed: 3,
+      omitted: 0,
+      unresolved: 0,
+      total: 2,
+      direct: 1,
+      tests: 1,
+      results: [
+        {
+          path: "check.test.ts",
+          via: "relay.ts",
+          distance: 2,
+          test: true,
+          line: 1,
+        },
+        { path: "relay.ts", via: "core.ts", distance: 1, test: false, line: 1 },
+      ],
+      links: [
+        {
+          path: "check.test.ts",
+          via: "relay.ts",
+          line: 1,
+          referenceLine: 1,
+          sourceVersion: "a".repeat(64),
+        },
+        {
+          path: "relay.ts",
+          via: "core.ts",
+          line: 1,
+          referenceLine: 3,
+          sourceVersion: "b".repeat(64),
+        },
+      ],
+    };
+    const pending = deferred<void>();
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        changed: 1,
+        base: "old",
+        target: "new",
+        previous: status,
+        current: status,
+        cycles: {
+          introduced: { total: 0, paths: [] },
+          resolved: { total: 0, paths: [] },
+          previous: coverage,
+          current: coverage,
+        },
+      })
+      .mockImplementationOnce(() =>
+        pending.promise.then(() => {
+          if (rejectStale) throw Error("古い参照行");
+          return [{ number: 1, text: "古い参照行" }];
+        }),
+      )
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(Error("Git read failed"))
+      .mockResolvedValueOnce([
+        { number: 2, text: "// context\u2028same line" },
+        { number: 3, text: 'import "./core.js";' },
+      ]);
+    vi.stubGlobal("grove", { invoke });
+    render(<ImpactPanel session="s" base="old" target="new" />);
+    await user.click(screen.getByRole("button", { name: "影響範囲" }));
+    const current = within(
+      await screen.findByRole("region", { name: "比較先" }),
+    );
+    await user.click(current.getByRole("button", { name: "check.test.ts:1" }));
+    const route = within(screen.getByRole("dialog", { name: "参照経路" }));
+    await user.click(
+      route.getByRole("button", { name: "check.test.ts の1行目" }),
+    );
+    expect(route.getByText("参照行を読み込み中…")).toBeTruthy();
+    const relay = route.getByRole("button", { name: "relay.ts の3行目" });
+    expect(route.getByText("宣言は1行目")).toBeTruthy();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.click(relay);
+      expect((await route.findByRole("alert")).textContent).toContain(
+        "影響範囲を開き直してください。",
+      );
+      await user.click(relay);
+    }
+    await user.click(relay);
+    expect(await route.findByText('3 import "./core.js";')).toBeTruthy();
+    expect(route.getByText("2 // context\\u2028same line")).toBeTruthy();
+    await act(async () => pending.resolve());
+    expect(route.queryByText(/古い参照行/)).toBeNull();
+    expect(route.queryByRole("alert")).toBeNull();
+    expect(route.getByText('3 import "./core.js";')).toBeTruthy();
+    expect(invoke.mock.calls.at(-1)).toEqual([
+      "impactSource",
+      "s",
+      "new",
+      "relay.ts",
+      3,
+      "b".repeat(64),
+    ]);
+  },
+);

@@ -332,6 +332,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     forgetPendingSession: [],
     create: ["", "empty path"],
     impact: [sessionId, comment.target, false],
+    impactSource: [sessionId, comment.target, "app.ts", 0, "a".repeat(64)],
     compareJobs: [
       sessionId,
       comment.target,

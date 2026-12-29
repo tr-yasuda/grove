@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { RUST_LINE_BREAK, SCRIPT_LINE_BREAK } from "./sourceLines.ts";
 
 type Token = {
   value: string;
@@ -112,7 +113,7 @@ function tokenize(text: string, rust: boolean, jsx: boolean) {
   const tokens: Token[] = [];
   const statementHeaders: boolean[] = [];
   const blocks: boolean[] = [];
-  const lineBreak = rust ? /\n/g : /\r\n|[\n\r\u2028\u2029]/g;
+  const lineBreak = rust ? RUST_LINE_BREAK : SCRIPT_LINE_BREAK;
   const countLines = (chunk: string) => chunk.match(lineBreak)?.length ?? 0;
   const pattern = rust
     ? /\/\/[^\n]*|\/\*|[bc]?r(#{0,255})"|[\w]+|::|\n|[^\s]/g
@@ -296,7 +297,7 @@ export function scriptModuleCandidates(
 }
 function rustModule(
   path: string,
-  parts: string[],
+  parts: Token[],
   files: Set<string>,
   declaration: boolean,
 ) {
@@ -306,39 +307,64 @@ function rustModule(
   let dir = /(?:^|\/)(?:lib|mod|main)\.rs$/.test(path)
     ? posix.dirname(path)
     : path.slice(0, -3);
-  let resolved: string | undefined;
+  let resolved: { path: string; line: number } | undefined;
   if (!declaration) {
-    const parentReference = parts[0] === "crate" || parts[0] === "super";
-    if (parts[0] === "crate") {
+    let parent: Token | undefined;
+    if (parts[0]?.value === "crate") {
       if (!root) return;
       dir = root;
-      parts.shift();
-    } else if (parts[0] === "self") parts.shift();
-    else if (parts[0] === "super") {
-      while (parts[0] === "super") {
+      parent = parts.shift();
+    } else if (parts[0]?.value === "self") parts.shift();
+    else if (parts[0]?.value === "super") {
+      while (parts[0]?.value === "super") {
         if (dir === root) return;
         dir = posix.dirname(dir);
-        parts.shift();
+        parent = parts.shift();
       }
     } else return;
     // A use path can name a type declared directly in its starting module.
     // Prefer any more specific module found while walking the remaining path.
-    if (parentReference && dir !== ".") {
+    if (parent && dir !== ".") {
       const candidates =
         dir === root
           ? [root + "/lib.rs", root + "/main.rs"]
           : [dir + ".rs", dir + "/mod.rs"];
-      resolved = candidates.find((file) => files.has(file));
+      const module = candidates.find((file) => files.has(file));
+      if (module) resolved = { path: module, line: parent.line };
     }
   }
   for (const part of parts) {
-    dir = posix.join(dir, part);
+    dir = posix.join(dir, part.value);
     const module = [dir + ".rs", dir + "/mod.rs"].find((file) =>
       files.has(file),
     );
-    if (module) resolved = module;
+    if (module) resolved = { path: module, line: part.line };
   }
   return resolved;
+}
+
+function relativeScriptReference(literal: Token) {
+  const continuations: { index: number; length: number }[] = [];
+  const value = literal.value.replace(
+    /(\\\\)|\\(?:\r\n|[\n\r\u2028\u2029])/g,
+    (sequence, escaped: string | undefined, index: number) => {
+      if (escaped) return escaped;
+      continuations.push({ index, length: sequence.length });
+      return "";
+    },
+  );
+  if (!/^\.\.?(?:\/|$)/.test(value)) return;
+
+  // The normalized path can have its filename several physical lines after
+  // the opening quote. Map its first character back across removed escapes.
+  let offset = Math.min(value.lastIndexOf("/") + 1, value.length - 1);
+  for (const continuation of continuations) {
+    if (continuation.index > offset) break;
+    offset += continuation.length;
+  }
+  const precedingLines =
+    literal.value.slice(0, offset).match(SCRIPT_LINE_BREAK)?.length ?? 0;
+  return { value, line: literal.line + precedingLines };
 }
 
 // Limit scanning to one ordinary declaration, including multiline import lists.
@@ -347,10 +373,17 @@ export function references(path: string, content: string, files: Set<string>) {
   const rust = path.endsWith(".rs");
   const tokens = tokenize(content, rust, /\.[cm]?(?:jsx?|tsx)$/.test(path));
   const edges = new Map<string, number>();
+  const referenceLines = new Map<string, number>();
   let unresolved = 0;
-  function add(target: string | undefined, line: number) {
+  function add(
+    target: { path: string; line: number } | undefined,
+    line: number,
+  ) {
     if (!target) unresolved++;
-    else if (target !== path && !edges.has(target)) edges.set(target, line);
+    else if (target.path !== path && !edges.has(target.path)) {
+      edges.set(target.path, line);
+      if (target.line !== line) referenceLines.set(target.path, target.line);
+    }
   }
   for (const [index, token] of tokens.entries()) {
     if (token.string) continue;
@@ -362,20 +395,20 @@ export function references(path: string, content: string, files: Set<string>) {
         /^\w+$/.test(next.value) &&
         tokens[index + 2]?.value === ";"
       )
-        add(rustModule(path, [next.value], files, true), token.line);
+        add(rustModule(path, [next], files, true), token.line);
       if (
         token.value !== "use" ||
         !["crate", "super", "self"].includes(next.value)
       )
         continue;
-      const parts: string[] = [];
+      const parts: Token[] = [];
       for (
         let i = index + 1;
         i < tokens.length && i - index <= MAX_REFERENCE_TOKENS;
         i += 2
       ) {
         if (!/^\w+$/.test(tokens[i].value)) break;
-        parts.push(tokens[i].value);
+        parts.push(tokens[i]);
         if (tokens[i + 1]?.value !== "::") break;
       }
       add(rustModule(path, parts, files, false), token.line);
@@ -409,16 +442,13 @@ export function references(path: string, content: string, files: Set<string>) {
       }
     }
     if (!literal?.string) continue;
-    // Strip line continuations only, leaving paired backslashes intact.
-    const reference = literal.value.replace(
-      /(\\\\)|\\(?:\r\n|[\n\r\u2028\u2029])/g,
-      "$1",
-    );
-    if (/^\.\.?(?:\/|$)/.test(reference))
-      add(
-        scriptModuleCandidates(path, reference).find((file) => files.has(file)),
-        token.line,
+    const reference = relativeScriptReference(literal);
+    if (reference) {
+      const file = scriptModuleCandidates(path, reference.value).find((file) =>
+        files.has(file),
       );
+      add(file ? { path: file, line: reference.line } : undefined, token.line);
+    }
   }
-  return { edges, unresolved };
+  return { edges, referenceLines, unresolved };
 }
