@@ -206,6 +206,8 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
         key === "partialUndo" ||
         key === "previewTextReplacement" ||
         key === "previewSymbolRename" ||
+        key === "previewJavaExternalization" ||
+        key === "applyJavaExternalization" ||
         key === "applySymbolRename" ||
         key === "applyTextReplacement" ||
         key === "textReplacementStatus" ||
