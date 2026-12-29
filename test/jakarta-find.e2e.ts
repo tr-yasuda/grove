@@ -132,6 +132,9 @@ test(
         });
         await explicit.waitFor();
         await japanese.panel.getByText(/-parameters/u).waitFor();
+        await japanese.panel
+          .getByText(/依存 JAR と検索範囲外の生成ソース/u)
+          .waitFor();
         if (screenshots)
           await japanese.page.screenshot({ path: `${screenshots}-ja.png` });
         await explicit.click();
@@ -152,6 +155,9 @@ test(
           name: /invoiceNumber → invoiceNumber.*Invoice\.java.*line 8.*Java source candidate/u,
         });
         await currentCandidate.waitFor();
+        await english.panel
+          .getByText(/Dependency JARs and generated sources/u)
+          .waitFor();
         if (screenshots)
           await english.page.screenshot({ path: `${screenshots}-en.png` });
         const duplicate = join(
@@ -211,6 +217,38 @@ test(
           await service.api.read(session.id, repositoryPath),
           /\/\* draft \*\//u,
         );
+        await english.search.click();
+        await updatedCandidate.waitFor();
+        const savedRepository = await service.api.read(
+          session.id,
+          repositoryPath,
+        );
+        await writeFile(
+          join(session.cwd, repositoryPath),
+          "// Repository updated externally\n" + savedRepository,
+        );
+        await updatedCandidate.click();
+        await stale.waitFor();
+        await english.search.click();
+        await updatedCandidate.click();
+        const reloadMessage = english.panel
+          .getByRole("alert")
+          .getByText(/use Refresh changes first/u);
+        await reloadMessage.waitFor();
+        if (screenshots)
+          await english.page.screenshot({
+            path: `${screenshots}-en-reload.png`,
+          });
+        assert.equal(await english.selectedPath(), repositoryPath);
+        await english.page
+          .getByRole("button", { name: "Refresh changes" })
+          .click();
+        await english.editor
+          .locator(".view-line")
+          .filter({ hasText: "Repository updated externally" })
+          .waitFor();
+        await english.panel.waitFor({ state: "detached" });
+        await english.opener.click();
         await english.search.click();
         await updatedCandidate.click();
         await english.editor

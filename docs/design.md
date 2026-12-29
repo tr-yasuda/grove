@@ -27,13 +27,15 @@ Pod を調べる操作では、Kubernetes の Pod API を HTTPS の GET で呼�
 
 ## JFR の実行サンプル
 
-作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数を受け取り、Grove 側でランキングを集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+作業ツリーで書き出し済みの記録を、現地の JDK の `RecordingFile` で読みます。JFR コマンドの汎用 JSON 出力を取り込む案では、必要な情報を選ぶ前にイベントの値やスレッド名が Grove へ届くため、配布物の固定 Java ソースを一時ディレクトリーで起動します。記録内で参照したクラスとメソッドの記号、JFR 内のスレッド ID、スタックの欠落有無と件数に加えて、先頭の Java フレームの行番号とクラス ID を受け取り、Grove 側で集計します。経路と順位の使いどころは [IntelliJ IDEA のプロファイラー資料](https://www.jetbrains.com/help/idea/read-the-profiling-report.html) を参考にしました。[JDK API の記録ファイルの読み取り](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+
+先頭フレームの行番号を比較するときは、同じクラス名でも記録内のクラス ID が異なれば別々に数えます。これにより、別のクラスローダーで読み込まれた同名クラスの行を混ぜずに調べられます。呼び出し経路の集計にはスレッド ID、スタックの打ち切り状態、記録されたメソッド列を使います。同じメソッド列は JDK の出力に一度だけ記録し、実行サンプルはその列を参照するため、長いスタックが繰り返し記録されても出力が膨らみにくくなります。作業ツリーの同じ行に移動する案では、記録後の編集や別版のバイナリで別の文を示す可能性があるため、記録上の行番号を結果に表示します。[JDK API の行番号](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedFrame.html#getLineNumber()>)・[JDK API のクラス ID](<https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedClass.html#getId()>)
 
 ファイル選択ダイアログでは、作業ツリー外と Git の無視対象の記録も開けます。Electron の main が選択を受け取り、一度の分析に限って読み出すため、renderer が作業ツリー外のパスを指定する権限は増えません。実体を開いてから名前を外した FD にコピーし、JDK はその記録だけを読みます。JDK は開始時と解析中に main プロセスの生存を確認します。
 
 読み取り中にターミナルで記録ファイルが差し替えられると、一つの記録から作ったと誤解する結果が表示されるおそれがあります。ファイルを開いた時点と一時コピーの直後に実体と版を照合し、リンクと読み取り中に変化したファイルは拒否します。作業ツリーのロックはコピーの取得までで解放し、JDK の解析中も編集操作が進みます。制限や中断で読み取りが完了しない場合は結果を公開しません。
 
-記録と JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
+記録と解析結果、JDK の選択はセッションの DB に保存しません。版を戻す場合は Grove を終了して旧版を起動し、作業ツリーに置いた JFR はそのまま利用できます。
 
 ## TypeScript のシンボル改名
 
@@ -406,7 +408,13 @@ Grove 内で getter や builder の生成規則を再実装する案では、ア
 
 `@FeignClient(url = …)` やアプリの設定から宛先を自動入力すると、利用者が送信先の環境を取り違えるおそれがある。Grove は入力されたループバック URL と Java の宣言からローカル確認用の下書きを作る。パス変数の `a/b` は Feign の既定と同じ2区間に展開する。展開後にドット区間があると URL 解析で別のパスに送られるため、下書きを表示しない。実行環境のクライアント設定やインターセプターは利用者が確認する。
 
-Spring MVC、OpenFeign、Jakarta REST の解析は合計2件までとし、ファイルを編集したり別の解析に切り替えたりした時点で古い要求を取り消す。エディターのモデルと版が一致するときにだけ結果を表示する。下書き自体の保存データはなく、旧版でも貼り付け済みの `.http` を開ける。
+Spring MVC、OpenFeign、Jakarta REST、Micronaut の解析は合計2件までとし、ファイルを編集したり別の解析に切り替えたりした時点で古い要求を取り消す。エディターのモデルと版が一致するときにだけ結果を表示する。下書き自体の保存データはなく、旧版でも貼り付け済みの `.http` を開ける。
+
+## Micronaut の宣言から作るリクエストの下書き
+
+実行中のルーターから取得する方式では保存前の編集を読めず、アプリケーションの起動も必要になる。Grove は現在の本文を既存の隔離した JDK で構文解析し、Micronaut の注釈を明示インポートか完全修飾名から解決する。固定パスと区間を占める単純な変数だけを展開する。例えば未保存の `@Get("/from-buffer/{id}")` を読み取った後にソースが変わると、候補と下書きを閉じ、旧版への移動や旧版の解析結果の表示を防ぐ。
+
+明示的な空文字や複数の `uris` を一つのルートに置き換えると誤ったパスを下書きするため、候補を出さない。例えば `@Get("/")` とパスを省略した `@Get` はどちらもコントローラーのパスに対応するが、明示的な `@Get("")` では Micronaut はメソッド名からパスを決める。複数の `uris` とパスの別名で読み取れた値、`@Get` が自動登録する HEAD も、同じファイルの候補との衝突判定に使う。`DELETE /users/{id}` に `id=all` を入力した場合に固定の `DELETE /users/all` があると、別のメソッドが選ばれるため下書きを止める。固定の候補は残し、変数付きの候補もほかの宣言に一致しない値で使える。実際のポートとコンテキストパスは利用者がループバック URL に含め、既存の `.http` から確認して送信する。下書きの保存形式は追加しないため、旧版でも貼り付けた `.http` は使える。[Micronaut の HTTP Routing](https://docs.micronaut.io/4.10.x/http/#routing)
 
 ## Jakarta REST の宣言から作るリクエストの下書き
 
@@ -454,7 +462,7 @@ JDK の構文木から Java 型、フィールド、メソッドを取得しま�
 
 利用者の Maven や Gradle で Hibernate Processor を実行すれば、依存関係やビルドオプションを反映できます。Grove はエディターからその処理を起動せず、同一モジュールの `src/main/java` と組み込みの Jakarta Data・Jakarta Persistence の宣言を、クラスパスとソースパスを空にした `JavacTask.parse()`、`analyze()` に渡します。アノテーション処理を無効にし、実際に解決した型と注釈の定義元を照合します。実行時のマッピングを適用する前に、ファイルに書かれた Java の宣言を確認できます。[IntelliJ IDEA の Jakarta Data サポート](https://www.jetbrains.com/help/idea/jakarta-data.html) · [Jakarta Data 1.0 仕様](https://jakarta.ee/specifications/data/1.0/jakarta-data-1.0) · [Jakarta Persistence のアクセス方式](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2#a113)
 
-`@Find` のメソッド名から条件を推測せず、引数の `@By` または名前、引数型、戻り値のエンティティ型を照合します。フィールドアクセスを確認できるクラスで、対象の直接宣言を見つけたときに移動先を表示します。Hibernate Processor 7.1.0.Final で、`@By("invoiceNumber")` および `Optional<Invoice>` を返す同名引数による照合が、`@Column(name = "invoice_no")` を持つ `Invoice_.invoiceNumber` を条件に使うことを確認しました。引数名由来の項目では、コンパイルで引数名を保存したかどうかは未確認と表示します。
+`@Find` のメソッド名から条件を推測せず、引数の `@By` または名前、引数型、戻り値のエンティティ型を照合します。フィールドアクセスを確認できるクラスで、対象の直接宣言を見つけたときに移動先を表示します。 明示インポートを解決できない場合は、その名前をメソッドのシグネチャや対象フィールドが使うときに候補を除外します。未解決の wildcard import は別の型を供給しうるため、同じファイルから候補を出しません。Hibernate Processor 7.1.0.Final で、`@By("invoiceNumber")` および `Optional<Invoice>` を返す同名引数による照合が、`@Column(name = "invoice_no")` を持つ `Invoice_.invoiceNumber` を条件に使うことを確認しました。引数名由来の項目では、コンパイルで引数名を保存したかどうかは未確認と表示します。
 
 例えば同じ完全修飾名の型が検索後に追加された場合、元のファイルと移動先の版が一致していても、候補を一意に選べなくなります。既存の JPA の移動と同じ作業ツリーロックの下で、対象モジュールの Java ファイル集合と全本文、移動先の版を再確認します。Monaco の本文が変われば古いパネルを閉じ、未保存の編集があれば移動を止めます。解析結果に永続化データはなく、旧版へ戻す場合の移行は不要です。
 

@@ -26,11 +26,17 @@ export function JakartaFindMatches({
     );
   return (
     <>
+      <p className="mb-1 text-[#9caea5]">
+        {tr(
+          "作業ツリーの Java ソースで照合した候補です。依存 JAR と検索範囲外の生成ソースは確認していません。",
+          "Worktree source candidates. Dependency JARs and generated sources outside the scope are unverified.",
+        )}
+      </p>
       {matches.some(({ mappedBy }) => mappedBy === "parameterName") && (
-        <p className="mb-2 text-[#9caea5]">
+        <p className="mb-1 text-[#9caea5]">
           {tr(
             "Java ソース候補は引数名で照合しています。ビルドで引数名を保存する設定（例 javac -parameters）は未確認です。",
-            "Java source candidates match by parameter name. Build settings that preserve parameter names (for example, javac -parameters) are unverified.",
+            "Name matches require preserved names. Build settings such as javac -parameters are unverified.",
           )}
         </p>
       )}

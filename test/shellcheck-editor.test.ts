@@ -17,6 +17,7 @@ import { ShellChecks } from "../src/modules/editor/shellCheck.ts";
 import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { waitForTermination } from "./fixtures/waitForTermination.ts";
 
 const path = "deploy.sh";
 const saved = "#!/bin/sh\nprintf 'ready\\n'\n";
@@ -245,7 +246,7 @@ process.exitCode = found.length ? 1 : 0;
     ],
     [
       "過大な出力",
-      'process.stderr.write("x".repeat(4 * 1024 * 1024 + 1));',
+      `process.stderr.write("x".repeat(4 * 1024 * 1024 + 1)); ${waitForTermination}`,
       "outputLimit",
     ],
   ] as const)("%sと診断を区別する", async (_label, script, kind) => {

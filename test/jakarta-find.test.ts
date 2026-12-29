@@ -8,6 +8,7 @@ import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import {
+  enumeratedInvoice,
   invoiceCustomer,
   namedQueryRepository,
   relatedInvoice,
@@ -507,6 +508,90 @@ it.skipIf(!jdkCompilerAvailable())(
     ).resolves.toMatchObject({
       kind: "jakartaFind",
       matches: [],
+    });
+  },
+  20_000,
+);
+
+it.skipIf(!jdkCompilerAvailable())(
+  "別のフィールドの @Enumerated や別のメソッドの外部型を解決できなくても @Find の候補を得る",
+  async (context) => {
+    const { session, search } = await project(context);
+    await writeFile(join(session.cwd, fieldPath), enumeratedInvoice);
+    await writeFile(
+      join(dirname(join(session.cwd, fieldPath)), "Customer.java"),
+      invoiceCustomer,
+    );
+    const source = namedQueryRepository
+      .replace("package shop;", "package shop;\nimport external.ReadModel;")
+      .replace(
+        "  @Find Invoice lookup",
+        "  ReadModel findView();\n  @Find Invoice lookup",
+      );
+    await expect(search(source)).resolves.toMatchObject({
+      kind: "jakartaFind",
+      matches: [
+        expect.objectContaining({
+          method: "lookup",
+          field: "invoiceNumber",
+          line: 18,
+        }),
+      ],
+    });
+  },
+  20_000,
+);
+
+it.skipIf(!jdkCompilerAvailable())(
+  "未解決の明示 import が検索対象の型名と衝突すると同じパッケージの型へ移動しない",
+  async (context) => {
+    const { session, search } = await project(context);
+    const conflicting = repository
+      .replace("package shop;", "package shop;\nimport external.Invoice;")
+      .replace(
+        "  @Find Invoice lookup",
+        `  @Find shop.Invoice exact(String invoiceNumber);
+  @Find Invoice lookup`,
+      );
+    await expect(search(conflicting)).resolves.toMatchObject({
+      kind: "jakartaFind",
+      matches: [
+        expect.objectContaining({ method: "exact", field: "invoiceNumber" }),
+      ],
+    });
+    await writeFile(
+      join(session.cwd, fieldPath),
+      entity.replace("package shop;", "package shop;\nimport external.String;"),
+    );
+    await expect(search()).resolves.toMatchObject({
+      kind: "jakartaFind",
+      matches: [],
+    });
+  },
+  20_000,
+);
+
+it.skipIf(!jdkCompilerAvailable())(
+  "同じファイルの @By 定数参照を除き、名前付きの文字列リテラルから宣言を特定する",
+  async (context) => {
+    const { search } = await project(context);
+    const source = repository.replace(
+      '  @Find Invoice lookup(@By("invoiceNumber") String number);',
+      `  String FIELD = "invoiceNumber";
+  @Find Invoice constant(@By(FIELD) String invoiceNumber);
+  @Find Invoice literal(@By(value = "invoiceNumber") String number);`,
+    );
+    await expect(search(source)).resolves.toMatchObject({
+      kind: "jakartaFind",
+      matches: [
+        expect.objectContaining({
+          method: "literal",
+          parameter: "number",
+          mappedBy: "by",
+          field: "invoiceNumber",
+          line: 8,
+        }),
+      ],
     });
   },
   20_000,

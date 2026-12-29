@@ -846,7 +846,7 @@ it("@By の候補を開く時点で別の Java ファイルが変わったら、
   click(declareFind);
   fireEvent.click(await screen.findByRole("button", { name: candidateName }));
   expect((await declarationPanel().findByRole("alert")).textContent).toBe(
-    "検索後に Java ファイルが変わりました。Jakarta Data の @Find 引数を調べ直してください。",
+    "検索後に Java ファイルが変わりました。Jakarta Data の @Find 引数を調べ直してください。開いているリポジトリーを外部で変更した場合は、先に「変更を再読み込み」を押してください。",
   );
   expectCurrentFile(javaPath, java);
   expect(invoke).toHaveBeenCalledWith("readWorktreeLocation", {

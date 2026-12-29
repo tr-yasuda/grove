@@ -148,6 +148,39 @@ class JakartaFindScan {
   }
 
   record Field(VariableElement element, int sourceIndex, long line) {}
+  record ImportErrors(Set<String> names, boolean wildcard) {}
+
+  static final TreeScanner<Void, Set<String>> SIGNATURE_NAMES = new TreeScanner<>() {
+    @Override public Void visitClass(ClassTree tree, Set<String> names) {
+      scan(tree.getModifiers(), names);
+      scan(tree.getTypeParameters(), names);
+      scan(tree.getExtendsClause(), names);
+      scan(tree.getImplementsClause(), names);
+      scan(tree.getPermitsClause(), names);
+      return null;
+    }
+
+    @Override public Void visitMethod(MethodTree tree, Set<String> names) {
+      scan(tree.getModifiers(), names);
+      scan(tree.getTypeParameters(), names);
+      scan(tree.getReturnType(), names);
+      scan(tree.getReceiverParameter(), names);
+      scan(tree.getParameters(), names);
+      scan(tree.getThrows(), names);
+      return null;
+    }
+
+    @Override public Void visitVariable(VariableTree tree, Set<String> names) {
+      scan(tree.getModifiers(), names);
+      scan(tree.getType(), names);
+      return null;
+    }
+
+    @Override public Void visitIdentifier(IdentifierTree tree, Set<String> names) {
+      names.add(tree.getName().toString());
+      return null;
+    }
+  };
 
   static final class Scanner extends TreePathScanner<Void, Void> {
     final Trees trees;
@@ -157,6 +190,7 @@ class JakartaFindScan {
     final List<String> projectSources;
     final Map<URI, List<Long>> errors;
     final Map<TypeElement, Map<String, Field>> entityFields = new HashMap<>();
+    final Map<CompilationUnitTree, ImportErrors> imports = new HashMap<>();
     final List<String> matches = new ArrayList<>();
 
     Scanner(Trees trees, Elements elements, Types types, Map<URI, Integer> indices,
@@ -170,7 +204,7 @@ class JakartaFindScan {
     }
 
     @Override public Void visitCompilationUnit(CompilationUnitTree unit, Void unused) {
-      if (invalidImports(unit)) return null;
+      if (importErrors(unit).wildcard()) return null;
       return super.visitCompilationUnit(unit, unused);
     }
 
@@ -188,7 +222,7 @@ class JakartaFindScan {
           annotation(method, DATA + "Query") != null) return null;
 
       var methodUnit = getCurrentPath().getCompilationUnit();
-      if (invalid(methodUnit, node)) return null;
+      if (invalid(methodUnit, node) || usesUnresolvedImport(methodUnit, node)) return null;
       var entity = returnedEntity(method.getReturnType());
       if (entity == null) return null;
       var fields = entityFields.computeIfAbsent(entity, this::findPersistentFields);
@@ -199,7 +233,7 @@ class JakartaFindScan {
       for (var parameter : method.getParameters()) {
         var by = annotation(parameter, DATA + "By");
         String mappedBy = by == null ? "parameterName" : "by";
-        Object attribute = by == null ? parameter.getSimpleName().toString() : value(by);
+        Object attribute = by == null ? parameter.getSimpleName().toString() : literalByValue(parameter, by);
         if (!(attribute instanceof String name) || name.contains("_")) continue;
         var field = fields.get(name);
         if (field == null || !types.isSameType(parameter.asType(), field.element().asType())) continue;
@@ -215,8 +249,9 @@ class JakartaFindScan {
       if (entityPath == null || !(entityPath.getLeaf() instanceof ClassTree entityTree)) return Map.of();
       var unit = entityPath.getCompilationUnit();
       var index = indices.get(unit.getSourceFile().toUri());
-      if (index == null || invalidImports(unit) || invalidClassHeader(unit, entityTree) || !fieldAccess(entity, unit))
-        return Map.of();
+      if (index == null || importErrors(unit).wildcard() || !fieldAccess(entity, unit)) return Map.of();
+      for (var path = entityPath; path != null && path.getLeaf() instanceof ClassTree enclosing; path = path.getParentPath())
+        if (invalidClassHeader(unit, enclosing)) return Map.of();
 
       var fields = new HashMap<String, Field>();
       var namesIgnoringCase = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
@@ -231,7 +266,7 @@ class JakartaFindScan {
             !persistentField(field)) continue;
         String name = field.getSimpleName().toString();
         if (!namesIgnoringCase.add(name)) ambiguousNames.add(name);
-        if (offset < 0 || invalid(unit, declaration)) continue;
+        if (offset < 0 || invalid(unit, declaration) || usesUnresolvedImport(unit, declaration)) continue;
         long line = unit.getLineMap().getLineNumber(Math.max(offset, positions.getStartPosition(unit, declaration.getType())));
         fields.put(name, new Field(field, index, line));
       }
@@ -262,9 +297,15 @@ class JakartaFindScan {
       boolean fieldMapping = false;
       for (var member : entity.getEnclosedElements()) {
         if (annotation(member, JPA + "Access") != null) return false;
-        if (trees.getTree(member) instanceof MethodTree method && member.getKind() == ElementKind.METHOD &&
-            (hasJpaMapping(member) || invalidMethodHeader(unit, method))) return false;
-        if (member instanceof VariableElement field && persistentField(field) && hasJpaMapping(field))
+        if (trees.getTree(member) instanceof MethodTree method && member.getKind() == ElementKind.METHOD) {
+          if (hasJpaMapping(member)) return false;
+          String name = method.getName().toString();
+          if (method.getParameters().isEmpty() && (name.startsWith("get") || name.startsWith("is")) &&
+              method.getModifiers().getAnnotations().stream().anyMatch(annotation ->
+                  invalid(unit, annotation) || usesUnresolvedImport(unit, annotation))) return false;
+        }
+        if (member instanceof VariableElement field && persistentField(field) && hasJpaMapping(field) &&
+            trees.getTree(field) instanceof VariableTree declaration && !usesUnresolvedImport(unit, declaration.getModifiers()))
           fieldMapping = true;
       }
       return access != null || fieldMapping;
@@ -300,8 +341,33 @@ class JakartaFindScan {
       return annotation.getElementValues().values().stream().findFirst().map(AnnotationValue::getValue).orElse(null);
     }
 
-    boolean invalidImports(CompilationUnitTree unit) {
-      return unit.getImports().stream().anyMatch(importTree -> invalid(unit, importTree));
+    Object literalByValue(VariableElement parameter, AnnotationMirror annotation) {
+      if (!(trees.getTree(parameter, annotation) instanceof AnnotationTree source) ||
+          source.getArguments().size() != 1) return null;
+      var argument = source.getArguments().get(0);
+      var expression = argument instanceof AssignmentTree assignment ? assignment.getExpression() : argument;
+      return expression instanceof LiteralTree literal ? literal.getValue() : null;
+    }
+
+    ImportErrors importErrors(CompilationUnitTree unit) {
+      return imports.computeIfAbsent(unit, compilationUnit -> {
+        var names = new HashSet<String>();
+        for (var declaration : compilationUnit.getImports()) {
+          if (!invalid(compilationUnit, declaration)) continue;
+          if (!(declaration.getQualifiedIdentifier() instanceof MemberSelectTree reference) ||
+              reference.getIdentifier().contentEquals("*")) return new ImportErrors(Set.of(), true);
+          names.add(reference.getIdentifier().toString());
+        }
+        return new ImportErrors(names, false);
+      });
+    }
+
+    boolean usesUnresolvedImport(CompilationUnitTree unit, Tree signature) {
+      var unresolved = importErrors(unit).names();
+      if (unresolved.isEmpty()) return false;
+      var referenced = new HashSet<String>();
+      SIGNATURE_NAMES.scan(signature, referenced);
+      return !Collections.disjoint(unresolved, referenced);
     }
 
     boolean invalidClassHeader(CompilationUnitTree unit, ClassTree tree) {
@@ -312,13 +378,7 @@ class JakartaFindScan {
         long memberStart = positions.getStartPosition(unit, member);
         if (memberStart > start && memberStart < end) end = memberStart;
       }
-      return invalidRange(unit, start, end);
-    }
-
-    boolean invalidMethodHeader(CompilationUnitTree unit, MethodTree tree) {
-      var positions = trees.getSourcePositions();
-      long end = tree.getBody() == null ? positions.getEndPosition(unit, tree) : positions.getStartPosition(unit, tree.getBody());
-      return invalidRange(unit, positions.getStartPosition(unit, tree), end);
+      return invalidRange(unit, start, end) || usesUnresolvedImport(unit, tree);
     }
 
     boolean invalid(CompilationUnitTree unit, Tree tree) {

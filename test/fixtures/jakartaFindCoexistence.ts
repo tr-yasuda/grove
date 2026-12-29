@@ -37,3 +37,17 @@ import jakarta.persistence.Id;
   @Id private Long id;
 }
 `;
+
+export const enumeratedInvoice = relatedInvoice
+  .replace(
+    "import jakarta.persistence.Entity;",
+    `import jakarta.persistence.Entity;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;`,
+  )
+  .replace(
+    '  @Column(name = "invoice_no")',
+    `  enum Status { OPEN, PAID }
+  @Enumerated(EnumType.STRING) private Status status;
+  @Column(name = "invoice_no")`,
+  );
