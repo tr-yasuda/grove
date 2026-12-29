@@ -76,6 +76,11 @@ import type {
   DependencyTypeResult,
 } from "../editor/dependencyTypeContract.ts";
 import { flywaySqlApi } from "../flyway/api.ts";
+import { compareFlywayMigrations } from "../flyway/review.ts";
+import type {
+  FlywayReviewRequest,
+  FlywayReviewResult,
+} from "../flyway/reviewContract.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
 import {
   decodeEditorUtf8,
@@ -101,6 +106,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     text: new Map<string, ReadScan>(),
     angular: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
+    flyway: new Map<string, ReadScan>(),
   };
   async function ownedCwd(id: string, signal?: AbortSignal) {
     const { cwd, repo } = store.get(id);
@@ -163,7 +169,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       active.controller.abort();
   }
   async function editorScan<T>(
-    kind: "angular" | "next",
+    kind: "angular" | "next" | "flyway",
     id: string,
     requestId: string | undefined,
     read: (cwd: string, signal: AbortSignal) => Promise<T>,
@@ -182,6 +188,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     for (const active of activeScans.angular.values())
       active.controller.abort();
     for (const active of activeScans.next.values()) active.controller.abort();
+    for (const active of activeScans.flyway.values()) active.controller.abort();
   }
   async function shutdownEditorScans() {
     closingEditorScans = true;
@@ -195,6 +202,29 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...stashApi(ownedCwd),
     ...stagedReviewApi(queuedRead),
     ...kustomize.api,
+    compareFlywayMigrations: (
+      id: string,
+      request: FlywayReviewRequest,
+      requestId: string,
+    ) =>
+      editorScan("flyway", id, requestId, async (cwd, signal) => {
+        const verifyOwner = () =>
+          git.assertOwner(
+            cwd,
+            store.get(id).repo,
+            id.slice(0, 8),
+            undefined,
+            signal,
+          );
+        await verifyOwner();
+        return compareFlywayMigrations(cwd, request, signal, verifyOwner);
+      }).catch((error: unknown): FlywayReviewResult =>
+        error instanceof Error && error.name === "AbortError"
+          ? { kind: "cancelled" }
+          : { kind: "input", side: "worktree" },
+      ),
+    cancelFlywayMigrationReview: (id: string, requestId: string) =>
+      cancelScan("flyway", id, requestId),
     conflictPaths: (id: string) => queuedRead(id, conflictingPaths),
     conflictFile: (id: string, path: string) =>
       queuedRead(id, (cwd) => previewConflict(cwd, path)),
