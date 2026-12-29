@@ -208,7 +208,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - HTML の独自タグ名にカーソルを置いて **カスタム要素の登録を探す** と、作業ツリーの JavaScript や TypeScript にある登録箇所へ移動できます。[カスタム要素の登録を開く](docs/editor.md#カスタム要素の登録を開く)
 - HTML の `ng-controller` の名前にカーソルを置いて **AngularJS** を押すと、作業ツリーの登録候補を開けます。[AngularJS のコントローラー登録を開く](docs/editor.md#angularjs-のコントローラー登録を開く)
 - Thymeleaf の参照式から同じモジュール内の宣言行へ移動できます。[Thymeleaf のフラグメントを開く](docs/editor.md#thymeleaf-の参照からフラグメント宣言を開く)
-- CSS の編集中に **Stylelint で検査** を選ぶと、作業ツリーの設定で未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[Stylelint の実行条件](docs/editor.md#stylelint-で未保存の-css-を調べる)
+- CSS・PostCSS の編集中に **Stylelint で検査** を選ぶと、作業ツリーの設定で未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[Stylelint の実行条件](docs/editor.md#stylelint-で未保存の-css-を調べる)
 - シェルスクリプトの編集中に **ShellCheck で検査** を選ぶと、未保存の本文を検査し、**問題** から指摘の位置へ移動できます。[ShellCheck の準備と実行条件](docs/editor.md#shellcheck-で未保存のシェルスクリプトを調べる)
 - エディター上部の相対パスを押すと、[周辺のファイルを開けます](docs/editor.md#周辺のファイルを開く)。
 - **最近開いたファイル**から**最近の位置**を開くと、同じセッションで閲覧した行や保存した編集箇所へ戻れます。[記録される位置と再開方法](docs/editor.md#最近の閲覧位置や編集箇所へ戻る)を参照してください。

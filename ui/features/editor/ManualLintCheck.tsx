@@ -197,7 +197,9 @@ export function useManualLintCheck(
   const label = running ? tr(...stopNames) : tr(...startNames);
   const searchNames = running ? [...startNames, ...stopNames] : startNames;
   const Icon = running ? Square : Run;
-  const supported = isJshint ? /\.[cm]?js$/i.test(path) : /\.css$/i.test(path);
+  const supported = isJshint
+    ? /\.[cm]?js$/i.test(path)
+    : /\.(?:css|pcss|postcss)$/i.test(path);
   const toolbar = supported && (
     <FileAction terms={searchNames.join(" ")}>
       <button
