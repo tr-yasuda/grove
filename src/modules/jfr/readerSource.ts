@@ -20,6 +20,7 @@ class GroveJfrReader {
     private static final int MAX_SAMPLES = 100_000;
     private static final int MAX_FRAMES = 64;
     private static final int MAX_METHODS = 20_000;
+    private static final int MAX_STACKS = 20_000;
     private static final int MAX_SYMBOL_UTF16 = 512;
 
     private record Method(String type, String name, String descriptor) {}
@@ -61,6 +62,7 @@ class GroveJfrReader {
         }
         Map<EventType, Boolean> matchingLayouts = new IdentityHashMap<>();
         Map<Method, Integer> methods = new HashMap<>();
+        Map<String, Integer> stacks = new HashMap<>();
         int events = 0;
         int samples = 0;
         int dataLoss = 0;
@@ -80,6 +82,8 @@ class GroveJfrReader {
             var thread = event.getThread("sampledThread");
             var stack = event.getStackTrace();
             var frames = new StringBuilder();
+            String sampledClass = "";
+            int sampledLine = -1;
             boolean truncated = false;
             if (stack != null) {
                 int depth = 0;
@@ -101,12 +105,31 @@ class GroveJfrReader {
                         methods.put(symbol, id);
                         output.write("M\t" + symbol.type() + "." + symbol.name() + "\t" + symbol.descriptor() + "\n");
                     }
-                    if (depth++ > 0) frames.append(',');
+                    if (depth == 0) {
+                        sampledClass = Long.toUnsignedString(method.getType().getId());
+                        sampledLine = frame.getLineNumber();
+                    } else {
+                        frames.append(',');
+                    }
+                    depth++;
                     frames.append(id);
                 }
             }
+            String stackId = "";
+            if (!frames.isEmpty()) {
+                var frameList = frames.toString();
+                var id = stacks.get(frameList);
+                if (id == null) {
+                    if (stacks.size() == MAX_STACKS) System.exit(3);
+                    id = stacks.size();
+                    stacks.put(frameList, id);
+                    output.write("F\t" + frameList + "\n");
+                }
+                stackId = Integer.toString(id);
+            }
             output.write("S\t" + (thread == null ? "" : thread.getId()) + "\t" +
-                         (truncated ? "1" : "0") + "\t" + frames + "\n");
+                         (truncated ? "1" : "0") + "\t" + stackId + "\t" + sampledClass + "\t" +
+                         (sampledLine >= 0 ? Integer.toString(sampledLine) : "") + "\n");
         }
         output.write("E\t" + dataLoss + "\n");
     }
@@ -117,7 +140,7 @@ class GroveJfrReader {
         if (owner.isEmpty()) System.exit(4);
         owner.orElseThrow().onExit().thenRun(() -> Runtime.getRuntime().halt(4));
         try (var output = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))) {
-            output.write("GroveJfr/1\n");
+            output.write("GroveJfr/3\n");
             output.flush();
             try (var recording = new RecordingFile(Path.of(args[0]))) {
                 read(recording, output);

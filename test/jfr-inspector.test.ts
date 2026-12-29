@@ -96,6 +96,18 @@ test.skipIf(!realJfrAvailable || process.platform === "win32")(
       event.includes("GrooveProfileFixture.loop("),
     ).length;
     expect(recursiveSamples).toBeGreaterThan(10);
+    const sampledLines = new Map<number, number>();
+    for (const event of events) {
+      const firstFrame = /stackTrace = \[\s*([^\n]+)/.exec(event)?.[1];
+      const line = /^GrooveProfileFixture\.loop\(int\) line: (\d+)$/.exec(
+        firstFrame ?? "",
+      )?.[1];
+      if (line) {
+        const number = Number(line);
+        sampledLines.set(number, (sampledLines.get(number) ?? 0) + 1);
+      }
+    }
+    expect(sampledLines.size).toBeGreaterThan(0);
     const result: JfrResult = await request(
       "analyzeJfr",
       session.id,
@@ -111,6 +123,11 @@ test.skipIf(!realJfrAvailable || process.platform === "win32")(
         name: "GrooveProfileFixture.loop",
         descriptor: "(I)V",
         inclusive: recursiveSamples,
+        lines: expect.arrayContaining(
+          [...sampledLines].map(([line, samples]) =>
+            expect.objectContaining({ line, samples }),
+          ),
+        ),
       }),
     );
     for (const threadName of [
@@ -144,6 +161,164 @@ test.skipIf(!realJfrAvailable || process.platform === "win32")(
     });
   },
   60_000,
+);
+
+test.skipIf(!realJfrAvailable || process.platform === "win32")(
+  "実記録の同名クラスを区別し、行0と行番号なしのサンプルを保持する",
+  async (context) => {
+    const { root, session, request } = await fixture(context);
+    const name = "複数のクラスローダー.jfr";
+    const file = join(session.cwd, name);
+    recordJavaExecution(root, file, "loaders");
+    type RecordedFrame = {
+      lineNumber: number;
+      method: {
+        name: string;
+        type: { name: string; classLoader: { name: string } };
+      };
+    };
+    const oracle: {
+      recording: {
+        events: { values: { stackTrace?: { frames: RecordedFrame[] } } }[];
+      };
+    } = JSON.parse(
+      execFileSync(
+        "jfr",
+        ["print", "--json", "--events", "jdk.ExecutionSample", file],
+        {
+          encoding: "utf8",
+          timeout: 15_000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      ),
+    );
+    const byLoader = new Map<string, Map<number | null, number>>();
+    for (const { values } of oracle.recording.events) {
+      const frame = values.stackTrace?.frames[0];
+      if (
+        frame?.method.type.name !== "DuplicateTask" ||
+        frame.method.name !== "work"
+      )
+        continue;
+      const { name: loader } = frame.method.type.classLoader;
+      const lines = byLoader.get(loader) ?? new Map<number | null, number>();
+      const line = frame.lineNumber >= 0 ? frame.lineNumber : null;
+      lines.set(line, (lines.get(line) ?? 0) + 1);
+      byLoader.set(loader, lines);
+    }
+    expect([...byLoader.keys()].sort()).toEqual([
+      "synthetic-private-loader-first",
+      "synthetic-private-loader-second",
+      "synthetic-private-loader-with-zero-line",
+      "synthetic-private-loader-without-lines",
+    ]);
+    const firstLines = byLoader.get("synthetic-private-loader-first");
+    const secondLines = byLoader.get("synthetic-private-loader-second");
+    expect(
+      [...(firstLines?.keys() ?? [])].some(
+        (line) => line !== null && secondLines?.has(line),
+      ),
+      JSON.stringify(
+        [...byLoader].map(([loader, lines]) => [loader, [...lines]]),
+      ),
+    ).toBe(true);
+    const noLineInformation = byLoader.get(
+      "synthetic-private-loader-without-lines",
+    );
+    expect([...(noLineInformation?.keys() ?? [])]).toEqual([null]);
+    const zeroLineInformation = byLoader.get(
+      "synthetic-private-loader-with-zero-line",
+    );
+    expect(zeroLineInformation?.get(0)).toBeGreaterThan(0);
+    const result: JfrResult = await request(
+      "analyzeJfr",
+      session.id,
+      name,
+      randomUUID(),
+    );
+    expect(result.kind).toBe("analyzed");
+    if (result.kind !== "analyzed") return;
+    const method = result.profile.methods.find(
+      ({ name }) => name === "DuplicateTask.work",
+    );
+    if (!method) throw Error("採取したメソッドが結果にありません。");
+    const byClass = new Map<string, Map<number | null, number>>();
+    for (const { classId, line, samples } of method.lines) {
+      const lines = byClass.get(classId) ?? new Map<number | null, number>();
+      expect(lines.has(line)).toBe(false);
+      lines.set(line, samples);
+      byClass.set(classId, lines);
+    }
+    const distributions = (variant: Map<string, Map<number | null, number>>) =>
+      [...variant.values()]
+        .map((lines) =>
+          JSON.stringify(
+            [...lines.entries()].sort(([a], [b]) => (a ?? -1) - (b ?? -1)),
+          ),
+        )
+        .sort();
+    expect(distributions(byClass)).toEqual(distributions(byLoader));
+    expect(method.self).toBe(
+      method.lines.reduce((total, row) => total + row.samples, 0),
+    );
+    expect(JSON.stringify(result)).not.toContain("synthetic-private-loader");
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "52フレームを持つ10万件のサンプルを16 MiBの出力上限内で集計する",
+  async (context) => {
+    const { root, session, request } = await fixture(context);
+    const launcher = join(root, "bounded-jfr-reader");
+    const name = "長いスタック.jfr";
+    await writeFile(join(session.cwd, name), "FLR\0");
+    const samples = 100_000;
+    const frames = Array.from({ length: 52 }, () => "10").join(",");
+    const maxOutputBytes = 16 * 1024 * 1024;
+    expect(Buffer.byteLength(`S\t7\t0\t${frames}\n`) * samples).toBeLessThan(
+      maxOutputBytes,
+    );
+    expect(
+      Buffer.byteLength(`S\t7\t0\t${frames}\t12345\t17\n`) * samples,
+    ).toBeGreaterThan(maxOutputBytes);
+    const methods = Array.from(
+      { length: 11 },
+      (_value, id) => `M\tTask.work${id}\t()V\n`,
+    ).join("");
+    const declarations = `GroveJfr/3\n${methods}F\t${frames}\n`;
+    const sample = "S\t7\t0\t0\t12345\t17\n";
+    await writeFile(
+      launcher,
+      `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(declarations)} + ${JSON.stringify(sample)}.repeat(${samples}) + ${JSON.stringify("E\t0\n")});\n`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("GROVE_JFR_JAVA", launcher);
+    const result: JfrResult = await request(
+      "analyzeJfr",
+      session.id,
+      name,
+      randomUUID(),
+    );
+    expect(result).toMatchObject({
+      kind: "analyzed",
+      profile: {
+        samples,
+        pathCount: 1,
+        paths: [{ samples, thread: "7", truncated: false }],
+        threads: [{ thread: "7", samples }],
+      },
+    });
+    if (result.kind !== "analyzed") return;
+    expect(result.profile.paths[0].frames).toHaveLength(52);
+    expect(result.profile.methods[0]).toEqual({
+      name: "Task.work10",
+      descriptor: "()V",
+      self: samples,
+      inclusive: samples,
+      lines: [{ classId: "12345", line: 17, samples }],
+    });
+  },
 );
 
 test.skipIf(!realJfrAvailable || process.platform === "win32")(
@@ -359,7 +534,7 @@ test.skipIf(process.platform === "win32")(
     await writeFile(recording, "FLR\0test");
     await writeFile(
       launcher,
-      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t2");\n`,
+      `#!${process.execPath}\nconsole.log("GroveJfr/3\\nE\\t2");\n`,
       { mode: 0o700 },
     );
     vi.stubEnv("GROVE_JFR_JAVA", launcher);
@@ -409,7 +584,7 @@ test.skipIf(process.platform === "win32")(
     const projectExecutable = join(session.cwd, "java");
     await writeFile(
       projectExecutable,
-      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t0");\n`,
+      `#!${process.execPath}\nconsole.log("GroveJfr/3\\nE\\t0");\n`,
       { mode: 0o700 },
     );
     const linkedJdk = join(root, "java-link");
@@ -423,7 +598,7 @@ test.skipIf(process.platform === "win32")(
     const launcher = join(root, "jdk-launcher");
     await writeFile(
       launcher,
-      `#!${process.execPath}\nconsole.log("GroveJfr/1\\nE\\t0");\n`,
+      `#!${process.execPath}\nconsole.log("GroveJfr/3\\nE\\t0");\n`,
       { mode: 0o700 },
     );
     vi.stubEnv("GROVE_JFR_JAVA", launcher);
@@ -463,15 +638,15 @@ test.skipIf(process.platform === "win32")(
       ["process.exitCode = 2;", "invalid"],
       ["process.exitCode = 3;", "limit"],
       ["process.exitCode = 1;", "jdkUnavailable"],
-      ['console.log("GroveJfr/1\\nE\\t0"); process.exitCode = 1;', "failed"],
-      ['console.log("GroveJfr/1\\nS\\t1\\t0\\t");', "failed"],
+      ['console.log("GroveJfr/3\\nE\\t0"); process.exitCode = 1;', "failed"],
+      ['console.log("GroveJfr/3\\nS\\t1\\t0\\t");', "failed"],
       ["process.stdout.write(Buffer.from([0xc0, 0x80]));", "failed"],
       [
         `process.stderr.write("x".repeat(16 * 1024 * 1024 + 1)); ${waitForTermination}`,
         "limit",
       ],
       [
-        'process.stdout.write("GroveJfr/1\\n" + "S\\t\\t0\\t\\n".repeat(100_001) + "E\\t0\\n");',
+        'process.stdout.write("GroveJfr/3\\n" + "S\\t\\t0\\t\\t\\t\\n".repeat(100_001) + "E\\t0\\n");',
         "limit",
       ],
     ] as const) {

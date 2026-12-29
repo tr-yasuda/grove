@@ -5,6 +5,7 @@ import type {
 } from "../../../src/modules/jfr/profile.ts";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
+import { JfrComparison } from "./JfrComparison.tsx";
 import { JfrResults } from "./JfrResults.tsx";
 
 const failureMessages: Record<JfrFailure, [string, string]> = {
@@ -14,8 +15,8 @@ const failureMessages: Record<JfrFailure, [string, string]> = {
   ],
   cancelled: ["分析を中断しました。", "Analysis cancelled."],
   changed: [
-    "作業ツリー内の通常ファイルを読み取れませんでした。記録の書き出しを完了して開き直してください。",
-    "Could not read a regular file in the worktree. Finish writing the recording and reopen it.",
+    "JFR ファイルを開けませんでした。書き出し済みの .jfr ファイルが保存先にあることを確認して開き直してください。シンボリックリンクやハードリンクの場合は、記録をコピーして開いてください。",
+    "Could not open the JFR file. Check that the completed .jfr file is still at its saved location, then reopen it. For a symbolic or hard link, make and open a copy of the recording.",
   ],
   invalid: [
     "JFR 記録を読み取れませんでした。破損していない記録と、記録形式に対応する JDK を確認してください。",
@@ -43,6 +44,14 @@ const failureMessages: Record<JfrFailure, [string, string]> = {
   ],
 };
 
+type AnalyzedRecording = Extract<JfrResult, { kind: "analyzed" }>;
+type AnalysisTarget = "baseline" | "comparison";
+type AnalysisRequest = {
+  id: string;
+  target: AnalysisTarget;
+  stopping: boolean;
+};
+
 export default function JfrInspector({
   session,
   path,
@@ -52,50 +61,79 @@ export default function JfrInspector({
   path?: string;
   onOpened?: () => void;
 }) {
-  const [state, setState] = useState<
-    JfrResult | { kind: "idle" | "running" | "stopping" }
-  >({ kind: "idle" });
-  const pending = useRef<string>(undefined);
+  const [baseline, setBaseline] = useState<AnalyzedRecording>();
+  const [comparison, setComparison] = useState<
+    AnalyzedRecording & { requestId: string }
+  >();
+  const [failure, setFailure] = useState<JfrFailure>();
+  const [active, setActive] = useState<AnalysisRequest>();
+  const pending = useRef<AnalysisRequest>(undefined);
+  const chooseComparison = useRef<HTMLButtonElement>(null);
   useLayoutEffect(
     () => () => {
       const previous = pending.current;
       pending.current = undefined;
-      if (previous)
-        void call("cancelJfrAnalysis", session, previous).catch(() => {});
+      if (previous && !previous.stopping)
+        void call("cancelJfrAnalysis", session, previous.id).catch(() => {});
     },
-    [session, path],
+    [session],
   );
 
-  async function analyze() {
+  async function analyze(target: AnalysisTarget) {
     const request = pending.current;
     if (request) {
-      if (state.kind === "stopping") return;
-      setState({ kind: "stopping" });
-      await call("cancelJfrAnalysis", session, request).catch(() => {});
+      if (request.target !== target || request.stopping) return;
+      const stopping = { ...request, stopping: true };
+      pending.current = stopping;
+      setActive(stopping);
+      await call("cancelJfrAnalysis", session, request.id).catch(() => {});
       return;
     }
-    const next = crypto.randomUUID();
+    const next = { id: crypto.randomUUID(), target, stopping: false };
     pending.current = next;
-    setState({ kind: "running" });
+    setActive(next);
+    setFailure(undefined);
+    if (target === "baseline") {
+      setBaseline(undefined);
+      setComparison(undefined);
+    }
+
     const result = await (
-      path
-        ? call("analyzeJfr", session, path, next)
-        : call("chooseJfr", session, next)
+      target === "baseline" && path
+        ? call("analyzeJfr", session, path, next.id)
+        : call("chooseJfr", session, next.id)
     ).catch((): JfrResult => ({ kind: "failed" }));
-    if (pending.current !== next) return;
+    const completed = pending.current;
+    if (completed?.id !== next.id) return;
     pending.current = undefined;
-    setState(result);
-    if (result.kind === "analyzed") onOpened?.();
+    setActive(undefined);
+    if (completed.stopping) setFailure("cancelled");
+    else if (result.kind !== "analyzed") setFailure(result.kind);
+    else if (target === "comparison")
+      setComparison({ ...result, requestId: next.id });
+    else {
+      setBaseline(result);
+      onOpened?.();
+    }
   }
 
-  const running = state.kind === "running" || state.kind === "stopping";
-  const failure =
-    state.kind !== "idle" &&
-    state.kind !== "running" &&
-    state.kind !== "stopping" &&
-    state.kind !== "analyzed"
-      ? tr(...failureMessages[state.kind])
-      : undefined;
+  function leaveComparison() {
+    setComparison(undefined);
+    setFailure(undefined);
+    if (pending.current?.target === "comparison") void analyze("comparison");
+    chooseComparison.current?.focus();
+  }
+
+  const previousComparison = comparison
+    ? tr(
+        " 前回の比較結果を表示しています。",
+        " The previous comparison is still displayed.",
+      )
+    : "";
+  const failureText = failure
+    ? tr(...failureMessages[failure]) + previousComparison
+    : undefined;
+
   return (
     <section
       aria-label={tr("JFR プロファイル", "JFR profile")}
@@ -105,20 +143,36 @@ export default function JfrInspector({
         <h2 className="text-base font-semibold">
           {tr("JFR プロファイル", "JFR profile")}
         </h2>
-        <button
-          type="button"
-          className="primary px-3"
-          aria-disabled={state.kind === "stopping" || undefined}
-          onClick={() => void analyze()}
-        >
-          {running
-            ? tr("分析を中断", "Cancel analysis")
-            : !path
-              ? tr("記録を選んで分析", "Choose recording")
-              : state.kind === "analyzed"
-                ? tr("再分析する", "Analyze again")
-                : tr("分析する", "Analyze")}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="primary px-3"
+            aria-disabled={
+              active?.target === "comparison" || active?.stopping || undefined
+            }
+            onClick={() => void analyze("baseline")}
+          >
+            {active?.target === "baseline"
+              ? tr("分析を中断", "Cancel analysis")
+              : !path
+                ? tr("記録を選んで分析", "Choose recording")
+                : baseline
+                  ? tr("再分析する", "Analyze again")
+                  : tr("分析する", "Analyze")}
+          </button>
+          {baseline && (
+            <button
+              ref={chooseComparison}
+              type="button"
+              aria-disabled={active?.stopping || undefined}
+              onClick={() => void analyze("comparison")}
+            >
+              {active?.target === "comparison"
+                ? tr("比較の分析を中断", "Cancel comparison analysis")
+                : tr("比較する記録を選ぶ", "Choose recording to compare")}
+            </button>
+          )}
+        </div>
       </header>
       <p className="mt-3 max-w-2xl text-[#a4b4aa]">
         {path
@@ -131,35 +185,50 @@ export default function JfrInspector({
               "Choose a finished recording from a trusted source. Keep recordings you want out of Git outside the worktree or in a location Git ignores.",
             )}
       </p>
-      {running && (
+      {active && (
         <output className="mt-3 block text-[#a4b4aa]">
-          {state.kind === "stopping"
+          {active.stopping
             ? tr("分析を中断しています…", "Cancelling analysis…")
             : tr(
                 "実行サンプルを読み取っています…",
                 "Reading execution samples…",
               )}
+          {previousComparison}
         </output>
       )}
-      {failure &&
-        (state.kind === "cancelled" ? (
+      {failureText &&
+        (failure === "cancelled" ? (
           <output className="mt-3 block max-w-2xl text-[#a4b4aa]">
-            {failure}
+            {failureText}
           </output>
         ) : (
           <p role="alert" className="mt-3 max-w-2xl text-[#d8c4a4]">
-            {failure}
+            {failureText}
           </p>
         ))}
-      {state.kind === "analyzed" && (
-        <>
-          {state.recordingName && (
+      {baseline && (
+        <div hidden={Boolean(comparison)}>
+          {baseline.recordingName && (
             <p className="mt-2 font-mono text-xs wrap-anywhere">
-              {state.recordingName}
+              {baseline.recordingName}
             </p>
           )}
-          <JfrResults profile={state.profile} />
-        </>
+          <JfrResults profile={baseline.profile} />
+        </div>
+      )}
+      {baseline && comparison && (
+        <JfrComparison
+          key={comparison.requestId}
+          baseline={{
+            name: baseline.recordingName ?? path ?? "",
+            profile: baseline.profile,
+          }}
+          comparison={{
+            name: comparison.recordingName ?? "",
+            profile: comparison.profile,
+          }}
+          onBack={leaveComparison}
+        />
       )}
     </section>
   );
