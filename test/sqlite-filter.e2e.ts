@@ -116,7 +116,11 @@ async function checkPendingFilter(
     window.addEventListener("release-filter-reply", () => {
       deliver?.();
       deliver = undefined;
-      delete document.documentElement.dataset.filterReplyHeld;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          delete document.documentElement.dataset.filterReplyHeld;
+        });
+      });
     });
   });
 
@@ -127,13 +131,13 @@ async function checkPendingFilter(
     exact: true,
   });
   const rows = preview.getByRole("region", { name: "テーブルの行" });
-  const resume = () =>
-    page.evaluate(async () => {
-      window.dispatchEvent(new Event("release-filter-reply"));
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      });
-    });
+  const heldReply = page.locator("html[data-filter-reply-held]");
+  const resume = async () => {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("release-filter-reply")),
+    );
+    await heldReply.waitFor({ state: "detached" });
+  };
   const hold = async () => {
     await preview.getByText("行を絞り込む", { exact: true }).press("Enter");
     await preview
@@ -149,7 +153,7 @@ async function checkPendingFilter(
     await preview
       .getByRole("button", { name: "絞り込む", exact: true })
       .press("Enter");
-    await page.locator("html[data-filter-reply-held]").waitFor();
+    await heldReply.waitFor();
     await preview.getByText("絞り込み中…", { exact: true }).waitFor();
     assert.equal(await rows.count(), 0);
     assert.equal(
