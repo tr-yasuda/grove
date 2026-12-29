@@ -141,7 +141,7 @@ async function readSources(
     return collectJpaSources(
       cwd,
       { path, directory, mainJavaOnly: true },
-      purpose === "hierarchy" ? purpose : "java",
+      purpose === "hierarchy" ? "scopedJava" : "java",
       signal,
     );
   });

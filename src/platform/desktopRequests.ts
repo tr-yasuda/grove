@@ -534,6 +534,14 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  searchHqlDeclarations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath.refine((path) => path.endsWith(".java")),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+    }),
+  ]),
   searchJakartaFindFields: z.tuple([
     sessionId,
     z.uuid(),
@@ -748,6 +756,7 @@ const requestSchemas = {
                 "springBeans",
                 "jakartaFind",
                 "hierarchy",
+                "hql",
               ])
               .optional(),
           })

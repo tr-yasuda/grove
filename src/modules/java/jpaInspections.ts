@@ -1,5 +1,6 @@
 import type { Store } from "../../store.ts";
 import { assertOwner } from "../git/worktrees.ts";
+import { searchHqlProject } from "./hqlProject.ts";
 import { searchJakartaFind } from "./jakartaFindProject.ts";
 import { searchJpaProject } from "./jpaProject.ts";
 import type { JpaProjectRequest } from "./jpaSources.ts";
@@ -38,6 +39,11 @@ export class JpaInspections {
       requestId: string,
       query: JpaProjectRequest & { source: string },
     ) => this.inspectProject(session, requestId, query, searchSpringRepository),
+    searchHqlDeclarations: (
+      session: string,
+      requestId: string,
+      query: { path: string; source: string },
+    ) => this.inspectProject(session, requestId, query, searchHqlProject, true),
     searchJakartaFindFields: (
       session: string,
       requestId: string,
@@ -57,14 +63,19 @@ export class JpaInspections {
       query: Query,
       signal: AbortSignal,
       verifyOwnership: () => Promise<void>,
+      session: string,
     ) => Promise<Result>,
+    activeOnly = false,
   ) {
     return this.inspect(requestId, async (signal) => {
-      const { cwd, repo } = this.store.get(session);
+      const { cwd, repo, archived } = this.store.get(session);
+      if (activeOnly && archived) return { kind: "cancelled" } as const;
       const verifyOwnership = () =>
         assertOwner(cwd, repo, undefined, undefined, signal);
-      const result = await search(cwd, query, signal, verifyOwnership);
+      const result = await search(cwd, query, signal, verifyOwnership, session);
       await verifyOwnership();
+      if (activeOnly && this.store.get(session).archived)
+        return { kind: "cancelled" } as const;
       return result;
     });
   }

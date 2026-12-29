@@ -20,7 +20,13 @@ export type JavaSourceSnapshot = {
   path: string;
   directory?: string;
   version: string;
-  purpose?: "kafkaTopics" | "cdi" | "springBeans" | "jakartaFind" | "hierarchy";
+  purpose?:
+    | "kafkaTopics"
+    | "cdi"
+    | "springBeans"
+    | "jakartaFind"
+    | "hql"
+    | "hierarchy";
 };
 
 export type JpaSource = {
@@ -30,7 +36,7 @@ export type JpaSource = {
   version: string;
 };
 
-type SourceMode = "jpa" | "java" | "cdi" | "hierarchy";
+type SourceMode = "jpa" | "java" | "cdi" | "scopedJava";
 
 type ProjectSources =
   | { kind: "sources"; sources: JpaSource[]; skipped: number }
@@ -59,7 +65,7 @@ async function listProjectSourcePaths(
       return undefined;
   }
   const scope = directory ? ["--", `${directory}/`] : [];
-  const hierarchy = mode === "hierarchy";
+  const recheckScope = mode === "scopedJava";
   const entries = nulFields(
     await git(
       cwd,
@@ -68,7 +74,7 @@ async function listProjectSourcePaths(
         "--cached",
         "--others",
         "--exclude-standard",
-        ...(hierarchy ? ["--deleted", "-t"] : ["--deduplicate"]),
+        ...(recheckScope ? ["--deleted", "-t"] : ["--deduplicate"]),
         "-z",
         ...scope,
       ],
@@ -78,16 +84,16 @@ async function listProjectSourcePaths(
     ),
   );
   const files = new Set(
-    hierarchy ? entries.map((entry) => entry.slice(2)) : entries,
+    recheckScope ? entries.map((entry) => entry.slice(2)) : entries,
   );
-  if (hierarchy) {
+  if (recheckScope) {
     for (const entry of entries) {
       if (entry.startsWith("R ")) files.delete(entry.slice(2));
     }
   }
   if (
     (!directory || activePath.startsWith(`${directory}/`)) &&
-    (!hierarchy ||
+    (!recheckScope ||
       files.has(activePath) ||
       (await lstat(resolve(cwd, activePath)).catch(() => undefined))?.isFile())
   )
@@ -97,7 +103,7 @@ async function listProjectSourcePaths(
     return (
       !/^module-info\.java$/i.test(name) &&
       (mode === "cdi" ||
-        mode === "hierarchy" ||
+        mode === "scopedJava" ||
         !/^package-info\.java$/i.test(name)) &&
       (mode === "jpa" || /\.java$/i.test(name)) &&
       (!mainJavaOnly ||
@@ -107,7 +113,7 @@ async function listProjectSourcePaths(
   });
   if (
     mode !== "jpa" &&
-    !hierarchy &&
+    !recheckScope &&
     filePaths.length > MAX_PROJECT_SOURCE_FILES
   ) {
     const deleted = new Set(
@@ -126,7 +132,7 @@ async function listProjectSourcePaths(
         (path === activePath && source !== undefined) || !deleted.has(path),
     );
   }
-  if (hierarchy && filePaths.length <= MAX_PROJECT_SOURCE_FILES) {
+  if (recheckScope && filePaths.length <= MAX_PROJECT_SOURCE_FILES) {
     const candidates = new Set(filePaths);
     for (const entry of entries) {
       if (!entry.startsWith("S ")) continue;
@@ -229,11 +235,9 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
-  const sessionBound = purpose === "springBeans" || purpose === "hierarchy";
-  if (
-    purpose === "hierarchy" &&
-    (!directory || directory !== mainJavaRoot(path))
-  )
+  const recheckScope = purpose === "hql" || purpose === "hierarchy";
+  const sessionBound = purpose === "springBeans" || recheckScope;
+  if (recheckScope && (!directory || directory !== mainJavaRoot(path)))
     return false;
   const request = {
     path,
@@ -243,7 +247,7 @@ export async function verifyJavaSourceSnapshot(
   const snapshot = await collectJpaSources(
     cwd,
     request,
-    purpose === "cdi" || purpose === "hierarchy" ? purpose : "java",
+    recheckScope ? "scopedJava" : purpose === "cdi" ? "cdi" : "java",
   );
   if (
     snapshot.kind !== "sources" ||
@@ -254,13 +258,20 @@ export async function verifyJavaSourceSnapshot(
     ) !== version
   )
     return false;
-  if (purpose !== "hierarchy") return true;
-  // A Java source can be added between ls-files and the last file read.
-  const currentPaths = await listProjectSourcePaths(cwd, request, "hierarchy");
+  if (!recheckScope) return true;
+  // 先に読んだファイルが別の候補の読み取り中に書き換わっても、パス一覧は変わらない。
+  const current = await collectJpaSources(cwd, request, "scopedJava");
+  if (
+    current.kind !== "sources" ||
+    current.skipped !== 0 ||
+    javaSourceSnapshotVersion(current.sources, session) !== version
+  )
+    return false;
+  const currentPaths = await listProjectSourcePaths(cwd, request, "scopedJava");
   return (
-    currentPaths?.length === snapshot.sources.length &&
+    currentPaths?.length === current.sources.length &&
     currentPaths.every(
-      (filePath, index) => filePath === snapshot.sources[index].path,
+      (filePath, index) => filePath === current.sources[index].path,
     )
   );
 }
