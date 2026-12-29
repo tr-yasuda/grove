@@ -435,6 +435,11 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       crypto.randomUUID(),
       { path: "../CustomerRepository.java", source: "" },
     ],
+    searchHqlDeclarations: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "../BookQueries.java", source: "" },
+    ],
     searchJakartaFindFields: [
       sessionId,
       crypto.randomUUID(),
@@ -804,6 +809,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     springBeanCandidates: invalidPath,
+    searchHqlDeclarations: invalidPath,
     searchJakartaFindFields: invalidPath,
     searchCdiInjection: invalidPath,
     prepareStylelint: invalidPath,

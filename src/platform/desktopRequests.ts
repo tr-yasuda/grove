@@ -527,6 +527,14 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  searchHqlDeclarations: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.strictObject({
+      path: checkoutPath.refine((path) => path.endsWith(".java")),
+      source: z.string().max(MAX_JPA_SOURCE_BYTES),
+    }),
+  ]),
   searchJakartaFindFields: z.tuple([
     sessionId,
     z.uuid(),
@@ -730,7 +738,7 @@ const requestSchemas = {
             directory: checkoutPath.optional(),
             version: fileVersion,
             purpose: z
-              .enum(["kafkaTopics", "cdi", "springBeans", "jakartaFind"])
+              .enum(["kafkaTopics", "cdi", "springBeans", "jakartaFind", "hql"])
               .optional(),
           })
           .optional(),

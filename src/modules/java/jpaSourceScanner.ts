@@ -1,6 +1,7 @@
+import { hqlJavaScan } from "./hqlJavaScan.ts";
 import { javaFieldPosition } from "./javaFieldPosition.ts";
 
-export const jakartaFindScanner = String.raw`
+export const jpaSourceScanner = String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
 import java.net.URI;
@@ -12,7 +13,7 @@ import javax.lang.model.type.*;
 import javax.lang.model.util.*;
 import javax.tools.*;
 
-class JakartaFindScan {
+class JpaSourceScan {
   static final String DATA = "jakarta.data.repository.";
   static final String JPA = "jakarta.persistence.";
   static final int MAX_ERRORS = 2048;
@@ -73,6 +74,7 @@ class JakartaFindScan {
 
   public static void main(String[] args) throws Exception {
     int active = Integer.parseInt(args[0]);
+    boolean hql = args[1].equals("hql");
     var names = Files.readAllLines(Path.of("Sources.txt"));
     var inputs = new ArrayList<JavaFileObject>();
     var indices = new HashMap<URI, Integer>();
@@ -85,7 +87,9 @@ class JakartaFindScan {
       inputs.add(source);
       indices.put(source.toUri(), index);
     }
-    for (var definition : API.entrySet()) {
+    var definitions = new HashMap<>(API);
+    if (hql) definitions.putAll(HqlJavaScan.API);
+    for (var definition : definitions.entrySet()) {
       String qualified = definition.getKey();
       inputs.add(source(apiPath(qualified), "package " + qualified.substring(0, qualified.lastIndexOf('.')) +
           "; import java.lang.annotation.*; " + definition.getValue()));
@@ -95,13 +99,14 @@ class JakartaFindScan {
     try (var files = compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
       files.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
       files.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
-      var task = (JavacTask) compiler.getTask(null, files, diagnostics,
-          List.of("-proc:none", "-Xmaxerrs", Integer.toString(MAX_ERRORS)), null, inputs);
+      var options = new ArrayList<>(List.of("-proc:none", "-Xmaxerrs", Integer.toString(MAX_ERRORS)));
+      if (hql) options.add("-XDallowStringFolding=false");
+      var task = (JavacTask) compiler.getTask(null, files, diagnostics, options, null, inputs);
       var units = task.parse();
       var syntaxErrors = errors(diagnostics);
       if (!syntaxErrors.isEmpty()) {
         System.out.println(syntaxErrors.stream().anyMatch(error -> error.getSource() != null &&
-            Objects.equals(indices.get(error.getSource().toUri()), active)) ? "syntax" : "jakartaFindIncomplete");
+            Objects.equals(indices.get(error.getSource().toUri()), active)) ? "syntax" : hql ? "hqlIncomplete" : "jakartaFindIncomplete");
         return;
       }
       var trees = Trees.instance(task);
@@ -109,13 +114,17 @@ class JakartaFindScan {
       var errors = errors(diagnostics);
       if (errors.size() >= MAX_ERRORS || errors.stream().anyMatch(error -> error.getSource() == null ||
           error.getCode().equals("compiler.err.duplicate.class"))) {
-        System.out.println("unresolved");
+        System.out.println(hql ? "hqlIncomplete" : "unresolved");
         return;
       }
       var errorPositions = new HashMap<URI, List<Long>>();
       for (var error : errors)
         errorPositions.computeIfAbsent(error.getSource().toUri(), unused -> new ArrayList<>()).add(error.getPosition());
       var scanner = new Scanner(trees, task.getElements(), task.getTypes(), indices, projectSources, errorPositions);
+      if (hql) {
+        HqlJavaScan.print(units, active, scanner);
+        return;
+      }
       for (var unit : units) {
         if (Objects.equals(indices.get(unit.getSourceFile().toUri()), active)) {
           scanner.scan(unit, null);
@@ -249,9 +258,7 @@ class JakartaFindScan {
       if (entityPath == null || !(entityPath.getLeaf() instanceof ClassTree entityTree)) return Map.of();
       var unit = entityPath.getCompilationUnit();
       var index = indices.get(unit.getSourceFile().toUri());
-      if (index == null || importErrors(unit).wildcard() || !fieldAccess(entity, unit)) return Map.of();
-      for (var path = entityPath; path != null && path.getLeaf() instanceof ClassTree enclosing; path = path.getParentPath())
-        if (invalidClassHeader(unit, enclosing)) return Map.of();
+      if (index == null || !canInspectDirectAttributes(entity, entityPath) || !fieldAccess(entity, unit)) return Map.of();
 
       var fields = new HashMap<String, Field>();
       var namesIgnoringCase = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
@@ -288,9 +295,17 @@ class JakartaFindScan {
       return annotation(type, JPA + "Entity") == null ? null : type;
     }
 
-    boolean fieldAccess(TypeElement entity, CompilationUnitTree unit) {
-      if (entity.getKind() != ElementKind.CLASS || !entity.getTypeParameters().isEmpty() ||
+    boolean canInspectDirectAttributes(TypeElement entity, TreePath entityPath) {
+      var unit = entityPath.getCompilationUnit();
+      if (importErrors(unit).wildcard() || entity.getKind() != ElementKind.CLASS ||
+          !entity.getTypeParameters().isEmpty() ||
           !types.isSameType(entity.getSuperclass(), elements.getTypeElement("java.lang.Object").asType())) return false;
+      for (var path = entityPath; path != null && path.getLeaf() instanceof ClassTree enclosing; path = path.getParentPath())
+        if (invalidClassHeader(unit, enclosing)) return false;
+      return true;
+    }
+
+    boolean fieldAccess(TypeElement entity, CompilationUnitTree unit) {
       var access = annotation(entity, JPA + "Access");
       if (access != null && (!(value(access) instanceof VariableElement mode) ||
           !mode.getSimpleName().contentEquals("FIELD"))) return false;
@@ -328,13 +343,15 @@ class JakartaFindScan {
 
     AnnotationMirror annotation(Element element, String qualified) {
       for (var annotation : element.getAnnotationMirrors()) {
-        var annotationType = (TypeElement) annotation.getAnnotationType().asElement();
-        if (!annotationType.getQualifiedName().contentEquals(qualified)) continue;
-        var path = trees.getPath(annotationType);
-        if (path != null && path.getCompilationUnit().getSourceFile().toUri().getPath().equals(apiPath(qualified)))
-          return annotation;
+        if (isApiAnnotation(annotation.getAnnotationType().asElement(), qualified)) return annotation;
       }
       return null;
+    }
+
+    boolean isApiAnnotation(Element element, String qualified) {
+      if (!(element instanceof TypeElement type) || !type.getQualifiedName().contentEquals(qualified)) return false;
+      var path = trees.getPath(type);
+      return path != null && path.getCompilationUnit().getSourceFile().toUri().getPath().equals(apiPath(qualified));
     }
 
     Object value(AnnotationMirror annotation) {
@@ -352,13 +369,14 @@ class JakartaFindScan {
     ImportErrors importErrors(CompilationUnitTree unit) {
       return imports.computeIfAbsent(unit, compilationUnit -> {
         var names = new HashSet<String>();
+        boolean wildcard = false;
         for (var declaration : compilationUnit.getImports()) {
           if (!invalid(compilationUnit, declaration)) continue;
           if (!(declaration.getQualifiedIdentifier() instanceof MemberSelectTree reference) ||
-              reference.getIdentifier().contentEquals("*")) return new ImportErrors(Set.of(), true);
-          names.add(reference.getIdentifier().toString());
+              reference.getIdentifier().contentEquals("*")) wildcard = true;
+          else names.add(reference.getIdentifier().toString());
         }
-        return new ImportErrors(names, false);
+        return new ImportErrors(names, wildcard);
       });
     }
 
@@ -398,4 +416,5 @@ class JakartaFindScan {
   }
 }
 ${javaFieldPosition}
+${hqlJavaScan}
 `;

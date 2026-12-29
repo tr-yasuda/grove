@@ -1,3 +1,4 @@
+import { HqlDeclarationMatches } from "./HqlDeclarationMatches.tsx";
 import { JakartaFindMatches } from "./JakartaFindMatches.tsx";
 import { restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
@@ -32,13 +33,14 @@ type Request = {
   version: number;
   pending?: string;
   navigation?: AbortController;
-  mode: "file" | "project" | "repository" | "jakartaFind";
+  mode: "file" | "project" | "repository" | "jakartaFind" | "hql";
 };
 type State =
   | Awaited<ReturnType<typeof call<"jpaDeclarations">>>
   | Awaited<ReturnType<typeof call<"searchJpaDeclarations">>>
   | Awaited<ReturnType<typeof call<"searchJpaRepositoryProperties">>>
   | Awaited<ReturnType<typeof call<"searchJakartaFindFields">>>
+  | Awaited<ReturnType<typeof call<"searchHqlDeclarations">>>
   | { kind: "idle" | "loading" | "failed" };
 
 export function useJpaDeclarations(
@@ -53,7 +55,7 @@ export function useJpaDeclarations(
   const [directory, setDirectory] = useState("");
   const [query, setQuery] = useState("");
   const [failure, setFailure] = useState("");
-  const [openingRepositoryLink, setOpeningRepositoryLink] = useState(false);
+  const [openingScopedLink, setOpeningScopedLink] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const current = useRef<Request>(undefined);
@@ -67,7 +69,7 @@ export function useJpaDeclarations(
     const request = current.current;
     current.current = undefined;
     request?.navigation?.abort();
-    if (request?.navigation) setOpeningRepositoryLink(false);
+    if (request?.navigation) setOpeningScopedLink(false);
     if (request?.pending)
       void call("cancelJpaInspection", request.pending).catch(() => {});
   }, []);
@@ -131,24 +133,31 @@ export function useJpaDeclarations(
     try {
       const scope = directory.replace(/([^/])\/+$/, "$1") || undefined;
       let result;
-      if (mode === "repository" || mode === "jakartaFind") {
+      if (mode === "repository" || mode === "jakartaFind" || mode === "hql") {
         const buffer = model.getValue(undefined, true);
         // Monaco normalizes mixed line endings, but navigation checks the saved bytes.
         const matchesSaved =
           buffer === savedSource ||
           buffer === savedSource.replace(/\r\n?|\n/g, model.getEOL());
         const source = matchesSaved ? savedSource : buffer;
-        result =
-          mode === "repository"
-            ? await call("searchJpaRepositoryProperties", session, pending, {
-                path,
-                source,
-                directory: scope,
-              })
-            : await call("searchJakartaFindFields", session, pending, {
-                path,
-                source,
-              });
+        if (mode === "repository") {
+          result = await call(
+            "searchJpaRepositoryProperties",
+            session,
+            pending,
+            {
+              path,
+              source,
+              directory: scope,
+            },
+          );
+        } else {
+          const operation =
+            mode === "hql"
+              ? "searchHqlDeclarations"
+              : "searchJakartaFindFields";
+          result = await call(operation, session, pending, { path, source });
+        }
       } else if (mode === "project") {
         result = await call("searchJpaDeclarations", session, pending, {
           path,
@@ -191,7 +200,7 @@ export function useJpaDeclarations(
     if (location && (location.path !== path || javaSnapshot)) {
       const controller = new AbortController();
       request.navigation = controller;
-      if (javaSnapshot) setOpeningRepositoryLink(true);
+      if (javaSnapshot) setOpeningScopedLink(true);
       try {
         await openLocation(
           {
@@ -219,7 +228,7 @@ export function useJpaDeclarations(
       } finally {
         if (request.navigation === controller) request.navigation = undefined;
         if (javaSnapshot && current.current === request)
-          setOpeningRepositoryLink(false);
+          setOpeningScopedLink(false);
       }
       return;
     }
@@ -327,6 +336,18 @@ export function useJpaDeclarations(
             <button
               type="button"
               className={editorAction}
+              onClick={() => void inspect("hql")}
+            >
+              {tr(
+                "名前付き HQL の宣言先を調べる",
+                "Find named HQL declarations",
+              )}
+            </button>
+          )}
+          {canInspectFile && fileName.endsWith(".java") && (
+            <button
+              type="button"
+              className={editorAction}
               onClick={() => void inspect("jakartaFind")}
             >
               {tr(
@@ -341,16 +362,24 @@ export function useJpaDeclarations(
             {failure}
           </p>
         )}
-        {state.kind === "jakartaFind" ? (
+        {state.kind === "hql" ? (
+          <HqlDeclarationMatches
+            queries={state.queries}
+            busy={openingScopedLink}
+            open={(declaration) =>
+              void goTo(declaration.line, declaration, state.snapshot)
+            }
+          />
+        ) : state.kind === "jakartaFind" ? (
           <JakartaFindMatches
             matches={state.matches}
-            busy={openingRepositoryLink}
+            busy={openingScopedLink}
             open={(field) => void goTo(field.line, field, state.snapshot)}
           />
         ) : state.kind === "repository" ? (
           <RepositoryMethods
             methods={state.methods}
-            busy={openingRepositoryLink}
+            busy={openingScopedLink}
             open={(property) =>
               void goTo(property.line, property, state.snapshot)
             }
@@ -539,7 +568,7 @@ function declarationTitle({
 function message(
   kind: Exclude<
     State["kind"],
-    "project" | "repository" | "jakartaFind" | "idle"
+    "project" | "repository" | "jakartaFind" | "hql" | "idle"
   >,
 ) {
   switch (kind) {
@@ -565,6 +594,7 @@ function message(
         "JPA の宣言が上限の 512 件を超えています。",
         "More than 512 JPA declarations were found.",
       );
+    case "hqlScopeTooLarge":
     case "jakartaFindTooLarge":
       return tr(
         "同じモジュールの Java ファイルが 1,024 件、または合計 16 MiB を超えています。",
@@ -580,6 +610,7 @@ function message(
         "作業ツリー内に対象ディレクトリが見つかりません。",
         "The directory was not found in this worktree.",
       );
+    case "hqlIncomplete":
     case "jakartaFindIncomplete":
       return tr(
         "同じモジュールに解析できない Java ファイルがあります。構文やファイルサイズを確認して再検索してください。",
@@ -589,6 +620,11 @@ function message(
       return tr(
         "解析できない Java ファイルがあります。構文やファイルサイズを確認するか、対象ディレクトリを絞ってください。",
         "Some Java files could not be inspected. Check their syntax and size, or narrow the directory.",
+      );
+    case "hqlOutsideRoot":
+      return tr(
+        "モジュールの src/main/java にある Java ファイルを開いてください。",
+        "Open a Java file in the module’s src/main/java.",
       );
     case "jakartaFindOutsideRoot":
       return tr(
@@ -604,6 +640,11 @@ function message(
       return tr(
         "開いている Java ファイルを含むディレクトリを指定してください。",
         "Specify a directory that contains the open Java file.",
+      );
+    case "hqlTooMany":
+      return tr(
+        "名前付き HQL はクエリと宣言先のリンクをそれぞれ 512 件まで調べられます。",
+        "Named HQL inspection supports up to 512 queries and up to 512 declaration links.",
       );
     case "jakartaFindTooMany":
       return tr(
