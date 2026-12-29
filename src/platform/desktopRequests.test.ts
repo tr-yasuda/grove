@@ -483,6 +483,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: [sessionId, "source.sqlite", "../other.sqlite"],
     searchText: [sessionId, "one\ntwo"],
     symbolRenameInventory: [""],
+    previewJavaExternalization: [
+      sessionId,
+      {
+        path: "../Example.java",
+        version: comment.target,
+        start: 0,
+        end: 1,
+        key: "screen.title",
+      },
+    ],
+    applyJavaExternalization: [sessionId, "invalid"],
+    cancelJavaExternalizationPreview: [sessionId, "invalid"],
     previewSymbolRename: [
       sessionId,
       {
@@ -749,6 +761,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     sqliteSnapshotPair: invalidPath,
     previewTextReplacement: invalidPath,
     previewSymbolRename: invalidPath,
+    previewJavaExternalization: invalidPath,
     javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     snapshotFile: invalidPath,

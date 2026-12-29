@@ -63,6 +63,12 @@ import {
   readFxmlDeclarations,
 } from "./fxml/javaDeclarations.ts";
 
+import {
+  javaExternalizationParser,
+  readJavaExternalizationCandidate,
+  type JavaExternalizationCandidate,
+} from "./javaExternalizationParser.ts";
+
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -80,7 +86,8 @@ type JavaParseMode =
   | "code-pattern"
   | "fxml"
   | "spring-repository"
-  | "bundle-reference";
+  | "bundle-reference"
+  | "externalize";
 
 class JavaUnavailable extends Error {}
 class JavaProcessFailed extends Error {}
@@ -132,6 +139,13 @@ const inspectBundleReference = String.raw`
       task.analyze();
       for (var unit : units) new JavaBundleReferenceParser(unit, task, offset).printReference();
 `;
+const inspectExternalization = String.raw`
+      ${rejectSyntaxErrors}
+      var selection = Files.readString(Path.of("Offset.txt")).split(" ");
+      task.analyze();
+      for (var unit : units) new JavaExternalizationParser(unit, task, source,
+          Integer.parseInt(selection[0]), Integer.parseInt(selection[1])).printCandidate();
+`;
 const inspectCodePattern = String.raw`
       if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
         System.out.println("source-syntax");
@@ -170,16 +184,15 @@ const inspectJava = {
   structure: inspectStructure,
   "code-pattern": inspectCodePattern,
   "bundle-reference": inspectBundleReference,
+  externalize: inspectExternalization,
 };
 
 function parser(mode: JavaParseMode) {
-  // javac folds constant String concatenation during parse() by default, which
-  // hides operand spans and turns expressions in bundle references and
-  // Jakarta REST paths into string literals.
+  // javac が連結式を単一のリテラルに畳み込むと、構文検索の範囲や翻訳キー、
+  // Jakarta REST のパスが文字列リテラルかどうかを誤って判定する。
+  const bundleAnalysis = mode === "bundle-reference" || mode === "externalize";
   const preserveStringExpressions =
-    mode === "code-pattern" ||
-    mode === "bundle-reference" ||
-    mode === "jakarta-rest"
+    mode === "code-pattern" || mode === "jakarta-rest" || bundleAnalysis
       ? ', "-XDallowStringFolding=false"'
       : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
@@ -198,7 +211,7 @@ function parser(mode: JavaParseMode) {
   return String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
-${mode === "bundle-reference" ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
+${bundleAnalysis ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
 import javax.tools.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -257,7 +270,8 @@ ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
 ${mode === "code-pattern" ? javaCodePatternParser : ""}
-${mode === "bundle-reference" ? javaBundleReferenceParser : ""}
+${bundleAnalysis ? javaBundleReferenceParser : ""}
+${mode === "externalize" ? javaExternalizationParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
 ${mode === "spring-repository" ? springRepositoryParser : ""}
 `;
@@ -400,7 +414,8 @@ async function parseJava(
     if (
       mode !== "structure" &&
       mode !== "code-pattern" &&
-      mode !== "bundle-reference"
+      mode !== "bundle-reference" &&
+      mode !== "externalize"
     )
       return runJavaAnalysis(dir, args, signal);
 
@@ -598,6 +613,37 @@ export async function inspectJavaBundleLiteral(
     if (error instanceof JavaUnavailable) return { kind: "jdk" };
     if (error instanceof JavaProcessFailed)
       throw Error("Java の翻訳参照を解析できませんでした。");
+    throw error;
+  }
+}
+
+export async function inspectJavaExternalization(
+  text: string,
+  fileName: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<JavaExternalizationCandidate> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(text) > MAX_JAVA_BUNDLE_SOURCE_BYTES)
+    return { kind: "limit" };
+  try {
+    return readJavaExternalizationCandidate(
+      await parseJava(
+        text,
+        name,
+        "en",
+        "externalize",
+        signal,
+        async (directory) => {
+          await writeFile(join(directory, "Offset.txt"), `${start} ${end}`);
+        },
+      ),
+    );
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    if (error instanceof JavaProcessFailed)
+      throw Error("Java の文字列を解析できませんでした。");
     throw error;
   }
 }

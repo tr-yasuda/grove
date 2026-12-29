@@ -5,6 +5,7 @@ import { tr } from "../../shared/ja.ts";
 export function ReplacementReview({
   heading,
   renameConfig,
+  externalization,
   worktree,
   files,
   restorePath,
@@ -14,6 +15,7 @@ export function ReplacementReview({
   apply,
 }: {
   renameConfig?: string;
+  externalization?: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   worktree: string;
   files?: { path: string; changes: LineReplacement[] }[];
@@ -34,9 +36,11 @@ export function ReplacementReview({
         <h3 ref={heading} tabIndex={-1} className="text-sm font-medium">
           {restorePath
             ? tr("復元内容を確認", "Review restore")
-            : renameConfig
-              ? tr("名前を変更する差分", "Review rename")
-              : tr("置換する差分", "Review replacement")}
+            : externalization
+              ? tr("Java と翻訳の差分", "Review Java and translation")
+              : renameConfig
+                ? tr("名前を変更する差分", "Review rename")
+                : tr("置換する差分", "Review replacement")}
         </h3>
         <p className="break-all text-[#acbcb2]">{worktree}</p>
         {renameConfig && (
@@ -47,7 +51,15 @@ export function ReplacementReview({
             )}
           </p>
         )}
-        {files && (
+        {externalization && (
+          <p className="text-[#acbcb2]">
+            {tr(
+              "既定ロケールにキーを追加してから、Java の文字列を置き換えます。",
+              "The key is added to the default locale before Java is updated.",
+            )}
+          </p>
+        )}
+        {files && !externalization && (
           <p className="text-[#acbcb2]">
             {tr(
               renameConfig
@@ -70,14 +82,14 @@ export function ReplacementReview({
       </div>
       {files && (
         <div
-          className={`${renameConfig ? "max-h-[48vh]" : "max-h-[38vh]"} overflow-auto border-y border-grove-line bg-[#111613] px-3 py-1`}
-          role={renameConfig ? "region" : undefined}
+          className={`${renameConfig || externalization ? "max-h-[48vh]" : "max-h-[38vh]"} overflow-auto border-y border-grove-line bg-[#111613] px-3 py-1`}
+          role={renameConfig || externalization ? "region" : undefined}
           aria-label={
-            renameConfig
+            renameConfig || externalization
               ? tr("変更前後の内容", "Changes before and after")
               : undefined
           }
-          tabIndex={renameConfig ? 0 : undefined}
+          tabIndex={renameConfig || externalization ? 0 : undefined}
         >
           {files.map(({ path, changes }) => (
             <section key={path} className="mb-2">
@@ -94,13 +106,15 @@ export function ReplacementReview({
                     {excerpt &&
                       tr(" · 長い行の抜粋", " · Excerpt of a long line")}
                   </span>
-                  <pre
-                    aria-label={tr("変更前", "Before")}
-                    className="m-0 flex gap-2 bg-[#30201e] px-2 py-1 wrap-anywhere whitespace-pre-wrap text-[#ffd4c9]"
-                  >
-                    <span aria-hidden="true">−</span>
-                    <code>{before}</code>
-                  </pre>
+                  {(!externalization || before) && (
+                    <pre
+                      aria-label={tr("変更前", "Before")}
+                      className="m-0 flex gap-2 bg-[#30201e] px-2 py-1 wrap-anywhere whitespace-pre-wrap text-[#ffd4c9]"
+                    >
+                      <span aria-hidden="true">−</span>
+                      <code>{before}</code>
+                    </pre>
+                  )}
                   <pre
                     aria-label={tr("変更後", "After")}
                     className="m-0 flex gap-2 bg-[#183024] px-2 py-1 wrap-anywhere whitespace-pre-wrap text-[#b7e2c5]"
@@ -126,9 +140,11 @@ export function ReplacementReview({
         >
           {restorePath
             ? tr("復元を適用", "Apply restore")
-            : renameConfig
-              ? tr("名前を変更", "Apply rename")
-              : tr("置換を適用", "Apply replacement")}
+            : externalization
+              ? tr("翻訳へ移す", "Externalize")
+              : renameConfig
+                ? tr("名前を変更", "Apply rename")
+                : tr("置換を適用", "Apply replacement")}
         </button>
       </div>
     </div>

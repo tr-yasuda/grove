@@ -70,7 +70,8 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
  CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS replacement_batches(
- key TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id), staging TEXT, staging_name TEXT, stopped TEXT);
+ key TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id), staging TEXT, staging_name TEXT, stopped TEXT,
+ reverse_restore INTEGER NOT NULL DEFAULT 0 CHECK(reverse_restore IN (0,1)));
  CREATE INDEX IF NOT EXISTS replacement_batches_session ON replacement_batches(sid);
  CREATE TABLE IF NOT EXISTS replacement_files(
  batch TEXT NOT NULL REFERENCES replacement_batches(key) ON DELETE CASCADE,
@@ -84,6 +85,16 @@ export function migrateAndRecover(database: DatabaseSync) {
  before_revision TEXT NOT NULL, after_revision TEXT NOT NULL, PRIMARY KEY(sid,run_id));
  UPDATE notes SET delivery='uncertain' WHERE delivery='sending';
  UPDATE sessions SET state='interrupted' WHERE state IN ('running','waiting');`);
+    if (
+      !database
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('replacement_batches') WHERE name='reverse_restore'",
+        )
+        .get()
+    )
+      database.exec(
+        "ALTER TABLE replacement_batches ADD COLUMN reverse_restore INTEGER NOT NULL DEFAULT 0 CHECK(reverse_restore IN (0,1))",
+      );
     if (
       !database
         .prepare(
