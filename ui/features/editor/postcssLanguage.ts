@@ -24,7 +24,8 @@ export function registerPostcssLanguage() {
     openComment: /\/\*(?:[^*]|\*(?!\/))*$/,
     quotedText: /"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'/,
     trivia: /(?:[ \t]|@blockComment)*/,
-    urlText: /[uU][rR][lL]\((?:@quotedText|\\.|[^)"'\\])*(?:\)|$)/,
+    urlText:
+      /[uU][rR][lL]\((?:[ \t]*@quotedText@trivia|(?:\\.|[^)"'\\])*)(?:\)|$)/,
     declarationPart:
       /(?:@quotedText|@blockComment|@urlText|[uU](?![rR][lL]\()|\\.|\/(?!\*)|[^uU{};"'/\\])/,
     tokenizer: {

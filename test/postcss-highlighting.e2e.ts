@@ -9,6 +9,23 @@ import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
+const browserTimeoutMs = 8_000;
+
+async function color(token: Locator) {
+  const deadline = performance.now() + browserTimeoutMs;
+  // Monaco は差分の再描画で取得済みの span を置き換える。切り離された要素には計算済みの色がない。
+  while (performance.now() < deadline) {
+    const value = await token.evaluate(
+      (element) =>
+        element.isConnected ? getComputedStyle(element).color : null,
+      undefined,
+      { timeout: Math.max(1, deadline - performance.now()) },
+    );
+    if (value !== null) return value;
+  }
+  throw new Error(`描画中にトークンが置き換わり続けました: ${token}`);
+}
+
 const stylesheet = [
   "@custom-media --compact (width < 42rem);",
   "@custom-selector :--action button, [role='button'];",
@@ -29,6 +46,7 @@ const stylesheet = [
   "  color/* note */: red;",
   "  --theme: { color: red; }; padding: 1px;",
   "  background:url(data:text/plain,};sample); margin: 2px;",
+  '  mask:URL( "icon)};{.svg" /* icon */ ); width: 1px;',
   "  color:red",
   "}",
   ".multiline {",
@@ -50,8 +68,6 @@ const stylesheet = [
 async function expectPostcssColors(view: Locator) {
   const keyword = view.getByText("@custom-media", { exact: true });
   await keyword.waitFor();
-  const color = (token: Locator) =>
-    token.evaluate((element) => getComputedStyle(element).color);
   assert.equal(await color(keyword), "rgb(194, 166, 234)");
   assert.equal(
     await color(
@@ -94,11 +110,7 @@ async function expectMultilineColors(view: Locator) {
       .locator(".view-line")
       .filter({ hasText: line })
       .getByText(token, { exact: true });
-    assert.equal(
-      await element.evaluate((span) => getComputedStyle(span).color),
-      expected,
-      line,
-    );
+    assert.equal(await color(element), expected, line);
   }
 }
 
@@ -107,10 +119,7 @@ async function expectIdSelectorColor(view: Locator) {
     .locator(".view-line")
     .filter({ hasText: ":--feed" })
     .getByText("#feed", { exact: true });
-  assert.equal(
-    await id.evaluate((span) => getComputedStyle(span).color),
-    "rgb(86, 156, 214)",
-  );
+  assert.equal(await color(id), "rgb(86, 156, 214)");
 }
 
 test("PostCSS を外部設定の実行なしに編集中と差分の両側で色分けする", async () => {
@@ -153,7 +162,7 @@ test("PostCSS を外部設定の実行なしに編集中と差分の両側で色
         const page = await browser.newPage({
           viewport: { width: locale === "ja" ? 1400 : 1020, height: 780 },
         });
-        page.setDefaultTimeout(8_000);
+        page.setDefaultTimeout(browserTimeoutMs);
         const errors: string[] = [];
         const workers: string[] = [];
         const lintCalls: string[] = [];
@@ -188,6 +197,9 @@ test("PostCSS を外部設定の実行なしに編集中と差分の両側で色
           ["color:red", "color", "rgb(156, 220, 254)"],
           ["color/* note */", "color", "rgb(156, 220, 254)"],
           ["--theme:", "padding", "rgb(156, 220, 254)"],
+          ["mask:URL", "mask", "rgb(156, 220, 254)"],
+          ["mask:URL", "URL", "rgb(206, 145, 120)"],
+          ["mask:URL", "width", "rgb(156, 220, 254)"],
           ["background:url", "margin", "rgb(156, 220, 254)"],
           ["button:is", "button:is", "rgb(86, 156, 214)"],
           ["button:is", "outline", "rgb(156, 220, 254)"],
@@ -197,11 +209,7 @@ test("PostCSS を外部設定の実行なしに編集中と差分の両側で色
             .locator(".view-line")
             .filter({ hasText: line })
             .getByText(text, { exact: true });
-          assert.equal(
-            await token.evaluate((element) => getComputedStyle(element).color),
-            expected,
-            line,
-          );
+          assert.equal(await color(token), expected, line);
         }
 
         await editor.getByText(".toolbar", { exact: true }).click();
@@ -255,10 +263,12 @@ test("PostCSS を外部設定の実行なしに編集中と差分の両側で色
           await page.keyboard.insertText(": aqua;");
           const value = editor.getByText("aqua", { exact: true });
           await value.waitFor();
-          assert.equal(
-            await value.evaluate((element) => getComputedStyle(element).color),
-            "rgb(206, 145, 120)",
-          );
+          assert.equal(await color(value), "rgb(206, 145, 120)");
+          await page.keyboard.insertText('\n  mask: URL( "icon)};{.svg');
+          await editor.getByText('"icon)};{.svg', { exact: true }).waitFor();
+          await page.keyboard.insertText('" ); height: 3px;');
+          const height = editor.getByText("height", { exact: true });
+          assert.equal(await color(height), "rgb(156, 220, 254)");
         }
         assert.deepEqual(lintCalls, []);
         assert.deepEqual(
