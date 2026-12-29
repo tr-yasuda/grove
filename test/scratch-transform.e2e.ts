@@ -136,10 +136,18 @@ try {
   await verifyText(initial);
   await apply.click();
   await dialog.waitFor({ state: "hidden" });
-  await verifyText("prefix <b>BLUE</b> suffix\nsecond blue\n");
+  const transformed = "prefix <b>BLUE</b> suffix\nsecond blue\n";
+  await verifyText(transformed);
+  assert.equal(await readFile(join(session.cwd, path), "utf8"), initial);
   await file.locator(".monaco-editor.focused").waitFor();
+  const saved = page.getByText("保存済み", { exact: true });
+  await page.keyboard.press("Control+s");
+  await saved.waitFor();
+  assert.equal(await readFile(join(session.cwd, path), "utf8"), transformed);
   await page.keyboard.press("Control+z");
   await verifyText(initial);
+  await page.keyboard.press("Control+s");
+  await saved.waitFor();
   assert.equal(await readFile(join(session.cwd, path), "utf8"), initial);
 
   await page.getByRole("button", { name: "スクラッチ", exact: true }).click();

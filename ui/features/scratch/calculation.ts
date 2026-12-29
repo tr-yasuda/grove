@@ -25,8 +25,8 @@ function matchesCalculationVersion(
 function changedCalculationError() {
   return Error(
     tr(
-      "スクラッチの保存版が変わりました。閉じてから開き直してください。",
-      "The saved scratch note changed. Close this dialog and open it again.",
+      "スクラッチの保存版が変わりました。計算画面と開いているスクラッチを閉じ、一覧から選び直してください。",
+      "The saved scratch note changed. Close this dialog and any open scratch note, then select it again from the list.",
     ),
   );
 }

@@ -305,13 +305,14 @@ test.each([
       model.setValue(fields);
       pane.setSelections(
         Array.from(
-          { length: 6 },
+          { length: count },
           (_, index) => new Selection(index + 1, 1, index + 1, 2),
         ),
       );
     });
     vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce(output);
     await choose();
+    expect(list().getByText(new RegExp(`入力欄 ${count} か所`))).toBeTruthy();
     fireEvent.click(calculation());
     await list().findByText(/置き換え後の本文が上限を超えます/);
     expect(
