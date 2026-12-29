@@ -1,7 +1,10 @@
-import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
+import { parse, type ParserOptions } from "@babel/parser";
+import {
+  MAX_EDITOR_SCRIPT_SOURCE_CODE_UNITS,
+  parseEditorScript,
+} from "./parseEditorScript.ts";
 
 export type SurroundMode = "if" | "finally";
-const MAX_SOURCE_CODE_UNITS = 131_072;
 const MAX_INPUT_CODE_UNITS = 8192;
 
 type TextSpan = { start: number; end: number };
@@ -199,7 +202,7 @@ export function surroundText({
   indent: string;
   eol: string;
 }) {
-  if (source.length > MAX_SOURCE_CODE_UNITS)
+  if (source.length > MAX_EDITOR_SCRIPT_SOURCE_CODE_UNITS)
     return { kind: "sourceLimit" } as const;
   const selected = source.slice(start, end);
   const body = selected.trim();
@@ -217,31 +220,9 @@ export function surroundText({
   )
     return { kind: "selection" } as const;
 
-  const plugins: ParserPlugin[] = ["decoratorAutoAccessors"];
-  if (/\.(?:[cm]?ts|tsx)$/i.test(path))
-    plugins.push(["typescript", { dts: /\.d\.[cm]?ts$/i.test(path) }]);
-  if (!/\.[cm]?ts$/i.test(path)) plugins.push("jsx");
-  let options: ParserOptions = {
-    // TypeScript in .cts files can declare imports and exports, while top-level await remains invalid.
-    allowImportExportEverywhere: /\.cts$/i.test(path),
-    sourceType: /\.c[jt]s$/i.test(path)
-      ? "commonjs"
-      : /\.m[jt]s$/i.test(path)
-        ? "module"
-        : "unambiguous",
-    plugins: [...plugins, "decorators-legacy"],
-  };
-  let parsed;
-  try {
-    parsed = parse(source, { ...options, tokens: true });
-  } catch {
-    options = { ...options, plugins: [...plugins, "decorators"] };
-    try {
-      parsed = parse(source, { ...options, tokens: true });
-    } catch {
-      return { kind: "source" } as const;
-    }
-  }
+  const syntax = parseEditorScript(source, path, { tokens: true });
+  if (!syntax) return { kind: "source" } as const;
+  const { parsed, options } = syntax;
   const selectedCode = selectedCodeSpan(
     source,
     parsed.tokens ?? [],
