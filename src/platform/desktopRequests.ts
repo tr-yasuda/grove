@@ -68,6 +68,7 @@ import type { Api } from "../service.ts";
 import type { Shells } from "../modules/terminal/shell.ts";
 import { validateGitRevisionChoice } from "../modules/git/revisionComparison.ts";
 import { revision, validatePath } from "../modules/git/validation.ts";
+import { helmReviewRequest } from "../modules/helm/contract.ts";
 import { flywaySqlRequest } from "../modules/flyway/names.ts";
 import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
@@ -355,6 +356,8 @@ const requestSchemas = {
   ]),
   cancelPrettier: z.tuple([sessionId, z.uuid()]),
   image: fileRequest,
+  compareHelmChart: z.tuple([sessionId, z.uuid(), helmReviewRequest]),
+  cancelHelmChartComparison: z.tuple([sessionId, z.uuid()]),
   sqliteSnapshot: fileRequest,
   sqliteSnapshotPair: z.tuple([sessionId, checkoutPath, checkoutPath]),
   bytecode: fileRequest,

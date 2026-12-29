@@ -28,6 +28,7 @@
 | ノートブックを読む   | 作業ツリーの `.ipynb` でセルの本文と記録済み出力を読み、本文の変更後には古い出力が隠れる。更新後には新しいセルと記録済みの出力を区別でき、プレビューを閉じても保存前の本文が残る。                                                                                     | [Chromium・実 Git](../../test/notebook-preview.e2e.ts)                                                                                                       |
 | Markdown の図を読む  | Markdown のプレビューで Mermaid の図を開く。構文エラーや入れ子が深すぎる図はソースを残し、修正後の未保存本文を開き直して描画できる。リンクや外部画像が書かれていても通信せず、画面を離れない。                                                                         | [Chromium・実 Git](../../test/mermaid-preview.e2e.ts)                                                                                                        |
 | Java の JAR を調べる | 目的のクラスを実エントリーで選ぶと、Grove が選択した版の Java を表示する。バイトコードに切り替えて同じ版を確認する。                                                                                                                                                   | [Chromium・JDK・Vineflower](../../test/java-decompile.e2e.ts)。                                                                                              |
+| Helm の変更を比べる  | `Chart.yaml` を開き、同じリリース・名前空間と値ファイル順序でセッション開始時と作業ツリーを比較する。追加・削除・変更を確認でき、比較結果は識別情報と変更区分だけを表示し、未保存の編集本文を保持する。                                                                | [Chromium・実 Git・Helm](../../test/helm-review.e2e.ts)と[比較・中止](../../test/helm-review.test.ts)。                                                      |
 
 ## 並行開発シナリオの選抜
 
