@@ -323,7 +323,7 @@ finally {window.confirm=confirm;}})()`);
     await wait(
       `document.querySelector('.gc-host .view-line')?.textContent.includes(${JSON.stringify(edit.replace("// ", ""))})`,
     );
-    await js("document.querySelector('.gc-bar button:last-child').click()");
+    await js("document.querySelector('.gc-file-save button').click()");
     await wait(
       "document.querySelector('.gc-bar')?.textContent.includes('保存済み')",
     );

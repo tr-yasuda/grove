@@ -143,6 +143,7 @@ export function useAngularRelatedFiles(
       >
         <FolderOpen size={14} aria-hidden="true" />
         <span
+          data-file-action-label
           className={
             angularExtensions.test(path) ? "@max-[640px]:sr-only" : "sr-only"
           }

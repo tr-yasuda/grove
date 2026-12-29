@@ -127,12 +127,25 @@ try {
   await page.getByRole("combobox", { name: "コマンドパレット" }).waitFor();
   await page.keyboard.press("Escape");
   await cursorStatus("カーソル 3 個").waitFor({ state: "hidden" });
+  const actions = page.getByRole("button", {
+    name: "このファイルの操作",
+    exact: true,
+  });
+  await actions.click();
+  await page
+    .getByRole("searchbox", { name: "ファイルの操作を検索" })
+    .fill("Bookmark");
+  await toolbar
+    .getByRole("button", { name: "複数カーソル", exact: true })
+    .waitFor({ state: "hidden" });
 
   await code.first().click();
   await page.keyboard.press("Home");
   await page.keyboard.press("ControlOrMeta+d");
   await page.keyboard.press("ControlOrMeta+d");
   await count.waitFor();
+  if (screenshots)
+    await page.screenshot({ path: screenshots + "-filtered.png" });
   const input = await page.context().newCDPSession(page);
   await input.send("Input.imeSetComposition", {
     text: "へん",
@@ -172,6 +185,7 @@ try {
   assert.deepEqual(await contents(), original);
   await page.keyboard.press("Escape");
   await count.waitFor({ state: "hidden" });
+  await actions.click();
 
   await code.first().click();
   await page.keyboard.press("Home");

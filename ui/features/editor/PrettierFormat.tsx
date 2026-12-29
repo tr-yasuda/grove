@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -250,29 +251,37 @@ export function usePrettierFormat(
 
   const preparingOrRunning =
     view?.kind === "preparing" || view?.kind === "running";
-  const actionLabel = preparingOrRunning
-    ? tr("Prettier を中止", "Stop Prettier")
-    : tr("Prettier で整形", "Format with Prettier");
+  const formatNames = ["Prettier で整形", "Format with Prettier"] as const;
+  const stopNames = ["Prettier を中止", "Stop Prettier"] as const;
+  const [actionJa, actionEn] = preparingOrRunning ? stopNames : formatNames;
+  const actionLabel = tr(actionJa, actionEn);
+  const searchNames = preparingOrRunning
+    ? [...formatNames, ...stopNames]
+    : formatNames;
   const toolbar = (
-    <button
-      className={editorAction}
-      type="button"
-      title={actionLabel}
-      aria-label={actionLabel}
-      onClick={() => {
-        if (preparingOrRunning) {
-          cancel();
-          setView({ kind: "cancelled" });
-        } else void prepare();
-      }}
-    >
-      {preparingOrRunning ? (
-        <Square aria-hidden="true" />
-      ) : (
-        <SquareStack aria-hidden="true" />
-      )}
-      <span className="@max-[340px]:sr-only">Prettier</span>
-    </button>
+    <FileAction terms={searchNames.join(" ")}>
+      <button
+        className={editorAction}
+        type="button"
+        title={actionLabel}
+        aria-label={actionLabel}
+        onClick={() => {
+          if (preparingOrRunning) {
+            cancel();
+            setView({ kind: "cancelled" });
+          } else void prepare();
+        }}
+      >
+        {preparingOrRunning ? (
+          <Square aria-hidden="true" />
+        ) : (
+          <SquareStack aria-hidden="true" />
+        )}
+        <span data-file-action-label className="@max-[340px]:sr-only">
+          Prettier
+        </span>
+      </button>
+    </FileAction>
   );
   const runLabel = tr("Prettier を実行", "Run Prettier");
   const informative =

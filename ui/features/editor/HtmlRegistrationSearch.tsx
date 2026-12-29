@@ -1,3 +1,4 @@
+import { FileAction } from "./FileActionBar.tsx";
 import {
   useCallback,
   useLayoutEffect,
@@ -52,19 +53,19 @@ export function useHtmlRegistrationSearch(
   }>();
   const shown = result?.context === context ? result : undefined;
   const view = shown?.view;
-  const actions = {
+  const actions: Record<
+    HtmlRegistrationKind,
+    { names: [string, string]; icon: typeof Code }
+  > = {
     customElement: {
-      title: tr(
-        "カスタム要素の登録を探す",
-        "Find custom element registrations",
-      ),
+      names: ["カスタム要素の登録を探す", "Find custom element registrations"],
       icon: Code,
     },
     angularJsController: {
-      title: tr(
+      names: [
         "AngularJS のコントローラーを探す",
         "Find AngularJS controller registrations",
-      ),
+      ],
       icon: FileCode2,
     },
   };
@@ -197,31 +198,45 @@ export function useHtmlRegistrationSearch(
   if (!enabled) return {};
   return {
     toolbar: registrations.map((registration) => {
-      const { title, icon: Icon } = actions[registration];
+      const { names, icon: Icon } = actions[registration];
+      const title = tr(...names);
       const expanded = shown?.registration === registration;
       return (
-        <button
-          key={registration}
-          type="button"
-          className={`${editorAction} aria-expanded:bg-[#29342e]`}
-          title={title}
-          aria-label={title}
-          aria-expanded={expanded}
-          onClick={() => (expanded ? close() : void search(registration))}
-        >
-          <Icon size={14} aria-hidden="true" />
-          {registration === "angularJsController" ? (
-            <span className="@max-[360px]:sr-only">AngularJS</span>
-          ) : (
-            <span className="@max-[640px]:sr-only">{title}</span>
-          )}
-        </button>
+        <FileAction key={registration} terms={names.join(" ")}>
+          <button
+            type="button"
+            className={`${editorAction} aria-expanded:bg-[#29342e]`}
+            title={title}
+            aria-label={title}
+            aria-expanded={expanded}
+            onClick={() => (expanded ? close() : void search(registration))}
+          >
+            <Icon size={14} aria-hidden="true" />
+            {registration === "angularJsController" ? (
+              <>
+                <span
+                  data-file-action-abbreviation
+                  className="@max-[360px]:sr-only"
+                >
+                  AngularJS
+                </span>
+                <span data-file-action-label className="sr-only">
+                  {title}
+                </span>
+              </>
+            ) : (
+              <span data-file-action-label className="@max-[640px]:sr-only">
+                {title}
+              </span>
+            )}
+          </button>
+        </FileAction>
       );
     }),
     panel: shown && view && (
       <section
         ref={panel}
-        aria-label={actions[shown.registration].title}
+        aria-label={tr(...actions[shown.registration].names)}
         aria-busy={view.kind === "loading"}
         className={editorPanel}
         tabIndex={-1}

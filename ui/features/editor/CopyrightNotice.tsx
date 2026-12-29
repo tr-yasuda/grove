@@ -261,7 +261,9 @@ export function CopyrightNotice({
         onClick={openNotice}
       >
         <MessageSquarePlus aria-hidden="true" />
-        <span className="@max-[560px]:sr-only">{title}</span>
+        <span data-file-action-label className="@max-[560px]:sr-only">
+          {title}
+        </span>
       </button>
       {preview ? (
         <EditPreview

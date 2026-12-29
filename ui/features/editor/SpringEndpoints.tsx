@@ -1,3 +1,4 @@
+import { FileAction, restoreFileActionFocus } from "./FileActionBar.tsx";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import {
   useCallback,
@@ -23,17 +24,21 @@ const sources = {
   mvc: {
     inspect: "springMvcEndpoints",
     cancel: "cancelSpringMvcEndpoints",
-    title: () => tr("Spring MVC のエンドポイント", "Spring MVC endpoints"),
+    names: ["Spring MVC のエンドポイント", "Spring MVC endpoints"],
     compact: "Spring MVC",
   },
   openFeign: {
     inspect: "openFeignEndpoints",
     cancel: "cancelOpenFeignEndpoints",
-    title: () => tr("OpenFeign の HTTP 下書き", "OpenFeign HTTP drafts"),
+    names: ["OpenFeign の HTTP 下書き", "OpenFeign HTTP drafts"],
     compact: "OpenFeign",
   },
 } as const;
 type Source = keyof typeof sources;
+function sourceTitle(source: Source) {
+  const [ja, en] = sources[source].names;
+  return tr(ja, en);
+}
 
 type Inspection = {
   source: Source;
@@ -78,7 +83,7 @@ export function useSpringEndpoints(
     (restoreFocus: boolean) => {
       cancelInspection();
       setOpenPanel(undefined);
-      if (restoreFocus) opener.current?.focus();
+      if (restoreFocus) restoreFileActionFocus(opener.current);
     },
     [cancelInspection],
   );
@@ -170,31 +175,36 @@ export function useSpringEndpoints(
   }
 
   if (!offered) return {};
-  const title = openPanel && sources[openPanel.source].title();
+  const title = openPanel && sourceTitle(openPanel.source);
   const state = openPanel?.state;
   const feign = openPanel?.source === "openFeign";
   return {
     toolbar: (["mvc", "openFeign"] as const).map((source) => {
       const action = sources[source];
-      const label = action.title();
+      const label = sourceTitle(source);
       return (
-        <button
-          key={source}
-          type="button"
-          className={editorAction}
-          title={label}
-          aria-label={label}
-          aria-expanded={openPanel?.source === source}
-          onClick={(event) => void toggle(source, event.currentTarget)}
-        >
-          <FileCode2
-            size={14}
-            aria-hidden="true"
-            className="hidden @min-[700px]:inline"
-          />
-          <span className="@min-[700px]:hidden">{action.compact}</span>
-          <span className="hidden @min-[700px]:inline">{label}</span>
-        </button>
+        <FileAction key={source} terms={action.names.join(" ")}>
+          <button
+            type="button"
+            className={editorAction}
+            title={label}
+            aria-label={label}
+            aria-expanded={openPanel?.source === source}
+            onClick={(event) => void toggle(source, event.currentTarget)}
+          >
+            <FileCode2
+              size={14}
+              aria-hidden="true"
+              className="hidden @min-[700px]:inline"
+            />
+            <span data-file-action-abbreviation className="@min-[700px]:hidden">
+              {action.compact}
+            </span>
+            <span data-file-action-label className="hidden @min-[700px]:inline">
+              {label}
+            </span>
+          </button>
+        </FileAction>
       );
     }),
     panel: state && (

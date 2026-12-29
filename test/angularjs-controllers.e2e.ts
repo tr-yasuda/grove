@@ -103,7 +103,53 @@ test(
           return page.getByRole("region", { name: title });
         }
 
+        async function filterActions(page: Page, locale: "ja" | "en") {
+          const opener = page.getByRole("button", {
+            name:
+              locale === "ja" ? "このファイルの操作" : "Actions for this file",
+            exact: true,
+          });
+          await opener.click();
+          const query = page.getByRole("searchbox", {
+            name:
+              locale === "ja" ? "ファイルの操作を検索" : "Search file actions",
+          });
+          const custom = page.getByRole("button", {
+            name:
+              locale === "ja"
+                ? "カスタム要素の登録を探す"
+                : "Find custom element registrations",
+          });
+          const angular = page.getByRole("button", { name: /AngularJS/ });
+          await query.fill(
+            locale === "ja"
+              ? "Find custom element registrations"
+              : "カスタム要素の登録を探す",
+          );
+          await custom.waitFor();
+          await angular.waitFor({ state: "hidden" });
+          await query.fill(
+            locale === "ja"
+              ? "Find AngularJS controller registrations"
+              : "AngularJS のコントローラーを探す",
+          );
+          await angular.waitFor();
+          assert.equal(
+            await angular.innerText(),
+            locale === "ja"
+              ? "AngularJS のコントローラーを探す"
+              : "Find AngularJS controller registrations",
+          );
+          await custom.waitFor({ state: "hidden" });
+          if (screenshots)
+            await page.screenshot({
+              path: `${screenshots}-${locale}-actions.png`,
+            });
+          await opener.click();
+        }
+
         const page = await open("ja", 1340);
+        await filterActions(page, "ja");
         const title = "AngularJS のコントローラーを探す";
         const results = await begin(page, title);
         const original = results.getByRole("button", { name: "orders.js:1:1" });
@@ -172,6 +218,7 @@ test(
         await page.close();
 
         const english = await open("en", 900);
+        await filterActions(english, "en");
         const englishResults = await begin(
           english,
           "Find AngularJS controller registrations",
