@@ -149,12 +149,18 @@ test("別の変数付きルートにも届く値で Micronaut の下書きを作
     method: "GET",
     path: "/orders/{id}/view",
     parameters: [{ name: "id", location: "path", type: "string" }],
-    overlappingPaths: ["/orders/latest/{action}"],
+    overlappingPaths: {
+      paths: ["/orders/other/{action}", "/orders/latest/{action}"],
+      indexes: [1],
+    },
   };
   expect(
     httpDraft(target, "http://localhost:4040/api", ["latest"]),
   ).toBeUndefined();
   expect(httpDraft(target, "http://localhost:4040/api", ["42"])).toBe(
     "GET http://localhost:4040/api/orders/42/view",
+  );
+  expect(httpDraft(target, "http://localhost:4040/api", ["other"])).toBe(
+    "GET http://localhost:4040/api/orders/other/view",
   );
 });

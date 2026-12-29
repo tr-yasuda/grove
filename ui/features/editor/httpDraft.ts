@@ -7,12 +7,17 @@ export type RequestDraftParameter = {
   type: (typeof SCALAR_TYPES)[number];
 };
 
+type OverlappingPaths = {
+  paths: readonly string[];
+  indexes: readonly number[];
+};
+
 export type RequestDraftTarget = {
   method: string;
   path: string;
   parameters?: readonly RequestDraftParameter[];
   expansion?: "openFeign" | "jakartaRest";
-  overlappingPaths?: readonly string[];
+  overlappingPaths?: OverlappingPaths;
 };
 
 const LOOPBACK_BASE =
@@ -57,10 +62,10 @@ function validInput(type: RequestDraftParameter["type"], value: string) {
   }
 }
 
-function matchesOtherPath(path: string, templates: readonly string[]) {
+function matchesOtherPath(path: string, { paths, indexes }: OverlappingPaths) {
   const pathSegments = path.split("/");
-  return templates.some((template) => {
-    const templateSegments = template.split("/");
+  return indexes.some((index) => {
+    const templateSegments = paths[index].split("/");
     return (
       templateSegments.length === pathSegments.length &&
       templateSegments.every(

@@ -271,6 +271,10 @@ export function useJavaHttpDrafts(
   const title = openPanel && sourceTitle(openPanel.source);
   const activeSource = openPanel && sources[openPanel.source];
   const state = openPanel?.state;
+  const overlapPathTable =
+    state?.kind === "endpoints" && "overlapPathTable" in state
+      ? state.overlapPathTable
+      : undefined;
   const feign = openPanel?.source === "openFeign";
   const jakartaRest = openPanel?.source === "jakartaRest";
   const scrollable = jakartaRest || openPanel?.source === "micronaut";
@@ -378,8 +382,13 @@ export function useJavaHttpDrafts(
                       path,
                       parameters,
                       overlappingPaths:
-                        "overlappingPaths" in endpoint
-                          ? endpoint.overlappingPaths
+                        overlapPathTable &&
+                        "overlappingPathIndexes" in endpoint &&
+                        endpoint.overlappingPathIndexes
+                          ? {
+                              paths: overlapPathTable,
+                              indexes: endpoint.overlappingPathIndexes,
+                            }
                           : undefined,
                       expansion:
                         "declaration" in endpoint

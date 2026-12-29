@@ -278,6 +278,20 @@ test("解析プロセスの不明な出力と件数上限を超えた応答を�
   assert.throws(() =>
     readMicronautHttpResult("endpoints\n1\tGET\t!\tLw==\ttrue\ttrue\n"),
   );
+  const oversizedPath = Buffer.from("/" + "a".repeat(2048)).toString("base64");
+  assert.throws(() =>
+    readMicronautHttpResult(
+      `endpoints\n1\tGET\t${oversizedPath}\tLw==\ttrue\ttrue\n`,
+    ),
+  );
+  const suffixes = Array.from({ length: 256 }, () => "Lw==").join(",");
+  assert.throws(
+    () =>
+      readMicronautHttpResult(
+        `endpoints\n1\tGET\tLw==\t${suffixes}\tfalse\ttrue\n2\tGET\tLw==\tLw==\ttrue\ttrue\n`,
+      ),
+    /解析結果を読み取れません/,
+  );
 });
 
 test(
@@ -354,10 +368,12 @@ class Aliases {
     const result = await micronautHttpEndpoints(source, "Users.java");
     assert.equal(result.kind, "endpoints");
     assert.deepEqual(
-      result.endpoints.map(({ method, path, overlappingPaths }) => [
+      result.endpoints.map(({ method, path, overlappingPathIndexes }) => [
         method,
         path,
-        overlappingPaths ?? [],
+        overlappingPathIndexes?.map(
+          (index) => result.overlapPathTable?.[index],
+        ) ?? [],
       ]),
       [
         ["DELETE", "/users/{id}", ["/users/all"]],
@@ -369,5 +385,52 @@ class Aliases {
         ["HEAD", "/aliases/available", []],
       ],
     );
+  },
+);
+
+test(
+  "256件すべてのルートが交差しても、長い接頭辞を含む IPC 応答のサイズを抑える",
+  withJdk,
+  async () => {
+    const segmentsCount = 8;
+    const controllerPrefix = "/" + "a".repeat(1998);
+    const methods = Array.from({ length: 256 }, (_, mask) => {
+      const parameters: string[] = [];
+      const segments = Array.from({ length: segmentsCount }, (_, index) => {
+        if ((mask & (1 << index)) === 0) return "a";
+        parameters.push(`String p${index}`);
+        return `{p${index}}`;
+      });
+      return `  @Get("/${segments.join("/")}") String route${mask}(${parameters.join(", ")}) { return ""; }`;
+    });
+    const source = `import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Get;
+@Controller("${controllerPrefix}")
+class Routes {
+${methods.join("\n")}
+}
+`;
+    assert(Buffer.byteLength(source) < 512 * 1024);
+    const result = await micronautHttpEndpoints(source, "Routes.java");
+    assert.equal(result.kind, "endpoints");
+    assert.equal(result.endpoints.length, 256);
+    const responseBytes = Buffer.byteLength(JSON.stringify(result));
+    assert(
+      responseBytes < 2 * 1024 * 1024,
+      `256件の候補が交差したときの解析応答が ${responseBytes} バイトに増えました。`,
+    );
+    const table = result.overlapPathTable;
+    assert(table);
+    assert.equal(table.length, 256);
+    const [fixed, ...dynamic] = result.endpoints;
+    assert.equal(fixed.overlappingPathIndexes, undefined);
+    for (const route of dynamic) {
+      const indexes = route.overlappingPathIndexes;
+      assert(indexes);
+      assert.deepEqual(
+        indexes.map((index) => table[index]),
+        table.filter((path) => path !== route.path),
+      );
+    }
   },
 );

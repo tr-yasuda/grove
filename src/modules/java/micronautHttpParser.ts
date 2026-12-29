@@ -5,7 +5,8 @@ import { javaHttpMethod, MAX_JAVA_HTTP_ENDPOINTS } from "./javaHttpSyntax.ts";
 const MAX_PATH_LITERAL_CODE_UNITS = 2048;
 const pathLiteral = z
   .base64()
-  .transform((text) => Buffer.from(text, "base64").toString("utf8"));
+  .transform((text) => Buffer.from(text, "base64").toString("utf8"))
+  .pipe(z.string().max(MAX_PATH_LITERAL_CODE_UNITS));
 const routeFlag = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
@@ -25,18 +26,23 @@ type MicronautHttpEndpoint = {
   line: number;
   method: z.infer<typeof javaHttpMethod>;
   path: string;
-  overlappingPaths?: string[];
+  overlappingPathIndexes?: number[];
 };
 
-type ParsedRoute = Omit<MicronautHttpEndpoint, "overlappingPaths"> & {
+type ParsedRoute = Omit<MicronautHttpEndpoint, "overlappingPathIndexes"> & {
   shape: string;
+  pathIndex: number;
   segments: string[];
   dynamic: boolean;
   draftable: boolean;
 };
 
 export type MicronautHttpResult =
-  | { kind: "endpoints"; endpoints: MicronautHttpEndpoint[] }
+  | {
+      kind: "endpoints";
+      endpoints: MicronautHttpEndpoint[];
+      overlapPathTable?: string[];
+    }
   | { kind: "syntax" | "tooLarge" | "tooMany" };
 
 const SIMPLE_PATH_VARIABLE = /^\{[A-Za-z_][A-Za-z0-9_]*\}$/;
@@ -86,15 +92,34 @@ export function readMicronautHttpResult(output: string): MicronautHttpResult {
   if (status !== "endpoints" || rows.length > MAX_JAVA_HTTP_ENDPOINTS)
     throw Error("Micronaut の解析結果を読み取れませんでした。");
   const routes: ParsedRoute[] = [];
+  // Each route can overlap all other routes. Share URI strings across candidates in the IPC reply.
+  const overlapPathTable: string[] = [];
+  const pathIndexes = new Map<string, number>();
+  let declaredUriCount = 0;
   for (const row of rows) {
     const [line, method, base, suffixes, draftable, alsoRegistersHead] =
       endpointRow.parse(row.split("\t"));
+    declaredUriCount += suffixes.length;
+    if (declaredUriCount > MAX_JAVA_HTTP_ENDPOINTS)
+      throw Error("Micronaut の解析結果を読み取れませんでした。");
     for (const suffix of suffixes) {
       const route = combinePaths(base, suffix);
       if (route === undefined) continue;
-      routes.push({ ...route, line, method, draftable });
+      let pathIndex = pathIndexes.get(route.path);
+      if (pathIndex === undefined) {
+        pathIndex = overlapPathTable.length;
+        overlapPathTable.push(route.path);
+        pathIndexes.set(route.path, pathIndex);
+      }
+      routes.push({ ...route, pathIndex, line, method, draftable });
       if (alsoRegistersHead)
-        routes.push({ ...route, line, method: "HEAD", draftable: false });
+        routes.push({
+          ...route,
+          pathIndex,
+          line,
+          method: "HEAD",
+          draftable: false,
+        });
     }
   }
   const endpoints: MicronautHttpEndpoint[] = [];
@@ -107,17 +132,21 @@ export function readMicronautHttpResult(output: string): MicronautHttpResult {
     const { line, method, path } = route;
     const endpoint: MicronautHttpEndpoint = { line, method, path };
     if (route.dynamic) {
-      const overlappingPaths = new Set(
+      const overlappingPathIndexes = new Set(
         sameMethod
           .filter((other) => pathsOverlap(route.segments, other.segments))
-          .map((other) => other.path),
+          .map((other) => other.pathIndex),
       );
-      if (overlappingPaths.size > 0)
-        endpoint.overlappingPaths = [...overlappingPaths];
+      if (overlappingPathIndexes.size > 0)
+        endpoint.overlappingPathIndexes = [...overlappingPathIndexes];
     }
     endpoints.push(endpoint);
   }
-  return { kind: "endpoints", endpoints };
+  return endpoints.some(
+    (endpoint) => endpoint.overlappingPathIndexes !== undefined,
+  )
+    ? { kind: "endpoints", endpoints, overlapPathTable }
+    : { kind: "endpoints", endpoints };
 }
 
 export const micronautHttpParser = String.raw`
