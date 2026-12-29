@@ -177,7 +177,22 @@ test(
         await openEditor(japanese, "ja");
         await changePath(japanese, "/from-disk", "/from-buffer/{id}/");
         const opener = japanese.getByRole("button", { name: japaneseTitle });
-        await opener.press("Enter");
+        const actions = japanese.getByRole("button", {
+          name: "このファイルの操作",
+          exact: true,
+        });
+        await actions.click();
+        await japanese
+          .getByRole("searchbox", { name: "ファイルの操作を検索" })
+          .fill(englishTitle);
+        await opener.waitFor();
+        await japanese
+          .getByRole("button", { name: /Spring MVC|OpenFeign/ })
+          .waitFor({ state: "hidden" });
+        if (screenshots)
+          await japanese.screenshot({ path: screenshots + "-actions.png" });
+        await actions.click();
+        await opener.click();
         const panel = japanese.getByRole("region", { name: japaneseTitle });
         const endpoint = panel.getByRole("combobox", {
           name: "エンドポイント",

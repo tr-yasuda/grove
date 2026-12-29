@@ -109,6 +109,8 @@ grove open --line 42 --column 3 -- 'src/請求 明細.ts'
 
 レビューの **Kustomize** から、[比較元と作業ツリーの Overlay が生成するリソースの差分](docs/kustomize.md)を確認できます。**Flyway** では、[指定した SQL フォルダーの移行ファイルの差分と版の衝突](docs/flyway.md#移行ファイルの差分を確認する)を確認できます。
 
+レビューの **Liquibase** から、[比較元と作業ツリーの changelog の宣言と順序の差分](docs/liquibase-review.md)を確認できます。
+
 「ビルド・テスト」の **カバレッジレポート** で、[LCOV の未実行行](docs/lcov.md)や [JaCoCo XML の未実行行、部分実行行、分岐](docs/jacoco.md)を確認できます。
 **XML テストレポート** では、作業ツリーに生成された JUnit と TestNG の結果を開き、失敗や例外を確認できます。[XML レポートの読み込み方](docs/junit-report.md)
 **pnpm 監査レポート** では、保存済みの指摘から影響を受ける版、修正版情報、依存経路を確認できます。[pnpm 監査レポートの読み込み方](docs/pnpm-audit-report.md)
@@ -182,6 +184,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 
 ## エディターと開発ツール
 
+- エディターの **このファイルの操作** から、開いているファイルで使える操作を探せます。画面が狭いときも上部で保存状態を確認して保存できます。[ファイルの操作を探す](docs/editor.md#開いているファイルの操作を探す)
 - コマンドパレットの **Kubernetes Pod** から、セッションで [Pod の状態とコンテナ別ログ](docs/kubernetes.md) を確認できます。
 - Linux では `Chart.yaml` を開き、**Helm の変更を比較** からセッション開始時と保存済みのリソースを[ローカルで比較](docs/helm-review.md)できます。
 - コマンドパレットの **Flyway SQL を作成** で、作業ツリー内の保存先を確認してから[空のマイグレーションやコールバック](docs/flyway.md)を開けます。

@@ -257,7 +257,14 @@ export async function features(page: Page, service: Service, id: string) {
   await reopen.waitFor();
   const message = await reopen.boundingBox();
   const save = await button("保存").boundingBox();
+  const frame = await page.locator(".gc-file-editor").boundingBox();
   assert.ok(message && save && message.y >= save.y + save.height);
+  assert.ok(
+    frame &&
+      message.x >= frame.x &&
+      message.x + message.width <= frame.x + frame.width &&
+      message.y + message.height <= frame.y + frame.height,
+  );
   if (process.env.GROVE_OUTLINE_SCREENSHOT)
     await page.screenshot({ path: process.env.GROVE_OUTLINE_SCREENSHOT });
   await button("ファイル構造").click();

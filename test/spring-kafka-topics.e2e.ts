@@ -119,6 +119,32 @@ test(
           const title = locale === "ja" ? "Kafka トピック" : "Kafka topics";
           const opener = page.getByRole("button", { name: title });
           const panel = page.getByRole("region", { name: title });
+          async function filterKafka() {
+            await page
+              .getByRole("button", {
+                name:
+                  locale === "ja"
+                    ? "このファイルの操作"
+                    : "Actions for this file",
+                exact: true,
+              })
+              .click();
+            const query = page.getByRole("searchbox", {
+              name:
+                locale === "ja"
+                  ? "ファイルの操作を検索"
+                  : "Search file actions",
+            });
+            await query.fill(
+              locale === "ja" ? "Kafka topics" : "Kafka トピック",
+            );
+            await opener.waitFor();
+            if (screenshots)
+              await page.screenshot({
+                path: `${screenshots}-${locale}-actions.png`,
+              });
+            return query;
+          }
           const selectedFile = () =>
             page.evaluate(() =>
               JSON.parse(localStorage.getItem("selected") ?? "null"),
@@ -131,10 +157,30 @@ test(
             await editor.locator(".monaco-editor.focused").waitFor();
             assert.equal(await selectedFile(), path);
           }
-          return { page, editor, opener, panel, selectedFile, expectPosition };
+          return {
+            page,
+            editor,
+            opener,
+            panel,
+            selectedFile,
+            expectPosition,
+            filterKafka,
+          };
         }
 
         const ja = await open("ja", producerPath, 1380);
+        await ja.filterKafka();
+        await ja.opener.press("Enter");
+        await ja.panel.getByRole("combobox").waitFor();
+        await ja.panel
+          .getByRole("button", { name: "閉じる", exact: true })
+          .press("Enter");
+        await ja.panel.waitFor({ state: "hidden" });
+        assert(
+          await ja.opener.evaluate(
+            (button) => document.activeElement === button,
+          ),
+        );
         await ja.opener.click();
         const listenerButton = ja.panel.getByRole("button", {
           name: `受信 · ${listenerPath}（5 行 28 列）`,
@@ -185,6 +231,19 @@ test(
         await ja.page.close();
 
         const en = await open("en", listenerPath, 860);
+        const enQuery = await en.filterKafka();
+        await en.opener.press("Enter");
+        await en.panel.getByRole("combobox").waitFor();
+        await enQuery.fill("Check syntax");
+        await en.opener.waitFor({ state: "hidden" });
+        await en.panel
+          .getByRole("button", { name: "Close", exact: true })
+          .press("Enter");
+        await en.panel.waitFor({ state: "hidden" });
+        assert(
+          await enQuery.evaluate((input) => document.activeElement === input),
+        );
+        await enQuery.fill("Kafka トピック");
         await en.opener.click();
         const previous = en.panel.getByRole("button", {
           name: `Send · ${producerPath} (line 6, column 19)`,
