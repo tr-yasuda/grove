@@ -550,6 +550,11 @@ const requestSchemas = {
   cancelAngularJsControllerSearch: z.tuple([sessionId, z.uuid()]),
   prepareJavaRun: z.tuple([sessionId, checkoutPath, javaRunOptions]),
   prepareGradleTestDebug: z.tuple([sessionId, gradleDebugQuery]),
+  prepareQuarkusDev: sessionRequest,
+  cancelQuarkusDev: z.tuple([sessionId, z.uuid()]),
+  startQuarkusDev: z.tuple([sessionId, z.uuid()]),
+  quarkusDevStatus: sessionRequest,
+  stopQuarkusDev: z.tuple([sessionId, z.uuid()]),
   prepareTomcatWar: z.tuple([
     sessionId,
     checkoutPath,
