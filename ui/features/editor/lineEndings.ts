@@ -1,4 +1,4 @@
-import { editor } from "monaco-editor/editor/editor.api.js";
+import { editor, type IPosition } from "monaco-editor/editor/editor.api.js";
 
 export type LineEndings = "LF" | "CRLF" | "none" | "mixed" | "CR";
 
@@ -46,4 +46,25 @@ export function restoreEditorText(
   }
   changeEndings(model, originalEndings(content));
   return true;
+}
+
+// Monaco strips the BOM and normalizes line endings when it reads saved text.
+export function savedModelOffset(
+  source: string,
+  model: editor.ITextModel,
+  cursor: IPosition,
+) {
+  const bomLength = source.startsWith("\ufeff") ? 1 : 0;
+  if (
+    source.slice(bomLength).replace(/\r\n?|\n/gu, model.getEOL()) !==
+    model.getValue()
+  )
+    return undefined;
+  let offset = bomLength;
+  let line = 1;
+  for (const newline of source.matchAll(/\r\n?|\n/gu)) {
+    if (line++ === cursor.lineNumber) break;
+    offset = newline.index + newline[0].length;
+  }
+  return offset + cursor.column - 1;
 }

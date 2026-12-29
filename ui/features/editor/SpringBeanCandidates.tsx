@@ -10,6 +10,7 @@ import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { restoreFileActionFocus } from "./FileActionBar.tsx";
+import { savedModelOffset } from "./lineEndings.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { editorAction, editorError, editorPanel } from "./editorStyles.ts";
 
@@ -127,21 +128,11 @@ export function useSpringBeanCandidates(
       show({ kind: "tooLarge" });
       return;
     }
-    if (
-      model.getValue() !==
-      savedSource.replace(/^\ufeff/u, "").replace(/\r\n?|\n/gu, model.getEOL())
-    ) {
+    const offset = savedModelOffset(savedSource, model, cursor);
+    if (offset === undefined) {
       show({ kind: "changedModel" });
       return;
     }
-    // Monaco の EOL と BOM の扱いが保存済み本文と違っても、同じカーソル位置を送る。
-    let offset = savedSource.charCodeAt(0) === 0xfeff ? 1 : 0;
-    let line = 1;
-    for (const newline of savedSource.matchAll(/\r\n?|\n/gu)) {
-      if (line++ === cursor.lineNumber) break;
-      offset = newline.index + newline[0].length;
-    }
-    offset += cursor.column - 1;
     const pending = crypto.randomUUID();
     const request: Request = { model, version: model.getVersionId(), pending };
     active.current = request;
