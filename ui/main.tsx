@@ -18,6 +18,7 @@ import { Settings } from "./features/settings/Settings.tsx";
 import { RecentFilesList } from "./features/workspace/RecentFilesList.tsx";
 import { RecentLocationsList } from "./features/workspace/RecentLocationsList.tsx";
 import { EditorCanvas } from "./features/workspace/EditorCanvas.tsx";
+import { TomcatWarControl } from "./features/tomcatWar/TomcatWarControl.tsx";
 import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.tsx";
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
@@ -669,6 +670,9 @@ function App() {
             points={detail.points}
             open={(path) => openView(true, path)}
           >
+            {selectedSession && !selectedSession.archived && (
+              <TomcatWarControl key={id} session={id} />
+            )}
             {selectedSession && !selectedSession.archived && (
               <button
                 type="button"
