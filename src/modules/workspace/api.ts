@@ -109,10 +109,10 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const pendingEditorScans = new Set<Promise<unknown>>();
   const editorScans = {
     angular: new Map<string, ReadScan>(),
-    webpack: new Map<string, ReadScan>(),
     customElement: new Map<string, ReadScan>(),
     next: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
+    webpack: new Map<string, ReadScan>(),
   };
   const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
   async function ownedCwd(id: string, signal?: AbortSignal) {
