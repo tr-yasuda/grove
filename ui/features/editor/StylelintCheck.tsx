@@ -173,7 +173,7 @@ export function useStylelintCheck(
   const label = running ? tr(...stopNames) : tr(...startNames);
   const searchNames = running ? [...startNames, ...stopNames] : startNames;
   const Icon = running ? Square : Run;
-  const toolbar = /\.css$/i.test(path) && (
+  const toolbar = /\.(?:css|pcss|postcss)$/i.test(path) && (
     <FileAction terms={searchNames.join(" ")}>
       <button
         type="button"

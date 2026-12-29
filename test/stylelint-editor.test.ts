@@ -162,6 +162,42 @@ describe("エディターからの Stylelint 実行", () => {
     });
   });
 
+  it("PostCSS の検査は設定のリンクや構文エラーで親の設定に切り替えない", async () => {
+    const { id, cwd } = await service.api.create(repository, "PostCSS の設定");
+    const directory = join(cwd, packages[0]);
+    const filename = `${packages[0]}/src/app.postcss`;
+    await writeFile(join(cwd, filename), stylelintSaved);
+    await installStylelintFixture(directory);
+    await rm(join(directory, configName));
+    await writeFile(join(directory, ".config"), "project settings\n");
+
+    await expect(service.api.prepareStylelint(id, filename)).resolves.toEqual({
+      kind: "noConfig",
+    });
+
+    await writeFile(join(cwd, configName), stylelintConfig);
+    const untrusted = join(scratch, "external-stylelint.yaml");
+    const selected = join(directory, ".stylelintrc.yaml");
+    await writeFile(untrusted, "rules: {}\n");
+    await symlink(untrusted, selected);
+    await expect(service.api.prepareStylelint(id, filename)).resolves.toEqual({
+      kind: "noConfig",
+    });
+
+    await rm(selected);
+    await writeFile(selected, "null\n");
+    await expect(service.api.prepareStylelint(id, filename)).resolves.toEqual({
+      kind: "noConfig",
+    });
+    await writeFile(selected, "rules: [\n");
+    await expect(
+      service.api.prepareStylelint(id, filename),
+    ).resolves.toMatchObject({
+      config: selected,
+      token: expect.any(String),
+    });
+  });
+
   it("設定が入れ替わった場合は古い承認でプロセスを開始しない", async () => {
     const session = await service.api.create(repository, "CSS 編集");
     const directory = join(session.cwd, packages[0]);

@@ -1,3 +1,4 @@
+import { registerPostcssLanguage } from "./postcssLanguage.ts";
 import {
   javascriptDefaults,
   typescriptDefaults,
@@ -60,8 +61,10 @@ import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQu
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoSymbolQuickAccess.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js";
 
-// Reviewing two snapshots must not spin up semantic analysis for either one.
 import { languages } from "monaco-editor/editor/editor.api.js";
+registerPostcssLanguage();
+
+// Reviewing two snapshots must not spin up semantic analysis for either one.
 for (const id of ["grove-ts", "grove-js"]) {
   languages.register({ id });
   languages.registerTokensProviderFactory(id, {
