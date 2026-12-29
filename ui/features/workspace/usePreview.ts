@@ -109,6 +109,7 @@ export function usePreview({
   const key = keyAt(generation);
   const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
   const compiled = editing && /\.class$/i.test(current || "");
+  const isJavaArchive = editing && /\.jar$/i.test(current || "");
   const isJfr = editing && /\.jfr$/i.test(current || "");
   const isSnapshot = editing && /\.(db|sqlite3?)$/i.test(current || "");
   const isOrdinaryText =
@@ -117,6 +118,7 @@ export function usePreview({
     editing &&
     !isImage &&
     !compiled &&
+    !isJavaArchive &&
     !isJfr &&
     !isSnapshot;
   function cancelReload() {
@@ -226,7 +228,6 @@ export function usePreview({
       }
     }
     if (isImage) return { after: await call("image", id, path) };
-    if (compiled) return { after: await call("bytecode", id, path) };
     const after = await call("readEditorText", id, path);
     if (after === undefined)
       throw new PreviewReadError(
@@ -242,7 +243,7 @@ export function usePreview({
     onReloaded?: () => void,
     requestedEncoding?: WorktreeTextEncoding,
   ) {
-    if (isJfr) {
+    if (isJfr || isJavaArchive || compiled) {
       setGeneration((previousGeneration) => previousGeneration + 1);
       return;
     }
@@ -326,7 +327,8 @@ export function usePreview({
   }
   const loadPreview = useEffectEvent(() => {
     const request = ++reloadRequest.current;
-    if (!current || isJfr || preview?.key === key) return;
+    if (!current || isJfr || isJavaArchive || compiled || preview?.key === key)
+      return;
     const cached = previousDiff.current;
     if (!editing && cached?.key === key) {
       replacePreview(cached);
@@ -359,7 +361,8 @@ export function usePreview({
       !warning &&
       !preview.encoding &&
       !isImage &&
-      !compiled
+      !compiled &&
+      !isJavaArchive
     )
       return key;
     const nextGeneration = generation + 1;
@@ -384,6 +387,7 @@ export function usePreview({
     compiled,
     isImage,
     isJfr,
+    isJavaArchive,
     readingSnapshot: snapshotReadKey === key,
     warning,
     canChooseEncoding,

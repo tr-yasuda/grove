@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { expect, test, vi, type TestContext } from "vitest";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
-import { withWorktreeLock } from "../src/modules/git/serialize.ts";
+import * as worktreeQueue from "../src/modules/git/serialize.ts";
 import { InspectorConnection } from "../src/modules/nodeRun/inspectorConnection.ts";
 import { ownsLocalInspector } from "../src/platform/inspectorOwner.ts";
 import { Service } from "../src/service.ts";
@@ -29,22 +29,25 @@ function shellArgument(argument: string) {
   return "'" + argument.replaceAll("'", "'\"'\"'") + "'";
 }
 
+async function installNodeLauncher(temporary: string, script: string) {
+  const bin = join(temporary, "bin");
+  const executable = join(bin, "node");
+  await mkdir(bin);
+  await writeFile(executable, `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
+  return executable;
+}
+
 async function launchProfiledNodeWithCoverage(temporary: string) {
   const coverageDirectory = process.env.NODE_V8_COVERAGE;
   if (!coverageDirectory) return;
-  const bin = join(temporary, "coverage-bin");
-  await mkdir(bin);
   // Grove passes a restricted environment to the inspected executable.
   // The test launcher opts the child into V8 coverage without changing it.
-  await writeFile(
-    join(bin, "node"),
-    `#!/bin/sh
-export NODE_V8_COVERAGE=${shellArgument(coverageDirectory)}
-exec ${shellArgument(process.execPath)} "$@"
-`,
-    { mode: 0o700 },
+  await installNodeLauncher(
+    temporary,
+    `export NODE_V8_COVERAGE=${shellArgument(coverageDirectory)}
+exec ${shellArgument(process.execPath)} "$@"`,
   );
-  vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
 }
 
 async function setup(context: TestContext, source: string, script = filename) {
@@ -353,17 +356,57 @@ test("Node.js が自然終了した直後でも、結果を表示する前の停
 
 test("先に受け付けた保存を待ち、保存で版が変わった行へのリンクを表示しない", async (context) => {
   const source = [
-    'import { existsSync } from "node:fs";',
-    'import { setTimeout as delay } from "node:timers/promises";',
-    "function measure() {",
-    "  const until = Date.now() + 180;",
-    "  while (Date.now() < until) {}",
-    "}",
+    'import { unchanged } from "./unchanged.mjs";',
+    'import { changed } from "./changed.mjs";',
+    "function measure() {}",
     "measure();",
-    'console.log("profile-ready");',
-    'while (!existsSync("exit-now")) await delay(20);',
+    "unchanged();",
+    "changed();",
   ].join("\n");
-  const { api, id, cwd, version } = await setup(context, source);
+  const { api, id, cwd, version, temporary } = await setup(context, source);
+  const unchangedPath = "src/unchanged.mjs";
+  const unchangedSource = "export function unchanged() {}\n";
+  const unchangedVersion = fileTextVersion(unchangedSource);
+  await writeFile(join(cwd, unchangedPath), unchangedSource);
+  const changedPath = "src/changed.mjs";
+  const sampledDependencyVersion = fileTextVersion(
+    "export function changed() { return 0; }\n",
+  );
+  await writeFile(
+    join(cwd, changedPath),
+    "export function changed() { return 1; }\n",
+  );
+
+  const payload = {
+    totalSamples: 6,
+    frames: [
+      {
+        functionName: "measure",
+        label: filename,
+        line: 3,
+        samples: 3,
+        source: { path: filename, versions: [version] },
+      },
+      {
+        functionName: "unchanged",
+        label: unchangedPath,
+        line: 1,
+        samples: 2,
+        source: { path: unchangedPath, versions: [unchangedVersion] },
+      },
+      {
+        functionName: "changed",
+        label: changedPath,
+        line: 1,
+        samples: 1,
+        source: { path: changedPath, versions: [sampledDependencyVersion] },
+      },
+    ],
+  };
+  await installNodeLauncher(
+    temporary,
+    `printf '%s' ${shellArgument(JSON.stringify(payload))} >&3`,
+  );
   const preview = await api.prepareNodeRun(id, filename, {
     version,
     mode: "cpu",
@@ -371,33 +414,76 @@ test("先に受け付けた保存を待ち、保存で版が変わった行へ�
     breakpoints: [],
   });
   if (preview.kind !== "ready") throw Error(preview.kind);
-  expect(api.startNodeRun(id, preview.token).kind).toBe("started");
-  const exit = join(cwd, "exit-now");
-  const release = deferred<void>();
-  try {
-    await vi.waitFor(() =>
-      expect(api.nodeRunState(id)?.stdout).toContain("profile-ready"),
-    );
-    const held = withWorktreeLock(cwd, () => release.promise);
-    const saved = api.write(id, filename, source, "// 計測後の保存\n" + source);
-    await writeFile(exit, "yes");
-    await vi.waitFor(() =>
-      expect(api.nodeRunState(id)?.phase).toBe("stopping"),
-    );
-    release.resolve();
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+
+  const updatedSource = "// 計測後の保存\n" + source;
+  const releaseSave = deferred<void>();
+  const queueWorktree = worktreeQueue.withWorktreeLock;
+  const held = queueWorktree(cwd, () => releaseSave.promise);
+  const saved = api.write(id, filename, source, updatedSource);
+  let saveReleased = false;
+  const finishSave = async () => {
+    saveReleased = true;
+    releaseSave.resolve();
     await Promise.all([held, saved]);
-    const state = await nextDebugPauseOrExit(api, id);
-    if (state.cpuProfile?.kind !== "ready")
-      throw Error("CPU 計測結果を取得できません。");
-    const measure = state.cpuProfile.frames.find(
-      ({ functionName }) => functionName === "measure",
-    );
-    expect(measure).toMatchObject({ label: filename, line: 3 });
-    expect(measure?.location).toBeUndefined();
+  };
+  context.onTestFinished(finishSave);
+
+  const profileQueued = deferred<"queued">();
+  const profileReadStarted = vi.fn();
+  const completion = nextDebugPauseOrExit(api, id);
+  try {
+    const observeProfile = vi.spyOn(worktreeQueue, "withWorktreeLock");
+    try {
+      observeProfile.mockImplementation((workspace, readProfile) => {
+        const pending = queueWorktree(workspace, () => {
+          profileReadStarted(saveReleased);
+          return readProfile();
+        });
+        profileQueued.resolve("queued");
+        return pending;
+      });
+      context.onTestFinished(() => {
+        observeProfile.mockRestore();
+      });
+      expect(await Promise.race([profileQueued.promise, completion])).toBe(
+        "queued",
+      );
+      expect(observeProfile).toHaveBeenCalledWith(cwd, expect.any(Function));
+      expect(api.nodeRunState(id)?.phase).toBe("stopping");
+      expect(profileReadStarted).not.toHaveBeenCalled();
+      expect(await readFile(join(cwd, filename), "utf8")).toBe(source);
+    } finally {
+      observeProfile.mockRestore();
+    }
   } finally {
-    release.resolve();
-    await writeFile(exit, "yes");
+    await finishSave();
   }
+  expect(await readFile(join(cwd, filename), "utf8")).toBe(updatedSource);
+  const result = await completion;
+  expect(profileReadStarted).toHaveBeenCalledExactlyOnceWith(true);
+  expect(result).toMatchObject({ phase: "finished", exitCode: 0 });
+  expect(result.cpuProfile).toEqual({
+    kind: "ready",
+    totalSamples: 6,
+    frames: [
+      { functionName: "measure", label: filename, line: 3, samples: 3 },
+      {
+        functionName: "unchanged",
+        label: unchangedPath,
+        line: 1,
+        samples: 2,
+        location: {
+          session: id,
+          path: unchangedPath,
+          line: 1,
+          version: unchangedVersion,
+        },
+      },
+      { functionName: "changed", label: changedPath, line: 1, samples: 1 },
+    ],
+  });
 });
 
 test("確認した保存版を作業ツリー直下から引数配列で実行し、出力と終了コードを返す", async (context) => {
@@ -470,7 +556,7 @@ test("作業ツリーを待っている開始を取り消し、同じ作業ツ�
   const preview = await api.prepareNodeRun(id, filename, options);
   if (preview.kind !== "ready") throw Error(preview.kind);
 
-  await withWorktreeLock(cwd, async () => {
+  await worktreeQueue.withWorktreeLock(cwd, async () => {
     const run = api.startNodeRun(id, preview.token);
     if (run.kind !== "started") throw Error(run.kind);
     expect(service.hasActiveNodeRuns).toBe(true);
@@ -521,7 +607,7 @@ test("画面を離れたとき、作業ツリー待ちの確認も既に表示�
   expect(api.startNodeRun(id, beforeReload.token)).toEqual({ kind: "changed" });
 
   let waiting: ReturnType<typeof api.prepareNodeRun> | undefined;
-  await withWorktreeLock(cwd, async () => {
+  await worktreeQueue.withWorktreeLock(cwd, async () => {
     waiting = api.prepareNodeRun(id, filename, options);
     service.cancelNodeRuns();
   });
@@ -1914,18 +2000,12 @@ test.for([
       context,
       'console.log("confirmed source");',
     );
-    const bin = join(temporary, "bin");
-    await mkdir(bin);
-    await writeFile(
-      join(bin, "node"),
-      `#!/bin/sh
-printf 'runtime done\\n'
+    const executable = await installNodeLauncher(
+      temporary,
+      `printf 'runtime done\\n'
 ${response}
-exit 17
-`,
-      { mode: 0o700 },
+exit 17`,
     );
-    vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
     const preview = await api.prepareNodeRun(id, filename, {
       version,
       mode: "cpu",
@@ -1933,7 +2013,7 @@ exit 17
       breakpoints: [],
     });
     if (preview.kind !== "ready") throw Error(preview.kind);
-    expect(preview.executable).toBe(join(bin, "node"));
+    expect(preview.executable).toBe(executable);
     expect(api.startNodeRun(id, preview.token).kind).toBe("started");
     expect(await nextDebugPauseOrExit(api, id), description).toMatchObject({
       phase: "finished",
