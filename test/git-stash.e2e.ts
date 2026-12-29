@@ -58,6 +58,8 @@ try {
   git(repository, "add", "--", file, formatFile);
   git(repository, ...testGitIdentity, "commit", "-qm", "Base rules");
 
+  const branch = "feature/ledger-reconciliation";
+  git(repository, "branch", branch);
   const writer = await service.api.create(repository, "作成する側");
   const reader = await service.api.create(repository, "確認する側");
   writeFileSync(join(reader.cwd, file), "review session billing rule\n");
@@ -163,6 +165,52 @@ try {
     const viewport = page.viewportSize();
     assert(viewport);
     await page.setViewportSize({ width: 780, height: viewport.height });
+    const toolbar = page.locator(".revisions");
+    async function checkRevisionControls() {
+      const controls = await toolbar.evaluate((bar) => {
+        const bounds = bar.getBoundingClientRect();
+        function selectedWidth(select: HTMLSelectElement) {
+          const probe = document.createElement("select");
+          probe.add(new Option(select.selectedOptions[0]?.text));
+          probe.style.cssText =
+            "position:fixed;visibility:hidden;max-width:none;width:max-content";
+          select.after(probe);
+          const width = probe.getBoundingClientRect().width;
+          probe.remove();
+          return width;
+        }
+        return Array.from(bar.querySelectorAll("button, select"), (element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            visible:
+              rect.width > 0 &&
+              rect.left >= bounds.left &&
+              rect.right <= Math.min(bounds.right, window.innerWidth) &&
+              rect.top >= bounds.top &&
+              rect.bottom <= bounds.bottom,
+            fits:
+              element instanceof HTMLSelectElement
+                ? selectedWidth(element) <= rect.width
+                : element.scrollWidth <= element.clientWidth,
+            select: element.tagName === "SELECT",
+            top: rect.top,
+            bottom: rect.bottom,
+            left: rect.left,
+            right: rect.right,
+          };
+        });
+      });
+      for (const [index, control] of controls.entries()) {
+        assert(control.visible && control.fits, JSON.stringify(control));
+        for (const other of controls.slice(index + 1))
+          assert(control.right <= other.left || control.bottom <= other.top);
+      }
+      const revisions = controls.filter((control) => control.select);
+      assert.equal(revisions.length, 2);
+      return revisions;
+    }
+    const narrow = await checkRevisionControls();
+    assert.equal(narrow[0]?.left, narrow[1]?.left);
     const heading = page
       .locator(".work .tabs")
       .getByText(language("レビュー", "Review"), { exact: true });
@@ -207,6 +255,9 @@ try {
       .points.find(({ label }) => label === "Snapshot");
     assert(reviewSnapshot);
     await to.selectOption(reviewSnapshot.rev);
+    await page.setViewportSize({ width: 1250, height: viewport.height });
+    await checkRevisionControls();
+    await page.setViewportSize(viewport);
     const reviewFrom = await from.inputValue();
     const reviewTo = await to.inputValue();
     assert.equal(reviewTo, reviewSnapshot.rev);
@@ -420,6 +471,23 @@ try {
     assert.equal(await to.inputValue(), reviewTo);
     assert.deepEqual(checkoutState(repository), originalCheckout);
     assert.deepEqual(checkoutState(reader.cwd), currentCheckout);
+    if (!japanese) {
+      await page.setViewportSize({ width: 1380, height: viewport.height });
+      const search = { name: "Search everywhere", exact: true };
+      await page.getByRole("button", search).click();
+      await page.getByRole("combobox", search).fill(branch);
+      await page.getByRole("option").filter({ hasText: branch }).click();
+      await page
+        .getByRole("button", { name: "Compare with working tree" })
+        .click();
+      await from
+        .locator("option:checked")
+        .filter({ hasText: branch })
+        .waitFor({ state: "attached" });
+      await checkRevisionControls();
+      await page.setViewportSize({ width: 1280, height: viewport.height });
+      await checkRevisionControls();
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);

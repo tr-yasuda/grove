@@ -16,6 +16,7 @@ import { requestAtLine } from "../../../src/modules/http/request.ts";
 import type { HttpResult } from "../../../src/modules/http/transport.ts";
 import { Service } from "../../../src/service.ts";
 import { deferred } from "../../../test/deferred.ts";
+import { listenLoopback } from "../../../test/fixtures/loopbackServer.ts";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { useHttpRequest } from "./HttpRequest.tsx";
 
@@ -85,6 +86,367 @@ function requestPanel() {
 function callsFor(operation: string) {
   return invoke.mock.calls.filter(([name]) => name === operation);
 }
+
+const modulithEndpoint = "http://localhost:8080/actuator/modulith";
+const modulithBody = JSON.stringify({
+  sales: {
+    displayName: "注文",
+    basePackage: "example.orders",
+    dependencies: [{ target: "catalog", types: ["USES_COMPONENT"] }],
+  },
+  catalog: {
+    displayName: "商品",
+    basePackage: "example.catalog",
+    dependencies: [],
+  },
+});
+type Response = Extract<HttpResult, { kind: "response" }>;
+
+function respondToHttpSend(response: Partial<Omit<Response, "kind">> = {}) {
+  const preview = invoke.getMockImplementation();
+  invoke.mockImplementation(async (operation, ...args) =>
+    operation === "httpSend"
+      ? {
+          kind: "response",
+          status: 200,
+          headers: [
+            ["Content-Type", "application/vnd.spring-boot.actuator.v3+json"],
+          ],
+          truncated: false,
+          body: modulithBody,
+          ...response,
+        }
+      : preview?.(operation, ...args),
+  );
+}
+
+test("確認して送った Modulith の応答から実際の依存元と依存先を示す", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  respondToHttpSend();
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  expect(await panel.findByText(`GET ${modulithEndpoint}`)).toBeDefined();
+  expect(callsFor("httpSend")).toHaveLength(0);
+  await user.click(panel.getByRole("button", { name: "1件を送信" }));
+  const table = await panel.findByRole("table", {
+    name: "応答の Spring Modulith 依存関係",
+  });
+  const [headers, dependency] = within(table).getAllByRole("row");
+  expect(
+    within(headers)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent),
+  ).toEqual(["依存元", "依存先", "依存種別"]);
+  expect(
+    within(dependency)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["sales注文", "catalog商品", "USES_COMPONENT"]);
+  const body = panel.getByText(modulithBody, { exact: true });
+  expect(body.closest("details")?.open).toBe(false);
+  await user.click(panel.getByText("応答本文", { exact: true }));
+  expect(body.closest("details")?.open).toBe(true);
+  expect(callsFor("httpSend")).toHaveLength(1);
+});
+
+test("別名の管理パスでも完全な Actuator JSON の依存元と依存先を表示する", async () => {
+  attachEditor("GET http://localhost:8080/manage/architecture?profile=local");
+  respondToHttpSend();
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  expect(await panel.findByText("HTTP 200", { exact: true })).toBeDefined();
+  expect(panel.queryByRole("table")).toBeNull();
+  const body = panel.getByText(modulithBody, { exact: true });
+  expect(body.closest("details")).toBeNull();
+  await user.click(panel.getByText("この応答を Spring Modulith として表示"));
+  const table = await panel.findByRole("table", {
+    name: "応答の Spring Modulith 依存関係",
+  });
+  expect(
+    within(table)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["sales注文", "catalog商品", "USES_COMPONENT"]);
+  expect(body.closest("details")).toBeNull();
+});
+
+test("種別が表示上限を超えた Actuator 応答は依存表にせず本文を開いたままにする", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  const parsed: Record<string, { dependencies: { types: string[] }[] }> =
+    JSON.parse(modulithBody);
+  parsed.sales.dependencies[0].types = Array.from(
+    { length: 33 },
+    (_, index) => `KIND_${index}`,
+  );
+  const body = JSON.stringify(parsed);
+  respondToHttpSend({ body });
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  expect((await panel.findByRole("alert")).textContent).toContain("表示上限");
+  expect(panel.getByText(body, { exact: true }).closest("details")).toBeNull();
+  expect(panel.queryByRole("table")).toBeNull();
+});
+
+test.each([
+  [{ status: 404 }, /公開設定/],
+  [{ status: 401 }, /アクセス権/],
+  [{ status: 403 }, /アクセス権/],
+  [{ status: 206 }, /HTTP ステータス/],
+  [{ truncated: true }, /完全な応答本文/],
+  [{ body: null }, /JSON の形式/],
+  [{ body: '{"catalog":{"basePackage":false}}' }, /JSON の形式/],
+] satisfies [Partial<Response>, RegExp][])(
+  "失敗、途中までの本文、または不正な Actuator 応答では依存表を表示しない (%j)",
+  async (response: Partial<Response>, problem) => {
+    attachEditor(`GET ${modulithEndpoint}?profile=local`);
+    respondToHttpSend(response);
+    render(<RequestEditor />);
+    const user = userEvent.setup();
+    await user.click(requestButton());
+    const panel = requestPanel();
+    await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+    expect((await panel.findByRole("alert")).textContent).toMatch(problem);
+    expect(panel.getByText(`HTTP ${response.status ?? 200}`)).toBeDefined();
+    expect(panel.queryByRole("table")).toBeNull();
+    expect(callsFor("httpSend")).toHaveLength(1);
+  },
+);
+
+test("依存元と依存先の方向と種別を組み合わせ、同じ表示名でも ID で絞り込む", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  const shop = { displayName: "Shop", basePackage: "fixture.shop" };
+  respondToHttpSend({
+    body: JSON.stringify({
+      sales: {
+        ...shop,
+        dependencies: [{ target: "catalog", types: ["USES_COMPONENT"] }],
+      },
+      catalog: {
+        ...shop,
+        dependencies: [{ target: "sales", types: ["ENTITY"] }],
+      },
+      report: {
+        ...shop,
+        dependencies: [
+          { target: "sales", types: ["ENTITY", "EVENT_LISTENER"] },
+        ],
+      },
+      manual: {
+        displayName: "Manual",
+        basePackage: "fixture.manual",
+        dependencies: [],
+      },
+    }),
+  });
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  const module = await panel.findByRole("combobox", { name: "モジュール" });
+  const direction = panel.getByRole<HTMLSelectElement>("combobox", {
+    name: "方向",
+  });
+  const type = panel.getByRole("combobox", { name: "依存種別" });
+  expect(direction.disabled).toBe(true);
+  await user.selectOptions(module, "sales");
+  expect(direction.disabled).toBe(false);
+  await user.selectOptions(direction, "incoming");
+  expect(panel.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "catalogShop",
+    "salesShop",
+    "ENTITY",
+    "reportShop",
+    "salesShop",
+    "ENTITYEVENT_LISTENER",
+  ]);
+  await user.selectOptions(type, "EVENT_LISTENER");
+  expect(panel.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "reportShop",
+    "salesShop",
+    "ENTITYEVENT_LISTENER",
+  ]);
+  await user.selectOptions(direction, "outgoing");
+  expect(panel.queryByRole("table")).toBeNull();
+  expect(panel.getByText("条件に一致する依存関係がありません。")).toBeDefined();
+  await user.selectOptions(type, "");
+  expect(panel.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "salesShop",
+    "catalogShop",
+    "USES_COMPONENT",
+  ]);
+  await user.selectOptions(module, "manual");
+  expect(panel.getByText("fixture.manual", { exact: true })).toBeDefined();
+  await user.selectOptions(module, "");
+  expect(direction.value).toBe("both");
+  expect(direction.disabled).toBe(true);
+  expect(panel.getAllByRole("row")).toHaveLength(4);
+  expect(callsFor("httpSend")).toHaveLength(1);
+});
+
+test("種別の前後や途中に空白があっても、応答の種別を選んで絞り込める", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  const futureType = " FUTURE  KIND ";
+  const shop = { displayName: "Shop", basePackage: "fixture.shop" };
+  respondToHttpSend({
+    body: JSON.stringify({
+      sales: {
+        ...shop,
+        dependencies: [
+          { target: "catalog", types: [futureType] },
+          { target: "manual", types: ["DEFAULT"] },
+        ],
+      },
+      catalog: { ...shop, dependencies: [] },
+      manual: { ...shop, dependencies: [] },
+    }),
+  });
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  const types = await panel.findByRole<HTMLSelectElement>("combobox", {
+    name: "依存種別",
+  });
+  await user.selectOptions(
+    types,
+    within(types).getByRole("option", { name: "FUTURE KIND" }),
+  );
+  expect(types.value).toBe(futureType);
+  expect(panel.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "salesShop",
+    "catalogShop",
+    futureType,
+  ]);
+});
+
+test("多い依存をページで開き、絞り込みを変えたら先頭から表示する", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  const modules = Object.fromEntries(
+    Array.from({ length: 14 }, (_, index) => [
+      `target${String(index).padStart(2, "0")}`,
+      {
+        displayName: "Target",
+        basePackage: "fixture.target",
+        dependencies: [],
+      },
+    ]),
+  );
+  respondToHttpSend({
+    body: JSON.stringify({
+      ...modules,
+      source: {
+        displayName: "Source",
+        basePackage: "fixture.source",
+        dependencies: Object.keys(modules).map((target) => ({
+          target,
+          types: ["DEFAULT"],
+        })),
+      },
+    }),
+  });
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  const table = await panel.findByRole("table");
+  const previous = panel.getByRole<HTMLButtonElement>("button", {
+    name: "前のページ",
+  });
+  const next = panel.getByRole<HTMLButtonElement>("button", {
+    name: "次のページ",
+  });
+  expect(previous.disabled).toBe(true);
+  expect(within(table).getAllByRole("row")).toHaveLength(13);
+  await user.click(next);
+  expect(next.disabled).toBe(true);
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
+  expect(within(table).getByText("target13", { exact: true })).toBeDefined();
+  await user.click(previous);
+  expect(within(table).getByText("target00", { exact: true })).toBeDefined();
+  await user.click(next);
+  await user.selectOptions(
+    panel.getByRole("combobox", { name: "モジュール" }),
+    "target00",
+  );
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(within(table).getByText("target00", { exact: true })).toBeDefined();
+  expect(panel.queryByRole("button", { name: "次のページ" })).toBeNull();
+});
+
+test("モジュールのない応答では空の構成を示し、依存がないモジュールは選んで確認できる", async () => {
+  attachEditor(`GET ${modulithEndpoint}`);
+  respondToHttpSend({ body: "{}" });
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  const panel = requestPanel();
+  await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+  expect(await panel.findByText("依存関係がありません。")).toBeDefined();
+  expect(panel.getByText("0 モジュール · 0 / 0 件の依存関係")).toBeDefined();
+  expect(panel.queryByRole("combobox")).toBeNull();
+
+  await user.keyboard("{Escape}");
+  respondToHttpSend({
+    body: '{"manual":{"displayName":"Manual","basePackage":"fixture.manual","dependencies":[]}}',
+  });
+  await user.click(requestButton());
+  const nextPanel = requestPanel();
+  await user.click(await nextPanel.findByRole("button", { name: "1件を送信" }));
+  await user.selectOptions(
+    await nextPanel.findByRole("combobox", { name: "モジュール" }),
+    "manual",
+  );
+  expect(nextPanel.getByText("fixture.manual", { exact: true })).toBeDefined();
+  expect(nextPanel.getByText("依存関係がありません。")).toBeDefined();
+});
+
+test("送信中に本文を替えた後、前の Actuator 応答が届いても新しい確認画面に出さない", async () => {
+  const pane = attachEditor(`GET ${modulithEndpoint}`);
+  const pending = deferred<HttpResult>();
+  const preview = invoke.getMockImplementation();
+  invoke.mockImplementation((operation, ...args) =>
+    operation === "httpSend"
+      ? pending.promise
+      : (preview?.(operation, ...args) ?? Promise.resolve(undefined)),
+  );
+  render(<RequestEditor />);
+  const user = userEvent.setup();
+  await user.click(requestButton());
+  await user.click(
+    await requestPanel().findByRole("button", { name: "1件を送信" }),
+  );
+  const edited = `GET ${modulithEndpoint}?new=1`;
+  act(() => pane.setValue(edited));
+  await user.click(requestButton());
+  const panel = requestPanel();
+  expect(await panel.findByText(edited)).toBeDefined();
+  await act(() =>
+    pending.resolve({
+      kind: "response",
+      status: 200,
+      headers: [
+        ["Content-Type", "application/vnd.spring-boot.actuator.v3+json"],
+      ],
+      truncated: false,
+      body: modulithBody,
+    }),
+  );
+  expect(panel.getByRole("button", { name: "1件を送信" })).toBeDefined();
+  expect(panel.getByText(edited)).toBeDefined();
+  expect(panel.queryByRole("table")).toBeNull();
+  expect(callsFor("httpSend")).toHaveLength(1);
+});
 
 test("保存前の本文からカーソル位置の1件を表示し、確認後にだけ同じリクエストを送信する", async () => {
   const pane = attachEditor("GET http://localhost/health\n### 注文\n");
@@ -380,6 +742,103 @@ function connectRequestService(service: Service) {
     return Reflect.apply(handler, service.api, args);
   });
 }
+
+test.each([
+  ["モックを選ぶ", session, true],
+  ["ファイルの URL でモックへ送る", session, false],
+  ["ファイルの URL で別のセッションのモックへ直接送る", "カタログ", false],
+] as const)(
+  "%s場合は同じ JSON でも、実行中のアプリの依存関係として表示しない",
+  async (_, owner, useMockDestination) => {
+    const service = new Service(":memory:", () => {});
+    try {
+      connectRequestService(service);
+      if (owner !== session)
+        service.store.add({
+          ...service.store.get(session),
+          id: owner,
+          name: owner,
+          cwd: "/tree/catalog",
+        });
+      const mock = await service.api.httpMockStart(owner, {
+        method: "GET",
+        path: "/actuator/modulith",
+        status: 200,
+        body: modulithBody,
+      });
+      attachEditor(
+        `GET ${useMockDestination ? modulithEndpoint : mock.origin + "/actuator/modulith"}`,
+      );
+      render(<RequestEditor />);
+      const user = userEvent.setup();
+      await user.click(requestButton());
+      const panel = requestPanel();
+      if (useMockDestination)
+        await user.click(
+          await panel.findByRole("radio", {
+            name: "このセッションのローカル API モック",
+          }),
+        );
+      await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+      expect(await panel.findByText("HTTP 200", { exact: true })).toBeDefined();
+      expect(panel.getByText(modulithBody).closest("details")).toBeNull();
+      expect(panel.queryByRole("table")).toBeNull();
+      expect(
+        panel.queryByText("この応答を Spring Modulith として表示"),
+      ).toBeNull();
+    } finally {
+      cleanup();
+      await service.shutdown();
+      service.store.db.close();
+    }
+  },
+);
+
+test("モックの待ち受け中も別ポートの実サービスの応答から依存を表示する", async () => {
+  await using live = await listenLoopback(
+    createServer((_, response) => {
+      response.setHeader(
+        "Content-Type",
+        "application/vnd.spring-boot.actuator.v3+json",
+      );
+      response.end(modulithBody);
+    }),
+    {
+      host: "127.0.0.1",
+      port: 0,
+      timeoutMs: 2_000,
+      description: "モックと同時に動く Actuator 応答用サーバー",
+    },
+  );
+  const service = new Service(":memory:", () => {});
+  try {
+    connectRequestService(service);
+    await service.api.httpMockStart(session, {
+      method: "GET",
+      path: "/actuator/modulith",
+      status: 200,
+      body: "{}",
+    });
+    attachEditor(`GET http://127.0.0.1:${live.port}/actuator/modulith`);
+    render(<RequestEditor />);
+    const user = userEvent.setup();
+    await user.click(requestButton());
+    const panel = requestPanel();
+    await user.click(await panel.findByRole("button", { name: "1件を送信" }));
+    const table = await panel.findByRole("table", {
+      name: "応答の Spring Modulith 依存関係",
+    });
+    expect(
+      within(table)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["sales注文", "catalog商品", "USES_COMPONENT"]);
+  } finally {
+    cleanup();
+    await service.shutdown();
+    service.store.db.close();
+  }
+});
 
 test.each([
   {
