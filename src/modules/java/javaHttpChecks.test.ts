@@ -15,7 +15,7 @@ import { test, vi } from "vitest";
 import { JavaHttpChecks } from "./javaHttpChecks.ts";
 
 test(
-  "Java の HTTP 下書きは3種類で計2件まで解析し、中断後の片付けまで実行枠を保持する",
+  "Java の HTTP 下書きは4種類で計2件まで解析し、中断後の片付けまで実行枠を保持する",
   { skip: process.platform === "win32", timeout: 15_000 },
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "grove-java-http-cancel-"));
@@ -37,6 +37,7 @@ setInterval(() => {}, 1000);
         springMvcEndpoints,
         openFeignEndpoints,
         jakartaRestEndpoints,
+        micronautHttpEndpoints,
         cancelJakartaRestEndpoints,
         cancelSpringMvcEndpoints,
         cancelOpenFeignEndpoints,
@@ -73,7 +74,7 @@ setInterval(() => {}, 1000);
         "2件の解析プロセスの起動を確認できませんでした。",
       );
       assert.deepEqual(
-        await jakartaRestEndpoints("third", "class Third {}", "Third.java"),
+        await micronautHttpEndpoints("third", "class Third {}", "Third.java"),
         { kind: "busy" },
       );
 
@@ -112,29 +113,35 @@ setInterval(() => {}, 1000);
   },
 );
 
-test("JDK の起動失敗後に同じ要求 ID を受け付け、結果受け取り前の中断を反映する", async () => {
-  const missingJava = await mkdtemp(join(tmpdir(), "grove-spring-no-java-"));
-  const checks = new JavaHttpChecks();
-  const { openFeignEndpoints, cancelOpenFeignEndpoints } = checks.api;
-  const largeSource = "あ".repeat(180_000);
-  try {
-    vi.stubEnv("PATH", missingJava);
-    await assert.rejects(
-      openFeignEndpoints("retry", "interface Client {}", "Client.java"),
-      /JDK 17/,
+test.each([
+  ["openFeignEndpoints", "cancelOpenFeignEndpoints"],
+  ["micronautHttpEndpoints", "cancelMicronautHttpEndpoints"],
+] as const)(
+  "%s は JDK の起動失敗後に再試行でき、結果受け取り前の中断を反映する",
+  async (operation, cancel) => {
+    const missingJava = await mkdtemp(
+      join(tmpdir(), "grove-java-http-no-java-"),
     );
-    assert.deepEqual(
-      await openFeignEndpoints("retry", largeSource, "Client.java"),
-      {
+    const checks = new JavaHttpChecks();
+    const inspect = checks.api[operation];
+    const cancelInspection = checks.api[cancel];
+    const largeSource = "あ".repeat(180_000);
+    try {
+      vi.stubEnv("PATH", missingJava);
+      await assert.rejects(
+        inspect("retry", "interface Client {}", "Client.java"),
+        /JDK 17/,
+      );
+      assert.deepEqual(await inspect("retry", largeSource, "Client.java"), {
         kind: "tooLarge",
-      },
-    );
-    const pending = openFeignEndpoints("retry", largeSource, "Client.java");
-    cancelOpenFeignEndpoints("retry");
-    assert.deepEqual(await pending, { kind: "cancelled" });
-  } finally {
-    await checks.shutdown();
-    vi.unstubAllEnvs();
-    await rm(missingJava, { recursive: true, force: true });
-  }
-});
+      });
+      const pending = inspect("retry", largeSource, "Client.java");
+      cancelInspection("retry");
+      assert.deepEqual(await pending, { kind: "cancelled" });
+    } finally {
+      await checks.shutdown();
+      vi.unstubAllEnvs();
+      await rm(missingJava, { recursive: true, force: true });
+    }
+  },
+);
