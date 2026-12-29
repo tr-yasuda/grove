@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -14,7 +15,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, test, vi } from "vitest";
+import { fileTextVersion } from "../src/modules/editor/location.ts";
+import { withWorktreeLock } from "../src/modules/git/serialize.ts";
 import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
 import { installPrettierFixture } from "./fixtures/editorPrettier.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
@@ -64,6 +68,50 @@ async function prepare(service: Service, id: string) {
   return prepared;
 }
 
+async function holdWorktree(cwd: string) {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const lock = withWorktreeLock(cwd, async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  return async () => {
+    release.resolve();
+    await lock;
+  };
+}
+
+async function installWaitingPrettierConfiguration(cwd: string) {
+  const marker = join(cwd, "format-pid");
+  const release = join(cwd, "release-format");
+  await writeFile(
+    join(cwd, configName),
+    `import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
+writeFileSync(${JSON.stringify(marker + ".tmp")}, String(process.pid));
+renameSync(${JSON.stringify(marker + ".tmp")}, ${JSON.stringify(marker)});
+const deadline = performance.now() + 5_000;
+while (!existsSync(${JSON.stringify(release)})) {
+  if (process.ppid !== ${process.pid} || performance.now() >= deadline) process.exit(1);
+  await setTimeout(10);
+}
+export default { semi: true };`,
+  );
+  return {
+    waitForStart: () =>
+      vi.waitFor(
+        async () => {
+          const pid = Number(await readFile(marker, "utf8"));
+          assert.ok(Number.isSafeInteger(pid) && pid > 1);
+          return pid;
+        },
+        { timeout: 3_000 },
+      ),
+    release: () => writeFile(release, ""),
+  };
+}
+
 test("作業ツリーの設定と未保存の本文で整形し、設定の出力や改行・BOM を混ぜない", async () => {
   await inWorktree(async (service, { id, cwd }) => {
     assert.deepEqual(await service.api.preparePrettier(id, path), {
@@ -86,6 +134,157 @@ test("作業ツリーの設定と未保存の本文で整形し、設定の出�
       await service.api.runPrettier(id, path, prepared.token, draft),
       { kind: "changed" },
     );
+  });
+});
+
+test("別の確認を準備している間に整形を開始すると、後続の確認とアーカイブを停止する", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const firstConfirmation = prepare(service, id);
+    const nextConfirmation = service.api.preparePrettier(id, path);
+
+    const { token } = await firstConfirmation;
+    const result = service.api.runPrettier(id, path, token, draft);
+    assert.throws(() => service.api.archive(id, true), /先に実行を停止/);
+    assert.deepEqual(await nextConfirmation, { kind: "busy" });
+    assert.deepEqual(await result, {
+      kind: "formatted",
+      config: join(cwd, configName),
+      text: "\uFEFFconst saved = 1\r\nconst draft = { key: 2 }\r\n",
+    });
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+    service.api.archive(id, true);
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "changed",
+    });
+  });
+});
+
+test("サービスに画面の再読み込みを通知すると、待機中の整形確認が失効する", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const releaseWorktree = await holdWorktree(cwd);
+    const oldConfirmation = service.api.preparePrettier(id, path);
+    try {
+      service.cancelPrettierFormats();
+    } finally {
+      await releaseWorktree();
+    }
+    assert.deepEqual(await oldConfirmation, { kind: "changed" });
+    const { token } = await prepare(service, id);
+    assert.deepEqual(await service.api.runPrettier(id, path, token, draft), {
+      kind: "formatted",
+      config: join(cwd, configName),
+      text: "\uFEFFconst saved = 1\r\nconst draft = { key: 2 }\r\n",
+    });
+  });
+});
+
+test("取り消した承認で整形せず、古い取り消し要求で新しい承認を消さない", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const first = await prepare(service, id);
+    service.api.cancelPrettier(id, first.token);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, first.token, draft),
+      { kind: "changed" },
+    );
+
+    const next = await prepare(service, id);
+    service.api.cancelPrettier(id, first.token);
+    assert.deepEqual(
+      await service.api.runPrettier(id, path, next.token, draft),
+      {
+        kind: "formatted",
+        config: join(cwd, configName),
+        text: "\uFEFFconst saved = 1\r\nconst draft = { key: 2 }\r\n",
+      },
+    );
+  });
+});
+
+test("別ファイルの確認を始めると、ファイルが見つからない場合も前の承認が失効する", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const { token } = await prepare(service, id);
+    assert.deepEqual(await service.api.preparePrettier(id, "src/削除済み.js"), {
+      kind: "changed",
+    });
+    assert.deepEqual(await service.api.runPrettier(id, path, token, draft), {
+      kind: "changed",
+    });
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+  });
+});
+
+test("Node.js の起動中は承認した整形を実行せず、停止後の新しい承認で実行する", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const node = await service.api.prepareNodeRun(id, path, {
+      version: fileTextVersion(saved),
+      mode: "run",
+      args: [],
+      breakpoints: [],
+    });
+    assert.equal(node.kind, "ready");
+    const { token } = await prepare(service, id);
+
+    const releaseWorktree = await holdWorktree(cwd);
+    let pending: Promise<unknown[]>;
+    try {
+      const run = service.api.startNodeRun(id, node.token);
+      assert.equal(run.kind, "started");
+      pending = Promise.all([
+        service.api.runPrettier(id, path, token, draft),
+        service.api.preparePrettier(id, path),
+      ]);
+      void pending.catch(() => {});
+      service.api.stopNodeRun(id, run.id);
+    } finally {
+      await releaseWorktree();
+    }
+    assert.deepEqual(await pending, [{ kind: "busy" }, { kind: "busy" }]);
+    await vi.waitFor(() => {
+      assert.equal(service.api.nodeRunState(id)?.phase, "finished");
+    });
+    assert.deepEqual(await service.api.runPrettier(id, path, token, draft), {
+      kind: "changed",
+    });
+    const fresh = await prepare(service, id);
+    assert.equal(
+      (await service.api.runPrettier(id, path, fresh.token, draft)).kind,
+      "formatted",
+    );
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+  });
+});
+
+test("作業ツリーの処理を待つ整形が終了時にキャンセルされる", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    const { token } = await prepare(service, id);
+    const releaseWorktree = await holdWorktree(cwd);
+    const result = service.api.runPrettier(id, path, token, draft);
+    let stopped = false;
+    const stopping = service.shutdown().finally(() => {
+      stopped = true;
+    });
+    void stopping.catch(() => {});
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(stopped, false);
+    } finally {
+      await releaseWorktree();
+      await stopping;
+    }
+    assert.deepEqual(await result, { kind: "cancelled" });
+    assert.deepEqual(await service.api.preparePrettier(id, path), {
+      kind: "changed",
+    });
+    assert.deepEqual(await service.api.runPrettier(id, path, token, draft), {
+      kind: "changed",
+    });
+    assert.equal(await readFile(join(cwd, path), "utf8"), saved);
   });
 });
 
@@ -215,6 +414,54 @@ export default { semi: false };
   });
 });
 
+test("整形中に Grove を終了すると実プロセスと EditorConfig の一時コピーが片付く", async () => {
+  await inWorktree(async (service, { id, cwd }) => {
+    await installPrettierFixture(cwd);
+    await writeFile(
+      join(cwd, ".editorconfig"),
+      "root = true\n[*]\nindent_style = tab\n",
+    );
+    const scratch = join(cwd, "..", "scratch");
+    await mkdir(scratch);
+    vi.stubEnv("TMPDIR", scratch);
+    vi.stubEnv("TEMP", scratch);
+    const worker = await installWaitingPrettierConfiguration(cwd);
+    const { token } = await prepare(service, id);
+    const result = service.api.runPrettier(id, path, token, draft);
+    void result.catch(() => {});
+    const deadline = new AbortController();
+    let pid: number | undefined;
+    let stopping: Promise<void> | undefined;
+    try {
+      const workerPid = await worker.waitForStart();
+      pid = workerPid;
+      assert.equal(process.kill(workerPid, 0), true);
+      assert.equal((await readdir(scratch)).length, 1);
+
+      stopping = service.shutdown();
+      await Promise.race([
+        stopping,
+        pause(1_000, undefined, { signal: deadline.signal }).then(() => {
+          assert.fail("Grove の終了時に整形ワーカーが停止しませんでした。");
+        }),
+      ]);
+
+      assert.throws(() => process.kill(workerPid, 0), { code: "ESRCH" });
+      assert.deepEqual(await readdir(scratch), []);
+      assert.deepEqual(await result, { kind: "cancelled" });
+      assert.equal(await readFile(join(cwd, path), "utf8"), saved);
+    } finally {
+      deadline.abort();
+      await worker.release();
+      await Promise.allSettled([result, stopping]);
+      if (pid !== undefined) {
+        const workerPid = pid;
+        assert.throws(() => process.kill(workerPid, 0), { code: "ESRCH" });
+      }
+    }
+  });
+});
+
 test("複数の設定候補がある場合に、導入済み Prettier が選んだ設定で整形する", async () => {
   await inWorktree(async (service, { id, cwd }) => {
     await installPrettierFixture(cwd);
@@ -255,15 +502,18 @@ test("複数の設定候補がある場合に、導入済み Prettier が選ん�
   });
 });
 
-test("上限を超えるパッケージのメタデータを確認画面へ進めない", async () => {
-  await inWorktree(async (service, { id, cwd }) => {
-    await installPrettierFixture(cwd);
-    await writeFile(join(cwd, "package.json"), " ".repeat(1024 * 1024 + 1));
-    assert.deepEqual(await service.api.preparePrettier(id, path), {
-      kind: "metadataLimit",
+test.each(["package.json", "node_modules/prettier/package.json"])(
+  "%s のメタデータが読込上限を超える場合は確認画面へ進めない",
+  async (manifest) => {
+    await inWorktree(async (service, { id, cwd }) => {
+      await installPrettierFixture(cwd);
+      await writeFile(join(cwd, manifest), " ".repeat(1024 * 1024 + 1));
+      assert.deepEqual(await service.api.preparePrettier(id, path), {
+        kind: "metadataLimit",
+      });
     });
-  });
-});
+  },
+);
 
 test("有効な Prettier 設定を書いた package.yaml だけが確認候補に加わる", async () => {
   await inWorktree(async (service, { id, cwd }) => {
@@ -376,27 +626,16 @@ test("設定検索の時点で設定を読み込む Prettier 3.1 を実行しな
 test("整形中に設定が差し替わった場合は旧設定の結果を返さない", async () => {
   await inWorktree(async (service, { id, cwd }) => {
     await installPrettierFixture(cwd);
-    const marker = join(cwd, "running");
-    const release = join(cwd, "release");
-    const filename = join(cwd, configName);
-    await writeFile(
-      filename,
-      `import { existsSync, writeFileSync } from "node:fs";
-import { setTimeout } from "node:timers/promises";
-writeFileSync(${JSON.stringify(marker)}, "ready");
-while (!existsSync(${JSON.stringify(release)})) await setTimeout(10);
-export default { semi: true };
-`,
-    );
+    const worker = await installWaitingPrettierConfiguration(cwd);
     const prepared = await prepare(service, id);
     const result = service.api.runPrettier(id, path, prepared.token, draft);
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (await lstat(marker).catch(() => undefined)) break;
-      await pause(25);
+    void result.catch(() => {});
+    try {
+      await worker.waitForStart();
+      await writeFile(join(cwd, configName), config);
+    } finally {
+      await worker.release();
     }
-    assert.equal(await readFile(marker, "utf8"), "ready");
-    await writeFile(filename, config);
-    await writeFile(release, "");
     assert.deepEqual(await result, { kind: "changed" });
     assert.equal(await readFile(join(cwd, path), "utf8"), saved);
   });
