@@ -237,6 +237,12 @@ Grove は対象ファイルのディレクトリから作業ツリーのルー�
 
 ビルド後に `node --test test/jshint-check.e2e.ts` で検査の操作を試せます。`GROVE_TEST_JSHINT_MODULES` に npm で JSHint 2.13.6 を導入した `node_modules` の絶対パスを指定すると、実際の CLI を使います。`GROVE_JSHINT_SCREENSHOTS` にファイル名の接頭辞を指定すると日本語・英語の画面を保存します。
 
+## Gradle のライブラリ別名からカタログの宣言を開く
+
+`build.gradle.kts` または `build.gradle` を保存し、`libs.http.client` のようなライブラリ別名にカーソルを置きます。狭い画面では **このファイルの操作** を開きます。**Gradle カタログを探す** を選ぶと、一番近いビルド設定に対応する `gradle/libs.versions.toml` を検索します。カタログの相対パスとキーを確認し、**ライブラリ宣言を開く** を押します。`version.ref` があれば、**版キーの宣言を開く** で `[versions]` の行にも移動できます。版キーが見つからないか、同じ名前に一致する宣言が複数あれば、ライブラリの宣言と版キーを開けない理由が表示されます。
+
+この操作は既定カタログ内の宣言を検索します。Gradle での参照解決、採用版、独自のカタログ設定は Gradle で確認してください。検索後にスクリプト、カタログ、ビルド境界が変わった場合は、ファイルを開き直して検索します。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
+
 ## Groovy と Gradle の構文を色で見分ける
 
 Groovy 3.0.25 の構文を対象にしています。Groovy 4 で追加された `record` や `yield` の色分けには対応していません。

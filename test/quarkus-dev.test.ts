@@ -15,7 +15,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as quarkusHome from "../src/modules/quarkusDev/home.ts";
 import { quarkusDevTarget } from "../src/modules/quarkusDev/target.ts";
 import { quintLines } from "../specs/quintCli.ts";
@@ -834,16 +834,19 @@ test.skipIf(nonLinux)(
     }),
 );
 
-test.skipIf(nonLinux)(
-  "画面リセット中の承認消費と片付けを Quint の操作順に照合する",
-  async () =>
+describe.skipIf(nonLinux)("Quarkus の画面リセット", () => {
+  let expected: unknown;
+  beforeAll(() => {
+    expected = JSON.parse(
+      quintLines(
+        "specs/QuarkusDev.qnt::QuarkusDev",
+        "resetWhilePreparing",
+      ).join("\n"),
+    );
+  });
+
+  test("画面リセット中の承認消費と片付けを Quint の操作順に照合する", async () =>
     withQuarkusFixture(async ({ request, service }) => {
-      const expected: unknown = JSON.parse(
-        quintLines(
-          "specs/QuarkusDev.qnt::QuarkusDev",
-          "resetWhilePreparing",
-        ).join("\n"),
-      );
       const phase = () => request("quarkusDevStatus")?.phase ?? "stopped";
       const observed = [phase()];
       const [session] = service.store.list();
@@ -884,5 +887,5 @@ test.skipIf(nonLinux)(
       expect(request("startQuarkusDev", another.token)).toEqual({
         kind: "changed",
       });
-    }),
-);
+    }));
+});

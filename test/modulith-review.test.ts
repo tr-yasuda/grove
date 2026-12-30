@@ -16,6 +16,7 @@ import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 
+const compilerAvailable = jdkCompilerAvailable();
 const orders = "app/src/main/java/demo/orders/package-info.java";
 const inventory = "app/src/main/java/demo/inventory/package-info.java";
 const spi = "app/src/main/java/demo/orders/spi/package-info.java";
@@ -69,7 +70,7 @@ package demo.inventory;
   }
 }
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "保存済みの境界宣言を選んだ版と比較し、削除側と変更側を照合して開く",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }, repo) => {
@@ -220,7 +221,7 @@ import ${name}.NamedInterface;
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "未解決の値や構文、リンクを宣言の削除として扱わず、別のファイルの宣言差分は読み取る",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
@@ -317,7 +318,7 @@ import ${name}.ApplicationModule;
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "同じ宣言の書式と許可先の順序の変更を除き、明示された型とルート直下の宣言を比較する",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
@@ -524,7 +525,7 @@ test("不正な本文を飛ばし、解析のファイル数とバイト数の�
   });
 });
 
-test.skipIf(process.platform !== "linux" || !jdkCompilerAvailable())(
+test.skipIf(process.platform !== "linux" || !compilerAvailable)(
   "エスケープ表記と同じ名前を持つ有効なパスの変更を表示する",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
@@ -559,7 +560,7 @@ test.skipIf(process.platform !== "linux" || !jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "ident で変換された作業ツリーから比較時の Git 版を開き、二重 BOM の位置を誤表示しない",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
@@ -618,7 +619,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "比較中と宣言を開くときの置換参照を検出し、同じ表示版に異なる本文を混ぜない",
   async () => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
@@ -688,37 +689,44 @@ test("終了時に待機中の比較を中止し、新しい比較を受け付�
   ).toEqual({ kind: "unavailable" });
 });
 
-test.skipIf(!jdkCompilerAvailable())(
-  "許可先の既定値と同じ単一リテラルを省略と同じ扱いにし、他の配列と区別する",
-  async () => {
+const defaultDependency = String.raw`"\u00af\\_(\u30c4)_/\u00af"`;
+test
+  .skipIf(!compilerAvailable)
+  .each([defaultDependency, `{ ${defaultDependency} }`])(
+  "許可先の既定値だけを指定した %s を省略と同じ扱いにする",
+  async (expression) => {
     await useRepository(async ({ api }, { id, cwd, base }) => {
-      const token = String.raw`"\u00af\\_(\u30c4)_/\u00af"`;
-      for (const expression of [token, `{ ${token} }`]) {
-        await write(
-          cwd,
-          orders,
-          `@${name}.ApplicationModule(id = "purchase", allowedDependencies = ${expression})
-package demo.orders;
-`,
-        );
-        const target = (await api.inspect(id)).rev;
-        expect(
-          await api.compareSpringModulith(
-            id,
-            { base, target },
-            crypto.randomUUID(),
-          ),
-        ).toEqual({
-          kind: "compared",
-          changes: [],
-          issues: [],
-        });
-      }
-
       await write(
         cwd,
         orders,
-        `@${name}.ApplicationModule(id = "purchase", allowedDependencies = { ${token}, "inventory" })
+        `@${name}.ApplicationModule(id = "purchase", allowedDependencies = ${expression})
+package demo.orders;
+`,
+      );
+      const target = (await api.inspect(id)).rev;
+      expect(
+        await api.compareSpringModulith(
+          id,
+          { base, target },
+          crypto.randomUUID(),
+        ),
+      ).toEqual({
+        kind: "compared",
+        changes: [],
+        issues: [],
+      });
+    });
+  },
+);
+
+test.skipIf(!compilerAvailable)(
+  "許可先の配列に複数の要素があるときは既定値と同じ文字列も残す",
+  async () => {
+    await useRepository(async ({ api }, { id, cwd, base }) => {
+      await write(
+        cwd,
+        orders,
+        `@${name}.ApplicationModule(id = "purchase", allowedDependencies = { ${defaultDependency}, "inventory" })
 package demo.orders;
 `,
       );
@@ -726,7 +734,7 @@ package demo.orders;
       await write(
         cwd,
         duplicate,
-        `@${name}.ApplicationModule(allowedDependencies = { ${token}, ${token} })
+        `@${name}.ApplicationModule(allowedDependencies = { ${defaultDependency}, ${defaultDependency} })
 package demo.duplicate;
 `,
       );
@@ -761,7 +769,7 @@ package demo.duplicate;
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "空白だけの ID を既定値として比較し、文字を含む ID の元の表記を保つ",
   async () => {
     await useRepository(async ({ api }, { id, cwd }) => {

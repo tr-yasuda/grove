@@ -40,6 +40,7 @@ import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
+import { useGradleCatalog } from "./GradleCatalog.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import {
   FileAction,
@@ -515,6 +516,15 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
     after,
+  );
+  const gradleCatalog = useGradleCatalog(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
@@ -1464,6 +1474,9 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="依存の型宣言 Dependency type declaration">
                 {builtInStructure && dependencyTypes.toolbar}
               </FileAction>
+              <FileAction terms="Gradle カタログを探す Find in Gradle catalog libs.versions.toml">
+                {gradleCatalog.toolbar}
+              </FileAction>
               <FileAction terms="Angular の関連ファイル Angular related files">
                 {angularRelated.toolbar}
               </FileAction>
@@ -2124,6 +2137,7 @@ export function FileEditor(props: FileEditorProps) {
       {servlet.panel}
       {facelets.panel}
       {cdi.panel}
+      {gradleCatalog.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
       {jspInclude.panel}

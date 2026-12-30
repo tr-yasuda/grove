@@ -155,7 +155,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.eclipse                    | 中核・部分対応 | [JDT LS の定義表示と増分ビルド](editor.md)           |
-| org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.idea.gradle.dsl                 | 中核・部分対応 | [別名から既定カタログへ移動](editor.md)              |
 | org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 中核・部分対応 | [Vineflower で Java の復元結果を読む](java.md)       |
 | org.jetbrains.kotlin                          | 中核・部分対応 | 未保存の .kt を kotlinc で単体検査し、診断位置に移動 |
