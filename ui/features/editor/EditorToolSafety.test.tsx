@@ -129,7 +129,9 @@ async function openFile(initial = source, filename = path) {
     </SnippetLibrary>,
   );
   await screen.findByText("保存済み");
-  const [pane] = editor.getEditors();
+  const pane = editor
+    .getEditors()
+    .find((candidate) => view.container.contains(candidate.getDomNode()));
   const model = pane?.getModel();
   if (!pane || !model) throw Error("エディターを開けませんでした。");
   return { view, pane, model, save };
@@ -160,8 +162,12 @@ async function negotiate(
   return within(dialog).getByRole("button", { name: tool.approve });
 }
 
-it("表のセルを確定する前に Monaco の版が進んだときは、現在の本文とセルの入力を両方保つ", async () => {
-  const { model, save } = await openFile("id,name\n001,receipt", "orders.csv");
+it("セルの入力中に本文の先頭へ行が追加されたら入力を保ち、取消後の保存も止める", async () => {
+  const { model, pane, save } = await openFile(
+    "id,name\n001,receipt",
+    "orders.csv",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "このファイルの操作" }));
   click("表で編集");
   const dialog = within(screen.getByRole("dialog", { name: "表で編集" }));
   fireEvent.click(dialog.getByRole("button", { name: "2 行 1 列" }));
@@ -169,14 +175,24 @@ it("表のセルを確定する前に Monaco の版が進んだときは、現�
     name: "2 行 1 列",
   });
   fireEvent.change(input, { target: { value: "009" } });
-  act(() => model.setValue("id,name\n002,incoming"));
+  act(() => {
+    pane.setPosition({ lineNumber: 1, column: 1 });
+    pane.trigger("keyboard", "type", { text: "batch,shipping\n" });
+  });
+
   fireEvent.click(dialog.getByRole("button", { name: "確定" }));
-  expect(dialog.getByRole("alert").textContent).toContain(
-    "本文の版が変わりました",
-  );
-  expect(model.getValue()).toBe("id,name\n002,incoming");
+  const warning = "本文の版が変わりました";
+  const latest = "batch,shipping\nid,name\n001,receipt";
+  expect(dialog.getByRole("alert").textContent).toContain(warning);
+  expect(model.getValue()).toBe(latest);
   expect(input.value).toBe("009");
+
+  fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+  expect(dialog.queryByRole("textbox")).toBeNull();
+  expect(dialog.queryByRole("alert")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+  expect(dialog.getByRole("alert").textContent).toContain(warning);
+  expect(model.getValue()).toBe(latest);
   expect(save).not.toHaveBeenCalled();
 });
 
