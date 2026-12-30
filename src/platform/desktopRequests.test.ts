@@ -879,6 +879,18 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       undefined,
       "../billing",
     ],
+    localWorkItems: [""],
+    saveLocalWorkItem: [
+      sessionId,
+      {
+        kind: "create",
+        itemId: "8dc68a39-17ef-44be-be7a-16eb384f8be3",
+        operationId: "479c4041-397c-4514-a252-787ad64732cd",
+        title: " ",
+      },
+    ],
+    localWorkItemSaveResult: [sessionId, "not-an-operation-id"],
+    localWorkItemDiff: [sessionId, "not-an-item-id", sessionId],
     changes: [sessionId, "HEAD", comment.target],
     lineOrigin: [
       sessionId,

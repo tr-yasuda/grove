@@ -1,3 +1,4 @@
+import { localWorkItemOperation } from "../modules/localWorkItems/contracts.ts";
 import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
 import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
 import {
@@ -1099,6 +1100,10 @@ const requestSchemas = {
     checkoutPath.nullable(),
     checkoutPath.nullable(),
   ]),
+  localWorkItems: sessionRequest,
+  saveLocalWorkItem: z.tuple([sessionId, localWorkItemOperation]),
+  localWorkItemSaveResult: z.tuple([sessionId, z.uuid()]),
+  localWorkItemDiff: z.tuple([sessionId, z.uuid(), z.uuid()]),
   changes: z.tuple([
     sessionId,
     gitRevision,
