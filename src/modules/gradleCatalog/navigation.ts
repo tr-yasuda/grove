@@ -5,8 +5,16 @@ import {
   type WorktreeLocation,
 } from "../editor/location.ts";
 import { checkoutEntryStat, read } from "../git/files.ts";
-import { gradleLibraryAt, hasGradleCatalogRename } from "./script.ts";
-import { gradleCatalogDeclaration, type CatalogPosition } from "./toml.ts";
+import {
+  gradleCatalogAt,
+  hasGradleCatalogRename,
+  type CatalogSection,
+} from "./script.ts";
+import {
+  gradleCatalogDeclaration,
+  type CatalogDeclarationFailure,
+  type CatalogPosition,
+} from "./toml.ts";
 
 const MAX_CATALOG_SOURCE_BYTES = 256 * 1024;
 const scriptName = /^build\.gradle(?:\.kts)?$/;
@@ -17,7 +25,8 @@ type Declaration = { key: string; location: WorktreeLocation };
 export type GradleCatalogResult =
   | {
       kind: "found";
-      library: Declaration;
+      section: CatalogSection;
+      declaration: Declaration;
       version?:
         | ({ kind: "found" } & Declaration)
         | { kind: "missing" | "ambiguous" | "unsupported"; key: string };
@@ -30,10 +39,7 @@ export type GradleCatalogResult =
         | "customCatalog"
         | "missingCatalog"
         | "unreadable"
-        | "invalidCatalog"
-        | "missingLibrary"
-        | "ambiguousLibrary"
-        | "unsupportedLibrary";
+        | CatalogDeclarationFailure;
       path?: string;
     };
 
@@ -74,7 +80,7 @@ export async function findGradleCatalog(
       row &&
       offset !== undefined &&
       offset < row.end &&
-      gradleLibraryAt(source, offset, kotlin);
+      gradleCatalogAt(source, offset, kotlin);
     if (!alias) return { kind: "noReference" };
 
     const settingsPath = await buildSettings(cwd, sourcePath);
@@ -115,7 +121,8 @@ export async function findGradleCatalog(
     });
     return {
       kind: "found",
-      library: target(declaration.library),
+      section: alias.section,
+      declaration: target(declaration.declaration),
       version:
         declaration.version?.kind === "found"
           ? { kind: "found", ...target(declaration.version) }
@@ -141,7 +148,7 @@ export async function matchesGradleCatalogLocation(
     gradleCatalogReference.column,
   );
   if (found.kind !== "found") return false;
-  const declarations = [found.library];
+  const declarations = [found.declaration];
   if (found.version?.kind === "found") declarations.push(found.version);
   return declarations.some(
     ({ location: current }) =>
