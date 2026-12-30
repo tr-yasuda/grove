@@ -1191,7 +1191,7 @@ test.each([false, true])(
 
 test("ソースルートのリソースだけで64 MiBを超える場合は空の出力先でも理由を示す", async () => {
   const { session, prepare } = await fixture();
-  const ignored = join(session.cwd, "library/src/legacy.class");
+  const ignored = join(session.cwd, "library/src/legacy.ClAsS");
   await writeFile(ignored, "");
   await truncate(ignored, 65 * 1024 * 1024);
   assert.equal((await prepare()).kind, "ready");

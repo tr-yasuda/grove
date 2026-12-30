@@ -48,7 +48,7 @@ export async function inspectBuildFiles(
     } else if (!stat.isFile() || stat.nlink !== 1)
       throw Error("Linked Eclipse project entry");
     else if (result === inputs && path.endsWith(".java")) javaFiles.add(path);
-    else if (result === inputs && !path.endsWith(".class")) {
+    else if (result === inputs && !/\.class$/i.test(path)) {
       resourceBytes += stat.size;
       resources.add(path);
     }
