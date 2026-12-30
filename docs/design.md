@@ -510,6 +510,12 @@ FXML の参照一覧は、エディターに表示中の本文を XML として�
 
 例えば、FXML を編集中に外部のエディターで Java の先頭に行を挿入した場合、一覧にあった位置を選んでも FXML を開いたままにする。移動時には Java の候補集合を先に確認し、続いて参照の検索時とファイルを開く時点の FXML と Java の本文を照合する。候補集合にはコントローラー名を宣言しうるソースと、JavaFX の型名の解釈に影響するソースを含める。Monaco のモデルまたは版が変わったときは検索と移動を取り消す。保存中と未保存の編集がある場合はエディターの既存の移動条件を使う。解析結果の保存や既存データの移行は発生しない。 [OpenJFX の FXML 仕様](https://openjfx.io/javadoc/25/javafx.fxml/javafx/fxml/doc-files/introduction_to_fxml.html)
 
+## web.xml の Servlet マッピングから宣言へ移動する
+
+開いている本文から `web-app` 直下の `servlet-mapping` と `servlet` を読み、同じ名前空間の要素を照合します。テキストの先頭と末尾にある XML 空白を取り除き、内部の空白と宣言順を保ちます。`/` と空文字は別のパターンとして扱います。成果物のデプロイを使う案では WAR とコンテナーが必要になるため、マッピング一覧はこの記述子に書かれた内容を表示します。DOCTYPE を含む文書は解析を止め、XML スキーマや外部エンティティーを取得しません。 [Jakarta Servlet 6.0 §12.2](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html#specification-of-mappings) · [§14.2](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html#rules-for-processing-the-deployment-descriptor)
+
+Java の候補を探すときは、保存済みの標準配置の記述子に対応するモジュールの `src/main/java` を取得し、既存の隔離された Java 解析で `JavacTask.parse()` を使います。例えば候補の表示後、同じモジュールに同じバイナリー名の候補を追加した場合は、XML と既存の Java の行が同じでも参照先を一意に確認できません。Java の候補を開く時点で、セッション、Java ファイルの集合と保存版、記述子の版を確認し、合わなければ開いているファイルを保ちます。結果は画面だけに保持するため、以前の Grove に戻すときにデータ移行は不要です。 [JDK の JavacTask API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
+
 ## 名前付き HQL から Java の宣言を開く
 
 同じモジュールの `src/main/java` だけを既存の JPA 解析に渡し、コンパイラーで名前付きクエリのアノテーションと JPA の宣言元を照合する。クエリの実行やプロジェクトのクラスパスの読み込みを使う案は、ビルド前のソースに依存し、プロジェクトのコードを実行する。Grove の検索ではアノテーション処理を無効にし、固定のクエリ本文を別に読み取る。クエリ内の単一の `FROM` と別名に直接続く属性だけをソースと照合する。テーブル名や列名、別のモジュールの宣言は照合に含めない。[Hibernate Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/)

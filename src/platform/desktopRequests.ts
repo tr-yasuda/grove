@@ -1,3 +1,9 @@
+import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
+import {
+  servletDescriptorPath,
+  servletJavaDirectory,
+} from "../modules/java/servlet/path.ts";
+import { mainJavaRoot } from "../modules/java/jpaSources.ts";
 import {
   kubernetesLogSelection,
   kubernetesTarget,
@@ -532,6 +538,14 @@ const requestSchemas = {
       directory: checkoutPath.optional(),
     }),
   ]),
+  servletMappings: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => servletDescriptorPath.test(path)),
+    z.uuid(),
+    z.string().max(MAX_WEB_XML_BYTES),
+    z.boolean(),
+  ]),
+  cancelServletMappings: z.tuple([sessionId, z.uuid()]),
   fxmlReferences: z.tuple([
     sessionId,
     checkoutPath.refine((path) => /\.fxml$/i.test(path)),
@@ -760,10 +774,7 @@ const requestSchemas = {
           .optional(),
         javaSnapshot: z
           .strictObject({
-            path: z
-              .string()
-              .regex(/\.java$/i)
-              .pipe(checkoutPath),
+            path: checkoutPath,
             directory: checkoutPath.optional(),
             version: fileVersion,
             purpose: z
@@ -774,9 +785,15 @@ const requestSchemas = {
                 "jakartaFind",
                 "hierarchy",
                 "hql",
+                "servlet",
               ])
               .optional(),
           })
+          .refine(({ path, purpose }) =>
+            purpose === "servlet"
+              ? !!servletJavaDirectory(path)
+              : /\.java$/i.test(path),
+          )
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
@@ -797,6 +814,17 @@ const requestSchemas = {
             !!location.sourceFile &&
             /\.fxml$/i.test(location.sourceFile.path) &&
             location.path.endsWith(".java")),
+      )
+      .refine(
+        ({ version, path, sourceFile, javaSnapshot }) =>
+          javaSnapshot?.purpose !== "servlet" ||
+          (!!version &&
+            !!sourceFile &&
+            sourceFile.path === javaSnapshot.path &&
+            !!javaSnapshot.directory &&
+            javaSnapshot.directory ===
+              servletJavaDirectory(javaSnapshot.path) &&
+            javaSnapshot.directory === mainJavaRoot(path)),
       ),
     z.literal(true).optional(),
   ]),
