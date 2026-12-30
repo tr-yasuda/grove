@@ -1,5 +1,14 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { tr } from "../../shared/ja.ts";
+import { isCompositionKey } from "../settings/keyboard.ts";
+import { DelimitedColumnSummary } from "./DelimitedColumnSummary.tsx";
 import type { DelimitedTableData } from "./delimitedTable.ts";
 
 const rowsPerPage = 40;
@@ -20,16 +29,32 @@ const rowNumber =
 export function DelimitedTableGrid({
   table,
   cellOpen,
+  summaryStale,
+  summaryPaused,
+  checkSummarySnapshot,
   onSelect,
 }: {
   table: DelimitedTableData;
   cellOpen: boolean;
+  summaryStale: boolean;
+  summaryPaused: boolean;
+  checkSummarySnapshot: () => boolean;
   onSelect: (row: number, column: number, entry: HTMLButtonElement) => void;
 }) {
   const [header, setHeader] = useState(false);
   const [rowPage, setRowPage] = useState(0);
   const [columnPage, setColumnPage] = useState(0);
   const cellDescriptions = useId();
+  const summaryId = useId();
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const grid = useRef<HTMLTableElement>(null);
+  const [location, setLocation] = useState<{
+    table: DelimitedTableData;
+    rows: readonly number[];
+    index: number;
+    row: number;
+    column: number;
+  }>();
   const rowStart = rowPage * rowsPerPage + Number(header);
   const rowEnd = Math.min(rowStart + rowsPerPage, table.rows.length);
   const columns = table.rows[0]?.length ?? 0;
@@ -42,13 +67,65 @@ export function DelimitedTableGrid({
     (_, index) => index + columnStart,
   );
 
+  const match =
+    location?.table === table && !summaryStale ? location : undefined;
+  function locateCell(column: number, rows: readonly number[], index: number) {
+    if (index < 0 || index >= rows.length) return;
+    const row = rows[index] + Number(header);
+    if (
+      cellOpen ||
+      summaryPaused ||
+      !checkSummarySnapshot() ||
+      !table.rows[row]?.[column]
+    )
+      return;
+    setRowPage(Math.floor((row - Number(header)) / rowsPerPage));
+    setColumnPage(Math.floor(column / columnsPerPage));
+    setLocation({ table, row, column, rows, index });
+  }
+
+  const focusLocation = useEffectEvent((row: number, column: number) => {
+    if (cellOpen || summaryPaused || !checkSummarySnapshot()) return;
+    const tableElement = grid.current;
+    const button = tableElement?.querySelector<HTMLButtonElement>(
+      `button[data-cell="${row},${column}"]`,
+    );
+    const viewport = tableElement?.parentElement;
+    const corner = tableElement?.tHead?.rows[0]?.cells[0];
+    if (!button || !viewport || !corner) return;
+    const { width, height } = corner.getBoundingClientRect();
+    viewport.style.scrollPaddingInlineStart = `${width}px`;
+    viewport.style.scrollPaddingBlockStart = `${height}px`;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  });
+  useLayoutEffect(() => {
+    if (location?.table === table) focusLocation(location.row, location.column);
+  }, [location, table]);
+
   function moveCell(
     event: KeyboardEvent<HTMLButtonElement>,
     row: number,
     column: number,
   ) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      isCompositionKey(event.nativeEvent)
+    )
       return;
+    if (event.key === "F3" && match && match.rows.length > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      locateCell(
+        match.column,
+        match.rows,
+        match.index + (event.shiftKey ? -1 : 1),
+      );
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === "ArrowDown")
       row = header && row === 0 ? rowStart : row + 1;
     else if (event.key === "ArrowUp")
@@ -86,8 +163,11 @@ export function DelimitedTableGrid({
         type="button"
         data-cell={`${row},${column}`}
         aria-label={delimitedCellLabel(row, column)}
+        aria-current={
+          match?.row === row && match.column === column ? "location" : undefined
+        }
         aria-describedby={value ? description : undefined}
-        className="block min-h-7 w-full rounded-none! border-0! bg-transparent! px-2! py-1! text-left hover:bg-grove-sel! focus-visible:outline-offset-[-2px]"
+        className="block min-h-7 w-full rounded-none! border-0! bg-transparent! px-2! py-1! text-left hover:bg-grove-sel! focus-visible:outline-offset-[-2px] aria-[current=location]:bg-grove-sel! aria-[current=location]:ring-2 aria-[current=location]:ring-grove-green aria-[current=location]:ring-inset"
         onClick={(event) => onSelect(row, column, event.currentTarget)}
         onKeyDown={(event) => moveCell(event, row, column)}
       >
@@ -108,10 +188,24 @@ export function DelimitedTableGrid({
             onChange={(event) => {
               setHeader(event.currentTarget.checked);
               setRowPage(0);
+              setLocation(undefined);
             }}
           />
           {tr("1 行目を見出しに使う", "Use first row as headers")}
         </label>
+        <button
+          type="button"
+          disabled={cellOpen || summaryPaused}
+          aria-expanded={summaryOpen && !cellOpen && !summaryPaused}
+          aria-controls={summaryOpen ? summaryId : undefined}
+          onClick={() => {
+            if (!summaryOpen) checkSummarySnapshot();
+            setSummaryOpen(!summaryOpen);
+            setLocation(undefined);
+          }}
+        >
+          {tr("列の集計", "Column summary")}
+        </button>
         <output className="text-grove-dim">
           {tr(
             `行 ${rowRange} / ${table.rows.length} · 列 ${columnStart + 1}–${columnEnd} / ${columns}`,
@@ -155,11 +249,41 @@ export function DelimitedTableGrid({
           </div>
         )}
       </div>
+      {summaryOpen && (
+        <div hidden={cellOpen || summaryPaused} className="shrink-0">
+          {summaryStale ? (
+            <section
+              id={summaryId}
+              aria-label={tr("列の集計", "Column summary")}
+              className="rounded border border-grove-line p-2"
+            >
+              <output className="text-xs text-grove-dim">
+                {tr(
+                  "本文の版が変わりました。表を開き直すと集計できます。",
+                  "The text changed. Reopen the table to summarize the updated values.",
+                )}
+              </output>
+            </section>
+          ) : (
+            <DelimitedColumnSummary
+              table={table}
+              header={header}
+              id={summaryId}
+              match={match}
+              onLocate={locateCell}
+              onClearLocation={() => setLocation(undefined)}
+            />
+          )}
+        </div>
+      )}
       <section
         aria-label={tr("セルの一覧", "Table cells")}
-        className="min-h-0 min-w-0 overflow-auto rounded border border-grove-line"
+        className={`min-w-0 overflow-auto rounded border border-grove-line ${summaryOpen && !cellOpen && shownRows.length > 0 ? "min-h-24" : "min-h-0"}`}
       >
-        <table className="w-full border-separate border-spacing-0 text-left text-xs">
+        <table
+          ref={grid}
+          className="w-full border-separate border-spacing-0 text-left text-xs"
+        >
           <thead>
             <tr>
               <th

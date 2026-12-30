@@ -124,6 +124,7 @@ export function DelimitedTableAction({
   const title = tr("表で編集", "Edit as table");
   const dismiss = useDismissFileActions();
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [snapshotStale, setSnapshotStale] = useState(false);
   const [cell, setCell] = useState<CellEdit>();
   const [message, setMessage] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -134,6 +135,20 @@ export function DelimitedTableAction({
   useLayoutEffect(() => {
     if (cellOpen) input.current?.focus();
   }, [cellOpen]);
+
+  useLayoutEffect(() => {
+    if (!snapshot) return;
+    const pane = editing.current;
+    const invalidate = () => setSnapshotStale(true);
+    const changes = [
+      pane?.onDidChangeModel(invalidate),
+      snapshot.model.onDidChangeContent(invalidate),
+      snapshot.model.onWillDispose(invalidate),
+    ];
+    return () => {
+      for (const change of changes) change?.dispose();
+    };
+  }, [editing, snapshot]);
 
   function open() {
     const pane = editing.current;
@@ -151,6 +166,7 @@ export function DelimitedTableAction({
         ? { kind: "lineEndings" as const }
         : parseDelimitedTable(model.getValue(), format);
     dismiss?.();
+    setSnapshotStale(false);
     setSnapshot({ model, version: model.getVersionId(), result });
   }
 
@@ -199,16 +215,26 @@ export function DelimitedTableAction({
     setMessage("");
   }
 
-  function currentPane() {
+  function currentSnapshotPane() {
     const pane = editing.current;
     if (
       !snapshot ||
+      snapshotStale ||
       !pane ||
       pane.getModel() !== snapshot.model ||
       snapshot.model.isDisposed() ||
       snapshot.model.getVersionId() !== snapshot.version ||
       !currentBase()
     ) {
+      setSnapshotStale(true);
+      return;
+    }
+    return pane;
+  }
+
+  function currentPane() {
+    const pane = currentSnapshotPane();
+    if (!pane) {
       setMessage(staleMessage());
       return;
     }
@@ -262,6 +288,7 @@ export function DelimitedTableAction({
       setMessage(staleMessage());
       return;
     }
+    setSnapshotStale(false);
     setSnapshot({ model, version: model.getVersionId(), result: edit.table });
     finishCell();
   }
@@ -311,8 +338,8 @@ export function DelimitedTableAction({
               <section className="dialog relative flex max-h-[76dvh]! w-[min(58rem,calc(100vw-1.5rem))]! min-w-0 flex-col gap-3 overflow-auto p-3! text-sm sm:p-4!">
                 <header className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="font-semibold">{title}</h2>
-                    <p className="wrap-anywhere">{path}</p>
+                    <h2 className="m-0 font-semibold">{title}</h2>
+                    <p className="m-0 wrap-anywhere">{path}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <output className="text-xs text-grove-dim">
@@ -348,6 +375,11 @@ export function DelimitedTableAction({
                   <DelimitedTableGrid
                     table={snapshot.result}
                     cellOpen={cellOpen}
+                    summaryStale={snapshotStale}
+                    summaryPaused={waiting || busy}
+                    checkSummarySnapshot={() =>
+                      !composing.current && !!currentSnapshotPane()
+                    }
                     onSelect={selectCell}
                   />
                 ) : (
