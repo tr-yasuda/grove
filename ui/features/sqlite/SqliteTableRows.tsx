@@ -1,6 +1,7 @@
+import type { Ref } from "react";
 import { ChevronRight } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
-import type { SnapshotCell, SnapshotTable } from "./snapshotData.ts";
+import type { SnapshotCell, SnapshotRows } from "./snapshotData.ts";
 
 function formatCell(cell: SnapshotCell) {
   if (cell === null) return <span className="text-[#a4b4aa]">NULL</span>;
@@ -18,8 +19,12 @@ export function SqliteTableRows({
   table,
   filtered = false,
   onOpenParent,
+  status,
+  scrollContainer,
 }: {
-  table: SnapshotTable;
+  table: SnapshotRows;
+  status?: string;
+  scrollContainer?: Ref<HTMLElement>;
   filtered?: boolean;
   onOpenParent?: (rowIndex: number) => void;
 }) {
@@ -50,8 +55,9 @@ export function SqliteTableRows({
   }
   return (
     <>
-      <output className="text-[#a4b4aa]">{rowStatus}</output>
+      <output className="text-[#a4b4aa]">{status ?? rowStatus}</output>
       <section
+        ref={scrollContainer}
         aria-label={tr("テーブルの行", "Table rows")}
         className="min-h-24 overflow-auto rounded border border-[#2a4033]"
       >
