@@ -591,18 +591,31 @@ paths:
     await page.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });
     await prompt.press("ControlOrMeta+v");
-    assert.equal(await prompt.inputValue(), expectedBackupText);
-    assert.equal(readFileSync(backupFile, "utf8"), editedBackup);
+    const pastedBackup = await prompt.inputValue();
     await prompt.fill("");
     await page.waitForFunction(() =>
       window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
     );
+    assert.equal(readFileSync(backupFile, "utf8"), editedBackup);
+    assert(
+      pastedBackup === expectedBackupText,
+      `貼り付けた退避内容が異なります（期待 ${expectedBackupText.length} 文字、実際 ${pastedBackup.length} 文字、先頭 BOM ${pastedBackup.startsWith("\ufeff")}）。`,
+    );
     logger.info(
       "Electron で置換前の全文を貼り付け、元の BOM と CRLF を含む退避ファイルを保存する",
     );
-  } finally {
-    await closeTestApp(app);
+  } catch (operationError) {
+    try {
+      await closeTestApp(app);
+    } catch (shutdownError) {
+      throw new AggregateError(
+        [operationError, shutdownError],
+        "Electron の操作と終了が両方失敗しました。",
+      );
+    }
+    throw operationError;
   }
+  await closeTestApp(app);
 } finally {
   server.closeAllConnections();
   if (server.listening) await server[Symbol.asyncDispose]();
