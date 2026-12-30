@@ -21,7 +21,11 @@ describe("Git のコミット履歴", () => {
   let service: Service;
   let previousWorktrees: string | undefined;
   beforeEach(async () => {
+    for (const name of Object.keys(process.env))
+      if (/^GIT_/i.test(name)) vi.stubEnv(name, undefined);
     directory = await mkdtemp(join(tmpdir(), "grove-git-log-"));
+    vi.stubEnv("HOME", directory);
+    vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"));
     repo = join(directory, "repo");
     previousWorktrees = process.env.ADE_WORKTREES;
     process.env.ADE_WORKTREES = join(directory, "trees");
@@ -30,6 +34,7 @@ describe("Git のコミット履歴", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     if (previousWorktrees === undefined) delete process.env.ADE_WORKTREES;
     else process.env.ADE_WORKTREES = previousWorktrees;
     await service.shutdown();
@@ -400,6 +405,84 @@ describe("Git のコミット履歴", () => {
       ),
     ).resolves.toEqual({ before: "", after: "追加の確認事項\n" });
     expect(missingObjects()).toContain("?" + missing);
+  });
+  it("複数回に分かれて届く長い件名の両端から検索し、次のコミットと区別する", async () => {
+    const first = await commit("末尾の料金", "100");
+    const subject = "先頭の料金" + "更新中💡".repeat(40_000) + "末尾の料金";
+    execFileSync(
+      "git",
+      [...testGitIdentity, "commit", "--allow-empty", "-qF", "-"],
+      { cwd: repo, input: subject + "\n" },
+    );
+    const tip = git("rev-parse", "HEAD");
+    const session = await service.api.create(repo, "件名を照合");
+    const search = (query: string) =>
+      service.api.gitCommitHistorySearch(
+        session.id,
+        { tip, path: null, query, author: "" },
+        null,
+        crypto.randomUUID(),
+      );
+    const both = await search("先頭 末尾");
+    expect(both.commits.map((entry) => entry.id)).toEqual([tip]);
+    expect(both.commits[0].subject).toBe(subject);
+    const last = await search("末尾");
+    expect(last.commits.map((entry) => entry.id)).toEqual([tip, first]);
+    expect(last.commits[1].subject).toBe("末尾の料金");
+  });
+
+  it.each([
+    ["フィールドの途中で終了", "printf 'unfinished'"],
+    ["コミット ID の直後で終了", "printf '{tip}\\0'"],
+    ["全レコードを出力して異常終了", "exit 1"],
+  ])("Git が%sした場合は検索結果を返さず、再検索できる", async (_, finish) => {
+    const tip = await commit("元の件名", "100");
+    const session = await service.api.create(repo, "検索を再試行");
+    const search = () =>
+      service.api.gitCommitHistorySearch(
+        session.id,
+        { tip, path: null, query: "件名", author: "" },
+        null,
+        crypto.randomUUID(),
+      );
+    const bin = join(directory, "bin");
+    await mkdir(bin);
+    await writeFile(
+      join(bin, "git"),
+      `#!/bin/sh
+if [ "$3" = log ]; then
+  "$GROVE_TEST_REAL_GIT" "$@" || exit 1
+  printf "ok" > "$GROVE_TEST_LOG_READY" || exit 1
+  ${finish.replace("{tip}", tip)}
+  exit 0
+fi
+exec "$GROVE_TEST_REAL_GIT" "$@"
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv(
+      "GROVE_TEST_REAL_GIT",
+      execFileSync("sh", ["-c", "command -v git"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    const marker = join(directory, "log-ready");
+    vi.stubEnv("GROVE_TEST_LOG_READY", marker);
+    vi.stubEnv("PATH", bin + ":" + process.env.PATH);
+    try {
+      const message =
+        finish === "exit 1"
+          ? /Git の履歴を読み込めません。/
+          : /Git の履歴を読み取れません。/;
+      await expect(search()).rejects.toThrow(errorWithMessage(message));
+      expect(await readFile(marker, "utf8")).toBe("ok");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await expect(search()).resolves.toMatchObject({
+      commits: [{ id: tip, subject: "元の件名" }],
+      next: null,
+    });
   });
   it.each([
     ["直近の履歴", "同じセッションからの取り消し"],

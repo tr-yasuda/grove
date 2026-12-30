@@ -1,3 +1,4 @@
+import { ensureLocalWorkItems } from "./localWorkItems.ts";
 import { ensureUsage } from "./usage.ts";
 import { ensureCandidateTables } from "./candidateTables.ts";
 import { ensureComparisonScreenshots } from "./comparisonScreenshots.ts";
@@ -31,6 +32,7 @@ export function migrateAndRecover(database: DatabaseSync) {
       "CREATE TABLE IF NOT EXISTS task_dependencies(task TEXT REFERENCES sessions(id),prerequisite TEXT REFERENCES sessions(id),PRIMARY KEY(task,prerequisite),CHECK(task<>prerequisite))",
     );
     ensureCandidateTables(database);
+    ensureLocalWorkItems(database);
     if (schemaVersion < 2) {
       // Legacy rows had no in-flight marker. Require confirmation for drafts
       // from a session interrupted during migration rather than assuming delivery.
