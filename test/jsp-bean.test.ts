@@ -1,8 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
@@ -30,6 +38,7 @@ function search(
   session: string,
   source: string,
   reference: string,
+  requestId = crypto.randomUUID(),
 ) {
   const preceding = source.slice(0, source.indexOf(reference)).split("\n");
   return request("jspBean", [
@@ -38,7 +47,7 @@ function search(
     fileTextVersion(source),
     preceding.length,
     preceding.at(-1)!.length + 1,
-    crypto.randomUUID(),
+    requestId,
   ]);
 }
 
@@ -274,5 +283,87 @@ test.skipIf(!jdkCompilerAvailable())(
       expect(await request("readWorktreeLocation", [result.location])).toEqual({
         content: java,
       });
+    }),
+);
+
+async function gitOnlyPath(repository: string) {
+  const bin = join(dirname(repository), "bin");
+  const git = execFileSync("sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  await mkdir(bin);
+  await symlink(git, join(bin, "git"));
+  return bin;
+}
+
+test.skipIf(process.platform === "win32")(
+  "Java が PATH にない場合は、JSP の Bean 宣言を探すために JDK が必要だと返す",
+  () =>
+    withBeanWorktree(async (request, _service, session, repository) => {
+      const bin = await gitOnlyPath(repository);
+      vi.stubEnv("PATH", bin);
+      try {
+        expect(
+          await search(request, session.id, jspText, "shop.Order"),
+        ).toEqual({
+          kind: "jdk",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "JSP の Bean 検索を取り消すと、Java の解析を終えずに中止結果を返す",
+  { timeout: 15_000 },
+  () =>
+    withBeanWorktree(async (request, _service, session, repository) => {
+      const bin = await gitOnlyPath(repository);
+      // Node を強制終了すると V8 の計測ファイルが途中で切れるため、代替の Java には Bash の組み込み命令だけを使う。
+      const bash = execFileSync("sh", ["-c", "command -v bash"], {
+        encoding: "utf8",
+      }).trim();
+      const started = join(bin, "java-pid");
+      const finished = join(bin, "java-finished");
+      await writeFile(
+        join(bin, "java"),
+        `#!${bash}
+printf '%s' "$$" > "$GROVE_JSP_TEST_BIN/java-pid"
+IFS= read -r unused
+: > "$GROVE_JSP_TEST_BIN/java-finished"
+`,
+        { mode: 0o700 },
+      );
+      vi.stubEnv("PATH", bin);
+      vi.stubEnv("GROVE_JSP_TEST_BIN", bin);
+      const requestId = crypto.randomUUID();
+      try {
+        const pending = search(
+          request,
+          session.id,
+          jspText,
+          "shop.Order",
+          requestId,
+        );
+        const pid = await vi.waitFor(
+          async () => {
+            const value = await readFile(started, "utf8");
+            expect(value).toMatch(/^[1-9]\d*$/);
+            return Number(value);
+          },
+          { timeout: 8_000 },
+        );
+        await request("cancelJspBean", [session.id, requestId]);
+        expect(await pending).toEqual({ kind: "cancelled" });
+        expect(() => process.kill(pid, 0)).toThrow(
+          expect.objectContaining({ code: "ESRCH" }),
+        );
+        await expect(access(finished)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
     }),
 );

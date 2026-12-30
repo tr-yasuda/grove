@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash, webcrypto } from "node:crypto";
 import {
   act,
   cleanup,
@@ -1939,5 +1940,173 @@ it.each(["Escape", "構文検索ボタン"])(
     await act(async () => reply.resolve({ kind: "sourceSyntax" }));
     expect(document.activeElement).toBe(next);
     expect(panel.getByText("0 件")).toBeTruthy();
+  },
+);
+
+const jspPath = "orders/src/main/webapp/order.jsp";
+const jspSource = '<jsp:useBean id="order" class="shop.Order"/>';
+const jspBeanTitle = "JSP の Bean 宣言を探す";
+const jspTargetPath = "orders/src/main/java/shop/Order.java";
+
+it.each([
+  {
+    reason: "Escape",
+    nextSource: jspSource,
+    nextLine: 1,
+    stop: (panel: HTMLElement) => {
+      fireEvent.keyDown(panel, { key: "Escape", isComposing: true });
+      expect(panel.isConnected).toBe(true);
+      fireEvent.keyDown(panel, { key: "Escape" });
+      expect(pane().hasTextFocus()).toBe(true);
+    },
+  },
+  {
+    reason: "本文の更新",
+    nextSource: "\n" + jspSource.replace("shop.Order", "shop.Other"),
+    nextLine: 2,
+    stop: (_panel: HTMLElement, source: string) => {
+      act(() => pane().setValue(source));
+    },
+  },
+])(
+  "JSP の Bean 検索を $reason で中止すると、遅れて届いた候補で再検索の結果を上書きしない",
+  async ({ stop, nextSource, nextLine }) => {
+    vi.stubGlobal("crypto", webcrypto);
+    const previous = deferred<unknown>();
+    const invoke = vi.mocked(window.grove.invoke);
+    const search = vi
+      .fn()
+      .mockReturnValueOnce(previous.promise)
+      .mockResolvedValue({ kind: "missing" });
+    invoke.mockImplementation(async (operation, ...args) => {
+      if (operation === "jspBean") return search(...args);
+      if (operation === "cancelJspBean") throw Error("取り消し応答の消失");
+      return {};
+    });
+
+    const view = renderEditor({
+      path: jspPath,
+      after: jspSource,
+      onSave: async (after): Promise<void> => {
+        view.update({ after });
+      },
+    });
+    await screen.findByText("保存済み");
+    const column = jspSource.indexOf("shop.Order") + 1;
+    act(() => pane().setPosition({ lineNumber: 1, column }));
+    const trigger = screen.getByRole("button", { name: jspBeanTitle });
+    fireEvent.click(trigger);
+    const panel = screen.getByRole("region", { name: jspBeanTitle });
+    expect(panel.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(panel);
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+    const requestId: unknown = search.mock.calls[0][5];
+    expect(search).toHaveBeenCalledWith(
+      session,
+      jspPath,
+      createHash("sha256").update(jspSource).digest("hex"),
+      1,
+      column,
+      expect.any(String),
+    );
+
+    stop(panel, nextSource);
+    expect(invoke).toHaveBeenCalledWith("cancelJspBean", session, requestId);
+    expect(screen.queryByRole("region", { name: jspBeanTitle })).toBeNull();
+
+    if (nextSource !== jspSource) {
+      clickSave();
+      await screen.findByText("保存済み");
+    }
+    const nextColumn = column + 1;
+    act(() => pane().setPosition({ lineNumber: nextLine, column: nextColumn }));
+    fireEvent.click(screen.getByRole("button", { name: jspBeanTitle }));
+    const nextPanel = screen.getByRole("region", { name: jspBeanTitle });
+    const missing = await within(nextPanel).findByText(
+      /同じモジュールに型の宣言が見つかりません/,
+    );
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(search).toHaveBeenNthCalledWith(
+      2,
+      session,
+      jspPath,
+      createHash("sha256").update(nextSource).digest("hex"),
+      nextLine,
+      nextColumn,
+      expect.any(String),
+    );
+    const secondRequestId: unknown = search.mock.calls[1][5];
+    expect(secondRequestId).not.toEqual(requestId);
+    await act(async () =>
+      previous.resolve({
+        kind: "found",
+        location: { session, path: jspTargetPath, line: 2, column: 1 },
+      }),
+    );
+    expect(missing.isConnected).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /Java 宣言を開く/ }),
+    ).toBeNull();
+  },
+);
+
+it.each([
+  [
+    "JDK の検出失敗",
+    { kind: "jdk" },
+    "Java の宣言を探すには JDK 17 以降が必要です。",
+  ],
+  [
+    "解析タイムアウト",
+    { kind: "timeout" },
+    /制限時間を超えました。閉じてから探し直してください/,
+  ],
+  [
+    "IPC の応答消失",
+    new Error("IPC 応答の消失"),
+    "JSP または Java ソースを読み込めませんでした。",
+  ],
+] as const)(
+  "JSP の Bean 検索で %s を案内し、閉じて探し直せる",
+  async (_reason, failure, message) => {
+    vi.stubGlobal("crypto", webcrypto);
+    const location = { session, path: jspTargetPath, line: 2, column: 1 };
+    const invoke = vi.mocked(window.grove.invoke);
+    const search = vi.fn().mockResolvedValue({ kind: "found", location });
+    if (failure instanceof Error) search.mockRejectedValueOnce(failure);
+    else search.mockResolvedValueOnce(failure);
+    invoke.mockImplementation(async (operation) =>
+      operation === "jspBean" ? search() : {},
+    );
+    const openLocation = vi.fn().mockResolvedValue(true);
+
+    renderEditor({ path: jspPath, after: jspSource, openLocation });
+    await screen.findByText("保存済み");
+    act(() =>
+      pane().setPosition({
+        lineNumber: 1,
+        column: jspSource.indexOf("shop.Order") + 1,
+      }),
+    );
+    const trigger = screen.getByRole("button", { name: jspBeanTitle });
+    fireEvent.click(trigger);
+    const panel = within(screen.getByRole("region", { name: jspBeanTitle }));
+    expect(await panel.findByText(message)).toBeDefined();
+    expect(panel.queryByRole("button", { name: /Java 宣言を開く/ })).toBeNull();
+    expect(openLocation).not.toHaveBeenCalled();
+
+    fireEvent.click(panel.getByRole("button", { name: "閉じる" }));
+    expect(pane().hasTextFocus()).toBe(true);
+    fireEvent.click(trigger);
+    const candidate = await screen.findByRole("button", {
+      name: `Java 宣言を開く ${jspTargetPath}`,
+    });
+    expect(document.activeElement).toBe(candidate);
+    fireEvent.click(candidate);
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: jspBeanTitle })).toBeNull(),
+    );
+    expect(openLocation).toHaveBeenCalledOnce();
+    expect(openLocation.mock.calls[0][0]).toEqual(location);
   },
 );
