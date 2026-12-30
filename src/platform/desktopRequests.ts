@@ -4,6 +4,7 @@ import {
   servletJavaDirectory,
 } from "../modules/java/servlet/path.ts";
 import { mainJavaRoot } from "../modules/java/jpaSources.ts";
+import { MAX_FACELETS_SOURCE_BYTES } from "../modules/java/facelets/document.ts";
 import {
   kubernetesLogSelection,
   kubernetesTarget,
@@ -555,6 +556,13 @@ const requestSchemas = {
     z.string().max(MAX_FXML_SOURCE_BYTES),
   ]),
   cancelFxmlReferences: z.tuple([sessionId, z.uuid()]),
+  faceletsReferences: z.tuple([
+    sessionId,
+    checkoutPath.refine((path) => /\.xhtml$/i.test(path)),
+    z.uuid(),
+    z.string().max(MAX_FACELETS_SOURCE_BYTES),
+  ]),
+  cancelFaceletsReferences: z.tuple([sessionId, z.uuid()]),
   searchJpaRepositoryProperties: z.tuple([
     sessionId,
     z.uuid(),
@@ -789,6 +797,7 @@ const requestSchemas = {
                 "hierarchy",
                 "hql",
                 "servlet",
+                "facelets",
               ])
               .optional(),
           })

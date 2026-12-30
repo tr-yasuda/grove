@@ -29,7 +29,8 @@ export type JavaSourceSnapshot = {
     | "jakartaFind"
     | "hql"
     | "hierarchy"
-    | "servlet";
+    | "servlet"
+    | "facelets";
 };
 
 export type JpaSource = {
@@ -48,6 +49,12 @@ type ProjectSources =
 export function mainJavaRoot(path: string) {
   const root = /^((?:.*\/)?src\/(main|test)\/java)\//u.exec(path);
   return root?.[2] === "main" ? root[1] : undefined;
+}
+
+export function faceletsJavaRoot(path: string) {
+  if (!path.toLowerCase().endsWith(".xhtml")) return undefined;
+  const module = /^((?:.*\/)?)src\/main\/webapp\/.+/u.exec(path)?.[1];
+  return module === undefined ? undefined : module + "src/main/java";
 }
 
 async function listProjectSourcePaths(
@@ -242,7 +249,8 @@ export async function verifyJavaSourceSnapshot(
     purpose === "hql" ||
     purpose === "hierarchy" ||
     purpose === "springPointcuts" ||
-    purpose === "servlet";
+    purpose === "servlet" ||
+    purpose === "facelets";
   const sessionBound = purpose === "springBeans" || recheckScope;
   const expectedRoot =
     purpose === "servlet" ? servletJavaDirectory(path) : mainJavaRoot(path);

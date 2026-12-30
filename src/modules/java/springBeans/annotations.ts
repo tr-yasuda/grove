@@ -2,6 +2,7 @@ const stereotype = "org.springframework.stereotype.";
 const injection = "org.springframework.beans.factory.annotation.";
 const context = "org.springframework.context.annotation.";
 const transaction = "org.springframework.transaction.annotation.";
+const methodSecurity = "org.springframework.security.access.prepost.";
 const web = "org.springframework.web.bind.annotation.";
 
 // javac の名前解決と注釈定数の評価に使う。実プロジェクトのクラスパスやアノテーションプロセッサーは読み込まない。
@@ -62,6 +63,16 @@ const annotations = {
       "Class<? extends Throwable>[] noRollbackFor() default {};",
       "String[] noRollbackForClassName() default {};",
     ].join(" "),
+  ],
+  PRE_AUTHORIZE: [
+    methodSecurity + "PreAuthorize",
+    "TYPE,METHOD",
+    "String value();",
+  ],
+  POST_AUTHORIZE: [
+    methodSecurity + "PostAuthorize",
+    "TYPE,METHOD",
+    "String value();",
   ],
   PRIMARY: [context + "Primary", "TYPE,METHOD", ""],
   FALLBACK: [context + "Fallback", "TYPE,METHOD", ""],
