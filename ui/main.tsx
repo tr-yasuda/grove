@@ -12,6 +12,7 @@ import {
   usePendingSessions,
 } from "./features/sessions/SessionRecovery.tsx";
 import { FileStaging } from "./features/fileStaging/FileStaging.tsx";
+import { ReviewPractice } from "./features/review/ReviewPractice.tsx";
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
@@ -82,6 +83,7 @@ import {
   type Action,
   compareGitCommits,
   createFlywaySql,
+  reviewPractice,
   createSpringProject,
   nearbyFiles,
   restoreBindings,
@@ -353,7 +355,8 @@ function App() {
     dismiss: () => {
       if (scratchOpen) return;
       closeModal();
-      if (modal !== "Recent locations") reportError("");
+      if (modal !== "Recent locations" && modal !== reviewPractice)
+        reportError("");
     },
   });
   function runPluginCommand(commandId: string | undefined) {
@@ -881,7 +884,9 @@ function App() {
           title={modalTitle}
           close={closeModal}
           showOperationNotice={
-            modal !== "Find in worktree" && modal !== "TODO & FIXME"
+            modal !== "Find in worktree" &&
+            modal !== "TODO & FIXME" &&
+            modal !== reviewPractice
           }
         >
           {modal === "Plugins" ? (
@@ -911,6 +916,8 @@ function App() {
                 {tr("セッションを選んでください", "Choose a session")}
               </section>
             )
+          ) : modal === reviewPractice ? (
+            <ReviewPractice close={closeModal} />
           ) : modal === "Dependencies" ? (
             <Plan key={id} id={id} sessions={sessions} navigate={navigate} />
           ) : modal === "Kubernetes Pod" ? (

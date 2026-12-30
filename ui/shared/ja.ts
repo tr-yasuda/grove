@@ -37,6 +37,7 @@ const labels = new Map(
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
     "Scratch notes": "スクラッチ",
+    "Practice reviewing changes": "差分レビューの練習",
     "Focus prompt": "依頼欄へ移動・送信",
     "Key bindings": "キーボードショートカット",
     Rename: "名前を変更",
