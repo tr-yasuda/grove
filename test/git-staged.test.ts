@@ -375,6 +375,58 @@ test.skipIf(!supportsCommitGuard())(
 );
 
 test.skipIf(!supportsCommitGuard())(
+  "確定直後にフックが次のコミットを追加しても、承認したコミットの ID を返す",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+    } = fixture;
+    installCommitHook(
+      fixture,
+      "post-commit",
+      'next=$(git commit-tree HEAD^{tree} -p HEAD -m follow-up)\ngit update-ref HEAD "$next" HEAD',
+    );
+    const result = await confirm();
+    expect(git(cwd, "log", "-1", "--format=%s").trim()).toBe("follow-up");
+    expect(git(cwd, "rev-parse", "HEAD^^").trim()).toBe(preview.head);
+    expect(result).toEqual({
+      status: "committed",
+      commit: git(cwd, "rev-parse", "HEAD^").trim(),
+    });
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "確定直後にフックが別の履歴へ進めた場合は成功を断定せず、同じ要求を再実行しない",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+    } = fixture;
+    installCommitHook(
+      fixture,
+      "post-commit",
+      'next=$(git commit-tree HEAD^{tree} -p HEAD^ -m replacement)\ngit update-ref HEAD "$next" HEAD',
+    );
+    expect(await confirm()).toEqual({
+      status: "unknown",
+      reason: "unconfirmed",
+    });
+    expect(git(cwd, "log", "-1", "--format=%s").trim()).toBe("replacement");
+    expect(git(cwd, "rev-parse", "HEAD^").trim()).toBe(preview.head);
+    const replaced = git(cwd, "rev-parse", "HEAD");
+    expect(await confirm()).toEqual({ status: "failed", reason: "stale" });
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(replaced);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
   "別のコミット文字コードが設定されていても、承認したメッセージを UTF-8 で履歴に表示する",
   async (context) => {
     const {
