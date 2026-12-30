@@ -721,16 +721,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           !(await verifyJavaSourceSnapshot(cwd, snapshot, location.session))
         )
           return undefined;
-        if (
-          location.mavenPomReference &&
-          !(await matchesMavenPomLocation(cwd, location))
-        )
-          return undefined;
         const result = await readWorktreeLocation(
           cwd,
           location,
           exactColumn,
         ).catch((error: unknown) => {
+          if (location.mavenPomReference) return undefined;
           if (
             (requiresModuleScope ||
               snapshot?.purpose === "facelets" ||
@@ -747,6 +743,13 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           result &&
           location.gradleCatalogReference &&
           !(await matchesGradleCatalogLocation(cwd, location))
+        )
+          return undefined;
+        // The target read can overlap saves that add a nearer declaration in another POM.
+        if (
+          result &&
+          location.mavenPomReference &&
+          !(await matchesMavenPomLocation(cwd, location))
         )
           return undefined;
         if (result && location.webpackAlias && signal) {

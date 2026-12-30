@@ -24,10 +24,14 @@ export class UnsupportedPom extends Error {
 }
 
 function children(parent: Element, name: string) {
-  return parent.children.filter(
-    (child) =>
-      child.namespaceURI === parent.namespaceURI && child.localName === name,
-  );
+  return parent.children.filter((child) => {
+    if (child.localName !== name) return false;
+    // Maven 3 reads unprefixed fields even after a namespace reset. Treating
+    // such a field as absent could substitute an ancestor's coordinates.
+    if (child.namespaceURI !== parent.namespaceURI || child.prefix)
+      throw new UnsupportedPom("unsupportedModel");
+    return true;
+  });
 }
 
 function one(parent: Element, name: string) {
@@ -39,7 +43,12 @@ function one(parent: Element, name: string) {
 function value(element?: Element) {
   if (element === undefined) return undefined;
   if (element.children.length) throw new UnsupportedPom("invalidPom");
-  return (element.textContent ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  const text = element.textContent ?? "";
+  let start = 0;
+  let end = text.length;
+  while (start < end && text.charCodeAt(start) <= 32) start++;
+  while (end > start && text.charCodeAt(end - 1) <= 32) end--;
+  return text.slice(start, end);
 }
 
 function coordinateValues(element: Element) {
@@ -67,7 +76,7 @@ export function parsePom(source: string) {
     );
   }
   if (
-    root?.localName !== "project" ||
+    root?.tagName !== "project" ||
     (root.namespaceURI !== null && root.namespaceURI !== mavenNamespace)
   )
     throw new UnsupportedPom("unsupportedModel");
@@ -132,6 +141,27 @@ function hasParentAt(pom: Pom, offset: number) {
   return !!tag && tag.start <= offset && offset < tag.end;
 }
 
+function inAttributeValue(
+  source: string,
+  tag: { start: number; name: string },
+  start: number,
+  end: number,
+) {
+  const attribute =
+    /[\t\r\n ]+([^\t\r\n =]+)[\t\r\n ]*=[\t\r\n ]*("[^"]*"|'[^']*')/y;
+  attribute.lastIndex = tag.start + 1 + tag.name.length;
+  while (attribute.lastIndex < start) {
+    const match = attribute.exec(source);
+    if (!match) return false;
+    if (end < attribute.lastIndex - 1)
+      return (
+        !/^xmlns(?::|$)/.test(match[1]) &&
+        start > attribute.lastIndex - match[2].length
+      );
+  }
+  return false;
+}
+
 export function pomReferenceAt(source: string, pom: Pom, offset: number) {
   const token = pom.markup.find(
     ({ start, end }) => start <= offset && offset < end,
@@ -149,26 +179,18 @@ export function pomReferenceAt(source: string, pom: Pom, offset: number) {
         start >= token.start + 9 &&
         end < token.end - 3;
       const inAttribute =
-        token?.kind === "open" &&
-        [
-          ...source
-            .slice(token.start, token.end)
-            .matchAll(
-              /[\t\r\n ]+([^\t\r\n =]+)[\t\r\n ]*=[\t\r\n ]*("[^"]*"|'[^']*')/g,
-            ),
-        ].some(
-          (match) =>
-            !/^xmlns(?::|$)/.test(match[1]) &&
-            token.start + match.index + match[0].length - match[2].length <
-              start &&
-            end < token.start + match.index + match[0].length - 1,
-        );
+        token?.kind === "open" && inAttributeValue(source, token, start, end);
       if (inText || inCdata || inAttribute)
         return { kind: "property", name } as const;
     }
   }
   if (hasParentAt(pom, offset) && pom.parent)
     return { kind: "parent", parent: pom.parent } as const;
+}
+
+export function definesOrganizationField(pom: Pom, field: "name" | "url") {
+  const organization = one(pom.root, "organization");
+  return !!organization && !!one(organization, field);
 }
 
 export function pomProperties(pom: Pom, name: string) {

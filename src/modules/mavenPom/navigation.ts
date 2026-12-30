@@ -8,6 +8,11 @@ import {
 import { checkoutEntryStat, read } from "../git/files.ts";
 import { validatePath } from "../git/validation.ts";
 import {
+  isMavenModelExpression,
+  mavenModelGetterPath,
+} from "./modelExpressions.ts";
+import {
+  definesOrganizationField,
   parsePom,
   pomPosition,
   pomProperties,
@@ -45,6 +50,7 @@ export type MavenPomResult =
   | {
       kind:
         | "noReference"
+        | "modelExpression"
         | "stale"
         | "unreadable"
         | "invalidPom"
@@ -97,19 +103,21 @@ async function parentPath(cwd: string, childPath: string, value: string) {
   const parts = directory === "." ? [] : directory.split("/");
   try {
     for (const part of relative.split("/")) {
-      if (!part || part === ".") continue;
-      if (part === "..") {
-        if (!parts.length) return { kind: "parentOutside" } as const;
-        // Maven checks the filesystem before normalizing the related path.
-        // A discarded path segment must still be a real directory.
-        const entry = await checkoutEntryStat(cwd, parts.join("/"));
-        if (!entry?.isDirectory())
-          return { kind: "parentUnavailable" } as const;
-        parts.pop();
-      } else {
+      if (!part) continue;
+      if (part !== "." && part !== "..") {
         validatePath(part);
         parts.push(part);
+        continue;
       }
+      if (!parts.length) {
+        if (part === "..") return { kind: "parentOutside" } as const;
+        continue;
+      }
+      // Maven checks the filesystem before normalizing the related path.
+      // Both "." and ".." must be applied from an existing real directory.
+      const entry = await checkoutEntryStat(cwd, parts.join("/"));
+      if (!entry?.isDirectory()) return { kind: "parentUnavailable" } as const;
+      if (part === "..") parts.pop();
     }
     let path = parts.join("/") || "pom.xml";
     if (parts.length && (await checkoutEntryStat(cwd, path))?.isDirectory())
@@ -142,6 +150,16 @@ export async function findMavenPom(
     const pom = parsePom(source);
     const reference = pomReferenceAt(source, pom, offset);
     if (!reference) return { kind: "noReference" };
+    let organizationField: "name" | "url" | undefined;
+    if (
+      reference.kind === "property" &&
+      isMavenModelExpression(reference.name)
+    ) {
+      const getter = mavenModelGetterPath(reference.name);
+      if (getter === "organization.name") organizationField = "name";
+      else if (getter === "organization.url") organizationField = "url";
+      else return { kind: "modelExpression" };
+    }
 
     const chain: PomFile[] = [{ path, source, version, pom }];
     let boundary: ParentBoundary | undefined;
@@ -185,6 +203,16 @@ export async function findMavenPom(
         return { kind: "cycle" };
       chain.push(parent);
     }
+
+    // Maven falls back to the property only when the inherited model lacks the field.
+    if (
+      organizationField &&
+      (boundary ||
+        chain.some(({ pom }) =>
+          definesOrganizationField(pom, organizationField),
+        ))
+    )
+      return { kind: "modelExpression" };
 
     const chainVersion = fileTextVersion(
       JSON.stringify([

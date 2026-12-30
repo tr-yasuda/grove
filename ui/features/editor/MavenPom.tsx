@@ -175,6 +175,10 @@ export function useMavenPom(
       "親 POM または同名宣言が検索上限を超えています。",
       "The number of parent POMs or matching declarations exceeds the search limit.",
     ),
+    modelExpression: tr(
+      "Maven のモデル式と同じ名前です。",
+      "This name also identifies a Maven model expression.",
+    ),
     missingProperty: tr(
       "確認できた POM に同名のプロパティ宣言はありません。",
       "No matching property declaration was found in the verified POMs.",

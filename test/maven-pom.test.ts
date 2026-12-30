@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
+import * as worktreeLocation from "../src/modules/editor/location.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -223,6 +224,10 @@ test("ディレクトリー指定と座標の補完で継承したプロパテ�
 
 test.each([
   ["<relativePath/>", "parentDisabled"],
+  [
+    "<relativePath>${project.basedir}/pom.xml</relativePath>",
+    "unverifiedParent",
+  ],
   ["<relativePath>../../outside.xml</relativePath>", "parentOutside"],
   ["<relativePath>\\outside.xml</relativePath>", "parentOutside"],
   ["<relativePath>../missing.xml</relativePath>", "parentUnavailable"],
@@ -287,6 +292,8 @@ test.each([
   ["<!DOCTYPE project SYSTEM 'file:///external.dtd'>\n", "doctype"],
   ["<?xml version='1.0' encoding='ISO-8859-1'?>\n", "unsupportedModel"],
   ["<project>", "invalidPom"],
+  ["<!-- unterminated ", "invalidPom"],
+  ["<?unterminated ", "invalidPom"],
 ])("対応外の POM %s を開かない", async (prefix, kind) => {
   const { search, write, cleanup } = await fixture();
   try {
@@ -384,6 +391,262 @@ test("BOM と CRLF がある POM の UTF-16 の宣言位置を開く", async () 
         true,
       ]),
     ).toEqual({ content: current });
+  } finally {
+    await cleanup();
+  }
+});
+
+test.each([
+  [
+    "../root/.",
+    { kind: "found", declarations: [{ location: { path: "root/pom.xml" } }] },
+  ],
+  ["../root/pom.xml/.", { kind: "parentUnavailable" }],
+  [
+    "../root/./pom.xml",
+    { kind: "found", declarations: [{ location: { path: "root/pom.xml" } }] },
+  ],
+])(
+  "relativePath が %s のときにピリオドを含む実ファイルのパスを検査する",
+  async (relativePath, expected) => {
+    const { search, write, cleanup } = await fixture();
+    const current = source.replace(
+      "</parent>",
+      "<relativePath>" + relativePath + "</relativePath></parent>",
+    );
+    try {
+      await write("root/pom.xml", parent);
+      await write(sourcePath, current);
+      expect(await search(sourcePath, current)).toMatchObject(expected);
+    } finally {
+      await cleanup();
+    }
+  },
+);
+
+test.each([
+  "project.version",
+  "pom.version",
+  "project.artifactId",
+  "project.parent.version",
+  "project.build.directory",
+  "pom.reporting.outputDirectory",
+  "basedir",
+  "pom.basedir",
+  "project.basedir",
+  "pom.baseUri",
+  "project.baseUri",
+  "maven.build.timestamp",
+])("Maven の組み込み式 %s から同名のプロパティを開かない", async (name) => {
+  const { search, write, cleanup } = await fixture();
+  const current = source.replace(
+    "</project>",
+    "  <name>${" +
+      name +
+      "}</name>\n" +
+      "  <properties><" +
+      name +
+      ">unrelated</" +
+      name +
+      "></properties>\n</project>",
+  );
+  try {
+    await write(sourcePath, current);
+    expect(await search(sourcePath, current, 5, 12)).toEqual({
+      kind: "modelExpression",
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test.each([
+  "project.build.sourceEncoding",
+  "project.reporting.outputEncoding",
+  "pom.team",
+  "project.properties.example",
+  "version",
+  "baseUri",
+])("通常のプロパティ %s は宣言を開ける", async (name) => {
+  const { search, write, cleanup } = await fixture();
+  const current = source.replace(
+    "</project>",
+    "  <name>${" +
+      name +
+      "}</name>\n" +
+      "  <properties><" +
+      name +
+      ">declared</" +
+      name +
+      "></properties>\n</project>",
+  );
+  try {
+    await write(sourcePath, current);
+    expect(await search(sourcePath, current, 5, 12)).toMatchObject({
+      kind: "found",
+      declarations: [
+        {
+          kind: "property",
+          name,
+          location: { path: sourcePath, line: 6, column: 15 },
+        },
+      ],
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("移動先を読み込む間に中間 POM が同名のプロパティを追加したら古い候補を開かない", async () => {
+  const { search, write, dispatch, cleanup } = await fixture();
+  const childPath = "app/feature/pom.xml";
+  const current = source
+    .replace(
+      "<artifactId>parent</artifactId>",
+      "<artifactId>middle</artifactId>",
+    )
+    .replace("</project>", "  <name>${inherited}</name>\n</project>");
+  const intermediate = source
+    .replace(
+      "<artifactId>child</artifactId>",
+      "<artifactId>middle</artifactId>",
+    )
+    .replace("</project>", "  <packaging>pom</packaging>\n</project>");
+  const top = parent.replace(
+    "</project>",
+    "  <properties><inherited>root</inherited></properties>\n</project>",
+  );
+  try {
+    await write(childPath, current);
+    await write(sourcePath, intermediate);
+    await write(parentPath, top);
+    const result = await search(childPath, current, 5, 13);
+    expect(result).toMatchObject({
+      kind: "found",
+      declarations: [{ location: { path: parentPath, line: 6, column: 15 } }],
+    });
+    if (result?.kind !== "found" || !("declarations" in result))
+      throw Error("宣言を取得できませんでした。");
+    const readLocation = worktreeLocation.readWorktreeLocation;
+    const opening = vi
+      .spyOn(worktreeLocation, "readWorktreeLocation")
+      .mockImplementationOnce(async (...args) => {
+        const opened = await readLocation(...args);
+        await write(
+          sourcePath,
+          intermediate.replace(
+            "</project>",
+            "  <properties><inherited>closer</inherited></properties>\n</project>",
+          ),
+        );
+        return opened;
+      });
+    expect(
+      await dispatch("readWorktreeLocation", [result.declarations[0].location]),
+    ).toBeUndefined();
+    expect(opening).toHaveBeenCalledOnce();
+    expect(await search(childPath, current, 5, 13)).toMatchObject({
+      kind: "found",
+      declarations: [{ location: { path: sourcePath, line: 6, column: 15 } }],
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("organization のモデル値がない場合だけ、同名のプロパティ宣言を候補にする", async () => {
+  const { search, write, cleanup } = await fixture();
+  const current = source.replace(
+    "</project>",
+    [
+      "  <name>${project.Organization.Name}</name>",
+      "  <properties><project.Organization.Name>Fallback</project.Organization.Name></properties>",
+      "</project>",
+    ].join("\n"),
+  );
+  try {
+    await write(sourcePath, current);
+    expect(await search(sourcePath, current, 5, 12)).toMatchObject({
+      kind: "found",
+      declarations: [
+        {
+          kind: "property",
+          name: "project.Organization.Name",
+          location: { path: sourcePath, line: 6 },
+        },
+      ],
+    });
+    await write(
+      parentPath,
+      parent.replace(
+        "</project>",
+        "<organization><name>Team</name></organization></project>",
+      ),
+    );
+    expect(await search(sourcePath, current, 5, 12)).toEqual({
+      kind: "modelExpression",
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("検索元が保存し直された場合と、保存版の行や列に参照がない場合を区別する", async () => {
+  const { search, write, cleanup } = await fixture();
+  try {
+    const current = source.replace(
+      "</project>",
+      "  <name>${missing.name}</name>\n</project>",
+    );
+    await write(sourcePath, current);
+    expect(await search()).toEqual({ kind: "stale" });
+    expect(await search(sourcePath, current, 5, 400)).toEqual({
+      kind: "noReference",
+    });
+    expect(await search(sourcePath, current, 5, 12)).toEqual({
+      kind: "missingProperty",
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+test.each(["[1,2)", "${revision}"])(
+  "親の版 %s をローカルの固定版とみなさない",
+  async (version) => {
+    const { search, write, cleanup } = await fixture();
+    try {
+      const current = source.replace("<version>1", "<version>" + version);
+      await write(sourcePath, current);
+      expect(await search(sourcePath, current)).toEqual({
+        kind: "unverifiedParent",
+      });
+    } finally {
+      await cleanup();
+    }
+  },
+);
+
+test("空白を含む座標と相対パスで親を照合し、別のファイルに戻る同一座標の循環を拒否する", async () => {
+  const { search, write, cleanup } = await fixture();
+  try {
+    const current = source.replace(
+      "<version>1</version>",
+      "<version> 1 </version><relativePath> ../././pom.xml </relativePath>",
+    );
+    await write(sourcePath, current);
+    expect(await search(sourcePath, current)).toMatchObject({ kind: "found" });
+    await write(
+      parentPath,
+      parent.replace(
+        "</project>",
+        "<parent>" +
+          coordinates +
+          "<relativePath>other/pom.xml</relativePath></parent></project>",
+      ),
+    );
+    await write("other/pom.xml", parent);
+    expect(await search(sourcePath, current)).toEqual({ kind: "cycle" });
   } finally {
     await cleanup();
   }
