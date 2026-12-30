@@ -21,7 +21,11 @@ describe("Git のコミット履歴", () => {
   let service: Service;
   let previousWorktrees: string | undefined;
   beforeEach(async () => {
+    for (const name of Object.keys(process.env))
+      if (/^GIT_/i.test(name)) vi.stubEnv(name, undefined);
     directory = await mkdtemp(join(tmpdir(), "grove-git-log-"));
+    vi.stubEnv("HOME", directory);
+    vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"));
     repo = join(directory, "repo");
     previousWorktrees = process.env.ADE_WORKTREES;
     process.env.ADE_WORKTREES = join(directory, "trees");
@@ -30,6 +34,7 @@ describe("Git のコミット履歴", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     if (previousWorktrees === undefined) delete process.env.ADE_WORKTREES;
     else process.env.ADE_WORKTREES = previousWorktrees;
     await service.shutdown();
