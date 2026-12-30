@@ -779,26 +779,27 @@ it.skipIf(!compilerAvailable)(
   },
 );
 
-it.skipIf(!compilerAvailable)(
-  "既定ロケールのキーの衝突や不正な Unicode エスケープを拒否する",
-  async (context) => {
-    const {
-      service: { api },
-      session: { id, cwd },
-    } = await replacementSession(context);
-    write(cwd, java, source);
-    write(cwd, bundle, String.raw`screen\u002etitle=既定の訳`);
-    expect(await api.previewJavaExternalization(id, request)).toEqual({
-      status: "duplicateKey",
-    });
-    const bad = String.raw`other=\u00XX`;
-    write(cwd, bundle, bad);
-    expect(await api.previewJavaExternalization(id, request)).toEqual({
-      status: "unreadable",
-    });
-    expect(readFileSync(join(cwd, bundle), "utf8")).toBe(bad);
-  },
-);
+for (const [reason, text, status] of [
+  ["キーの衝突", String.raw`screen\u002etitle=既定の訳`, "duplicateKey"],
+  ["不正な Unicode エスケープ", String.raw`other=\u00XX`, "unreadable"],
+]) {
+  it.skipIf(!compilerAvailable)(
+    `既定ロケールの${reason}を拒否して元の翻訳を保つ`,
+    async (context) => {
+      const {
+        service: { api },
+        session: { id, cwd },
+      } = await replacementSession(context);
+      write(cwd, java, source);
+      write(cwd, bundle, text);
+      expect(await api.previewJavaExternalization(id, request)).toEqual({
+        status,
+      });
+      expect(readFileSync(join(cwd, bundle), "utf8")).toBe(text);
+      expect(await api.textReplacementStatus(id)).toBeUndefined();
+    },
+  );
+}
 
 it("標準リソースルートを特定できない Java では差分を作らない", async (context) => {
   const {
@@ -925,27 +926,29 @@ it.skipIf(!compilerAvailable)(
   },
 );
 
-it.skipIf(!compilerAvailable)(
-  "調べられる翻訳の容量を超えたら差分を返さない",
-  async (context) => {
-    const {
-      service: { api },
-      session: { id, cwd },
-    } = await replacementSession(context);
-    const tooLarge = "other=" + "a".repeat(2 * 1024 * 1024);
-    write(cwd, java, source);
-    write(cwd, bundle, tooLarge);
-    expect(await api.previewJavaExternalization(id, request)).toEqual({
-      status: "limit",
-    });
-    write(cwd, bundle, properties);
-    write(cwd, bundle.replace(".properties", "_ja.properties"), tooLarge);
-    expect(await api.previewJavaExternalization(id, request)).toEqual({
-      status: "limit",
-    });
-    expect(await api.textReplacementStatus(id)).toBeUndefined();
-  },
-);
+for (const [locale, path] of [
+  ["既定", bundle],
+  ["日本語", bundle.replace(".properties", "_ja.properties")],
+]) {
+  it.skipIf(!compilerAvailable)(
+    `${locale}の翻訳の容量を超えたら差分を返さない`,
+    async (context) => {
+      const {
+        service: { api },
+        session: { id, cwd },
+      } = await replacementSession(context);
+      const tooLarge = "other=" + "a".repeat(2 * 1024 * 1024);
+      write(cwd, java, source);
+      if (path !== bundle) write(cwd, bundle, properties);
+      write(cwd, path, tooLarge);
+      expect(await api.previewJavaExternalization(id, request)).toEqual({
+        status: "limit",
+      });
+      expect(readFileSync(join(cwd, path), "utf8")).toBe(tooLarge);
+      expect(await api.textReplacementStatus(id)).toBeUndefined();
+    },
+  );
+}
 
 it.skipIf(!compilerAvailable)(
   "別ファイルに Object がある明示的な extends Object を拒否する",
