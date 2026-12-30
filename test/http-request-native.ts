@@ -20,6 +20,7 @@ import {
   type Locator,
   type Page,
 } from "playwright";
+import { JAVA_PROCESS_TIMEOUT_MS } from "../src/modules/java/java.ts";
 import { logger } from "../src/platform/logger.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -395,7 +396,7 @@ paths:
     await prompt.fill("");
     logger.info("Electron でモックの URL を選択して貼り付ける");
 
-    const javaSearch = await searchWorktree(page, "LABELS.getString");
+    const javaSearch = await searchWorktree(page, "title\\t: key");
     await javaSearch
       .getByRole("option")
       .filter({ hasText: "Messages.java" })
@@ -404,18 +405,32 @@ paths:
     const editorLines = page.locator(
       '.gc-file-host[aria-busy="false"] .view-line',
     );
-    await editorLines.filter({ hasText: "getString" }).click();
-    await page.keyboard.press("End");
-    for (let index = 0; index < 5; index++)
-      await page.keyboard.press("ArrowLeft");
-    await page
-      .getByRole("button", {
-        name: label("翻訳の定義を探す", "Find translation definitions"),
-      })
-      .press("Enter");
+    await editorLines.filter({ hasText: "getString" }).waitFor();
+    const lookupName = label(
+      "翻訳の定義を探す",
+      "Find translation definitions",
+    );
+    const lookup = page.getByRole("dialog", { name: lookupName });
     const translation = page.getByRole("dialog", {
       name: label("翻訳差分", "Translation comparison"),
     });
+    await page.getByRole("button", { name: lookupName }).press("Enter");
+    await lookup.or(translation).first().waitFor();
+    const diagnostic = lookup.getByRole("status").filter({
+      hasNotText: label(
+        "Java のキー参照を確認しています…",
+        "Checking the Java key reference…",
+      ),
+    });
+    // Java の処理期限は子プロセスの起動から数える。前後の版照合と結果描画には通常の操作時間を確保する。
+    await translation
+      .or(diagnostic)
+      .first()
+      .waitFor({ timeout: JAVA_PROCESS_TIMEOUT_MS + PAGE_ACTION_TIMEOUT_MS });
+    if (await diagnostic.isVisible())
+      assert.fail(
+        `翻訳の定義を開けませんでした。 ${await diagnostic.innerText()}`,
+      );
     await translation
       .getByRole("combobox", {
         name: label("ロケール", "Locale"),
