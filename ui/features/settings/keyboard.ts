@@ -1,7 +1,7 @@
 export const compareGitCommits = "Compare Git commits";
+export const reviewPractice = "Practice reviewing changes";
 export const createSpringProject = "Create with Spring Initializr";
 export const createFlywaySql = "Create Flyway SQL";
-export const reviewPractice = "Practice reviewing changes";
 export const nearbyFiles = "Open nearby files";
 export const scratchNotes = "Scratch notes";
 
