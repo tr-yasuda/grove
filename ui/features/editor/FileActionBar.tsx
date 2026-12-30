@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type SyntheticEvent,
 } from "react";
 import { ChevronDown, Search } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
@@ -101,10 +102,12 @@ function revealActionInStrip(strip: HTMLElement, control: Element | null) {
 }
 
 export function FileActionBar({
+  isEditorComposing,
   status,
   save,
   children,
 }: {
+  isEditorComposing?: () => boolean;
   status: ReactNode;
   save: ReactNode;
   children: ReactNode;
@@ -139,6 +142,18 @@ export function FileActionBar({
     toggle.current?.focus();
   }
 
+  // pointerdown で本文がフォーカスを失うと、click より先に Monaco の変換が終わる。
+  function preserveComposition(event: SyntheticEvent<HTMLDivElement>) {
+    if (
+      isEditorComposing?.() &&
+      event.target instanceof Node &&
+      event.currentTarget.contains(event.target)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     if (
       !expanded ||
@@ -159,6 +174,8 @@ export function FileActionBar({
       role="presentation"
       data-expanded={expanded}
       onKeyDown={onKeyDown}
+      onPointerDownCapture={preserveComposition}
+      onClickCapture={preserveComposition}
     >
       <div className="gc-file-save-status">{status}</div>
       <div className="gc-file-save">{save}</div>

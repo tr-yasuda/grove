@@ -30,11 +30,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup() {
+function setup(isEditorComposing?: () => boolean) {
   const format = vi.fn();
   const save = vi.fn();
   render(
     <FileActionBar
+      isEditorComposing={isEditorComposing}
       status={<span>未保存</span>}
       save={<button onClick={save}>保存</button>}
     >
@@ -66,6 +67,31 @@ function setup() {
     screen.getByRole("searchbox", { name: "ファイルの操作を検索" });
   return { toggle, search, format, save };
 }
+
+it("本文の変換中は操作一覧を開かず、保存や整形も確定後に受け付ける", () => {
+  let composing = true;
+  const { toggle, format, save } = setup(() => composing);
+  const buttons = [
+    toggle,
+    screen.getByRole("button", { name: "保存" }),
+    screen.getByRole("button", { name: "Prettier" }),
+  ];
+  for (const button of buttons) {
+    expect(fireEvent.pointerDown(button)).toBe(false);
+    fireEvent.click(button);
+  }
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(format).not.toHaveBeenCalled();
+  composing = false;
+  for (const button of buttons) {
+    expect(fireEvent.pointerDown(button)).toBe(true);
+    fireEvent.click(button);
+  }
+  expect(screen.getByRole("searchbox")).toBe(document.activeElement);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(format).toHaveBeenCalledTimes(1);
+});
 
 it("日本語の画面で英語の操作名を検索し、同じ編集操作と保存を実行できる", () => {
   const { toggle, search, format, save } = setup();
