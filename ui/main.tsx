@@ -84,10 +84,9 @@ import {
   createFlywaySql,
   createSpringProject,
   nearbyFiles,
-  restoreBindings,
   scratchNotes,
-  shortcuts,
 } from "./features/settings/keyboard.ts";
+import { useKeyboardSettings } from "./features/settings/useKeyboardSettings.ts";
 import type { Result } from "./features/search/search.ts";
 import "./style.css";
 import { Tree } from "./features/workspace/Tree.tsx";
@@ -272,11 +271,8 @@ function App() {
   const [viteSession, setViteSession] = useState<string>();
   const [name, setDialogName] = useState("");
   const [springRepository, setSpringRepository] = useState<string>();
-  const [savedBindings, setBindings] = usePref("bindings", shortcuts);
-  const bindings = useMemo(
-    () => restoreBindings(savedBindings),
-    [savedBindings],
-  );
+  const { bindings, paletteBindings, presetAliases, saveKeyboardSettings } =
+    useKeyboardSettings();
   const [left, setSidebarWidth] = usePref("left", sidebar.initial),
     [middle, setActivityWidth] = usePref("middle", activityPane.initial),
     [bottom, setTerminalHeight] = usePref("bottom", terminalPane.initial);
@@ -348,6 +344,7 @@ function App() {
   useWorkspaceKeys({
     modal: scratchOpen ? scratchNotes : modal,
     bindings,
+    presetAliases,
     action,
     cycleSession,
     dismiss: () => {
@@ -1173,17 +1170,24 @@ function App() {
               commands={modal === "Commands"}
               openWorktreeSearch={() => action("Find in worktree")}
               openTodos={() => action("TODO & FIXME")}
-              bindings={bindings}
+              bindings={paletteBindings}
             />
           ) : (
-            <section className="dialog">
+            <section
+              className={
+                modal === "Key bindings"
+                  ? "dialog w-[min(36rem,96vw)]"
+                  : "dialog"
+              }
+            >
               <h3>{modalTitle}</h3>
               {modal === "Key bindings" ? (
                 <Settings
                   hasOpenedTerminal={openedTerminals.length > 0}
                   dirty={canvas.dirty.current}
                   bindings={bindings}
-                  bind={setBindings}
+                  presetAliases={presetAliases}
+                  bind={saveKeyboardSettings}
                   fail={reportError}
                 />
               ) : ["Rename", "New session"].includes(modal) ? (
