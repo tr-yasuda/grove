@@ -94,6 +94,271 @@ function openTable() {
   return within(screen.getByRole("dialog", { name: title }));
 }
 
+it("保存前のCSVの値を引用解除して集計し、空文字と空白、先頭ゼロを区別する", async () => {
+  const { pane, save } = await openFile(
+    "orders.csv",
+    'code,name\n001,a\n"001",b\n1,c\n,d\n" ",e\n',
+  );
+  act(() => {
+    pane.setPosition({ lineNumber: 4, column: 1 });
+    pane.trigger("keyboard", "type", { text: "0" });
+  });
+
+  const table = openTable();
+  fireEvent.click(
+    table.getByRole("checkbox", { name: "1 行目を見出しに使う" }),
+  );
+  fireEvent.click(table.getByRole("button", { name: "列の集計" }));
+  const summary = within(table.getByRole("region", { name: "列の集計" }));
+  expect(
+    summary.getByText("件数", { selector: "dt", exact: true })
+      .nextElementSibling?.textContent,
+  ).toBe("5");
+  expect(
+    summary.getByText("空欄", { selector: "dt", exact: true })
+      .nextElementSibling?.textContent,
+  ).toBe("1");
+  expect(
+    summary.getByText("異なる値", { selector: "dt", exact: true })
+      .nextElementSibling?.textContent,
+  ).toBe("4");
+  const counts = summary
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .slice(0, 2)
+        .map((cell) => cell.textContent),
+    );
+  expect(counts).toEqual([
+    ['"001"', "2"],
+    ['"01"', "1"],
+    ["（空欄）", "1"],
+    ['" "', "1"],
+  ]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("同名見出しの列を番号で選び、複数の一致を行列ページをまたいでたどる", async () => {
+  const source = Array.from({ length: 42 }, (_, row) =>
+    Array.from({ length: 14 }, (_, column) => {
+      if (row === 0) return "code";
+      return column === 13 && (row === 1 || row === 41) ? "needle" : "other";
+    }).join(","),
+  ).join("\n");
+  const { model, save } = await openFile("orders.csv", source);
+  const table = openTable();
+  fireEvent.click(
+    table.getByRole("checkbox", { name: "1 行目を見出しに使う" }),
+  );
+  fireEvent.click(table.getByRole("button", { name: "列の集計" }));
+  fireEvent.change(table.getByRole("combobox", { name: "集計する列" }), {
+    target: { value: "13" },
+  });
+  expect(table.getByRole("option", { name: "14 列 · code" })).toHaveProperty(
+    "selected",
+    true,
+  );
+  const matchingRow = within(
+    table
+      .getAllByRole("row")
+      .find((row) => within(row).queryByRole("cell", { name: '"needle"' }))!,
+  );
+  fireEvent.click(matchingRow.getByRole("button", { name: "元の行へ" }));
+  const first = table.getByRole("button", { name: "2 行 14 列" });
+  expect(document.activeElement).toBe(first);
+  expect(first.getAttribute("aria-current")).toBe("location");
+  fireEvent.keyDown(first, { key: "F3", isComposing: true });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "F3", ctrlKey: true });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "F3" });
+  const last = table.getByRole("button", { name: "42 行 14 列" });
+  expect(document.activeElement).toBe(last);
+  expect(last.getAttribute("aria-current")).toBe("location");
+  expect(table.getByRole("button", { name: "次の一致" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  fireEvent.keyDown(last, { key: "F3", shiftKey: true });
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "2 行 14 列" }),
+  );
+  expect(table.queryByRole("textbox")).toBeNull();
+  expect(model.getValue()).toBe(source);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("未確定のセル入力を集計せず、確定すると同じ集計パネルを更新する", async () => {
+  const { model, save } = await openFile(
+    "orders.csv",
+    "id,name\n001,receipt\n",
+  );
+  const table = openTable();
+  fireEvent.click(
+    table.getByRole("checkbox", { name: "1 行目を見出しに使う" }),
+  );
+  const toggle = table.getByRole("button", { name: "列の集計" });
+  fireEvent.click(toggle);
+  const result = () => within(table.getByRole("region", { name: "列の集計" }));
+  expect(result().getByRole("cell", { name: '"001"' })).toBeDefined();
+
+  fireEvent.click(table.getByRole("button", { name: "2 行 1 列" }));
+  const input = table.getByRole("textbox", { name: "2 行 1 列" });
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "009" } });
+  expect(toggle).toHaveProperty("disabled", true);
+  expect(table.queryByRole("region", { name: "列の集計" })).toBeNull();
+  expect(document.activeElement).toBe(input);
+  expect(model.getLineContent(2)).toBe("001,receipt");
+
+  fireEvent.compositionEnd(input);
+  fireEvent.click(table.getByRole("button", { name: "確定" }));
+  expect(result().getByRole("cell", { name: '"009"' })).toBeDefined();
+  expect(result().queryByRole("cell", { name: '"001"' })).toBeNull();
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "2 行 1 列" }),
+  );
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(["本文の編集", "別モデルへの切り替え"])(
+  "%s後は古い集計からセルへ移動できない",
+  async (change) => {
+    const { pane, model, save } = await openFile(
+      "orders.csv",
+      "id,name\n001,receipt\n",
+    );
+    const table = openTable();
+    const toggle = table.getByRole("button", { name: "列の集計" });
+    fireEvent.click(toggle);
+    const differentModel = editor.createModel(
+      "id,name\n002,receipt\n",
+      "plaintext",
+    );
+    try {
+      act(() => {
+        if (change === "本文の編集") model.setValue(differentModel.getValue());
+        else pane.setModel(differentModel);
+      });
+      const summary = within(table.getByRole("region", { name: "列の集計" }));
+      expect(
+        summary.getByText(
+          "本文の版が変わりました。表を開き直すと集計できます。",
+        ),
+      ).toBeDefined();
+      expect(summary.queryByRole("button", { name: "元の行へ" })).toBeNull();
+      expect(table.queryByRole("textbox")).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      if (pane.getModel() === differentModel) act(() => pane.setModel(model));
+      differentModel.dispose();
+    }
+  },
+);
+
+it("数値の要約は明示的に切り替え、集計から同じ最小値と除外行をたどる", async () => {
+  const { model } = await openFile(
+    "orders.csv",
+    'amount,id\n001,a\n1,b\n2,c\n" ",d\n1e2,e\n,f\n',
+  );
+  const table = openTable();
+  fireEvent.click(
+    table.getByRole("checkbox", { name: "1 行目を見出しに使う" }),
+  );
+  fireEvent.click(table.getByRole("button", { name: "列の集計" }));
+  const summary = within(table.getByRole("region", { name: "列の集計" }));
+  const result = (label: string) =>
+    summary.getByText(label, { selector: "dt", exact: true })
+      .nextElementSibling;
+  expect(summary.queryByText("合計", { exact: true })).toBeNull();
+  const switchMode = summary.getByRole("button", {
+    name: "数値の要約",
+  });
+  expect(switchMode.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(switchMode);
+  expect(result("数値")?.textContent).toBe("3");
+  expect(result("空欄")?.textContent).toBe("1");
+  expect(result("対象外")?.textContent).toBe("2");
+  expect(result("合計")?.textContent).toBe("4");
+  expect(result("平均")?.textContent).toBe("≈1.333333");
+  expect(result("最小")?.textContent).toBe("1");
+  expect(result("最大")?.textContent).toBe("2");
+
+  fireEvent.click(summary.getByRole("button", { name: "最小に該当する行へ" }));
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "2 行 1 列" }),
+  );
+  fireEvent.click(summary.getByRole("button", { name: "次の一致" }));
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "3 行 1 列" }),
+  );
+  fireEvent.click(
+    summary.getByRole("button", { name: "対象外に該当する行へ" }),
+  );
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "5 行 1 列" }),
+  );
+  fireEvent.click(summary.getByRole("button", { name: "次の一致" }));
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "6 行 1 列" }),
+  );
+  expect(table.queryByRole("textbox")).toBeNull();
+  expect(model.getLineContent(5)).toBe('" ",d');
+});
+
+it("長い値の末尾を内訳で確認し、数値と文字列の表示を切り替えても本文を保つ", async () => {
+  const prefix = "🍵".repeat(80);
+  const source = prefix + "赤\n" + prefix + "青";
+  const { model } = await openFile("orders.tsv", source);
+  const table = openTable();
+  fireEvent.click(table.getByRole("button", { name: "列の集計" }));
+  const summary = within(table.getByRole("region", { name: "列の集計" }));
+  fireEvent.click(summary.getAllByText("全文")[1]);
+  const full = summary.getByDisplayValue('"' + prefix + '青"');
+  expect(full.hasAttribute("readonly")).toBe(true);
+  fireEvent.click(summary.getByRole("button", { name: "数値の要約" }));
+  expect(summary.getAllByText("—")).toHaveLength(4);
+  fireEvent.click(summary.getByRole("button", { name: "値の内訳" }));
+  expect(summary.getAllByText("全文")).toHaveLength(2);
+  expect(model.getValue()).toBe(source);
+});
+
+it("5,000種類の値の頻度を分けて表示し、最後のページから末尾の行を開く", async () => {
+  const source = Array.from(
+    { length: 5_000 },
+    (_, row) => `value-${row + 1}`,
+  ).join("\n");
+  const { model } = await openFile("orders.csv", source);
+  const table = openTable();
+  fireEvent.click(table.getByRole("button", { name: "列の集計" }));
+  const summary = within(table.getByRole("region", { name: "列の集計" }));
+  expect(
+    summary.getByText("異なる値", { exact: true }).nextElementSibling
+      ?.textContent,
+  ).toBe("5000");
+  expect(summary.getAllByRole("row")).toHaveLength(21);
+  expect(summary.queryByRole("cell", { name: '"value-5000"' })).toBeNull();
+  const page = summary.getByRole("combobox", { name: "値のページ" });
+  fireEvent.click(summary.getByRole("button", { name: "次の値" }));
+  expect(summary.getByRole("cell", { name: '"value-21"' })).toBeTruthy();
+  fireEvent.click(summary.getByRole("button", { name: "前の値" }));
+  expect(summary.getByRole("cell", { name: '"value-1"' })).toBeTruthy();
+  fireEvent.change(page, { target: { value: "250" } });
+  expect(summary.getAllByRole("row")).toHaveLength(21);
+  const tail = summary
+    .getByRole("cell", { name: '"value-5000"' })
+    .closest("tr");
+  expect(tail).not.toBeNull();
+  fireEvent.click(within(tail!).getByRole("button", { name: "元の行へ" }));
+  expect(document.activeElement).toBe(
+    table.getByRole("button", { name: "5000 行 1 列" }),
+  );
+  expect(table.queryByRole("textbox")).toBeNull();
+  expect(model.getValue()).toBe(source);
+});
+
 it("未保存のCSVを表で編集し、一セルずつUndoとRedoしてBOM付きの本文を保存する", async () => {
   const original =
     '\uFEFF商品,数量,備考\r\n🍵,001,"旧\r\n品"\r\n抹茶,002,"  keep "\r\n';
