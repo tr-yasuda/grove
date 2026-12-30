@@ -106,6 +106,16 @@ Grove の起動環境に JDK 17 以降の `java` と `jdk.compiler` が必要で
 
 ビルド後に `node --test test/fxml-navigation.e2e.ts` で Chromium の操作を確認します。JavaFX SDK のライブラリーを `GROVE_JAVAFX_MODULE_PATH` に指定すると、同じ FXML と Java を `FXMLLoader` で読み、イベントを実行する試験も動きます。
 
+## Facelets の値式から Java の宣言を開く
+
+1. **ファイル** で `src/main/webapp` の `.xhtml` を開き、**Facelets の EL 参照** を選びます。Grove は編集中の本文から、`jakarta.faces.html` 名前空間の `inputText` と `outputText` の `value="#{checkout.email}"` を読み取ります。接頭辞はページで宣言したものを使えます。
+2. 式の下に表示された **Bean クラス**、**読取** の getter、**書込** の setter から、パスと行を確かめて開く宣言を選びます。書込の候補は `inputText` に表示します。setter が見つからない場合も getter を開けます。複数のクラスが同じ Bean 名を宣言した場合は、クラスごとの候補を表示します。一つの式に同じ行の書込候補が並ぶ場合は、列番号で開く宣言を区別できます。
+3. 未保存の編集がある場合は **保存** を押してから宣言を選びます。検索後に XHTML や同じモジュールの Java が変わった場合は、ページを開いたまま **再検索** します。XHTML を外部で編集した場合は先に **変更を再読み込み** を押します。
+
+Grove は同じモジュールの `src/main/java` にある、Git に登録済みまたは無視設定の対象外のソースを調べます。Jakarta の `@Named` を直接付けたトップレベルのクラスと、そのクラスで直接宣言した公開インスタンスの getter・setter が対象です。親クラスや実装インターフェースを JDK または同じモジュールのソースで解決できるクラスを掲載します。書込候補は継承した getter の型とも照合します。Faces が `Map` のキーや `List` のインデックスを先に解決するクラスには、クラスの候補だけを表示します。`ui:composition` がある XHTML ではその内側を調べます。対象は外側に空白や文字列が付かない `#{bean.property}` 形式の値です。繰り返しや `ui:param`、`c:if`、`c:set` などで同名の変数が見つかった式と、Faces の暗黙オブジェクトは候補から外します。CDI の発見・有効化、継承や生成されたメソッド、独自の ELResolver、別ファイルから渡される変数はアプリケーション側で確認してください。 [Jakarta Faces 4.1](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html) [Jakarta CDI 4.1](https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1.html) [Jakarta EL の BeanELResolver](https://jakarta.ee/specifications/expression-language/6.0/apidocs/jakarta.el/jakarta/el/BeanELResolver.html)
+
+Grove の起動環境に JDK 17 以降の `java` と `jdk.compiler`、`java.desktop` が必要です。XHTML は 512 KiB、要素の深さ 256 階層、対象の式 512 件が上限です。Java は 1,024 ファイル、1 ファイル 512 KiB、合計 16 MiB が上限です。式ごとに表示する Java の宣言候補が合計 1,536 件または 2 MiB を超えた場合は、一覧を作成できなかったことを知らせます。`<!DOCTYPE html>` を含む XHTML は読み取れます。外部 DTD や内部サブセットのある文書を解析できない場合は、DTD を含まない本文を開いて確認します。
+
 ## Lombok の生成前後を比較する
 
 1. 公式 Lombok 1.18.48 の JAR と、作業ツリーの外に置いた JDK 17 以降を用意します。JDK の `bin` を Grove の起動環境の `PATH` に入れるか、JDK の絶対パスを `JAVA_HOME` に指定します。[公式 Lombok 1.18.48 の JAR](https://projectlombok.org/downloads/lombok-1.18.48.jar)
