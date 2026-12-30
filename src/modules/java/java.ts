@@ -51,6 +51,14 @@ import {
 } from "./javaBundleReferenceParser.ts";
 import { javaCodePatternParser } from "./javaCodePatternParser.ts";
 import {
+  JAVA_VALUE_FLOW_MAX_SOURCE_BYTES,
+  javaValueFlowQuery,
+  readJavaValueFlow,
+  type JavaValueFlowQuery,
+  type JavaValueFlowResult,
+} from "./javaValueFlowContract.ts";
+import { javaValueFlowParser } from "./javaValueFlowParser.ts";
+import {
   readSpringRepositoryUnit,
   springRepositoryParser,
 } from "./springRepositoryParser.ts";
@@ -85,6 +93,7 @@ import {
 
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
+const MAX_JAVA_DIAGNOSTIC_ERRORS = 100;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
 const JAVA_REQUIRED = "JDK 17 以降の java を PATH に追加してください。";
@@ -99,6 +108,7 @@ type JavaParseMode =
   | "structure"
   | "jpa"
   | "code-pattern"
+  | "value-flow"
   | "fxml"
   | "type-declarations"
   | "spring-repository"
@@ -184,6 +194,21 @@ const inspectCodePattern = String.raw`
       }
       for (var unit : units) JavaCodePatternParser.print(unit, Trees.instance(task).getSourcePositions(), source, directory);
 `;
+const inspectValueFlow = String.raw`
+      if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+        System.out.println("source-syntax");
+        return;
+      }
+      var offset = Integer.parseInt(Files.readString(directory.resolve("Offset.txt")));
+      task.analyze();
+      // At the javac error cap, an earlier method can hide errors in the selected method.
+      if (diagnostics.getDiagnostics().stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
+          .count() >= ${MAX_JAVA_DIAGNOSTIC_ERRORS}) {
+        System.out.println("unresolved");
+        return;
+      }
+      for (var unit : units) JavaValueFlowParser.print(task, unit, diagnostics, source, offset);
+`;
 const inspectDiagnostics = String.raw`
       if (args[1].equals("types")) task.analyze();
       for (var d : diagnostics.getDiagnostics()) {
@@ -217,6 +242,7 @@ const inspectJava = {
   "spring-modulith": inspectSpringModulith,
   structure: inspectStructure,
   "code-pattern": inspectCodePattern,
+  "value-flow": inspectValueFlow,
   "bundle-reference": inspectBundleReference,
   externalize: inspectExternalization,
 };
@@ -233,6 +259,7 @@ function parser(mode: JavaParseMode) {
   ].includes(mode);
   const preserveStringExpressions =
     mode === "code-pattern" ||
+    mode === "value-flow" ||
     mode === "spring-modulith" ||
     bundleAnalysis ||
     mode === "jakarta-rest" ||
@@ -241,7 +268,7 @@ function parser(mode: JavaParseMode) {
       : "";
   const inspect = String.raw`var units = task.parse(); ${inspectJava[mode]}`;
   const boundedInspect =
-    mode === "code-pattern"
+    mode === "code-pattern" || mode === "value-flow"
       ? String.raw`
       try {
         ${inspect}
@@ -255,7 +282,7 @@ function parser(mode: JavaParseMode) {
   return String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
-${bundleAnalysis ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
+${bundleAnalysis || mode === "value-flow" ? "import javax.lang.model.element.*;\nimport javax.lang.model.type.*;" : ""}
 import javax.tools.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -302,7 +329,7 @@ class GroveParser {
       }
     };
     return (JavacTask) compiler.getTask(null, manager, diagnostics,
-        List.of("-proc:none", "-Xmaxerrs", "100"${preserveStringExpressions}), null, List.of(input));
+        List.of("-proc:none", "-Xmaxerrs", "${MAX_JAVA_DIAGNOSTIC_ERRORS}"${preserveStringExpressions}), null, List.of(input));
   }
 }
 ${httpAnalysis ? javaHttpSyntax : ""}
@@ -315,6 +342,7 @@ ${mode === "bean-validation" ? beanValidationParser : ""}
 ${mode === "structure" ? javaStructureParser : ""}
 ${mode === "jpa" ? jpaParser : ""}
 ${mode === "code-pattern" ? javaCodePatternParser : ""}
+${mode === "value-flow" ? javaValueFlowParser : ""}
 ${bundleAnalysis ? javaBundleReferenceParser : ""}
 ${mode === "externalize" ? javaExternalizationParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
@@ -465,6 +493,7 @@ async function parseJava(
     if (
       mode !== "structure" &&
       mode !== "code-pattern" &&
+      mode !== "value-flow" &&
       mode !== "bundle-reference" &&
       mode !== "externalize"
     )
@@ -811,6 +840,38 @@ export async function inspectJavaCodePattern(
     if (error instanceof JavaUnavailable) return { kind: "jdk" };
     if (error instanceof JavaProcessFailed)
       throw Error("Java の構文検索を実行できませんでした。");
+    throw error;
+  }
+}
+
+export async function inspectJavaValueFlow(
+  fileName: string,
+  query: JavaValueFlowQuery,
+  signal?: AbortSignal,
+): Promise<JavaValueFlowResult> {
+  const name = javaSourceName.parse(fileName);
+  if (Buffer.byteLength(query.text) > JAVA_VALUE_FLOW_MAX_SOURCE_BYTES)
+    return { kind: "limit" };
+  const { text, offset } = javaValueFlowQuery.parse(query);
+  if (/[\uD800-\uDFFF]/u.test(text)) return { kind: "source-syntax" };
+  try {
+    const output = await parseJava(
+      text,
+      name,
+      "en",
+      "value-flow",
+      signal,
+      async (directory) => {
+        await writeFile(join(directory, "Offset.txt"), String(offset));
+      },
+    );
+    return readJavaValueFlow(output, query);
+  } catch (error) {
+    if (error instanceof JavaUnavailable) return { kind: "jdk" };
+    if (error instanceof JavaAnalysisTimeout) return { kind: "timeout" };
+    if (error instanceof JavaAnalysisOutputLimit) return { kind: "limit" };
+    if (error instanceof JavaProcessFailed)
+      throw Error("Java の値の解析を実行できませんでした。");
     throw error;
   }
 }

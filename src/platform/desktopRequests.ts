@@ -42,6 +42,7 @@ import {
   nodeRunOptions,
   scriptRunOptions,
 } from "../modules/nodeRun/contract.ts";
+import { javaValueFlowQuery } from "../modules/java/javaValueFlowContract.ts";
 import { javaCodePatternQuery } from "../modules/java/javaCodePatternContract.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../modules/java/javaBundleReferenceParser.ts";
 import { JAVA_STRUCTURE_INPUT_MAX_BYTES } from "../modules/java/javaStructureParser.ts";
@@ -504,6 +505,8 @@ const requestSchemas = {
     z.string().max(JAVA_STRUCTURE_INPUT_MAX_BYTES),
     javaSourceName,
   ]),
+  javaValueFlow: z.tuple([z.uuid(), javaSourceName, javaValueFlowQuery]),
+  cancelJavaValueFlow: z.tuple([z.uuid()]),
   javaCodePattern: z.tuple([z.uuid(), javaSourceName, javaCodePatternQuery]),
   cancelJavaCodePattern: z.tuple([z.uuid()]),
   cancelJavaFileStructure: z.tuple([z.uuid()]),

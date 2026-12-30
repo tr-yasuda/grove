@@ -32,6 +32,7 @@ import { QuarkusDevRuns } from "./modules/quarkusDev/api.ts";
 import { TomcatWars } from "./modules/tomcatWar/api.ts";
 import { FxmlInspections } from "./modules/java/fxml/api.ts";
 import { JpaInspections } from "./modules/java/jpaInspections.ts";
+import { JavaValueFlowChecks } from "./modules/java/javaValueFlowChecks.ts";
 import { JavaCodePatternChecks } from "./modules/java/javaCodePatternChecks.ts";
 import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { JavaHttpChecks } from "./modules/java/javaHttpChecks.ts";
@@ -75,6 +76,7 @@ export class Service {
   private readonly jpa: JpaInspections;
   private readonly javaHttp = new JavaHttpChecks();
   private readonly springKafka: SpringKafkaTopics;
+  private readonly javaValueFlows = new JavaValueFlowChecks();
   private readonly javaCodePatterns = new JavaCodePatternChecks();
   private readonly javaStructure = new JavaStructureChecks();
   private readonly kotlin: KotlinChecks;
@@ -250,6 +252,7 @@ export class Service {
   }
   cancelJavaCodePatternChecks() {
     this.javaCodePatterns.cancelAll();
+    this.javaValueFlows.cancelAll();
   }
   cancelJavaStructureChecks() {
     this.javaStructure.cancelAll();
@@ -335,6 +338,7 @@ export class Service {
       this.jpa.shutdown(),
       this.javaStructure.shutdown(),
       this.javaCodePatterns.shutdown(),
+      this.javaValueFlows.shutdown(),
       this.workspace.shutdownJavaBinaryViews(),
       this.languageServers.shutdown(),
       this.httpMocks.shutdown(),
@@ -430,6 +434,7 @@ export class Service {
       ...this.jpa.api,
       ...this.javaStructure.api,
       ...this.javaCodePatterns.api,
+      ...this.javaValueFlows.api,
       ...this.kotlin.api,
       ...this.kotlinPsi.api,
       ...this.jfr.api,

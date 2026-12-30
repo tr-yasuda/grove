@@ -80,6 +80,7 @@ import {
   JavaCodePatternPanel,
   javaCodePatternLabel,
 } from "./JavaCodePatternPanel.tsx";
+import { useJavaValueFlow } from "./JavaValueFlow.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 import { useKtorHttpDrafts } from "./KtorHttpDrafts.tsx";
 import { useSpringPointcutDeclaration } from "./SpringPointcutDeclaration.tsx";
@@ -1162,6 +1163,12 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const javaValueFlow = useJavaValueFlow(
+    props.session,
+    path,
+    editing,
+    javaCodePatternAvailable && editable && !waitingForDraft,
+  );
   const addLineBookmark = useEditorLineBookmarks(
     path,
     editing,
@@ -1326,6 +1333,7 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          {javaValueFlow.action}
           <FileAction terms="構文検索 Code pattern search Kotlin">
             {editable && isKotlinSource && (
               <button
@@ -2123,6 +2131,7 @@ export function FileEditor(props: FileEditorProps) {
       {http.panel}
       {openApi.panel}
       {javaHttpDrafts.panel}
+      {javaValueFlow.panel}
       {ktorHttpDrafts.panel}
       {javaHierarchy.panel}
       {springBeans.panel}

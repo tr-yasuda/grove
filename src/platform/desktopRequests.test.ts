@@ -454,6 +454,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       },
     ],
     cancelJavaCodePattern: ["invalid"],
+    javaValueFlow: [
+      "ef1b9182-dba3-4c89-be11-b02980232ea9",
+      "Test.java",
+      { text: "", offset: 1 },
+    ],
+    cancelJavaValueFlow: ["invalid"],
     jpaDeclarations: [
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       "",
