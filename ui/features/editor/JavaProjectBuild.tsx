@@ -79,6 +79,11 @@ function message(feedback: Feedback) {
         "Eclipse 標準の Java ビルダーだけを既定の条件で使うプロジェクトで実行できます。",
         "The project must use only the standard Eclipse Java builder with its default triggers.",
       );
+    case "eclipseResources":
+      return tr(
+        "ソースフォルダーのリソースを合計 64 MiB 以内に収めるか、外部のビルドツールを使ってください。",
+        "Keep resources in the source folders within 64 MiB in total, or use an external build tool.",
+      );
     case "eclipseClasspath":
       return tr(
         "対象のソース設定を確認できません。ソースフォルダーの絞り込みとクラスパスを確認してください。",
@@ -145,6 +150,7 @@ export function JavaProjectBuild({
   saved: boolean;
   readSnapshot: (model: editor.ITextModel) => Snapshot | undefined;
 }) {
+  const [requiresReconnect, setRequiresReconnect] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [feedback, setFeedback] = useState<Feedback>();
   const operation = useRef<{ revision: number; token?: string }>({
@@ -175,7 +181,7 @@ export function JavaProjectBuild({
     const listener = model?.onDidChangeContent(() => {
       discard();
       setPreview(undefined);
-      setFeedback(undefined);
+      setFeedback((prior) => (prior === "unknown" ? prior : undefined));
     });
     return () => {
       listener?.dispose();
@@ -186,7 +192,15 @@ export function JavaProjectBuild({
   async function review() {
     const active = pane.current;
     const model = active?.getModel();
-    if (!active || !model || !saved || waiting || active.inComposition) return;
+    if (
+      !active ||
+      !model ||
+      !saved ||
+      requiresReconnect ||
+      waiting ||
+      active.inComposition
+    )
+      return;
     const snapshot = readSnapshot(model);
     if (!snapshot) return;
     const revision = ++operation.current.revision;
@@ -236,8 +250,10 @@ export function JavaProjectBuild({
         connection,
         preview.token,
       );
+      if (outcome.kind === "unknown") setRequiresReconnect(true);
       if (operation.current.revision === revision) setFeedback(outcome.kind);
     } catch {
+      setRequiresReconnect(true);
       if (operation.current.revision === revision) setFeedback("unknown");
     }
   }
@@ -252,7 +268,7 @@ export function JavaProjectBuild({
       <button
         type="button"
         className={editorAction}
-        disabled={!saved}
+        disabled={!saved || requiresReconnect}
         aria-disabled={waiting}
         onClick={() => void review()}
       >
@@ -266,7 +282,11 @@ export function JavaProjectBuild({
           )}
         </p>
       )}
-      {feedback && <output className="block">{message(feedback)}</output>}
+      {(requiresReconnect || feedback) && (
+        <output className="block">
+          {message(requiresReconnect ? "unknown" : feedback!)}
+        </output>
+      )}
       {preview && (
         <Modal title={title} close={close}>
           <section className="dialog max-w-[calc(100vw-1.5rem)]">
@@ -299,8 +319,8 @@ export function JavaProjectBuild({
             </dl>
             <p>
               {tr(
-                "編集中の Java の保存版を JDT LS に同期します。ほかのファイルを外部で変更した場合は接続し直してください。ビルドで出力先の内容が作成・更新・削除されることがあります。",
-                "Grove syncs the saved version of the open Java file with JDT LS. Reconnect after changing other files outside Grove. The build may create, update, or remove contents in these output directories.",
+                "編集中の Java の保存版を JDT LS に同期します。ほかのファイルを外部で変更した場合は接続し直してください。増分ビルドでも出力先の全ファイルが削除されることがあります。ビルド中はほかのツールで出力先に書き込まないでください。",
+                "Grove syncs the saved version of the open Java file with JDT LS. Reconnect after changing other files outside Grove. Even an incremental build can delete all files in these output directories. Keep other tools from writing there during the build.",
               )}
             </p>
             <footer className="bar mt-3 flex flex-wrap justify-end gap-2">
@@ -310,7 +330,7 @@ export function JavaProjectBuild({
               <button
                 type="button"
                 className="primary"
-                disabled={!saved}
+                disabled={!saved || requiresReconnect}
                 onClick={() => void build()}
               >
                 {tr("増分ビルドを実行", "Build incrementally")}

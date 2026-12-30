@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
+import { inspectBuildFiles, type SourceRoot } from "./eclipseBuildFiles.ts";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import { lstat, opendir } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -73,6 +72,7 @@ export type EclipseBuildRestrictionReason =
   | "eclipseLinks"
   | "eclipseReferences"
   | "eclipseBuilder"
+  | "eclipseResources"
   | "eclipseClasspath"
   | "eclipseOutput"
   | "eclipseExistingOutputs"
@@ -122,57 +122,6 @@ function inside(path: string, directory: string) {
   return !isAbsolute(entry) && entry !== ".." && !entry.startsWith("../");
 }
 
-async function inspectOutput(root: string, output: string) {
-  try {
-    if (/[\\:\p{C}]/u.test(output)) throw Error("Invalid Eclipse output path");
-    validatePath(output);
-    let directory = root;
-    for (const name of output.split("/")) {
-      directory = join(directory, name);
-      const stat = await lstat(directory).catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          return undefined;
-        throw error;
-      });
-      if (!stat) return { empty: true, version: "missing" };
-      if (!stat.isDirectory()) throw Error("Invalid Eclipse output directory");
-    }
-    const entries: [path: string, version: string][] = [];
-    const directories = [directory];
-    for (const path of directories) {
-      const stat = await lstat(path);
-      if (!stat.isDirectory()) throw Error("Invalid Eclipse output directory");
-      entries.push([path, fileIdentity(stat)]);
-      for await (const entry of await opendir(path)) {
-        const child = join(path, entry.name);
-        if (/^\.(?:git|project|classpath|settings)$/i.test(entry.name))
-          throw Error("Eclipse output contains project metadata");
-        if (entry.isDirectory()) {
-          directories.push(child);
-          continue;
-        }
-        const member = await lstat(child);
-        if (!member.isFile() || member.nlink !== 1)
-          throw Error("Eclipse output contains a linked entry");
-        entries.push([child, fileIdentity(member)]);
-      }
-    }
-    entries.sort(([a], [b]) => a.localeCompare(b));
-    return {
-      empty: entries.length === 1,
-      version: createHash("sha256")
-        .update(JSON.stringify(entries))
-        .digest("hex"),
-    };
-  } catch {
-    throw new EclipseBuildRestriction("eclipseOutput");
-  }
-}
-
 export async function eclipseBuildTarget(
   cwd: string,
   project: string,
@@ -194,7 +143,7 @@ export async function eclipseBuildTarget(
   if (
     builders.length !== 1 ||
     builders[0]?.name.trim() !== "org.eclipse.jdt.core.javabuilder" ||
-    builders[0]?.triggers?.trim()
+    builders[0]?.triggers !== undefined
   )
     throw new EclipseBuildRestriction("eclipseBuilder");
   const { classpathentry } = classpath.parse(entriesFile.value).classpath;
@@ -205,7 +154,7 @@ export async function eclipseBuildTarget(
   const outputPaths = new Set([defaultOutputPath]);
   const root = join(cwd, project);
   const document = join(cwd, file);
-  const sourcePaths: string[] = [];
+  const sources: SourceRoot[] = [];
   let confirmedSource = false;
   for (const { kind, path, output, including, excluding } of classpathentry) {
     if (kind === "src") {
@@ -213,9 +162,10 @@ export async function eclipseBuildTarget(
         throw new EclipseBuildRestriction("eclipseReferences");
       if (path) validatePath(path);
       const source = join(root, path);
-      sourcePaths.push(source);
-      if (!including?.trim() && !excluding?.trim() && inside(document, source))
-        confirmedSource = true;
+      sources.push({ path, output: output ?? defaultOutputPath });
+      if (including?.trim() || excluding?.trim())
+        throw new EclipseBuildRestriction("eclipseClasspath");
+      if (inside(document, source)) confirmedSource = true;
       if (output !== undefined) outputPaths.add(output);
     } else if (kind === "con") {
       if (path !== jreContainer && !path.startsWith(jreContainer + "/"))
@@ -225,27 +175,37 @@ export async function eclipseBuildTarget(
   }
   if (!confirmedSource) throw new EclipseBuildRestriction("eclipseClasspath");
   const directories = [...outputPaths].sort();
-  const outputs = await Promise.all(
-    directories.map((output) => {
-      const directory = join(root, output);
-      for (const source of sourcePaths) {
-        if (inside(directory, source) || inside(source, directory))
-          throw new EclipseBuildRestriction("eclipseOutput");
-      }
-      return inspectOutput(root, output);
-    }),
+  for (const output of directories) {
+    const destination = join(root, output);
+    for (const { path } of sources) {
+      const source = join(root, path);
+      if (inside(destination, source) || inside(source, destination))
+        throw new EclipseBuildRestriction("eclipseOutput");
+    }
+  }
+  const files = await inspectBuildFiles(root, sources, directories).catch(
+    () => {
+      throw new EclipseBuildRestriction("eclipseOutput");
+    },
   );
+  if (files.resourcesTooLarge)
+    throw new EclipseBuildRestriction("eclipseResources");
   return {
     project: project || ".",
     root,
     document,
     defaultOutput: join(root, defaultOutputPath),
     outputs: directories.map((output) => join(project, output)),
-    outputEmpty: outputs.every((output) => output.empty),
-    outputVersion: JSON.stringify(
-      outputs.map((output, index) => [directories[index], output.version]),
-    ),
-    versions: [projectFile.version, entriesFile.version].join(":"),
+    outputEmpty: files.empty,
+    outputVersion: files.outputVersion,
+    snapshotResources: files.snapshotResources,
+    reusable: files.reusable,
+    inputVersion: files.inputVersion,
+    projectVersion: [
+      projectFile.version,
+      entriesFile.version,
+      files.sourcePaths,
+    ].join(":"),
   };
 }
 type EclipseBuildTarget = Awaited<ReturnType<typeof eclipseBuildTarget>>;

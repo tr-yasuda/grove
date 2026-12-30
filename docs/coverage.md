@@ -51,7 +51,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.flyway                           | 中核・部分対応 | [SQL の作成と複数ルートの変更比較](flyway.md)        |
 | com.intellij.gradle                           | 中核・部分対応 | 完全パスでのタスク実行、依存経路、採用版の調査       |
 | com.intellij.grid                             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.groovy.scripting                 | 中核・部分対応 | [保存済み Groovy の実行と停止](groovy-run.md)        |
+| com.intellij.groovy.scripting                 | 中核・部分対応 | [Groovy](groovy-run.md)・[文字列計算](editor.md)     |
 | com.intellij.hibernate                        | 中核・部分対応 | [名前付き HQL の宣言移動](java.md)                   |
 | com.intellij.ide.policies                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.idea.customization               | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
@@ -67,7 +67,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.javaee.jakarta.data              | 中核・部分対応 | [@Find の引数からフィールドへ移動](java.md)          |
 | com.intellij.javaee.jpa                       | 中核・部分対応 | Java と XML の JPA 宣言を一覧から開く                |
 | com.intellij.javaee.reverseEngineering        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.javaee.web                       | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.web                       | 中核・部分対応 | [Servlet マッピング](servlet-mappings.md)            |
 | com.intellij.jsonpath                         | 中核・部分対応 | 編集中の JSON を JSONPath で検索                     |
 | com.intellij.ko                               | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.kubernetes                       | 中核・部分対応 | [Kustomize]・[Helm]・[Pod のログ](kubernetes.md)     |
@@ -149,12 +149,12 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | jshint                                        | 中核・部分対応 | [未保存の JavaScript を JSHint で検査](editor.md)    |
 | org.editorconfig.editorconfigjetbrains        | 中核・部分対応 | インデントの形式と幅                                 |
 | org.intellij.groovy                           | 中核・部分対応 | [Groovy の定型コードと構文の色分け](editor.md)       |
-| org.intellij.groovy.live.templates            | 中核・部分対応 | [Groovy・Gradle の組み込み定型コード](editor.md)     |
+| org.intellij.groovy.live.templates            | 中核・部分対応 | [Groovy の定型コードと入力欄の変換](editor.md)       |
 | org.intellij.plugins.markdown                 | 中核・部分対応 | 外部リソースを除くプレビュー                         |
 | org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.idea.eclipse                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| org.jetbrains.idea.eclipse                    | 中核・部分対応 | [JDT LS の定義表示と増分ビルド](editor.md)           |
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 中核・部分対応 | [Vineflower で Java の復元結果を読む](java.md)       |

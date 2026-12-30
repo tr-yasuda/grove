@@ -9,20 +9,27 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
 import { quintLines } from "../specs/quintCli.ts";
+import { eclipseClassSource } from "../src/modules/lsp/eclipseClassSource.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
+import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 
+const compilerAvailable = jdkCompilerAvailable();
 const path = "library/src/Calculator.java";
 const source = "class Calculator { int value = 42; }\n";
+// javac -proc:none --release 17 -g:source Calculator.java
+const calculatorClass =
+  "yv66vgAAAD0AEAoAAgADBwAEDAAFAAYBABBqYXZhL2xhbmcvT2JqZWN0AQAGPGluaXQ+AQADKClWCQAIAAkHAAoMAAsADAEACkNhbGN1bGF0b3IBAAV2YWx1ZQEAAUkBAARDb2RlAQAKU291cmNlRmlsZQEAD0NhbGN1bGF0b3IuamF2YQAgAAgAAgAAAAEAAAALAAwAAAABAAAABQAGAAEADQAAABcAAgABAAAACyq3AAEqECq1AAexAAAAAAABAA4AAAACAA8=";
 const snapshot = { path, text: source, view: 1, version: 1 };
 const project =
   "<projectDescription><name>Library</name><buildSpec><buildCommand><name>org.eclipse.jdt.core.javabuilder</name></buildCommand></buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures></projectDescription>";
@@ -162,7 +169,7 @@ async function fixture(options: ServerOptions = {}) {
         if (build && options.emitClass) {
           const output = join(process.cwd(), "library", "bin");
           fs.mkdirSync(output, { recursive: true });
-          fs.writeFileSync(join(output, "Calculator.class"), "compiled class");
+          fs.writeFileSync(join(output, "Calculator.class"), Buffer.from(${JSON.stringify(calculatorClass)}, "base64"));
         }
         const answer = JSON.stringify({
           jsonrpc: "2.0", id: message.id,
@@ -613,31 +620,45 @@ test.each([
   );
 });
 
-test(
-  "サーバーが完了を返さない場合は結果不明とし、同じ接続で再度実行しない",
-  { timeout: 17_000 },
-  async () => {
-    const { plan, prepare, approve, messages } = await fixture({
-      dropBuild: true,
-    });
-    const preview = await plan();
-    assert.deepEqual(await approve(preview.token), { kind: "unknown" });
-    assert.deepEqual(await prepare(), { kind: "unknown" });
-    assert.deepEqual(await approve(preview.token), { kind: "stale" });
-    const journal = await messages();
-    assert.equal(
-      journal.filter(({ method }) => method === "java/buildProjects").length,
-      1,
-    );
+test("サーバーが完了を返さない場合は結果不明とし、同じ接続で再度実行しない", async () => {
+  const { plan, prepare, approve, messages } = await fixture({
+    dropBuild: true,
+  });
+  const preview = await plan();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const pending = approve(preview.token);
     await vi.waitFor(async () =>
-      assert.equal(
-        (await messages()).filter(({ method }) => method === "$/cancelRequest")
-          .length,
-        1,
+      assert(
+        (await messages()).some(
+          ({ method }) => method === "java/buildProjects",
+        ),
       ),
     );
-  },
-);
+    await vi.advanceTimersByTimeAsync(15_000);
+    assert(
+      !(await messages()).some(({ method }) => method === "$/cancelRequest"),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    assert.deepEqual(await pending, { kind: "unknown" });
+  } finally {
+    vi.useRealTimers();
+  }
+  assert.deepEqual(await prepare(), { kind: "unknown" });
+  assert.deepEqual(await approve(preview.token), { kind: "stale" });
+  const journal = await messages();
+  assert.equal(
+    journal.filter(({ method }) => method === "java/buildProjects").length,
+    1,
+  );
+  await vi.waitFor(async () =>
+    assert.equal(
+      (await messages()).filter(({ method }) => method === "$/cancelRequest")
+        .length,
+      1,
+    ),
+  );
+});
 
 test("JDT LS がプロジェクト読み込み前であることを返し、ビルド要求を送らない", async () => {
   const { prepare, messages } = await fixture({ notReady: true });
@@ -727,7 +748,10 @@ test("JDT が生成した出力にハードリンクができたら次のビル�
   const output = join(classes, "Calculator.class");
   await link(output, join(classes, "alias.class"));
   assert.deepEqual(await prepare(), { kind: "eclipseOutput" });
-  assert.equal(await readFile(output, "utf8"), "compiled class");
+  assert.deepEqual(
+    await readFile(output),
+    Buffer.from(calculatorClass, "base64"),
+  );
 });
 
 test.each([
@@ -801,11 +825,15 @@ test("出力が空であることを確認したあとに利用者ファイル�
   );
 });
 
-test("クリーンビルドだけに割り当てられた Java ビルダーでは確認を開かない", async () => {
+test.each([
+  "<triggers>clean,</triggers>",
+  "<triggers/>",
+  "<triggers> </triggers>",
+])("実行条件が %s の Java ビルダーでは確認を開かない", async (triggers) => {
   const { prepare } = await fixture({
     description: project.replace(
       "</buildCommand>",
-      "<triggers>clean,</triggers></buildCommand>",
+      triggers + "</buildCommand>",
     ),
   });
   assert.deepEqual(await prepare(), { kind: "eclipseBuilder" });
@@ -831,6 +859,93 @@ test("生成を確認した出力を明示再接続後も使え、外部変更�
     2,
   );
 });
+
+test.skipIf(!compilerAvailable)(
+  "ドル記号を含むファイルから生成した別の型と内部型を次の増分ビルドで使える",
+  async () => {
+    const { plan, approve, release, session, messages } = await fixture({
+      holdBuild: true,
+    });
+    const java = join(session.cwd, "library/src/example/Dollar$Name.java");
+    await mkdir(join(session.cwd, "library/src/example"));
+    await writeFile(
+      java,
+      "package example; public class Dollar$Name { static class Inner {} } class Neighbor {}",
+    );
+    const pending = approve((await plan()).token);
+    await vi.waitFor(async () => {
+      assert.ok(
+        (await messages()).some(
+          ({ method }) => method === "java/buildProjects",
+        ),
+      );
+    });
+    const output = join(session.cwd, "library/bin");
+    execFileSync("javac", ["-proc:none", "-d", output, java]);
+    for (const name of ["Dollar$Name", "Dollar$Name$Inner", "Neighbor"]) {
+      await readFile(join(output, "example", `${name}.class`));
+    }
+    await release();
+    assert.deepEqual(await pending, { kind: "succeeded" });
+    assert.deepEqual(await approve((await plan()).token), {
+      kind: "succeeded",
+    });
+    assert.equal(
+      (await messages()).filter(({ method }) => method === "java/buildProjects")
+        .length,
+      2,
+    );
+  },
+);
+
+test("クラスのメタデータ読み取りで切断されたバイナリーと余分なバイトを拒否する", () => {
+  const bytes = Buffer.from(calculatorClass, "base64");
+  assert.deepEqual(eclipseClassSource(bytes), {
+    internalName: "Calculator",
+    sourceFile: "Calculator.java",
+  });
+  for (let size = 0; size < bytes.length; size++)
+    assert.equal(eclipseClassSource(bytes.subarray(0, size)), undefined);
+  assert.equal(
+    eclipseClassSource(Buffer.concat([bytes, Buffer.from([0])])),
+    undefined,
+  );
+});
+
+test.skipIf(!compilerAvailable)(
+  "JDK が出力した補助文字のクラス名と SourceFile を取り出せる",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "grove-jdt-class-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const java = join(directory, "𠮷.java");
+    await writeFile(
+      java,
+      String.raw`package example; public class 𠮷 implements Runnable {
+        static final String NUL = "\0";
+        static final long COUNT = 40000000000L;
+        static final double LIMIT = 1.5;
+        public void run() { Runnable action = () -> {}; action.run(); }
+      }`,
+    );
+    execFileSync("javac", [
+      "-proc:none",
+      "-encoding",
+      "UTF-8",
+      "-d",
+      directory,
+      java,
+    ]);
+    const bytes = await readFile(join(directory, "example/𠮷.class"));
+    assert.deepEqual(eclipseClassSource(bytes), {
+      internalName: "example/𠮷",
+      sourceFile: "𠮷.java",
+    });
+    const firstSurrogate = bytes.indexOf(Buffer.from("eda182", "hex"));
+    assert.ok(firstSurrogate >= 0);
+    bytes[firstSurrogate + 1] = 0;
+    assert.equal(eclipseClassSource(bytes), undefined);
+  },
+);
 
 test("出力先に入れ子の Git メタデータがあるときは確認を拒否する", async () => {
   const { prepare, session } = await fixture();
@@ -859,4 +974,288 @@ test("明示的なフィルターでコンパイル対象を確定できない�
     ),
   });
   assert.deepEqual(await prepare(), { kind: "eclipseClasspath" });
+});
+
+test.each([
+  ["テキストファイル", "keep.txt", Buffer.from("外部の作業")],
+  [
+    "対応する Java がないファイル",
+    "Saved.class",
+    Buffer.from("手元のバイナリー"),
+  ],
+  [
+    "クラスの拡張子を付けたテキスト",
+    "Calculator.class",
+    Buffer.from("手元の変更"),
+  ],
+  [
+    "クラスのヘッダーだけのファイル",
+    "Calculator.class",
+    Buffer.from("cafebabe0000003d0001", "hex"),
+  ],
+])(
+  "ビルド中に外部から書かれた%sを次回の削除対象に含めない",
+  async (_description, name, value) => {
+    const { plan, prepare, approve, release, session, messages, reconnect } =
+      await fixture({ holdBuild: true, emitClass: true });
+    const pending = approve((await plan()).token);
+    const output = join(session.cwd, "library/bin");
+    await vi.waitFor(async () => {
+      await readFile(join(output, "Calculator.class"));
+    });
+    const outside = join(output, name);
+    await writeFile(outside, value);
+    await release();
+    await pending;
+    await reconnect();
+    assert.deepEqual(await prepare(), { kind: "eclipseExistingOutputs" });
+    assert.deepEqual(await readFile(outside), value);
+    assert.equal(
+      (await messages()).filter(({ method }) => method === "java/buildProjects")
+        .length,
+      1,
+    );
+  },
+);
+
+test.each([
+  {
+    reason: "バイナリー名と出力パスが一致しない",
+    outputPath: "package/Calculator.class",
+    sourceFile: "Calculator.java",
+  },
+  {
+    reason: "SourceFile に対応する Java ファイルがない",
+    outputPath: "Calculator.class",
+    sourceFile: "OtherClass.java",
+  },
+  {
+    reason: "SourceFile と同名のディレクトリーしかない",
+    outputPath: "Calculator.class",
+    sourceFile: "OtherClass.java",
+    sourceDirectory: "OtherClass.java",
+  },
+])(
+  "$reason クラスがあると次のビルド確認を開かない",
+  async ({ outputPath, sourceFile, sourceDirectory }) => {
+    const { plan, prepare, approve, release, session } = await fixture({
+      holdBuild: true,
+      emitClass: true,
+    });
+    const sourceRoot = join(session.cwd, "library/src");
+    await mkdir(join(sourceRoot, "package"));
+    await writeFile(join(sourceRoot, "package/Calculator.java"), source);
+    if (sourceDirectory) await mkdir(join(sourceRoot, sourceDirectory));
+    const pending = approve((await plan()).token);
+    const output = join(session.cwd, "library/bin");
+    const bytes = await vi.waitFor(() =>
+      readFile(join(output, "Calculator.class")),
+    );
+    const sourceFileIndex = bytes.indexOf("Calculator.java");
+    assert.ok(sourceFileIndex >= 0);
+    assert.equal(sourceFile.length, "Calculator.java".length);
+    bytes.write(sourceFile, sourceFileIndex, "ascii");
+    const destination = join(output, outputPath);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, bytes);
+    await release();
+    assert.deepEqual(await pending, { kind: "succeeded" });
+    assert.deepEqual(await prepare(), { kind: "eclipseExistingOutputs" });
+  },
+);
+
+test("ソースと内容が同じリソースはクラスと一緒に次の増分ビルドで使える", async () => {
+  const { plan, prepare, approve, release, session } = await fixture({
+    holdBuild: true,
+    emitClass: true,
+  });
+  await writeFile(
+    join(session.cwd, "library/src/messages.properties"),
+    "hello=こんにちは",
+  );
+  const pending = approve((await plan()).token);
+  const output = join(session.cwd, "library/bin");
+  await vi.waitFor(async () => {
+    await readFile(join(output, "Calculator.class"));
+  });
+  await writeFile(join(output, "messages.properties"), "hello=こんにちは");
+  await release();
+  assert.deepEqual(await pending, { kind: "succeeded" });
+  assert.equal((await prepare()).kind, "ready");
+});
+
+test("出力を作る直前に別の Java ファイルが増えると、承認を取り消す", async () => {
+  const { plan, approve, session, messages } = await fixture();
+  const preview = await plan();
+  await writeFile(join(session.cwd, "library/src/New.java"), "class New {}");
+  assert.deepEqual(await approve(preview.token), { kind: "stale" });
+  assert.equal(
+    (await messages()).some(({ method }) => method === "java/buildProjects"),
+    false,
+  );
+});
+
+test("深すぎる出力先の走査を打ち切って作業先のロックを解放する", async () => {
+  const { prepare, session } = await fixture();
+  await mkdir(join(session.cwd, "library/bin", "deep/".repeat(65)), {
+    recursive: true,
+  });
+  assert.deepEqual(await prepare(), { kind: "eclipseOutput" });
+});
+
+test("ビルド中に画面を閉じても同じ接続で確認済みの生成物を再利用できる", async () => {
+  const { plan, approve, prepare, release, request, session, connection } =
+    await fixture({ holdBuild: true, emitClass: true });
+  const pending = approve((await plan()).token);
+  await vi.waitFor(() =>
+    readFile(join(session.cwd, "library/bin/Calculator.class")),
+  );
+  await request(
+    "languageServerClose",
+    session.id,
+    connection.id,
+    snapshot.view,
+  );
+  await release();
+  assert.deepEqual(await pending, { kind: "changedDuringBuild" });
+  const reopened = { ...snapshot, view: 2 };
+  assert.equal(
+    await request("languageServerSync", session.id, connection.id, reopened),
+    "synced",
+  );
+  const next = await prepare(reopened);
+  assert.ok(next && typeof next === "object" && "token" in next);
+});
+
+test("ビルド中に Java を保存すると古い結果を表示せず次の保存版をビルドできる", async () => {
+  const { plan, approve, prepare, release, request, session, connection } =
+    await fixture({ holdBuild: true, emitClass: true });
+  const pending = approve((await plan()).token);
+  await vi.waitFor(() =>
+    readFile(join(session.cwd, "library/bin/Calculator.class")),
+  );
+  const next = {
+    ...snapshot,
+    version: snapshot.version + 1,
+    text: source.replace("42", "43"),
+  };
+  await writeFile(join(session.cwd, path), next.text);
+  assert.equal(
+    await request("languageServerSync", session.id, connection.id, next),
+    "synced",
+  );
+  await release();
+  assert.deepEqual(await pending, { kind: "changedDuringBuild" });
+  const preview = await prepare(next);
+  assert.ok(
+    preview && typeof preview === "object" && "token" in preview,
+    JSON.stringify(preview),
+  );
+  assert.deepEqual(await approve(preview.token), { kind: "succeeded" });
+});
+
+test("選択していないソースルートの除外設定もビルド前に検査する", async () => {
+  const { prepare, session } = await fixture({
+    classpath: classpath.replace(
+      "</classpath>",
+      '<classpathentry kind="src" path="generated" excluding="Skip.java"/></classpath>',
+    ),
+  });
+  await mkdir(join(session.cwd, "library/generated"));
+  assert.deepEqual(await prepare(), { kind: "eclipseClasspath" });
+});
+
+test.each([false, true])(
+  "エディターの上限を超えるリソースのコピーを照合する（応答前の編集 %s）",
+  async (edit) => {
+    const { plan, prepare, approve, release, session } = await fixture({
+      holdBuild: true,
+      emitClass: true,
+    });
+    const original = join(session.cwd, "library/src/asset.bin");
+    const bytes = Buffer.alloc(9 * 1024 * 1024, 7);
+    await writeFile(original, bytes);
+    const pending = approve((await plan()).token);
+    await vi.waitFor(() =>
+      readFile(join(session.cwd, "library/bin/Calculator.class")),
+    );
+    await writeFile(join(session.cwd, "library/bin/asset.bin"), bytes);
+    if (edit) await writeFile(original, "replacement");
+    await release();
+    assert.deepEqual(await pending, {
+      kind: edit ? "changedDuringBuild" : "succeeded",
+    });
+    assert.equal((await prepare()).kind, "ready");
+  },
+);
+
+test("ソースルートのリソースだけで64 MiBを超える場合は空の出力先でも理由を示す", async () => {
+  const { session, prepare } = await fixture();
+  const ignored = join(session.cwd, "library/src/legacy.class");
+  await writeFile(ignored, "");
+  await truncate(ignored, 65 * 1024 * 1024);
+  assert.equal((await prepare()).kind, "ready");
+  const file = join(session.cwd, "library/src/asset.bin");
+  await writeFile(file, "");
+  await truncate(file, 64 * 1024 * 1024 + 1);
+  assert.deepEqual(await prepare(), { kind: "eclipseResources" });
+});
+
+test("別のルートの入力が見つからないときはビルドしない", async () => {
+  const { prepare } = await fixture({
+    classpath: classpath.replace(
+      "</classpath>",
+      '<classpathentry kind="src" path="generated"/></classpath>',
+    ),
+  });
+  assert.deepEqual(await prepare(), { kind: "eclipseOutput" });
+});
+
+test.each([
+  ["不明な定数プール項目", 10, "ff"],
+  ["定数プールの範囲外を指す this_class", "this", "ffff"],
+  ["通常クラスに親クラスがない", "parent", "0000"],
+  ["Java 1.0 より前の版", 6, "002c"],
+  ["予約済みのマイナー版", 4, "0001"],
+  ["不正な SourceFile の長さ", -6, "00000001"],
+  ["SourceFile の名前の参照先がない", -2, "ffff"],
+] as const)(
+  "クラスの構造が不正なら生成物と認めない（%s）",
+  (_, position, hex) => {
+    const bytes = Buffer.from(calculatorClass, "base64");
+    const header = bytes.indexOf(Buffer.from("0020000800020000", "hex"));
+    assert.ok(header > 0);
+    const offset =
+      typeof position === "string"
+        ? header + (position === "this" ? 2 : 4)
+        : position < 0
+          ? bytes.length + position
+          : position;
+    bytes.write(hex, offset, "hex");
+    assert.equal(eclipseClassSource(bytes), undefined);
+  },
+);
+
+test.each(["c181", "e08081", "f0808080", "00"])(
+  "SourceFile に変則 UTF-8 にないバイト列 %s があれば出力を拒否する",
+  (hex) => {
+    const bytes = Buffer.from(calculatorClass, "base64");
+    const offset = bytes.indexOf("Calculator.java");
+    assert.ok(offset > 0);
+    bytes.write(hex, offset, "hex");
+    assert.equal(eclipseClassSource(bytes), undefined);
+  },
+);
+
+test("確認中に別の Java ファイルが同じパスで更新されたらビルドしない", async () => {
+  const { plan, approve, session, messages } = await fixture();
+  const other = join(session.cwd, "library/src/Other.java");
+  await writeFile(other, "class Other {}");
+  const preview = await plan();
+  await writeFile(other, "class Other { int count; }");
+  assert.deepEqual(await approve(preview.token), { kind: "stale" });
+  assert.equal(
+    (await messages()).some(({ method }) => method === "java/buildProjects"),
+    false,
+  );
 });

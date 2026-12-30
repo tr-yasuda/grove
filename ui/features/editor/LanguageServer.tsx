@@ -15,6 +15,8 @@ import type {
   ConnectionStatus,
   Diagnostic,
   Feature,
+  JavaDefinition,
+  JavaSourceResult,
   LanguageResult,
   LanguageServerConfig,
   Snapshot,
@@ -25,6 +27,7 @@ import { PluginsIcon } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { editorAction, editorPanel } from "./editorStyles.ts";
+import { JavaDependencySource } from "./JavaDependencySource.tsx";
 import { JavaProjectBuild } from "./JavaProjectBuild.tsx";
 import {
   ConfigureLanguageServer,
@@ -226,6 +229,11 @@ export function useLanguageServer(
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [problems, setProblems] = useState<Problems>();
   const [result, showResult] = useState<LanguageResult>();
+  const [javaPreview, setJavaPreview] = useState<{
+    target: JavaDefinition;
+    button: HTMLButtonElement;
+    result?: JavaSourceResult;
+  }>();
   const [waiting, setWaiting] = useState<Feature>();
   const [buffer, setBuffer] = useState<
     "limit" | "failed" | "checking" | "unsupported"
@@ -244,6 +252,11 @@ export function useLanguageServer(
     action: number;
   }>({ setup: 0, action: 0 });
   const navigation = useRef<AbortController>(undefined);
+  const javaNavigation = useRef<AbortController>(undefined);
+  const resetJavaSource = useCallback(() => {
+    javaNavigation.current?.abort();
+    setJavaPreview(undefined);
+  }, []);
   const statusPoll = useRef(0);
   const disableAngularDocument = useCallback((model: editor.ITextModel) => {
     requestState.current.action++;
@@ -440,6 +453,7 @@ export function useLanguageServer(
     const listener = model.onDidChangeContent(() => {
       requestState.current.action++;
       navigation.current?.abort();
+      resetJavaSource();
       setNavigationError("");
       setProblems(undefined);
       showResult(undefined);
@@ -478,6 +492,7 @@ export function useLanguageServer(
     if (connected.config.tailwindStylesheet === undefined) void readProblems();
     return () => {
       live = false;
+      resetJavaSource();
       clearTimeout(timer);
       clearTimeout(polling);
       listener.dispose();
@@ -487,7 +502,15 @@ export function useLanguageServer(
         () => {},
       );
     };
-  }, [session, path, view, connected, pane, disableAngularDocument]);
+  }, [
+    session,
+    path,
+    view,
+    connected,
+    pane,
+    disableAngularDocument,
+    resetJavaSource,
+  ]);
 
   const readDocumentSymbols = useCallback(
     async (model: editor.ITextModel, signal: AbortSignal) => {
@@ -538,6 +561,7 @@ export function useLanguageServer(
     if (!snapshot) return setBuffer("limit");
     const request = ++requestState.current.action;
     navigation.current?.abort();
+    resetJavaSource();
     setWaiting(feature);
     setNavigationError("");
     showResult(undefined);
@@ -564,6 +588,7 @@ export function useLanguageServer(
 
   async function navigate(target: Target) {
     navigation.current?.abort();
+    resetJavaSource();
     setNavigationError("");
     const controller = new AbortController();
     navigation.current = controller;
@@ -601,6 +626,57 @@ export function useLanguageServer(
           ),
         );
     });
+  }
+
+  async function openJavaSource(
+    target: JavaDefinition,
+    button: HTMLButtonElement,
+  ) {
+    const model = pane.current?.getModel();
+    if (!connected || !model) return;
+    const version = model.getVersionId();
+    navigation.current?.abort();
+    setNavigationError("");
+    javaNavigation.current?.abort();
+    const controller = new AbortController();
+    javaNavigation.current = controller;
+    const request = crypto.randomUUID();
+    const abort = () => {
+      void call(
+        "languageServerCancelQuery",
+        session,
+        connected.id,
+        request,
+      ).catch(() => {});
+    };
+    controller.signal.addEventListener("abort", abort, { once: true });
+    setJavaPreview({ target, button });
+    try {
+      const result = await call(
+        "languageServerJavaSource",
+        session,
+        connected.id,
+        target.id,
+        request,
+      ).catch(() => ({ kind: "failed" as const }));
+      if (controller.signal.aborted) return;
+      if (
+        pane.current?.getModel() !== model ||
+        model.isDisposed() ||
+        model.getVersionId() !== version
+      ) {
+        resetJavaSource();
+        return;
+      }
+      setJavaPreview({ target, button, result });
+    } finally {
+      controller.signal.removeEventListener("abort", abort);
+    }
+  }
+
+  function closeJavaSource() {
+    resetJavaSource();
+    javaPreview?.button.focus();
   }
 
   function jump(problem: Diagnostic) {
@@ -678,6 +754,7 @@ export function useLanguageServer(
     ++requestState.current.action;
     const generation = ++statusPoll.current;
     navigation.current?.abort();
+    resetJavaSource();
     showResult(undefined);
     setWaiting(undefined);
     setProblems(undefined);
@@ -748,6 +825,7 @@ export function useLanguageServer(
         aria-expanded={shown}
         onClick={() => {
           if (shown) {
+            closeJavaSource();
             show(false);
             pane.current?.focus();
           } else show(true);
@@ -906,6 +984,16 @@ export function useLanguageServer(
             result={result}
             navigationError={navigationError}
             navigate={(target) => void navigate(target)}
+            openJavaSource={(target, button) =>
+              void openJavaSource(target, button)
+            }
+          />
+        )}
+        {connected && javaPreview && (
+          <JavaDependencySource
+            target={javaPreview.target}
+            result={javaPreview.result}
+            close={closeJavaSource}
           />
         )}
         {supportsDocument && !tailwind && (
@@ -982,10 +1070,12 @@ function LanguageResultView({
   result,
   navigationError,
   navigate,
+  openJavaSource,
 }: {
   result: LanguageResult;
   navigationError: string;
   navigate: (target: Target) => void;
+  openJavaSource: (target: JavaDefinition, button: HTMLButtonElement) => void;
 }) {
   if ("targets" in result)
     return (
@@ -995,7 +1085,7 @@ function LanguageResultView({
             {navigationError}
           </p>
         )}
-        {!result.targets.length && (
+        {!result.targets.length && !result.javaTargets?.length && (
           <p>
             {tr(
               "作業ツリー内に移動先が見つかりませんでした。",
@@ -1029,6 +1119,19 @@ function LanguageResultView({
               >
                 {target.path}:{target.range.start.line + 1}:
                 {target.range.start.character + 1}
+              </button>
+            </li>
+          ))}
+          {result.javaTargets?.map((target) => (
+            <li key={target.id}>
+              <button
+                type="button"
+                className="py-1 text-left wrap-anywhere hover:underline"
+                onClick={(event) => openJavaSource(target, event.currentTarget)}
+              >
+                {target.label}
+                {target.range &&
+                  `:${target.range.start.line + 1}:${target.range.start.character + 1}`}
               </button>
             </li>
           ))}

@@ -110,7 +110,7 @@ async function click(
   area: Pick<typeof screen, "getByRole"> = screen,
 ) {
   await act(async () => {
-    fireEvent.click(area.getByRole("button", { name, exact: true }));
+    fireEvent.click(area.getByRole("button", { name }));
   });
 }
 
@@ -195,6 +195,7 @@ test.each([
   ["eclipseLinks", ".project に Eclipse のリンクされたリソースがあります。"],
   ["eclipseReferences", "別の Eclipse プロジェクトを参照しているため"],
   ["eclipseBuilder", "Eclipse 標準の Java ビルダーだけ"],
+  ["eclipseResources", "ソースフォルダーのリソースを合計 64 MiB 以内"],
   ["eclipseClasspath", "ソースフォルダーの絞り込みとクラスパス"],
   [
     "eclipseOutput",
@@ -245,12 +246,18 @@ test("同期できない版は照会せず、応答を失ったビルドには�
     ),
   ).toBe(false);
   stale.view.unmount();
-  openBuild({ build: () => Promise.reject(new Error("IPC closed")) });
+  const lost = openBuild({
+    build: () => Promise.reject(new Error("IPC closed")),
+  });
   await click(review);
   await click(start, within(screen.getByRole("dialog", { name: title })));
   expect(
     screen.getByText(/出力を確認し、言語サーバーを起動し直してください/),
   ).toBeTruthy();
+  await lost.edit();
+  expect(
+    screen.getByRole("button", { name: review }).hasAttribute("disabled"),
+  ).toBe(true);
 });
 
 test("同期中の編集で古い確認を作らず、確認の通信障害を表示する", async () => {

@@ -220,6 +220,9 @@ async function verify(model: keyof typeof models) {
   const result = quintLines(
     `${spec}::${model}`,
     'val normal = check("none")',
+    ...(model === "LanguageServer"
+      ? ["val java = checkJavaSource(false)"]
+      : []),
     "List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
     ...checks.map(
       ([fault, invariant]) =>
@@ -240,6 +243,13 @@ async function verify(model: keyof typeof models) {
     ...(model === "Reload" ? ["reloadScenarios"] : []),
     ...(model === "LanguageServer" || model === "JavaProjectBuild"
       ? ["reachable(normal.seen)"]
+      : []),
+    ...(model === "LanguageServer"
+      ? [
+          "List(java.seen.size(),java.generated,java.depth,java.frontier.size(),java.failures.size())",
+          "javaSourceReceipts(java.seen)",
+          'checkJavaSource(true).failures.contains("CurrentDefinitionOnly")',
+        ]
       : []),
   );
   const count = z.number().int().nonnegative();
@@ -271,6 +281,15 @@ async function verify(model: keyof typeof models) {
       "true",
       "言語サーバーの成功・失効経路が不足しています",
     );
+  if (model === "LanguageServer") {
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), [8, 16, 4, 0, 0]);
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), ["source", "stale"]);
+    assert.equal(
+      result.shift(),
+      "true",
+      "古い定義の本文を表示する反例がありません",
+    );
+  }
   if (model === "GitHubDelivery") {
     assert.equal(
       result.shift(),

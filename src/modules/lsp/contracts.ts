@@ -121,6 +121,10 @@ export type DocumentSymbol = {
   children: DocumentSymbol[];
 };
 export type Target = { path: string; range: Range; version?: string };
+export type JavaDefinition = { id: string; label: string; range?: Range };
+export type JavaSourceResult =
+  | { kind: "source"; text: string; range?: Range }
+  | { kind: "stale" | "failed" | "limit" };
 export type Diagnostic = { range: Range; severity: number; message: string };
 export type Completion = {
   label: string;
@@ -160,6 +164,7 @@ export type LanguageResult =
   | {
       kind: "definition" | "references" | "implementation";
       targets: Target[];
+      javaTargets?: JavaDefinition[];
       excluded: boolean;
       changed?: boolean;
     }

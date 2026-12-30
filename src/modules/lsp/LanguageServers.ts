@@ -12,6 +12,9 @@ import {
   languageServerSnapshot,
   type ConnectionStatus,
   type Feature,
+  type JavaDefinition,
+  type JavaSourceResult,
+  type Range,
   type LanguageResult,
   type LanguageServerConfig,
   type Position,
@@ -29,6 +32,7 @@ import {
 import {
   capabilities,
   completions,
+  comparePositions,
   hoverText,
   locations,
   published,
@@ -54,6 +58,12 @@ import {
   type AngularTemplateOwner,
 } from "./angularProject.ts";
 import { languageForDocument } from "./documentLanguage.ts";
+import {
+  classSource,
+  classSourceMethod,
+  jdtContentsLabel,
+  type ClassSourceMethod,
+} from "./javaSource.ts";
 
 import {
   JavaProjectBuild,
@@ -69,6 +79,10 @@ type EditorQuery =
   | { feature: Feature; position: Position }
   | { feature: "documentSymbol" };
 type FailureReason = Extract<ConnectionStatus, { state: "failed" }>["reason"];
+type JavaDefinitionSearch = {
+  method: ClassSourceMethod;
+  candidates: Map<string, { uri: string; range?: Range }>;
+};
 type Document = Snapshot & {
   uri: string;
   languageId: string;
@@ -77,6 +91,7 @@ type Document = Snapshot & {
   angularOwner?: AngularTemplateOwner;
   lines: string[];
   controller: AbortController;
+  javaDefinitionSearch?: JavaDefinitionSearch;
   diagnostics?: { revision: number; state: NonNullable<DiagnosticState> };
 };
 type AngularTemplateProbe = {
@@ -93,6 +108,7 @@ type Run = {
   vue?: VueTypeScript;
   javaBuild?: JavaProjectBuild;
   tailwind?: TailwindReadiness;
+  classSourceMethod?: ClassSourceMethod;
   implementationProviders: { primary: boolean; companion: boolean };
   draining?: Promise<void>;
   stop?: Promise<boolean>;
@@ -179,6 +195,12 @@ export class LanguageServers {
         { feature: "documentSymbol" },
         request,
       ),
+    languageServerJavaSource: (
+      id: string,
+      connection: string,
+      target: string,
+      request: string,
+    ) => this.javaSource(id, connection, target, request),
     languageServerPrepareJavaBuild: (
       id: string,
       connection: string,
@@ -430,6 +452,9 @@ export class LanguageServers {
         workspaceFolders,
         capabilities: {
           general: { positionEncodings: ["utf-16"] },
+          ...(approval.config.language === "java" && {
+            workspace: { textDocumentContent: { dynamicRegistration: false } },
+          }),
           ...(stylesheet !== undefined && {
             workspace: { configuration: true },
             experimental: { tailwind: { projectDetails: true } },
@@ -445,15 +470,21 @@ export class LanguageServers {
             },
             hover: { contentFormat: ["plaintext"] },
             implementation: { linkSupport: true },
+            ...(approval.config.language === "java" && {
+              definition: { linkSupport: true },
+            }),
             documentSymbol: {
               hierarchicalDocumentSymbolSupport: true,
               symbolKind: { valueSet: documentSymbolKinds },
             },
           },
         },
-        ...(approval.config.jdtBuild && {
+        ...(approval.config.language === "java" && {
           initializationOptions: {
-            settings: { java: { autobuild: { enabled: false } } },
+            extendedClientCapabilities: { classFileContentsSupport: true },
+            ...(approval.config.jdtBuild && {
+              settings: { java: { autobuild: { enabled: false } } },
+            }),
           },
         }),
         ...(approval.config.language === "go" && {
@@ -488,6 +519,8 @@ export class LanguageServers {
         peer.notify("initialized", {});
         run.sync = support.sync;
         run.save = support.save;
+        if (approval.config.language === "java")
+          run.classSourceMethod = classSourceMethod(reply);
         run.implementationProviders = {
           primary: support.features.includes("implementation"),
           companion: companionImplementation,
@@ -895,6 +928,7 @@ export class LanguageServers {
       text: doc.text,
       signal: doc.controller.signal,
       isCurrent: () => this.connected(id, connection)?.run.document === doc,
+      isConnected: () => this.connected(id, connection)?.run === run,
       verifyOwnership: () => this.confirmOwnership(id, run),
     });
   }
@@ -992,6 +1026,56 @@ export class LanguageServers {
     if (current()) return doc.diagnostics;
   }
 
+  private async javaSource(
+    id: string,
+    connection: string,
+    target: string,
+    request: string,
+  ): Promise<JavaSourceResult> {
+    const active = this.connected(id, connection);
+    if (!active) return { kind: "stale" };
+    const { run, peer, status } = active;
+    const document = run.document;
+    const search = document?.javaDefinitionSearch;
+    const definition = search?.candidates.get(target);
+    if (!document || !search || !definition) return { kind: "stale" };
+    if (run.requests.has(request) || run.requests.size >= MAX_EDITOR_QUERIES)
+      return { kind: "failed" };
+    const cancel = new AbortController();
+    run.requests.set(request, cancel);
+    const signal = AbortSignal.any([document.controller.signal, cancel.signal]);
+    const current = () =>
+      !signal.aborted &&
+      this.running(id) === run &&
+      run.document === document &&
+      document.javaDefinitionSearch === search;
+    const validSourceDocument = async () => {
+      try {
+        await this.confirmOwnership(id, run);
+      } catch {
+        this.fail(id, run, "changed");
+        return false;
+      }
+      if (!current()) return false;
+      return checked(status.cwd, document.path).then(
+        () => true,
+        () => false,
+      );
+    };
+    try {
+      if (!(await validSourceDocument()) || !current())
+        return { kind: "stale" };
+      const reply = await peer
+        .request(search.method, { uri: definition.uri }, signal)
+        .catch(() => undefined);
+      return current() && (await validSourceDocument()) && current()
+        ? classSource(search.method, reply, definition.range)
+        : { kind: "stale" };
+    } finally {
+      run.requests.delete(request);
+    }
+  }
+
   private async editorQuery(
     id: string,
     connection: string,
@@ -1030,19 +1114,29 @@ export class LanguageServers {
     if (synced !== "synced") return { kind: synced };
     const doc = run.document;
     let projectSignal: AbortSignal | undefined;
+    let javaDefinitionSearch: JavaDefinitionSearch | undefined;
     const current = () =>
       !cancellation?.aborted &&
       !projectSignal?.aborted &&
       this.running(id) === run &&
       run.document === doc &&
       doc?.view === snapshot.view &&
-      doc.version === snapshot.version;
+      doc.version === snapshot.version &&
+      (javaDefinitionSearch === undefined ||
+        doc.javaDefinitionSearch === javaDefinitionSearch);
     if (!doc || !current()) return { kind: "stale" };
     if (
       feature !== "documentSymbol" &&
       !validPosition(doc.lines, query.position)
     )
       return { kind: "stale" };
+    if (feature === "definition" && run.classSourceMethod) {
+      javaDefinitionSearch = {
+        method: run.classSourceMethod,
+        candidates: new Map(),
+      };
+      doc.javaDefinitionSearch = javaDefinitionSearch;
+    }
     const requestedAt = Date.now();
     const params = {
       textDocument: { uri: doc.uri },
@@ -1153,7 +1247,27 @@ export class LanguageServers {
     }
     if (feature === "hover")
       return { kind: feature, text: hoverText(semantic) ?? hoverText(reply) };
-    const parsed = locations(reply, status.cwd);
+    const javaTargets: JavaDefinition[] = [];
+    const javaCandidates = javaDefinitionSearch?.candidates;
+    const parsed = locations(reply, status.cwd, {
+      skipJdt: run.classSourceMethod !== undefined && feature !== "definition",
+      acceptExternal:
+        javaCandidates &&
+        ((uri, range) => {
+          const label = jdtContentsLabel(uri);
+          if (label === undefined) return false;
+          const id = randomUUID();
+          // JDT LS uses an empty range at (0,0) when it cannot locate the binary declaration.
+          const unresolved =
+            range.start.line === 0 &&
+            range.start.character === 0 &&
+            comparePositions(range.start, range.end) === 0;
+          const location = unresolved ? undefined : range;
+          javaCandidates.set(id, { uri, range: location });
+          javaTargets.push({ id, label, ...(location && { range: location }) });
+          return true;
+        }),
+    });
     if (semantic !== undefined) {
       const fromTypeScript = locations(semantic, status.cwd);
       const unique = new Map(
@@ -1240,6 +1354,7 @@ export class LanguageServers {
         parsed.excluded ||
         targets.length !== parsed.targets.length,
       ...(changed && { changed }),
+      ...(javaTargets.length > 0 && { javaTargets }),
     };
   }
 }

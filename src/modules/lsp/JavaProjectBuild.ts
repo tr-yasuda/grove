@@ -16,6 +16,9 @@ import {
 import { RpcFailure, type StdioLanguageServer } from "./transport.ts";
 
 const APPROVAL_LIFETIME_MS = 120_000;
+// On a fresh workspace JDT may run a full build. Bound the wait separately
+// from interactive requests; stopping the server still interrupts the build.
+const PROJECT_BUILD_TIMEOUT_MS = 120_000;
 const projectCommand = "java.project.getClasspaths";
 const settingsCommand = "java.project.getSettings";
 const buildCapabilities = z.object({
@@ -32,6 +35,7 @@ export type JavaBuildOrigin = {
   text: string;
   signal: AbortSignal;
   isCurrent: () => boolean;
+  isConnected: () => boolean;
   verifyOwnership: () => Promise<void>;
 };
 
@@ -42,6 +46,8 @@ type JavaBuildApproval = {
   project: string;
   fileVersion: string;
   projectVersion: string;
+  inputVersion: string;
+  resources: ReadonlyMap<string, string>;
   outputVersion: string;
   readyAt: number;
 };
@@ -155,13 +161,17 @@ export class JavaProjectBuild {
           return { kind: "eclipseExistingOutputs" };
         if ((await savedVersion(origin)) !== fileVersion || !origin.isCurrent())
           return { kind: "stale" };
+        const resources = await target.snapshotResources();
+        if (!origin.isCurrent()) return { kind: "stale" };
         const token = randomUUID();
         this.approval = {
           token,
           origin,
           project,
           fileVersion,
-          projectVersion: target.versions,
+          projectVersion: target.projectVersion,
+          inputVersion: target.inputVersion,
+          resources,
           outputVersion: target.outputVersion,
           readyAt,
           expires: Date.now() + APPROVAL_LIFETIME_MS,
@@ -200,8 +210,15 @@ export class JavaProjectBuild {
       const { project, settings } = await this.projectFor(origin);
       if (project !== approval.project) return { kind: "stale" };
       const build = await withWorktreeLock(origin.cwd, async () => {
-        const target = await this.currentTarget(approval);
-        if (!target || target.outputVersion !== approval.outputVersion) return;
+        const target = await this.currentTarget(approval, origin.isCurrent);
+        if (
+          !target ||
+          target.inputVersion !== approval.inputVersion ||
+          target.outputVersion !== approval.outputVersion ||
+          (await savedVersion(origin)) !== approval.fileVersion ||
+          !origin.isCurrent()
+        )
+          return;
         confirmEclipseBuildSettings(target, origin.cwd, settings);
         if (approval.expires < Date.now()) return;
         // JDT LS handles didSave's resource refresh before dispatching the next
@@ -212,23 +229,40 @@ export class JavaProjectBuild {
         });
         // Waiting for the build under the worktree lock would delay editor saves.
         return {
-          response: this.peer.request("java/buildProjects", {
-            identifiers: [{ uri: origin.uri }],
-            isFullBuild: false,
-          }),
+          response: this.peer.request(
+            "java/buildProjects",
+            {
+              identifiers: [{ uri: origin.uri }],
+              isFullBuild: false,
+            },
+            undefined,
+            PROJECT_BUILD_TIMEOUT_MS,
+          ),
         };
       });
       if (!build) return { kind: "stale" };
       const outcome = await this.recordBuildOutcome(build.response);
-      if (!origin.isCurrent()) return { kind: "changedDuringBuild" };
-      if (outcome.kind === "unknown") return outcome;
-      const current = await withWorktreeLock(origin.cwd, () =>
-        this.currentTarget(approval),
-      ).catch(() => undefined);
-      if (!current) return { kind: "changedDuringBuild" };
-      if (outcome.kind === "succeeded" || outcome.kind === "errors")
-        this.knownOutputs.set(project, current.outputVersion);
-      return outcome;
+      if (outcome.kind === "unknown")
+        return origin.isCurrent() ? outcome : { kind: "changedDuringBuild" };
+      const unchanged = await withWorktreeLock(origin.cwd, async () => {
+        const current = await this.currentTarget(approval, origin.isConnected);
+        if (!current) return false;
+        if (outcome.kind === "succeeded" || outcome.kind === "errors") {
+          const reusable = await current
+            .reusable(approval.resources)
+            .catch(() => false);
+          if (!origin.isConnected()) return false;
+          if (reusable) this.knownOutputs.set(project, current.outputVersion);
+          else this.knownOutputs.delete(project);
+        }
+        return (
+          current.inputVersion === approval.inputVersion &&
+          (await savedVersion(origin)) === approval.fileVersion
+        );
+      }).catch(() => false);
+      return unchanged && origin.isCurrent()
+        ? outcome
+        : { kind: "changedDuringBuild" };
     } catch {
       return { kind: "stale" };
     } finally {
@@ -285,9 +319,12 @@ export class JavaProjectBuild {
     };
   }
 
-  private async currentTarget(approval: JavaBuildApproval) {
-    const { origin, fileVersion, projectVersion, project, readyAt } = approval;
-    if (!origin.isCurrent()) return;
+  private async currentTarget(
+    approval: JavaBuildApproval,
+    stillValid: () => boolean,
+  ) {
+    const { origin, projectVersion, project, readyAt } = approval;
+    if (!stillValid()) return;
     await origin.verifyOwnership();
     const target = await eclipseBuildTarget(
       origin.cwd,
@@ -295,11 +332,6 @@ export class JavaProjectBuild {
       readyAt,
       origin.path,
     );
-    if (
-      target.versions === projectVersion &&
-      (await savedVersion(origin)) === fileVersion &&
-      origin.isCurrent()
-    )
-      return target;
+    if (target.projectVersion === projectVersion && stillValid()) return target;
   }
 }
