@@ -8,7 +8,7 @@ import { explainSelection, type PlanStep } from "./snapshotPlan.ts";
 const MAX_TABLES = 128;
 export const MAX_TABLE_ROWS = 100;
 const MAX_TABLE_COLUMNS = 24;
-const MAX_TEXT_BYTES = 512;
+export const MAX_TEXT_BYTES = 512;
 const MAX_DEFINITION_CHARS = 8_000;
 const MAX_NAME_LENGTH = 160;
 const NAME_PREFIX_LENGTH = 96;
@@ -21,13 +21,15 @@ export type SnapshotCell =
   | null
   | { bytes: number }
   | { kind: "invalidText" };
-export type SnapshotTable = {
-  definition: string;
-  plan: PlanStep[] | null;
+export type SnapshotRows = {
   columns: string[];
   rows: SnapshotCell[][];
   moreRows: boolean;
   omittedColumns: boolean;
+};
+export type SnapshotTable = SnapshotRows & {
+  definition: string;
+  plan: PlanStep[] | null;
 };
 
 export function displayNames(names: string[]) {
@@ -130,7 +132,7 @@ export function readSnapshotColumns(database: Database, table: string) {
   return columns.map((column, index) => ({ ...column, label: labels[index] }));
 }
 
-function selectCell(alias: RowSource["alias"], column: string) {
+export function selectCell(alias: RowSource["alias"], column: string) {
   const quoted = `${alias}.${identifier(column)}`;
   // Bound the value before sql.js copies it from WASM. Casting INTEGER in SQL
   // keeps all 64 bits even when the renderer cannot represent it as a number.
@@ -161,7 +163,7 @@ export function displaySnapshotText(
   }
 }
 
-function readCell(
+export function readCell(
   type: SqlValue,
   value: SqlValue,
   decoder: TextDecoder,
@@ -210,11 +212,20 @@ export function primaryKeyColumnNames(columns: SnapshotColumns) {
     .map(({ name }) => name);
 }
 
-function displayedColumns(columns: SnapshotColumns) {
+export function displayedColumns(
+  columns: SnapshotColumns,
+  priorityColumn?: SnapshotColumns[number],
+) {
   // Virtual generated columns can execute schema expressions when selected.
-  return columns
-    .filter(({ visibleInRows }) => visibleInRows)
-    .slice(0, MAX_TABLE_COLUMNS);
+  const visible = columns.filter(({ visibleInRows }) => visibleInRows);
+  return (
+    priorityColumn
+      ? [
+          priorityColumn,
+          ...visible.filter((column) => column !== priorityColumn),
+        ]
+      : visible
+  ).slice(0, MAX_TABLE_COLUMNS);
 }
 
 export function readSnapshotTableInfo(database: Database, table: string) {
@@ -231,6 +242,32 @@ type RowSource = {
   sql: string;
   parameters: SqlValue[];
 };
+
+export function snapshotRowOrder(
+  database: Database,
+  table: string,
+  tableColumns: SnapshotColumns,
+) {
+  let order: string | undefined;
+  if (readSnapshotTableInfo(database, table)?.withoutRowid) {
+    const primaryKey = readPrimaryKeyIndex(database, table);
+    if (!primaryKey?.length) throw Error("Missing SQLite primary key index");
+    // The declared column collations can tie values that are distinct in the PK.
+    order = primaryKey
+      .map(
+        ({ column, collation, descending }) =>
+          `snapshot_row.${identifier(column)} COLLATE ${identifier(collation)}${descending ? " DESC" : ""}`,
+      )
+      .join(", ");
+  } else {
+    const rowid = ["rowid", "_rowid_", "oid"].find(
+      (alias) =>
+        !tableColumns.some(({ name }) => foldSqliteIdentifier(name) === alias),
+    );
+    if (rowid) order = `snapshot_row.${identifier(rowid)}`;
+  }
+  return order;
+}
 
 export function snapshotRowSource(
   database: Database,
@@ -257,24 +294,7 @@ export function snapshotRowSource(
       parameters.push(parsed.type, parsed.value);
     }
   }
-  let order: string | undefined;
-  if (readSnapshotTableInfo(database, table)?.withoutRowid) {
-    const primaryKey = readPrimaryKeyIndex(database, table);
-    if (!primaryKey?.length) throw Error("Missing SQLite primary key index");
-    // The declared column collations can tie values that are distinct in the PK.
-    order = primaryKey
-      .map(
-        ({ column, collation, descending }) =>
-          `snapshot_row.${identifier(column)} COLLATE ${identifier(collation)}${descending ? " DESC" : ""}`,
-      )
-      .join(", ");
-  } else {
-    const rowid = ["rowid", "_rowid_", "oid"].find(
-      (alias) =>
-        !tableColumns.some(({ name }) => foldSqliteIdentifier(name) === alias),
-    );
-    if (rowid) order = `snapshot_row.${identifier(rowid)}`;
-  }
+  const order = snapshotRowOrder(database, table, tableColumns);
   // Without a visible rowid alias, an index scan could change which row an
   // offset denotes between the preview and the parent lookup.
   const from = `FROM main.${identifier(table)} AS snapshot_row`;
@@ -315,11 +335,33 @@ export function readTableSelection(
   const columns = displayedColumns(tableColumns);
   if (columns.length === 0) throw Error("Missing SQLite table columns");
 
-  const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
-  if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
-  const decoder = new TextDecoder(encoding, textDecoderOptions);
   const sql = `SELECT ${columns.map(({ name }) => selectCell(source.alias, name)).join(", ")} ${source.sql} LIMIT ?`;
   const parameters = [...source.parameters, limit + 1];
+  return {
+    ...readSnapshotRows(database, sql, parameters, columns, limit),
+    plan: explainSelection(database, sql, parameters),
+    definition:
+      definition.length <= MAX_DEFINITION_CHARS
+        ? definition
+        : definition.slice(0, MAX_DEFINITION_CHARS) + "…",
+    omittedColumns: tableColumns.length !== columns.length,
+  };
+}
+
+export function snapshotTextDecoder(database: Database) {
+  const encoding = database.exec("PRAGMA main.encoding")[0]?.values[0]?.[0];
+  if (typeof encoding !== "string") throw Error("Missing SQLite encoding");
+  return new TextDecoder(encoding, textDecoderOptions);
+}
+
+export function readSnapshotRows(
+  database: Database,
+  sql: string,
+  parameters: SqlValue[],
+  columns: SnapshotColumns,
+  limit: number,
+) {
+  const decoder = snapshotTextDecoder(database);
   const statement = database.prepare(sql, parameters);
   const rows: SnapshotCell[][] = [];
   let moreRows = false;
@@ -339,15 +381,5 @@ export function readTableSelection(
   } finally {
     statement.free();
   }
-  return {
-    plan: explainSelection(database, sql, parameters),
-    definition:
-      definition.length <= MAX_DEFINITION_CHARS
-        ? definition
-        : definition.slice(0, MAX_DEFINITION_CHARS) + "…",
-    columns: columns.map(({ label }) => label),
-    rows,
-    moreRows,
-    omittedColumns: tableColumns.length !== columns.length,
-  };
+  return { columns: columns.map(({ label }) => label), rows, moreRows };
 }

@@ -9,6 +9,7 @@ import type {
   TableCatalog,
 } from "./snapshot.worker.ts";
 import type { SnapshotFilter } from "./snapshotFilter.ts";
+import { SqliteGroups, sqliteGroupsTitle } from "./SqliteGroups.tsx";
 import { SqliteFilter } from "./SqliteFilter.tsx";
 import type { SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
@@ -75,6 +76,7 @@ export default function SqliteSnapshot({
   const [comparingSchema, setComparingSchema] = useState(false);
   const [comparingRows, setComparingRows] =
     useState<TableCatalog["names"][number]>();
+  const [groupingTable, setGroupingTable] = useState<string>();
   const [parentRowSource, setParentRowSource] = useState<number>();
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
@@ -280,6 +282,11 @@ export default function SqliteSnapshot({
     readingSource || (view.kind === "ready" && view.reloadingCatalog);
   const selectedTable =
     view.kind === "ready" ? view.catalog.names[view.selected] : undefined;
+  if (
+    groupingTable !== undefined &&
+    (loading || renewing || groupingTable !== selectedTable?.id)
+  )
+    setGroupingTable(undefined);
   if (parentRowSource !== undefined && (loading || renewing))
     setParentRowSource(undefined);
   return (
@@ -302,6 +309,19 @@ export default function SqliteSnapshot({
           onClick={() => setComparingRows(selectedTable)}
         >
           {tr("行を比較", "Compare rows")}
+        </button>
+        <button
+          type="button"
+          disabled={
+            view.kind !== "ready" ||
+            !selectedTable ||
+            !view.table ||
+            loading ||
+            renewing
+          }
+          onClick={() => setGroupingTable(selectedTable?.id)}
+        >
+          {sqliteGroupsTitle()}
         </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
@@ -474,6 +494,19 @@ export default function SqliteSnapshot({
             catalog={view.catalog}
             outgoing={view.table.foreignKeys.outgoing}
             close={() => setParentRowSource(undefined)}
+          />
+        )}
+      {groupingTable &&
+        selectedTable?.id === groupingTable &&
+        view.kind === "ready" &&
+        !loading &&
+        !renewing && (
+          <SqliteGroups
+            bytes={bytes}
+            tableIndex={view.selected}
+            tableId={selectedTable.id}
+            tableLabel={selectedTable.label}
+            close={() => setGroupingTable(undefined)}
           />
         )}
       {comparingRows && (
