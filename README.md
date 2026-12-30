@@ -206,6 +206,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - Java の編集中に **OpenFeign の HTTP 下書き** を選び、クライアントメソッドから[ローカル確認用のリクエスト](docs/java.md#openfeign-のクライアントメソッドから-http-リクエストを下書きする)を作れます。
 - Java の編集中に **Micronaut の HTTP 下書き** を選び、コントローラー宣言から[ローカル確認用のリクエスト](docs/java.md#micronaut-の宣言から-http-リクエストを下書きする)を作れます。
 - Java の編集中に **Jakarta REST の HTTP 下書き** を選び、リソース宣言から[ローカル確認用のリクエスト](docs/java.md#jakarta-rest-の宣言から-http-リクエストを下書きする)を作れます。
+- **実行とデバッグ** を開くと、どの作業先にいても、Grove で起動した Node.js、シェル、Groovy、Java、Gradle テストの稼働中の実行を確認できます。セッション名と作業ツリーを見て対象を選ぶと、その作業先の実行パネルを開きます。選んだ実行がすでに終わった場合は、**再読み込み** を押して選び直してください。[実行とデバッグの一覧](docs/design.md#実行とデバッグの一覧)
 - 保存済みの JavaScript を開き、**Node.js** から[実行、停止点での調査、ステップ操作](docs/node-run.md)を行えます。
 - 保存済みの `.groovy` は **Groovy** で対象と引数を確認してから実行し、出力と終了コードを読めます。[Groovy の準備と実行手順](docs/groovy-run.md)
 - 保存済みの `.sh` や `.bash` を開き、**シェル** から[実行内容の確認、出力の確認、停止](docs/shell-run.md)ができます。

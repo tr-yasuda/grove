@@ -13,6 +13,7 @@ export const tr = (ja: string, en: string) => (english ? en : ja);
 const labels = new Map(
   Object.entries({
     "Run tasks": "ビルド・テスト",
+    "Run and debug": "実行とデバッグ",
     "Spring cron preview": "Spring cron の実行予定",
     "Create Flyway SQL": "Flyway SQL を作成",
     "Create with Spring Initializr": "Spring Initializr で作成",

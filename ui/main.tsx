@@ -1,3 +1,6 @@
+import type { RunningProgram } from "../src/modules/runningPrograms/summary.ts";
+import { RunningPrograms } from "./features/runningPrograms/RunningPrograms.tsx";
+import type { RunPanelSelection } from "./features/runningPrograms/runPanelFocus.ts";
 import { LocalWorkItems } from "./features/review/LocalWorkItems.tsx";
 import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
@@ -59,6 +62,7 @@ import { Grip } from "./features/workspace/Grip.tsx";
 import { short, usePref } from "./shared/common.tsx";
 import {
   Command,
+  Debug,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
@@ -85,6 +89,7 @@ import {
   createSpringProject,
   nearbyFiles,
   restoreBindings,
+  runningProgramsCommand,
   scratchNotes,
   shortcuts,
 } from "./features/settings/keyboard.ts";
@@ -178,6 +183,7 @@ function App() {
     openView,
     lineBookmarks,
     openWorktreeLocation,
+    openRunningProgram,
     files,
     recentFiles,
     recentLocations,
@@ -192,6 +198,20 @@ function App() {
     canStageConflict,
     canvas,
   } = useWorkspace(scratchOpen);
+  const [programToOpen, setProgramToOpen] = useState<RunningProgram>();
+  if (programToOpen && (programToOpen.sessionId !== id || modal || scratchOpen))
+    setProgramToOpen(undefined);
+  const runSelection = useMemo<RunPanelSelection | undefined>(
+    () =>
+      programToOpen && {
+        program: programToOpen,
+        finish: (message) => {
+          setProgramToOpen(undefined);
+          if (message) reportError(message);
+        },
+      },
+    [programToOpen, reportError],
+  );
   const reviewedDiff =
     !editing &&
     comparisonReady &&
@@ -521,6 +541,15 @@ function App() {
           </button>
           <button
             type="button"
+            title={ja(runningProgramsCommand)}
+            aria-label={ja(runningProgramsCommand)}
+            aria-haspopup="dialog"
+            onClick={() => action(runningProgramsCommand)}
+          >
+            <Debug aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             title={ja("Open JFR recording")}
             aria-label={ja("Open JFR recording")}
             disabled={!selectedSession}
@@ -827,6 +856,7 @@ function App() {
                 split={split}
                 canvas={canvas}
                 gradleRevision={gradleRevision}
+                runSelection={runSelection}
                 claimOpenFocus={
                   nearbyDestination ? claimNearbyFocus : undefined
                 }
@@ -884,7 +914,16 @@ function App() {
             modal !== "Find in worktree" && modal !== "TODO & FIXME"
           }
         >
-          {modal === "Plugins" ? (
+          {modal === runningProgramsCommand ? (
+            <RunningPrograms
+              open={async (program, report) => {
+                if (await openRunningProgram(program, report)) {
+                  reportError("");
+                  setProgramToOpen(program);
+                }
+              }}
+            />
+          ) : modal === "Plugins" ? (
             <Manager {...plugins} repo={selectedSession?.repo} />
           ) : modal === "Plugin" ? (
             pluginRequest ? (

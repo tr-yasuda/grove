@@ -240,6 +240,18 @@ test(
     assert.equal(request("startJavaRun", session.id, approval.approval), true);
     const paused = await phase("paused");
     assert.equal(paused.pause?.frames[0]?.line, 6);
+    assert.deepEqual(request("runningPrograms"), [
+      {
+        sessionId: session.id,
+        sessionName: session.name,
+        worktree: session.cwd,
+        executionId: paused.id,
+        runner: "java",
+        mode: "debug",
+        path,
+        phase: "paused",
+      },
+    ]);
     assert.equal(request("stopJavaRun", session.id, paused.id), true);
     assert.equal((await phase("finished")).stopped, true);
   },

@@ -121,6 +121,40 @@ function nextDebugPauseOrExit(
   );
 }
 
+test("稼働中のプログラムの一覧に実行対象と作業先を出す", async (context) => {
+  const { api, id, cwd, version } = await setup(
+    context,
+    'console.log("diagnostic output"); setInterval(() => {}, 30_000);',
+  );
+  const preview = await api.prepareNodeRun(id, filename, {
+    version,
+    mode: "run",
+    args: ["sample argument"],
+    breakpoints: [],
+  });
+  if (preview.kind !== "ready") throw Error(preview.kind);
+  const run = api.startNodeRun(id, preview.token);
+  if (run.kind !== "started") throw Error(run.kind);
+  await vi.waitFor(() => {
+    expect(api.nodeRunState(id)).toMatchObject({
+      phase: "running",
+      stdout: "diagnostic output\n",
+    });
+  });
+  expect(api.runningPrograms()).toEqual([
+    {
+      sessionId: id,
+      sessionName: "Node.js",
+      worktree: cwd,
+      executionId: run.id,
+      runner: "node",
+      mode: "run",
+      path: filename,
+      phase: "running",
+    },
+  ]);
+});
+
 test("保存した JavaScript を計測し、実行時の版で上位フレームを開ける", async (context) => {
   const source = [
     'import { setTimeout as delay } from "node:timers/promises";',
@@ -266,6 +300,9 @@ test("別セッションの同名ファイルの計測を強制停止し、完�
     expect(state).toMatchObject({ phase: "running" });
     return state!;
   });
+  expect(api.isRunningProgram(other.id, run.id)).toBe(false);
+  expect(api.isRunningProgram(other.id, otherRun.id)).toBe(true);
+  expect(api.isRunningProgram(id, otherRun.id)).toBe(false);
   api.stopNodeRun(other.id, run.id);
   expect(api.nodeRunState(other.id)?.phase).toBe("running");
   api.stopNodeRun(other.id, otherRun.id);
@@ -1738,6 +1775,8 @@ test("版変更で実行を拒否し、古い停止要求と承認を次の実�
   const second = await prepare();
   const current = api.startNodeRun(id, second.token);
   if (current.kind !== "started") throw Error(current.kind);
+  expect(api.isRunningProgram(id, stale.id)).toBe(false);
+  expect(api.isRunningProgram(id, current.id)).toBe(true);
   api.stopNodeRun(id, stale.id);
   expect(api.startNodeRun(id, first.token)).toEqual({ kind: "changed" });
   await vi.waitFor(() =>
@@ -1755,6 +1794,8 @@ test("版変更で実行を拒否し、古い停止要求と承認を次の実�
       stopped: true,
     }),
   );
+  expect(api.isRunningProgram(id, current.id)).toBe(false);
+  expect(api.runningPrograms()).toEqual([]);
 });
 
 test("Node.js の起動名と引数を保ち、親から preload 環境変数を引き継がない", async (context) => {

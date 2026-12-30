@@ -167,6 +167,29 @@ test(
           await status
             .and(run.getByText(t("一時停止中", "Paused"), { exact: true }))
             .waitFor({ timeout: 45_000 });
+          const runningProgramsTitle = t("実行とデバッグ", "Run and debug");
+          await page
+            .getByRole("button", { name: runningProgramsTitle, exact: true })
+            .click();
+          const runningPrograms = page.getByRole("dialog", {
+            name: runningProgramsTitle,
+          });
+          const currentRun = runningPrograms
+            .getByRole("button")
+            .filter({ hasText: testName });
+          await currentRun.getByText(session.cwd, { exact: true }).waitFor();
+          await currentRun.getByText("test", { exact: true }).waitFor();
+          await currentRun
+            .getByText(t("一時停止中", "Paused"), { exact: true })
+            .waitFor();
+          assert(
+            (await currentRun.innerText()).includes(
+              t("Gradle テスト デバッグ", "Gradle test debug"),
+            ),
+          );
+          await currentRun.press("Enter");
+          await runningPrograms.waitFor({ state: "hidden" });
+          await run.and(page.locator(":focus")).waitFor();
           const paused = service.api.javaRunState(session.id);
           assert.equal(paused?.pause?.frames[0].line, debugLine);
           const samples = paused?.pause?.frames[0].variables.find(
