@@ -92,7 +92,7 @@ import {
 } from "./javaTypeDeclarations.ts";
 
 const exec = promisify(execFile);
-const JAVA_PROCESS_TIMEOUT_MS = 20_000;
+export const JAVA_PROCESS_TIMEOUT_MS = 20_000;
 const MAX_JAVA_DIAGNOSTIC_ERRORS = 100;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_JAVA_FILE_BYTES = 8 * 1024 * 1024;
