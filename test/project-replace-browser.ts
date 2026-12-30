@@ -270,57 +270,77 @@ try {
         .waitFor();
       await checkBlocked("replace", "closed");
       await checkBlocked("restore", "closed");
-
-      const interruptedFile = join(cwd, "manual.txt");
-      writeFileSync(interruptedFile, "以前\n");
-      const child = spawnSync(
-        process.execPath,
-        [join(import.meta.dirname, "fixtures/replace-crash.ts"), db, id],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            GROVE_REPLACEMENT_FAULT_MODE: "after",
-            GROVE_REPLACEMENT_FAULT_FILE: "manual.txt",
-          },
-        },
-      );
-      assert.equal(child.signal, "SIGKILL", child.stderr);
-      await open();
-      await replace.click();
-      await dialog
-        .getByRole("button", { name: "manual.txt の退避内容を確認" })
-        .click();
-      const before = dialog.getByRole("textbox", {
-        name: "置換前",
-        exact: true,
-      });
-      const present = dialog.getByRole("textbox", {
-        name: "現在のファイル",
-        exact: true,
-      });
-      assert.equal(await before.inputValue(), "以前\n");
-      assert.equal(await present.inputValue(), "以後\n");
-      await snapshot("interrupted-backup");
-      await dialog
-        .getByRole("button", { name: "置換前の全文をコピー" })
-        .click();
-      const copied = dialog.getByText(
-        /全文をコピーしました|コピーできませんでした/,
-      );
-      await copied.waitFor();
-      if ((await copied.textContent()) === "コピーできませんでした。") {
-        const pendingDownload = page.waitForEvent("download");
-        await dialog
-          .getByRole("button", { name: "退避ファイルを保存" })
-          .click();
-        const download = await pendingDownload;
-        const saved = join(scratch, "manual-backup.txt");
-        await download.saveAs(saved);
-        assert.equal(readFileSync(saved, "utf8"), "以前\n");
-      }
-      assert.equal(readFileSync(interruptedFile, "utf8"), "以後\n");
+    } else {
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
     }
+    const interruptedFile = join(cwd, "manual.txt");
+    writeFileSync(interruptedFile, "以前\n");
+    const child = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "fixtures/replace-crash.ts"), db, id],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GROVE_REPLACEMENT_FAULT_MODE: "after",
+          GROVE_REPLACEMENT_FAULT_FILE: "manual.txt",
+        },
+      },
+    );
+    assert.equal(child.signal, "SIGKILL", child.stderr);
+    await open();
+    await replace.click();
+    await dialog
+      .getByRole("button", {
+        name: label(
+          "manual.txt の退避内容を確認",
+          "View backup for manual.txt",
+        ),
+      })
+      .click();
+    const before = dialog.getByRole("textbox", {
+      name: label("置換前", "Before replacement"),
+      exact: true,
+    });
+    const present = dialog.getByRole("textbox", {
+      name: label("現在のファイル", "Current file"),
+      exact: true,
+    });
+    assert.equal(await before.inputValue(), "以前\n");
+    assert.equal(await present.inputValue(), "以後\n");
+
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog
+        .getByRole("button", {
+          name: label("退避ファイルを保存", "Save backup file"),
+        })
+        .click(),
+    ]);
+    const saved = join(scratch, "manual-backup.txt");
+    await download.saveAs(saved);
+    assert.equal(readFileSync(saved, "utf8"), "以前\n");
+
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await dialog
+      .getByRole("button", {
+        name: label("置換前の全文をコピー", "Copy full backup"),
+      })
+      .click();
+    await dialog
+      .getByText(
+        label("置換前の全文をコピーしました。", "Copied the full backup."),
+      )
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      "以前\n",
+    );
+    assert.equal(readFileSync(interruptedFile, "utf8"), "以後\n");
+    await snapshot("interrupted-backup");
     assert.deepEqual(errors, []);
     await page.close();
   }

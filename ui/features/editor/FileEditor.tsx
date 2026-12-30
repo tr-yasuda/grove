@@ -551,6 +551,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
     props.openLocation,
+    !dirty && !busy,
   );
 
   const readDocumentSymbols = builtInStructure

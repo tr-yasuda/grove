@@ -343,9 +343,7 @@ test.each(["成功", "失敗"])(
     expect(field.value).toBe(url);
     expect(field).toBe(document.activeElement);
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, url.length]);
-    expect(panel().getByRole("alert").textContent).toBe(
-      "URL を選択しました。コピーしてください。",
-    );
+    expect(panel().getByText(/Ctrl\/Cmd\+C でコピーできます/)).toBeTruthy();
 
     await user.click(command("URL をコピー"));
     await user.click(command("状態を確認"));
@@ -366,7 +364,52 @@ test.each(["成功", "失敗"])(
     await act(() => pendingCopy.resolve());
     expect(updatedField).not.toBe(document.activeElement);
     expect(panel().queryByRole("alert")).toBeNull();
+    expect(panel().queryByText(/Ctrl\/Cmd\+C でコピーできます/)).toBeNull();
     expect(panel().queryByText("URL をコピーしました")).toBeNull();
     expect(writeText.mock.calls).toEqual([[url], [url]]);
   },
 );
+
+async function copyUntilResolved() {
+  const pendingCopy = deferred<void>();
+  invoke.mockResolvedValue(running);
+  const { setOpen } = show();
+  const user = userEvent.setup();
+  const write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockReturnValue(pendingCopy.promise);
+  await user.click(
+    await panel().findByRole("button", { name: "URL をコピー" }),
+  );
+  expect(write).toHaveBeenCalledWith(mock.origin + mock.route.path);
+  return { user, setOpen, pendingCopy };
+}
+
+test("応答本文だけを更新した後に古い URL のコピー完了を表示しない", async () => {
+  const { user, pendingCopy } = await copyUntilResolved();
+  const updated = { ...mock, route: { ...mock.route, body: "{}" } };
+  fireEvent.change(panel().getByRole("textbox", { name: "JSON 本文" }), {
+    target: { value: "{}" },
+  });
+  invoke
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue({ kind: "running", mock: updated });
+  await user.click(command("応答を更新"));
+  expect(command("応答を更新").disabled).toBe(true);
+  expect(invoke).toHaveBeenCalledWith("httpMockUpdate", session, mock.id, {
+    status: 200,
+    body: "{}",
+  });
+  await act(() => pendingCopy.resolve());
+  expect(panel().getByText("実行中 · HTTP 200")).toBeDefined();
+  expect(panel().queryByText("URL をコピーしました")).toBeNull();
+});
+
+test("パネルを開き直した後に前の操作のコピー完了を表示しない", async () => {
+  const { setOpen, pendingCopy } = await copyUntilResolved();
+  setOpen(false);
+  setOpen(true);
+  await act(() => pendingCopy.resolve());
+  expect(panel().getByText("実行中 · HTTP 200")).toBeDefined();
+  expect(panel().queryByText("URL をコピーしました")).toBeNull();
+});

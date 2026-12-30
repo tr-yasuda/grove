@@ -95,6 +95,17 @@ const models = {
       premature: "ExitedBeforeReconnect",
     },
   },
+  JavaProjectBuild: {
+    distinct: 33,
+    generated: 71,
+    depth: 5,
+    faults: {
+      approval: "ExactBuildApproval",
+      recheck: "ExactBuildApproval",
+      late: "CurrentBuildOnly",
+      forgetUnknown: "UnknownRequiresReconnect",
+    },
+  },
   SearchGesture: {
     distinct: 62,
     generated: 112,
@@ -230,9 +241,11 @@ async function verify(model: keyof typeof models) {
       : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
+    ...(model === "LanguageServer" || model === "JavaProjectBuild"
+      ? ["reachable(normal.seen)"]
+      : []),
     ...(model === "LanguageServer"
       ? [
-          "reachable(normal.seen)",
           "List(java.seen.size(),java.generated,java.depth,java.frontier.size(),java.failures.size())",
           "javaSourceReceipts(java.seen)",
           'checkJavaSource(true).failures.contains("CurrentDefinitionOnly")',
@@ -262,12 +275,13 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "LanguageServer") {
+  if (model === "LanguageServer" || model === "JavaProjectBuild")
     assert.equal(
       result.shift(),
       "true",
       "言語サーバーの成功・失効経路が不足しています",
     );
+  if (model === "LanguageServer") {
     assert.deepEqual(JSON.parse(result.shift() ?? ""), [8, 16, 4, 0, 0]);
     assert.deepEqual(JSON.parse(result.shift() ?? ""), ["source", "stale"]);
     assert.equal(

@@ -154,7 +154,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.intellij.plugins.postcss                  | 中核・部分対応 | [PostCSS の色分け・検査・宣言移動](editor.md)        |
 | org.intellij.qodana                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.completion.full.line            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| org.jetbrains.idea.eclipse                    | 中核・部分対応 | [JDT LS で .classpath の依存を開く](editor.md)       |
+| org.jetbrains.idea.eclipse                    | 中核・部分対応 | [JDT LS の定義表示と増分ビルド](editor.md)           |
 | org.jetbrains.idea.gradle.dsl                 | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | org.jetbrains.idea.maven                      | 中核・部分対応 | 定義のあるディレクトリ別のビルド・テスト実行         |
 | org.jetbrains.java.decompiler                 | 中核・部分対応 | [Vineflower で Java の復元結果を読む](java.md)       |

@@ -16,6 +16,12 @@
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
+## Eclipse JDT LS の増分ビルドを確かめる
+
+[Desktop IPC の試験](../test/jdt-project-build.test.ts)では、実 Git と SQLite、標準入出力で接続した試験サーバーを使い、承認なしに増分ビルドを要求しないことを確かめます。保存版、ビュー、プロジェクト、出力先、接続が変わる操作列を、Quint が生成した結果と照合します。
+
+実サーバーを試すには、Grove をビルドし、JDT LS が要求する JDK を PATH に入れて、`GROVE_TEST_JDTLS=/absolute/path/to/jdtls node --test test/jdt-project-build.e2e.ts` を実行します。Chromium から保存、確認、ビルドの操作を行い、承認前にクラスが生成されないこと、承認後の成果物、コンパイルエラー後も残る成果物、元のリポジトリの状態を確かめます。構成ディレクトリーが配布物の `config_linux` 以外にある場合は `GROVE_TEST_JDTLS_CONFIG` を指定します。`GROVE_JDT_BUILD_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の確認と結果を保存します。
+
 ## CI と同じ Gradle 試験を実行する
 
 Linux で JDK 21、Chromium、[Gradle 8.14.4 の公式配布物](https://gradle.org/release-checksums/#8.14.4)を用意し、JDK 21 のディレクトリを `JAVA_HOME` に設定し、その `bin` を `PATH` の先頭に加えて実行します。インストール済みの Chrome なら `CHROMIUM_CHANNEL=chrome`、任意の Chromium なら `CHROMIUM` に実行ファイルのパスを指定します。
