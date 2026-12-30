@@ -58,6 +58,10 @@ import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
+import {
+  findGradleCatalog,
+  matchesGradleCatalogLocation,
+} from "../gradleCatalog/navigation.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import {
   verifySarifRevision,
@@ -500,6 +504,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
+    gradleCatalog: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+    ) =>
+      queuedRead(id, async (cwd) => {
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        const found = await findGradleCatalog(
+          cwd,
+          id,
+          path,
+          version,
+          line,
+          column,
+        );
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        return found;
+      }),
     thymeleafFragment: (
       id: string,
       path: string,
@@ -578,6 +604,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         const needsActiveSession =
           snapshot?.purpose === "hql" ||
           snapshot?.purpose === "springBeans" ||
+          !!location.gradleCatalogReference ||
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
           servletSource;
@@ -619,6 +646,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           throw error;
         });
         signal?.throwIfAborted();
+        if (
+          result &&
+          location.gradleCatalogReference &&
+          !(await matchesGradleCatalogLocation(cwd, location))
+        )
+          return undefined;
         if (result && location.webpackAlias && signal) {
           const { sourceFile, webpackAlias: expected } = location;
           if (!sourceFile) return undefined;

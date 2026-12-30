@@ -18,6 +18,7 @@ export type WorktreeLocation = {
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
   webpackAlias?: WebpackAliasLocation;
+  gradleCatalogReference?: { line: number; column: number };
 };
 
 export function isTextEditorPath(path: string) {

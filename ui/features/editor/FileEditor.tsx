@@ -67,6 +67,7 @@ import { useServletMappings } from "./ServletMappings.tsx";
 import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
+import { useGradleCatalog } from "./GradleCatalog.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
@@ -497,6 +498,15 @@ export function FileEditor(props: FileEditorProps) {
     after,
   );
   const angularRelated = useAngularRelatedFiles(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
+  );
+  const gradleCatalog = useGradleCatalog(
     props.session,
     path,
     after,
@@ -1417,6 +1427,9 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Angular の関連ファイル Angular related files">
                 {angularRelated.toolbar}
               </FileAction>
+              <FileAction terms="Gradle カタログを探す Find in Gradle catalog libs.versions.toml">
+                {gradleCatalog.toolbar}
+              </FileAction>
               <FileAction terms="Thymeleaf フラグメントを探す Find Thymeleaf fragment">
                 {thymeleaf.toolbar}
               </FileAction>
@@ -2037,6 +2050,7 @@ export function FileEditor(props: FileEditorProps) {
       {facelets.panel}
       {cdi.panel}
       {angularRelated.panel}
+      {gradleCatalog.panel}
       {thymeleaf.panel}
       {htmlStyle.panel}
       {htmlRegistrations.panel}

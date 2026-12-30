@@ -738,6 +738,13 @@ const requestSchemas = {
         .optional(),
     }),
   ]),
+  gradleCatalog: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+  ]),
   thymeleafFragment: z.tuple([
     sessionId,
     checkoutPath,
@@ -806,6 +813,12 @@ const requestSchemas = {
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
+        gradleCatalogReference: z
+          .strictObject({
+            line: z.int().positive(),
+            column: z.int().positive(),
+          })
+          .optional(),
         webpackAlias: z
           .strictObject({
             requestId: z.uuid(),
