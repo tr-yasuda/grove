@@ -179,6 +179,8 @@ class Consumer {
   void checkRole() {}
   @PreAuthorize("hasAuthority(\"ROLE_\"\"@store\") and @\"orders.audit\".canRead()")
   void checkQuotedRole() {}
+  @PreAuthorize("@\r\n_$order19.canRead()")
+  void checkOrder() {}
   @PreAuthorize("@missing.canRead()")
   void missing() {}
   static class Local {
@@ -289,6 +291,12 @@ test.skipIf(noJdk).each([
       candidates: [],
     },
   ],
+  [
+    "記号と数字を含む Bean 名の末尾",
+    "_$order19",
+    8,
+    { kind: "matches", reference: "_$order19", candidates: [] },
+  ],
   ["独自の同名注釈", "@store.canRead()", 2, { kind: "no-injection" }],
   ["コードのメソッド名", ".canRead(returnObject)", 4, { kind: "no-injection" }],
 ])("%s のカーソル位置を照合する", async (_label, marker, index, expected) => {
@@ -335,6 +343,11 @@ test.skipIf(noJdk).each([
     """`,
     "re.canRead",
   ],
+  [
+    "連続する Unicode エスケープと短い8進エスケープの後の Bean 名",
+    String.raw`"hasAuthority('\\u0040\47\477x') and \u0040\u0073tore.canRead()"`,
+    "0040\\u0073",
+  ],
   ["SpEL の空白を挟んだ Bean 名", String.raw`"@ \tstore.canRead()"`, "store"],
 ])(
   "%s から元のカーソル位置で Bean 名を調べる",
@@ -370,6 +383,13 @@ class Consumer {
 );
 
 test.skipIf(noJdk).each([
+  ["注釈の定数参照", "Policy.RULE", "RULE"],
+  ["文字列以外の引数", "42", "42"],
+  ["文字列の開始引用符", '"@store"', '"@'],
+  ["文字列の終了引用符", '"@store"', '") void'],
+  ["テキストブロックの字下げ", '"""\n    @store\n    """', "    @"],
+  ["テキストブロックの改行", '"""\n    @store\n    """', '\n    """'],
+  ["テキストブロックの行継続記号", '"""\n    @sto\\\n    re\n    """', "\\"],
   ["存在しない注釈の属性", `invalid = "@store.canRead()"`, "@store"],
   ["連結した文字列", `"@" + "store.canRead()"`, "store.canRead"],
   ["参照名を持たない @", `"@"`, '@"'],
@@ -381,7 +401,10 @@ test.skipIf(noJdk).each([
 ])("%s では Bean 名を確定しない", async (_label, argument, marker) => {
   const source = `import org.springframework.security.access.prepost.PreAuthorize;
 class Consumer { @PreAuthorize(${argument}) void read() {} }
+class Policy { static final String RULE = "@store.canRead()"; }
 `;
+  const cursor = source.indexOf(marker);
+  expect(cursor).toBeGreaterThanOrEqual(0);
   await withRepository(
     { [originPath]: source, [candidatePath]: store },
     async ({ api }, { id }) => {
@@ -391,7 +414,7 @@ class Consumer { @PreAuthorize(${argument}) void read() {} }
           originPath,
           crypto.randomUUID(),
           source,
-          source.indexOf(marker),
+          cursor,
         ),
       ).toEqual({ kind: "no-injection" });
     },
@@ -1055,6 +1078,200 @@ interface Port {}
         if (result.kind !== "matches")
           throw Error(`候補がありません ${result.kind}`);
         expect(result.candidates.map(({ name }) => name)).toEqual(["store"]);
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk).each([
+  [
+    "別の明示インポート",
+    "import org.springframework.security.access.prepost.*; import other.PreAuthorize;",
+    "",
+  ],
+  [
+    "外部の親クラス",
+    "import org.springframework.security.access.prepost.PreAuthorize;",
+    "extends other.Base",
+  ],
+  [
+    "間接的に継承した外部型",
+    "import org.springframework.security.access.prepost.PreAuthorize; interface Local extends other.External {}",
+    "implements Local",
+  ],
+])(
+  "%s から同名の注釈を参照し得る場合は Spring の式に移動しない",
+  async (_label, imports, parents) => {
+    const source = `${imports}
+class Consumer ${parents} { @PreAuthorize("@store.canRead()") void read() {} }
+`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: store },
+      async ({ api }, { id }) => {
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf("@store"),
+          ),
+        ).toEqual({ kind: "unresolved" });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "完全修飾した注釈を識別し、別の Component の候補を除く",
+  async () => {
+    const source = `class Consumer {
+  @org.springframework.security.access.prepost.PreAuthorize("@store.canRead()") void read() {}
+}`;
+    const other = `import org.springframework.stereotype.*;
+import other.Component;
+@Component("store") class Unrelated {}`;
+    await withRepository(
+      {
+        [originPath]: source,
+        [candidatePath]: store,
+        [`${root}/Unrelated.java`]: other,
+      },
+      async ({ api }, { id }) => {
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf("@store"),
+          ),
+        ).toMatchObject({
+          kind: "matches",
+          reference: "store",
+          candidates: [expect.objectContaining({ path: candidatePath })],
+        });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "標準ライブラリーの一括インポートと同名の static フィールドがあっても Bean の条件を保つ",
+  async () => {
+    const source = `import java.util.*;
+import org.springframework.security.access.prepost.*;
+import static other.Constants.PreAuthorize;
+class Consumer { @PreAuthorize("@store.canRead()") void read() {} }`;
+    const declarations = `import java.util.*;
+import org.springframework.stereotype.*;
+import org.springframework.context.annotation.*;
+@Profile("restricted") @Component class Store {}`;
+    await withRepository(
+      {
+        [originPath]: source,
+        [candidatePath]: declarations,
+        [`${root}/other/Constants.java`]:
+          "package other; public class Constants { public static final int PreAuthorize = 1; }",
+      },
+      async ({ api }, { id }) => {
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf("@store"),
+          ),
+        ).toMatchObject({
+          kind: "matches",
+          reference: "store",
+          candidates: [
+            expect.objectContaining({
+              path: candidatePath,
+              profiles: ["restricted"],
+            }),
+          ],
+        });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk).each([
+  [
+    "親型のあるメソッド名",
+    "class Consumer extends other.Base",
+    "canRead",
+    "no-injection",
+  ],
+  [
+    "完全修飾名の先頭を隠し得る外部型",
+    "import other.*; class Consumer",
+    "@store",
+    "unresolved",
+  ],
+  [
+    "完全修飾名の先頭を隠し得る親型",
+    "class Consumer extends other.Base",
+    "@store",
+    "unresolved",
+  ],
+])(
+  "%s では Bean 参照と注釈の識別を区別する",
+  async (_label, header, marker, kind) => {
+    const source = `${header} {
+  @org.springframework.security.access.prepost.PreAuthorize("@store.canRead()") void read() {}
+}`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: store },
+      async ({ api }, { id }) => {
+        const cursor = source.indexOf(marker);
+        expect(cursor).toBeGreaterThanOrEqual(0);
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            cursor,
+          ),
+        ).toEqual({ kind });
+      },
+    );
+  },
+);
+
+test.skipIf(noJdk)(
+  "別名やプロファイルを確定できない宣言を無条件の既定名で表示しない",
+  async () => {
+    const source = `import org.springframework.security.access.prepost.PreAuthorize;
+class Consumer { @PreAuthorize("@store.canRead()") void read() {} }`;
+    const declarations = `import org.springframework.stereotype.Component;
+import org.springframework.stereotype.*;
+import org.springframework.context.annotation.*;
+import other.*;
+@Component @Service("api") class Store {}
+@Component("store") @Profile("staging") class PreviewStore {}
+@Component("store") class KnownStore {}`;
+    await withRepository(
+      { [originPath]: source, [candidatePath]: declarations },
+      async ({ api }, { id }) => {
+        expect(
+          await api.springBeanCandidates(
+            id,
+            originPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf("@store"),
+          ),
+        ).toMatchObject({
+          kind: "matches",
+          reference: "store",
+          candidates: [
+            expect.objectContaining({ path: candidatePath, line: 7 }),
+          ],
+        });
       },
     );
   },

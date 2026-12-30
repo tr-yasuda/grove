@@ -4,13 +4,16 @@ export const spelBeanSelection = String.raw`
     final Map<String, URI> spring;
     final String source;
     final int cursor;
+    final List<Long> errors;
+    boolean unresolved;
     String reference;
 
-    SpelSelection(Trees trees, Map<String, URI> spring, String source, int cursor) {
+    SpelSelection(Trees trees, Map<String, URI> spring, String source, int cursor, List<Long> errors) {
       this.trees = trees;
       this.spring = spring;
       this.source = source;
       this.cursor = cursor;
+      this.errors = errors;
     }
 
     @Override public Void visitAnnotation(AnnotationTree node, Void unused) {
@@ -24,8 +27,8 @@ export const spelBeanSelection = String.raw`
       var definition = trees.getPath(annotation);
       if (definition == null) return null;
       var uri = definition.getCompilationUnit().getSourceFile().toUri();
-      if (!spring.get(PRE_AUTHORIZE).equals(uri) && !spring.get(POST_AUTHORIZE).equals(uri)) return null;
-
+      String expected = spring.get(PRE_AUTHORIZE).equals(uri) ? PRE_AUTHORIZE : POST_AUTHORIZE;
+      if (!spring.get(expected).equals(uri)) return null;
       ExpressionTree argument = node.getArguments().get(0);
       if (argument instanceof AssignmentTree assignment) {
         if (!(assignment.getVariable() instanceof IdentifierTree member) || !member.getName().contentEquals("value")) return null;
@@ -36,7 +39,10 @@ export const spelBeanSelection = String.raw`
       int end = (int) positions.getEndPosition(unit, literal);
       if (cursor <= start || cursor >= end - 1) return null;
       int offset = decodedCursor(source.substring(start, end), expression, cursor - start);
-      if (offset >= 0) reference = beanReference(expression, offset);
+      if (offset < 0) return null;
+      reference = beanReference(expression, offset);
+      if (reference != null && !annotationBindingConfirmed(trees, getCurrentPath(), expected, errors))
+        unresolved = true;
       return null;
     }
   }

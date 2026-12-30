@@ -1,3 +1,4 @@
+import { annotationBinding } from "../annotationBinding.ts";
 import { springAnnotationNames, springAnalysisSources } from "./annotations.ts";
 import { javaLiteralCursor } from "./javaLiteralCursor.ts";
 import { spelBeanSelection } from "./spelBeanSelection.ts";
@@ -16,6 +17,7 @@ import javax.lang.model.util.*;
 import javax.tools.*;
 
 class SpringBeanScan {
+  ${annotationBinding}
   ${springAnnotationNames}
   ${spelBeanSelection}
   ${javaLiteralCursor}
@@ -77,8 +79,12 @@ class SpringBeanScan {
       String reference = null;
       for (var unit : units) {
         if (Objects.equals(project.get(unit.getSourceFile().toUri()), active)) {
-          var selection = new SpelSelection(scanner.trees, spring, unit.getSourceFile().getCharContent(true).toString(), cursor);
+          var selection = new SpelSelection(scanner.trees, spring, unit.getSourceFile().getCharContent(true).toString(), cursor, positions.getOrDefault(unit.getSourceFile().toUri(), List.of()));
           selection.scan(unit, null);
+          if (selection.unresolved) {
+            System.out.println("unresolved");
+            return;
+          }
           reference = selection.reference;
           if (reference == null) {
             scanner.cursor = cursor;
@@ -277,6 +283,17 @@ class SpringBeanScan {
       return null;
     }
 
+    boolean confirmedAnnotations(Element element) {
+      for (var annotation : element.getAnnotationMirrors()) {
+        var name = annotation.getAnnotationType().toString();
+        if (!spring.containsKey(name) || !springAnnotation(annotation, name)) continue;
+        var path = trees.getPath(element, annotation);
+        if (path == null || !annotationBindingConfirmed(trees, path, name,
+            errors.getOrDefault(path.getCompilationUnit().getSourceFile().toUri(), List.of()))) return false;
+      }
+      return true;
+    }
+
     boolean springAnnotation(AnnotationMirror annotation, String qualifiedName) {
       var path = trees.getPath(annotation.getAnnotationType().asElement());
       return path != null && spring.get(qualifiedName).equals(path.getCompilationUnit().getSourceFile().toUri());
@@ -387,6 +404,9 @@ class SpringBeanScan {
     }
 
     String namedCandidate(int index, Declaration declaration, String reference) {
+      // Dropping only an uncertain stereotype can invent a default name or hide a profile.
+      if (!confirmedAnnotations(declaration.element())
+          || (declaration.owner() != null && !confirmedAnnotations(declaration.owner()))) return null;
       var names = names(declaration);
       int match = names.indexOf(reference);
       if (match < 0) return null;
