@@ -86,6 +86,7 @@ test(
         setDialogLanguage: () => {},
         pluginCatalog: async () => "",
       };
+      let lastLocation: unknown[] | undefined;
       let holdLocation:
         | { started: () => void; release: Promise<void>; returned: () => void }
         | undefined;
@@ -103,6 +104,7 @@ test(
         await page.exposeFunction(
           "invoke",
           async (method: string, ...args: unknown[]) => {
+            if (method === "readWorktreeLocation") lastLocation = args;
             const reply = await dispatchDesktopRequest(handlers, method, args);
             if (method === "readWorktreeLocation" && holdLocation) {
               const pending = holdLocation;
@@ -302,6 +304,23 @@ test(
       if (screenshots)
         await reopened.screenshot({ path: `${screenshots}-opened-en.png` });
       assert.deepEqual(errors, []);
+      assert(lastLocation);
+      assert(
+        await dispatchDesktopRequest(
+          handlers,
+          "readWorktreeLocation",
+          lastLocation,
+        ),
+      );
+      await service.api.archive(session.id, true);
+      assert.equal(
+        await dispatchDesktopRequest(
+          handlers,
+          "readWorktreeLocation",
+          lastLocation,
+        ),
+        undefined,
+      );
     } finally {
       await browser?.close();
       await service.shutdown();

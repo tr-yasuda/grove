@@ -592,6 +592,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         )
           return undefined;
         const needsActiveSession =
+          location.jspConfigVersion !== undefined ||
           snapshot?.purpose === "hql" ||
           snapshot?.purpose === "springBeans" ||
           snapshot?.purpose === "hierarchy" ||
