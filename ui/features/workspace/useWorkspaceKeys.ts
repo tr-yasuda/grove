@@ -6,6 +6,7 @@ import {
   isCompositionKey,
   type shortcuts,
 } from "../settings/keyboard.ts";
+import type { ShortcutAlias } from "../settings/keyPresets.ts";
 
 function focusNextPane(backwards: boolean) {
   const paneSelectors = [
@@ -68,6 +69,7 @@ const DOUBLE_SHIFT_WINDOW_MS = 400;
 type Options = {
   modal: string;
   bindings: typeof shortcuts;
+  presetAliases?: readonly ShortcutAlias[];
   action: (command: Action) => void;
   cycleSession: (back: boolean) => void;
   dismiss: () => void;
@@ -75,6 +77,7 @@ type Options = {
 export function useWorkspaceKeys({
   modal,
   bindings,
+  presetAliases,
   action,
   cycleSession,
   dismiss,
@@ -214,7 +217,21 @@ export function useWorkspaceKeys({
       }
       clearShiftPair();
       if (modal) return;
-      const command = assignedCommand(event);
+      let command = assignedCommand(event);
+      if (!command && presetAliases?.length) {
+        const target = event.target;
+        if (
+          target instanceof HTMLElement &&
+          target.closest(
+            ".xterm, .gc-host .find-widget, .gc-host[data-editor-composing]",
+          )
+        )
+          return;
+        const pressedChord = chord(event);
+        command = presetAliases.find(
+          ({ binding }) => binding === pressedChord,
+        )?.action;
+      }
       if (command) {
         event.preventDefault();
         runCommand(command);
@@ -252,5 +269,5 @@ export function useWorkspaceKeys({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp, true);
     };
-  }, [modal, bindings]);
+  }, [modal, bindings, presetAliases]);
 }

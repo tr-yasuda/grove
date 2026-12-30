@@ -405,3 +405,49 @@ it("後置テンプレートのキーは IME に渡し、設定済みのショ�
   expect(editorKey).not.toHaveBeenCalled();
   expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
 });
+
+it("追加したショートカットを端末とエディターの検索・IMEに渡し、本文を編集中はコマンドを開ける", () => {
+  const action = vi.fn();
+  renderHook(() =>
+    useWorkspaceKeys({
+      modal: "",
+      bindings: shortcuts,
+      presetAliases: [{ action: "Commands", binding: "Ctrl+3" }],
+      action,
+      cycleSession: vi.fn(),
+      dismiss: vi.fn(),
+    }),
+  );
+  render(
+    <>
+      <div className="xterm">
+        <textarea aria-label="ターミナル入力" />
+      </div>
+      <div className="gc-host" data-editor-composing="true">
+        <textarea aria-label="IME 変換中の本文" />
+      </div>
+      <div className="gc-host">
+        <div className="find-widget">
+          <input aria-label="エディター内の検索" />
+        </div>
+        <textarea aria-label="エディターの本文" />
+      </div>
+    </>,
+  );
+  const key = { key: "3", ctrlKey: true };
+  for (const name of [
+    "ターミナル入力",
+    "IME 変換中の本文",
+    "エディター内の検索",
+  ])
+    expect(fireEvent.keyDown(screen.getByRole("textbox", { name }), key)).toBe(
+      true,
+    );
+  expect(action).not.toHaveBeenCalled();
+  const editor = screen.getByRole("textbox", { name: "エディターの本文" });
+  expect(fireEvent.keyDown(editor, { ...key, isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(editor, { ...key, repeat: true })).toBe(true);
+  expect(action).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(editor, key)).toBe(false);
+  expect(action).toHaveBeenCalledExactlyOnceWith("Commands");
+});

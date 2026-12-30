@@ -19,7 +19,7 @@ afterEach(() => {
 it("重複したショートカットを拒否し、未使用のキーの組み合わせは受け付ける", async () => {
   const user = userEvent.setup();
   const fail = vi.fn(),
-    bind = vi.fn();
+    bind = vi.fn(() => true);
   render(
     <Settings dirty={false} bindings={shortcuts} fail={fail} bind={bind} />,
   );
@@ -30,10 +30,13 @@ it("重複したショートカットを拒否し、未使用のキーの組み�
     expect.stringContaining("コマンドパレット"),
   );
   await user.keyboard("{Control>}y{/Control}");
-  expect(bind).toHaveBeenCalledWith({
-    ...shortcuts,
-    "Search everywhere": "Ctrl+Y",
-  });
+  expect(bind).toHaveBeenCalledWith(
+    {
+      ...shortcuts,
+      "Search everywhere": "Ctrl+Y",
+    },
+    [],
+  );
   expect(fail).toHaveBeenLastCalledWith("");
 });
 it("未保存の編集があれば別の言語で再読み込みしない", async () => {
@@ -240,7 +243,7 @@ it.each([false, true])(
 );
 
 it("キーを押し続けた場合と修飾のない文字入力を割り当てず、初期設定に戻せる", async () => {
-  const bind = vi.fn();
+  const bind = vi.fn(() => true);
   const fail = vi.fn();
   render(
     <Settings
@@ -257,6 +260,6 @@ it("キーを押し続けた場合と修飾のない文字入力を割り当て�
   await userEvent
     .setup()
     .click(screen.getByRole("button", { name: "初期設定に戻す" }));
-  expect(bind).toHaveBeenCalledExactlyOnceWith(shortcuts);
+  expect(bind).toHaveBeenCalledExactlyOnceWith(shortcuts, []);
   expect(fail).toHaveBeenCalledExactlyOnceWith("");
 });
