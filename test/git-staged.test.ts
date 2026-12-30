@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1016,6 +1017,164 @@ test.skipIf(!supportsCommitGuard())(
     expect(readFileSync(join(cwd, "signer-called"), "utf8")).toBe("");
     expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
     expect(index(cwd)).toEqual(before);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "確認の前後でマージが進行中なら、通常のコミットを始めずステージを保持する",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { id, cwd },
+      git,
+      index,
+      invoke,
+      confirm,
+      preview,
+      message,
+    } = fixture;
+    const head = git(cwd, "rev-parse", "HEAD").trim();
+    const staged = index(cwd);
+    const topic = git(
+      cwd,
+      "commit-tree",
+      head + "^{tree}",
+      "-p",
+      head,
+      "-m",
+      "マージする変更",
+    ).trim();
+    // A merge updates the index too. Isolate the operation-state check from
+    // the index identity check by installing only the merge marker.
+    const mergeHead = git(
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "MERGE_HEAD",
+    ).trim();
+    writeFileSync(mergeHead, topic + "\n");
+    installCommitHook(fixture, "pre-commit", ": > pre-commit-called");
+
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "unavailable",
+    });
+    expect(
+      await invoke("gitStagedCommitAcknowledge", id, preview.request, "result"),
+    ).toBe(true);
+    const review = randomUUID();
+    await invoke("gitStagedChanges", id, review);
+    await expect(
+      invoke("gitStagedCommitPreview", id, review, message),
+    ).rejects.toThrow("進行中の Git 操作");
+    expect(existsSync(join(cwd, "pre-commit-called"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(git(cwd, "rev-parse", "--verify", "MERGE_HEAD").trim()).toBe(topic);
+    expect(index(cwd)).toEqual(staged);
+    expect(git(cwd, "show", ":rates.txt")).toBe("20%\n");
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "参照照合フックを無効にしたら確認と確定を拒み、コミットを始めない",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      repository,
+      session: { id, cwd },
+      git,
+      index,
+      invoke,
+      confirm,
+      preview,
+      message,
+    } = fixture;
+    const head = git(cwd, "rev-parse", "HEAD").trim();
+    const staged = index(cwd);
+    installCommitHook(fixture, "pre-commit", ": > pre-commit-called");
+    git(repository, "config", "hook.reference-transaction.enabled", "false");
+
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "unsupported",
+    });
+    expect(
+      await invoke("gitStagedCommitAcknowledge", id, preview.request, "result"),
+    ).toBe(true);
+    const review = randomUUID();
+    await invoke("gitStagedChanges", id, review);
+    await expect(
+      invoke("gitStagedCommitPreview", id, review, message),
+    ).rejects.toThrow("コミット直前の照合を有効にできません");
+    expect(existsSync(join(cwd, "pre-commit-called"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(index(cwd)).toEqual(staged);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "ハードリンクで共有したインデックスからは内容を読めても確定せず、どちらの内容も保持する",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { id, cwd },
+      git,
+      index,
+      invoke,
+      confirm,
+      preview,
+      message,
+      realIndex,
+    } = fixture;
+    const head = git(cwd, "rev-parse", "HEAD").trim();
+    const staged = index(cwd);
+    const sharedIndex = join(dirname(realIndex), "shared-index-test");
+    linkSync(realIndex, sharedIndex);
+    installCommitHook(fixture, "pre-commit", ": > pre-commit-called");
+
+    expect(await confirm()).toMatchObject({ status: "failed" });
+    expect(
+      await invoke("gitStagedCommitAcknowledge", id, preview.request, "result"),
+    ).toBe(true);
+    const review = randomUUID();
+    expect(await invoke("gitStagedChanges", id, review)).toMatchObject({
+      files: [{ path: "rates.txt" }],
+    });
+    await expect(
+      invoke("gitStagedCommitPreview", id, review, message),
+    ).rejects.toThrow("一覧を更新してください");
+    expect(existsSync(join(cwd, "pre-commit-called"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(index(cwd)).toEqual(staged);
+    expect(readFileSync(sharedIndex)).toEqual(staged);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "追加予定のファイルだけなら空のコミットを準備せず、追加予定と作業ファイルを保持する",
+  async (context) => {
+    const {
+      session: { id, cwd },
+      git,
+      index,
+      invoke,
+    } = await checkout(context, { "rates.txt": "10%\n" });
+    writeFileSync(join(cwd, "notes.txt"), "作業中\n");
+    git(cwd, "add", "-N", "--", "notes.txt");
+    const staged = index(cwd);
+    const head = git(cwd, "rev-parse", "HEAD");
+    const review = randomUUID();
+
+    expect(await invoke("gitStagedChanges", id, review)).toMatchObject({
+      files: [],
+    });
+    await expect(
+      invoke("gitStagedCommitPreview", id, review, "料金を変更する"),
+    ).rejects.toThrow("ステージ済みの変更がありません");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(index(cwd)).toEqual(staged);
+    expect(readFileSync(join(cwd, "notes.txt"), "utf8")).toBe("作業中\n");
   },
 );
 
