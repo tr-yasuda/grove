@@ -64,6 +64,10 @@ import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
 import {
+  findMavenPom,
+  matchesMavenPomLocation,
+} from "../mavenPom/navigation.ts";
+import {
   findGradleCatalog,
   matchesGradleCatalogLocation,
 } from "../gradleCatalog/navigation.ts";
@@ -582,6 +586,21 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelThymeleafFragment: (id: string, requestId: string) =>
       cancelScan("thymeleaf", id, requestId),
+    mavenPom: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+    ) =>
+      queuedRead(id, async (cwd) => {
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        const found = await findMavenPom(cwd, id, path, version, line, column);
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        return found;
+      }),
     gradleCatalog: (
       id: string,
       path: string,
@@ -678,6 +697,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           requiresModuleScope ||
           snapshot?.purpose === "springBeans" ||
           !!location.gradleCatalogReference ||
+          !!location.mavenPomReference ||
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
           location.jspConfigVersion !== undefined ||
@@ -708,6 +728,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           location,
           exactColumn,
         ).catch((error: unknown) => {
+          if (location.mavenPomReference) return undefined;
           if (
             (requiresModuleScope ||
               snapshot?.purpose === "facelets" ||
@@ -724,6 +745,13 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           result &&
           location.gradleCatalogReference &&
           !(await matchesGradleCatalogLocation(cwd, location))
+        )
+          return undefined;
+        // The target read can overlap saves that add a nearer declaration in another POM.
+        if (
+          result &&
+          location.mavenPomReference &&
+          !(await matchesMavenPomLocation(cwd, location))
         )
           return undefined;
         if (result && location.webpackAlias && signal) {

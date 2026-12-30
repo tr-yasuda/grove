@@ -325,6 +325,12 @@ Gradle は `:app:verR` のようなパスでも名前を補って別のタスク
 
 Gradle の単回デーモンが別のプロセスグループを作るため、停止時には Grove のヘルパーと同じグループに加えて、Linux で追跡した Gradle の子孫への終了も確認します。承認とデバッグ結果はメモリーに保持します。旧版に戻す場合は Grove を終了してから旧版を起動できます。セッション DB や元のテストレポートの移行はありません。
 
+## Maven の宣言を作業ツリー内でたどる
+
+宣言の行を調べるだけでプロジェクトの拡張機能やラッパーを実行しないよう、Grove は保存済みの POM を直接読みます。[Maven 3.9 の親モデル](https://maven.apache.org/ref/3.9.11/maven-model/maven.html#class_parent) に従い、相対パスのファイルまたはディレクトリ内の `pom.xml` と、要求された groupId・artifactId・version を照合します。親候補の packaging は pom に限ります。候補で groupId や version を省略した場合は、その候補の parent 要素から補います。集約モジュール、リポジトリのキャッシュ、Maven 4 の座標推論から親を推測しません。
+
+[プロファイルの有効化](https://maven.apache.org/guides/introduction/introduction-to-profiles.html) は環境や実行引数にも依存します。宣言をプロファイル ID とともに示し、利用者が調べる行を選びます。検索後に途中の親が同じキーを追加すると、参照元と移動先が同じ版でも以前の候補が古くなります。移動前に親の経路と各ファイルの版を再照合します。候補は永続化せず、既存データの移行は不要です。
+
 ## Gradle のカタログ宣言へ移動する
 
 Gradle のモデルを読み込む方法では、宣言の位置を確認するために設定やプロジェクトのコードが実行されます。Grove は作業ツリー内の最寄りの `settings.gradle` または `settings.gradle.kts` と同じディレクトリーから既定のカタログを探します。設定に既定拡張名の指定がある場合と、`buildSrc` 内で対応する設定を確認できない場合は、外側のカタログへ移動しません。同じ別名をライブラリ、プラグイン、バンドルに使えるので、TOML の構文を検証し、参照の種類に応じて `[libraries]`、`[plugins]`、`[bundles]` のいずれかで宣言を探します。別名は Gradle が作るアクセサー名と照合し、版キーは区切り文字をそろえて照合します。複数の宣言が一致する場合は候補を確定しません。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
