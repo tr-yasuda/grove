@@ -504,6 +504,22 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
+    thymeleafFragment: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+      requestId: string,
+    ) =>
+      editorScan("thymeleaf", id, requestId, (cwd, signal) =>
+        searchThymeleafFragment(
+          { cwd, session: id, path, version, line, column },
+          signal,
+        ),
+      ),
+    cancelThymeleafFragment: (id: string, requestId: string) =>
+      cancelScan("thymeleaf", id, requestId),
     gradleCatalog: (
       id: string,
       path: string,
@@ -526,22 +542,6 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           throw Error("アーカイブ済みのセッションです。");
         return found;
       }),
-    thymeleafFragment: (
-      id: string,
-      path: string,
-      version: string,
-      line: number,
-      column: number,
-      requestId: string,
-    ) =>
-      editorScan("thymeleaf", id, requestId, (cwd, signal) =>
-        searchThymeleafFragment(
-          { cwd, session: id, path, version, line, column },
-          signal,
-        ),
-      ),
-    cancelThymeleafFragment: (id: string, requestId: string) =>
-      cancelScan("thymeleaf", id, requestId),
     angularRelatedFiles: (
       id: string,
       path: string,

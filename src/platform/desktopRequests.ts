@@ -745,13 +745,6 @@ const requestSchemas = {
         .optional(),
     }),
   ]),
-  gradleCatalog: z.tuple([
-    sessionId,
-    checkoutPath,
-    fileVersion,
-    z.int().positive(),
-    z.int().positive(),
-  ]),
   thymeleafFragment: z.tuple([
     sessionId,
     checkoutPath,
@@ -874,6 +867,13 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
+  gradleCatalog: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+  ]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
   previewGradleTask: z.tuple([sessionId, gradleTaskQuerySchema]),

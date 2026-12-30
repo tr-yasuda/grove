@@ -637,7 +637,6 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       comment.target,
       "e0dc23b4-e815-42de-863b-2bb2d11fb029",
     ],
-    gradleCatalog: [sessionId, "build.gradle.kts", comment.target, 0, 1],
     thymeleafFragment: [
       sessionId,
       "index.html",
@@ -705,6 +704,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "1c194bd2-b964-4007-a524-1d3c84cae611",
     ],
     cancelReviewCoverage: [sessionId, "not-a-coverage-run"],
+    gradleCatalog: [sessionId, "build.gradle.kts", comment.target, 0, 1],
     previewGradleDependencies: [sessionId, { modulePath: "../outside" }],
     runGradleDependencies: [sessionId, "not-a-confirmation"],
     previewGradleTask: [sessionId, { taskPath: ":app:verify\ud800" }],
