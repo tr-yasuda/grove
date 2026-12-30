@@ -52,6 +52,16 @@ Grove は直接宣言された Spring の `@Component`、`@Service`、`@Reposito
 
 Grove が調べるのは、Git が認識するソースで型と注釈を確認できる単一の注入点です。`Optional<Port>` の場合は `Port` の宣言候補を表示します。`@Bean` メソッドに修飾子がなければ、宣言された戻り値の型の修飾子も照合します。合成アノテーションで指定する候補、複数 Bean を集める配列・コレクション、`ObjectProvider`、生成ソース、依存 JAR、XML やコードによる登録は実際のプロジェクトで確かめてください。JDK 17 以降の `java` と `jdk.compiler` が必要です。上限は 1 ファイル 512 KiB、同一ルート内で 1,024 ファイルかつ合計 16 MiB、候補 512 件です。[Spring の @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html) · [Spring の修飾子](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
 
+## Spring Security の式から Bean の宣言候補を開く
+
+1. セッションの `src/main/java` で Java ファイルを開いて保存します。Spring Security の `@PreAuthorize("@audit.canRead()")` や `@PostAuthorize("@'orders.audit'.canRead(returnObject)")` で、`@audit` または `@'orders.audit'` の名前にカーソルを置きます。
+2. **このファイルの操作** から **Spring Bean の候補** を選びます。Grove は同じモジュールの保存済み Java ソースを調べ、Bean 名や `@Bean` の別名が一致する宣言を表示します。例えば `@Bean(name = {"audit", "orders.audit"}, autowireCandidate = false)` は、SpEL で別名を直接参照する場合も候補に出ます。
+3. 複数の宣言に同じ名前があれば、ファイルのパスと行、`@Profile` などの表示を確認して宣言を選びます。検索後に Java ファイルが変わった場合は **再検索** してください。現在のファイルを Grove の外で変更した場合は、先に **変更を再読み込み** します。
+
+依存ライブラリーのインポートや継承元が検索範囲に含まれず、同名の型と Spring の注釈を区別できない場合があります。式の注釈を判別できなければ検索を止めます。宣言側で名前や条件に関わる注釈を判別できない場合は、その宣言を候補から除きます。
+
+対象は注釈に直接書いた Java の文字列リテラルとテキストブロック、Spring のコンポーネントと `@Configuration` 内の `@Bean` です。定数や文字列の連結、依存先の登録や認可の結果を調べるときは、実際の Spring の構成を確認してください。JDK と検索範囲の上限は [Spring の注入点から調べる場合](#spring-の注入点から-bean-の宣言候補を開く)と共通です。[SpEL の Bean 参照](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html) · [Spring Security のメソッド認可](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
+
 ## Jakarta CDI の注入先を探す
 
 1. JDK 17 以降を Grove の PATH に入れ、ファイル一覧から `src/main/java` の Java ファイルを開きます。Jakarta CDI の `@Inject` フィールド、または `@Inject` を付けたコンストラクター・初期化メソッドの引数にカーソルを置きます。未保存の編集があれば保存します。

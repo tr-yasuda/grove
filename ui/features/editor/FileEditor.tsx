@@ -1394,7 +1394,7 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Java の型階層 Java type hierarchy extends implements 継承 実装">
                 {javaHierarchy.toolbar}
               </FileAction>
-              <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入">
+              <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}
               </FileAction>
               <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">

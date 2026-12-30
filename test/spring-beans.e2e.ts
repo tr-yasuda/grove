@@ -13,19 +13,27 @@ import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 const javaRoot = "orders/src/main/java/example";
 const consumerPath = `${javaRoot}/Consumer.java`;
 const portsPath = `${javaRoot}/Ports.java`;
+const preAuthorize = `    @PreAuthorize("@'orders.audit'.canRead()")`;
+const postAuthorize = `    @PostAuthorize("@'orders.audit'.canRead(returnObject)")`;
 const consumer = `package example;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.security.access.prepost.*;
 
 @Service class Consumer {
     @Autowired Port mainPort;
     Consumer(@Qualifier("history") Port auditPort) {}
+${preAuthorize}
+    void read() {}
+${postAuthorize}
+    void check() {}
 }
 interface Port {}
 `;
 const config = `package example;
 import org.springframework.context.annotation.*;
+import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Qualifier;
 
 @Configuration(proxyBeanMethods = false)
@@ -33,13 +41,16 @@ class Ports {
     @Bean @Primary
     Port livePort() { return null; }
 
-    @Bean(name = {"audit", "history"}) @Profile("staging") @Qualifier("audit-log")
+    @Bean(name = {"audit", "history", "orders.audit"}) @Profile("staging") @Qualifier("audit-log")
     Port auditPort() { return null; }
 }
+
+@Component("orders.audit")
+class AuditRules {}
 `;
 
 test(
-  "Spring Bean を候補から選んで開き、検索後のソース追加では移動を止める",
+  "Spring の注入点と SpEL から Bean を選び、検索後にソースが変わると移動を止める",
   {
     timeout: 60_000,
     skip: jdkCompilerAvailable() ? false : "JDK 17 以降が必要です。",
@@ -126,17 +137,20 @@ test(
           await page.keyboard.press("End");
           for (let column = 0; column < (japanese ? 1 : 5); column++)
             await page.keyboard.press("ArrowLeft");
-          await page
-            .getByRole("button", {
-              name: japanese ? "このファイルの操作" : "Actions for this file",
-              exact: true,
-            })
-            .click();
-          await page
-            .getByRole("searchbox", {
-              name: japanese ? "ファイルの操作を検索" : "Search file actions",
-            })
-            .fill(japanese ? "spring bean candidates" : "spring bean の候補");
+          const actions = page.getByRole("button", {
+            name: japanese ? "このファイルの操作" : "Actions for this file",
+            exact: true,
+          });
+          const actionSearch = page.getByRole("searchbox", {
+            name: japanese ? "ファイルの操作を検索" : "Search file actions",
+          });
+          async function filterActions(query: string) {
+            await actions.click();
+            await actionSearch.fill(query);
+          }
+          await filterActions(
+            japanese ? "spring bean candidates" : "spring bean の候補",
+          );
           if (screenshots)
             await page.screenshot({
               path: `${screenshots}-${locale}-actions.png`,
@@ -184,7 +198,7 @@ test(
           }
           await editor
             .locator(".active-line-number")
-            .getByText("10", { exact: true })
+            .getByText("11", { exact: true })
             .waitFor();
           assert.equal(await currentFile(), portsPath);
           await editor.locator(".monaco-editor.focused").waitFor();
@@ -192,6 +206,99 @@ test(
             await page.screenshot({
               path: `${screenshots}-${locale}-target.png`,
             });
+          const recentTitle = japanese ? "最近開いたファイル" : "Recent files";
+          await page
+            .getByRole("button", { name: recentTitle, exact: true })
+            .click();
+          await page
+            .getByRole("dialog", { name: recentTitle, exact: true })
+            .getByRole("button", { name: consumerPath, exact: true })
+            .click();
+
+          const annotation = japanese ? preAuthorize : postAuthorize;
+          await editor
+            .locator(".view-line")
+            .filter({ hasText: annotation.trim() })
+            .click();
+          await page.keyboard.press("End");
+          const nameColumn = annotation.indexOf("orders.audit") + 3;
+          for (let column = nameColumn; column < annotation.length; column++)
+            await page.keyboard.press("ArrowLeft");
+          await filterActions(japanese ? "PreAuthorize" : "PostAuthorize");
+          await opener.press("Enter");
+          await actionSearch.waitFor({ state: "hidden" });
+          assert.equal(await actions.getAttribute("aria-expanded"), "false");
+          assert(
+            await panel.evaluate(
+              (element) => element === document.activeElement,
+            ),
+          );
+
+          await panel
+            .getByText("SpEL · orders.audit", { exact: true })
+            .waitFor();
+          const matchingAlias = panel.getByRole("button", { name: /^audit\b/ });
+          const matchingName = panel.getByRole("button", {
+            name: /^orders\.audit\b/,
+          });
+          assert.equal(await matchingAlias.count(), 1);
+          assert.equal(await matchingName.count(), 1);
+          assert.equal(await currentFile(), consumerPath);
+          if (screenshots)
+            await page.screenshot({
+              path: `${screenshots}-spel-${locale}.png`,
+            });
+
+          if (japanese) {
+            await writeFile(
+              join(session.cwd, portsPath),
+              "// new line\n" + config,
+            );
+            await matchingAlias.click();
+            await panel
+              .getByRole("alert")
+              .filter({ hasText: /検索後に Java ファイルが変わりました/ })
+              .waitFor();
+            assert.equal(await currentFile(), consumerPath);
+            if (screenshots)
+              await page.screenshot({
+                path: `${screenshots}-spel-ja-stale.png`,
+              });
+            await panel
+              .getByRole("button", { name: "再検索", exact: true })
+              .click();
+            await matchingAlias.press("Enter");
+          } else {
+            for (const control of [
+              panel.getByRole("button", { name: "Search again", exact: true }),
+              panel.getByRole("button", { name: "Close", exact: true }),
+              matchingAlias,
+              matchingName,
+            ]) {
+              await page.keyboard.press("Tab");
+              assert(
+                await control.evaluate(
+                  (element) => element === document.activeElement,
+                ),
+              );
+            }
+            if (screenshots)
+              await page.screenshot({
+                path: `${screenshots}-spel-en-focused.png`,
+              });
+            await page.keyboard.press("Enter");
+          }
+          await editor
+            .locator(".active-line-number")
+            .getByText(japanese ? "12" : "15", { exact: true })
+            .waitFor();
+          assert.equal(await currentFile(), portsPath);
+          await editor.locator(".monaco-editor.focused").waitFor();
+          if (screenshots)
+            await page.screenshot({
+              path: `${screenshots}-spel-${locale}-target.png`,
+            });
+          if (japanese) await writeFile(join(session.cwd, portsPath), config);
           await page.close();
         }
         assert.deepEqual(errors, []);
