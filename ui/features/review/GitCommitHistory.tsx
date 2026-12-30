@@ -18,6 +18,8 @@ const commitDate = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
 const shortIdLength = 12;
 type History = Awaited<ReturnType<typeof call<"gitCommitHistory">>>;
 type Commit = History["commits"][number];
+export type LoadedHistoryStart = { selection: string; fallbackFrom?: string };
+const sessionHeadChoice = { value: "HEAD", oid: "" };
 type CommitChanges = Awaited<
   ReturnType<typeof call<"gitCommitHistoryChanges">>
 >;
@@ -25,26 +27,42 @@ type CommitChanges = Awaited<
 export function GitCommitHistory({
   session,
   path = null,
-  initialChoice = { value: "HEAD", oid: "" },
+  initialChoice = sessionHeadChoice,
+  fallbackToSessionHead = false,
   compareForCherryPick,
+  onLoaded,
   close,
 }: {
   session: string;
   path?: string | null;
   initialChoice?: RefChoice;
+  fallbackToSessionHead?: boolean;
   compareForCherryPick?: (commit: string) => void;
+  onLoaded?: (start: LoadedHistoryStart) => void;
   close: () => void;
 }) {
-  const [choice, choose] = useState(initialChoice);
+  const [initial] = useState(initialChoice);
+  const [chosen, choose] = useState<RefChoice>();
   const [refs, setRefs] = useState<string[] | "error">();
-  const [submitted, submit] = useState(() => ({
-    selection: revisionSelection(initialChoice),
-  }));
+  const [submitted, submit] = useState<{ selection: string }>();
   const [history, setHistory] = useState<History | "error">();
   const [query, search] = useState("");
   const [commit, select] = useState<Commit>();
   const lastCommit = useRef<string | undefined>(undefined);
   const searchId = useId();
+
+  const missingBranch =
+    fallbackToSessionHead &&
+    initial.value.startsWith("refs/heads/") &&
+    Array.isArray(refs) &&
+    !refs.includes(initial.value)
+      ? initial.value
+      : undefined;
+  const defaultChoice = missingBranch ? sessionHeadChoice : initial;
+  const choice = chosen ?? defaultChoice;
+  const startingPoint =
+    submitted?.selection ?? revisionSelection(defaultChoice);
+  const waitingForRefs = fallbackToSessionHead && refs === undefined;
 
   useEffect(() => {
     let active = true;
@@ -63,17 +81,18 @@ export function GitCommitHistory({
     };
   }, [session]);
   useEffect(() => {
+    if (waitingForRefs) return;
     let active = true;
     const request = crypto.randomUUID();
-    void call(
-      "gitCommitHistory",
-      session,
-      submitted.selection,
-      path,
-      request,
-    ).then(
+    void call("gitCommitHistory", session, startingPoint, path, request).then(
       (loaded) => {
-        if (active) setHistory(loaded);
+        if (active) {
+          setHistory(loaded);
+          onLoaded?.({
+            selection: startingPoint,
+            fallbackFrom: startingPoint === "HEAD" ? missingBranch : undefined,
+          });
+        }
       },
       () => {
         if (active) setHistory("error");
@@ -83,7 +102,15 @@ export function GitCommitHistory({
       active = false;
       void call("gitCommitHistoryCancel", session, request).catch(() => {});
     };
-  }, [session, submitted, path]);
+  }, [
+    session,
+    submitted,
+    startingPoint,
+    waitingForRefs,
+    missingBranch,
+    path,
+    onLoaded,
+  ]);
 
   useLayoutEffect(() => {
     if (commit || !lastCommit.current) return;
@@ -141,12 +168,12 @@ export function GitCommitHistory({
                 choice={choice}
                 setChoice={choose}
                 refs={refs === "error" ? undefined : refs}
-                pending={false}
+                pending={waitingForRefs}
               />
               <button
                 type="submit"
                 className="border border-grove-line text-grove-green"
-                disabled={!selection}
+                disabled={waitingForRefs || !selection}
               >
                 {tr("履歴を読み込む", "Load history")}
               </button>
@@ -156,6 +183,14 @@ export function GitCommitHistory({
                 {tr(
                   "ブランチとタグを取得できませんでした。HEAD かコミット ID を使えます。",
                   "Couldn’t load branches and tags. You can use HEAD or a commit ID.",
+                )}
+              </output>
+            )}
+            {missingBranch && startingPoint === "HEAD" && (
+              <output className="text-grove-dim">
+                {tr(
+                  "元のブランチが見つからないため、セッションの HEAD を履歴の起点にしました。",
+                  "The original branch is missing. History starts at the session’s HEAD.",
                 )}
               </output>
             )}

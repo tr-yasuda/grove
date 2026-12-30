@@ -6,6 +6,43 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { Store } from "./store.ts";
 
+test("既存プロファイルのセッションを保持してコミット復旧記録のテーブルを追加する", ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "grove-commit-recovery-profile-"),
+  );
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "grove.sqlite");
+  const previous = new Store(path);
+  const session = {
+    id: "existing",
+    repo: "/repo",
+    cwd: "/worktree",
+    name: "注文",
+    state: "ready",
+    base: "base",
+    provider: "codex",
+    archived: 0,
+  } as const;
+  try {
+    previous.add(session);
+    previous.db.exec("DROP TABLE staged_commit_recovery");
+  } finally {
+    previous.db.close();
+  }
+
+  const reopened = new Store(path);
+  try {
+    expect(reopened.get(session.id)).toMatchObject(session);
+    expect(
+      reopened.db.prepare("SELECT sid FROM staged_commit_recovery").all(),
+    ).toEqual([]);
+  } finally {
+    reopened.db.close();
+  }
+});
+
 test("未対応の新しいプロファイルを移行せず、会話データとスキーマ版を保持する", ({
   onTestFinished,
 }) => {

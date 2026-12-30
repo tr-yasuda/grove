@@ -213,6 +213,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const cdi = cdiNavigation(store);
   const bundleReference = javaBundleReferenceApi(queuedRead);
   const helmReview = helmReviewApi(queuedRead, (id) => store.get(id));
+  const stagedReview = stagedReviewApi(store, busy, queuedRead);
   const flyway = flywaySqlApi(
     queuedRead,
     (id) => !busy(id) && !store.get(id).archived,
@@ -288,7 +289,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...partialApi(store, busy),
     ...fileStageApi(store, busy),
     ...stashApi(ownedCwd),
-    ...stagedReviewApi(queuedRead),
+    ...stagedReview.api,
     ...kustomize.api,
     compareFlywayMigrations: (
       id: string,
@@ -908,6 +909,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   };
   return {
     api,
+    committing: stagedReview.committing,
     resetFlywaySqlPreviews: flyway.reset,
     shutdownJavaBinaryViews: javaBinary.shutdown,
     cancelJavaBinaryViews: javaBinary.cancelAll,

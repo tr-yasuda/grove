@@ -223,6 +223,8 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
         key === "fileStageLast" ||
         key === "fileStageUndoPreview" ||
         key === "fileStageUndo" ||
+        key === "gitStagedCommit" ||
+        key === "gitStagedCommitAcknowledge" ||
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "previewTextReplacement" ||

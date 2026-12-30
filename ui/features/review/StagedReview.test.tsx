@@ -80,6 +80,7 @@ it.each([false, true])(
         _request: string,
         path?: string,
       ) => {
+        if (method === "gitStagedCommitRecovery") return null;
         if (method === "gitStagedChanges") return listed.promise;
         if (method === "gitStagedFile" && path === first.path) {
           const result = await firstDiff.promise;
@@ -154,7 +155,11 @@ it.each([false, true])(
     expect(view.getByLabelText("変更前の本文").textContent).toBe(
       "export const setting = 'old';\n",
     );
-    expect(invoke.mock.calls).toEqual([
+    expect(
+      invoke.mock.calls.filter(
+        ([method]) => method !== "gitStagedCommitRecovery",
+      ),
+    ).toEqual([
       ["gitStagedChanges", "review", expect.any(String)],
       ["gitStagedFile", "review", request, first.path],
       ["gitStagedFile", "review", request, second.path],
@@ -183,6 +188,7 @@ it("一覧と本文の取得に失敗した場合に更新し、消えたファ�
       _request: string,
       path?: string,
     ) => {
+      if (method === "gitStagedCommitRecovery") return null;
       if (method === "gitStagedChanges") {
         generation += 1;
         if (generation === 1) throw Error("index read failed");
@@ -259,6 +265,7 @@ it.each([false, true])(
     const old = deferred<Listing>();
     const invoke = vi.fn(
       async (method: string, session: string, _request: string) => {
+        if (method === "gitStagedCommitRecovery") return null;
         if (method === "gitStagedChanges") {
           if (session !== "review")
             return { head: null, files: [], renameDetectionUnavailable: false };
@@ -285,11 +292,9 @@ it.each([false, true])(
       within(dialog).getByText("閉じる", { selector: "button" }),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(invoke.mock.calls[1]).toEqual([
-      "gitStagedCancel",
-      "review",
-      request,
-    ]);
+    expect(
+      invoke.mock.calls.find(([method]) => method === "gitStagedCancel"),
+    ).toEqual(["gitStagedCancel", "review", request]);
     view.rerender(toolbar("another"));
     const staged = within(await openStaged(user));
     expect(

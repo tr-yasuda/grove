@@ -70,6 +70,9 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
  CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS file_stage_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS staged_commit_recovery(
+ sid TEXT PRIMARY KEY REFERENCES sessions(id),request TEXT NOT NULL,
+ branch TEXT NOT NULL,head TEXT NOT NULL,tree TEXT NOT NULL,result TEXT);
  CREATE TABLE IF NOT EXISTS replacement_batches(
  key TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id), staging TEXT, staging_name TEXT, stopped TEXT,
  reverse_restore INTEGER NOT NULL DEFAULT 0 CHECK(reverse_restore IN (0,1)));
