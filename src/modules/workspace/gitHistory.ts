@@ -6,6 +6,9 @@ import {
 import {
   commitHistoryChanges,
   listCommitHistory,
+  searchCommitHistory,
+  type CommitHistorySearch,
+  type CommitHistoryCursor,
 } from "../git/commitHistory.ts";
 import type { Store } from "../../store.ts";
 
@@ -37,6 +40,15 @@ export class GitHistoryReads {
     ) =>
       this.read(session, request, (cwd, signal) =>
         listCommitHistory(cwd, selection, path, signal),
+      ),
+    gitCommitHistorySearch: (
+      session: string,
+      criteria: CommitHistorySearch,
+      cursor: CommitHistoryCursor | null,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        searchCommitHistory(cwd, criteria, cursor, signal),
       ),
     gitCommitHistoryChanges: (
       session: string,

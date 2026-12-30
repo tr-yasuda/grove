@@ -71,6 +71,7 @@ export function migrateAndRecover(database: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS sending_notes ON notes(sid) WHERE delivery='sending';
  CREATE INDEX IF NOT EXISTS session_points ON points(sid,time);
  CREATE TABLE IF NOT EXISTS partial_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS file_stage_recovery(sid TEXT PRIMARY KEY REFERENCES sessions,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS staged_commit_recovery(
  sid TEXT PRIMARY KEY REFERENCES sessions(id),request TEXT NOT NULL,
  branch TEXT NOT NULL,head TEXT NOT NULL,tree TEXT NOT NULL,result TEXT);

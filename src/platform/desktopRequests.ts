@@ -989,6 +989,25 @@ const requestSchemas = {
     checkoutPath,
     z.string().regex(/^[a-f0-9]{64}$/),
   ]),
+  fileStagePaths: sessionRequest,
+  fileStagePreview: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["stage", "unstage"]),
+  ]),
+  fileStageApply: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["stage", "unstage"]),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
+  fileStageLast: sessionRequest,
+  fileStageUndoPreview: z.tuple([sessionId, z.uuid()]),
+  fileStageUndo: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([
@@ -1013,6 +1032,23 @@ const requestSchemas = {
     sessionId,
     gitRevisionChoice,
     checkoutPath.nullable(),
+    z.uuid(),
+  ]),
+  gitCommitHistorySearch: z.tuple([
+    sessionId,
+    z.strictObject({
+      tip: gitRevision,
+      path: checkoutPath.nullable(),
+      query: z.string(),
+      author: z.string(),
+    }),
+    z
+      .strictObject({
+        position: z.int().positive(),
+        boundary: gitRevision,
+        prefix: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .nullable(),
     z.uuid(),
   ]),
   gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
