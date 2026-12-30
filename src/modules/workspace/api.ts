@@ -61,6 +61,10 @@ import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
 import { quintJobs } from "../build/quint.ts";
+import {
+  findGradleCatalog,
+  matchesGradleCatalogLocation,
+} from "../gradleCatalog/navigation.ts";
 import { availableWorktreeJobs } from "../build/jobs.ts";
 import {
   verifySarifRevision,
@@ -110,6 +114,7 @@ import type {
   FlywayReviewRequest,
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
+import { springPointcutNavigation } from "../java/springPointcuts/navigation.ts";
 import { springBeanNavigation } from "../java/springBeans/navigation.ts";
 import { MarkupInspections } from "../java/markupInspections.ts";
 import { resolveFaceletsReferences } from "../java/facelets/references.ts";
@@ -199,6 +204,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const servlet = servletNavigation(store, queuedRead);
   const springBeans = springBeanNavigation(store);
   const facelets = new MarkupInspections(store, resolveFaceletsReferences);
+  const springPointcuts = springPointcutNavigation(store);
   const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
@@ -238,6 +244,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   function cancelEditorScans() {
     servlet.cancelAll();
     springBeans.cancelAll();
+    springPointcuts.cancelAll();
     javaHierarchy.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
@@ -256,6 +263,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ...pendingEditorScans,
       servlet.shutdown(),
       springBeans.shutdown(),
+      springPointcuts.shutdown(),
       javaHierarchy.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
@@ -269,6 +277,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const api = {
     diagnose,
     ...springBeans.api,
+    ...springPointcuts.api,
     ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
     faceletsReferences: facelets.inspect,
@@ -534,6 +543,28 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelThymeleafFragment: (id: string, requestId: string) =>
       cancelScan("thymeleaf", id, requestId),
+    gradleCatalog: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+    ) =>
+      queuedRead(id, async (cwd) => {
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        const found = await findGradleCatalog(
+          cwd,
+          id,
+          path,
+          version,
+          line,
+          column,
+        );
+        if (store.get(id).archived)
+          throw Error("アーカイブ済みのセッションです。");
+        return found;
+      }),
     angularRelatedFiles: (
       id: string,
       path: string,
@@ -575,9 +606,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
         const snapshot = location.javaSnapshot;
+        const requiresModuleScope =
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springPointcuts";
         const servletSource = snapshot?.purpose === "servlet";
         if (
-          snapshot?.purpose === "hql" &&
+          requiresModuleScope &&
           (!location.version ||
             !snapshot.directory ||
             snapshot.directory !== mainJavaRoot(snapshot.path) ||
@@ -594,8 +628,9 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         )
           return undefined;
         const needsActiveSession =
-          snapshot?.purpose === "hql" ||
+          requiresModuleScope ||
           snapshot?.purpose === "springBeans" ||
+          !!location.gradleCatalogReference ||
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
           location.jspConfigVersion !== undefined ||
@@ -627,7 +662,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           exactColumn,
         ).catch((error: unknown) => {
           if (
-            (snapshot?.purpose === "hql" ||
+            (requiresModuleScope ||
               snapshot?.purpose === "facelets" ||
               servletSource) &&
             error instanceof Error &&
@@ -638,6 +673,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           throw error;
         });
         signal?.throwIfAborted();
+        if (
+          result &&
+          location.gradleCatalogReference &&
+          !(await matchesGradleCatalogLocation(cwd, location))
+        )
+          return undefined;
         if (result && location.webpackAlias && signal) {
           const { sourceFile, webpackAlias: expected } = location;
           if (!sourceFile) return undefined;

@@ -728,6 +728,11 @@ export function useWorkspace(scratchOpen = false) {
           "検索後に Java ファイルが変わりました。Spring Bean の候補を再検索してください。",
           "Java files changed after the search. Search for Spring bean candidates again.",
         );
+      } else if (location?.javaSnapshot?.purpose === "springPointcuts") {
+        message = tr(
+          "検索後に Java ファイルが変わりました。ポイントカットの宣言を探し直してください。",
+          "Java files changed after the search. Look up the pointcut declaration again.",
+        );
       } else if (location?.javaSnapshot?.purpose === "cdi") {
         message = tr(
           "検索範囲の Java ファイルが変わりました。CDI の注入先を再検索してください。",

@@ -25,6 +25,7 @@ export type JavaSourceSnapshot = {
     | "kafkaTopics"
     | "cdi"
     | "springBeans"
+    | "springPointcuts"
     | "jakartaFind"
     | "hql"
     | "hierarchy"
@@ -247,6 +248,7 @@ export async function verifyJavaSourceSnapshot(
   const recheckScope =
     purpose === "hql" ||
     purpose === "hierarchy" ||
+    purpose === "springPointcuts" ||
     purpose === "servlet" ||
     purpose === "facelets";
   const sessionBound = purpose === "springBeans" || recheckScope;

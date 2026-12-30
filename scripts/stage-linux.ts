@@ -70,6 +70,7 @@ const runtimePackages = new Set([
   "monaco-editor",
   "parse5",
   "slimdom",
+  "smol-toml",
   "tar",
   "yaml",
   "zod",

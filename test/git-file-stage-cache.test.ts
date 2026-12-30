@@ -22,9 +22,11 @@ async function fixture({ onTestFinished }: TestContext) {
   const repo = join(root, "repo");
   mkdirSync(repo);
   vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
+  const filterMarker = join(root, "filter-ran");
+  vi.stubEnv("GROVE_STAGE_CACHE_FILTER_MARKER", filterMarker);
   const app = new Service(join(root, "app.sqlite"), () => {});
   onTestFinished(async () => {
-    const filterRan = existsSync(join(root, "filter-ran"));
+    const filterRan = existsSync(filterMarker);
     vi.restoreAllMocks();
     await app.shutdown();
     app.store.db.close();
@@ -55,7 +57,7 @@ async function fixture({ onTestFinished }: TestContext) {
     cwd,
     "config",
     "filter.sideeffect.clean",
-    "touch " + join(root, "filter-ran") + "; cat",
+    'touch "$GROVE_STAGE_CACHE_FILTER_MARKER"; cat',
   );
   return { app, cwd, id, git };
 }
@@ -83,8 +85,11 @@ test("インデックスと同時刻のファイルは読み直し、Gitのclean
     "index",
   ).trim();
   utimesSync(index, cachedTime, cachedTime);
+  writeFileSync(join(cwd, "changing.txt"), "base\r\n");
   const open = vi.spyOn(worktreeFiles, "openForRead");
-  expect((await app.api.fileStagePaths(id)).unstaged).toEqual([]);
+  expect((await app.api.fileStagePaths(id)).unstaged).toEqual([
+    { path: "changing.txt", status: "modified" },
+  ]);
   expect(open).toHaveBeenCalledWith(join(cwd, "stable.txt"));
 });
 

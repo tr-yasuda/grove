@@ -1,3 +1,4 @@
+import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
@@ -19,6 +20,7 @@ import {
   editor,
   KeyCode,
   KeyMod,
+  Selection,
   Uri,
   type IPosition,
 } from "monaco-editor/editor/editor.api.js";
@@ -38,6 +40,7 @@ import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
+import { useGradleCatalog } from "./GradleCatalog.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import {
   FileAction,
@@ -79,6 +82,7 @@ import {
 } from "./JavaCodePatternPanel.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 import { useKtorHttpDrafts } from "./KtorHttpDrafts.tsx";
+import { useSpringPointcutDeclaration } from "./SpringPointcutDeclaration.tsx";
 import { useSpringBeanCandidates } from "./SpringBeanCandidates.tsx";
 import { useJavaHierarchy } from "./JavaHierarchy.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
@@ -154,7 +158,7 @@ export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
   column?: number;
-  excerpt?: Pick<TextMatch, "before" | "match" | "after">;
+  excerpt?: Pick<TextMatch, "before" | "match" | "after"> & { select?: true };
 };
 
 type VisibleLocationExcerpt = {
@@ -260,6 +264,8 @@ export function FileEditor(props: FileEditorProps) {
   );
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const bufferDirty = useRef(false);
+  const pendingTableCell = useRef(false);
   const [helmReviewOpen, setHelmReviewOpen] = useState(false);
   const helmReviewOpener = useRef<HTMLButtonElement>(null);
   const isHelmChart = path.split("/").at(-1) === "Chart.yaml";
@@ -300,6 +306,11 @@ export function FileEditor(props: FileEditorProps) {
   const isKotlinSource = path.endsWith(".kt");
   const [notebookOpen, setNotebookOpen] = useState(false);
   const isNotebook = /\.ipynb$/i.test(path);
+  const tableFormat = /\.csv$/i.test(path)
+    ? "csv"
+    : /\.tsv$/i.test(path)
+      ? "tsv"
+      : undefined;
   const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
@@ -449,6 +460,14 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
+  const springPointcut = useSpringPointcutDeclaration(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
   const springKafka = useSpringKafkaTopics(
     props.session,
     path,
@@ -497,6 +516,15 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
     after,
+  );
+  const gradleCatalog = useGradleCatalog(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
   );
   const angularRelated = useAngularRelatedFiles(
     props.session,
@@ -720,7 +748,8 @@ export function FileEditor(props: FileEditorProps) {
       if (changed === next) return;
       changed = next;
       setDirty(next);
-      latest.current.onDirty?.(next);
+      bufferDirty.current = next;
+      latest.current.onDirty?.(next || pendingTableCell.current);
     }
 
     function update() {
@@ -1059,7 +1088,23 @@ export function FileEditor(props: FileEditorProps) {
       } else {
         showExcerpt(undefined);
       }
-      pane.setPosition(position);
+      const excerpt = destination.excerpt;
+      const selectedName =
+        excerpt?.select &&
+        !hidden &&
+        model
+          .getLineContent(position.lineNumber)
+          .startsWith(excerpt.match, offset);
+      if (selectedName)
+        pane.setSelection(
+          new Selection(
+            position.lineNumber,
+            position.column + excerpt.match.length,
+            position.lineNumber,
+            position.column,
+          ),
+        );
+      else pane.setPosition(position);
       if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
       else pane.focus();
       const frame = requestAnimationFrame(() => {
@@ -1420,11 +1465,17 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}
               </FileAction>
+              <FileAction terms="ポイントカットの宣言を開く Spring AOP Open pointcut declaration">
+                {springPointcut.toolbar}
+              </FileAction>
               <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
                 {cdi.toolbar}
               </FileAction>
               <FileAction terms="依存の型宣言 Dependency type declaration">
                 {builtInStructure && dependencyTypes.toolbar}
+              </FileAction>
+              <FileAction terms="Gradle カタログを探す Find in Gradle catalog libs.versions.toml">
+                {gradleCatalog.toolbar}
               </FileAction>
               <FileAction terms="Angular の関連ファイル Angular related files">
                 {angularRelated.toolbar}
@@ -1444,6 +1495,29 @@ export function FileEditor(props: FileEditorProps) {
           )}
         </FileActionGroup>
         <FileActionGroup label={tr("編集", "Edit")}>
+          {tableFormat && (
+            <FileAction terms="表で編集 Edit as table CSV TSV">
+              <DelimitedTableAction
+                editing={editing}
+                format={tableFormat}
+                path={path}
+                endings={endings}
+                waiting={
+                  waitingForDraft || !!checkingBookmarks || !!recoveryFailure
+                }
+                readOnly={!editable}
+                dirty={dirty}
+                busy={busy}
+                error={error}
+                currentBase={() => savedText.current === latest.current.after}
+                onPendingCell={(pending) => {
+                  pendingTableCell.current = pending;
+                  latest.current.onDirty?.(bufferDirty.current || pending);
+                }}
+                save={() => save.current()}
+              />
+            </FileAction>
+          )}
           <FileAction
             terms={`文字コード Encoding UTF-8 ${props.encodingChoices?.flatMap(({ names }) => names).join(" ") ?? ""}`}
           >
@@ -2046,6 +2120,7 @@ export function FileEditor(props: FileEditorProps) {
       {ktorHttpDrafts.panel}
       {javaHierarchy.panel}
       {springBeans.panel}
+      {springPointcut.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel
@@ -2062,6 +2137,7 @@ export function FileEditor(props: FileEditorProps) {
       {servlet.panel}
       {facelets.panel}
       {cdi.panel}
+      {gradleCatalog.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
       {jspInclude.panel}

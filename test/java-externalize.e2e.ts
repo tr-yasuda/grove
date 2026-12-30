@@ -156,6 +156,32 @@ test(
           await key.evaluate((element) => document.activeElement === element),
         );
         await key.fill(selectedKey);
+        const shadowingClass = join(
+          session.cwd,
+          "demo/src/main/java/labels.java",
+        );
+        await writeFile(
+          shadowingClass,
+          `public class labels extends java.util.ListResourceBundle {
+  protected Object[][] getContents() { return new Object[][] {{"old", "class"}}; }
+}`,
+          { flag: "wx" },
+        );
+        await preview.click();
+        await dialog
+          .getByRole("alert")
+          .filter({
+            hasText: label(
+              "同じ名前のバンドルクラス",
+              "A bundle class with the same name",
+            ),
+          })
+          .waitFor();
+        assert.equal(await key.inputValue(), selectedKey);
+        assert.equal(await read(bundlePath), properties);
+        assert.equal(await read(javaPath), source);
+        await screenshot("bundle-class");
+        await rm(shadowingClass);
         await preview.click();
         await apply.waitFor();
         await dialog
