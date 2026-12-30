@@ -105,8 +105,13 @@ test.each(["exit", "error", "timeout", "cancel"] as const)(
         source.indexOf("fragment.jspf") + 1,
         caller.signal,
       );
-      const worker = await parsingStarted.promise;
-      const cancellation = Error("利用者が検索を閉じました。");
+      const worker = await Promise.race([
+        parsingStarted.promise,
+        resolving.then((result) => {
+          throw Error(`解析開始前に検索が終了しました（${result.kind}）。`);
+        }),
+      ]);
+      const cancellation = Symbol("利用者が検索を閉じました。");
       if (failure === "exit") worker.emit("exit", 1);
       if (failure === "error") worker.emit("error", Error("解析中のエラー"));
       if (failure === "timeout") deadline.abort();

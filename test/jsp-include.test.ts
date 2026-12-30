@@ -1,11 +1,12 @@
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   fileTextVersion,
   readWorktreeLocation,
 } from "../src/modules/editor/location.ts";
+import * as worktreeFiles from "../src/modules/git/files.ts";
 import { findJspInclude } from "../src/modules/jsp/includeNavigation.ts";
 import { matchesJspConfiguration } from "../src/modules/jsp/webConfigurationFile.ts";
 
@@ -537,18 +538,24 @@ test("画面を閉じた検索はファイルを読み込む前に中止する",
   const controller = new AbortController();
   const cancellation = Error("求められた検索は取り消されました。");
   controller.abort(cancellation);
-  await expect(
-    findJspInclude(checkout, standardSourcePath, "", 1, 1, controller.signal),
-  ).rejects.toBe(cancellation);
+  const read = vi.spyOn(worktreeFiles, "read");
+  try {
+    await expect(
+      findJspInclude(checkout, standardSourcePath, "", 1, 1, controller.signal),
+    ).rejects.toBe(cancellation);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test("エディターの位置が本文の行や列を越えると移動先を返さない", async () => {
-  const source = '<%@ include file="/WEB-INF/parts/banner.jspf" %>';
+  const source = '先頭行\n<%@ include file="/WEB-INF/parts/banner.jspf" %>';
   await create(standardSourcePath, source);
   await create(fragmentPath, fragment);
   for (const [line, column] of [
-    [2, 1],
-    [1, source.length + 2],
+    [3, 1],
+    [1, source.indexOf("banner.jspf") + 1],
   ]) {
     await expect(
       findJspInclude(
