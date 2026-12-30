@@ -86,6 +86,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -397,4 +398,28 @@ test("ルート、重複、未解決、JSP と、不正な宣言の理由を区�
     expect(panel.getByText(message, { exact: true })).toBeTruthy();
   }
   expect(panel.queryByRole("button", { name: /Java ソース候補/ })).toBeNull();
+});
+
+test("web.xml を開いたままにすると XML の修正に応じて診断が消える", async () => {
+  vi.stubGlobal("grove", { invoke: async () => ({ tabSize: 2 }) });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => {
+    mount(undefined, path, "<web-app></other>");
+  });
+  const model = editor
+    .getModels()
+    .find((model) => model.getValue() === "<web-app></other>")!;
+  const diagnostics = () =>
+    editor.getModelMarkers({ resource: model.uri, owner: "grove" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(diagnostics()).toMatchObject([
+    { startLineNumber: 1, message: expect.stringContaining("web-app") },
+  ]);
+  act(() => model.setValue(source));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(diagnostics()).toEqual([]);
 });
