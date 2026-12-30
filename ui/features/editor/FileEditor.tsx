@@ -38,6 +38,7 @@ import { flushSync } from "react-dom";
 import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
+import { useGradleCatalog } from "./GradleCatalog.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import {
   FileAction,
@@ -68,7 +69,6 @@ import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
-import { useGradleCatalog } from "./GradleCatalog.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useCustomMediaNavigation } from "./CustomMediaNavigation.tsx";
