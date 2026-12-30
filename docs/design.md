@@ -492,6 +492,8 @@ Spring MVC、OpenFeign、Jakarta REST、Micronaut の解析は合計2件まで�
 
 検索後に第三の Java ファイルが増えると、既存候補の行や本文は変わらなくても候補集合が変わります。移動時は作業ツリーの所有権と、検索元・移動先を含む同じルートのファイル一覧と本文の版を確かめます。エディターのモデルまたは版が変わったときは、検索と移動を取り消します。作業ツリーの先行操作を待っている検索を取り消した場合は、解析枠と終了待ちを解除します。取得済みの読み取りや `javac` の終了は待ちます。一つのソースに多数の候補がある場合も、位置の計算はソースごとに本文を一度読み、一定間隔で中止を確認します。検索結果は画面を閉じると破棄され、旧版への切り替えにデータの移行は不要です。
 
+`@PreAuthorize` と `@PostAuthorize` でも同じ操作を使います。別の操作を追加すると、注入点と SpEL のどちらでも宣言候補を開くために入口を選ぶ必要があります。Grove は javac が Spring Security の注釈と照合した文字列の中から、カーソル位置の Bean 参照を読み取ります。例えば式が `hasAuthority('tag@audit') and @audit.canRead()` の場合、引用された文字列の `@audit` を参照として扱うと誤った移動が起きます。引用符の内外と Java の字句変換前後の位置を照合し、後者の参照からだけ候補を調べます。Bean 名と別名が一致する保存済みの宣言をすべて表示し、移動時の版の確認と取り消しは注入点の処理を共用します。[SpEL の Bean 参照](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html)
+
 ## Spring Kafka のトピック名と移動先を照合する
 
 同名の `send` や `KafkaListener` を文字列で検索すると、別ライブラリーや作業ツリー内の宣言が候補に混ざります。保存済みの Java ソースをソースルートごとに集め、組み込みの Spring Kafka API シグネチャと一緒に隔離した JVM の `JavacTask.parse()` と `analyze()` に渡します。注釈処理を無効にし、プロジェクトのクラスパスは空にします。コンパイラーが組み込みの表現に解決できた要素を採用し、トピック名はソースに直接書いた文字列から取得します。`KafkaTemplate` の公開スーパータイプも解析に使います。例えば `send(String, EventListener)` を持つサブクラスを第2引数に渡すと、そのオーバーロードが呼ばれる場合があります。組み込みのシグネチャは Spring Kafka 3.3.10 と 4.2.1 の公開 JAR と照合しています。各プロジェクトの依存版、コンパイル全体の成否、実行時の構成や配送状況は候補から判断できません。
@@ -521,6 +523,14 @@ FXML の参照一覧は、エディターに表示中の本文を XML として�
 開いている本文から `web-app` 直下の `servlet-mapping` と `servlet` を読み、同じ名前空間の要素を照合します。テキストの先頭と末尾にある XML 空白を取り除き、内部の空白と宣言順を保ちます。`/` と空文字は別のパターンとして扱います。成果物のデプロイを使う案では WAR とコンテナーが必要になるため、マッピング一覧はこの記述子に書かれた内容を表示します。DOCTYPE を含む文書は解析を止め、XML スキーマや外部エンティティーを取得しません。 [Jakarta Servlet 6.0 §12.2](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html#specification-of-mappings) · [§14.2](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html#rules-for-processing-the-deployment-descriptor)
 
 Java の候補を探すときは、保存済みの標準配置の記述子に対応するモジュールの `src/main/java` を取得し、既存の隔離された Java 解析で `JavacTask.parse()` を使います。例えば候補の表示後、同じモジュールに同じバイナリー名の候補を追加した場合は、XML と既存の Java の行が同じでも参照先を一意に確認できません。Java の候補を開く時点で、セッション、Java ファイルの集合と保存版、記述子の版を確認し、合わなければ開いているファイルを保ちます。結果は画面だけに保持するため、以前の Grove に戻すときにデータ移行は不要です。 [JDK の JavacTask API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html)
+
+## Facelets の値式から Java の宣言を開くときの照合
+
+XHTML は現在のエディター本文を名前空間付き XML として読む。単純な `<!DOCTYPE html>` を許可し、外部 DTD と内部サブセットは XML 解析の前に拒否する。`jakarta.faces.html` の値式を見つけたときは、同じモジュールの Java ソースと `jakarta.inject.Named` の注釈型を JavacTask に渡す。アノテーション処理を無効にし、空のクラスパスとソースパスで名前、公開メソッドの型、宣言位置を調べる。Facelets のデプロイと ELResolver の評価を使うと、移動先を調べるためにアプリケーションを実行してしまう。表示する宣言はソースから確かめた候補であり、実行時の解決結果はアプリケーション側で決まる。 [Jakarta Faces の評価コンテキスト](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html)
+
+式の外側に空白があると Jakarta EL はリテラルを含む複合式として扱います。入力欄で書き込める単一の値式を判定するため、XML から読んだ属性値全体で照合します。また `ui:composition` がある場合はその内側を対象とし、タグが公開する同名の変数は Bean とは照合しません。同じ式が多数並ぶと Java の宣言は式ごとに展開されるため、宣言数と宣言データの量を IPC に返す前に制限します。上限を超えた場合は一覧の作成を打ち切り、候補が多すぎる状態を表示します。XHTML の要素は明示的なスタックでたどり、256 階層を超えたときは入れ子の深さを案内します。 [Jakarta EL の式](https://jakarta.ee/specifications/expression-language/6.0/jakarta-expression-language-spec-6.0.html) [Facelets の composition](https://jakarta.ee/specifications/faces/4.1/vdldoc/ui/composition.html)
+
+例えば検索後に外部エディターで同名の Bean を追加すると、選んだ宣言先の Java ファイル自体が同じでも候補の前提が変わる。移動時にセッションと同じモジュールの Java ソース集合、元の XHTML、移動先の Java の版を確認し、一致しない場合は XHTML に留まる。未保存の編集とモデルの入れ替わりはエディターの移動保護で扱う。検索結果は画面に保持し、既存データの移行は発生しない。
 
 ## 名前付き HQL から Java の宣言を開く
 

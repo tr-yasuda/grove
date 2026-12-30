@@ -459,6 +459,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     fxmlReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
     cancelFxmlReferences: [sessionId, "invalid"],
     cancelServletMappings: [sessionId, "invalid"],
+    faceletsReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
+    cancelFaceletsReferences: [sessionId, "invalid"],
     searchJpaRepositoryProperties: [
       sessionId,
       crypto.randomUUID(),
