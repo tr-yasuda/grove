@@ -4,6 +4,32 @@ import {
   typescriptDefaults,
 } from "monaco-editor/languages/features/typescript/register.js";
 import { vi } from "vitest";
+import type {
+  ValidationRequest,
+  ValidationResult,
+} from "../ui/features/editor/validate.worker.ts";
+
+// jsdom には Web Worker がない。診断はブラウザーと同じパーサーで生成する。
+vi.mock("../ui/features/editor/validate.worker.ts?worker", async () => {
+  const { checkDocument } = await import("../ui/features/editor/validate.ts");
+  return {
+    default: class {
+      onmessage?: (event: MessageEvent<ValidationResult>) => void;
+      postMessage({ version, path, text }: ValidationRequest) {
+        queueMicrotask(() => {
+          this.onmessage?.(
+            new MessageEvent("message", {
+              data: { version, issues: checkDocument(path, text) },
+            }),
+          );
+        });
+      }
+      terminate() {
+        delete this.onmessage;
+      }
+    },
+  };
+});
 
 // Worker の診断と復旧は typescriptDiagnostics.test.ts と実ブラウザーで検査する。
 vi.mock(
