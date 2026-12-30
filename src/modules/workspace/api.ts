@@ -1,3 +1,4 @@
+import { localWorkItemsApi } from "../localWorkItems/api.ts";
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
 import { searchThymeleafFragment } from "../thymeleaf/fragmentTask.ts";
@@ -307,6 +308,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...partialApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReview.api,
+    ...localWorkItemsApi(store, queuedRead, hasCheckpoint),
     ...kustomize.api,
     compareFlywayMigrations: (
       id: string,

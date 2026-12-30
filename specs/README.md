@@ -165,6 +165,7 @@ pnpm exec quint repl -q --backend=typescript -r specs/Sessions.qnt::Sessions 'ch
 
 ## レビュー、検証履歴、作業ツリー
 
+- [LocalWorkItems](LocalWorkItems.qnt) は作業項目の作成、差分の追加、完了、再開と再送で到達する11状態を探索する。保存の途中失敗と応答消失を含む3本の履歴を [SQLite に再生](localWorkItems.ts) し、作業項目と受付記録を別々に確定する誤りや、再送で完了状態が戻る誤りを検出する。
 - [ReviewProgress](ReviewProgress.qnt) の確認状態6組と引き継ぎ32組を実装に照合。別版を確認済みとする誤りと送達不明の指摘を再利用する誤りを検出する。
 - [JobResults](JobResults.qnt) は実行前の版、観測した版、失敗と位置の有無の24組を照合。現在の版へ誤って移動する反例も確認する。履歴からの再実行ではセッション、保存済みタスクキー、確認したキー、実行可否を照合し、受付の16組を [jobResults.ts](jobResults.ts) から再生する。同じ試験で Gradle のタスク指定と依存関係にそれぞれ7通りの操作列を再生し、別の種類の確認を使えないことを確かめる。
 - [CompareJobs](CompareJobs.qnt) の起動経路は、確認した版の開始時と起動直前の一致、所有権、作業ディレクトリ、中断、新たに検出したタスクキーを [compareJobs.ts](compareJobs.ts) で検査する。開始時の版とタスクキーの組み合わせを加えたため、起動の照合は16組から64組、比較の受付・結果保存を含む照合は43組から91組になった。PNG の明示指定、開始前の不在、初回の終了状態、作業先、PNG の妥当性、保持上限の192組と初回固定の故障検査2組を加え、285組を照合する。
