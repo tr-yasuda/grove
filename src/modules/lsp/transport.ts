@@ -26,9 +26,12 @@ const serverMessage = z.object({
 export class RpcFailure extends Error {
   readonly reason: "protocol" | "ended" | "timeout" | "request";
 
-  constructor(reason: RpcFailure["reason"]) {
+  readonly code?: number;
+
+  constructor(reason: RpcFailure["reason"], code?: number) {
     super(reason);
     this.reason = reason;
+    this.code = code;
   }
 }
 
@@ -121,7 +124,9 @@ export class StdioLanguageServer {
               throw new RpcFailure("protocol");
             if (typeof message.id !== "number") return;
             this.pending.get(message.id)?.(
-              message.error ? new RpcFailure("request") : undefined,
+              message.error
+                ? new RpcFailure("request", message.error.code)
+                : undefined,
               message.result,
             );
           }

@@ -250,7 +250,7 @@ test(
         const { editor, opener, panel, expected } = await openDraft(page, "ja");
         assert.deepEqual(received, []);
         await panel.getByRole("button", { name: "下書きをコピー" }).click();
-        const status = panel.getByRole("status");
+        const status = panel.getByRole("status").filter({ hasText: /\S/ });
         await status.waitFor();
         const modifier = process.platform === "darwin" ? "Meta" : "Control";
         if ((await status.innerText()).includes("選択"))

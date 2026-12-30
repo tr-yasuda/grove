@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
+import { CopyTextAction } from "../../shared/CopyTextAction.tsx";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 
@@ -26,22 +27,8 @@ export function TranslationKeyTemplate({
   translationKey: string;
   openLocale?: { name: string; open: () => void };
 }) {
-  const [feedback, setFeedback] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const template = propertyKeyTemplate(translationKey);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(template);
-      setFeedback(tr("キーをコピーしました。", "Copied the key."));
-    } catch {
-      input.current?.focus();
-      input.current?.select();
-      setFeedback(
-        tr("選択したキーをコピーしてください。", "Copy the selected key."),
-      );
-    }
-  }
 
   return (
     <div className="flex flex-wrap items-end gap-2 text-xs">
@@ -54,13 +41,16 @@ export function TranslationKeyTemplate({
           readOnly
         />
       </label>
-      <button
-        type="button"
+      <CopyTextAction
+        key={template}
         className={editorAction}
-        onClick={() => void copy()}
-      >
-        {tr("キーをコピー", "Copy key")}
-      </button>
+        text={template}
+        field={input}
+        copyLabel={tr("キーをコピー", "Copy key")}
+        selectLabel={tr("キーを選択", "Select key")}
+        copiedMessage={tr("キーをコピーしました。", "Copied the key.")}
+        selectedMessage={tr("キーを選択しました。", "Key selected.")}
+      />
       {openLocale && (
         <button
           type="button"
@@ -70,7 +60,6 @@ export function TranslationKeyTemplate({
           {tr(`${openLocale.name} を開く`, `Open ${openLocale.name}`)}
         </button>
       )}
-      {feedback && <output className="text-grove-dim">{feedback}</output>}
     </div>
   );
 }
