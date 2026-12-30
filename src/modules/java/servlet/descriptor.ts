@@ -1,4 +1,5 @@
 import { parseXmlDocument, type Element } from "slimdom";
+import { qualifiedJavaName } from "../qualifiedJavaName.ts";
 
 export const MAX_WEB_XML_BYTES = 512 * 1024;
 const MAX_SERVLET_MAPPINGS = 512;
@@ -9,11 +10,6 @@ const webAppNamespaces = new Set([
   "http://xmlns.jcp.org/xml/ns/javaee",
   "https://jakarta.ee/xml/ns/jakartaee",
 ]);
-const javaIdentifier = String.raw`[$_\p{ID_Start}\p{Sc}\p{Pc}][$\p{ID_Continue}\p{Sc}\p{Pc}]*`;
-const binaryClassName = new RegExp(
-  `^${javaIdentifier}(?:\\.${javaIdentifier})*$`,
-  "u",
-);
 
 export type XmlPosition = { line: number; column: number };
 type XmlValue = XmlPosition & { value: string };
@@ -219,7 +215,7 @@ function readServletTarget(
   if (servletClass) {
     const value = descriptorValue(servletClass) ?? "";
     return {
-      kind: binaryClassName.test(value) ? "class" : "invalidClass",
+      kind: qualifiedJavaName.test(value) ? "class" : "invalidClass",
       entry: entry(servletClass, value),
     };
   }

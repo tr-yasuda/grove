@@ -1,3 +1,4 @@
+import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
 import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
 import {
   servletDescriptorPath,
@@ -756,7 +757,16 @@ const requestSchemas = {
     z.int().positive(),
     z.uuid(),
   ]),
+  jspBean: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+    z.uuid(),
+  ]),
   cancelJspInclude: z.tuple([sessionId, z.uuid()]),
+  cancelJspBean: z.tuple([sessionId, z.uuid()]),
   thymeleafFragment: z.tuple([
     sessionId,
     checkoutPath,
@@ -815,6 +825,7 @@ const requestSchemas = {
                 "hierarchy",
                 "hql",
                 "servlet",
+                "jspBean",
                 "facelets",
               ])
               .optional(),
@@ -822,7 +833,9 @@ const requestSchemas = {
           .refine(({ path, purpose }) =>
             purpose === "servlet"
               ? !!servletJavaDirectory(path)
-              : /\.java$/i.test(path),
+              : purpose === "jspBean"
+                ? !!jspJavaDirectory(path)
+                : /\.java$/i.test(path),
           )
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
@@ -860,6 +873,16 @@ const requestSchemas = {
             !!javaSnapshot.directory &&
             javaSnapshot.directory ===
               servletJavaDirectory(javaSnapshot.path) &&
+            javaSnapshot.directory === mainJavaRoot(path)),
+      )
+      .refine(
+        ({ version, path, sourceFile, javaSnapshot, jspConfigVersion }) =>
+          javaSnapshot?.purpose !== "jspBean" ||
+          (!!version &&
+            jspConfigVersion !== undefined &&
+            sourceFile?.path === javaSnapshot.path &&
+            !!javaSnapshot.directory &&
+            javaSnapshot.directory === jspJavaDirectory(javaSnapshot.path) &&
             javaSnapshot.directory === mainJavaRoot(path)),
       ),
     z.literal(true).optional(),

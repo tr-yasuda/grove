@@ -33,13 +33,13 @@ test.each([
   {
     path: "src/main/webapp/page.jsp",
     source: '<%@ include file="header.jspf" %>',
-    expected: { kind: "found", value: "header.jspf" },
+    expected: { kind: "found", value: "header.jspf", attribute: "file" },
   },
   {
     path: "src/main/webapp/page.jspx",
     source:
       '<x:directive.include xmlns:x="http://java.sun.com/JSP/Page" file="header.jspf">\n</x:directive.include>',
-    expected: { kind: "found", value: "header.jspf" },
+    expected: { kind: "found", value: "header.jspf", attribute: "file" },
   },
   {
     path: "src/main/webapp/page.jspx",
@@ -56,7 +56,7 @@ test.each([
     request = { path, source, cursor: source.indexOf("header.jspf") };
     try {
       const result = once(client, "message");
-      await import("./includeDirectiveWorker.ts");
+      await import("./referenceWorker.ts");
       await expect(result).resolves.toEqual([expected]);
     } finally {
       client.close();
@@ -68,7 +68,7 @@ test.each([
 test("JSP 解析のエントリーポイントを Worker の外から実行すると拒否する", async () => {
   vi.resetModules();
   workerPort = undefined;
-  await expect(import("./includeDirectiveWorker.ts")).rejects.toThrow(
+  await expect(import("./referenceWorker.ts")).rejects.toThrow(
     "JSP の構文は Worker で調べてください。",
   );
 });
