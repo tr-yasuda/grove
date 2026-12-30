@@ -1,3 +1,4 @@
+import type { RunPanelSelection } from "../runningPrograms/runPanelFocus.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { JavaBinaryPreview } from "../javaBinary/JavaBinaryPreview.tsx";
@@ -33,11 +34,13 @@ export function EditorCanvas({
   split,
   gradleRevision = 0,
   claimOpenFocus,
+  runSelection,
 }: {
   canvas: Canvas;
   split: boolean;
   gradleRevision?: number;
   claimOpenFocus?: () => boolean;
+  runSelection?: RunPanelSelection;
 }) {
   const {
     id,
@@ -84,11 +87,14 @@ export function EditorCanvas({
   }, [warning, reopenAttempt]);
   const [structureTreeOpen, setStructureTreeOpen] = useState(false);
   const [javaRunRevision, refreshJavaRun] = useState(0);
+  const runner = runSelection?.program.runner;
+  const javaSelected = runner === "java" || runner === "gradle";
   const javaRunPanel = id && (
     <JavaRunPanel
       key={`java:${id}`}
       session={id}
       revision={javaRunRevision + gradleRevision}
+      selection={javaSelected ? runSelection : undefined}
       openLocation={(location, signal) =>
         canvas.openWorktreeLocation(location, undefined, signal)
       }
@@ -103,6 +109,7 @@ export function EditorCanvas({
       key={id}
       session={id}
       launch={nodeLaunch?.session === id ? nodeLaunch : undefined}
+      selection={javaSelected ? undefined : runSelection}
       openLocation={(location, signal) =>
         canvas.openWorktreeLocation(location, undefined, signal)
       }

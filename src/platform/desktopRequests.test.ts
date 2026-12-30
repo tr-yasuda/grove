@@ -192,6 +192,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     cancelNodeRunPreview: [sessionId, "bad"],
     startNodeRun: [sessionId, "bad"],
+    runningPrograms: [sessionId],
+    isRunningProgram: [sessionId, "bad"],
     nodeRunState: [""],
     moveNodeRun: [sessionId, "bad", "bad", "evaluate"],
     inspectNodeFrame: [sessionId, "bad", "bad", -1],

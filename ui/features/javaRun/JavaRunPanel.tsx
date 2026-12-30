@@ -1,4 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RunPanelReply,
+  type RunPanelSelection,
+  useRunPanelFocus,
+} from "../runningPrograms/runPanelFocus.ts";
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { WorktreeLocation } from "../../../src/modules/editor/location.ts";
 import type {
   JavaMove,
@@ -51,14 +56,18 @@ export function JavaRunPanel({
   session,
   revision,
   openLocation,
+  selection,
 }: {
   session: string;
   revision: number;
   openLocation: OpenLocation;
+  selection?: RunPanelSelection;
 }) {
   const [run, setRun] = useState<JavaRunState>();
   const [dismissed, setDismissed] = useState<string>();
   const [readingFailed, setReadingFailed] = useState(false);
+  const [focusReply, setFocusReply] = useState<RunPanelReply>();
+  const panel = useRunPanelFocus(selection, focusReply);
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
@@ -67,11 +76,14 @@ export function JavaRunPanel({
         const result = await call("javaRunState", session);
         if (!active) return;
         setRun(result);
+        if (selection)
+          setFocusReply({ selection, runId: result?.id, phase: result?.phase });
         setReadingFailed(false);
         if (!result || result.phase === "finished") return;
       } catch {
         if (!active) return;
         setReadingFailed(true);
+        if (selection) setFocusReply({ selection, failed: true });
       }
       timer = window.setTimeout(read, REFRESH_MS);
     }
@@ -80,13 +92,13 @@ export function JavaRunPanel({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [session, revision]);
+  }, [session, revision, selection]);
 
   if (!run || run.id === dismissed) return null;
   return (
     <JavaRunDetails
       key={run.id}
-      {...{ session, run, readingFailed, openLocation }}
+      {...{ session, run, readingFailed, openLocation, panel }}
       close={() => setDismissed(run.id)}
     />
   );
@@ -97,12 +109,14 @@ function JavaRunDetails({
   run,
   readingFailed,
   openLocation,
+  panel,
   close,
 }: {
   session: string;
   run: JavaRunState;
   readingFailed: boolean;
   openLocation: OpenLocation;
+  panel: Ref<HTMLElement>;
   close: () => void;
 }) {
   const [stopFailed, setStopFailed] = useState(false);
@@ -143,6 +157,8 @@ function JavaRunDetails({
   }
   return (
     <section
+      ref={panel}
+      tabIndex={-1}
       aria-label={tr("Java の実行", "Java run")}
       className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs whitespace-normal"
     >

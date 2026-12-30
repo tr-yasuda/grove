@@ -32,6 +32,7 @@ export {
   MdKeyboardReturn as CornerDownLeft,
   MdFolder as Folder,
   MdPlayArrow as Run,
+  MdOutlineBugReport as Debug,
   MdHistory as History,
   MdBookmarkBorder as Bookmark,
   MdBookmark as BookmarkFilled,

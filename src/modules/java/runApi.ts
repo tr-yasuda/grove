@@ -8,6 +8,7 @@ import { readGradleDebugTarget } from "./gradleDebugTarget.ts";
 import { rm } from "node:fs/promises";
 import { withSnapshot } from "../../git.ts";
 import type { Store } from "../../store.ts";
+import type { RunningProgramDetails } from "../runningPrograms/summary.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
@@ -421,6 +422,20 @@ export class JavaRuns {
       if (this.requests.get(id) === request) this.requests.delete(id);
       return { kind: "changed" };
     }
+  }
+
+  runningProgram(id: string): RunningProgramDetails | undefined {
+    const run = this.runs.get(id)?.state;
+    if (!run || run.phase === "finished") return;
+    const { id: executionId, mode, path, phase, gradle } = run;
+    return {
+      executionId,
+      runner: gradle ? "gradle" : "java",
+      mode,
+      path,
+      phase,
+      ...(gradle && { gradle: { task: gradle.task, test: gradle.test } }),
+    };
   }
 
   readonly api = {

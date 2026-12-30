@@ -377,6 +377,8 @@ const requestSchemas = {
   prepareGroovyRun: z.tuple([sessionId, checkoutPath, scriptRunOptions]),
   cancelNodeRunPreview: z.tuple([sessionId, z.uuid()]),
   startNodeRun: z.tuple([sessionId, z.uuid()]),
+  runningPrograms: z.tuple([]),
+  isRunningProgram: z.tuple([sessionId, z.uuid()]),
   nodeRunState: sessionRequest,
   moveNodeRun: z.tuple([sessionId, z.uuid(), z.uuid(), nodeDebugMove]),
   inspectNodeFrame: z.tuple([

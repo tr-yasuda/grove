@@ -3,10 +3,12 @@ export const reviewPractice = "Practice reviewing changes";
 export const createSpringProject = "Create with Spring Initializr";
 export const createFlywaySql = "Create Flyway SQL";
 export const nearbyFiles = "Open nearby files";
+export const runningProgramsCommand = "Run and debug";
 export const scratchNotes = "Scratch notes";
 
 export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
+  [runningProgramsCommand]: "",
   "Spring cron preview": "",
   [createFlywaySql]: "",
   [createSpringProject]: "",

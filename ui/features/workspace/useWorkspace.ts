@@ -1,3 +1,8 @@
+import type { RunningProgram } from "../../../src/modules/runningPrograms/summary.ts";
+import {
+  runChanged,
+  runUnavailable,
+} from "../runningPrograms/runPanelFocus.ts";
 import type {
   BookmarkSavePreparation,
   EditorLocation,
@@ -552,6 +557,46 @@ export function useWorkspace(scratchOpen = false) {
       dir,
     ],
   );
+
+  async function openRunningProgram(
+    { sessionId, executionId }: RunningProgram,
+    report: (message: string) => void,
+  ) {
+    const switching = sessionId !== id;
+    function canSwitch() {
+      if (!switching) return true;
+      if (saving.current) {
+        report(saveInProgress);
+        return false;
+      }
+      if (!dirty.current) return true;
+      report(
+        tr(
+          "未保存の変更を保存してから、別の作業先の実行を選んでください。",
+          "Save your changes before opening a run in another worktree.",
+        ),
+      );
+      return false;
+    }
+    if (!canSwitch()) return false;
+    const request = ++pendingLocation.current;
+    let stillRunning;
+    try {
+      stillRunning = await call("isRunningProgram", sessionId, executionId);
+    } catch {
+      if (request === pendingLocation.current) report(runUnavailable);
+      return false;
+    }
+    if (request !== pendingLocation.current) return false;
+    if (!stillRunning) {
+      report(runChanged);
+      return false;
+    }
+    if (!canSwitch()) return false;
+    if (switching) navigate(sessionId);
+    else showModal("");
+    return true;
+  }
 
   const pendingLocationRecords = useRef(new Map<string, Promise<void>>());
   const focusEditor = useRef<(() => void) | null>(null);
@@ -1118,6 +1163,7 @@ export function useWorkspace(scratchOpen = false) {
     openView,
     lineBookmarks: { ...lineBookmarks, open: openLineBookmark },
     openWorktreeLocation,
+    openRunningProgram,
     files,
     recentFiles,
     recentLocations,

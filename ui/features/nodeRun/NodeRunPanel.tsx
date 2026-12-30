@@ -11,6 +11,11 @@ import { editorAction } from "../editor/editorStyles.ts";
 import { nodeRunMessage } from "./messages.ts";
 import { NodeRunVariables } from "./NodeRunVariables.tsx";
 import { NodeCpuProfilePanel } from "./NodeCpuProfilePanel.tsx";
+import {
+  type RunPanelReply,
+  type RunPanelSelection,
+  useRunPanelFocus,
+} from "../runningPrograms/runPanelFocus.ts";
 
 const runSectionNames: Record<ScriptRunner, readonly [string, string]> = {
   node: ["Node.js の実行", "Node.js run"],
@@ -71,10 +76,12 @@ export function NodeRunPanel({
   session,
   launch,
   openLocation,
+  selection,
 }: {
   session: string;
   launch?: { started?: NodeRunState };
   openLocation: OpenLocation;
+  selection?: RunPanelSelection;
 }) {
   const [received, setReceived] = useState<{
     launch: typeof launch;
@@ -89,6 +96,8 @@ export function NodeRunPanel({
   }>();
   const [moving, setMoving] = useState<string>();
   const [readingFailed, setReadingFailed] = useState(false);
+  const [focusReply, setFocusReply] = useState<RunPanelReply>();
+  const panel = useRunPanelFocus(selection, focusReply);
   const latest = useRef<NodeRunState | undefined>(undefined);
   useLayoutEffect(() => {
     latest.current = state;
@@ -104,11 +113,14 @@ export function NodeRunPanel({
         const run = await call("nodeRunState", session);
         if (!active) return;
         setReceived({ launch, run });
+        if (selection)
+          setFocusReply({ selection, runId: run?.id, phase: run?.phase });
         setReadingFailed(false);
         if (!run || run.phase === "finished") return;
       } catch {
         if (!active) return;
         setReadingFailed(true);
+        if (selection) setFocusReply({ selection, failed: true });
       }
       poll = window.setTimeout(refresh, REFRESH_MS);
     }
@@ -117,7 +129,7 @@ export function NodeRunPanel({
       active = false;
       window.clearTimeout(poll);
     };
-  }, [session, launch]);
+  }, [session, launch, selection]);
 
   if (!state || dismissed === state.id) return null;
   const run = state;
@@ -180,6 +192,8 @@ export function NodeRunPanel({
         : "node";
   return (
     <section
+      ref={panel}
+      tabIndex={-1}
       aria-label={tr(...runSectionNames[runner])}
       className="@container min-h-0 overflow-auto border-t border-grove-line bg-[#141b18] text-xs"
     >

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Store } from "../../store.ts";
+import type { RunningProgramDetails } from "../runningPrograms/summary.ts";
 import { withWorktreeLock } from "../git/serialize.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
@@ -52,6 +53,7 @@ type Preparation = { approval?: Approval };
 
 type Run = {
   session: string;
+  runner: ScriptRunner;
   state: NodeRunState;
   process?: ReturnType<typeof spawnScript>;
   completion?: Promise<void>;
@@ -76,6 +78,14 @@ export class NodeRuns {
 
   get active() {
     return [...this.runs.keys()].some((id) => this.busy(id));
+  }
+
+  runningProgram(id: string): RunningProgramDetails | undefined {
+    const run = this.runs.get(id);
+    if (!run || run.state.phase === "idle" || run.state.phase === "finished")
+      return;
+    const { id: executionId, mode, path, phase } = run.state;
+    return { executionId, runner: run.runner, mode, path, phase };
   }
 
   forgetApproval(id: string) {
@@ -424,6 +434,7 @@ export class NodeRuns {
       if (this.hasOtherExecution(id) || this.busy(id)) return { kind: "busy" };
       const run: Run = {
         session: id,
+        runner: approval.runner,
         state: {
           id: randomUUID(),
           path: approval.preview.path,

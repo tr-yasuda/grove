@@ -38,6 +38,7 @@ import { JavaStructureChecks } from "./modules/java/javaStructureChecks.ts";
 import { JavaHttpChecks } from "./modules/java/javaHttpChecks.ts";
 import { SpringKafkaTopics } from "./modules/java/springKafkaTopics.ts";
 import { NodeRuns } from "./modules/nodeRun/api.ts";
+import type { RunningProgram } from "./modules/runningPrograms/summary.ts";
 import { EslintChecks } from "./modules/editor/eslint.ts";
 import { JshintChecks } from "./modules/editor/jshint.ts";
 import { StylelintChecks } from "./modules/editor/stylelint.ts";
@@ -372,6 +373,10 @@ export class Service {
     const origin = forkOrigin(this.store, id);
     return origin ? { origin } : {};
   }
+  private runningProgram(id: string) {
+    return this.nodeRuns.runningProgram(id) ?? this.javaRuns.runningProgram(id);
+  }
+
   private compose() {
     const delivery = new GitHubDelivery(this.store.db);
     const run = (...args: Parameters<typeof this.turns.api.run>) => {
@@ -523,6 +528,28 @@ export class Service {
           this.turns.hasPendingOutcome(id),
         () => this.turns.isClosing,
       ),
+      runningPrograms: (): RunningProgram[] => {
+        const runningPrograms: RunningProgram[] = [];
+        for (const { id, name, cwd, archived } of this.store.list()) {
+          if (archived) continue;
+          const program = this.runningProgram(id);
+          if (program)
+            runningPrograms.push({
+              ...program,
+              sessionId: id,
+              sessionName: name,
+              worktree: cwd,
+            });
+        }
+        return runningPrograms;
+      },
+      isRunningProgram: (sessionId: string, executionId: string) => {
+        const program = this.runningProgram(sessionId);
+        return (
+          program?.executionId === executionId &&
+          !this.store.get(sessionId).archived
+        );
+      },
       list: () => {
         const linked = links(this.store.db);
         return this.store.list().map((row) => {

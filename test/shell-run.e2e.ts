@@ -201,6 +201,24 @@ test("保存済みのシェルスクリプトを確認して実行し、失敗�
       await confirm(["wait", ""]);
       await start.click();
       await stdout.getByText("args <wait><>", { exact: true }).waitFor();
+      const runningProgramsTitle = text("実行とデバッグ", "Run and debug");
+      await page
+        .getByRole("button", { name: runningProgramsTitle, exact: true })
+        .click();
+      const runningPrograms = page.getByRole("dialog", {
+        name: runningProgramsTitle,
+      });
+      const currentRun = runningPrograms.getByRole("button").filter({
+        hasText: path,
+      });
+      await currentRun.getByText(session.cwd, { exact: true }).waitFor();
+      await currentRun
+        .getByText(text("実行中", "Running"), { exact: true })
+        .waitFor();
+      assert((await currentRun.innerText()).includes(text("シェル", "Shell")));
+      await currentRun.press("Enter");
+      await runningPrograms.waitFor({ state: "hidden" });
+      await panel.and(page.locator(":focus")).waitFor();
       const pid = Number(await readFile(join(session.cwd, "run-pid"), "utf8"));
       assert(pid > 1);
       const kill = process.kill;
