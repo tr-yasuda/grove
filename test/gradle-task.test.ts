@@ -303,6 +303,13 @@ gradle.projectsEvaluated {
       events().findLast(({ jobResult }) => jobResult)?.jobResult?.state,
       "failed",
     );
+    assert.match(
+      events()
+        .filter(({ kind }) => kind === "output")
+        .map(({ text }) => text)
+        .join("\n"),
+      /The Gradle execution plan does not select the approved task :verifyRules/u,
+    );
   },
 );
 
@@ -394,6 +401,13 @@ tasks.register('replacement') {
     assert.equal(
       events().findLast(({ jobResult }) => jobResult)?.jobResult?.state,
       "failed",
+    );
+    assert.match(
+      events()
+        .filter(({ kind }) => kind === "output")
+        .map(({ text }) => text)
+        .join("\n"),
+      /Gradle did not receive the approved task path/u,
     );
   },
 );
