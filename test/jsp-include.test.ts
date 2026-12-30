@@ -522,3 +522,321 @@ test("web.xml の拡張子パターンをファイル名の最後のピリオド
     kind: "noReference",
   });
 });
+
+test("セッション内の JSP または JSPX 以外の参照元は探索しない", async () => {
+  const signal = new AbortController().signal;
+  await expect(
+    findJspInclude(checkout, `${root}/index.html`, "", 1, 1, signal),
+  ).resolves.toEqual({ kind: "noReference" });
+  await expect(
+    findJspInclude(checkout, "views/index.jsp", "", 1, 1, signal),
+  ).resolves.toEqual({ kind: "noReference" });
+});
+
+test("画面を閉じた検索はファイルを読み込む前に中止する", async () => {
+  const controller = new AbortController();
+  const cancellation = Error("求められた検索は取り消されました。");
+  controller.abort(cancellation);
+  await expect(
+    findJspInclude(checkout, standardSourcePath, "", 1, 1, controller.signal),
+  ).rejects.toBe(cancellation);
+});
+
+test("エディターの位置が本文の行や列を越えると移動先を返さない", async () => {
+  const source = '<%@ include file="/WEB-INF/parts/banner.jspf" %>';
+  await create(standardSourcePath, source);
+  await create(fragmentPath, fragment);
+  for (const [line, column] of [
+    [2, 1],
+    [1, source.length + 2],
+  ]) {
+    await expect(
+      findJspInclude(
+        checkout,
+        standardSourcePath,
+        fileTextVersion(source),
+        line,
+        column,
+        new AbortController().signal,
+      ),
+    ).resolves.toEqual({ kind: "noReference" });
+  }
+});
+
+test("検索前に削除された参照元は古い表示として、UTF-8 として読めない参照元は読込エラーとして知らせる", async () => {
+  const reference = "/WEB-INF/parts/banner.jspf";
+  const source = `<%@ include file="${reference}" %>`;
+  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
+    kind: "stale",
+  });
+  await create(standardSourcePath, Buffer.from([0xff, 0xfe]));
+  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
+    kind: "unreadable",
+  });
+});
+
+test("WEB-INF がディレクトリーとして読めなければ JSP 設定を推測しない", async () => {
+  const reference = "../fragment.jspf";
+  const source = `<%@ include file="${reference}" %>`;
+  await create(standardSourcePath, source);
+  await create(`${root}/fragment.jspf`, fragment);
+  await create(`${root}/WEB-INF`, "誤って作られた通常ファイル");
+  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
+    kind: "unsupportedConfiguration",
+  });
+});
+
+test("設定の版が同じでも、異なる webapp の移動先は一致としない", async () => {
+  await create(standardSourcePath, "注文");
+  await expect(
+    matchesJspConfiguration(
+      checkout,
+      standardSourcePath,
+      "other/src/main/webapp/header.jspf",
+      null,
+    ),
+  ).resolves.toBe(false);
+});
+
+const safeDirective = '<%@ include file="../WEB-INF/./parts/banner.jspf" %>';
+test.each([
+  [
+    "XML 宣言が異なる文字コードを指定する",
+    '<?xml version="1.0" encoding="Windows-31J"?><web-app/>',
+  ],
+  [
+    "DTD を含む",
+    '<!DOCTYPE web-app SYSTEM "https://example.invalid/web-app.dtd"><web-app/>',
+  ],
+  ["web-app とは異なるルートを持つ", "<context/>"],
+  ["XML 名前空間が別の文書である", '<web-app xmlns="urn:example:unrelated"/>'],
+  ["正しい XML として読めない", "<web-app>"],
+  [
+    "URL パターンがない",
+    deployment(
+      "<jsp-property-group><is-xml>true</is-xml></jsp-property-group>",
+    ),
+  ],
+  [
+    "URL パターンに無効なワイルドカードがある",
+    deployment(propertyGroup("/v*iews/*", "<is-xml>true</is-xml>")),
+  ],
+  [
+    "URL パターンが子要素を持つ",
+    deployment(
+      propertyGroup("<pattern>*.jsp</pattern>", "<is-xml>true</is-xml>"),
+    ),
+  ],
+  [
+    "適用先に prelude が設定されている",
+    deployment(
+      propertyGroup(
+        "/views/*",
+        "<include-prelude>/layout.jspf</include-prelude>",
+      ),
+    ),
+  ],
+  [
+    "適用先に coda が設定されている",
+    deployment(
+      propertyGroup("/views/*", "<include-coda>/layout.jspf</include-coda>"),
+    ),
+  ],
+  [
+    "プロパティが重複している",
+    deployment(
+      propertyGroup("*.jsp", "<is-xml>true</is-xml><is-xml>false</is-xml>"),
+    ),
+  ],
+  [
+    "真偽値が不明である",
+    deployment(propertyGroup("*.jsp", "<el-ignored>enabled</el-ignored>")),
+  ],
+  [
+    "文字コード名が空である",
+    deployment(propertyGroup("*.jsp", "<page-encoding/>")),
+  ],
+  [
+    "タグライブラリーの URI が未宣言である",
+    deployment(
+      "<taglib><taglib-location>/WEB-INF/header.tld</taglib-location></taglib>",
+    ),
+  ],
+  [
+    "より具体的なサーブレットへの割り当てがある",
+    "<web-app><jsp-config>" +
+      propertyGroup("*.jsp", "<is-xml>false</is-xml>") +
+      "</jsp-config><servlet-mapping><servlet-name>orders</servlet-name><url-pattern>/views/page.jsp</url-pattern></servlet-mapping></web-app>",
+  ],
+])("web.xml が %s場合は設定を推測しない", async (_case, descriptor) => {
+  await create(standardSourcePath, safeDirective);
+  await create(fragmentPath, fragment);
+  await create(configPath, descriptor);
+  await expect(
+    lookup(standardSourcePath, safeDirective, "../WEB-INF/./parts/banner.jspf"),
+  ).resolves.toEqual({ kind: "unsupportedConfiguration" });
+});
+
+test("別ページにだけ当てはまる JSP 設定では、選んだページを標準構文として解釈する", async () => {
+  const descriptor = deployment(
+    propertyGroup("", "<is-xml>true</is-xml>"),
+    propertyGroup("/", "<is-xml>true</is-xml>"),
+    propertyGroup("/other/*", "<is-xml>true</is-xml>"),
+    propertyGroup("/views/other.jsp", "<is-xml>true</is-xml>"),
+  );
+  await create(standardSourcePath, safeDirective);
+  await create(fragmentPath, fragment);
+  await create(configPath, descriptor);
+  await expect(
+    lookup(standardSourcePath, safeDirective, "../WEB-INF/./parts/banner.jspf"),
+  ).resolves.toMatchObject({
+    kind: "found",
+    path: fragmentPath,
+    configVersion: fileTextVersion(descriptor),
+  });
+});
+
+test("完全一致の JSP 設定がサーブレットの広い URL パターンより優先される", async () => {
+  await create(standardSourcePath, safeDirective);
+  await create(fragmentPath, fragment);
+  await create(
+    configPath,
+    "<web-app><jsp-config>" +
+      propertyGroup("/views/page.jsp", "<is-xml>false</is-xml>") +
+      "</jsp-config><servlet-mapping><servlet-name>orders</servlet-name><url-pattern>*.jsp</url-pattern></servlet-mapping></web-app>",
+  );
+  await expect(
+    lookup(standardSourcePath, safeDirective, "../WEB-INF/./parts/banner.jspf"),
+  ).resolves.toMatchObject({ kind: "found", path: fragmentPath });
+});
+
+test.each([
+  ["file の引用符がない", "<%@ include file=REFERENCE %>"],
+  ["ディレクティブの終端がない", '<%@ include file="REFERENCE"'],
+  ["別のディレクティブである", '<%@ unknown file="REFERENCE" %>'],
+  [
+    "XML 形式の指示の終端タグがない",
+    '<jsp:directive.include file="REFERENCE">',
+  ],
+  [
+    "XML 形式の指示の属性が引用されていない",
+    "<jsp:directive.include file=REFERENCE/>",
+  ],
+  [
+    "XML 形式のスクリプトの CDATA が閉じていない",
+    '<jsp:scriptlet><![CDATA[<%@ include file="REFERENCE" %>',
+  ],
+  ["接頭辞付きタグの終端がない", '<x:box value="REFERENCE"'],
+  [
+    "EL のエスケープした引用符と入れ子の波括弧の内側にある",
+    "${{'it\\'s':\"<%@ include file='REFERENCE' %>\"}}",
+  ],
+])("標準構文の %s記述から移動しない", async (_case, markup) => {
+  const reference = "/WEB-INF/parts/banner.jspf";
+  const source = markup.replace("REFERENCE", reference);
+  await create(standardSourcePath, source);
+  await create(fragmentPath, fragment);
+  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
+    kind: "noReference",
+  });
+});
+
+test.each([
+  ["メディアタイプに charset がない", '<%@ page contentType="text/html" %>'],
+  ["メディアタイプが不正である", '<%@ page contentType="html" %>'],
+])(
+  "標準 JSP の %s場合は非 ASCII のパスを推測しない",
+  async (_case, pageDirective) => {
+    const reference = "/WEB-INF/注文.jspf";
+    const source = `${pageDirective}\n<%@ include file="${reference}" %>`;
+    await create(standardSourcePath, source);
+    await create(`${root}${reference}`, fragment);
+    await expect(
+      lookup(standardSourcePath, source, reference),
+    ).resolves.toEqual({ kind: "unsupportedEncoding" });
+  },
+);
+
+test.each([
+  [
+    "宣言済みの拡張タグを閉じた後",
+    '<%@ taglib prefix="m" uri="urn:example" %><m:outer><m:inner/></m:outer>',
+  ],
+  ["EL の開始記号を引用した後", "<pre>\\${</pre>"],
+  [
+    "遅延構文をリテラルとする設定の箇所",
+    '<%@ page deferredSyntaxAllowedAsLiteral="true" %><pre>#{</pre>',
+  ],
+])("標準 JSP で %sにある include を解決する", async (_case, before) => {
+  const source = before + safeDirective;
+  await create(standardSourcePath, source);
+  await create(fragmentPath, fragment);
+  await expect(
+    lookup(standardSourcePath, source, "../WEB-INF/./parts/banner.jspf"),
+  ).resolves.toMatchObject({ kind: "found", path: fragmentPath });
+});
+
+test.each([
+  [
+    "コメントの終端がない",
+    '<!-- <j:directive.include file="REFERENCE"/>',
+    "unsupportedMarkup",
+  ],
+  [
+    "タグの終端がない",
+    '<j:directive.include file="REFERENCE"',
+    "unsupportedMarkup",
+  ],
+  [
+    "テキストの子がある",
+    '<j:directive.include file="REFERENCE">断片</j:directive.include>',
+    "unsupportedMarkup",
+  ],
+  [
+    "要素の子がある",
+    '<j:directive.include file="REFERENCE"><p/></j:directive.include>',
+    "unsupportedMarkup",
+  ],
+  [
+    "file 以外の属性を持つ",
+    '<j:directive.include file="REFERENCE" other="value"/>',
+    "unsupportedMarkup",
+  ],
+  [
+    "別の文字コードのページ宣言がある",
+    '<j:directive.page pageEncoding="Shift_JIS"/><j:directive.include file="REFERENCE"/>',
+    "unsupportedEncoding",
+  ],
+  [
+    "JSP のスクリプトの中にある",
+    '<j:scriptlet><j:directive.include file="REFERENCE"/></j:scriptlet>',
+    "unsupportedTagBody",
+  ],
+])("JSPX で %s記述から移動しない", async (_case, markup, kind) => {
+  const reference = "/WEB-INF/parts/banner.jspf";
+  const source = `<root xmlns:j="${xmlNamespace}">${markup.replace("REFERENCE", reference)}</root>`;
+  await create(xmlSourcePath, source);
+  await create(fragmentPath, fragment);
+  await expect(lookup(xmlSourcePath, source, reference)).resolves.toEqual({
+    kind,
+  });
+});
+
+test("JSPX で file 属性名の上にいるだけでは参照を開かない", async () => {
+  const source = `<j:directive.include xmlns:j="${xmlNamespace}" file="/WEB-INF/parts/banner.jspf"/>`;
+  await create(xmlSourcePath, source);
+  await create(fragmentPath, fragment);
+  await expect(lookup(xmlSourcePath, source, "file=")).resolves.toEqual({
+    kind: "noReference",
+  });
+});
+
+test("DTD を含む XML の JSP ルートで標準構文の解釈に切り替わらない", async () => {
+  const reference = "/WEB-INF/parts/banner.jspf";
+  const source = `<!DOCTYPE j:root><j:root xmlns:j="${xmlNamespace}"><!-- <%@ include file="${reference}" %> --></j:root>`;
+  await create(standardSourcePath, source);
+  await create(fragmentPath, fragment);
+  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
+    kind: "unsupportedMarkup",
+  });
+});
