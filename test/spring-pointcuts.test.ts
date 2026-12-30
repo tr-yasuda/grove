@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test, expect } from "vitest";
+import { test, expect, onTestFinished } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -35,23 +35,25 @@ async function withRepository(
   const previous = process.env.ADE_WORKTREES;
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const service = new Service(join(scratch, "sessions.sqlite"), () => {});
-  try {
-    for (const [path, source] of Object.entries(sources)) {
-      await mkdir(dirname(join(repository, path)), { recursive: true });
-      await writeFile(join(repository, path), source);
+  onTestFinished(async () => {
+    try {
+      await service.shutdown();
+    } finally {
+      if (previous === undefined) delete process.env.ADE_WORKTREES;
+      else process.env.ADE_WORKTREES = previous;
+      await rm(scratch, { recursive: true, force: true });
     }
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: repository });
-    git("init", "-q");
-    git("add", ".");
-    git(...testGitIdentity, "commit", "-qm", "Initial");
-    await run(service, await service.create(repository, "Pointcuts"));
-  } finally {
-    await service.shutdown();
-    if (previous === undefined) delete process.env.ADE_WORKTREES;
-    else process.env.ADE_WORKTREES = previous;
-    await rm(scratch, { recursive: true, force: true });
+  });
+  for (const [path, source] of Object.entries(sources)) {
+    await mkdir(dirname(join(repository, path)), { recursive: true });
+    await writeFile(join(repository, path), source);
   }
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repository });
+  git("init", "-q");
+  git("add", ".");
+  git(...testGitIdentity, "commit", "-qm", "Initial");
+  await run(service, await service.create(repository, "Pointcuts"));
 }
 
 test.skipIf(!jdkCompilerAvailable())(
@@ -120,29 +122,35 @@ const combined = aspect
     '@Around(value = "local() && !(example.shared.CommonPointcuts.excluded() || example.shared.CommonPointcuts.internalOnly() || CommonPointcuts.excluded())", argNames = "context")',
   );
 
-test.skipIf(!jdkCompilerAvailable())(
-  "完全修飾した共有宣言を開き、非公開の宣言と Java の import だけで補える名前は拒否する",
-  () =>
+test.skipIf(!jdkCompilerAvailable()).each([
+  [
+    "example.shared.CommonPointcuts.excluded()",
+    0,
+    expect.objectContaining({
+      kind: "found",
+      location: expect.objectContaining({
+        path: sharedPath,
+        line: 5,
+        column: 17,
+      }),
+    }),
+  ],
+  ["internalOnly()", 0, { kind: "unresolved" }],
+  ["|| CommonPointcuts.excluded()", 3, { kind: "unresolved" }],
+] as const)(
+  "完全修飾した共有宣言は公開された型とメソッドに限り開く（%s）",
+  (reference, offset, expected) =>
     withRepository(
       { [originPath]: combined, [sharedPath]: shared },
       async (service, { id }) => {
-        const search = (reference: string, offset = 0) =>
-          service.api.springPointcutDeclaration(
-            id,
-            originPath,
-            crypto.randomUUID(),
-            combined,
-            combined.indexOf(reference) + offset,
-          );
-        const found = await search("example.shared.CommonPointcuts.excluded()");
-        expect(found).toMatchObject({
-          kind: "found",
-          location: { path: sharedPath, line: 5, column: 17 },
-        });
-        expect(await search("internalOnly()")).toEqual({ kind: "unresolved" });
-        expect(await search("|| CommonPointcuts.excluded()", 3)).toEqual({
-          kind: "unresolved",
-        });
+        const result = await service.api.springPointcutDeclaration(
+          id,
+          originPath,
+          crypto.randomUUID(),
+          combined,
+          combined.indexOf(reference) + offset,
+        );
+        expect(result).toEqual(expected);
       },
     ),
 );
@@ -195,10 +203,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
-  "明示した @After と @Pointcut のリテラルだけをカーソルから特定する",
-  () => {
-    const sources = `package example;
+const literalSource = `package example;
 import org.aspectj.lang.annotation.Pointcut;
 class Audit {
     @Pointcut("within(example..*)")
@@ -216,35 +221,29 @@ class Audit {
 }
 @interface Before { String value(); }
 `;
-    return withRepository(
-      { [originPath]: sources },
-      async (service, { id }) => {
-        const search = (marked: string, offset = 0) =>
-          service.api.springPointcutDeclaration(
-            id,
-            originPath,
-            crypto.randomUUID(),
-            sources,
-            sources.indexOf(marked) + offset,
-          );
-        for (const result of [
-          await search("local() &&"),
-          await search("l\\u006fcal()", 3),
-        ]) {
-          expect(result).toMatchObject({
-            kind: "found",
-            location: { path: originPath, line: 5 },
-          });
-        }
-        expect(await search('@Before("local()")', 10)).toEqual({
-          kind: "noReference",
-        });
-        expect(await search('"local()" + ""', 1)).toEqual({
-          kind: "noReference",
-        });
-      },
-    );
-  },
+
+const localDeclaration = expect.objectContaining({
+  kind: "found",
+  location: expect.objectContaining({ path: originPath, line: 5 }),
+});
+test.skipIf(!jdkCompilerAvailable()).each([
+  ["local() &&", 0, localDeclaration],
+  ["l\\u006fcal()", 3, localDeclaration],
+  ['@Before("local()")', 10, { kind: "noReference" }],
+  ['"local()" + ""', 1, { kind: "noReference" }],
+] as const)(
+  "明示した @After と @Pointcut のリテラルだけをカーソルから特定する（%s）",
+  (marked, offset, expected) =>
+    withRepository({ [originPath]: literalSource }, async (service, { id }) => {
+      const result = await service.api.springPointcutDeclaration(
+        id,
+        originPath,
+        crypto.randomUUID(),
+        literalSource,
+        literalSource.indexOf(marked) + offset,
+      );
+      expect(result).toEqual(expected);
+    }),
 );
 
 test.skipIf(!jdkCompilerAvailable())(
