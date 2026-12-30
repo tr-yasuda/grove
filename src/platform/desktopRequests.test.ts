@@ -236,6 +236,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { path: "file.go", view: 1, version: 1, text: "" },
       { line: 0, character: 0 },
     ],
+    languageServerPrepareJavaBuild: [
+      "id",
+      "bad-token",
+      { path: "src/Code.java", text: "", version: 1, view: 1 },
+    ],
+    languageServerStartJavaBuild: ["id", "bad-token", "bad-token"],
+    languageServerCancelJavaBuild: ["id", "bad-token", "bad-token"],
     languageServerCancelQuery: ["id", "bad-token", "bad-token"],
     flushDraftStorage: [false],
     reloadRenderer: ["https://example.invalid/"],

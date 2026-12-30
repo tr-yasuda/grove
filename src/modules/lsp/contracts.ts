@@ -51,6 +51,7 @@ export const languageServerConfiguration = z
       .strict()
       .optional(),
     angularProject: projectRelativePath.optional(),
+    jdtBuild: z.literal(true).optional(),
     tailwindStylesheet: projectRelativePath
       .refine((path) => path.endsWith(".css"))
       .optional(),
@@ -59,11 +60,20 @@ export const languageServerConfiguration = z
   .refine(
     ({
       angularProject,
+      jdtBuild,
       language,
       suffix,
       tailwindStylesheet,
       vueTypeScript,
     }) => {
+      if (jdtBuild)
+        return (
+          language === "java" &&
+          suffix === ".java" &&
+          angularProject === undefined &&
+          tailwindStylesheet === undefined &&
+          !vueTypeScript
+        );
       if (tailwindStylesheet !== undefined)
         return (
           angularProject === undefined &&
@@ -126,7 +136,11 @@ export type ConnectionStatus = {
   config: LanguageServerConfig;
 } & (
   | { state: "starting" | "stopping" }
-  | { state: "connected"; features: SupportedFeature[] }
+  | {
+      state: "connected";
+      features: SupportedFeature[];
+      jdtBuild?: "loading" | "ready";
+    }
   | {
       state: "failed";
       reason:

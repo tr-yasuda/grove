@@ -95,6 +95,17 @@ const models = {
       premature: "ExitedBeforeReconnect",
     },
   },
+  JavaProjectBuild: {
+    distinct: 33,
+    generated: 71,
+    depth: 5,
+    faults: {
+      approval: "ExactBuildApproval",
+      recheck: "ExactBuildApproval",
+      late: "CurrentBuildOnly",
+      forgetUnknown: "UnknownRequiresReconnect",
+    },
+  },
   SearchGesture: {
     distinct: 62,
     generated: 112,
@@ -227,7 +238,9 @@ async function verify(model: keyof typeof models) {
       : []),
     ...(model === "ReviewAnchor" ? ["anchorCases(normal.seen)"] : []),
     ...(model === "Reload" ? ["reloadScenarios"] : []),
-    ...(model === "LanguageServer" ? ["reachable(normal.seen)"] : []),
+    ...(model === "LanguageServer" || model === "JavaProjectBuild"
+      ? ["reachable(normal.seen)"]
+      : []),
   );
   const count = z.number().int().nonnegative();
   const [distinct, generated, depth, frontier, failureCount] = z
@@ -252,7 +265,7 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "LanguageServer")
+  if (model === "LanguageServer" || model === "JavaProjectBuild")
     assert.equal(
       result.shift(),
       "true",

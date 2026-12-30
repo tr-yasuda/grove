@@ -16,6 +16,12 @@
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
+## Eclipse JDT LS の増分ビルドを確かめる
+
+[Desktop IPC の試験](../test/jdt-project-build.test.ts)では、実 Git と SQLite、標準入出力で接続した試験サーバーを使い、承認なしに増分ビルドを要求しないことを確かめます。保存版、ビュー、プロジェクト、出力先、接続が変わる操作列を、Quint が生成した結果と照合します。
+
+実サーバーを試すには、Grove をビルドし、JDT LS が要求する JDK を PATH に入れて、`GROVE_TEST_JDTLS=/absolute/path/to/jdtls node --test test/jdt-project-build.e2e.ts` を実行します。Chromium から保存、確認、ビルドの操作を行い、承認前にクラスが生成されないこと、承認後の成果物、コンパイルエラー後も残る成果物、元のリポジトリの状態を確かめます。構成ディレクトリーが配布物の `config_linux` 以外にある場合は `GROVE_TEST_JDTLS_CONFIG` を指定します。`GROVE_JDT_BUILD_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の確認と結果を保存します。
+
 ## 指定した Gradle タスクの実行を確かめる
 
 通常の試験では、IPC で完全修飾タスクパスを検査し、確認時点の作業先と引数を使って起動し、結果を履歴に保存することを確かめます。Linux、JDK 21、展開済みの Gradle 8.14.4 がある場合は、同じ試験で実 Gradle を起動します。タスクの判定を確かめる試験は、専用の Gradle User Home でデーモンを事前に起動します。Chromium の試験では Grove が指定する `--no-daemon` で起動し、子プロセスの終了まで確かめます。設定が評価されても、略称で選ばれるタスクや実行直前に差し替えられたタスクがファイルを書き出さないことを確かめます。

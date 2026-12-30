@@ -40,10 +40,13 @@ export function ConfigureLanguageServer({
       ? "tailwind"
       : defaults.angularProject !== undefined
         ? "angular"
-        : "standard";
+        : defaults.jdtBuild
+          ? "jdt"
+          : "standard";
   const [mode, setMode] = useState(initialMode);
   const [launches, setLaunches] = useState(() => ({
     standard: { executable: "", args: "[]" },
+    jdt: { executable: "", args: "[]" },
     angular: { executable: "", args: "[]" },
     tailwind: { executable: "", args: '["--stdio"]' },
     [initialMode]: {
@@ -53,6 +56,7 @@ export function ConfigureLanguageServer({
   }));
   const launch = launches[mode];
   const angular = mode === "angular";
+  const jdt = mode === "jdt";
   const tailwind = mode === "tailwind";
   const [language, setLanguage] = useState(defaults.language);
   const [suffix, setSuffix] = useState(defaults.suffix);
@@ -135,6 +139,13 @@ export function ConfigureLanguageServer({
           suffix: ".ts",
           angularProject,
         };
+      } else if (jdt) {
+        configuration = {
+          ...checkedLaunch,
+          language: "java",
+          suffix: ".java",
+          jdtBuild: true,
+        };
       } else if (tailwind) {
         configuration = {
           ...checkedLaunch,
@@ -202,6 +213,14 @@ export function ConfigureLanguageServer({
                     "Matching editor buffers, including unsaved changes, are sent to this program. It runs with your local user permissions and can access the network and files outside the worktree. Verify the program and arguments before launching.",
                   )}
             </p>
+            {preview.config.jdtBuild && (
+              <p>
+                {tr(
+                  "Grove は JDT LS に自動ビルドを無効にする設定を渡します。取り込みで Eclipse の設定ファイルが更新される場合があります。信頼できるプロジェクトに接続してください。",
+                  "Grove tells JDT LS to disable automatic builds. Project import may update the Eclipse configuration files. Connect only to a project you trust.",
+                )}
+              </p>
+            )}
             <dl className="my-3 grid gap-2 wrap-anywhere">
               {[
                 [tr("作業ツリー", "Worktree"), preview.cwd],
@@ -299,6 +318,19 @@ export function ConfigureLanguageServer({
             />
             Tailwind CSS v4
           </label>
+          {defaults.language === "java" && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={jdt}
+                disabled={busy}
+                onChange={(event) =>
+                  setMode(event.target.checked ? "jdt" : "standard")
+                }
+              />
+              Eclipse JDT LS
+            </label>
+          )}
           {angular ? (
             <label className="grid min-w-0 gap-1">
               {angularProjectLabel}
@@ -320,7 +352,7 @@ export function ConfigureLanguageServer({
                 placeholder="src/app.css"
               />
             </label>
-          ) : (
+          ) : jdt ? null : (
             <>
               <label className="grid min-w-0 gap-1">
                 {languageLabel}

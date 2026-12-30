@@ -397,6 +397,13 @@ const requestSchemas = {
     z.int().positive(),
     z.int().nonnegative(),
   ]),
+  languageServerPrepareJavaBuild: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+  ]),
+  languageServerStartJavaBuild: z.tuple([sessionId, z.uuid(), z.uuid()]),
+  languageServerCancelJavaBuild: z.tuple([sessionId, z.uuid(), z.uuid()]),
   languageServerCancelQuery: z.tuple([sessionId, z.uuid(), z.uuid()]),
   languageServerQuery: z.tuple([
     sessionId,

@@ -55,6 +55,12 @@ import {
 } from "./angularProject.ts";
 import { languageForDocument } from "./documentLanguage.ts";
 
+import {
+  JavaProjectBuild,
+  supportsJavaProjectBuild,
+  type JavaBuildPlan,
+} from "./JavaProjectBuild.ts";
+
 const MAX_CONNECTIONS = 4;
 const MAX_EDITOR_QUERIES = 8;
 const COMPLETION_INVOKED = 1;
@@ -85,6 +91,7 @@ type Run = {
   approval: Approval;
   peer?: StdioLanguageServer;
   vue?: VueTypeScript;
+  javaBuild?: JavaProjectBuild;
   tailwind?: TailwindReadiness;
   implementationProviders: { primary: boolean; companion: boolean };
   draining?: Promise<void>;
@@ -106,6 +113,13 @@ export class LanguageServers {
   private readonly preparing = new Map<string, string>();
   private readonly runs = new Map<string, Run>();
   private readonly stopping = new Set<Promise<void>>();
+  private readonly javaOutputs = new Map<
+    string,
+    {
+      checkout: string;
+      versions: Map<string, string>;
+    }
+  >();
   private closing = false;
 
   private readonly store: Store;
@@ -165,6 +179,24 @@ export class LanguageServers {
         { feature: "documentSymbol" },
         request,
       ),
+    languageServerPrepareJavaBuild: (
+      id: string,
+      connection: string,
+      snapshot: Snapshot,
+    ) => this.prepareJavaBuild(id, connection, snapshot),
+    languageServerStartJavaBuild: (
+      id: string,
+      connection: string,
+      token: string,
+    ) =>
+      this.connected(id, connection)?.run.javaBuild?.start(token) ?? {
+        kind: "stale" as const,
+      },
+    languageServerCancelJavaBuild: (
+      id: string,
+      connection: string,
+      token: string,
+    ) => this.connected(id, connection)?.run.javaBuild?.cancel(token),
     languageServerCancelQuery: (
       id: string,
       connection: string,
@@ -175,6 +207,7 @@ export class LanguageServers {
   };
 
   retire(id: string) {
+    this.javaOutputs.delete(id);
     this.approvals.delete(id);
     this.preparing.delete(id);
     const run = this.runs.get(id);
@@ -182,6 +215,7 @@ export class LanguageServers {
   }
 
   reset() {
+    this.javaOutputs.clear();
     this.approvals.clear();
     this.preparing.clear();
     for (const id of this.runs.keys()) this.retire(id);
@@ -306,6 +340,13 @@ export class LanguageServers {
           (method, params) => {
             if (this.running(id) !== run) return;
             run.tailwind?.notification(method, params);
+            if (
+              method === "language/status" &&
+              run.status.state === "connected" &&
+              run.javaBuild?.markReady(params)
+            ) {
+              run.status = { ...run.status, jdtBuild: "ready" };
+            }
             const doc = run.document;
             if (method === "tsserver/request" && run.vue) {
               void run.vue
@@ -410,6 +451,11 @@ export class LanguageServers {
             },
           },
         },
+        ...(approval.config.jdtBuild && {
+          initializationOptions: {
+            settings: { java: { autobuild: { enabled: false } } },
+          },
+        }),
         ...(approval.config.language === "go" && {
           initializationOptions: {
             vulncheck: "Off",
@@ -446,9 +492,22 @@ export class LanguageServers {
           primary: support.features.includes("implementation"),
           companion: companionImplementation,
         };
+        if (approval.config.jdtBuild && supportsJavaProjectBuild(reply)) {
+          const previous = this.javaOutputs.get(id);
+          const outputs =
+            previous?.checkout === approval.checkout
+              ? previous
+              : {
+                  checkout: approval.checkout,
+                  versions: new Map<string, string>(),
+                };
+          this.javaOutputs.set(id, outputs);
+          run.javaBuild = new JavaProjectBuild(peer, outputs.versions);
+        }
         run.status = {
           ...run.status,
           state: "connected",
+          ...(run.javaBuild && { jdtBuild: "loading" }),
           features:
             companionImplementation && !run.implementationProviders.primary
               ? [...support.features, "implementation"]
@@ -807,6 +866,37 @@ export class LanguageServers {
     if (typeof outcome === "string") return outcome;
     await outcome.completion;
     return this.sync(id, connection, snapshot);
+  }
+
+  private async prepareJavaBuild(
+    id: string,
+    connection: string,
+    snapshot: Snapshot,
+  ): Promise<JavaBuildPlan> {
+    const active = this.connected(id, connection);
+    if (!active) return { kind: "stale" };
+    const { run, status } = active;
+    if (!run.javaBuild) return { kind: "unsupported" };
+    const doc = run.document;
+    if (
+      !doc ||
+      doc.languageId !== "java" ||
+      !doc.path.endsWith(".java") ||
+      snapshot.path !== doc.path ||
+      snapshot.view !== doc.view ||
+      snapshot.version !== doc.version ||
+      snapshot.text !== doc.text
+    )
+      return { kind: "stale" };
+    return run.javaBuild.prepare({
+      cwd: status.cwd,
+      path: doc.path,
+      uri: doc.uri,
+      text: doc.text,
+      signal: doc.controller.signal,
+      isCurrent: () => this.connected(id, connection)?.run.document === doc,
+      verifyOwnership: () => this.confirmOwnership(id, run),
+    });
   }
 
   private async saved(id: string, connection: string, snapshot: Snapshot) {
