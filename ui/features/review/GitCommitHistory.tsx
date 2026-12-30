@@ -27,12 +27,14 @@ export function GitCommitHistory({
   path = null,
   initialChoice = { value: "HEAD", oid: "" },
   compareForCherryPick,
+  onLoaded,
   close,
 }: {
   session: string;
   path?: string | null;
   initialChoice?: RefChoice;
   compareForCherryPick?: (commit: string) => void;
+  onLoaded?: (selection: string) => void;
   close: () => void;
 }) {
   const [choice, choose] = useState(initialChoice);
@@ -73,7 +75,10 @@ export function GitCommitHistory({
       request,
     ).then(
       (loaded) => {
-        if (active) setHistory(loaded);
+        if (active) {
+          setHistory(loaded);
+          onLoaded?.(submitted.selection);
+        }
       },
       () => {
         if (active) setHistory("error");
@@ -83,7 +88,7 @@ export function GitCommitHistory({
       active = false;
       void call("gitCommitHistoryCancel", session, request).catch(() => {});
     };
-  }, [session, submitted, path]);
+  }, [session, submitted, path, onLoaded]);
 
   useLayoutEffect(() => {
     if (commit || !lastCommit.current) return;

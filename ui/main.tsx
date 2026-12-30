@@ -710,6 +710,7 @@ function App() {
             base={selectedSession?.base}
             worktree={meta?.rev}
             stagedChangesDiffer={meta?.stagedChangesDiffer}
+            refreshAfterCommit={() => worktreeFilesChanged([])}
             split={split}
             divide={setSplit}
             old={baseRevision}

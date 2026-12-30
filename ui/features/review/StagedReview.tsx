@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { displayDiffPath, fileChangeLabel } from "./diffPathLabel.ts";
 import { ReadOnlyReviewDiff } from "./ReadOnlyReviewDiff.tsx";
+import {
+  StagedCommitDialog,
+  stagedCommitRecoveryTitle,
+  stagedCommitTitle,
+  type StagedCommitDraft,
+} from "./StagedCommitDialog.tsx";
+import { readStagedCommitRecovery } from "./stagedCommitRecovery.ts";
 import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
 
 const title = tr("ステージ済みの差分", "Staged changes");
@@ -11,15 +18,47 @@ type Listing = Awaited<ReturnType<typeof call<"gitStagedChanges">>>;
 type FileDiff = Awaited<ReturnType<typeof call<"gitStagedFile">>>;
 type StagedFile = Listing["files"][number];
 
-export function StagedReview({ session }: { session: string }) {
+type CommitControls = {
+  draft: StagedCommitDraft;
+  saveDraft: (draft: StagedCommitDraft) => void;
+  refreshWorkspace?: () => void;
+};
+
+export function StagedReview({
+  session,
+  draft,
+  saveDraft,
+  refreshWorkspace,
+}: {
+  session: string;
+} & CommitControls) {
   const [visible, setVisible] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setVisible(true)}>
+      <button
+        type="button"
+        onClick={() => {
+          if (!draft.attempt) {
+            const recovery = readStagedCommitRecovery(session);
+            if (recovery)
+              saveDraft({
+                ...draft,
+                attempt: { ...recovery, status: "unknown" },
+              });
+          }
+          setVisible(true);
+        }}
+      >
         {title}
       </button>
       {visible && (
-        <StagedDialog session={session} close={() => setVisible(false)} />
+        <StagedDialog
+          session={session}
+          close={() => setVisible(false)}
+          draft={draft}
+          saveDraft={saveDraft}
+          refreshWorkspace={refreshWorkspace}
+        />
       )}
     </>
   );
@@ -28,18 +67,68 @@ export function StagedReview({ session }: { session: string }) {
 function StagedDialog({
   session,
   close,
+  draft,
+  saveDraft,
+  refreshWorkspace,
 }: {
   session: string;
   close: () => void;
-}) {
+} & CommitControls) {
   const [request, setRequest] = useState(() => crypto.randomUUID());
   const [path, select] = useState("");
+  const [loaded, setLoaded] = useState<{
+    request: string;
+    listing: Listing | "failed";
+  }>();
+  const [showCommit, setShowCommit] = useState(false);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const focusRefreshAfterCommit = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!showCommit && focusRefreshAfterCommit.current) {
+      focusRefreshAfterCommit.current = false;
+      refreshButton.current?.focus();
+    }
+  }, [showCommit]);
+
+  useEffect(() => {
+    let current = true;
+    void call("gitStagedChanges", session, request).then(
+      (result) => {
+        if (current) setLoaded({ request, listing: result });
+      },
+      () => {
+        if (current) setLoaded({ request, listing: "failed" });
+      },
+    );
+    return () => {
+      current = false;
+      void call("gitStagedCancel", session, request).catch(() => {});
+    };
+  }, [session, request]);
+
+  function refresh() {
+    setRequest(crypto.randomUUID());
+  }
+
+  const listing = loaded?.request === request ? loaded.listing : undefined;
+  const snapshot = listing === "failed" ? undefined : listing;
+  const canPrepare =
+    snapshot?.head &&
+    snapshot.files.length > 0 &&
+    snapshot.files.every((file) => file.status !== "U");
+
   return (
     <Modal title={title} close={close}>
       <section className="dialog grid w-[min(940px,94vw)] min-w-0 gap-3 p-4 text-sm">
         <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="mr-auto">{title}</strong>
-          <button type="button" onClick={() => setRequest(crypto.randomUUID())}>
+          {(canPrepare || draft.attempt) && (
+            <button type="button" onClick={() => setShowCommit(true)}>
+              {draft.attempt ? stagedCommitRecoveryTitle : stagedCommitTitle}
+            </button>
+          )}
+          <button type="button" ref={refreshButton} onClick={refresh}>
             {tr("一覧を更新", "Refresh list")}
           </button>
           <button type="button" onClick={close}>
@@ -52,8 +141,32 @@ function StagedDialog({
           request={request}
           path={path}
           select={select}
+          listing={listing}
         />
       </section>
+      {showCommit && (
+        <StagedCommitDialog
+          session={session}
+          reviewRequest={request}
+          listing={canPrepare ? snapshot : undefined}
+          draft={draft}
+          saveDraft={saveDraft}
+          close={() => {
+            focusRefreshAfterCommit.current = !canPrepare && !draft.attempt;
+            setShowCommit(false);
+          }}
+          refresh={() => {
+            focusRefreshAfterCommit.current = true;
+            setShowCommit(false);
+            refresh();
+          }}
+          invalidateReview={refresh}
+          committed={() => {
+            refresh();
+            refreshWorkspace?.();
+          }}
+        />
+      )}
     </Modal>
   );
 }
@@ -63,29 +176,14 @@ function StagedSnapshot({
   request,
   path,
   select,
+  listing,
 }: {
   session: string;
   request: string;
   path: string;
   select: (path: string) => void;
+  listing?: Listing | "failed";
 }) {
-  const [listing, setListing] = useState<Listing | "failed">();
-  useEffect(() => {
-    let current = true;
-    void call("gitStagedChanges", session, request).then(
-      (result) => {
-        if (current) setListing(result);
-      },
-      () => {
-        if (current) setListing("failed");
-      },
-    );
-    return () => {
-      current = false;
-      void call("gitStagedCancel", session, request).catch(() => {});
-    };
-  }, [session, request]);
-
   if (!listing)
     return (
       <output>
