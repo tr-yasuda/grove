@@ -4,6 +4,7 @@ import { git, gitReadLocalText, gitText } from "./cli.ts";
 import { pathFields } from "./pathFields.ts";
 import {
   clearIndexReadHints,
+  privateCheckoutIndexConfig,
   withPrivateCheckoutIndex,
 } from "./privateIndex.ts";
 import { revision } from "./validation.ts";
@@ -84,6 +85,7 @@ async function indexDiffersFrom(cwd: string, index: string, tree: string) {
     await git(
       cwd,
       [
+        ...privateCheckoutIndexConfig,
         "diff-index",
         "--cached",
         "--quiet",
@@ -112,11 +114,26 @@ async function checkpoint(cwd: string, purpose: "inspect" | "turn") {
     // 複数のターンで同時にインデックスを並列読み込みすると、検索と競合する。
     const indexOptions =
       purpose === "turn" ? ["-c", "core.preloadIndex=false"] : [];
-    await git(cwd, [...indexOptions, "add", "-A", "--", "."], index);
-    const tree = revision(await gitText(cwd, ["write-tree"], index));
+    await git(
+      cwd,
+      [...privateCheckoutIndexConfig, ...indexOptions, "add", "-A", "--", "."],
+      index,
+    );
+    const tree = revision(
+      await gitText(cwd, [...privateCheckoutIndexConfig, "write-tree"], index),
+    );
     const stagedChangesDiffer =
       hasStagedChanges && (await indexDiffersFrom(cwd, stagedIndex, tree));
-    await git(cwd, ["update-ref", `refs/ade/checkpoints/${tree}`, tree], index);
+    await git(
+      cwd,
+      [
+        ...privateCheckoutIndexConfig,
+        "update-ref",
+        `refs/ade/checkpoints/${tree}`,
+        tree,
+      ],
+      index,
+    );
     return { tree, stagedChangesDiffer };
   });
 }

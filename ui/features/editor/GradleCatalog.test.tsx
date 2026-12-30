@@ -32,7 +32,8 @@ const libraryLocation = {
 const versionLocation = { ...libraryLocation, line: 2 };
 const result: GradleCatalogResult = {
   kind: "found",
-  library: { key: "http-client", location: libraryLocation },
+  section: "libraries",
+  declaration: { key: "http-client", location: libraryLocation },
   version: { kind: "found", key: "http-base", location: versionLocation },
 };
 const search = () => screen.getByRole("button", { name: title });
@@ -77,7 +78,8 @@ test("別セッションへ移った後に古い検索の候補を表示しな�
     .mockReturnValueOnce(response.promise)
     .mockResolvedValueOnce({
       kind: "found",
-      library: {
+      section: "libraries",
+      declaration: {
         key: "other",
         location: { ...libraryLocation, session: "second" },
       },

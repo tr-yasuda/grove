@@ -37,7 +37,7 @@ export function useGradleCatalog(
   );
   const pending = useRef<AbortController | undefined>(undefined);
   const region = useRef<HTMLElement>(null);
-  const libraryButton = useRef<HTMLButtonElement>(null);
+  const primaryButton = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState<{
     context: typeof context;
     result?: GradleCatalogResult;
@@ -59,7 +59,7 @@ export function useGradleCatalog(
     if (!panel) return;
     if (stage === "loading") panel.focus();
     if (stage === "found" && document.activeElement === panel)
-      libraryButton.current?.focus();
+      primaryButton.current?.focus();
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || isCompositionKey(event)) return;
       event.stopPropagation();
@@ -129,8 +129,8 @@ export function useGradleCatalog(
   if (!enabled || !/(?:^|\/)build\.gradle(?:\.kts)?$/.test(path)) return {};
   const messages = {
     noReference: tr(
-      "ビルドスクリプト内の libs. で始まるライブラリ別名にカーソルを置いてください。",
-      "Place the cursor in a library alias starting with libs. in the build script.",
+      "ビルドスクリプト内の libs. で始まるライブラリ、プラグイン、バンドルの別名にカーソルを置いてください。",
+      "Place the cursor in a library, plugin, or bundle alias starting with libs. in the build script.",
     ),
     stale: tr(
       "ビルドスクリプトが変わりました。「変更を再読み込み」を押してから探し直してください。",
@@ -156,18 +156,23 @@ export function useGradleCatalog(
       "カタログの TOML を解析できませんでした。",
       "Could not parse the catalog TOML.",
     ),
-    missingLibrary: tr(
-      "ライブラリ別名が見つかりませんでした。",
-      "No matching library alias was found.",
+    missingAlias: tr(
+      "カタログに別名が見つかりませんでした。",
+      "No matching catalog alias was found.",
     ),
-    ambiguousLibrary: tr(
+    ambiguousAlias: tr(
       "同じ別名に一致する宣言が複数あります。",
-      "Multiple declarations match this library alias.",
+      "Multiple declarations match this alias.",
     ),
-    unsupportedLibrary: tr(
-      "ライブラリ別名の宣言の位置を確認できませんでした。",
-      "Could not verify the library alias declaration.",
+    unsupportedAlias: tr(
+      "別名の宣言の位置を確認できませんでした。",
+      "Could not verify the alias declaration.",
     ),
+  };
+  const declarationLabels = {
+    libraries: tr("ライブラリ宣言を開く", "Open library declaration"),
+    plugins: tr("プラグイン宣言を開く", "Open plugin declaration"),
+    bundles: tr("バンドル宣言を開く", "Open bundle declaration"),
   };
   const versionMessages = {
     missing: tr(
@@ -192,7 +197,7 @@ export function useGradleCatalog(
   ) {
     return (
       <button
-        ref={primary ? libraryButton : undefined}
+        ref={primary ? primaryButton : undefined}
         type="button"
         className={`${editorLocationRow} focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-grove-green`}
         onClick={() => void open(location)}
@@ -215,8 +220,8 @@ export function useGradleCatalog(
         title={
           dirty
             ? tr(
-                "ライブラリ別名を探すにはファイルを保存してください。",
-                "Save the file before searching for the library alias.",
+                "カタログを探すにはファイルを保存してください。",
+                "Save the file before searching the catalog.",
               )
             : title
         }
@@ -251,9 +256,9 @@ export function useGradleCatalog(
           ) : result.kind === "found" ? (
             <>
               {declarationButton(
-                tr("ライブラリ宣言を開く", "Open library declaration"),
-                result.library.key,
-                result.library.location,
+                declarationLabels[result.section],
+                result.declaration.key,
+                result.declaration.location,
                 true,
               )}
               {result.version?.kind === "found"

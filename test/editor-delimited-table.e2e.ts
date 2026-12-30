@@ -120,11 +120,81 @@ try {
   const worktreeFile = join(session.cwd, csvPath);
 
   const japanese = await openFile(session.id, csvPath, "ja", 1040);
+  const actions = japanese.getByRole("button", {
+    name: "このファイルの操作",
+    exact: true,
+  });
+  const search = japanese.getByRole("searchbox", {
+    name: "ファイルの操作を検索",
+  });
   const editor = japanese.locator('.gc-file-host[aria-busy="false"]');
   await editor.locator(".view-line").filter({ hasText: "001,receipt" }).click();
   await japanese.keyboard.press("End");
-  await japanese.keyboard.insertText(" draft");
-  let table = await openTable(japanese, "ja");
+  const protocol = await japanese.context().newCDPSession(japanese);
+  async function compose(text: string) {
+    await protocol.send("Input.imeSetComposition", {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+    await editor
+      .locator(".view-line")
+      .filter({ hasText: "receipt" + text })
+      .waitFor();
+  }
+  async function assertComposing(text: string) {
+    assert.equal(await editor.getAttribute("data-editor-composing"), "true");
+    assert(
+      await editor.evaluate((node) => node.contains(document.activeElement)),
+    );
+    assert.equal(
+      await editor
+        .locator(".view-line")
+        .filter({ hasText: "receipt" + text })
+        .count(),
+      1,
+    );
+  }
+  await compose("へん");
+  await actions.click();
+  assert.equal(await search.count(), 0);
+  await assertComposing("へん");
+  await compose("変換");
+  await protocol.send("Input.imeSetComposition", {
+    text: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+  });
+  await editor
+    .locator(".view-line")
+    .filter({ hasText: /001,receipt$/ })
+    .waitFor();
+  await actions.click();
+  await search.fill("CSV");
+  await editor.locator(".view-line").filter({ hasText: "001,receipt" }).click();
+  await japanese.keyboard.press("End");
+  await compose("へんしゅう");
+  const editTable = japanese.getByRole("button", {
+    name: "表で編集",
+    exact: true,
+  });
+  await editTable.click();
+  assert.equal(
+    await japanese.getByRole("dialog", { name: "表で編集" }).count(),
+    0,
+  );
+  await assertComposing("へんしゅう");
+  await compose("編集中");
+  if (screenshots)
+    await japanese.screenshot({ path: `${screenshots}-composition.png` });
+  await protocol.send("Input.insertText", { text: " draft" });
+  await protocol.detach();
+  await editor
+    .locator(".view-line")
+    .filter({ hasText: "receipt draft" })
+    .waitFor();
+  await editTable.click();
+  let table = japanese.getByRole("dialog", { name: "表で編集" });
   await table.getByText("receipt draft", { exact: true }).waitFor();
   await table.getByRole("checkbox", { name: "1 行目を見出しに使う" }).check();
   await table.getByRole("columnheader").filter({ hasText: "number" }).waitFor();
@@ -159,12 +229,12 @@ try {
   await japanese.keyboard.press("Control+z");
   await editor
     .locator(".view-line")
-    .filter({ hasText: "001,receipt" })
+    .filter({ hasText: /^001,receipt\sdraft$/ })
     .waitFor();
   await japanese.keyboard.press("Control+y");
   await editor
     .locator(".view-line")
-    .filter({ hasText: "009,receipt" })
+    .filter({ hasText: /^009,receipt\sdraft$/ })
     .waitFor();
   table = await openTable(japanese, "ja");
   await table.getByText("receipt draft", { exact: true }).waitFor();

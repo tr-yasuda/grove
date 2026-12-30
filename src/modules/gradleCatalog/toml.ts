@@ -1,18 +1,18 @@
 import { parse, type TomlTable } from "smol-toml";
+import type { CatalogAlias, CatalogSection } from "./script.ts";
 
 export type CatalogPosition = { key: string; line: number; column: number };
 type VersionReference =
   | ({ kind: "found" } & CatalogPosition)
   | { kind: "missing" | "ambiguous" | "unsupported"; key: string };
+export type CatalogDeclarationFailure =
+  | "invalidCatalog"
+  | "missingAlias"
+  | "ambiguousAlias"
+  | "unsupportedAlias";
 type CatalogDeclaration =
-  | { kind: "found"; library: CatalogPosition; version?: VersionReference }
-  | {
-      kind:
-        | "invalidCatalog"
-        | "missingLibrary"
-        | "ambiguousLibrary"
-        | "unsupportedLibrary";
-    };
+  | { kind: "found"; declaration: CatalogPosition; version?: VersionReference }
+  | { kind: CatalogDeclarationFailure };
 
 const keyToken = String.raw`(?:[A-Za-z0-9_-]+|'[^']*'|"(?:[^"\\]|\\.)*")`;
 const keyPath = String.raw`${keyToken}(?:[ \t]*\.[ \t]*${keyToken})*`;
@@ -31,7 +31,7 @@ function table(value: unknown): TomlTable | undefined {
   }
 }
 
-function libraryAccessorName(key: string, kotlin: boolean) {
+function catalogAccessorName(key: string, kotlin: boolean) {
   const getterParts = normalized(key).replaceAll(/(^|\.)[a-z]/g, (prefix) =>
     prefix.toUpperCase(),
   );
@@ -106,18 +106,18 @@ function* keyStarts(source: string) {
   }
 }
 
-function declarationPositions(source: string) {
+function declarationPositions(source: string, catalogSection: CatalogSection) {
   const positions = {
-    libraries: new Map<string, CatalogPosition>(),
+    declarations: new Map<string, CatalogPosition>(),
     versions: new Map<string, CatalogPosition>(),
   };
-  let section: string[] | undefined = [];
-  let inlineArea: "libraries" | "versions" | undefined;
+  let sectionPath: string[] | undefined = [];
+  let inlineArea: CatalogSection | "versions" | undefined;
   for (const { text, line, offset, inline } of keyStarts(source)) {
     if (inline && !inlineArea) continue;
     if (!inline) inlineArea = undefined;
     if (!inline && /^[ \t]*\[\[/.test(text)) {
-      section = undefined;
+      sectionPath = undefined;
       continue;
     }
     const tableKey = inline ? null : header.exec(text);
@@ -134,16 +134,18 @@ function declarationPositions(source: string) {
         column: offset + prefix + token.index + 1,
       }),
     );
-    if (tableKey) section = keys.map(({ key }) => key);
-    if (!section) continue;
-    const parent = tableKey ? [] : section;
+    if (tableKey) sectionPath = keys.map(({ key }) => key);
+    if (!sectionPath) continue;
+    const parent = tableKey ? [] : sectionPath;
     const area = inline ? inlineArea : (parent[0] ?? keys[0]?.key);
-    if (area !== "libraries" && area !== "versions") continue;
+    if (area !== catalogSection && area !== "versions") continue;
     if (!inline && !tableKey && !parent.length && keys.length === 1)
       inlineArea = area;
     const alias = keys[inline ? 0 : 1 - parent.length];
-    if (alias && !positions[area].has(alias.key))
-      positions[area].set(alias.key, { ...alias, line });
+    const keysInSection =
+      area === "versions" ? positions.versions : positions.declarations;
+    if (alias && !keysInSection.has(alias.key))
+      keysInSection.set(alias.key, { ...alias, line });
   }
   return positions;
 }
@@ -168,6 +170,23 @@ function validLibrary(value: unknown) {
         typeof library.name === "string" &&
         !!library.name.trim()))
   );
+}
+
+function validEntry(section: CatalogSection, entry: unknown) {
+  switch (section) {
+    case "libraries":
+      return validLibrary(entry);
+    case "plugins": {
+      if (typeof entry === "string") return coordinate(entry, 2);
+      const id = table(entry)?.id;
+      return typeof id === "string" && !!id.trim();
+    }
+    case "bundles":
+      return (
+        Array.isArray(entry) &&
+        entry.every((member) => typeof member === "string" && !!member.trim())
+      );
+  }
 }
 
 function validVersion(value: unknown) {
@@ -199,7 +218,7 @@ function validVersion(value: unknown) {
 
 export function gradleCatalogDeclaration(
   content: string,
-  alias: string,
+  { section, alias }: CatalogAlias,
   kotlin = false,
 ): CatalogDeclaration {
   const text = content.replace(/^\uFEFF/, "");
@@ -209,7 +228,7 @@ export function gradleCatalogDeclaration(
   } catch {
     return { kind: "invalidCatalog" };
   }
-  const libraries = table(catalog.libraries) ?? {};
+  const entries = table(catalog[section]) ?? {};
   // Groovy preserves property names whose getter suffix starts with two
   // uppercase letters. Ordinary getters accept either case for the initial.
   const accessor = kotlin
@@ -217,27 +236,27 @@ export function gradleCatalogDeclaration(
     : alias.replaceAll(/(^|\.)[a-z](?![A-Z])/g, (prefix) =>
         prefix.toUpperCase(),
       );
-  const [key, collision] = Object.keys(libraries).filter(
-    (key) => libraryAccessorName(key, kotlin) === accessor,
+  const [key, collision] = Object.keys(entries).filter(
+    (key) => catalogAccessorName(key, kotlin) === accessor,
   );
-  if (!key) return { kind: "missingLibrary" };
-  if (collision) return { kind: "ambiguousLibrary" };
-  const entry = libraries[key];
+  if (!key) return { kind: "missingAlias" };
+  if (collision) return { kind: "ambiguousAlias" };
+  const entry = entries[key];
   // Gradle reads catalog aliases through TOML paths, so a quoted dot key cannot
-  // be treated like a library with a hyphen or underscore in its key.
-  if (key.includes(".") || !validLibrary(entry))
-    return { kind: "unsupportedLibrary" };
-  const positions = declarationPositions(text);
-  const library = positions.libraries.get(key);
-  if (!library) return { kind: "unsupportedLibrary" };
+  // be treated like an alias with a hyphen or underscore in its key.
+  if (key.includes(".") || !validEntry(section, entry))
+    return { kind: "unsupportedAlias" };
+  const positions = declarationPositions(text, section);
+  const declaration = positions.declarations.get(key);
+  if (!declaration) return { kind: "unsupportedAlias" };
   const constraint = table(table(entry)?.version);
   if (!constraint || !Object.hasOwn(constraint, "ref"))
-    return { kind: "found", library };
+    return { kind: "found", declaration };
   const reference = constraint.ref;
   if (typeof reference !== "string" || !reference)
     return {
       kind: "found",
-      library,
+      declaration,
       version: { kind: "unsupported", key: "" },
     };
   const versions = table(catalog.versions) ?? {};
@@ -248,13 +267,13 @@ export function gradleCatalogDeclaration(
   if (versionCollision)
     return {
       kind: "found",
-      library,
+      declaration,
       version: { kind: "ambiguous", key: reference },
     };
   if (!versionKey)
     return {
       kind: "found",
-      library,
+      declaration,
       version: { kind: "missing", key: reference },
     };
   const version = positions.versions.get(versionKey);
@@ -265,8 +284,8 @@ export function gradleCatalogDeclaration(
   )
     return {
       kind: "found",
-      library,
+      declaration,
       version: { kind: "unsupported", key: reference },
     };
-  return { kind: "found", library, version: { kind: "found", ...version } };
+  return { kind: "found", declaration, version: { kind: "found", ...version } };
 }

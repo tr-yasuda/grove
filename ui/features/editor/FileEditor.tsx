@@ -1218,6 +1218,9 @@ export function FileEditor(props: FileEditorProps) {
   return (
     <div className={`${editorFrame} gc-file-editor`}>
       <FileActionBar
+        isEditorComposing={() =>
+          host.current?.dataset.editorComposing === "true"
+        }
         status={
           <span
             ref={draftStatus}

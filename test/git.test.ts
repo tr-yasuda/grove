@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   stat,
@@ -14,8 +15,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "vitest";
+import { inspectCheckout } from "../src/modules/git/checkpoint.ts";
 import {
   assertOwner,
   changes,
@@ -119,6 +121,63 @@ test("assume-unchanged の編集と削除を記録しても利用者の index �
   assert.equal(await content(cwd, tree, "a"), "");
   assert.deepEqual(await readFile(index), saved);
 });
+
+test.for([
+  {
+    action: "変更を再読み込み",
+    async checkpoint(checkout: string, repo: string) {
+      const inspection = await inspectCheckout(checkout, repo);
+      assert.equal(inspection.stagedChangesDiffer, true);
+      return inspection.rev;
+    },
+  },
+  { action: "ターンの開始", checkpoint: snapshot },
+])(
+  "作業ツリーの保存後も共有インデックスを読める（$action）",
+  async ({ checkpoint }, context) => {
+    const { cwd: repo, git: configure } = await fixture(context);
+    const checkout = await createTree(repo, "split-index");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: checkout, encoding: "utf8" });
+    configure("config", "core.splitIndex", "true");
+    configure("config", "splitIndex.maxPercentChange", "0");
+    await writeFile(join(checkout, "a"), "staged\n");
+    git("add", "a");
+    configure("config", "splitIndex.sharedIndexExpire", "now");
+    const index = git(
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    ).trim();
+    const shared = git(
+      "rev-parse",
+      "--path-format=absolute",
+      "--shared-index-path",
+    ).trim();
+    const savedIndex = await readFile(index);
+    const savedShared = await readFile(shared);
+    const sharedFiles = async () =>
+      (await readdir(dirname(index)))
+        .filter((name) => name.startsWith("sharedindex."))
+        .sort();
+    const savedSharedFiles = await sharedFiles();
+    await writeFile(join(checkout, "a"), "working tree\n");
+
+    const tree = await checkpoint(checkout, repo);
+
+    assert.equal(await content(checkout, tree, "a"), "working tree\n");
+    assert.deepEqual(await readFile(index), savedIndex);
+    assert.deepEqual(await readFile(shared), savedShared);
+    assert.deepEqual(await sharedFiles(), savedSharedFiles);
+    assert.equal(git("show", ":a"), "staged\n");
+    assert.equal(configure("config", "--get", "core.splitIndex"), "true\n");
+    assert.equal(
+      configure("config", "--get", "splitIndex.sharedIndexExpire"),
+      "now\n",
+    );
+  },
+);
 
 test("追加・変更・改名・削除のチェックポイントは同じ内容なら一致し、ステージング領域を変えない", async (context) => {
   const { cwd, git, put } = await fixture(context);
@@ -404,7 +463,6 @@ test("順番待ちのスナップショット作成はworktreeの差し替えを
 test("入れ子のGitリンクやステージ済みの無視対象も含めてスナップショットと同じファイル一覧を返す", async (context) => {
   const { cwd } = await fixture(context);
   const checkout = await createTree(cwd, "inspection");
-  const { inspectCheckout } = await import("../src/modules/git/checkpoint.ts");
   await rm(join(checkout, "b"));
   await writeFile(join(checkout, "secret tracked"), "kept");
   await writeFile(join(checkout, "secret excluded"), "ignored");
