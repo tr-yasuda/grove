@@ -748,6 +748,11 @@ export function useWorkspace(scratchOpen = false) {
           "検索後に Java ファイルが変わりました。Jakarta Data の @Find 引数を調べ直してください。開いているリポジトリーを外部で変更した場合は、先に「変更を再読み込み」を押してください。",
           "Java files changed after the search. Inspect Jakarta Data @Find parameters again. If you changed the open repository outside Grove, use Refresh changes first.",
         );
+      } else if (location?.javaSnapshot?.purpose === "jspBean") {
+        message = tr(
+          "参照を確認できませんでした。Bean 宣言を再検索してください。JSP を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
+          "Could not verify this reference. Search for the bean declaration again. If the JSP changed outside Grove, use Refresh changes first.",
+        );
       } else if (location?.javaSnapshot?.purpose === "servlet") {
         message = tr(
           "参照を確認できませんでした。再検索してください。web.xml を外部で変更した場合は、先に「変更を再読み込み」を押してください。",

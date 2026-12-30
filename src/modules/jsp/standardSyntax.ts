@@ -1,16 +1,15 @@
 import { MIMEType } from "node:util";
+import {
+  beanAttributeAt,
+  type JspAttribute,
+  type JspReference,
+} from "./referenceAttributes.ts";
 import type { JspPageConfiguration } from "./webConfiguration.ts";
 
-type DirectiveAttribute = {
-  name: string;
-  value: string;
-  start: number;
-  end: number;
-};
 type Directive = {
   kind: "directive";
   name: string;
-  attributes: DirectiveAttribute[];
+  attributes: JspAttribute[];
 };
 type QualifiedTag = {
   kind: "tag";
@@ -20,6 +19,7 @@ type QualifiedTag = {
   end: number;
   closing: boolean;
   empty: boolean;
+  attributes?: JspAttribute[];
 };
 
 function expressionEnd(source: string, start: number) {
@@ -61,7 +61,7 @@ function scriptingEnd(source: string, start: number, element: string) {
 
 function readAttributes(source: string, start: number, end: number) {
   const content = source.slice(start, end);
-  const attributes: DirectiveAttribute[] = [];
+  const attributes: JspAttribute[] = [];
   const attribute =
     /[ \t\r\n]+([\w-]+)[ \t\r\n]*=[ \t\r\n]*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)')/dy;
   let offset = 0;
@@ -173,6 +173,10 @@ function* standardTokens(
         end,
         closing,
         empty,
+        attributes:
+          !closing && prefix === "jsp" && name === "useBean"
+            ? readAttributes(source, start, boundary.index - Number(empty))
+            : undefined,
       };
     }
   }
@@ -231,10 +235,22 @@ function contentEncoding(contentType: string | undefined) {
   }
 }
 
-export function standardIncludeAt(
+function useBeanAt(tokens: (Directive | QualifiedTag)[], cursor: number) {
+  return tokens.find(
+    (token): token is QualifiedTag =>
+      token.kind === "tag" &&
+      token.prefix === "jsp" &&
+      token.name === "useBean" &&
+      token.start <= cursor &&
+      cursor < token.end,
+  );
+}
+
+export function standardReferenceAt(
   source: string,
   cursor: number,
-  configuration: JspPageConfiguration = {},
+  configuration: JspPageConfiguration,
+  kind: JspReference,
 ) {
   const configuredIgnore = configuration["el-ignored"] === "true";
   const configuredDeferredLiteral =
@@ -242,9 +258,8 @@ export function standardIncludeAt(
   const initial = [
     ...standardTokens(source, configuredIgnore, configuredDeferredLiteral),
   ];
-  const ignoreEl =
-    (pageSetting(initial, "isELIgnored") ?? String(configuredIgnore)) ===
-    "true";
+  const pageIgnoreEl = pageSetting(initial, "isELIgnored");
+  const ignoreEl = (pageIgnoreEl ?? String(configuredIgnore)) === "true";
   const deferredLiteral =
     (pageSetting(initial, "deferredSyntaxAllowedAsLiteral") ??
       String(configuredDeferredLiteral)) === "true";
@@ -253,27 +268,64 @@ export function standardIncludeAt(
     deferredLiteral === configuredDeferredLiteral
       ? initial
       : [...standardTokens(source, ignoreEl, deferredLiteral)];
-  const selected = tokens
-    .filter(
-      (token): token is Directive =>
-        token.kind === "directive" && token.name === "include",
-    )
-    .map(({ attributes }) =>
-      attributes.length === 1 ? attributes[0] : undefined,
-    )
-    .find(
-      (file) =>
-        file?.name === "file" && file.start <= cursor && cursor < file.end,
+  let selected;
+  if (kind === "include") {
+    selected = tokens
+      .filter(
+        (token): token is Directive =>
+          token.kind === "directive" && token.name === "include",
+      )
+      .map(({ attributes }) =>
+        attributes.length === 1 ? attributes[0] : undefined,
+      )
+      .find(
+        (file) =>
+          file?.name === "file" && file.start <= cursor && cursor < file.end,
+      );
+    if (selected)
+      selected = {
+        ...selected,
+        name: "file" as const,
+        value: selected.value.replace(
+          /\\(['"])|&(apos|quot);/g,
+          (_token, escaped: string | undefined, entity: string | undefined) =>
+            escaped ?? (entity === "apos" ? "'" : '"'),
+        ),
+      };
+  } else {
+    const usage = useBeanAt(tokens, cursor);
+    if (!usage?.attributes) return { kind: "noReference" } as const;
+    const elMayChange =
+      pageIgnoreEl === undefined &&
+      tokens.some(
+        (token) => token.kind === "directive" && token.name === "include",
+      );
+    if (elMayChange) {
+      const alternateTokens = [
+        ...standardTokens(source, !ignoreEl, deferredLiteral),
+      ];
+      if (useBeanAt(alternateTokens, cursor)?.start !== usage.start)
+        return { kind: "noReference" } as const;
+      if (withinCustomTag(alternateTokens, cursor))
+        return { kind: "unsupportedTagBody" } as const;
+    }
+    const { attributes } = usage;
+    const canDecodeElQuotes = !ignoreEl && !elMayChange;
+    selected = beanAttributeAt(
+      canDecodeElQuotes
+        ? attributes.map((attribute) => ({
+            ...attribute,
+            value: attribute.value.replace(/\\([$#])/g, "$1"),
+          }))
+        : attributes,
+      cursor,
     );
+  }
   if (!selected) return { kind: "noReference" } as const;
   if (withinCustomTag(tokens, cursor))
     return { kind: "unsupportedTagBody" } as const;
 
-  const value = selected.value.replace(
-    /\\(['"])|&(apos|quot);/g,
-    (_token, escaped: string | undefined, entity: string | undefined) =>
-      escaped ?? (entity === "apos" ? "'" : '"'),
-  );
+  const { value } = selected;
   const bom = source.startsWith("\ufeff");
   const encodings = [
     configuration["page-encoding"],
@@ -288,5 +340,5 @@ export function standardIncludeAt(
     (!bom && !encodings.length && /\P{ASCII}/u.test(value))
   )
     return { kind: "unsupportedEncoding" } as const;
-  return { kind: "found", value } as const;
+  return { kind: "found", value, attribute: selected.name } as const;
 }
