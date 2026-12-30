@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test, expect, onTestFinished } from "vitest";
+import { beforeAll, test, expect, onTestFinished, vi } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
+import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import { jdkCompilerAvailable } from "./fixtures/jdkCompiler.ts";
 
@@ -23,6 +25,19 @@ class Audit {
 }
 `;
 
+const activeFixtures = new Set<Promise<void>>();
+
+beforeAll(() => {
+  // A timed-out test must not restore ADE_WORKTREES during another session's creation.
+  const trees = mkdtempSync(join(tmpdir(), "grove-pointcut-trees-"));
+  vi.stubEnv("ADE_WORKTREES", trees);
+  return async () => {
+    await Promise.all(activeFixtures);
+    vi.unstubAllEnvs();
+    await rm(trees, { recursive: true, force: true });
+  };
+});
+
 async function withRepository(
   sources: Record<string, string>,
   run: (
@@ -30,30 +45,37 @@ async function withRepository(
     session: Awaited<ReturnType<Service["create"]>>,
   ) => Promise<void>,
 ) {
-  const scratch = await mkdtemp(join(tmpdir(), "grove-spring-pointcuts-"));
+  const scratch = mkdtempSync(join(tmpdir(), "grove-spring-pointcuts-"));
   const repository = join(scratch, "repo");
-  const previous = process.env.ADE_WORKTREES;
-  process.env.ADE_WORKTREES = join(scratch, "trees");
-  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  let service: Service | undefined;
+  const finished = deferred<void>();
+  activeFixtures.add(finished.promise);
   onTestFinished(async () => {
     try {
-      await service.shutdown();
+      await service?.shutdown();
     } finally {
-      if (previous === undefined) delete process.env.ADE_WORKTREES;
-      else process.env.ADE_WORKTREES = previous;
+      // Service.create can still be resolving the checkout root after a timeout.
+      await finished.promise;
+      service?.store.db.close();
       await rm(scratch, { recursive: true, force: true });
     }
   });
-  for (const [path, source] of Object.entries(sources)) {
-    await mkdir(dirname(join(repository, path)), { recursive: true });
-    await writeFile(join(repository, path), source);
+  try {
+    service = new Service(join(scratch, "sessions.sqlite"), () => {});
+    for (const [path, source] of Object.entries(sources)) {
+      await mkdir(dirname(join(repository, path)), { recursive: true });
+      await writeFile(join(repository, path), source);
+    }
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repository });
+    git("init", "-q");
+    git("add", ".");
+    git(...testGitIdentity, "commit", "-qm", "Initial");
+    await run(service, await service.create(repository, "Pointcuts"));
+  } finally {
+    finished.resolve();
+    activeFixtures.delete(finished.promise);
   }
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: repository });
-  git("init", "-q");
-  git("add", ".");
-  git(...testGitIdentity, "commit", "-qm", "Initial");
-  await run(service, await service.create(repository, "Pointcuts"));
 }
 
 test.skipIf(!jdkCompilerAvailable())(
@@ -138,7 +160,7 @@ test.skipIf(!jdkCompilerAvailable()).each([
   ["internalOnly()", 0, { kind: "unresolved" }],
   ["|| CommonPointcuts.excluded()", 3, { kind: "unresolved" }],
 ] as const)(
-  "完全修飾した共有宣言は公開された型とメソッドに限り開く（%s）",
+  "完全修飾した共有宣言を開き、非公開のメソッドと単純な型名は拒否する（%s）",
   (reference, offset, expected) =>
     withRepository(
       { [originPath]: combined, [sharedPath]: shared },
