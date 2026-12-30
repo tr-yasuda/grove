@@ -10,7 +10,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import type { Session } from "../../../src/store.ts";
-import { shortcuts } from "../settings/keyboard.ts";
+import { goToFile, shortcuts } from "../settings/keyboard.ts";
 
 import type { Result } from "./search.ts";
 import { createSearchIndex, type SearchRequest } from "./searchIndex.ts";
@@ -62,7 +62,7 @@ const setup = () => {
     <Palette
       bindings={shortcuts}
       sessions={[]}
-      commands={false}
+      mode="Search everywhere"
       select={select}
     />,
   );
@@ -101,7 +101,7 @@ it("遅れて届いた更新で候補の順番が変わっても選択したフ�
     <Palette
       bindings={shortcuts}
       sessions={[]}
-      commands={false}
+      mode="Search everywhere"
       select={select}
       meta={{
         rev: "latest",
@@ -212,7 +212,7 @@ it("要対応検索は履歴の応答に影響されず、解決した要求と�
           { ...session, state },
           { ...session, id: "2", archived: 1 },
         ]}
-        commands={false}
+        mode="Search everywhere"
         select={select}
       />,
     );
@@ -251,7 +251,7 @@ it("先頭の待機が解消しても選択中のセッションを維持する"
       <Palette
         bindings={shortcuts}
         sessions={sessions}
-        commands={false}
+        mode="Search everywhere"
         select={select}
       />,
     );
@@ -297,7 +297,7 @@ it("手動スクロールでは先頭に戻らず、先頭への追加後も初�
       <Palette
         bindings={shortcuts}
         sessions={sessions}
-        commands={false}
+        mode="Search everywhere"
         select={select}
       />,
     );
@@ -318,7 +318,7 @@ it("パレットを開いた後に読み込んだプラグインも入力中の�
   const props = {
     bindings: shortcuts,
     sessions: [],
-    commands: true,
+    mode: "Commands" as const,
     select: vi.fn(),
   };
   const { rerender } = render(<Palette {...props} plugins={[]} />);
@@ -362,7 +362,7 @@ function openPalette() {
   const view = render(
     <Palette
       bindings={shortcuts}
-      commands={false}
+      mode="Search everywhere"
       sessions={[monthly]}
       meta={workspace}
       select={select}
@@ -582,7 +582,7 @@ it("要対応の絞り込み中に届いた会話履歴を、通常の検索に�
   render(
     <Palette
       bindings={shortcuts}
-      commands={false}
+      mode="Search everywhere"
       sessions={[{ ...monthly, state: "waiting" }]}
       meta={workspace}
       select={select}
@@ -615,7 +615,7 @@ it("横断検索から作業ツリーの本文検索とTODO・FIXME検索を選�
   const openTodos = vi.fn();
   render(
     <Palette
-      commands={false}
+      mode="Search everywhere"
       sessions={[monthly]}
       select={vi.fn()}
       bindings={shortcuts}
@@ -654,7 +654,7 @@ it("プラグインが無効になったら再検索中の旧候補を実行せ�
     label: "monthly report",
   };
   const base = {
-    commands: false,
+    mode: "Search everywhere" as const,
     sessions: [monthly],
     select,
     meta: workspace,
@@ -682,4 +682,103 @@ it("プラグインが無効になったら再検索中の旧候補を実行せ�
   expect(select).not.toHaveBeenCalled();
   act(() => peer.complete());
   expect(screen.queryByRole("option", { name: /monthly report/ })).toBeNull();
+});
+
+it("ファイル限定では履歴を取得せず、作業ツリーの一覧が更新されたら古い候補を開けない", () => {
+  const invoke = vi.fn().mockResolvedValue([]);
+  window.grove.invoke = invoke;
+  const select = vi.fn();
+  const props = {
+    bindings: shortcuts,
+    mode: goToFile,
+    sessions: [monthly],
+    select,
+  } satisfies Parameters<typeof Palette>[0];
+  const { rerender } = render(
+    <Palette {...props} meta={{ ...workspace, files: ["old/@inbox.txt"] }} />,
+  );
+  const peer = activePeer();
+  const field = screen.getByRole("combobox", { name: "ファイルを探して開く" });
+  act(() => peer.complete());
+  searchFor(field, peer, "@inbox");
+  const obsolete = screen.getByRole("option", { name: /old\/@inbox.txt/ });
+
+  fireEvent.change(field, { target: { value: "@inbox.txt" } });
+  act(() => vi.runOnlyPendingTimers());
+  const oldRequest = peer.last;
+  if (!oldRequest) throw Error("検索要求がありません");
+  fireEvent.click(obsolete);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).not.toHaveBeenCalled();
+
+  rerender(
+    <Palette {...props} meta={{ ...workspace, files: ["new/@inbox.txt"] }} />,
+  );
+  act(() =>
+    peer.onmessage?.({
+      data: {
+        id: oldRequest.id,
+        query: oldRequest.query,
+        results: [{ type: "File", label: "old/@inbox.txt" }],
+      },
+    }),
+  );
+  fireEvent.click(obsolete);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).not.toHaveBeenCalled();
+
+  act(() => peer.complete());
+  expect(screen.queryByRole("option", { name: /old\/@inbox.txt/ })).toBeNull();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledExactlyOnceWith({
+    type: "File",
+    label: "new/@inbox.txt",
+  });
+  expect(invoke).not.toHaveBeenCalled();
+
+  const lastSearch = peer.last;
+  rerender(<Palette {...props} />);
+  expect(peer.last).toBe(lastSearch);
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getByRole("listbox").getAttribute("aria-busy")).toBe("true");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledTimes(1);
+
+  rerender(<Palette {...props} fileListFailed />);
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getByRole("listbox").getAttribute("aria-busy")).toBe("false");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "ファイル一覧を取得できませんでした",
+  );
+});
+
+it("横断検索からファイル検索を開き直したら同名のセッションを混ぜず、@inbox もファイル名として探す", () => {
+  const select = vi.fn();
+  const props = {
+    sessions: [monthly],
+    bindings: shortcuts,
+    meta: { ...workspace, files: ["monthly invoices", "@inbox notes"] },
+    select,
+  };
+  const all = render(<Palette {...props} mode="Search everywhere" />);
+  const peer = activePeer();
+  act(() => peer.complete());
+  searchFor(screen.getByRole("combobox"), peer, "monthly");
+  expect(
+    screen.getAllByRole("option", { name: /monthly invoices/ }),
+  ).toHaveLength(2);
+  all.unmount();
+
+  render(<Palette {...props} mode={goToFile} />);
+  const field = screen.getByRole("combobox");
+  const files = activePeer();
+  act(() => files.complete());
+  searchFor(field, files, "monthly");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  searchFor(field, files, "@inbox");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(select).toHaveBeenCalledExactlyOnceWith({
+    type: "File",
+    label: "@inbox notes",
+  });
 });

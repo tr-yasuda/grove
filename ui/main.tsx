@@ -82,6 +82,7 @@ import {
   compareGitCommits,
   createFlywaySql,
   createSpringProject,
+  goToFile,
   nearbyFiles,
   restoreBindings,
   scratchNotes,
@@ -158,6 +159,7 @@ function App() {
     historyCursor,
     setHistoryCursor,
     meta,
+    fileListFailed,
     tip,
     setTip,
     baseRevision,
@@ -191,28 +193,29 @@ function App() {
     canStageConflict,
     canvas,
   } = useWorkspace(scratchOpen);
-  const [nearbyDestination, setNearbyDestination] = useState<{
+  const [fileToFocus, setFileToFocus] = useState<{
     session: string;
     path: string;
   }>();
-  const focusAfterNearbyOpen = useRef<Element | null>(null);
+  const focusBeforeFileOpen = useRef<Element | null>(null);
   if (
-    nearbyDestination &&
-    (!editing ||
-      id !== nearbyDestination.session ||
-      current !== nearbyDestination.path)
+    fileToFocus &&
+    (!editing || id !== fileToFocus.session || current !== fileToFocus.path)
   )
-    setNearbyDestination(undefined);
+    setFileToFocus(undefined);
   useLayoutEffect(() => {
-    focusAfterNearbyOpen.current = nearbyDestination
-      ? document.activeElement
-      : null;
-  }, [nearbyDestination]);
-  const claimNearbyFocus = useCallback(() => {
-    const origin = focusAfterNearbyOpen.current;
-    focusAfterNearbyOpen.current = null;
+    focusBeforeFileOpen.current = fileToFocus ? document.activeElement : null;
+  }, [fileToFocus]);
+  const claimFileOpenFocus = useCallback(() => {
+    const origin = focusBeforeFileOpen.current;
+    focusBeforeFileOpen.current = null;
     return origin !== null && document.activeElement === origin;
   }, []);
+
+  function openAndFocusFile(path: string) {
+    if (openView(true, path) && (!editing || current !== path))
+      setFileToFocus({ session: id, path });
+  }
 
   const plugins = usePlugins(selectedSession?.repo);
   const { actions: pluginCommands } = plugins;
@@ -789,9 +792,7 @@ function App() {
                 split={split}
                 canvas={canvas}
                 gradleRevision={gradleRevision}
-                claimOpenFocus={
-                  nearbyDestination ? claimNearbyFocus : undefined
-                }
+                claimOpenFocus={fileToFocus ? claimFileOpenFocus : undefined}
               />
             </SnippetLibrary>
           </ActivePlugins>
@@ -1024,8 +1025,7 @@ function App() {
               checking={updating || canvas.comparing}
               open={(path) => {
                 if (editing && current === path) closeModal();
-                else if (openView(true, path))
-                  setNearbyDestination({ session: id, path });
+                else openAndFocusFile(path);
               }}
               close={closeModal}
             />
@@ -1110,7 +1110,31 @@ function App() {
                 </button>
               </section>
             )
-          ) : ["Commands", "Search everywhere"].includes(modal) ? (
+          ) : modal === goToFile ? (
+            selectedSession ? (
+              <Palette
+                key={id}
+                mode={goToFile}
+                sessions={sessions}
+                meta={meta}
+                fileListFailed={fileListFailed}
+                select={(result) => openAndFocusFile(result.label)}
+                bindings={bindings}
+              />
+            ) : (
+              <section className="dialog">
+                <p>
+                  {tr(
+                    "ファイルを探すにはセッションを開いてください。",
+                    "Open a session to find files in its worktree.",
+                  )}
+                </p>
+                <button type="button" onClick={() => action("New session")}>
+                  {ja("New session")}
+                </button>
+              </section>
+            )
+          ) : modal === "Commands" || modal === "Search everywhere" ? (
             <Palette
               plugins={pluginResults}
               pluginTitle={(id) => {
@@ -1132,7 +1156,7 @@ function App() {
               sessions={sessions}
               meta={meta}
               select={pick}
-              commands={modal === "Commands"}
+              mode={modal}
               openWorktreeSearch={() => action("Find in worktree")}
               openTodos={() => action("TODO & FIXME")}
               bindings={bindings}

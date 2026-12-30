@@ -1,5 +1,5 @@
 // Bound both sorted insertion work and the number of rows crossing the worker boundary.
-const RESULT_LIMIT = 60;
+export const RESULT_LIMIT = 60;
 // Prefer adjacent letters and word starts. Longer paths lose only a fraction of a point.
 const CONTIGUOUS_BONUS = 8;
 const WORD_START_BONUS = 6;

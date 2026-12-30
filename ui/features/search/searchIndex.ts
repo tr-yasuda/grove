@@ -14,6 +14,7 @@ export type SearchRequest = {
   query: string;
   slot: number;
   files?: string[];
+  filesOnly?: boolean;
   workspaceEntries?: Result[];
   historyEntries?: Result[];
 };
@@ -33,6 +34,8 @@ export function createSearchIndex() {
       workspaceEntries = indexResults(data.workspaceEntries);
     if (data.files) fileIndex.match = createFileIndex(data.files);
     if (!fileIndex.match) throw Error("Missing file search index");
+    if (data.filesOnly)
+      return { id, query, results: fileIndex.match(query, true) };
     if (data.historyEntries?.length) {
       const newEntries = indexResults(data.historyEntries);
       historyEntries = {

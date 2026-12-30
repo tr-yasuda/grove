@@ -29,6 +29,7 @@ import { type Comparison, Views } from "./switching.ts";
 import { usePreview } from "./usePreview.ts";
 import { useDesktopOpen } from "./useDesktopOpen.ts";
 import { observeDomComposition } from "./domComposition.ts";
+import { goToFile } from "../settings/keyboard.ts";
 import {
   useLineBookmarks,
   type LineBookmark,
@@ -286,7 +287,10 @@ export function useWorkspace(scratchOpen = false) {
     showModal("");
   }
   const isSearching = useEffectEvent(
-    () => modal === "Search everywhere" || modal === "Commands",
+    () =>
+      modal === "Search everywhere" ||
+      modal === "Commands" ||
+      modal === goToFile,
   );
   useEffect(() => {
     const rejection = (event: PromiseRejectionEvent) =>
@@ -1099,6 +1103,7 @@ export function useWorkspace(scratchOpen = false) {
     historyCursor,
     setHistoryCursor,
     meta,
+    fileListFailed: !!inspectionFailure,
     tip,
     setTip,
     baseRevision,
