@@ -318,21 +318,22 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "JDT LS の候補を検索した作業ツリーと本文に限定し、別の場所を取得しない",
-  async (context) => {
+describe.skipIf(process.platform === "win32")("JDT LS の依存ソース照合", () => {
+  let receipts: ["source", "stale"];
+  beforeAll(() => {
+    const [result] = quintLines(
+      "specs/LanguageServer.qnt::LanguageServer",
+      "javaSourceReceipts(checkJavaSource(false).seen)",
+    );
+    receipts = z
+      .tuple([z.literal("source"), z.literal("stale")])
+      .parse(JSON.parse(result));
+  });
+
+  test("JDT LS の候補を検索した作業ツリーと本文に限定し、別の場所を取得しない", async (context) => {
     const { root, repo, session, service, request } = await fixture(context);
     const other = await service.api.create(repo, "別の Java 作業");
-    const [currentReceipt, staleReceipt] = z
-      .tuple([z.literal("source"), z.literal("stale")])
-      .parse(
-        JSON.parse(
-          quintLines(
-            "specs/LanguageServer.qnt::LanguageServer",
-            "javaSourceReceipts(checkJavaSource(false).seen)",
-          )[0] ?? "",
-        ),
-      );
+    const [currentReceipt, staleReceipt] = receipts;
     const path = "Caller.java";
     const text = "class Caller { int value = lib.Library.answer(); }";
     for (const { cwd } of [session, other])
@@ -515,8 +516,8 @@ test.skipIf(process.platform === "win32")(
       await rm(other.cwd, { recursive: true });
       await rename(movedWorktree, other.cwd);
     }
-  },
-);
+  });
+});
 
 test.skipIf(process.platform === "win32")(
   "Tailwind の起動承認は選んだ CSS に限り、リンクや承認後の差し替えを拒否する",
