@@ -218,6 +218,8 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
         key === "createCandidates" ||
         key === "reviewCandidate" ||
         key === "stageConflict" ||
+        key === "gitStagedCommit" ||
+        key === "gitStagedCommitAcknowledge" ||
         key === "partialApply" ||
         key === "partialUndo" ||
         key === "previewTextReplacement" ||

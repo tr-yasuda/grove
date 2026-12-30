@@ -1,3 +1,4 @@
+import { jspJavaDirectory } from "./webappLayout.ts";
 import { servletJavaDirectory } from "./servlet/path.ts";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, resolve } from "node:path";
@@ -30,6 +31,7 @@ export type JavaSourceSnapshot = {
     | "hql"
     | "hierarchy"
     | "servlet"
+    | "jspBean"
     | "facelets";
 };
 
@@ -250,10 +252,15 @@ export async function verifyJavaSourceSnapshot(
     purpose === "hierarchy" ||
     purpose === "springPointcuts" ||
     purpose === "servlet" ||
+    purpose === "jspBean" ||
     purpose === "facelets";
   const sessionBound = purpose === "springBeans" || recheckScope;
   const expectedRoot =
-    purpose === "servlet" ? servletJavaDirectory(path) : mainJavaRoot(path);
+    purpose === "servlet"
+      ? servletJavaDirectory(path)
+      : purpose === "jspBean"
+        ? jspJavaDirectory(path)
+        : mainJavaRoot(path);
   if (recheckScope && (!directory || directory !== expectedRoot)) return false;
   const request = {
     path,

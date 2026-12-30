@@ -136,7 +136,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.jetbrains.station                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.coverageMcp                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.debuggerMcp                          | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| intellij.git.commit.modal                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| intellij.git.commit.modal                     | 中核・部分対応 | [ステージ全体を確認してコミット](git.md)             |
 | intellij.indexing.shared.core                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | intellij.java.aetherDependencyResolver.plugin | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | intellij.javascript.eslint                    | 中核・部分対応 | 未保存の JS・TS の ESLint 検査と修正差分の適用       |

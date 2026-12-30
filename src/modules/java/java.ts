@@ -81,7 +81,7 @@ import {
 import {
   javaTypeDeclarations,
   readJavaTypeDeclarations,
-} from "./servlet/typeDeclarations.ts";
+} from "./javaTypeDeclarations.ts";
 
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;

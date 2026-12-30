@@ -72,7 +72,7 @@ import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
-import { useJspInclude } from "./JspInclude.tsx";
+import { useJspNavigation } from "./JspNavigation.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useCustomMediaNavigation } from "./CustomMediaNavigation.tsx";
@@ -545,7 +545,7 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.openLocation,
   );
-  const jspInclude = useJspInclude(
+  const jspNavigation = useJspNavigation(
     props.session,
     path,
     after,
@@ -1497,7 +1497,10 @@ export function FileEditor(props: FileEditorProps) {
                 {thymeleaf.toolbar}
               </FileAction>
               <FileAction terms="JSP のインクルード先を探す Find JSP include JSPX 静的 directive JSPF">
-                {jspInclude.toolbar}
+                {jspNavigation.includeAction}
+              </FileAction>
+              <FileAction terms="JSP の Bean 宣言を探す Find JSP bean declaration JSPX useBean class type Java">
+                {jspNavigation.beanAction}
               </FileAction>
               <FileAction terms="CSS セレクターを探す Find CSS selectors">
                 {htmlStyle.toolbar}
@@ -2154,7 +2157,7 @@ export function FileEditor(props: FileEditorProps) {
       {mavenPom.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
-      {jspInclude.panel}
+      {jspNavigation.panel}
       {htmlStyle.panel}
       {htmlRegistrations.panel}
       {customMedia.panel}

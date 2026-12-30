@@ -1,9 +1,10 @@
 import { gitReadLocal, gitReadLocalText } from "./cli.ts";
 import { rawDiffEntries, type RawDiffEntry } from "./rawDiff.ts";
 import { settleTogether } from "./settle.ts";
+import { stagedIndexVersion } from "./stagedCommitIndex.ts";
 import { assertEditorSize, revision, text } from "./validation.ts";
 
-async function checkoutHead(cwd: string, signal: AbortSignal) {
+export async function checkoutHead(cwd: string, signal?: AbortSignal) {
   try {
     return revision(
       await gitReadLocalText(
@@ -31,8 +32,25 @@ async function checkoutHead(cwd: string, signal: AbortSignal) {
   }
 }
 
+export async function checkoutBranch(cwd: string, signal?: AbortSignal) {
+  try {
+    return await gitReadLocalText(
+      cwd,
+      ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"],
+      { signal },
+    );
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return null;
+    throw error;
+  }
+}
+
 export async function inspectStagedReview(cwd: string, signal: AbortSignal) {
   const head = await checkoutHead(cwd, signal);
+  const [branch, index] = await settleTogether([
+    checkoutBranch(cwd, signal),
+    stagedIndexVersion(cwd, signal),
+  ]);
   const base =
     head ??
     revision(
@@ -77,10 +95,22 @@ export async function inspectStagedReview(cwd: string, signal: AbortSignal) {
   }
   if ((await checkoutHead(cwd, signal)) !== head)
     throw Error("一覧の取得中に HEAD が変わりました。一覧を更新してください。");
+  const [currentBranch, currentIndex] = await settleTogether([
+    checkoutBranch(cwd, signal),
+    stagedIndexVersion(cwd, signal),
+  ]);
   return {
     head,
     entries: Array.from(rawDiffEntries(output)),
     renameDetectionUnavailable,
+    commitVersion:
+      branch &&
+      branch === currentBranch &&
+      index &&
+      currentIndex?.identity === index.identity &&
+      currentIndex.path === index.path
+        ? { branch, index }
+        : undefined,
   };
 }
 

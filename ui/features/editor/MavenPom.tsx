@@ -192,8 +192,8 @@ export function useMavenPom(
       "Could not verify a regular parent POM file in the working tree.",
     ),
     unverifiedParent: tr(
-      "親 POM の groupId、artifactId、version、または packaging を照合できませんでした。",
-      "Could not verify the parent POM’s groupId, artifactId, version, or packaging.",
+      "親 POM の groupId、artifactId、version、または packaging を照合できませんでした。式やバージョン範囲は解決できません。",
+      "Could not verify the parent POM’s groupId, artifactId, version, or packaging. Expressions and version ranges are not resolved.",
     ),
   };
 

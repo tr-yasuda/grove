@@ -372,6 +372,8 @@ export class Service {
     const delivery = new GitHubDelivery(this.store.db);
     const run = (...args: Parameters<typeof this.turns.api.run>) => {
       delivery.assertIdle(args[0]);
+      if (this.workspace.committing(args[0]))
+        throw Error("コミットを実行中です。");
       if (this.javaRuns.busy(args[0])) throw Error("Java を実行中です。");
       if (this.eslint.busy(args[0])) throw Error("ESLint を実行中です。");
       if (this.stylelint.busy(args[0])) throw Error("Stylelint を実行中です。");
@@ -590,6 +592,8 @@ export class Service {
       },
       archive: (id: string, value: boolean) => {
         delivery.assertIdle(id);
+        if (this.workspace.committing(id))
+          throw Error("コミットを実行中です。");
         if (
           this.tasks.has(id) ||
           this.eslint.busy(id) ||
