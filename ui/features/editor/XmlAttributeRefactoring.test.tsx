@@ -1,0 +1,334 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { editor, Selection } from "monaco-editor/editor/editor.api.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
+import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
+import type {
+  XmlAttributeRequest,
+  XmlAttributeResult,
+} from "./xmlAttributeRequest.ts";
+import { analyzeXmlAttributes } from "./xmlAttributes.ts";
+
+const workers: MockWorker[] = [];
+
+class MockWorker {
+  onmessage?: (event: MessageEvent<XmlAttributeResult>) => void;
+  onerror?: () => void;
+  onmessageerror?: () => void;
+  postMessage = vi.fn<(request: XmlAttributeRequest) => void>();
+  terminate = vi.fn();
+
+  constructor() {
+    workers.push(this);
+  }
+
+  respond() {
+    const request = this.postMessage.mock.lastCall?.[0];
+    if (!request) throw Error("XML の解析要求がありません。");
+    act(() =>
+      this.onmessage?.(
+        new MessageEvent("message", { data: analyzeXmlAttributes(request) }),
+      ),
+    );
+  }
+}
+
+vi.mock("./xmlAttributes.worker.ts?worker", () => ({
+  default: class {
+    constructor() {
+      return new MockWorker();
+    }
+  },
+}));
+
+const source =
+  '<root>\n  <item state=\'open\' mode="a"/>\n  <item state="open"/>\n</root>';
+const title = "XML 属性を編集";
+const preview = "XML 属性の変更を確認";
+const action = () => screen.getByRole("button", { name: title });
+const dialog = () => within(screen.getByRole("dialog", { name: title }));
+const value = () => dialog().getByRole("textbox", { name: "新しい値" });
+const review = () => dialog().getByRole("button", { name: "プレビュー" });
+
+beforeEach(() => {
+  stubMonacoEnvironment();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  for (const pane of editor.getEditors()) pane.dispose();
+  for (const model of editor.getModels()) model.dispose();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  document.body.replaceChildren();
+  workers.length = 0;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function open(sourceText = source) {
+  const model = editor.createModel(sourceText, "xml");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const pane = editor.create(host, { model, minimap: { enabled: false } });
+  const editorRef = { current: pane };
+  pane.setSelection(new Selection(2, 4, 2, 4));
+  const renderView = (diskText = sourceText, available = true) => (
+    <XmlAttributeRefactoring
+      path="catalog.xml"
+      available={available}
+      diskText={diskText}
+      editorRef={editorRef}
+    />
+  );
+  const view = render(renderView());
+  return { ...view, host, model, pane, renderView };
+}
+
+function worker() {
+  const current = workers.at(-1);
+  if (!current) throw Error("XML の解析 Worker がありません。");
+  return current;
+}
+
+async function previewEdits() {
+  fireEvent.click(review());
+  worker().respond();
+  const dialog = await screen.findByRole("dialog", { name: preview });
+  const apply = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  return apply;
+}
+
+it("選んだ属性名の値だけを差分で確認して適用する", async () => {
+  const { model } = open();
+  fireEvent.click(action());
+  worker().respond();
+  fireEvent.change(dialog().getByRole("combobox", { name: "属性名" }), {
+    target: { value: "mode" },
+  });
+  expect(value()).toHaveProperty("value", "a");
+  fireEvent.change(value(), { target: { value: '"<&' } });
+  expect(model.getValue()).toBe(source);
+  fireEvent.click(await previewEdits());
+  expect(model.getValue()).toBe(
+    '<root>\n  <item state=\'open\' mode="&quot;&lt;&amp;"/>\n  <item state="open"/>\n</root>',
+  );
+});
+
+it("既存の属性がある兄弟を飛ばし、欠けている属性だけ追加する", async () => {
+  const { model } = open();
+  fireEvent.click(action());
+  worker().respond();
+  fireEvent.change(dialog().getByRole("combobox", { name: "操作" }), {
+    target: { value: "add" },
+  });
+  const attribute = dialog().getByRole("textbox", { name: "属性名" });
+  fireEvent.change(attribute, { target: { value: "bad:name" } });
+  fireEvent.click(review());
+  worker().respond();
+  expect(dialog().getByRole("alert").textContent).toContain("接頭辞");
+  fireEvent.change(attribute, { target: { value: "mode" } });
+  fireEvent.change(value(), { target: { value: "b" } });
+  fireEvent.click(
+    dialog().getByRole("checkbox", { name: "同じ親の同名要素にも適用" }),
+  );
+  fireEvent.click(await previewEdits());
+  expect(model.getValue()).toBe(
+    '<root>\n  <item state=\'open\' mode="a"/>\n  <item state="open" mode="b"/>\n</root>',
+  );
+});
+
+it("削除で同じ属性値を持つ兄弟だけを選び、キャンセルすると本文を保つ", async () => {
+  const { model } = open();
+  fireEvent.click(action());
+  worker().respond();
+  fireEvent.change(dialog().getByRole("combobox", { name: "操作" }), {
+    target: { value: "remove" },
+  });
+  fireEvent.click(
+    dialog().getByRole("checkbox", { name: "同じ親の同名要素にも適用" }),
+  );
+  expect(dialog().queryByRole("textbox", { name: "新しい値" })).toBeNull();
+  await previewEdits();
+  const difference = within(screen.getByRole("dialog", { name: preview }));
+  expect(difference.getByText("変更する要素 2 件")).toBeDefined();
+  fireEvent.click(difference.getByRole("button", { name: "キャンセル" }));
+  expect(model.getValue()).toBe(source);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([
+  "本文",
+  "カーソル",
+  "IME",
+  "読み取り専用",
+  "保存済み本文",
+  "作業先",
+  "利用状態",
+])("プレビュー後に %s が変わると適用を拒否する", async (condition) => {
+  const { host, model, pane, rerender, renderView } = open();
+  fireEvent.click(action());
+  worker().respond();
+  fireEvent.change(value(), { target: { value: "ready" } });
+  const apply = await previewEdits();
+  if (condition === "本文") model.setValue(source + "\n");
+  if (condition === "カーソル") pane.setSelection(new Selection(3, 4, 3, 4));
+  if (condition === "IME") host.setAttribute("data-editor-composing", "");
+  if (condition === "読み取り専用") pane.updateOptions({ readOnly: true });
+  if (condition === "保存済み本文") rerender(renderView(source + "\n"));
+  if (condition === "作業先") pane.setModel(editor.createModel(source, "xml"));
+  if (condition === "利用状態") rerender(renderView(source, false));
+  fireEvent.click(apply);
+  expect(dialog().getByRole("alert").textContent).toContain("閉じてからやり直");
+  expect(model.getValue()).toBe(condition === "本文" ? source + "\n" : source);
+  expect(pane.getModel()?.getValue()).toBe(model.getValue());
+  host.remove();
+});
+
+it("入力の IME 変換中にフォームを送っても差分を計算しない", () => {
+  open();
+  fireEvent.click(action());
+  worker().respond();
+  const field = value();
+  const form = field.closest("form");
+  if (!form) throw Error("属性を編集するフォームがありません。");
+  fireEvent.compositionStart(field);
+  expect(fireEvent.keyDown(field, { key: "Enter", keyCode: 229 })).toBe(false);
+  fireEvent.change(field, { target: { value: "処理中" } });
+  fireEvent.submit(form);
+  expect(workers).toHaveLength(1);
+  fireEvent.compositionEnd(field);
+  fireEvent.submit(form);
+  expect(workers).toHaveLength(2);
+  expect(worker().postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      edit: expect.objectContaining({ value: "処理中" }),
+    }),
+  );
+});
+
+it("カーソルが移った後に解析結果が返っても、古い要素は編集できない", () => {
+  const { pane } = open();
+  fireEvent.click(action());
+  pane.setSelection(new Selection(3, 4, 3, 4));
+  worker().respond();
+  expect(dialog().getByRole("alert").textContent).toContain(
+    "カーソルが変わりました",
+  );
+  expect(dialog().queryByRole("button", { name: "プレビュー" })).toBeNull();
+});
+
+it("利用できる時間を越えた解析を終了し、古い結果を表示しない", () => {
+  open();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  fireEvent.click(action());
+  const pending = worker();
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(pending.terminate).toHaveBeenCalledOnce();
+  expect(dialog().getByRole("alert").textContent).toContain(
+    "時間内に完了しません",
+  );
+  pending.respond();
+  expect(dialog().queryByRole("button", { name: "プレビュー" })).toBeNull();
+});
+
+it("エディターを閉じると進行中の Worker を終了する", () => {
+  const { unmount } = open();
+  fireEvent.click(action());
+  const pending = worker();
+  unmount();
+  expect(pending.terminate).toHaveBeenCalledOnce();
+  pending.respond();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("実体参照で指定された CR を含む属性値を編集しても、CR を保つ", async () => {
+  const { model } = open('<root>\n  <item text="path\\to&#13;two"/>\n</root>');
+  fireEvent.click(action());
+  worker().respond();
+  const field = value() as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: field.value + "!" } });
+  fireEvent.click(await previewEdits());
+  expect(model.getValue()).toBe(
+    '<root>\n  <item text="path\\to&#13;two!"/>\n</root>',
+  );
+});
+
+it("複数カーソルでは解析を開始せず、単一カーソルに戻すと操作を開ける", () => {
+  const { pane } = open();
+  pane.setSelections([new Selection(2, 4, 2, 4), new Selection(3, 4, 3, 4)]);
+  fireEvent.click(action());
+  expect(dialog().getByRole("alert").textContent).toContain("単一のカーソル");
+  expect(workers).toHaveLength(0);
+  fireEvent.click(dialog().getByRole("button", { name: "エディターに戻る" }));
+  pane.setSelection(new Selection(2, 4, 2, 4));
+  fireEvent.click(action());
+  worker().respond();
+  expect(dialog().getByRole("combobox", { name: "属性名" })).toBeDefined();
+});
+
+it("属性がない要素では追加を開き、名前を入力するまでプレビューできない", async () => {
+  const { model } = open("<root>\n  <item/>\n</root>");
+  fireEvent.click(action());
+  worker().respond();
+  expect(dialog().getByRole("combobox", { name: "操作" })).toHaveProperty(
+    "value",
+    "add",
+  );
+  expect(review()).toHaveProperty("disabled", true);
+  fireEvent.change(dialog().getByRole("textbox", { name: "属性名" }), {
+    target: { value: "empty" },
+  });
+  fireEvent.click(await previewEdits());
+  expect(model.getValue()).toBe('<root>\n  <item empty=""/>\n</root>');
+});
+
+it("解析 Worker が失敗したら終了し、同じ下書きからやり直せる", () => {
+  open();
+  fireEvent.click(action());
+  const pending = worker();
+  act(() => pending.onerror?.());
+  expect(pending.terminate).toHaveBeenCalledOnce();
+  expect(dialog().getByRole("alert").textContent).toContain("もう一度試");
+  fireEvent.click(dialog().getByRole("button", { name: "エディターに戻る" }));
+  fireEvent.click(action());
+  worker().respond();
+  expect(dialog().getByRole("combobox", { name: "属性名" })).toBeDefined();
+});
+
+it("カーソルのある下書きが大きすぎる場合は Worker を立ち上げない", () => {
+  open("<root>\n  " + "a".repeat(262_144) + "\n</root>");
+  fireEvent.click(action());
+  expect(dialog().getByRole("alert").textContent).toContain("262,144");
+  expect(workers).toHaveLength(0);
+});
+
+it("ファイルを開いた時点で BOM が2個あると、本文の解析を始めない", () => {
+  const { model } = open("\uFEFF\uFEFF" + source);
+  expect(model.getValue()).toBe("\uFEFF" + source);
+  expect(model.getValue(undefined, true)).toBe("\uFEFF\uFEFF" + source);
+  fireEvent.click(action());
+  expect(dialog().getByRole("alert").textContent).toContain(
+    "XML として解析できません",
+  );
+  expect(workers).toHaveLength(0);
+});

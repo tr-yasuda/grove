@@ -1,0 +1,363 @@
+import {
+  editor,
+  Range,
+  type Selection,
+} from "monaco-editor/editor/editor.api.js";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Modal } from "../../shared/Modal.tsx";
+import { tr } from "../../shared/ja.ts";
+import { applyEditorEdits, editsProduceText } from "./applyEditorEdits.ts";
+import { EditPreview } from "./EditPreview.tsx";
+import { XmlAttributeForm } from "./XmlAttributeForm.tsx";
+import { editorAction, editorError } from "./editorStyles.ts";
+import {
+  MAX_XML_EDIT_SOURCE_CHARS,
+  type XmlAttributeEdit,
+  type XmlAttributeFailure,
+  type XmlAttributeRequest,
+  type XmlAttributeResult,
+  type XmlAttributeTarget,
+  type XmlAttributePreview,
+} from "./xmlAttributeRequest.ts";
+import XmlAttributeWorker from "./xmlAttributes.worker.ts?worker";
+
+const XML_ATTRIBUTE_TIMEOUT_MS = 2_000;
+const title = tr("XML 属性を編集", "Edit XML attributes");
+
+type SelectionTarget = {
+  pane: editor.IStandaloneCodeEditor;
+  model: editor.ITextModel;
+  version: number;
+  selection: Selection;
+  diskText: string;
+  source: string;
+  cursor: number;
+};
+
+type ViewError = XmlAttributeFailure | "changed" | "timeout" | "unavailable";
+type WorkerResult = XmlAttributeResult | { kind: ViewError };
+type Form = {
+  kind: "form";
+  target: SelectionTarget;
+  options: XmlAttributeTarget;
+  pending?: boolean;
+  error?: XmlAttributeFailure;
+};
+type View =
+  | { kind: "loading" }
+  | { kind: "error"; error: ViewError }
+  | Form
+  | { kind: "preview"; target: SelectionTarget; preview: XmlAttributePreview };
+
+function errorMessage(error: ViewError) {
+  return {
+    syntax: tr(
+      "現在の本文を XML として解析できません。構文を確認してください。",
+      "Could not parse the current buffer as XML. Check its syntax.",
+    ),
+    version: tr(
+      "この操作は XML 1.0 に対応しています。",
+      "This action supports XML 1.0.",
+    ),
+    doctype: tr(
+      "DOCTYPE を含む XML はこの操作で編集できません。",
+      "This action cannot edit XML containing a DOCTYPE.",
+    ),
+    cursor: tr(
+      "単一のカーソルを編集する XML 要素に置いてください。",
+      "Place a single caret in the XML element to edit.",
+    ),
+    sourceLimit: tr(
+      "編集前後の本文は 262,144 UTF-16 コード単位まで扱えます。",
+      "The buffer before and after editing can contain up to 262,144 UTF-16 code units.",
+    ),
+    valueLimit: tr(
+      "新しい値は 4,096 UTF-16 コード単位まで入力できます。",
+      "The new value can contain up to 4,096 UTF-16 code units.",
+    ),
+    editLimit: tr(
+      "一度に編集できる要素は 512 件までです。対象を絞ってください。",
+      "Up to 512 elements can be edited at once. Narrow the scope.",
+    ),
+    name: tr(
+      "属性名と名前空間の接頭辞を確認してください。",
+      "Check the attribute name and namespace prefix.",
+    ),
+    output: tr(
+      "変更後の本文を XML として検証できません。値を確認してください。",
+      "Could not validate the edited XML. Check the value.",
+    ),
+    noChange: tr(
+      "指定した条件で変わる属性はありません。",
+      "No attributes would change with these settings.",
+    ),
+    changed: tr(
+      "本文またはカーソルが変わりました。閉じてからやり直してください。",
+      "The buffer or caret changed. Close this dialog and try again.",
+    ),
+    timeout: tr(
+      "XML の解析が時間内に完了しませんでした。",
+      "XML analysis timed out.",
+    ),
+    unavailable: tr(
+      "XML の解析を開始できませんでした。もう一度試してください。",
+      "Could not start XML analysis. Try again.",
+    ),
+  }[error];
+}
+
+export function XmlAttributeRefactoring({
+  path,
+  available,
+  diskText,
+  editorRef,
+}: {
+  path: string;
+  available: boolean;
+  diskText: string;
+  editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
+}) {
+  const [view, setView] = useState<View>();
+  const cancelRequest = useRef<(() => void) | undefined>(undefined);
+  const latest = useRef({ available, diskText });
+  useLayoutEffect(() => {
+    latest.current = { available, diskText };
+  }, [available, diskText]);
+  useLayoutEffect(() => () => cancelRequest.current?.(), []);
+
+  function editorIsComposing() {
+    return Boolean(
+      editorRef.current?.getDomNode()?.closest("[data-editor-composing]"),
+    );
+  }
+
+  function stillCurrent(target: SelectionTarget) {
+    const pane = editorRef.current;
+    const selections = pane?.getSelections();
+    return (
+      latest.current.available &&
+      latest.current.diskText === target.diskText &&
+      pane === target.pane &&
+      pane.getModel() === target.model &&
+      !pane.getOption(editor.EditorOption.readOnly) &&
+      !editorIsComposing() &&
+      target.model.getVersionId() === target.version &&
+      selections?.length === 1 &&
+      target.selection.equalsSelection(selections[0])
+    );
+  }
+
+  function close() {
+    cancelRequest.current?.();
+    setView(undefined);
+    const pane = editorRef.current;
+    const model = pane?.getModel();
+    requestAnimationFrame(() => {
+      if (editorRef.current === pane && pane?.getModel() === model)
+        pane?.focus();
+    });
+  }
+
+  function run(
+    target: SelectionTarget,
+    proposal?: { form: Form; edit: XmlAttributeEdit },
+  ) {
+    const form = proposal?.form;
+    cancelRequest.current?.();
+    let worker: Worker;
+    try {
+      worker = new XmlAttributeWorker();
+    } catch {
+      setView({ kind: "error", error: "unavailable" });
+      return;
+    }
+    const deadline = performance.now() + XML_ATTRIBUTE_TIMEOUT_MS;
+    const timer = setTimeout(
+      () => finish({ kind: "timeout" }),
+      XML_ATTRIBUTE_TIMEOUT_MS,
+    );
+    function cancel() {
+      cancelRequest.current = undefined;
+      clearTimeout(timer);
+      worker.terminate();
+    }
+    function finish(result: WorkerResult) {
+      if (cancelRequest.current !== cancel) return;
+      cancel();
+      if (!stillCurrent(target)) {
+        setView({ kind: "error", error: "changed" });
+      } else if (performance.now() >= deadline) {
+        setView({ kind: "error", error: "timeout" });
+      } else if (result.kind === "target") {
+        setView({ kind: "form", target, options: result });
+      } else if (result.kind === "preview") {
+        setView({ kind: "preview", target, preview: result });
+      } else if (
+        form &&
+        result.kind !== "changed" &&
+        result.kind !== "timeout" &&
+        result.kind !== "unavailable"
+      ) {
+        setView({ ...form, pending: false, error: result.kind });
+      } else {
+        setView({ kind: "error", error: result.kind });
+      }
+    }
+    cancelRequest.current = cancel;
+    worker.onmessage = ({ data }: MessageEvent<XmlAttributeResult>) =>
+      finish(data);
+    worker.onmessageerror = worker.onerror = () =>
+      finish({ kind: "unavailable" });
+    setView(
+      form ? { ...form, pending: true, error: undefined } : { kind: "loading" },
+    );
+    try {
+      const request: XmlAttributeRequest = {
+        source: target.source,
+        cursor: target.cursor,
+        edit: proposal?.edit,
+      };
+      worker.postMessage(request);
+    } catch {
+      finish({ kind: "unavailable" });
+    }
+  }
+
+  function start() {
+    const pane = editorRef.current;
+    const model = pane?.getModel();
+    if (
+      !available ||
+      !pane ||
+      !model ||
+      pane.getOption(editor.EditorOption.readOnly) ||
+      editorIsComposing()
+    )
+      return;
+    const selections = pane.getSelections();
+    const selection = selections?.[0];
+    if (selections?.length !== 1 || !selection?.isEmpty()) {
+      setView({ kind: "error", error: "cursor" });
+      return;
+    }
+    const length = model.getValueLength();
+    if (length > MAX_XML_EDIT_SOURCE_CHARS) {
+      setView({ kind: "error", error: "sourceLimit" });
+      return;
+    }
+    const source = model.getValue();
+    // Monaco stores a file's first BOM separately from the editable offsets.
+    if (
+      source.startsWith("\uFEFF") &&
+      model.getValueLength(undefined, true) > length
+    ) {
+      setView({ kind: "error", error: "syntax" });
+      return;
+    }
+    run({
+      pane,
+      model,
+      selection,
+      diskText,
+      version: model.getVersionId(),
+      source,
+      cursor: model.getOffsetAt(selection.getPosition()),
+    });
+  }
+
+  function apply({ target, preview }: Extract<View, { kind: "preview" }>) {
+    if (stillCurrent(target)) {
+      const { pane, model } = target;
+      const edits = preview.edits.map(({ from, to, text }) => ({
+        range: Range.fromPositions(
+          model.getPositionAt(from),
+          model.getPositionAt(to),
+        ),
+        text,
+      }));
+      if (
+        editsProduceText(model, edits, preview.replacement) &&
+        applyEditorEdits(pane, model, "grove.xmlAttributes", edits)
+      ) {
+        close();
+        return;
+      }
+    }
+    setView({ kind: "error", error: "changed" });
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className={editorAction}
+        aria-haspopup="dialog"
+        disabled={!available}
+        onPointerDown={(event) => {
+          if (editorIsComposing()) event.preventDefault();
+        }}
+        onClick={start}
+      >
+        {title}
+      </button>
+      {view?.kind === "preview" ? (
+        <EditPreview
+          title={tr("XML 属性の変更を確認", "Preview XML attribute edits")}
+          beforeLabel={tr("適用前", "Before")}
+          afterLabel={tr("適用後", "After")}
+          path={path}
+          language="xml"
+          editableSource={view.target.source}
+          editableReplacement={view.preview.replacement}
+          revealFirstChange
+          close={close}
+          apply={() => apply(view)}
+        >
+          <p className="mt-2 text-xs">
+            {tr(
+              `変更する要素 ${view.preview.edits.length} 件`,
+              `${view.preview.edits.length} ${view.preview.edits.length === 1 ? "element" : "elements"} to edit`,
+            )}
+          </p>
+        </EditPreview>
+      ) : (
+        view && (
+          <Modal key={view.kind} title={title} close={close}>
+            <section className="dialog w-[min(460px,calc(100vw-1.5rem))]! p-4!">
+              <h3>{title}</h3>
+              {view.kind === "loading" && (
+                <output>{tr("XML を解析中…", "Analyzing XML…")}</output>
+              )}
+              {view.kind === "error" && (
+                <p role="alert" className={editorError}>
+                  {errorMessage(view.error)}
+                </p>
+              )}
+              {view.kind === "form" && (
+                <XmlAttributeForm
+                  options={view.options}
+                  pending={view.pending}
+                  error={view.error && errorMessage(view.error)}
+                  clearError={() => setView({ ...view, error: undefined })}
+                  preview={(edit) => {
+                    if (stillCurrent(view.target))
+                      run(view.target, { form: view, edit });
+                    else setView({ kind: "error", error: "changed" });
+                  }}
+                  close={close}
+                />
+              )}
+              {view.kind !== "form" && (
+                <div className="bar mt-3 justify-end">
+                  <button type="button" onClick={close}>
+                    {tr("エディターに戻る", "Back to editor")}
+                  </button>
+                </div>
+              )}
+            </section>
+          </Modal>
+        )
+      )}
+    </>
+  );
+}
