@@ -12,7 +12,11 @@
 
 ## ブラウザー試験と配布の判定
 
-手元の `pnpm run e2e` は、個別に起動する操作試験（`e2e:journeys`）と `test/*.e2e.ts`（`e2e:files`）を順に実行する。CI では各グループが同じコミットを別々のランナーでビルドし、それぞれ25分以内に試験を終える。各ランナー内ではブラウザー試験を一つずつ実行する。片方が失敗しても、もう片方の結果は `journeys` または `files` のジョブで確認できる。両方が成功した場合だけ `e2e` が通る。Electron の起動・復旧、検索性能、配布用アーカイブは `linux` ジョブで検査する。
+手元の `pnpm run e2e` は、個別に起動する操作試験（`e2e:journeys`）と `test/*.e2e.ts`（`e2e:files`）を順に実行する。CI では `journeys`、`files-1`、`files-2` が同じコミットを別々のランナーでビルドし、それぞれ25分以内に試験を終える。各ランナー内ではブラウザー試験を一つずつ実行する。`files-1` と `files-2` は Node.js の `--test-shard` で対象を二分する。両方が成功した場合だけ `files` が通り、`journeys` と `files` がともに成功した場合だけ `e2e` が通る。
+
+CI と同じ JDK 21 と Chrome を用意し、リポジトリのルートでビルドした後、`files-1` を再現するには `CHROMIUM_CHANNEL=chrome GROVE_LCOV_VITEST_PROJECT="$PWD" node --test --test-concurrency=1 --test-shard=1/2 "test/*.e2e.ts"` を実行する。`files-2` は `1/2` を `2/2` に変える。`--test-shard` をファイル指定の後に置くと全件が実行される。
+
+Electron の起動・復旧、検索性能、配布用アーカイブは `linux` ジョブで検査する。
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
@@ -31,7 +35,7 @@ pnpm run build
 GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle pnpm run test:gradle
 ```
 
-CI の `journeys` は配布物の SHA-256 を照合してから、JUnit デバッグとタスク実行の統合試験とブラウザー試験、依存関係の表示と中断のブラウザー試験を順に実行します。Gradle の未指定、版違い、対象の試験のスキップは失敗になります。`files` の一覧では実 Gradle が必要な試験がスキップされるため、実行結果は `journeys` の Gradle ステップで確認します。
+CI の `journeys` は配布物の SHA-256 を照合してから、JUnit デバッグとタスク実行の統合試験とブラウザー試験、依存関係の表示と中断のブラウザー試験を順に実行します。Gradle の未指定、版違い、対象の試験のスキップは失敗になります。`files-1` と `files-2` のログでは実 Gradle が必要な試験がスキップされるため、実行結果は `journeys` の Gradle ステップで確認します。
 
 ## 指定した Gradle タスクの実行を確かめる
 
