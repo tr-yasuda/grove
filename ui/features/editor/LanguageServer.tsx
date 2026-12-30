@@ -28,6 +28,7 @@ import { tr } from "../../shared/ja.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import { JavaDependencySource } from "./JavaDependencySource.tsx";
+import { JavaProjectBuild } from "./JavaProjectBuild.tsx";
 import {
   ConfigureLanguageServer,
   configurationTitle,
@@ -218,6 +219,7 @@ export function useLanguageServer(
   editable: boolean,
   pane: RefObject<editor.IStandaloneCodeEditor | null>,
   openLocation: OpenEditorLocation,
+  saved = true,
 ) {
   const view = useRef(0);
   const [shown, show] = useState(false);
@@ -298,7 +300,11 @@ export function useLanguageServer(
         ) {
           setStatusUnavailable(false);
           setStatus((current) =>
-            current?.id === next?.id && current?.state === next?.state
+            current?.id === next?.id &&
+            current?.state === next?.state &&
+            (current?.state !== "connected" ||
+              (next?.state === "connected" &&
+                current.jdtBuild === next.jdtBuild))
               ? current
               : next,
           );
@@ -831,8 +837,8 @@ export function useLanguageServer(
         </span>
       </button>
     ),
-    panel: editable && shown && (
-      <section aria-label={title} className={editorPanel}>
+    panel: editable && (shown || connected?.jdtBuild) && (
+      <section aria-label={title} className={editorPanel} hidden={!shown}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <output className="font-semibold">{connectionLabel(status)}</output>
           {status?.state === "connected" ||
@@ -881,6 +887,34 @@ export function useLanguageServer(
                   )}
             </p>
           )}
+        {connected?.jdtBuild === "loading" && (
+          <p>
+            {tr(
+              "JDT LS がプロジェクトを読み込んだ後に増分ビルドできます。",
+              "Incremental builds are available once JDT LS loads the projects.",
+            )}
+          </p>
+        )}
+        {connected?.jdtBuild === "ready" && !stopping && (
+          <JavaProjectBuild
+            key={`${session}:${connected.id}:${path}`}
+            session={session}
+            connection={connected.id}
+            pane={pane}
+            saved={saved && !buffer && !statusUnavailable}
+            readSnapshot={(model) =>
+              documentSnapshot(model, path, view.current)
+            }
+          />
+        )}
+        {connected?.config.jdtBuild && !connected.jdtBuild && (
+          <p>
+            {tr(
+              "この接続では JDT LS の増分ビルドを利用できません。",
+              "JDT LS incremental builds are unavailable on this connection.",
+            )}
+          </p>
+        )}
         {connected && buffer === "checking" && (
           <output className="block">
             {tr(
