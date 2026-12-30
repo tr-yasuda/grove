@@ -5,7 +5,7 @@ import type { Session } from "../../../src/store.ts";
 import { call, type Meta } from "../../shared/bridge.ts";
 import { ja, tr } from "../../shared/ja.ts";
 import { type Result, rank } from "./search.ts";
-import type { shortcuts } from "../settings/keyboard.ts";
+import { goToFile, type shortcuts } from "../settings/keyboard.ts";
 import SearchWorker from "./search.worker.ts?worker";
 
 let sharedSearchWorker: Worker | undefined,
@@ -21,30 +21,39 @@ function releaseWorker() {
   lastHistorySeq = 0;
 }
 
+export type PaletteMode = "Commands" | "Search everywhere" | typeof goToFile;
+
 type Options = {
   sessions: Session[];
   meta?: Meta;
-  commands: boolean;
+  mode: PaletteMode;
   bindings: typeof shortcuts;
   plugins?: Result[];
 };
 export function usePaletteSearch({
   sessions,
   meta,
-  commands,
+  mode,
   plugins,
   bindings,
 }: Options) {
-  const [selection, setSelection] = useState({
-    results: [] as Result[],
-    selectedIndex: 0,
-    query: "",
-  });
+  const everywhere = mode === "Search everywhere";
+  const files = mode === "Commands" ? undefined : meta?.files;
+  const fileListMissing = mode === goToFile && files === undefined;
+  const branches = everywhere ? meta?.branches : undefined;
+  const trees = everywhere ? meta?.trees : undefined;
+  const availablePlugins = mode === goToFile ? undefined : plugins;
+  const [selection, setSelection] = useState<{
+    results: Result[];
+    selectedIndex: number;
+    query: string;
+    files?: string[];
+  }>({ results: [], selectedIndex: 0, query: "" });
   const [filterQuery, setFilterQuery] = useState("");
   const [filterId, setFilterId] = useState<string>();
   const filter = useMemo(
-    () => (commands ? undefined : sessionQuery(filterQuery)),
-    [commands, filterQuery],
+    () => (everywhere ? sessionQuery(filterQuery) : undefined),
+    [everywhere, filterQuery],
   );
   const filteredResults = useMemo(
     () =>
@@ -62,7 +71,7 @@ export function usePaletteSearch({
         : undefined,
     [sessions, filter],
   );
-  const results = filteredResults ?? selection.results;
+  const results = filteredResults ?? (fileListMissing ? [] : selection.results);
   const selectedIndex = filter
     ? Math.max(
         0,
@@ -90,12 +99,16 @@ export function usePaletteSearch({
     const { bindings, sessions } = readPaletteContext();
     // oxlint-disable-next-line react/set-state-in-effect -- Clear errors from the previous worker request before displaying new results.
     setFailure("");
-    const commandEntries: Result[] = Object.keys(bindings).map((label) => ({
-      type: "Command",
-      label,
-      alias: ja(label),
-    }));
-    for (const plugin of plugins ?? []) commandEntries.push(plugin);
+    if (fileListMissing) return;
+    const commandEntries: Result[] =
+      mode === goToFile
+        ? []
+        : Object.keys(bindings).map((label) => ({
+            type: "Command",
+            label,
+            alias: ja(label),
+          }));
+    for (const plugin of availablePlugins ?? []) commandEntries.push(plugin);
     const publishResults = (query: string, matches: Result[]) => {
       setSelection((previous) => {
         const active =
@@ -111,11 +124,16 @@ export function usePaletteSearch({
                 match.label === active.label,
             )
           : -1;
-        return { results: matches, selectedIndex: Math.max(0, next), query };
+        return {
+          results: matches,
+          selectedIndex: Math.max(0, next),
+          query,
+          files,
+        };
       });
       setPending(false);
     };
-    if (commands) {
+    if (mode === "Commands") {
       // Command-only mode never fetches history or transfers file paths.
       requestLatestSearch.current = () => {
         const query = searchInput.current?.value ?? "";
@@ -127,16 +145,18 @@ export function usePaletteSearch({
     setPending(true);
     sharedSearchWorker ??= new SearchWorker();
     const searchWorker = sharedSearchWorker;
-    let workspaceEntries: Result[] | undefined = [
-      ...sessions.map((session) => ({
-        type: "Session",
-        label: session.name,
-        id: session.id,
-      })),
-      ...commandEntries,
-      ...(meta?.branches ?? []).map((label) => ({ type: "Branch", label })),
-      ...(meta?.trees ?? []).map((label) => ({ type: "Worktree", label })),
-    ];
+    let workspaceEntries: Result[] | undefined = everywhere
+      ? [
+          ...sessions.map((session) => ({
+            type: "Session",
+            label: session.name,
+            id: session.id,
+          })),
+          ...commandEntries,
+          ...(branches ?? []).map((label) => ({ type: "Branch", label })),
+          ...(trees ?? []).map((label) => ({ type: "Worktree", label })),
+        ]
+      : undefined;
     let historyEntries: Result[] | undefined;
     let newestHistorySeq = lastHistorySeq;
     let isSearchActive = true,
@@ -144,16 +164,16 @@ export function usePaletteSearch({
     const requestSearch = () => {
       if (!isSearchActive || activeRequestId) return;
       const query = searchInput.current?.value ?? "";
-      if (sessionQuery(query)) return;
+      if (everywhere && sessionQuery(query)) return;
       activeRequestId = ++requestSequence;
-      const files = meta?.files ?? emptyFiles;
       try {
         searchWorker.postMessage({
           id: activeRequestId,
           query,
+          filesOnly: mode === goToFile,
           workspaceEntries,
           historyEntries,
-          ...fileSlots.select(files),
+          ...fileSlots.select(files ?? emptyFiles),
         });
       } catch {
         failSearch();
@@ -199,6 +219,14 @@ export function usePaletteSearch({
     searchWorker.onerror = failSearch;
     searchWorker.onmessageerror = failSearch;
     requestSearch();
+    function stopSearch() {
+      isSearchActive = false;
+      if (searchTimer !== undefined) window.clearTimeout(searchTimer);
+      searchWorker.onmessage = null;
+      searchWorker.onerror = releaseWorker;
+      searchWorker.onmessageerror = releaseWorker;
+    }
+    if (!everywhere) return stopSearch;
     void call("history", lastHistorySeq)
       .then((historyEvents) => {
         if (!isSearchActive || !historyEvents.length) return;
@@ -222,30 +250,36 @@ export function usePaletteSearch({
             ),
           );
       });
-    return () => {
-      isSearchActive = false;
-      if (searchTimer !== undefined) window.clearTimeout(searchTimer);
-      searchWorker.onmessage = null;
-      searchWorker.onerror = releaseWorker;
-      searchWorker.onmessageerror = releaseWorker;
-    };
-  }, [commands, plugins, meta?.files, meta?.branches, meta?.trees]);
+    return stopSearch;
+  }, [
+    mode,
+    everywhere,
+    availablePlugins,
+    files,
+    fileListMissing,
+    branches,
+    trees,
+  ]);
 
   return {
     results,
     scrollKey: filter ? filterQuery : results,
     selectedIndex,
     setSelectedIndex,
-    pending: filter ? false : pending,
+    pending: !filter && (pending || fileListMissing),
     failure: filter ? "" : failure,
     searchInput,
     isCurrent: () =>
       filter
         ? filterQuery === searchInput.current?.value
-        : !pending && selection.query === searchInput.current?.value,
+        : !pending &&
+          !fileListMissing &&
+          (mode !== goToFile || selection.files === files) &&
+          selection.query === searchInput.current?.value,
     queryChanged: () => {
+      if (fileListMissing) return;
       const query = searchInput.current?.value ?? "";
-      const filtered = !commands && sessionQuery(query);
+      const filtered = everywhere && sessionQuery(query);
       setFilterQuery(filtered ? query : "");
       if (filtered) {
         setFilterId(undefined);

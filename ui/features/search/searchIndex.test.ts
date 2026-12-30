@@ -81,3 +81,70 @@ it("ワーカーの再起動後は未登録の作業先を空の検索結果と�
     { type: "File", label: "復旧.md" },
   ]);
 });
+
+it("ファイル限定の検索は作業ツリー内の全パスを照合してから上位60件を返す", () => {
+  const search = createSearchIndex();
+  const query = "first/invoice-";
+  const matchingPaths = Array.from(
+    { length: 61 },
+    (_, index) => "first/invoice-" + String(index).padStart(2, "0") + ".txt",
+  );
+  const workspaceEntries = [
+    { type: "Session", label: query, id: "first" },
+    { type: "Command", label: query },
+    { type: "Branch", label: query },
+    { type: "Worktree", label: query },
+    { type: "Plugin", label: query, id: "plugin" },
+  ];
+  const historyEntries = [
+    { type: "History", label: query, id: "first", seq: 42 },
+  ];
+  search({
+    id: 1,
+    query: "",
+    slot: 0,
+    files: [
+      ...Array.from({ length: 61 }, (_, index) => "other/file-" + index),
+      ...matchingPaths,
+    ],
+    workspaceEntries,
+    historyEntries,
+  });
+  search({ id: 2, query: "", slot: 1, files: ["first/invoice-other.txt"] });
+  expect(search({ id: 3, query, slot: 0, filesOnly: true }).results).toEqual(
+    matchingPaths.slice(0, 60).map((label) => ({ type: "File", label })),
+  );
+  expect(search({ id: 4, query, slot: 0 }).results).toEqual(
+    expect.arrayContaining([...workspaceEntries, ...historyEntries]),
+  );
+});
+
+it("同名のディレクトリ配下で候補が埋まっても、ファイル名と相対パスの完全一致を先頭に出す", () => {
+  const search = createSearchIndex();
+  const files = [
+    ...Array.from(
+      { length: 60 },
+      (_, i) => "invoice.ts/generated-" + i + ".txt",
+    ),
+    "src/invoice.ts",
+    "reports/Invoice.ts",
+  ];
+  const request = { slot: 0, query: "invoice.ts" };
+  const all = search({ ...request, id: 1, files }).results;
+  const matches = search({ ...request, id: 2, filesOnly: true }).results;
+  expect(matches.slice(0, 2).map((row) => row.label)).toEqual([
+    "src/invoice.ts",
+    "reports/Invoice.ts",
+  ]);
+  expect(matches).toHaveLength(60);
+  expect(new Set(matches.map((row) => row.label)).size).toBe(60);
+  expect(search({ ...request, id: 3 }).results).toEqual(all);
+  expect(
+    search({
+      ...request,
+      id: 4,
+      filesOnly: true,
+      files: [...files, "invoice.ts"],
+    }).results[0].label,
+  ).toBe("invoice.ts");
+});

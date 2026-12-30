@@ -20,6 +20,7 @@ const labels = new Map(
     "Inspect Docker Compose configuration": "Docker Compose の実効構成",
     "Docker Compose services": "Docker Compose サービス",
     "Search everywhere": "すべてを検索",
+    "Go to File": "ファイルを探して開く",
     "Find in worktree": "作業ツリー内を検索",
     "Open Next.js file routes": "Next.js のファイルルートを開く",
     "TODO & FIXME": "TODO・FIXME",

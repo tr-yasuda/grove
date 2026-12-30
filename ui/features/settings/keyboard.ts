@@ -2,6 +2,7 @@ export const compareGitCommits = "Compare Git commits";
 export const reviewPractice = "Practice reviewing changes";
 export const createSpringProject = "Create with Spring Initializr";
 export const createFlywaySql = "Create Flyway SQL";
+export const goToFile = "Go to File";
 export const nearbyFiles = "Open nearby files";
 export const runningProgramsCommand = "Run and debug";
 export const scratchNotes = "Scratch notes";
@@ -17,6 +18,7 @@ export const shortcuts = {
   "Kubernetes Pod": "",
   "Open JFR recording": "",
   "Search everywhere": "Ctrl+K",
+  [goToFile]: "",
   "Find in worktree": "",
   "Open Next.js file routes": "",
   "Recent locations": "",

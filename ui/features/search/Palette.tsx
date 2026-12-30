@@ -7,10 +7,11 @@ import { ja, tr } from "../../shared/ja.ts";
 import type { Result } from "./search.ts";
 import {
   type Action,
+  goToFile,
   type shortcuts,
   isCompositionKey,
 } from "../settings/keyboard.ts";
-import { usePaletteSearch } from "./usePaletteSearch.ts";
+import { usePaletteSearch, type PaletteMode } from "./usePaletteSearch.ts";
 const PAGE_STEP = 8;
 // Keep scroll geometry stable while only mounting the first screenful.
 // Any scroll, resize or keyboard navigation expands the bounded result set.
@@ -20,8 +21,9 @@ const OVERSCAN_ROWS = 2;
 export function Palette({
   sessions,
   meta,
+  fileListFailed = false,
   select,
-  commands,
+  mode,
   plugins,
   pluginTitle,
   openWorktreeSearch,
@@ -30,8 +32,9 @@ export function Palette({
 }: {
   sessions: Session[];
   meta?: Meta;
+  fileListFailed?: boolean;
   select: (result: Result) => void;
-  commands: boolean;
+  mode: PaletteMode;
   bindings: typeof shortcuts;
   plugins?: Result[];
   pluginTitle?: (id: string) => string | undefined;
@@ -44,11 +47,22 @@ export function Palette({
     selectedIndex,
     setSelectedIndex,
     pending,
-    failure,
+    failure: workerError,
     searchInput,
     isCurrent,
     queryChanged,
-  } = usePaletteSearch({ sessions, meta, commands, plugins, bindings });
+  } = usePaletteSearch({ sessions, meta, mode, plugins, bindings });
+  const everywhere = mode === "Search everywhere";
+  const filesOnly = mode === goToFile;
+  const fileListUnavailable = filesOnly && !meta && fileListFailed;
+  const selectedPath =
+    filesOnly && !pending ? results[selectedIndex]?.label : undefined;
+  const failure = fileListUnavailable
+    ? tr(
+        "作業ツリーのファイル一覧を取得できませんでした。検索を閉じて「変更を再読み込み」を押してください。",
+        "Could not load the worktree file list. Close the search and use Refresh changes.",
+      )
+    : workerError;
   const hasScrolled = useRef(false);
   const keyboardSelection = useRef(false);
   const stopFollowing = () => {
@@ -114,8 +128,16 @@ export function Palette({
               : (result.alias ?? result.label)
           }
         >
-          <small>{ja(result.type)}</small>
-          <span className="ellipsis">{result.alias ?? result.label}</span>
+          {filesOnly ? (
+            <span className="ellipsis text-left [direction:rtl]">
+              <bdi dir="ltr">{result.label}</bdi>
+            </span>
+          ) : (
+            <>
+              <small>{ja(result.type)}</small>
+              <span className="ellipsis">{result.alias ?? result.label}</span>
+            </>
+          )}
           {result.type === "Session" &&
             result.id &&
             contexts.has(result.id) && (
@@ -144,6 +166,7 @@ export function Palette({
       )),
     [
       contexts,
+      filesOnly,
       results,
       historyLabels,
       pluginTitle,
@@ -153,7 +176,7 @@ export function Palette({
       visibleCount,
     ],
   );
-  const title = ja(commands ? "Commands" : "Search everywhere");
+  const title = ja(mode);
   // Keep a keyboard selection visible as the filtered list changes. An
   // explicit scroll gesture takes precedence until the next navigation key.
   const lastReveal = useRef({ navigation, scrollKey });
@@ -168,11 +191,14 @@ export function Palette({
     lastReveal.current = { navigation, scrollKey };
   }, [navigation, scrollKey, selectedIndex]);
   return (
-    <section className="palette" aria-label={title}>
-      <div className={commands ? "bar" : "bar max-[540px]:flex-wrap"}>
+    <section
+      className={filesOnly ? "palette flex flex-col" : "palette"}
+      aria-label={title}
+    >
+      <div className={everywhere ? "bar max-[540px]:flex-wrap" : "bar"}>
         <Search aria-hidden="true" />
         <input
-          className={commands ? "min-w-0" : "min-w-0 max-[540px]:min-w-[80%]"}
+          className={everywhere ? "min-w-0 max-[540px]:min-w-[80%]" : "min-w-0"}
           role="combobox"
           aria-expanded="true"
           aria-autocomplete="list"
@@ -186,12 +212,14 @@ export function Palette({
           data-testid="search"
           ref={searchInput}
           placeholder={
-            commands
+            mode === "Commands"
               ? tr("コマンドを検索", "Find a command")
-              : tr(
-                  "セッション、ファイル、履歴、ブランチを検索…",
-                  "Search sessions, files, history, branches…",
-                )
+              : filesOnly
+                ? tr("ファイル名またはパス", "File name or path")
+                : tr(
+                    "セッション、ファイル、履歴、ブランチを検索…",
+                    "Search sessions, files, history, branches…",
+                  )
           }
           onChange={() => {
             stopFollowing();
@@ -229,7 +257,7 @@ export function Palette({
             }
           }}
         />
-        {!commands && openWorktreeSearch && (
+        {everywhere && openWorktreeSearch && (
           <button
             type="button"
             className="shrink-0"
@@ -238,7 +266,7 @@ export function Palette({
             {ja("Find in worktree")}
           </button>
         )}
-        {!commands && openTodos && (
+        {everywhere && openTodos && (
           <button type="button" className="shrink-0" onClick={openTodos}>
             {ja("TODO & FIXME")}
           </button>
@@ -258,7 +286,7 @@ export function Palette({
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- A native select cannot virtualize the scrolling result list.
         role="listbox"
         aria-label={tr("検索結果", "Results")}
-        aria-busy={pending}
+        aria-busy={pending && !fileListUnavailable}
         onClickCapture={(event) => {
           if (!isCurrent()) event.stopPropagation();
         }}
@@ -273,6 +301,14 @@ export function Palette({
           />
         )}
       </div>
+      {selectedPath && (
+        <p
+          className="m-0 max-h-[18vh] shrink-0 overflow-auto border-t border-grove-line px-4 py-2 wrap-anywhere font-mono text-xs whitespace-pre-wrap text-grove-dim"
+          dir="ltr"
+        >
+          {selectedPath}
+        </p>
+      )}
       {failure && (
         <div className="hint" role="alert">
           {failure}
