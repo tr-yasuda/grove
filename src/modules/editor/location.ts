@@ -14,6 +14,7 @@ export type WorktreeLocation = {
   sourceFile?: { path: string; version: string };
   fxmlScope?: { controller: string; version: string };
   absentPath?: string;
+  jspConfigVersion?: string | null;
   javaSnapshot?: JavaSourceSnapshot;
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
