@@ -65,7 +65,13 @@ export async function withIndexLock<T>(
       await copyFile(index, copy);
       // Keep Git’s racy-clean check for same-size edits in unrelated files.
       await utimes(copy, source.mtime, source.mtime);
-      await git(cwd, ["update-index", ...args], copy);
+      // Git can expire the old shared index while writing the copy. The
+      // actual index still references it if verification or installation fails.
+      await git(
+        cwd,
+        ["-c", "splitIndex.sharedIndexExpire=never", "update-index", ...args],
+        copy,
+      );
       await handle.writeFile(await readFile(copy));
       await handle.sync();
       if (!(await ownsLock())) throw Error("Git のロックが変わりました。");

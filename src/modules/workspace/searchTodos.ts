@@ -4,6 +4,7 @@ import { z } from "zod";
 import { git } from "../git/cli.ts";
 import {
   clearIndexReadHints,
+  privateCheckoutIndexConfig,
   withPrivateCheckoutIndex,
 } from "../git/privateIndex.ts";
 import { revision } from "../git/validation.ts";
@@ -80,6 +81,7 @@ async function listChangedPaths(
       return git(
         cwd,
         [
+          ...privateCheckoutIndexConfig,
           "diff",
           "--name-only",
           "--no-renames",

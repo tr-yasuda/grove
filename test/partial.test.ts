@@ -60,6 +60,67 @@ async function fixture({ onTestFinished }: TestContext) {
   };
 }
 
+test("部分ステージの保存に失敗しても共有インデックスを保ち、再試行でも分割形式を使う", async (context) => {
+  const { repo, git, path, cwd, id, file, app } = await fixture(context);
+  git(repo, "config", "core.splitIndex", "true");
+  git(repo, "config", "splitIndex.maxPercentChange", "0");
+  writeFileSync(file, "staged\n");
+  writeFileSync(join(cwd, "other"), "別ファイルのステージ\n");
+  git(cwd, "add", "--", path, "other");
+  git(repo, "config", "splitIndex.sharedIndexExpire", "now");
+  const index = git(
+    cwd,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ).trim();
+  const sharedIndex = () =>
+    git(
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--shared-index-path",
+    ).trim();
+  const originalShared = sharedIndex();
+  expect(originalShared).not.toBe("");
+  const savedIndex = readFileSync(index);
+  const savedShared = readFileSync(originalShared);
+  writeFileSync(file, "worktree\n");
+  const { rev } = await app.api.inspect(id);
+  const { token, hunks } = await app.api.partialPreview(id, path, rev);
+  expect(hunks).toHaveLength(1);
+  const stage = () => app.api.partialApply(id, path, rev, token, 0, "stage");
+
+  app.store.db.exec(`
+    CREATE TRIGGER prevent_partial_stage BEFORE INSERT ON partial_recovery
+    BEGIN SELECT RAISE(ABORT, '部分ステージの保存を拒否しました'); END;
+  `);
+  await expect(stage()).rejects.toThrow(
+    errorWithMessage("部分ステージの保存を拒否しました"),
+  );
+  expect(existsSync(index + ".lock")).toBe(false);
+  expect(readFileSync(index)).toEqual(savedIndex);
+  expect(readFileSync(originalShared)).toEqual(savedShared);
+  expect(sharedIndex()).toBe(originalShared);
+  expect(git(cwd, "show", ":" + path)).toBe("staged\n");
+  expect(git(cwd, "show", ":other")).toBe("別ファイルのステージ\n");
+
+  app.store.db.exec("DROP TRIGGER prevent_partial_stage");
+  await stage();
+  const appliedShared = sharedIndex();
+  expect(appliedShared).not.toBe("");
+  expect(appliedShared).not.toBe(originalShared);
+  expect(existsSync(appliedShared)).toBe(true);
+  expect(git(cwd, "show", ":" + path)).toBe("worktree\n");
+  expect(git(cwd, "show", ":other")).toBe("別ファイルのステージ\n");
+  expect(readFileSync(originalShared)).toEqual(savedShared);
+  expect(readFileSync(file, "utf8")).toBe("worktree\n");
+  expect(git(repo, "config", "--get", "splitIndex.sharedIndexExpire")).toBe(
+    "now\n",
+  );
+});
+
 test(
   "既存のステージと他人の編集を保護し、差分単位のステージ・破棄を再起動後にも復旧できる",
   { timeout: 60000 },
