@@ -196,7 +196,7 @@ test("未保存の OpenAPI からパスとクエリを入力して下書きを�
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: draftLabel })
       .value,
   ).toBe("GET http://localhost:4040/api/orders/a%2Fb?q=");
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("");
   await user.click(useEmpty);
   expect(screen.queryByRole("textbox", { name: draftLabel })).toBeNull();
   await user.selectOptions(select, operation("POST /orders"));
@@ -264,7 +264,7 @@ test("クリップボードを使えないときは下書きを選択し、遅�
   await user.click(screen.getByRole("button", { name: copyLabel }));
   await user.selectOptions(select, operation("POST /orders"));
   await act(() => pending.resolve());
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("");
   expect(document.activeElement).toBe(select);
   expect(textarea.value).toBe("POST http://localhost:4040/api/orders");
   expect(writeText.mock.calls).toEqual([[draft], [draft]]);
