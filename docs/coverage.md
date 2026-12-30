@@ -21,7 +21,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | Karma                                         | 中核・部分対応 | [Karma の実行結果と失敗の詳細](karma-results.md)     |
 | Lombook Plugin                                | 中核・部分対応 | [Lombok の生成前後の Java を比較](java.md)           |
 | NodeJS                                        | 中核・部分対応 | [pnpm 依存](editor.md)、[CPU 計測](node-run.md)      |
-| Refactor-X                                    | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| Refactor-X                                    | 中核・部分対応 | [XML の属性を編集](editor.md)                        |
 | TestNG-J                                      | 中核・部分対応 | TestNG XML の失敗・再試行・設定結果を確認            |
 | Tomcat                                        | 中核・部分対応 | ローカル WAR を Tomcat 10.1 で起動・停止             |
 | XPathView                                     | 中核・部分対応 | [編集中の XML を XPath で検索](editor.md)            |

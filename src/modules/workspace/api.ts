@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
 import { searchThymeleafFragment } from "../thymeleaf/fragmentTask.ts";
+import { findJspInclude } from "../jsp/includeNavigation.ts";
+import { matchesJspConfiguration } from "../jsp/webConfigurationFile.ts";
 import { servletNavigation } from "../java/servlet/navigation.ts";
 import { matchesFxmlControllerSources } from "../java/fxml/controllerSources.ts";
 import { angularRelatedFiles } from "../angular/relatedFiles.ts";
@@ -140,6 +142,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     next: new Map<string, ReadScan>(),
     webpack: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
+    jspInclude: new Map<string, ReadScan>(),
     flyway: new Map<string, ReadScan>(),
   };
   const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
@@ -501,6 +504,19 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     },
     cancelTextSearch: (id: string, requestId: string) =>
       cancelScan("text", id, requestId),
+    jspInclude: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+      requestId: string,
+    ) =>
+      editorScan("jspInclude", id, requestId, (cwd, signal) =>
+        findJspInclude(cwd, path, version, line, column, signal),
+      ),
+    cancelJspInclude: (id: string, requestId: string) =>
+      cancelScan("jspInclude", id, requestId),
     thymeleafFragment: (
       id: string,
       path: string,
@@ -581,6 +597,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           snapshot?.purpose === "springBeans" ||
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
+          location.jspConfigVersion !== undefined ||
           servletSource;
         if (needsActiveSession && store.get(location.session).archived)
           return undefined;
@@ -652,6 +669,18 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
             location.javaSnapshot,
             location.session,
           ))
+        )
+          return undefined;
+        if (
+          result &&
+          location.jspConfigVersion !== undefined &&
+          (!location.sourceFile ||
+            !(await matchesJspConfiguration(
+              cwd,
+              location.sourceFile.path,
+              location.path,
+              location.jspConfigVersion,
+            )))
         )
           return undefined;
         if (result && location.symbolConfigs) {

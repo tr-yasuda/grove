@@ -68,6 +68,7 @@ import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
+import { useJspInclude } from "./JspInclude.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useCustomMediaNavigation } from "./CustomMediaNavigation.tsx";
@@ -110,6 +111,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
+import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -497,6 +499,15 @@ export function FileEditor(props: FileEditorProps) {
     after,
   );
   const angularRelated = useAngularRelatedFiles(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
+  );
+  const jspInclude = useJspInclude(
     props.session,
     path,
     after,
@@ -1421,6 +1432,9 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Thymeleaf フラグメントを探す Find Thymeleaf fragment">
                 {thymeleaf.toolbar}
               </FileAction>
+              <FileAction terms="JSP のインクルード先を探す Find JSP include JSPX 静的 directive JSPF">
+                {jspInclude.toolbar}
+              </FileAction>
               <FileAction terms="CSS セレクターを探す Find CSS selectors">
                 {htmlStyle.toolbar}
               </FileAction>
@@ -1589,6 +1603,17 @@ export function FileEditor(props: FileEditorProps) {
                         path={path}
                         language={lang}
                         available={!busy && !mixedOrCr}
+                        diskText={after}
+                        editorRef={editing}
+                      />
+                    </FileAction>
+                  )}
+                  {lang === "xml" && (
+                    <FileAction terms="XML 属性を編集 Edit XML attributes">
+                      <XmlAttributeRefactoring
+                        key={JSON.stringify([props.session, path])}
+                        path={path}
+                        available={!busy && !mixedOrCr && !waitingForDraft}
                         diskText={after}
                         editorRef={editing}
                       />
@@ -2039,6 +2064,7 @@ export function FileEditor(props: FileEditorProps) {
       {cdi.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
+      {jspInclude.panel}
       {htmlStyle.panel}
       {htmlRegistrations.panel}
       {customMedia.panel}
