@@ -62,7 +62,7 @@ export async function scanSpringBeans(
     );
     const [header, ...rows] = output.replace(/\r?\n$/u, "").split(/\r?\n/u);
     const [kind, name, type, qualifiers] = header.split("\t");
-    if (kind !== "matches")
+    if (kind !== "matches" && kind !== "spel")
       return {
         kind: z
           .enum([
@@ -75,10 +75,14 @@ export async function scanSpringBeans(
           .parse(kind),
       };
     return {
-      kind,
-      name: z.string().min(1).parse(name),
-      type: encoded.parse(type),
-      qualifiers: labels.parse(qualifiers),
+      kind: "matches",
+      ...(kind === "spel"
+        ? { reference: encoded.pipe(z.string().min(1)).parse(name) }
+        : {
+            name: z.string().min(1).parse(name),
+            type: encoded.parse(type),
+            qualifiers: labels.parse(qualifiers),
+          }),
       candidates: rows.map((row) => {
         const [
           sourceIndex,

@@ -163,14 +163,27 @@ it("編集を続けると古い Java の候補を破棄し、保存を求める"
   expect(openLocation).not.toHaveBeenCalled();
 });
 
-it("セッションを切り替えると同名ファイルにも古い移動結果を書き戻さない", async () => {
-  bridge(vi.fn().mockResolvedValue(results));
+it("SpEL の候補を開く途中でセッションを替えると古い移動を取り消す", async () => {
+  bridge(
+    vi.fn().mockResolvedValue({
+      kind: "matches",
+      reference: "orders.audit",
+      candidates: results.candidates,
+      javaSnapshot,
+    }),
+  );
   const pending = deferred<boolean>();
   const openLocation = vi
     .fn<OpenEditorLocation>()
     .mockReturnValue(pending.promise);
   const rendered = render(file(openLocation));
   const { controls } = await inspect();
+  expect(await controls.findByText("SpEL · orders.audit")).toBeTruthy();
+  expect(
+    controls.getByText(
+      "実行時に参照する Bean は Spring の設定によって変わります。",
+    ),
+  ).toBeTruthy();
   const target = await controls.findByRole("button", { name: /^auditPort/ });
   fireEvent.click(target);
   fireEvent.click(target);
@@ -217,7 +230,10 @@ it("移動が拒否された候補は再検索まで選べない", async () => {
 
 const searchResults = [
   [{ kind: "no-injection" }, /カーソルを置いて再検索/],
-  [{ kind: "unresolved" }, /型や注釈を Java ソースから確定できません/],
+  [
+    { kind: "unresolved" },
+    /検索範囲の Java ソースから型や注釈を確定できません/,
+  ],
   [{ kind: "unsupported" }, /型または注釈指定には対応していません/],
   [{ kind: "syntax" }, /構文エラーがあります/],
   [{ kind: "sourceChanged" }, /変更を再読み込み/],

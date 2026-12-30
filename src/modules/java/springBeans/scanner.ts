@@ -1,4 +1,7 @@
+import { annotationBinding } from "../annotationBinding.ts";
 import { springAnnotationNames, springAnalysisSources } from "./annotations.ts";
+import { javaLiteralCursor } from "./javaLiteralCursor.ts";
+import { spelBeanSelection } from "./spelBeanSelection.ts";
 
 export const springBeanScanner = String.raw`
 import com.sun.source.tree.*;
@@ -14,7 +17,10 @@ import javax.lang.model.util.*;
 import javax.tools.*;
 
 class SpringBeanScan {
+  ${annotationBinding}
   ${springAnnotationNames}
+  ${spelBeanSelection}
+  ${javaLiteralCursor}
   static final List<String> STEREOTYPES = List.of(COMPONENT, SERVICE, REPOSITORY, CONTROLLER, REST_CONTROLLER, CONFIGURATION);
   static final int MAX_DIAGNOSTICS = 2048;
   static final int MAX_CANDIDATES = 512;
@@ -70,39 +76,59 @@ class SpringBeanScan {
       int active = Integer.parseInt(args[0]);
       int cursor = Integer.parseInt(args[1]);
       var scanner = new Scanner(Trees.instance(task), task.getElements(), task.getTypes(), spring, positions);
+      String reference = null;
       for (var unit : units) {
         if (Objects.equals(project.get(unit.getSourceFile().toUri()), active)) {
-          scanner.cursor = cursor;
-          scanner.scan(unit, null);
+          var selection = new SpelSelection(scanner.trees, spring, unit.getSourceFile().getCharContent(true).toString(), cursor, positions.getOrDefault(unit.getSourceFile().toUri(), List.of()));
+          selection.scan(unit, null);
+          if (selection.unresolved) {
+            System.out.println("unresolved");
+            return;
+          }
+          reference = selection.reference;
+          if (reference == null) {
+            scanner.cursor = cursor;
+            scanner.scan(unit, null);
+          }
           break;
         }
       }
-      var injection = scanner.injection;
-      if (injection == null) {
-        System.out.println("no-injection");
-        return;
-      }
-      var variable = injection.variable();
-      if (injection.unresolved() || !scanner.knownType(variable.asType(), false)) {
-        System.out.println("unresolved");
-        return;
-      }
-      var qualifiers = scanner.qualifiers(variable, injection.constructor());
-      if (qualifiers == null) {
-        System.out.println("unsupported");
-        return;
-      }
-      var wanted = scanner.dependencyType(variable.asType());
-      if (wanted == null || scanner.aggregate(wanted)) {
-        System.out.println("unsupported");
-        return;
-      }
-      wanted = scanner.boxed(wanted);
-      if (!scanner.knownSupertypes(wanted, new HashSet<>())) {
-        System.out.println("unresolved");
-        return;
+      String header;
+      TypeMirror wanted = null;
+      List<String> qualifiers = List.of();
+      if (reference != null) {
+        header = "spel\t" + encoded(reference);
+      } else {
+        var injection = scanner.injection;
+        if (injection == null) {
+          System.out.println("no-injection");
+          return;
+        }
+        var variable = injection.variable();
+        if (injection.unresolved() || !scanner.knownType(variable.asType(), false)) {
+          System.out.println("unresolved");
+          return;
+        }
+        qualifiers = scanner.qualifiers(variable, injection.constructor());
+        if (qualifiers == null) {
+          System.out.println("unsupported");
+          return;
+        }
+        wanted = scanner.dependencyType(variable.asType());
+        if (wanted == null || scanner.aggregate(wanted)) {
+          System.out.println("unsupported");
+          return;
+        }
+        wanted = scanner.boxed(wanted);
+        if (!scanner.knownSupertypes(wanted, new HashSet<>())) {
+          System.out.println("unresolved");
+          return;
+        }
+        header = "matches\t" + variable.getSimpleName() + "\t" + encoded(variable.asType().toString())
+            + "\t" + encodedList(qualifiers);
       }
       scanner.cursor = -1;
+      scanner.namesOnly = reference != null;
       var rows = new ArrayList<String>();
       for (var unit : units) {
         var index = project.get(unit.getSourceFile().toUri());
@@ -110,7 +136,9 @@ class SpringBeanScan {
         scanner.declarations.clear();
         scanner.scan(unit, null);
         for (var declaration : scanner.declarations) {
-          String row = scanner.candidate(index, declaration, wanted, qualifiers);
+          String row = reference != null
+              ? scanner.namedCandidate(index, declaration, reference)
+              : scanner.injectionCandidate(index, declaration, wanted, qualifiers);
           if (row != null) rows.add(row);
           if (rows.size() > MAX_CANDIDATES) {
             System.out.println("too-many");
@@ -118,8 +146,7 @@ class SpringBeanScan {
           }
         }
       }
-      System.out.println("matches\t" + variable.getSimpleName() + "\t" + encoded(variable.asType().toString())
-          + "\t" + encodedList(qualifiers));
+      System.out.println(header);
       rows.forEach(System.out::println);
     }
   }
@@ -152,6 +179,7 @@ class SpringBeanScan {
     final Map<URI, List<Long>> errors;
     final List<Declaration> declarations = new ArrayList<>();
     int cursor;
+    boolean namesOnly;
     Injection injection;
 
     Scanner(Trees trees, Elements elements, Types types, Map<String, URI> spring, Map<URI, List<Long>> errors) {
@@ -164,7 +192,8 @@ class SpringBeanScan {
 
     @Override public Void visitClass(ClassTree node, Void unused) {
       if (!(trees.getElement(getCurrentPath()) instanceof TypeElement type)) return null;
-      if (cursor < 0 && concreteComponent(type) && !errorIn(start(node), classHeaderEnd(node))) {
+      if (cursor < 0 && concreteComponent(type)
+          && !errorIn(start(node), namesOnly ? end(node.getModifiers()) : classHeaderEnd(node))) {
         declarations.add(new Declaration(type, type.asType(), null, null, start(node)));
       }
       return super.visitClass(node, unused);
@@ -180,7 +209,7 @@ class SpringBeanScan {
       if (cursor < 0) {
         var bean = annotation(method, BEAN);
         if (bean != null && annotation(owner, CONFIGURATION) != null && !method.getModifiers().contains(Modifier.ABSTRACT)
-            && !errorIn(start, headerEnd)) {
+            && !errorIn(start, namesOnly ? end(node.getModifiers()) : headerEnd)) {
           declarations.add(new Declaration(method, method.getReturnType(), bean, owner, start));
         }
       } else if (method.getKind() == ElementKind.CONSTRUCTOR && start <= cursor && cursor < headerEnd
@@ -252,6 +281,17 @@ class SpringBeanScan {
         if (springAnnotation(annotation, qualifiedName)) return annotation;
       }
       return null;
+    }
+
+    boolean confirmedAnnotations(Element element) {
+      for (var annotation : element.getAnnotationMirrors()) {
+        var name = annotation.getAnnotationType().toString();
+        if (!spring.containsKey(name) || !springAnnotation(annotation, name)) continue;
+        var path = trees.getPath(element, annotation);
+        if (path == null || !annotationBindingConfirmed(trees, path, name,
+            errors.getOrDefault(path.getCompilationUnit().getSourceFile().toUri(), List.of()))) return false;
+      }
+      return true;
     }
 
     boolean springAnnotation(AnnotationMirror annotation, String qualifiedName) {
@@ -355,21 +395,33 @@ class SpringBeanScan {
       return names.isEmpty() ? List.of(method) : names.stream().distinct().toList();
     }
 
-    String candidate(int index, Declaration declaration, TypeMirror wanted, List<String> qualifiers) {
+    List<String> names(Declaration declaration) {
+      if (declaration.bean() != null) {
+        return beanNames(declaration.bean(), declaration.element().getSimpleName().toString());
+      }
+      String name = componentName((TypeElement) declaration.element());
+      return name == null ? List.of() : List.of(name);
+    }
+
+    String namedCandidate(int index, Declaration declaration, String reference) {
+      // Dropping only an uncertain stereotype can invent a default name or hide a profile.
+      if (!confirmedAnnotations(declaration.element())
+          || (declaration.owner() != null && !confirmedAnnotations(declaration.owner()))) return null;
+      var names = names(declaration);
+      int match = names.indexOf(reference);
+      if (match < 0) return null;
+      return candidateRow(index, declaration, names, match == 0 ? "name" : "alias");
+    }
+
+    String injectionCandidate(int index, Declaration declaration, TypeMirror wanted, List<String> qualifiers) {
       var element = declaration.element();
       var bean = declaration.bean();
       var type = boxed(declaration.type());
       if ((bean != null && !knownType(type, false)) || !knownSupertypes(type, new HashSet<>())
           || !types.isSubtype(type, wanted)) return null;
-      List<String> names;
-      if (bean != null) {
-        if (!(Boolean) value(bean, "autowireCandidate") || (qualifiers.isEmpty() && !(Boolean) value(bean, "defaultCandidate"))) return null;
-        names = beanNames(bean, element.getSimpleName().toString());
-      } else {
-        String name = componentName((TypeElement) element);
-        if (name == null) return null;
-        names = List.of(name);
-      }
+      if (bean != null && (!(Boolean) value(bean, "autowireCandidate")
+          || (qualifiers.isEmpty() && !(Boolean) value(bean, "defaultCandidate")))) return null;
+      var names = names(declaration);
       if (names.isEmpty()) return null;
       var label = annotation(element, QUALIFIER);
       if (label == null && bean != null && types.asElement(type) instanceof TypeElement product) {
@@ -383,6 +435,11 @@ class SpringBeanScan {
         else if (names.contains(qualifier)) matches.add("alias");
         else return null;
       }
+      return candidateRow(index, declaration, names, matches.isEmpty() ? "type" : matches.get(0));
+    }
+
+    String candidateRow(int index, Declaration declaration, List<String> names, String match) {
+      var element = declaration.element();
       var profiles = new ArrayList<String>();
       var profile = annotation(element, PROFILE);
       if (profile != null) profiles.addAll(strings(profile, "value"));
@@ -390,10 +447,10 @@ class SpringBeanScan {
       var ownerProfile = owner == null ? null : annotation(owner, PROFILE);
       if (ownerProfile != null) profiles.addAll(strings(ownerProfile, "value"));
       boolean conditional = annotation(element, CONDITIONAL) != null || (owner != null && annotation(owner, CONDITIONAL) != null);
-      return String.join("\t", Integer.toString(index), Long.toString(declaration.offset()), bean == null ? "component" : "bean",
+      return String.join("\t", Integer.toString(index), Long.toString(declaration.offset()), declaration.bean() == null ? "component" : "bean",
           encoded(names.get(0)), encodedList(names.subList(1, names.size())), encodedList(profiles),
           Boolean.toString(annotation(element, PRIMARY) != null), Boolean.toString(annotation(element, FALLBACK) != null),
-          Boolean.toString(conditional), matches.isEmpty() ? "type" : matches.get(0));
+          Boolean.toString(conditional), match);
     }
   }
 }
