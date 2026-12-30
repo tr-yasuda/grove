@@ -28,14 +28,6 @@ vi.mock("../editor/drafts.ts", () => ({
   putDraft: vi.fn(),
 }));
 
-// XML の診断 Worker は JPA の IPC 解析とは別に起動する。
-vi.mock("../editor/validate.worker.ts?worker", () => ({
-  default: class {
-    postMessage() {}
-    terminate() {}
-  },
-}));
-
 const billingWorkspaceId = "billing";
 const xmlPath = "active/resources/orm.xml";
 const javaPath = "active/src/store/Order.java";
