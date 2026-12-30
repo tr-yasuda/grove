@@ -1,14 +1,23 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { call } from "../../shared/bridge.ts";
 import { english, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { editorError } from "../editor/editorStyles.ts";
+import { isCompositionKey } from "../settings/keyboard.ts";
 import { GitComparisonFiles } from "./GitComparisonFiles.tsx";
 import {
   RevisionChoice,
   revisionSelection,
   type RefChoice,
 } from "./GitRevisionChoice.tsx";
+import { useCommitHistorySearch } from "./useCommitHistorySearch.ts";
 
 export const commitHistoryTitle = tr("コミット履歴", "Commit history");
 const commitDate = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
@@ -23,6 +32,11 @@ const sessionHeadChoice = { value: "HEAD", oid: "" };
 type CommitChanges = Awaited<
   ReturnType<typeof call<"gitCommitHistoryChanges">>
 >;
+
+function keepCompositionInInput(event: KeyboardEvent<HTMLInputElement>) {
+  if (event.key === "Enter" && isCompositionKey(event.nativeEvent))
+    event.preventDefault();
+}
 
 export function GitCommitHistory({
   session,
@@ -46,10 +60,21 @@ export function GitCommitHistory({
   const [refs, setRefs] = useState<string[] | "error">();
   const [submitted, submit] = useState<{ selection: string }>();
   const [history, setHistory] = useState<History | "error">();
-  const [query, search] = useState("");
+  const [query, setQuery] = useState("");
+  const [author, setAuthor] = useState("");
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const { results, pending, issue, search, stop, reset } =
+    useCommitHistorySearch(session, () => {
+      if (stopButton.current === document.activeElement)
+        searchButton.current?.focus();
+    });
+  const commitList = useRef<HTMLUListElement>(null);
+  const focusNextPage = useRef(false);
   const [commit, select] = useState<Commit>();
   const lastCommit = useRef<string | undefined>(undefined);
   const searchId = useId();
+  const loaded = history !== "error" ? history : undefined;
 
   const missingBranch =
     fallbackToSessionHead &&
@@ -113,18 +138,47 @@ export function GitCommitHistory({
   ]);
 
   useLayoutEffect(() => {
+    reset();
+  }, [session, path, loaded, startingPoint, reset]);
+
+  useLayoutEffect(() => {
+    if (commitList.current) commitList.current.scrollTop = 0;
+  }, [results?.criteria]);
+
+  useLayoutEffect(() => {
+    if (!focusNextPage.current || !results?.firstAdded) return;
+    focusNextPage.current = false;
+    document.getElementById(searchId + results.firstAdded)?.focus();
+  }, [results, searchId]);
+
+  useLayoutEffect(() => {
+    if (!focusNextPage.current || issue !== "changed") return;
+    focusNextPage.current = false;
+    searchButton.current?.focus();
+  }, [issue]);
+
+  useLayoutEffect(() => {
     if (commit || !lastCommit.current) return;
     const button = document.getElementById(searchId + lastCommit.current);
     (button ?? document.getElementById(searchId))?.focus();
   }, [commit, searchId]);
 
   const selection = revisionSelection(choice);
-  const loaded = history !== "error" ? history : undefined;
   const words = query.toLowerCase().trim().split(/\s+/);
-  const matches = loaded?.commits.filter(({ id, author, subject }) => {
-    const searchable = [id, author, subject].join(" ").toLowerCase();
-    return words.every((word) => searchable.includes(word));
-  });
+  const authorTerm = author.toLowerCase().trim();
+  const matches =
+    results?.commits ??
+    loaded?.commits.filter(({ id, author, authorEmail, subject }) => {
+      const searchable = [id, author, subject].join(" ").toLowerCase();
+      return (
+        words.every((word) => searchable.includes(word)) &&
+        (!authorTerm ||
+          author.toLowerCase().includes(authorTerm) ||
+          authorEmail.toLowerCase().includes(authorTerm))
+      );
+    });
+  const shallow = results?.shallow ?? loaded?.shallow;
+  const limited = !results && loaded?.limited;
 
   return (
     <Modal title={commitHistoryTitle} close={close}>
@@ -158,6 +212,7 @@ export function GitCommitHistory({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!selection) return;
+                reset();
                 setHistory(undefined);
                 submit({ selection });
               }}
@@ -209,17 +264,17 @@ export function GitCommitHistory({
                   {tr("読み込んだ起点", "Loaded starting point")}{" "}
                   <code>{loaded.tip}</code>
                 </div>
-                {(loaded.limited || loaded.shallow || path) && (
+                {(limited || shallow || path) && (
                   <div className="text-xs text-grove-dim">
-                    {loaded.limited && (
+                    {limited && (
                       <div>
                         {tr(
-                          `直近の ${loaded.commits.length} 件を表示しています。別の起点を選ぶと以前の履歴を確認できます。`,
-                          `Showing the latest ${loaded.commits.length} commits. Choose another starting point to view earlier history.`,
+                          `直近の ${loaded.commits.length} 件を表示しています。以前のコミットは履歴全体から検索できます。`,
+                          `Showing the latest ${loaded.commits.length} commits. Search the full history to find older commits.`,
                         )}
                       </div>
                     )}
-                    {loaded.shallow && (
+                    {shallow && (
                       <div>
                         {tr(
                           "浅いクローンのため、ローカルにある範囲の履歴を表示します。",
@@ -237,19 +292,143 @@ export function GitCommitHistory({
                     )}
                   </div>
                 )}
-                <label className="grid gap-1">
-                  <span>
-                    {tr("表示中のコミットを検索", "Search displayed commits")}
-                  </span>
-                  <input
-                    id={searchId}
-                    className="m-0"
-                    value={query}
-                    onChange={(event) => search(event.target.value)}
-                  />
-                </label>
+                <form
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void search({
+                      tip: loaded.tip,
+                      path,
+                      query: query.trim(),
+                      author: author.trim(),
+                    });
+                  }}
+                >
+                  <label className="grid min-w-0 gap-1">
+                    <span>
+                      {results
+                        ? tr("コミットを検索", "Search commits")
+                        : tr(
+                            "表示中のコミットを検索",
+                            "Search displayed commits",
+                          )}
+                    </span>
+                    <input
+                      id={searchId}
+                      className="m-0 min-w-0"
+                      value={query}
+                      onKeyDown={keepCompositionInInput}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  <label className="grid min-w-0 gap-1">
+                    <span>
+                      {tr(
+                        "著者名またはメールで絞り込む",
+                        "Filter by author name or email",
+                      )}
+                    </span>
+                    <input
+                      className="m-0 min-w-0"
+                      value={author}
+                      onKeyDown={keepCompositionInInput}
+                      onChange={(event) => setAuthor(event.target.value)}
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                    <button
+                      ref={searchButton}
+                      type="submit"
+                      className="border border-grove-line text-grove-green aria-disabled:opacity-60"
+                      aria-disabled={pending}
+                    >
+                      {tr("履歴全体を検索", "Search full history")}
+                    </button>
+                    {pending && (
+                      <button
+                        ref={stopButton}
+                        type="button"
+                        onClick={() => {
+                          stop();
+                          searchButton.current?.focus();
+                        }}
+                      >
+                        {tr("検索を中止", "Stop search")}
+                      </button>
+                    )}
+                    {results && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          reset();
+                          document.getElementById(searchId)?.focus();
+                        }}
+                      >
+                        {tr("直近の履歴に戻る", "Back to recent history")}
+                      </button>
+                    )}
+                  </div>
+                </form>
+                {pending && (
+                  <output>{tr("履歴を検索中…", "Searching history…")}</output>
+                )}
+                {issue && (
+                  <div role="alert" className={editorError}>
+                    {issue === "changed"
+                      ? tr(
+                          "検索中に履歴が変わりました。履歴全体を検索し直してください。",
+                          "History changed during the search. Search the full history again.",
+                        )
+                      : tr(
+                          "履歴を検索できませんでした。ローカルの Git オブジェクトを確認し、再試行してください。",
+                          "Couldn’t search history. Check the local Git objects and try again.",
+                        )}
+                  </div>
+                )}
+                {results && (
+                  <output className="min-w-0 text-xs text-grove-dim">
+                    <span className="block">
+                      {results.commits.length
+                        ? tr(
+                            `検索結果 ${results.commits.length} 件を表示しています。`,
+                            results.commits.length === 1
+                              ? "Showing 1 matching commit."
+                              : `Showing ${results.commits.length} matching commits.`,
+                          )
+                        : tr(
+                            "ローカルの履歴に検索条件に一致するコミットはありません。",
+                            "No commits in the local history match the search.",
+                          )}
+                    </span>
+                    {(results.criteria.query || results.criteria.author) && (
+                      <span className="flex min-w-0 gap-x-2">
+                        {results.criteria.query && (
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={results.criteria.query}
+                          >
+                            {tr("キーワード", "Keywords")}{" "}
+                            <code>{results.criteria.query}</code>
+                          </span>
+                        )}
+                        {results.criteria.author && (
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={results.criteria.author}
+                          >
+                            {tr("著者", "Author")}{" "}
+                            <code>{results.criteria.author}</code>
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </output>
+                )}
                 {matches?.length ? (
-                  <ul className="m-0 min-h-0 flex-1 divide-y divide-grove-line overflow-auto rounded border border-grove-line p-0">
+                  <ul
+                    ref={commitList}
+                    className="m-0 min-h-0 flex-1 divide-y divide-grove-line overflow-auto rounded border border-grove-line p-0"
+                  >
                     {matches.map((entry) => {
                       const timestamp = new Date(entry.date);
                       const date = Number.isNaN(timestamp.getTime())
@@ -262,6 +441,7 @@ export function GitCommitHistory({
                             type="button"
                             className="block w-full min-w-0 px-2 py-1.5 text-left"
                             onClick={() => {
+                              stop();
                               lastCommit.current = entry.id;
                               select(entry);
                             }}
@@ -273,7 +453,14 @@ export function GitCommitHistory({
                               <code title={entry.id}>
                                 {entry.id.slice(0, shortIdLength)}
                               </code>
-                              {entry.author}
+                              <span className="wrap-anywhere">
+                                {entry.author}
+                              </span>
+                              {entry.authorEmail && (
+                                <span className="wrap-anywhere">
+                                  {entry.authorEmail}
+                                </span>
+                              )}
                               <time dateTime={entry.date}>{date}</time>
                             </span>
                           </button>
@@ -281,7 +468,7 @@ export function GitCommitHistory({
                       );
                     })}
                   </ul>
-                ) : (
+                ) : !results ? (
                   <output>
                     {loaded.commits.length
                       ? tr(
@@ -293,6 +480,24 @@ export function GitCommitHistory({
                           "No commits match this starting point.",
                         )}
                   </output>
+                ) : null}
+                {results?.next && (
+                  <button
+                    type="button"
+                    className="self-start aria-disabled:opacity-60"
+                    aria-disabled={pending}
+                    onBlur={() => {
+                      focusNextPage.current = false;
+                    }}
+                    onClick={(event) => {
+                      if (pending) return;
+                      focusNextPage.current =
+                        document.activeElement === event.currentTarget;
+                      void search(results.criteria, results.next);
+                    }}
+                  >
+                    {tr("次の150件を表示", "Show the next 150 commits")}
+                  </button>
                 )}
               </>
             )}

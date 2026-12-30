@@ -123,6 +123,7 @@ function setup(
               date: "2026-12-30T18:02:00Z",
               subject: "料金を変更",
               author: "Grove Test",
+              authorEmail: "grove-test@example.org",
             },
           ],
         };

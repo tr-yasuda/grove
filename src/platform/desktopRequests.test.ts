@@ -833,6 +833,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     gitRevisionRefs: [],
     gitCommitHistoryRefs: [sessionId, "invalid"],
     gitCommitHistory: [sessionId, "HEAD", "../file", sessionId],
+    gitCommitHistorySearch: [
+      sessionId,
+      { tip: "a".repeat(40), path: null, query: "subject", author: "A" },
+      { position: -1, boundary: "b".repeat(40), prefix: "c".repeat(64) },
+      sessionId,
+    ],
     gitCommitHistoryChanges: [sessionId, "HEAD", sessionId],
     gitCommitHistoryFile: [
       sessionId,

@@ -37,7 +37,13 @@ it("履歴から選んだコミットを親と比較し、取り込み確認を�
         return {
           tip: selected,
           commits: [
-            { id: selected, subject: "料金を更新", author: "A", date: "" },
+            {
+              id: selected,
+              subject: "料金を更新",
+              author: "A",
+              authorEmail: "a@example.org",
+              date: "",
+            },
           ],
           shallow: false,
           limited: false,
