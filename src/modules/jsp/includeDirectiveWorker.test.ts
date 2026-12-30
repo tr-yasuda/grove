@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import { fileTextVersion } from "../editor/location.ts";
 
@@ -92,45 +92,45 @@ test.each(["exit", "error", "timeout", "cancel"] as const)(
     const clock = vi
       .spyOn(AbortSignal, "timeout")
       .mockReturnValueOnce(deadline.signal);
-    try {
-      await mkdir(join(checkout, webapp), { recursive: true });
-      await writeFile(join(checkout, webapp, "index.jsp"), source);
-      await writeFile(join(checkout, webapp, "fragment.jspf"), "移動先");
-      const { findJspInclude } = await import("./includeNavigation.ts");
-      const resolving = findJspInclude(
-        checkout,
-        `${webapp}/index.jsp`,
-        fileTextVersion(source),
-        1,
-        source.indexOf("fragment.jspf") + 1,
-        caller.signal,
-      );
-      const worker = await Promise.race([
-        parsingStarted.promise,
-        resolving.then((result) => {
-          throw Error(`解析開始前に検索が終了しました（${result.kind}）。`);
-        }),
-      ]);
-      const cancellation = Symbol("利用者が検索を閉じました。");
-      if (failure === "exit") worker.emit("exit", 1);
-      if (failure === "error") worker.emit("error", Error("解析中のエラー"));
-      if (failure === "timeout") deadline.abort();
-      if (failure === "cancel") caller.abort(cancellation);
-
-      const [result] = await Promise.allSettled([resolving]);
-      expect(result).toStrictEqual(
-        failure === "cancel"
-          ? { status: "rejected", reason: cancellation }
-          : {
-              status: "fulfilled",
-              value: { kind: failure === "timeout" ? "timeout" : "unreadable" },
-            },
-      );
-      expect(worker.terminate).toHaveBeenCalledOnce();
-    } finally {
+    onTestFinished(async () => {
+      caller.abort();
       clock.mockRestore();
       replaceWorker = undefined;
       await rm(checkout, { recursive: true, force: true });
-    }
+    });
+    await mkdir(join(checkout, webapp), { recursive: true });
+    await writeFile(join(checkout, webapp, "index.jsp"), source);
+    await writeFile(join(checkout, webapp, "fragment.jspf"), "移動先");
+    const { findJspInclude } = await import("./includeNavigation.ts");
+    const resolving = findJspInclude(
+      checkout,
+      `${webapp}/index.jsp`,
+      fileTextVersion(source),
+      1,
+      source.indexOf("fragment.jspf") + 1,
+      caller.signal,
+    );
+    const worker = await Promise.race([
+      parsingStarted.promise,
+      resolving.then((result) => {
+        throw Error(`解析開始前に検索が終了しました（${result.kind}）。`);
+      }),
+    ]);
+    const cancellation = Symbol("利用者が検索を閉じました。");
+    if (failure === "exit") worker.emit("exit", 1);
+    if (failure === "error") worker.emit("error", Error("解析中のエラー"));
+    if (failure === "timeout") deadline.abort();
+    if (failure === "cancel") caller.abort(cancellation);
+
+    const [result] = await Promise.allSettled([resolving]);
+    expect(result).toStrictEqual(
+      failure === "cancel"
+        ? { status: "rejected", reason: cancellation }
+        : {
+            status: "fulfilled",
+            value: { kind: failure === "timeout" ? "timeout" : "unreadable" },
+          },
+    );
+    expect(worker.terminate).toHaveBeenCalledOnce();
   },
 );
