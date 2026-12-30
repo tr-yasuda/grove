@@ -73,10 +73,10 @@ export const mutationTargets: Record<
     ],
   },
   "ui/features/search/searchIndex.ts": {
-    killed: 33,
+    killed: 37,
     reviewed: [
-      "Survived 36:9 true",
-      "Survived 42:15 newEntries.keys.concat(historyEntries.keys)",
+      "Survived 39:9 true",
+      "Survived 45:15 newEntries.keys.concat(historyEntries.keys)",
     ],
   },
 };
