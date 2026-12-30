@@ -5,7 +5,7 @@ import { read } from "../git/files.ts";
 import type { jspReferenceAt } from "./referenceSyntax.ts";
 import type { JspReference } from "./referenceAttributes.ts";
 import { readJspConfigurationFile } from "./webConfigurationFile.ts";
-import { jspWebappRoot } from "./webappPath.ts";
+import { jspWebappRoot } from "../java/webappLayout.ts";
 
 const MAX_JSP_SOURCE_BYTES = 512 * 1024;
 const JSP_PARSE_DEADLINE_MS = 5_000;

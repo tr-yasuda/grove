@@ -160,6 +160,26 @@ async function negotiate(
   return within(dialog).getByRole("button", { name: tool.approve });
 }
 
+it("表のセルを確定する前に Monaco の版が進んだときは、現在の本文とセルの入力を両方保つ", async () => {
+  const { model, save } = await openFile("id,name\n001,receipt", "orders.csv");
+  click("表で編集");
+  const dialog = within(screen.getByRole("dialog", { name: "表で編集" }));
+  fireEvent.click(dialog.getByRole("button", { name: "2 行 1 列" }));
+  const input = dialog.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "2 行 1 列",
+  });
+  fireEvent.change(input, { target: { value: "009" } });
+  act(() => model.setValue("id,name\n002,incoming"));
+  fireEvent.click(dialog.getByRole("button", { name: "確定" }));
+  expect(dialog.getByRole("alert").textContent).toContain(
+    "本文の版が変わりました",
+  );
+  expect(model.getValue()).toBe("id,name\n002,incoming");
+  expect(input.value).toBe("009");
+  fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+  expect(save).not.toHaveBeenCalled();
+});
+
 it.each([eslint, prettier])(
   "$tool の差分を適用して未保存の本文にし、一度のUndoで元のCRLF本文に戻る",
   async (tool) => {

@@ -2,7 +2,7 @@ import { fileTextVersion } from "../editor/location.ts";
 import { checkoutEntryStat, read } from "../git/files.ts";
 import { MAX_WEB_XML_BYTES } from "../java/servlet/descriptor.ts";
 import { mainJavaRoot } from "../java/jpaSources.ts";
-import { jspJavaDirectory, jspWebappRoot } from "./webappPath.ts";
+import { jspJavaDirectory, jspWebappRoot } from "../java/webappLayout.ts";
 
 export async function readJspConfigurationFile(cwd: string, webapp: string) {
   const directory = `${webapp}/WEB-INF`;

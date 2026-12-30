@@ -235,7 +235,7 @@ function contentEncoding(contentType: string | undefined) {
   }
 }
 
-function useBeanAt(tokens: (Directive | QualifiedTag)[], cursor: number) {
+function beanTagAt(tokens: (Directive | QualifiedTag)[], cursor: number) {
   return tokens.find(
     (token): token is QualifiedTag =>
       token.kind === "tag" &&
@@ -293,7 +293,7 @@ export function standardReferenceAt(
         ),
       };
   } else {
-    const usage = useBeanAt(tokens, cursor);
+    const usage = beanTagAt(tokens, cursor);
     if (!usage?.attributes) return { kind: "noReference" } as const;
     const elMayChange =
       pageIgnoreEl === undefined &&
@@ -304,7 +304,7 @@ export function standardReferenceAt(
       const alternateTokens = [
         ...standardTokens(source, !ignoreEl, deferredLiteral),
       ];
-      if (useBeanAt(alternateTokens, cursor)?.start !== usage.start)
+      if (beanTagAt(alternateTokens, cursor)?.start !== usage.start)
         return { kind: "noReference" } as const;
       if (withinCustomTag(alternateTokens, cursor))
         return { kind: "unsupportedTagBody" } as const;

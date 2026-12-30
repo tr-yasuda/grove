@@ -10,7 +10,7 @@ import {
   javaSourceSnapshotVersion,
 } from "../java/jpaSources.ts";
 import { findJspReference, type JspCursor } from "./referenceNavigation.ts";
-import { jspJavaDirectory } from "./webappPath.ts";
+import { jspJavaDirectory } from "../java/webappLayout.ts";
 
 type ReadWorktree = <T>(read: (cwd: string) => Promise<T>) => Promise<T>;
 

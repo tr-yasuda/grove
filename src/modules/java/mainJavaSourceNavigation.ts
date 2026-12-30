@@ -10,7 +10,7 @@ import {
   type JpaSource,
 } from "./jpaSources.ts";
 
-type MainJavaSnapshotPurpose = "springBeans" | "hierarchy";
+type MainJavaSnapshotPurpose = "springBeans" | "springPointcuts" | "hierarchy";
 type SavedJavaSelection = {
   sources: JpaSource[];
   sourceIndex: number;
@@ -141,7 +141,7 @@ async function readSources(
     return collectJpaSources(
       cwd,
       { path, directory, mainJavaOnly: true },
-      purpose === "hierarchy" ? "scopedJava" : "java",
+      purpose === "springBeans" ? "java" : "scopedJava",
       signal,
     );
   });

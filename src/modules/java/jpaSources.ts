@@ -1,4 +1,4 @@
-import { jspJavaDirectory } from "../jsp/webappPath.ts";
+import { jspJavaDirectory } from "./webappLayout.ts";
 import { servletJavaDirectory } from "./servlet/path.ts";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, resolve } from "node:path";
@@ -26,6 +26,7 @@ export type JavaSourceSnapshot = {
     | "kafkaTopics"
     | "cdi"
     | "springBeans"
+    | "springPointcuts"
     | "jakartaFind"
     | "hql"
     | "hierarchy"
@@ -249,6 +250,7 @@ export async function verifyJavaSourceSnapshot(
   const recheckScope =
     purpose === "hql" ||
     purpose === "hierarchy" ||
+    purpose === "springPointcuts" ||
     purpose === "servlet" ||
     purpose === "jspBean" ||
     purpose === "facelets";

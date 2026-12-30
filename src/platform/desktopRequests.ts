@@ -1,4 +1,4 @@
-import { jspJavaDirectory } from "../modules/jsp/webappPath.ts";
+import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
 import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
 import {
   servletDescriptorPath,
@@ -523,6 +523,8 @@ const requestSchemas = {
   javaHierarchy: javaSourcePositionRequest,
   cancelJavaHierarchy: z.tuple([sessionId, z.uuid()]),
   springBeanCandidates: javaSourcePositionRequest,
+  springPointcutDeclaration: javaSourcePositionRequest,
+  cancelSpringPointcutDeclaration: z.tuple([sessionId, z.uuid()]),
   cancelSpringBeanCandidates: z.tuple([sessionId, z.uuid()]),
   searchCdiInjection: z.tuple([
     sessionId,
@@ -817,6 +819,7 @@ const requestSchemas = {
                 "kafkaTopics",
                 "cdi",
                 "springBeans",
+                "springPointcuts",
                 "jakartaFind",
                 "hierarchy",
                 "hql",
@@ -836,6 +839,12 @@ const requestSchemas = {
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
+        gradleCatalogReference: z
+          .strictObject({
+            line: z.int().positive(),
+            column: z.int().positive(),
+          })
+          .optional(),
         webpackAlias: z
           .strictObject({
             requestId: z.uuid(),
@@ -894,6 +903,13 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
+  gradleCatalog: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+  ]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
   previewGradleTask: z.tuple([sessionId, gradleTaskQuerySchema]),
