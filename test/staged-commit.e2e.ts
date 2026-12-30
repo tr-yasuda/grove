@@ -6,9 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
-import { browserSignal } from "./browserSignal.ts";
 import { launchChromium } from "./chromium.ts";
-import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const gitVersion = execFileSync("git", ["--version"], { encoding: "utf8" });
@@ -119,8 +117,19 @@ test(
           terminalDrained: () => {},
         };
         const errors: string[] = [];
-        for (const locale of ["ja", "en"] as const) {
+        for (const { locale, renamed } of [
+          { locale: "ja", renamed: false },
+          { locale: "en", renamed: false },
+          { locale: "en", renamed: true },
+        ] as const) {
           const japanese = locale === "ja";
+          const screenshotName = renamed ? "en-renamed" : locale;
+          if (renamed) {
+            await writeFile(
+              join(hooks, "post-commit"),
+              "#!/bin/sh\nprintf 'post-commit ran\n' > generated-after-commit.txt\ngit add -- generated-after-commit.txt\ngit branch -m moved-by-hook\n",
+            );
+          }
           const label = (ja: string, en: string) => (japanese ? ja : en);
           const session = await service.api.create(repository, "料金を見直す");
           const branch = git(session.cwd, "symbolic-ref", "HEAD");
@@ -147,18 +156,10 @@ test(
           page.on("pageerror", (error) => errors.push(error.message));
           let commits = 0;
           let loseCommitReply = false;
-          let delayFlush = false;
-          const savingRecovery = browserSignal("復旧情報の保存要求", 10_000);
-          const finishFlush = deferred<void>();
           await page.exposeFunction(
             "invoke",
             async (method: string, ...args: unknown[]) => {
               if (method === "gitStagedCommit") commits++;
-              if (method === "flushDraftStorage" && delayFlush) {
-                delayFlush = false;
-                savingRecovery.resolve();
-                await finishFlush.promise;
-              }
               const result = await dispatchDesktopRequest(
                 handlers,
                 method,
@@ -175,9 +176,6 @@ test(
               localStorage.setItem("grove.locale", locale);
               window.grove = {
                 invoke: window.invoke,
-                flushDraftStorage: async () => {
-                  await window.invoke("flushDraftStorage");
-                },
                 on: () => () => {},
               };
             },
@@ -276,7 +274,10 @@ test(
           assert.equal(await save.count(), 0);
           if (screenshots)
             await page.screenshot({
-              path: join(screenshots, `staged-commit-message-${locale}.png`),
+              path: join(
+                screenshots,
+                `staged-commit-message-${screenshotName}.png`,
+              ),
             });
 
           await review.press("Enter");
@@ -327,23 +328,19 @@ test(
           assert.equal(commits, 0);
           if (screenshots)
             await page.screenshot({
-              path: join(screenshots, `staged-commit-confirm-${locale}.png`),
+              path: join(
+                screenshots,
+                `staged-commit-confirm-${screenshotName}.png`,
+              ),
             });
 
-          delayFlush = true;
+          await prepareIndex(
+            session.cwd,
+            "rates.txt",
+            "restaged rate",
+            "unstaged worktree rate",
+          );
           await save.press("Enter");
-          await savingRecovery.wait();
-          try {
-            assert.equal(commits, 0);
-            await prepareIndex(
-              session.cwd,
-              "rates.txt",
-              "restaged rate",
-              "unstaged worktree rate",
-            );
-          } finally {
-            finishFlush.resolve();
-          }
           await dialog
             .getByRole("alert")
             .filter({ hasText: label("確認後に", "changed after review") })
@@ -352,7 +349,10 @@ test(
           assert.equal(await save.count(), 0);
           if (screenshots)
             await page.screenshot({
-              path: join(screenshots, `staged-commit-stale-${locale}.png`),
+              path: join(
+                screenshots,
+                `staged-commit-stale-${screenshotName}.png`,
+              ),
             });
 
           await dialog
@@ -370,7 +370,7 @@ test(
           assert.equal(await body.inputValue(), bodyText);
           await review.press("Enter");
           await save.waitFor();
-          loseCommitReply = !japanese;
+          loseCommitReply = !japanese && !renamed;
           await save.press("Enter");
 
           if (japanese) {
@@ -398,8 +398,35 @@ test(
           }
 
           const commit = git(session.cwd, "rev-parse", "HEAD");
+          const recovery = await service.api.gitStagedCommitRecovery(
+            session.id,
+          );
+          assert.deepEqual(
+            recovery?.result,
+            renamed
+              ? { status: "unknown", reason: "unconfirmed" }
+              : { status: "committed", commit },
+          );
+          if (renamed) {
+            assert.throws(() =>
+              git(session.cwd, "show-ref", "--verify", "--quiet", "--", branch),
+            );
+            await dialog
+              .getByRole("alert")
+              .filter({ hasText: "Could not confirm the commit result." })
+              .waitFor();
+          } else if (!japanese) {
+            await dialog
+              .getByText("The recovery record confirms the local commit.", {
+                exact: false,
+              })
+              .waitFor();
+          }
           assert.notEqual(commit, original);
-          assert.equal(git(session.cwd, "symbolic-ref", "HEAD"), branch);
+          assert.equal(
+            git(session.cwd, "symbolic-ref", "HEAD"),
+            renamed ? "refs/heads/moved-by-hook" : branch,
+          );
           assert.equal(git(session.cwd, "rev-parse", "HEAD^"), original);
           assert.equal(
             git(session.cwd, "show", "HEAD:rates.txt"),
@@ -438,7 +465,10 @@ test(
           assert.equal(commits, 2);
           if (screenshots)
             await page.screenshot({
-              path: join(screenshots, `staged-commit-result-${locale}.png`),
+              path: join(
+                screenshots,
+                `staged-commit-result-${screenshotName}.png`,
+              ),
             });
 
           if (!japanese) {
@@ -460,6 +490,10 @@ test(
               await dialog
                 .getByText(/Could not verify that Git has finished/)
                 .waitFor();
+              assert.notEqual(
+                await service.api.gitStagedCommitRecovery(session.id),
+                null,
+              );
               assert.equal(
                 await dialog
                   .getByRole("button", {
@@ -477,9 +511,21 @@ test(
           await showHistory.press("Enter");
           await history.getByText(commit, { exact: true }).waitFor();
           await history.getByText(subjectText, { exact: true }).waitFor();
+          if (renamed) {
+            await history.getByText(/The original branch is missing/).waitFor();
+            assert.equal(
+              await history
+                .getByRole("combobox", { name: "History starting point" })
+                .inputValue(),
+              "HEAD",
+            );
+          }
           if (screenshots)
             await page.screenshot({
-              path: join(screenshots, `staged-commit-history-${locale}.png`),
+              path: join(
+                screenshots,
+                `staged-commit-history-${screenshotName}.png`,
+              ),
             });
           await page.keyboard.press("Escape");
           await history.waitFor({ state: "hidden" });
@@ -500,6 +546,10 @@ test(
             await page.keyboard.press("Escape");
           }
           await dialog.waitFor({ state: "hidden" });
+          assert.equal(
+            await service.api.gitStagedCommitRecovery(session.id),
+            null,
+          );
           const refresh = staged.getByRole("button", {
             name: label("一覧を更新", "Refresh list"),
             exact: true,

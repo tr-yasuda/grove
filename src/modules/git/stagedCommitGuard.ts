@@ -120,6 +120,15 @@ if [ -L "$original" ] || ! cmp -s "$original" "$directory/original-index"; then
   : > "$directory/stale"
   exit 1
 fi
+# A restarted Grove may see no lock while this launcher is still starting.
+# Only the parent that submitted the request can grant permission under the lock.
+trap 'exit 1' PIPE
+printf 'locked\n' >&3
+exec 3>&-
+IFS= read -r permission <&4 || exit 1
+exec 4<&-
+trap - PIPE
+[ "$permission" = commit ] || exit 1
 GIT_EDITOR=$(cat "$directory/editor-command")
 export GIT_EDITOR
 sh -ec 'printf "%s\n" "$$" > "$1"; shift; exec git "$@"' sh "$directory/git-pid" "$@"

@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { lstat, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { git, gitReadLocalText, gitText } from "./cli.ts";
-import { CommitProcessInterrupted } from "./commitProcess.ts";
 import {
   guardedCommitInHistory,
   stagedCommitGuard,
@@ -56,7 +55,9 @@ type CommitFailure =
   | "unsupported"
   | "index-locked"
   | "guard-rejected"
-  | "git-failed";
+  | "git-failed"
+  | "recovery-pending"
+  | "recovery-unavailable";
 
 export class StagedCommitUnavailable extends Error {}
 export class StagedCommitStale extends Error {
@@ -175,7 +176,6 @@ export async function commitStagedChanges(
         await assertCommitVersion(cwd, approval);
         await verifySession();
         let gitRejected = false;
-        let cleanupRequired = false;
         try {
           await git(
             cwd,
@@ -200,16 +200,6 @@ export async function commitStagedChanges(
           );
         } catch (error) {
           gitRejected = typeof (error as { code?: unknown }).code === "number";
-          if (error instanceof CommitProcessInterrupted) {
-            try {
-              if (await ownsStagedCommitLock(original, directory)) {
-                if (error.groupExited) await rm(original + ".lock");
-                else cleanupRequired = true;
-              }
-            } catch {
-              cleanupRequired = true;
-            }
-          }
         }
         result = await reconcileStagedCommit(
           cwd,
@@ -218,7 +208,6 @@ export async function commitStagedChanges(
           gitRejected,
         );
         if (
-          cleanupRequired ||
           (await exists(join(directory, "cleanup-required"))) ||
           (await ownsStagedCommitLock(original, directory))
         )

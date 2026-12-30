@@ -9,8 +9,8 @@ import {
   stagedCommitRecoveryTitle,
   stagedCommitTitle,
   type StagedCommitDraft,
+  type StagedCommitRecovery,
 } from "./StagedCommitDialog.tsx";
-import { readStagedCommitRecovery } from "./stagedCommitRecovery.ts";
 import { UnsupportedPaths } from "./UnsupportedPaths.tsx";
 
 const title = tr("ステージ済みの差分", "Staged changes");
@@ -35,20 +35,7 @@ export function StagedReview({
   const [visible, setVisible] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          if (!draft.attempt) {
-            const recovery = readStagedCommitRecovery(session);
-            if (recovery)
-              saveDraft({
-                ...draft,
-                attempt: { ...recovery, status: "unknown" },
-              });
-          }
-          setVisible(true);
-        }}
-      >
+      <button type="button" onClick={() => setVisible(true)}>
         {title}
       </button>
       {visible && (
@@ -80,6 +67,10 @@ function StagedDialog({
     request: string;
     listing: Listing | "failed";
   }>();
+  const [loadedRecovery, setLoadedRecovery] = useState<{
+    request: string;
+    status: StagedCommitRecovery;
+  }>();
   const [showCommit, setShowCommit] = useState(false);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const focusRefreshAfterCommit = useRef(false);
@@ -101,6 +92,14 @@ function StagedDialog({
         if (current) setLoaded({ request, listing: "failed" });
       },
     );
+    void call("gitStagedCommitRecovery", session).then(
+      (status) => {
+        if (current) setLoadedRecovery({ request, status });
+      },
+      () => {
+        if (current) setLoadedRecovery({ request, status: "unavailable" });
+      },
+    );
     return () => {
       current = false;
       void call("gitStagedCancel", session, request).catch(() => {});
@@ -113,7 +112,10 @@ function StagedDialog({
 
   const listing = loaded?.request === request ? loaded.listing : undefined;
   const snapshot = listing === "failed" ? undefined : listing;
+  const recovery =
+    loadedRecovery?.request === request ? loadedRecovery.status : undefined;
   const canPrepare =
+    recovery === null &&
     snapshot?.head &&
     snapshot.files.length > 0 &&
     snapshot.files.every((file) => file.status !== "U");
@@ -123,9 +125,9 @@ function StagedDialog({
       <section className="dialog grid w-[min(940px,94vw)] min-w-0 gap-3 p-4 text-sm">
         <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="mr-auto">{title}</strong>
-          {(canPrepare || draft.attempt) && (
+          {(canPrepare || recovery) && (
             <button type="button" onClick={() => setShowCommit(true)}>
-              {draft.attempt ? stagedCommitRecoveryTitle : stagedCommitTitle}
+              {recovery ? stagedCommitRecoveryTitle : stagedCommitTitle}
             </button>
           )}
           <button type="button" ref={refreshButton} onClick={refresh}>
@@ -149,10 +151,12 @@ function StagedDialog({
           session={session}
           reviewRequest={request}
           listing={canPrepare ? snapshot : undefined}
+          recovery={recovery}
+          showRecovery={(status) => setLoadedRecovery({ request, status })}
           draft={draft}
           saveDraft={saveDraft}
           close={() => {
-            focusRefreshAfterCommit.current = !canPrepare && !draft.attempt;
+            focusRefreshAfterCommit.current = !canPrepare && !recovery;
             setShowCommit(false);
           }}
           refresh={() => {

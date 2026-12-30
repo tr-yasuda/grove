@@ -6,11 +6,10 @@ import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { editorError } from "../editor/editorStyles.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { fileChangeLabel } from "./diffPathLabel.ts";
-import { GitCommitHistory } from "./GitCommitHistory.tsx";
 import {
-  type StagedCommitTarget,
-  writeStagedCommitRecovery,
-} from "./stagedCommitRecovery.ts";
+  GitCommitHistory,
+  type LoadedHistoryStart,
+} from "./GitCommitHistory.tsx";
 
 export const stagedCommitTitle = tr("コミットを準備", "Prepare commit");
 export const stagedCommitRecoveryTitle = tr(
@@ -20,17 +19,15 @@ export const stagedCommitRecoveryTitle = tr(
 
 type Listing = Awaited<ReturnType<typeof call<"gitStagedChanges">>>;
 type Preview = Awaited<ReturnType<typeof call<"gitStagedCommitPreview">>>;
-type Failure = Extract<
-  Awaited<ReturnType<typeof call<"gitStagedCommit">>>,
-  { status: "failed" }
->["reason"];
-type Attempt = StagedCommitTarget & {
-  status: "saving" | "running" | "unknown";
-};
+type CommitResult = Awaited<ReturnType<typeof call<"gitStagedCommit">>>;
+type Failure = Extract<CommitResult, { status: "failed" }>["reason"];
+type Recovery = NonNullable<
+  Awaited<ReturnType<typeof call<"gitStagedCommitRecovery">>>
+>;
+export type StagedCommitRecovery = Recovery | "unavailable" | null;
 export type StagedCommitDraft = {
   subject: string;
   body: string;
-  attempt?: Attempt;
 };
 export const emptyStagedCommitDraft: StagedCommitDraft = {
   subject: "",
@@ -43,10 +40,15 @@ type Confirmation = {
   files: Listing["files"];
 };
 type Step =
-  | { kind: "draft" | "checking" | "preview-failed" | "recovery-unavailable" }
+  | { kind: "draft" | "checking" | "preview-failed" | "running" }
   | { kind: "confirm"; confirmation: Confirmation }
-  | { kind: "failed"; reason: Failure }
-  | { kind: "committed"; commit: string; branchChanged?: string };
+  | { kind: "failed"; reason: Failure; request?: string }
+  | {
+      kind: "committed";
+      commit: string;
+      request: string;
+      branchChanged?: string;
+    };
 
 const failureText: Record<Failure, string> = {
   stale: tr(
@@ -69,6 +71,14 @@ const failureText: Record<Failure, string> = {
     "コミット直前の Git の内容が確認時と一致しませんでした。",
     "The Git state just before committing did not match what you reviewed.",
   ),
+  "recovery-pending": tr(
+    "前のコミットの復旧記録が残っています。コミットの結果を確認してください。",
+    "A previous commit still has a recovery record. Check its result.",
+  ),
+  "recovery-unavailable": tr(
+    "復旧記録を保存できなかったため、Git は起動しませんでした。",
+    "Git did not start because the recovery record could not be saved.",
+  ),
   "git-failed": tr(
     "Git がコミットできませんでした。Git の設定、フック、署名を確認してください。",
     "Git could not commit. Check your Git configuration, hooks, and signing.",
@@ -86,6 +96,8 @@ export function StagedCommitDialog({
   session,
   reviewRequest,
   listing,
+  recovery,
+  showRecovery,
   draft,
   saveDraft,
   close,
@@ -96,6 +108,8 @@ export function StagedCommitDialog({
   session: string;
   reviewRequest: string;
   listing?: Listing;
+  recovery?: StagedCommitRecovery;
+  showRecovery: (recovery: StagedCommitRecovery) => void;
   draft: StagedCommitDraft;
   saveDraft: (next: StagedCommitDraft) => void;
   close: () => void;
@@ -106,25 +120,27 @@ export function StagedCommitDialog({
   const [step, setStep] = useState<Step>({ kind: "draft" });
   const [history, setHistory] = useState(false);
   const [cleanupRequired, setCleanupRequired] = useState(false);
-  const [readHistoryAt, setReadHistoryAt] = useState("");
+  const [recoveryRetained, setRecoveryRetained] = useState(false);
+  const [acknowledging, setAcknowledging] = useState(false);
+  const [readHistoryAt, setReadHistoryAt] = useState<LoadedHistoryStart>();
+  const [historyRequest, setHistoryRequest] = useState<string>();
   const [historyReady, setHistoryReady] = useState<
     "checking" | "ready" | "blocked"
   >();
   const active = useDialogLifetime();
   const heading = useRef<HTMLHeadingElement>(null);
   const subject = useRef<HTMLInputElement>(null);
-  const requestInFlight = useRef<"checking" | "committing" | undefined>(
-    undefined,
-  );
+  const requestInFlight = useRef<
+    "checking" | "committing" | "acknowledging" | undefined
+  >(undefined);
   const composing = useRef(false);
   const startingHistory = useRef(false);
-  const displayedRequest = useRef(reviewRequest);
-  useLayoutEffect(() => {
-    displayedRequest.current = reviewRequest;
-  }, [reviewRequest]);
-  const { attempt } = draft;
-  const mode = attempt?.status ?? step.kind;
-  const writingCommit = mode === "saving" || mode === "running";
+  const record = step.kind === "draft" ? recovery : undefined;
+  const mode = record ? "recovery" : step.kind;
+  const writingCommit = mode === "running";
+  const needsCleanup =
+    cleanupRequired ||
+    (record && record !== "unavailable" && record.result?.cleanupRequired);
   const message = draft.body
     ? draft.subject + "\n\n" + draft.body
     : draft.subject;
@@ -136,9 +152,28 @@ export function StagedCommitDialog({
   }, [mode]);
 
   function dismiss() {
-    if (writingCommit || requestInFlight.current === "committing") return;
-    if (step.kind === "checking" || step.kind === "confirm") refresh();
-    else close();
+    if (
+      requestInFlight.current === "committing" ||
+      requestInFlight.current === "acknowledging"
+    )
+      return;
+    const resultRequest =
+      step.kind === "committed" || step.kind === "failed"
+        ? step.request
+        : undefined;
+    if (resultRequest && !recoveryRetained) {
+      void confirmResult(resultRequest);
+    } else if (
+      step.kind === "checking" ||
+      step.kind === "confirm" ||
+      step.kind === "failed" ||
+      record ||
+      recoveryRetained
+    ) {
+      refresh();
+    } else {
+      close();
+    }
   }
 
   async function confirmContents() {
@@ -164,80 +199,119 @@ export function StagedCommitDialog({
     }
   }
 
+  function checkRecoveryReady() {
+    return call("gitStagedCommitRecoveryReady", session).catch(() => false);
+  }
+
+  function requireRecovery(record: Recovery) {
+    showRecovery(record);
+    setStep({ kind: "draft" });
+  }
+
+  async function acknowledgeRecovery(
+    request: string,
+    mode: "result" | "history",
+  ) {
+    if (
+      await call("gitStagedCommitAcknowledge", session, request, mode).catch(
+        () => false,
+      )
+    )
+      return true;
+    const current = await call("gitStagedCommitRecovery", session).catch(
+      () => undefined,
+    );
+    return (
+      current === null && (mode === "result" || (await checkRecoveryReady()))
+    );
+  }
+
   async function commitStaged(confirmation: Confirmation) {
     if (requestInFlight.current) return;
     const { preview, message } = confirmation;
-    const { branch, head, tree } = preview;
-    const target = { branch, head, tree };
-    if (!writeStagedCommitRecovery(session, target)) {
-      setStep({ kind: "recovery-unavailable" });
-      return;
-    }
+    const { request, branch, head, tree } = preview;
+    const target = { request, branch, head, tree };
     requestInFlight.current = "committing";
-    saveDraft({ ...draft, attempt: { ...target, status: "saving" } });
-    try {
-      const flush = window.grove.flushDraftStorage;
-      if (!flush) throw Error("Storage flush unavailable");
-      await flush();
-    } catch {
-      writeStagedCommitRecovery(session);
-      saveDraft(draft);
-      if (active.current) setStep({ kind: "recovery-unavailable" });
-      requestInFlight.current = undefined;
-      return;
-    }
+    setStep({ kind: "running" });
 
-    if (!active.current || displayedRequest.current !== reviewRequest) {
-      writeStagedCommitRecovery(session);
-      saveDraft(draft);
-      if (active.current) setStep({ kind: "failed", reason: "stale" });
-      requestInFlight.current = undefined;
-      return;
-    }
-
-    saveDraft({ ...draft, attempt: { ...target, status: "running" } });
     try {
       const result = await call(
         "gitStagedCommit",
         session,
         reviewRequest,
-        preview.request,
+        request,
         message,
       );
-      if (active.current) setCleanupRequired(result.cleanupRequired === true);
+      if (!active.current) return;
+      setCleanupRequired(result.cleanupRequired === true);
+      if (result.status === "unknown") {
+        requireRecovery(target);
+        return;
+      }
+      const hasRecovery =
+        result.status === "committed" ||
+        (result.reason !== "recovery-pending" &&
+          result.reason !== "recovery-unavailable");
+      if (hasRecovery) showRecovery({ ...target, result });
       if (result.status === "committed") {
-        writeStagedCommitRecovery(session);
         saveDraft(emptyStagedCommitDraft);
-        if (active.current) {
-          setStep({
-            kind: "committed",
-            commit: result.commit,
-            branchChanged: result.branchChanged ? branch : undefined,
-          });
-          committed();
-        }
-      } else if (result.status === "failed") {
-        writeStagedCommitRecovery(session);
-        saveDraft({ subject: draft.subject, body: draft.body });
-        if (active.current) setStep({ kind: "failed", reason: result.reason });
+        setStep({
+          kind: "committed",
+          commit: result.commit,
+          request,
+          branchChanged: result.branchChanged ? branch : undefined,
+        });
+        committed();
       } else {
-        saveDraft({ ...draft, attempt: { ...target, status: "unknown" } });
+        setStep({
+          kind: "failed",
+          reason: result.reason,
+          request: hasRecovery ? request : undefined,
+        });
       }
     } catch {
-      saveDraft({ ...draft, attempt: { ...target, status: "unknown" } });
+      if (active.current) requireRecovery(target);
     } finally {
       requestInFlight.current = undefined;
     }
   }
 
-  async function openRecoveryHistory() {
+  async function confirmResult(request: string) {
+    requestInFlight.current = "acknowledging";
+    setAcknowledging(true);
+    const acknowledged = await acknowledgeRecovery(request, "result");
+    requestInFlight.current = undefined;
+    if (!active.current) return;
+    setAcknowledging(false);
+    if (acknowledged) refresh();
+    else setRecoveryRetained(true);
+  }
+
+  async function finishRecovery(recovery: Recovery) {
+    if (requestInFlight.current) return;
+    requestInFlight.current = "acknowledging";
+    setAcknowledging(true);
+    const acknowledged = await acknowledgeRecovery(recovery.request, "history");
+    requestInFlight.current = undefined;
+    if (!active.current) return;
+    setAcknowledging(false);
+    if (acknowledged) {
+      if (recovery.result?.status === "committed")
+        saveDraft(emptyStagedCommitDraft);
+      refresh();
+    } else {
+      setReadHistoryAt(undefined);
+      setHistoryReady("blocked");
+    }
+  }
+
+  async function openRecoveryHistory(request: string) {
     if (startingHistory.current) return;
     startingHistory.current = true;
-    setReadHistoryAt("");
+    setReadHistoryAt(undefined);
+    setHistoryRequest(request);
     setHistoryReady("checking");
-    const ready = await call("gitStagedCommitRecoveryReady", session).catch(
-      () => false,
-    );
+    const ready = await checkRecoveryReady();
     startingHistory.current = false;
     if (active.current) {
       setHistoryReady(ready ? "ready" : "blocked");
@@ -252,42 +326,74 @@ export function StagedCommitDialog({
           <h2 ref={heading} tabIndex={-1} className="m-0 text-sm font-semibold">
             {mode === "confirm"
               ? tr("コミット内容を確認", "Review commit")
-              : mode === "unknown"
+              : mode === "recovery"
                 ? stagedCommitRecoveryTitle
                 : stagedCommitTitle}
           </h2>
           {!writingCommit && (
-            <button type="button" onClick={dismiss}>
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-disabled={acknowledging}
+            >
               {tr("差分に戻る", "Back to staged changes")}
             </button>
           )}
         </header>
-        {mode === "saving" ? (
-          <output>
-            {tr("復旧情報を保存しています…", "Saving recovery information…")}
-          </output>
-        ) : mode === "running" ? (
+        {writingCommit ? (
           <output>{tr("コミットしています…", "Committing…")}</output>
-        ) : attempt?.status === "unknown" ? (
+        ) : record === "unavailable" ? (
           <>
             <div role="alert" className={editorError}>
               {tr(
-                "コミットの結果を確認できませんでした。再度コミットする前に、対象ブランチの履歴とステージ済みの差分を確認してください。",
-                "Could not confirm the commit result. Check the target branch’s history and the staged changes before committing again.",
+                "復旧記録を取得できません。過去のコミットの状態が分かるまで、新しいコミットは実行できません。",
+                "Could not load commit recovery records. Check the previous commit's state before committing again.",
               )}
             </div>
+            <button
+              type="button"
+              className="justify-self-start"
+              onClick={refresh}
+            >
+              {tr("一覧を更新して戻る", "Refresh staged changes and go back")}
+            </button>
+          </>
+        ) : record ? (
+          <>
+            {record.result?.status === "committed" ? (
+              <output className="grid min-w-0 gap-1">
+                {tr(
+                  "復旧記録でローカルコミットを確認しました。",
+                  "The recovery record confirms the local commit.",
+                )}
+                <code className="wrap-anywhere">{record.result.commit}</code>
+              </output>
+            ) : (
+              <div role="alert" className={editorError}>
+                {record.result?.status === "failed"
+                  ? failureText[record.result.reason]
+                  : tr(
+                      "コミットの結果を確認できませんでした。",
+                      "Could not confirm the commit result.",
+                    )}{" "}
+                {tr(
+                  "再度コミットする前に、対象ブランチの履歴とステージ済みの差分を確認してください。",
+                  "Check the target branch’s history and the staged changes before committing again.",
+                )}
+              </div>
+            )}
             <dl className="m-0 grid min-w-0 gap-2 text-xs">
               <CommitFact
                 label={tr("対象ブランチ", "Target branch")}
-                value={attempt.branch}
+                value={record.branch}
               />
               <CommitFact
                 label={tr("実行前の HEAD", "HEAD before committing")}
-                value={attempt.head}
+                value={record.head}
               />
               <CommitFact
                 label={tr("確認時のツリー", "Reviewed tree")}
-                value={attempt.tree}
+                value={record.tree}
               />
               {draft.subject && (
                 <div className="min-w-0">
@@ -298,7 +404,6 @@ export function StagedCommitDialog({
                 </div>
               )}
             </dl>
-            {step.kind === "recovery-unavailable" && <RecoveryUnavailable />}
             {historyReady === "blocked" && (
               <output className="text-xs text-amber-200">
                 {tr(
@@ -309,27 +414,23 @@ export function StagedCommitDialog({
             )}
             <div className="flex flex-wrap gap-2">
               <HistoryButton
-                open={() => void openRecoveryHistory()}
-                disabled={historyReady === "checking"}
+                open={() => void openRecoveryHistory(record.request)}
+                disabled={historyReady === "checking" || acknowledging}
               />
-              {readHistoryAt === attempt.branch && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!writeStagedCommitRecovery(session)) {
-                      setStep({ kind: "recovery-unavailable" });
-                      return;
-                    }
-                    saveDraft({ subject: draft.subject, body: draft.body });
-                    refresh();
-                  }}
-                >
-                  {tr(
-                    "履歴を確認したので一覧を更新",
-                    "Refresh staged changes after checking history",
-                  )}
-                </button>
-              )}
+              {historyRequest === record.request &&
+                (readHistoryAt?.selection === record.branch ||
+                  readHistoryAt?.fallbackFrom === record.branch) && (
+                  <button
+                    type="button"
+                    disabled={acknowledging}
+                    onClick={() => void finishRecovery(record)}
+                  >
+                    {tr(
+                      "履歴を確認したので一覧を更新",
+                      "Refresh staged changes after checking history",
+                    )}
+                  </button>
+                )}
             </div>
           </>
         ) : step.kind === "draft" ? (
@@ -415,18 +516,8 @@ export function StagedCommitDialog({
             <button
               type="button"
               className="justify-self-start"
-              onClick={refresh}
-            >
-              {tr("一覧を更新して戻る", "Refresh staged changes and go back")}
-            </button>
-          </>
-        ) : step.kind === "recovery-unavailable" ? (
-          <>
-            <RecoveryUnavailable />
-            <button
-              type="button"
-              className="justify-self-start"
-              onClick={refresh}
+              onClick={step.kind === "failed" ? dismiss : refresh}
+              aria-disabled={acknowledging}
             >
               {tr("一覧を更新して戻る", "Refresh staged changes and go back")}
             </button>
@@ -458,7 +549,15 @@ export function StagedCommitDialog({
             <HistoryButton open={() => setHistory(true)} />
           </>
         ) : null}
-        {cleanupRequired && (
+        {recoveryRetained && !needsCleanup && (
+          <div role="alert" className={editorError}>
+            {tr(
+              "復旧記録を解除できたか確認できませんでした。差分に戻り、コミットの結果を確認してください。",
+              "Could not confirm that the recovery record was cleared. Return to staged changes and check the commit result.",
+            )}
+          </div>
+        )}
+        {needsCleanup && (
           <div role="alert" className={editorError}>
             {tr(
               "Git のコミット処理の後片付けを確認できませんでした。続ける前にセッションのターミナルで git status とコミット履歴を確認してください。",
@@ -471,32 +570,22 @@ export function StagedCommitDialog({
         <GitCommitHistory
           session={session}
           initialChoice={
-            attempt
-              ? { value: attempt.branch, oid: "" }
+            record && record !== "unavailable"
+              ? { value: record.branch, oid: "" }
               : step.kind === "committed"
                 ? step.branchChanged
                   ? { value: step.branchChanged, oid: "" }
                   : { value: "oid", oid: step.commit }
                 : undefined
           }
+          fallbackToSessionHead={!!record && record !== "unavailable"}
           onLoaded={
-            attempt && historyReady === "ready" ? setReadHistoryAt : undefined
+            record && historyReady === "ready" ? setReadHistoryAt : undefined
           }
           close={() => setHistory(false)}
         />
       )}
     </Modal>
-  );
-}
-
-function RecoveryUnavailable() {
-  return (
-    <div role="alert" className={editorError}>
-      {tr(
-        "コミットの復旧情報を保存できません。Grove のプロファイルに書き込めることを確認してください。下書きは保持しています。",
-        "Could not save commit recovery information. Verify that Grove can write to its profile. Your draft is kept.",
-      )}
-    </div>
   );
 }
 

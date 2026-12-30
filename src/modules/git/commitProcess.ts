@@ -1,17 +1,17 @@
-import { spawn } from "node:child_process";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { fork } from "node:child_process";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const COMMIT_KILL_GRACE_MS = 100;
+export type CommitLaunch = {
+  launcher: string;
+  args: string[];
+  input?: string | Buffer;
+  timeout: number;
+};
 
-export class CommitProcessInterrupted extends Error {
-  readonly groupExited: boolean;
-
-  constructor(groupExited: boolean) {
-    super("コミットの Git プロセスの応答が途切れました。");
-    this.groupExited = groupExited;
-  }
-}
+export type CommitGuardianMessage =
+  | { kind: "locked" }
+  | { kind: "finished"; code: number | null };
 
 export async function runCommitProcess(
   launcher: string,
@@ -21,54 +21,38 @@ export async function runCommitProcess(
   input: string | Buffer | undefined,
   timeout: number,
 ) {
-  const child = spawn(launcher, args, {
-    cwd,
-    env,
-    detached: true,
-    stdio: ["pipe", "ignore", "ignore"],
-  });
-  function signalGroup(signal: NodeJS.Signals | 0) {
-    if (!child.pid) return false;
-    try {
-      process.kill(-child.pid, signal);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-      return true;
-    }
-  }
-  let escalation: Promise<void> | undefined;
-  const deadline = setTimeout(() => {
-    if (!signalGroup("SIGTERM")) return;
-    escalation = new Promise<void>((resolve) => {
-      setTimeout(() => {
-        signalGroup("SIGKILL");
-        resolve();
-      }, COMMIT_KILL_GRACE_MS);
+  const guardianPath = `./commitGuardian${extname(import.meta.filename)}`;
+  const guardian = fork(
+    fileURLToPath(new URL(guardianPath, import.meta.url)),
+    [],
+    {
+      cwd,
+      execArgv: [],
+      env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+      detached: true,
+      serialization: "advanced",
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    },
+  );
+  const code = await new Promise<number | null>((resolve, reject) => {
+    let commitStatus: number | null = null;
+    guardian.on("message", (message: CommitGuardianMessage) => {
+      if (message.kind === "locked" && guardian.connected)
+        guardian.send("commit", () => {});
+      if (message.kind === "finished") commitStatus = message.code;
     });
-  }, timeout);
-  const closed = new Promise<number | null>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", resolve);
+    guardian.once("error", reject);
+    guardian.once("close", () => resolve(commitStatus));
+    guardian.send(
+      { launcher, args, input, timeout } satisfies CommitLaunch,
+      (error) => {
+        if (error) reject(error);
+      },
+    );
   });
-  try {
-    const [status] = await Promise.allSettled([
-      closed,
-      pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin),
-    ]);
-    if (escalation) {
-      await escalation;
-      throw new CommitProcessInterrupted(!signalGroup(0));
-    }
-    if (status.status === "rejected") throw status.reason;
-    if (status.value === null)
-      throw new CommitProcessInterrupted(!signalGroup(0));
-    if (status.value !== 0)
-      throw Object.assign(Error("Git のコミットに失敗しました。"), {
-        code: status.value,
-      });
-    return Buffer.alloc(0);
-  } finally {
-    clearTimeout(deadline);
-  }
+  if (code === null)
+    throw Error("コミットの Git プロセスの応答が途切れました。");
+  if (code !== 0)
+    throw Object.assign(Error("Git のコミットに失敗しました。"), { code });
+  return Buffer.alloc(0);
 }

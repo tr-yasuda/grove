@@ -23,6 +23,29 @@ import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
 const models = {
+  StagedCommitLauncher: {
+    distinct: 97,
+    generated: 305,
+    depth: 12,
+    faults: {
+      withoutPermit: "NoUpdateAfterAcknowledgement",
+      earlyPermit: "NoUpdateAfterAcknowledgement",
+      ignoreLock: "NoUpdateAfterAcknowledgement",
+    },
+  },
+  StagedCommitRecovery: {
+    distinct: 132,
+    generated: 538,
+    depth: 16,
+    faults: {
+      earlyLaunch: "RecordBeforeGit",
+      forgetReceipt: "RetainUntilAcknowledged",
+      foreignAck: "ExactAcknowledgement",
+      unknownAck: "ExactAcknowledgement",
+      activeAck: "ExactAcknowledgement",
+      ignoreRecovery: "PendingBlocksPreview",
+    },
+  },
   StagedCommit: {
     distinct: 82,
     generated: 336,
@@ -226,6 +249,10 @@ const models = {
 async function verify(model: keyof typeof models) {
   const spec = `specs/${model}.qnt`;
   const profile = models[model];
+  const checksStagedCommitOutcomes =
+    model === "StagedCommit" ||
+    model === "StagedCommitRecovery" ||
+    model === "StagedCommitLauncher";
   typecheckQuint(spec);
   const checks = Object.entries(profile.faults);
   // REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
@@ -249,7 +276,7 @@ async function verify(model: keyof typeof models) {
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Permissions" ? ["replyCases"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
-    ...(model === "StagedCommit" ? ["reachableOutcomes(normal.seen)"] : []),
+    ...(checksStagedCommitOutcomes ? ["reachableOutcomes(normal.seen)"] : []),
     ...(model === "AnswerOwnership"
       ? ["reachable(normal.seen)", "replayCases"]
       : []),
@@ -289,11 +316,11 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
-  if (model === "StagedCommit")
+  if (checksStagedCommitOutcomes)
     assert.equal(
       result.shift(),
       "true",
-      "コミットの成功・結果不明・再試行拒否に到達できません",
+      `${model} の必要な結果に到達できません`,
     );
   if (model === "LanguageServer" || model === "JavaProjectBuild")
     assert.equal(

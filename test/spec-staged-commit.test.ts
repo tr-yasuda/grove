@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,7 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, vi, type TestContext } from "vitest";
 import { z } from "zod";
 import { quintLines } from "../specs/quintCli.ts";
@@ -129,6 +132,7 @@ async function fixture(context: TestContext) {
 
   return {
     api,
+    database,
     id,
     cwd,
     base,
@@ -368,6 +372,551 @@ test.skipIf(!supportsCommitGuard).for(replays)(
       assert.equal(git(cwd, "rev-parse", unrelatedBranch), base, action);
       assert.equal(git(repo, "rev-parse", "HEAD"), base, action);
       assert.equal(git(sibling.cwd, "rev-parse", "HEAD"), base, action);
+    }
+  },
+);
+
+const recoveryOperation = z.enum([
+  "preview",
+  "commit",
+  "restart",
+  "retry",
+  "ackWrong",
+  "ackResult",
+  "ackHistory",
+  "lostAfterApply",
+  "lostBeforeApply",
+  "stageNext",
+  "ackFirst",
+  "knownFailure",
+  "reserveFailed",
+  "finishRecordFailed",
+]);
+const recoveryReply = z.enum([
+  "none",
+  "previewed",
+  "committed",
+  "failed",
+  "unknown",
+  "blocked",
+  "acknowledged",
+  "rejected",
+]);
+const receiptStatus = z.enum([
+  "none",
+  "unrecorded",
+  "committed",
+  "failed",
+  "unknown",
+]);
+const recoveryTrace = z
+  .array(
+    z.tuple([
+      recoveryOperation,
+      recoveryReply,
+      receiptStatus,
+      z.enum(["zero", "one", "two"]),
+    ]),
+  )
+  .min(1);
+const recoveryReplays = z
+  .array(recoveryTrace)
+  .length(6)
+  .parse(
+    JSON.parse(
+      quintLines(
+        "specs/StagedCommitRecovery.qnt::StagedCommitRecovery",
+        "replayCases",
+      ).join("\n"),
+    ),
+  );
+
+type RecoveryCommit =
+  | "commit"
+  | "retry"
+  | "knownFailure"
+  | "lostBeforeApply"
+  | "lostAfterApply"
+  | "reserveFailed"
+  | "finishRecordFailed";
+type Confirmation = {
+  request: string;
+  branch: string;
+  head: string;
+  tree: string;
+};
+
+async function commitWithRecoveryFault<T>(
+  operation: RecoveryCommit,
+  sqlite: DatabaseSync,
+  id: string,
+  cwd: string,
+  expected: Confirmation,
+  confirm: () => Promise<T>,
+) {
+  const runGit = gitCli.git;
+  const readLocal = gitCli.gitReadLocalText;
+  let executions = 0;
+  const recoveryRow = sqlite.prepare(
+    "SELECT request, branch, head, tree, result FROM staged_commit_recovery WHERE sid = ?",
+  );
+  let recordedAtLaunch: ReturnType<typeof recoveryRow.get>;
+  let applied = false;
+  const cli = vi
+    .spyOn(gitCli, "git")
+    .mockImplementation(async (...invocation) => {
+      if (invocation[0] !== cwd || !invocation[1].includes("commit"))
+        return runGit(...invocation);
+      executions++;
+      recordedAtLaunch = recoveryRow.get(id);
+      if (operation === "knownFailure")
+        invocation[3] = "確認後に変わった本文\n";
+      if (operation === "lostBeforeApply")
+        throw Error("fixture: git response lost before ref update");
+      const result = await runGit(...invocation);
+      applied = true;
+      if (operation === "lostAfterApply")
+        throw Error("fixture: git response lost after ref update");
+      return result;
+    });
+  const ref = vi
+    .spyOn(gitCli, "gitReadLocalText")
+    .mockImplementation((...invocation) => {
+      if (operation === "lostAfterApply" && applied && invocation[0] === cwd)
+        return Promise.reject(Error("fixture: ref unavailable"));
+      return readLocal(...invocation);
+    });
+  const event =
+    operation === "reserveFailed"
+      ? "INSERT"
+      : operation === "finishRecordFailed"
+        ? "UPDATE OF result"
+        : undefined;
+  try {
+    if (event)
+      sqlite.exec(`CREATE TRIGGER fail_commit_storage BEFORE ${event} ON staged_commit_recovery
+      BEGIN SELECT RAISE(ABORT, 'fixture: staged commit storage failure'); END`);
+    const result = await confirm();
+    const expectExecution =
+      operation !== "reserveFailed" && operation !== "retry";
+    assert.equal(executions, Number(expectExecution), operation);
+    if (expectExecution) {
+      assert.deepEqual(
+        { ...recordedAtLaunch },
+        {
+          request: expected.request,
+          branch: expected.branch,
+          head: expected.head,
+          tree: expected.tree,
+          result: null,
+        },
+        "Git の起動前に SQLite に対象の確認を保存する",
+      );
+    }
+    return result;
+  } finally {
+    if (event) sqlite.exec("DROP TRIGGER IF EXISTS fail_commit_storage");
+    ref.mockRestore();
+    cli.mockRestore();
+  }
+}
+
+test.skipIf(!supportsCommitGuard).for(recoveryReplays)(
+  "Quint のコミット結果確認履歴 %# を実際の SQLite と Git で再生する",
+  async (steps, context) => {
+    const {
+      api,
+      database,
+      id,
+      cwd,
+      branch,
+      base,
+      repo,
+      sibling,
+      indexPath,
+      restart,
+    } = await fixture(context);
+    const sqlite = new DatabaseSync(database);
+    context.onTestFinished(() => sqlite.close());
+    let currentApi = api;
+    let currentReview = "";
+    let index = readFileSync(indexPath);
+    let stagedTree = git(cwd, "write-tree");
+    const confirmations: Confirmation[] = [];
+    const unrelatedRequest = randomUUID();
+
+    for (const [
+      action,
+      expectedReply,
+      expectedReceipt,
+      expectedWrites,
+    ] of steps) {
+      let response: z.infer<typeof recoveryReply> = "none";
+      if (action === "preview") {
+        currentReview = randomUUID();
+        await currentApi.gitStagedChanges(id, currentReview);
+        const preview = currentApi.gitStagedCommitPreview(
+          id,
+          currentReview,
+          message,
+        );
+        if (expectedReply === "blocked") {
+          await assert.rejects(preview, /前のコミットの結果を確認してください/);
+          response = "blocked";
+        } else {
+          const { request, branch: target, head, tree } = await preview;
+          assert.equal(target, branch);
+          assert.equal(head, git(cwd, "rev-parse", branch));
+          assert.equal(tree, stagedTree);
+          confirmations.push({
+            request,
+            branch: target,
+            head,
+            tree,
+          });
+          response = "previewed";
+        }
+      } else if (action === "restart") {
+        currentApi = await restart();
+      } else if (action === "stageNext") {
+        writeFileSync(join(cwd, file), "次にステージした版\n");
+        git(cwd, "add", "--", file);
+        stagedTree = git(cwd, "write-tree");
+        index = readFileSync(indexPath);
+        writeFileSync(join(cwd, file), worktreeText);
+      } else if (
+        action === "ackResult" ||
+        action === "ackHistory" ||
+        action === "ackWrong" ||
+        action === "ackFirst"
+      ) {
+        const request =
+          action === "ackWrong"
+            ? unrelatedRequest
+            : action === "ackFirst"
+              ? confirmations[0]?.request
+              : confirmations.at(-1)?.request;
+        assert.ok(request);
+        const mode = action === "ackResult" ? "result" : "history";
+        const confirmed = await currentApi.gitStagedCommitAcknowledge(
+          id,
+          request,
+          mode,
+        );
+        response = confirmed ? "acknowledged" : "rejected";
+      } else {
+        const approval =
+          action === "retry" ? confirmations[0] : confirmations.at(-1);
+        assert.ok(approval);
+        const reply = await commitWithRecoveryFault(
+          action,
+          sqlite,
+          id,
+          cwd,
+          approval,
+          () =>
+            currentApi.gitStagedCommit(
+              id,
+              currentReview,
+              approval.request,
+              message,
+            ),
+        );
+        response =
+          reply.status === "failed" && reply.reason === "recovery-pending"
+            ? "blocked"
+            : reply.status;
+      }
+
+      assert.equal(response, expectedReply, action);
+      const receipt = await currentApi.gitStagedCommitRecovery(id);
+      assert.equal(
+        receipt ? (receipt.result?.status ?? "unrecorded") : "none",
+        expectedReceipt,
+        action,
+      );
+      if (receipt) {
+        const approval = confirmations.at(-1);
+        assert.ok(approval);
+        assert.deepEqual(
+          {
+            request: receipt.request,
+            branch: receipt.branch,
+            head: receipt.head,
+            tree: receipt.tree,
+          },
+          {
+            request: approval.request,
+            branch: approval.branch,
+            head: approval.head,
+            tree: approval.tree,
+          },
+          action,
+        );
+        if (receipt.result?.status === "committed")
+          assert.equal(
+            receipt.result.commit,
+            git(cwd, "rev-parse", branch),
+            action,
+          );
+      }
+      const count = { zero: 0, one: 1, two: 2 }[expectedWrites];
+      assert.equal(
+        Number(git(cwd, "rev-list", "--count", base + ".." + branch)),
+        count,
+        action,
+      );
+      assert.deepEqual(readFileSync(indexPath), index, action);
+      assert.equal(readFileSync(join(cwd, file), "utf8"), worktreeText, action);
+      assert.equal(git(repo, "rev-parse", "HEAD"), base, action);
+      assert.equal(git(sibling.cwd, "rev-parse", "HEAD"), base, action);
+    }
+  },
+);
+
+const launcherOperation = z.enum([
+  "startBeforeLock",
+  "startAfterPermit",
+  "stopParent",
+  "reopen",
+  "ready",
+  "ackHistory",
+  "release",
+]);
+const launcherReply = z.enum([
+  "none",
+  "ready",
+  "waiting",
+  "acknowledged",
+  "rejected",
+]);
+const launcherReplays = z
+  .array(
+    z
+      .array(
+        z.tuple([
+          launcherOperation,
+          launcherReply,
+          z.enum(["none", "pending"]),
+          z.enum(["unchanged", "updated"]),
+        ]),
+      )
+      .min(1),
+  )
+  .length(2)
+  .parse(
+    JSON.parse(
+      quintLines(
+        "specs/StagedCommitLauncher.qnt::StagedCommitLauncher",
+        "replayCases",
+      ).join("\n"),
+    ),
+  );
+
+function startLauncherReplay(
+  database: string,
+  repository: string,
+  session: string,
+  indexPath: string,
+  pauseBeforeLock: boolean,
+) {
+  const scratch = dirname(database);
+  const bin = join(scratch, "bin");
+  const hooks = join(scratch, "hooks");
+  const linkWitness = join(scratch, "launcher-link");
+  const gitStarted = join(scratch, "launcher-git-started");
+  const release = join(scratch, "launcher-release");
+  const indexLock = indexPath + ".lock";
+  const realLn = execFileSync("sh", ["-c", "command -v ln"], {
+    encoding: "utf8",
+  }).trim();
+  mkdirSync(bin);
+  mkdirSync(hooks);
+  git(repository, "config", "core.hooksPath", hooks);
+  writeFileSync(
+    join(bin, "ln"),
+    `#!/bin/sh
+set -eu
+if [ "$#" -eq 2 ] && [ "$2" = "$GROVE_REPLAY_LOCK" ]; then
+  printf '%s\\n' "$1" > "$GROVE_REPLAY_LINK"
+  if [ "$GROVE_REPLAY_PAUSE_BEFORE_LOCK" = 1 ]; then
+    while [ ! -e "$GROVE_REPLAY_RELEASE" ]; do sleep 0.02; done
+  fi
+fi
+exec "$GROVE_REPLAY_LN" "$@"
+`,
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(hooks, "pre-commit"),
+    `#!/bin/sh
+set -eu
+: > "$GROVE_REPLAY_GIT_STARTED"
+while [ ! -e "$GROVE_REPLAY_RELEASE" ]; do sleep 0.02; done
+`,
+    { mode: 0o700 },
+  );
+  const serviceModule = new URL("../src/service.ts", import.meta.url);
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+    import { randomUUID } from "node:crypto";
+    import { Service } from ${JSON.stringify(serviceModule.href)};
+    const [database, id, message] = process.argv.slice(1);
+    const service = new Service(database, () => {});
+    const review = randomUUID();
+    await service.api.gitStagedChanges(id, review);
+    const { request } = await service.api.gitStagedCommitPreview(id, review, message);
+    await service.api.gitStagedCommit(id, review, request, message);
+  `,
+      database,
+      session,
+      message,
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: [bin, process.env.PATH].filter(Boolean).join(delimiter),
+        GROVE_REPLAY_LN: realLn,
+        GROVE_REPLAY_LOCK: indexLock,
+        GROVE_REPLAY_LINK: linkWitness,
+        GROVE_REPLAY_GIT_STARTED: gitStarted,
+        GROVE_REPLAY_RELEASE: release,
+        GROVE_REPLAY_PAUSE_BEFORE_LOCK: pauseBeforeLock ? "1" : "0",
+      },
+      stdio: ["ignore", "ignore", "inherit"],
+    },
+  );
+  const exited = once(child, "exit");
+  const checkpoint = pauseBeforeLock ? linkWitness : gitStarted;
+  const waitStopped = async () => {
+    if (existsSync(linkWitness)) {
+      const witness = readFileSync(linkWitness, "utf8").trimEnd();
+      assert.ok(witness);
+      await vi.waitFor(() => assert.equal(existsSync(witness), false), {
+        timeout: 5_000,
+      });
+    }
+  };
+  return {
+    child,
+    exited,
+    checkpoint,
+    gitStarted,
+    indexLock,
+    waitStopped,
+    release: () => writeFileSync(release, ""),
+  };
+}
+
+test
+  .skipIf(!supportsCommitGuard || process.platform !== "linux")
+  .for(launcherReplays)(
+  "Quint のコミット監督の再起動履歴 %# を実プロセスで再生する",
+  { timeout: 15_000 },
+  async (steps, context) => {
+    const {
+      api,
+      database,
+      id,
+      cwd,
+      branch,
+      base,
+      tree,
+      repo,
+      indexPath,
+      restart,
+    } = await fixture(context);
+    const pauseBeforeLock = steps[0]?.[0] === "startBeforeLock";
+    const launch = startLauncherReplay(
+      database,
+      repo,
+      id,
+      indexPath,
+      pauseBeforeLock,
+    );
+    const originalIndex = readFileSync(indexPath);
+    let currentApi = api;
+    let request: string | undefined;
+    try {
+      for (const [action, expectedReply, receipt, ref] of steps) {
+        let reply: z.infer<typeof launcherReply> = "none";
+        switch (action) {
+          case "startBeforeLock":
+          case "startAfterPermit": {
+            await vi.waitFor(
+              () => {
+                assert.equal(launch.child.exitCode, null);
+                assert.equal(launch.child.signalCode, null);
+                assert.equal(existsSync(launch.checkpoint), true);
+              },
+              { timeout: 5_000 },
+            );
+            assert.equal(existsSync(launch.indexLock), !pauseBeforeLock);
+            request = (await currentApi.gitStagedCommitRecovery(id))?.request;
+            assert.ok(request);
+            break;
+          }
+          case "stopParent":
+            assert.equal(launch.child.kill("SIGKILL"), true);
+            assert.deepEqual(await launch.exited, [null, "SIGKILL"]);
+            break;
+          case "reopen":
+            currentApi = await restart();
+            break;
+          case "ready":
+            reply = (await currentApi.gitStagedCommitRecoveryReady(id))
+              ? "ready"
+              : "waiting";
+            break;
+          case "ackHistory":
+            assert.ok(request);
+            reply = (await currentApi.gitStagedCommitAcknowledge(
+              id,
+              request,
+              "history",
+            ))
+              ? "acknowledged"
+              : "rejected";
+            break;
+          case "release":
+            launch.release();
+            await launch.waitStopped();
+            assert.equal(existsSync(launch.indexLock), false);
+            assert.equal(existsSync(launch.gitStarted), !pauseBeforeLock);
+            break;
+        }
+        assert.equal(reply, expectedReply, action);
+        const pending = await currentApi.gitStagedCommitRecovery(id);
+        assert.deepEqual(
+          pending,
+          receipt === "pending" ? { request, branch, head: base, tree } : null,
+          action,
+        );
+        const count = ref === "updated" ? "1" : "0";
+        assert.equal(
+          git(cwd, "rev-list", "--count", base + ".." + branch),
+          count,
+          action,
+        );
+        assert.deepEqual(readFileSync(indexPath), originalIndex, action);
+        assert.equal(
+          readFileSync(join(cwd, file), "utf8"),
+          worktreeText,
+          action,
+        );
+        if (ref === "updated")
+          assert.equal(git(cwd, "rev-parse", branch + "^{tree}"), tree, action);
+      }
+    } finally {
+      if (launch.child.exitCode === null && launch.child.signalCode === null)
+        launch.child.kill("SIGKILL");
+      launch.release();
+      await launch.exited;
+      await launch.waitStopped();
     }
   },
 );

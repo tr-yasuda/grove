@@ -915,6 +915,12 @@ const requestSchemas = {
   compareFlywayMigrations: z.tuple([sessionId, flywayReviewRequest, z.uuid()]),
   cancelFlywayMigrationReview: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),
+  gitStagedCommitRecovery: sessionRequest,
+  gitStagedCommitAcknowledge: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.enum(["result", "history"]),
+  ]),
   gitStagedCommitRecoveryReady: sessionRequest,
   gitStagedCommitPreview: z.tuple([
     sessionId,

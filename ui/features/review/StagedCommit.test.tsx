@@ -43,7 +43,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  localStorage.clear();
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   vi.unstubAllGlobals();
@@ -61,10 +60,19 @@ function setup(
     tree,
     message: message + "\n",
   }),
-  flushDraftStorage = vi.fn(async () => {}),
+  canAcknowledge = vi.fn(async () => true),
   recoveryReady = vi.fn(async () => true),
+  readRecovery?: () => Promise<unknown>,
+  historyRefs: string[] | "unavailable" = [branch],
 ) {
   let listingFiles = files;
+  let recovery: {
+    request: string;
+    branch: string;
+    head: string;
+    tree: string;
+    result?: unknown;
+  } | null = null;
   const invoke = vi.fn(async (method: string, ...args: unknown[]) => {
     switch (method) {
       case "gitStagedChanges":
@@ -77,21 +85,36 @@ function setup(
       case "gitStagedCommitPreview":
         return preview(String(args[2]));
       case "gitStagedCommit": {
+        recovery = { request: String(args[2]), branch, head, tree };
         const outcome = await finalize(args);
-        if (
-          outcome &&
-          typeof outcome === "object" &&
-          "status" in outcome &&
-          outcome.status === "committed"
-        )
-          listingFiles = [];
+        recovery.result = outcome;
+        if (outcome && typeof outcome === "object") {
+          if ("status" in outcome && outcome.status === "committed")
+            listingFiles = [];
+          if ("reason" in outcome && outcome.reason === "recovery-unavailable")
+            recovery = null;
+        }
         return outcome;
       }
+      case "gitStagedCommitRecovery":
+        return readRecovery ? readRecovery() : recovery;
+      case "gitStagedCommitAcknowledge":
+        if (recovery?.request !== args[1] || !(await canAcknowledge()))
+          return false;
+        recovery = null;
+        return true;
       case "gitStagedCommitRecoveryReady":
         return recoveryReady();
       case "gitCommitHistoryRefs":
-        return [branch];
+        if (historyRefs === "unavailable") throw Error("Could not list refs");
+        return historyRefs;
       case "gitCommitHistory":
+        if (
+          args[1] === branch &&
+          historyRefs !== "unavailable" &&
+          !historyRefs.includes(branch)
+        )
+          throw Error("The original branch no longer exists");
         return {
           tip: commit,
           commits: [
@@ -107,7 +130,7 @@ function setup(
         throw Error(method);
     }
   });
-  vi.stubGlobal("grove", { invoke, flushDraftStorage });
+  vi.stubGlobal("grove", { invoke });
   const user = userEvent.setup();
   const refreshWorkspace = vi.fn();
   function Review() {
@@ -156,6 +179,9 @@ it("一覧全体と実際のメッセージを明示的に確認した場合だ�
   const reviewRequest = invoke.mock.calls.find(
     ([method]) => method === "gitStagedChanges",
   )?.[2];
+  fireEvent.compositionStart(subject);
+  expect(fireEvent.keyDown(subject, { key: "Enter" })).toBe(false);
+  fireEvent.compositionEnd(subject);
   expect(fireEvent.keyDown(subject, { key: "Enter", isComposing: true })).toBe(
     false,
   );
@@ -195,6 +221,11 @@ it("一覧全体と実際のメッセージを明示的に確認した場合だ�
   ]);
   await act(() => pending.resolve({ status: "committed", commit }));
   expect(await dialog.findByText(commit)).toBeDefined();
+  expect(
+    invoke.mock.calls.some(
+      ([method]) => method === "gitStagedCommitAcknowledge",
+    ),
+  ).toBe(false);
   expect(refreshWorkspace).toHaveBeenCalledOnce();
   expect(
     await staged.findByText("ステージ済みの変更はありません。"),
@@ -209,6 +240,21 @@ it("一覧全体と実際のメッセージを明示的に確認した場合だ�
     commit,
     null,
     expect.any(String),
+  );
+  await user.click(
+    within(history.getByRole("banner")).getByRole("button", { name: "閉じる" }),
+  );
+  expect(
+    invoke.mock.calls.some(
+      ([method]) => method === "gitStagedCommitAcknowledge",
+    ),
+  ).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "差分に戻る" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitAcknowledge",
+    "session",
+    request,
+    "result",
   );
 });
 
@@ -277,7 +323,7 @@ it.each([false, true])(
       screen.getByRole("dialog", { name: "ステージ済みの差分" }),
     );
     await user.click(
-      reopened.getByRole("button", { name: "コミットの結果を確認" }),
+      await reopened.findByRole("button", { name: "コミットの結果を確認" }),
     );
     const recovery = within(
       screen.getByRole("dialog", { name: "コミットを準備" }),
@@ -321,6 +367,12 @@ it.each([false, true])(
     await user.click(
       recovery.getByRole("button", { name: "履歴を確認したので一覧を更新" }),
     );
+    expect(invoke).toHaveBeenCalledWith(
+      "gitStagedCommitAcknowledge",
+      "session",
+      request,
+      "history",
+    );
     expect(screen.queryByRole("dialog", { name: "コミットを準備" })).toBeNull();
     expect(
       await reopened.findByRole("button", { name: "コミットを準備" }),
@@ -359,31 +411,25 @@ it("照合できないときは確定操作を出さず、確認画面を閉じ�
   ).toEqual([]);
 });
 
-it("復旧情報を書き込めない場合はコミットを送らず、下書きを保持する", async () => {
-  const { invoke, user } = setup();
+it("main が復旧記録を保存できなかった場合は件名を保持し、受領の記録を送らない", async () => {
+  const { invoke, user } = setup(async () => ({
+    status: "failed",
+    reason: "recovery-unavailable",
+  }));
   const { dialog, staged } = await prepare(user);
   await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
-  const store = vi
-    .spyOn(Storage.prototype, "setItem")
-    .mockImplementation(() => {
-      throw new DOMException("Profile full", "QuotaExceededError");
-    });
-  try {
-    await user.click(
-      dialog.getByRole("button", { name: "コミット内容を確認" }),
-    );
-    await user.click(
-      await dialog.findByRole("button", { name: "ローカルにコミット" }),
-    );
-    expect((await dialog.findByRole("alert")).textContent).toContain(
-      "復旧情報を保存できません",
-    );
-    expect(
-      invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
-    ).toEqual([]);
-  } finally {
-    store.mockRestore();
-  }
+  await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
+  await user.click(
+    await dialog.findByRole("button", { name: "ローカルにコミット" }),
+  );
+  expect((await dialog.findByRole("alert")).textContent).toContain(
+    "復旧記録を保存できなかった",
+  );
+  expect(
+    invoke.mock.calls.some(
+      ([method]) => method === "gitStagedCommitAcknowledge",
+    ),
+  ).toBe(false);
   await user.click(dialog.getByRole("button", { name: "一覧を更新して戻る" }));
   await user.click(
     await staged.findByRole("button", { name: "コミットを準備" }),
@@ -487,79 +533,117 @@ it("フックが作業先のブランチを変更した場合もコミット ID 
   );
 });
 
-it("復旧情報の保存完了を待ってから確定を送る", async () => {
-  const stored = deferred<void>();
-  const flushDraftStorage = vi.fn(() => stored.promise);
-  const { invoke, user } = setup(undefined, undefined, flushDraftStorage);
+it("確定の応答を表示する画面がなくなったときは、記録を残して次の画面から結果を確認できる", async () => {
+  const result = deferred<{ status: "committed"; commit: string }>();
+  const { invoke, user, reload } = setup(() => result.promise);
   const { dialog } = await prepare(user);
   await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
   await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
   await user.click(
     await dialog.findByRole("button", { name: "ローカルにコミット" }),
   );
-  expect(flushDraftStorage).toHaveBeenCalledOnce();
-  expect(
-    invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
-  ).toEqual([]);
-  await act(() => stored.resolve());
-  expect(await dialog.findByText(commit)).toBeDefined();
-  expect(
-    invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
-  ).toHaveLength(1);
-});
-
-it("復旧情報の保存中に画面が消えた場合は旧画面の承認を送らない", async () => {
-  const stored = deferred<void>();
-  const flushDraftStorage = vi.fn(() => stored.promise);
-  const { invoke, user, reload } = setup(
-    undefined,
-    undefined,
-    flushDraftStorage,
-  );
-  const { dialog } = await prepare(user);
-  await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
-  await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
-  await user.click(
-    await dialog.findByRole("button", { name: "ローカルにコミット" }),
-  );
-  expect(flushDraftStorage).toHaveBeenCalledOnce();
+  expect(await dialog.findByText("コミットしています…")).toBeDefined();
   reload();
-  await act(() => stored.resolve());
+  await act(() => result.resolve({ status: "committed", commit }));
+
   expect(
-    invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
-  ).toEqual([]);
+    invoke.mock.calls.some(
+      ([method]) => method === "gitStagedCommitAcknowledge",
+    ),
+  ).toBe(false);
+  await user.click(screen.getByRole("button", { name: "ステージ済みの差分" }));
+  const staged = within(
+    screen.getByRole("dialog", { name: "ステージ済みの差分" }),
+  );
+  await user.click(
+    await staged.findByRole("button", { name: "コミットの結果を確認" }),
+  );
+  const recovery = within(
+    screen.getByRole("dialog", { name: "コミットを準備" }),
+  );
+  expect(await recovery.findByText(commit)).toBeDefined();
+  expect(
+    recovery.queryByRole("button", { name: "ローカルにコミット" }),
+  ).toBeNull();
+  await user.click(
+    recovery.getByRole("button", { name: "コミット履歴を開く" }),
+  );
+  const history = within(
+    await screen.findByRole("dialog", { name: "コミット履歴" }),
+  );
+  expect(await history.findByText(commit)).toBeDefined();
+  await user.click(
+    within(history.getByRole("banner")).getByRole("button", { name: "閉じる" }),
+  );
+  await user.click(
+    recovery.getByRole("button", { name: "履歴を確認したので一覧を更新" }),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitAcknowledge",
+    "session",
+    request,
+    "history",
+  );
+  expect(
+    await staged.findByText("ステージ済みの変更はありません。"),
+  ).toBeDefined();
 });
 
-it("復旧情報の保存を main が拒否した場合に確定を送らず下書きを保つ", async () => {
-  const flushDraftStorage = vi.fn(async () => {
-    throw Error("flush failed");
-  });
-  const { invoke, user } = setup(undefined, undefined, flushDraftStorage);
+it("確定結果を受け取っても復旧記録を解除できなければ次の確定を許さない", async () => {
+  const readRecovery = vi
+    .fn(async (): Promise<unknown> => ({
+      request,
+      branch,
+      head,
+      tree,
+      result: { status: "committed", commit },
+    }))
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(Error("SQLite became unavailable"));
+  const { invoke, user } = setup(
+    undefined,
+    undefined,
+    vi.fn(async () => {
+      throw Error("Acknowledgement response lost");
+    }),
+    undefined,
+    readRecovery,
+  );
   const { dialog, staged } = await prepare(user);
   await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
   await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
   await user.click(
     await dialog.findByRole("button", { name: "ローカルにコミット" }),
   );
+  expect(await dialog.findByText(commit)).toBeDefined();
+  expect(
+    invoke.mock.calls.some(
+      ([method]) => method === "gitStagedCommitAcknowledge",
+    ),
+  ).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "差分に戻る" }));
   expect((await dialog.findByRole("alert")).textContent).toContain(
-    "復旧情報を保存できません",
+    "復旧記録を解除できたか確認できませんでした",
   );
-  expect(
-    invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
-  ).toEqual([]);
-  await user.click(dialog.getByRole("button", { name: "一覧を更新して戻る" }));
+  expect(dialog.getByText(commit)).toBeDefined();
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitAcknowledge",
+    "session",
+    request,
+    "result",
+  );
+  await user.click(dialog.getByRole("button", { name: "差分に戻る" }));
   await user.click(
-    await staged.findByRole("button", { name: "コミットを準備" }),
+    await staged.findByRole("button", { name: "コミットの結果を確認" }),
   );
-  expect(
-    screen.getByRole<HTMLInputElement>("textbox", { name: "件名" }).value,
-  ).toBe("料金を変更");
+  expect(await screen.findByText(commit)).toBeDefined();
+  expect(staged.queryByRole("button", { name: "コミットを準備" })).toBeNull();
 });
 
 it("Git の処理中も履歴を閲覧でき、処理終了後に読み直すまで復旧情報を解除できない", async () => {
   const recoveryReady = vi
     .fn(async () => false)
-    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(Error("Git lock check unavailable"))
     .mockResolvedValueOnce(true);
   const { invoke, user } = setup(
     async () => ({ status: "unknown", reason: "unconfirmed" }),
@@ -612,3 +696,180 @@ it("Git の処理中も履歴を閲覧でき、処理終了後に読み直すま
     ["gitCommitHistory", "session", branch, null, expect.any(String)],
   ]);
 });
+
+it("main から復旧記録を取得できないときは差分を表示しても確定の準備を許さない", async () => {
+  const readRecovery = vi.fn(async () => {
+    throw Error("SQLite unavailable");
+  });
+  const { invoke, user } = setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    readRecovery,
+  );
+  await user.click(screen.getByRole("button", { name: "ステージ済みの差分" }));
+  const staged = within(
+    screen.getByRole("dialog", { name: "ステージ済みの差分" }),
+  );
+  expect(await staged.findByText(head)).toBeDefined();
+  await user.click(
+    await staged.findByRole("button", { name: "コミットの結果を確認" }),
+  );
+  expect(
+    (
+      await within(
+        screen.getByRole("dialog", { name: "コミットを準備" }),
+      ).findByRole("alert")
+    ).textContent,
+  ).toContain("復旧記録を取得できません");
+  expect(staged.queryByRole("button", { name: "コミットを準備" })).toBeNull();
+  expect(
+    invoke.mock.calls.some(([method]) => method === "gitStagedCommitPreview"),
+  ).toBe(false);
+});
+
+it("履歴を読み込んだあとに復旧記録の解除を拒否された場合は、履歴の再確認を求める", async () => {
+  const { invoke, user } = setup(
+    async () => ({ status: "unknown", reason: "unconfirmed" }),
+    undefined,
+    vi.fn(async () => false),
+  );
+  const { dialog, staged } = await prepare(user);
+  await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
+  await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
+  await user.click(
+    await dialog.findByRole("button", { name: "ローカルにコミット" }),
+  );
+  await user.click(
+    await dialog.findByRole("button", { name: "コミット履歴を開く" }),
+  );
+  const history = within(
+    await screen.findByRole("dialog", { name: "コミット履歴" }),
+  );
+  expect(await history.findByText(commit)).toBeDefined();
+  await user.click(
+    within(history.getByRole("banner")).getByRole("button", { name: "閉じる" }),
+  );
+  await user.click(
+    dialog.getByRole("button", { name: "履歴を確認したので一覧を更新" }),
+  );
+  expect(
+    await dialog.findByText(/Git の処理が終わったことを確認できません/),
+  ).toBeDefined();
+  expect(
+    dialog.queryByRole("button", { name: "履歴を確認したので一覧を更新" }),
+  ).toBeNull();
+  expect(staged.queryByRole("button", { name: "コミットを準備" })).toBeNull();
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitAcknowledge",
+    "session",
+    request,
+    "history",
+  );
+  expect(
+    invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
+  ).toHaveLength(1);
+});
+
+it("フックが対象ブランチの名前を変えた場合は現在の HEAD の履歴を見て復旧記録を解除できる", async () => {
+  const { invoke, user } = setup(
+    async () => ({ status: "unknown", reason: "unconfirmed" }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    ["refs/heads/moved-by-hook"],
+  );
+  const { dialog, staged } = await prepare(user);
+  await user.type(dialog.getByRole("textbox", { name: "件名" }), "料金を変更");
+  await user.click(dialog.getByRole("button", { name: "コミット内容を確認" }));
+  await user.click(
+    await dialog.findByRole("button", { name: "ローカルにコミット" }),
+  );
+  await user.click(
+    await dialog.findByRole("button", { name: "コミット履歴を開く" }),
+  );
+  const history = within(
+    await screen.findByRole("dialog", { name: "コミット履歴" }),
+  );
+  expect(await history.findByText(commit)).toBeDefined();
+  expect(history.getByText(/元のブランチが見つからないため/)).toBeDefined();
+  expect(
+    history.getByRole<HTMLSelectElement>("combobox", { name: "履歴の起点" })
+      .value,
+  ).toBe("HEAD");
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistory",
+    "session",
+    "HEAD",
+    null,
+    expect.any(String),
+  );
+  await user.click(
+    within(history.getByRole("banner")).getByRole("button", { name: "閉じる" }),
+  );
+  await user.click(
+    dialog.getByRole("button", { name: "履歴を確認したので一覧を更新" }),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitAcknowledge",
+    "session",
+    request,
+    "history",
+  );
+  expect(
+    await staged.findByRole("button", { name: "コミットを準備" }),
+  ).toBeDefined();
+});
+
+it.each([{ refs: [branch] }, { refs: "unavailable" }] as const)(
+  "元ブランチの消失を確認できない場合は、別の履歴を確認しても解除できない（参照 %j）",
+  async ({ refs }) => {
+    const { invoke, user } = setup(
+      async () => ({ status: "unknown", reason: "unconfirmed" }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      refs === "unavailable" ? refs : [...refs],
+    );
+    const { dialog } = await prepare(user);
+    await user.type(
+      dialog.getByRole("textbox", { name: "件名" }),
+      "料金を変更",
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "コミット内容を確認" }),
+    );
+    await user.click(
+      await dialog.findByRole("button", { name: "ローカルにコミット" }),
+    );
+    await user.click(
+      await dialog.findByRole("button", { name: "コミット履歴を開く" }),
+    );
+    const history = within(
+      await screen.findByRole("dialog", { name: "コミット履歴" }),
+    );
+    expect(await history.findByText(commit)).toBeDefined();
+    await user.selectOptions(
+      history.getByRole("combobox", { name: "履歴の起点" }),
+      "HEAD",
+    );
+    await user.click(history.getByRole("button", { name: "履歴を読み込む" }));
+    expect(await history.findByText(commit)).toBeDefined();
+    await user.click(
+      within(history.getByRole("banner")).getByRole("button", {
+        name: "閉じる",
+      }),
+    );
+    expect(
+      dialog.queryByRole("button", { name: "履歴を確認したので一覧を更新" }),
+    ).toBeNull();
+    expect(
+      invoke.mock.calls.some(
+        ([method]) => method === "gitStagedCommitAcknowledge",
+      ),
+    ).toBe(false);
+  },
+);
