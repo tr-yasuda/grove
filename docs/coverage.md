@@ -175,9 +175,10 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | org.jetbrains.security.package-checker        | 中核・部分対応 | 保存済みの pnpm audit レポートを確認                 |
 | org.toml.lang                                 | 中核・部分対応 | 構文診断                                             |
 | tanvd.grazi                                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| training                                      | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| training                                      | 中核・部分対応 | [差分レビューの練習][Review practice]                |
 | tslint                                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 
 [Kustomize]: kustomize.md
 [Helm]: helm-review.md
 [delimited-table]: editor.md#csv-と-tsv-のセルを表で編集する
+[Review practice]: design.md#差分レビューの練習

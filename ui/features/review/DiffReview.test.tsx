@@ -15,6 +15,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import { DiffReview } from "./DiffReview.tsx";
+import { ReviewPractice } from "./ReviewPractice.tsx";
 
 const monaco = vi.hoisted(() => {
   const createModel = vi.fn((text: string, language: string) => ({
@@ -1194,4 +1195,166 @@ it("拡張子を変更した差分では変更前と変更後にそれぞれ元�
     rendered.unmount();
     monaco.editor.createModel.mockClear();
   }
+});
+
+it("練習の入力と取消・登録は同じ比較キーの保存済み下書きに触れない", async () => {
+  const user = userEvent.setup();
+  const flushDraftStorage = vi.fn();
+  vi.stubGlobal("grove", { flushDraftStorage });
+  const onComment = vi.fn();
+  const props = {
+    path: "retry.js",
+    before: "3",
+    after: "1",
+    revisionKey: "practice",
+    split: true,
+    onComment,
+  };
+  const draftKey = "grove.note.practice";
+  const saved = JSON.stringify({
+    anchor: { side: "old", start: 1, end: 1, code: "3" },
+    text: "普段のレビュー",
+  });
+  localStorage.setItem(draftKey, saved);
+  const practice = render(
+    <DiffReview {...props} commentDraftStorage="memory" />,
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  act(() => monaco.modifiedPane.comment());
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /変更後/,
+  });
+  expect(field.value).toBe("");
+  await user.type(field, "取消する練習");
+  act(() => {
+    monaco.originalPane.focus();
+    monaco.originalPane.comment();
+  });
+  expect(screen.getByRole("textbox", { name: /変更後/ })).toBe(field);
+  expect(field.value).toBe("取消する練習");
+  act(() => monaco.modifiedPane.focus());
+  expect(localStorage.getItem(draftKey)).toBe(saved);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(localStorage.getItem(draftKey)).toBe(saved);
+  act(() => monaco.modifiedPane.comment());
+  await user.type(screen.getByRole("textbox"), "練習のみ");
+  await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+  expect(onComment).toHaveBeenCalledExactlyOnceWith(
+    "new",
+    1,
+    1,
+    "1",
+    "練習のみ",
+  );
+  expect(flushDraftStorage).not.toHaveBeenCalled();
+  expect(localStorage.getItem(draftKey)).toBe(saved);
+  practice.unmount();
+  render(<DiffReview {...props} />);
+  expect(screen.getByDisplayValue("普段のレビュー")).toBe(
+    screen.getByRole("textbox", { name: /変更前/ }),
+  );
+});
+
+it("練習は対象行だけを受け付け、保存拒否後も他の記録を消さず完了を再保存できる", async () => {
+  const user = userEvent.setup();
+  const close = vi.fn();
+  const key = "grove.practice.review.v1";
+  localStorage.setItem("grove.note.review-practice", "他の記録");
+  const practice = render(<ReviewPractice close={close} />);
+  await screen.findByRole("button", { name: /コメント Alt/ });
+  for (const [start, end] of [
+    [1, 2],
+    [2, 3],
+  ]) {
+    act(() => {
+      monaco.modifiedPane.setSelection({
+        startLineNumber: start,
+        endLineNumber: end,
+        startColumn: 1,
+        endColumn: 2,
+      });
+      monaco.modifiedPane.comment();
+    });
+    expect(screen.getByRole("alert").textContent).toContain("2 行目");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  }
+  act(() => {
+    monaco.modifiedPane.setSelection({
+      startLineNumber: 2,
+      endLineNumber: 2,
+      startColumn: 1,
+      endColumn: 2,
+    });
+    monaco.modifiedPane.comment();
+  });
+  await user.type(screen.getByRole("textbox"), "再試行は必要です");
+  const writing = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementationOnce(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+  try {
+    await user.click(screen.getByRole("button", { name: "コメントを追加" }));
+    await screen.findByText("練習完了");
+    expect(screen.getByRole("alert").textContent).toContain("保存できません");
+    expect(localStorage.getItem(key)).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "完了の保存を再試行" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(localStorage.getItem(key)).toBe("complete");
+    expect(localStorage.getItem("grove.note.review-practice")).toBe("他の記録");
+  } finally {
+    writing.mockRestore();
+  }
+  practice.unmount();
+  render(<ReviewPractice close={close} />);
+  await user.click(screen.getByRole("button", { name: "もう一度練習" }));
+  await screen.findByRole("button", { name: /コメント Alt/ });
+  await user.click(screen.getByRole("button", { name: "練習を閉じる" }));
+  expect(close).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(key)).toBe("complete");
+});
+
+it("練習の完了記録を読み取れなくても教材を開き、練習する前に完了とみなさない", async () => {
+  const reading = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockImplementationOnce(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+  try {
+    render(<ReviewPractice close={vi.fn()} />);
+    expect(screen.getByRole("alert").textContent).toContain("読み込めません");
+    expect(screen.queryByText("練習完了")).toBeNull();
+    await screen.findByRole("button", { name: /コメント Alt/ });
+  } finally {
+    reading.mockRestore();
+  }
+});
+
+it("練習の前後の変更箇所には差分の比較が終わってから移動できる", async () => {
+  const user = userEvent.setup();
+  render(<ReviewPractice close={vi.fn()} />);
+  const next = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "次の変更箇所",
+  });
+  const previous = screen.getByRole<HTMLButtonElement>("button", {
+    name: "前の変更箇所",
+  });
+  expect(screen.getByText("比較中…")).toBeTruthy();
+  expect(next.disabled).toBe(true);
+  expect(previous.disabled).toBe(true);
+  await user.click(next);
+  expect(monaco.view.goToDiff).not.toHaveBeenCalled();
+
+  monaco.view.getLineChanges.mockReturnValue([
+    { modifiedStartLineNumber: 2, modifiedEndLineNumber: 2 },
+  ]);
+  act(() => monaco.view.emitDiffUpdate());
+  expect(screen.getByText("変更 1 か所")).toBeTruthy();
+  expect(next.disabled).toBe(false);
+  expect(previous.disabled).toBe(false);
+  await user.click(next);
+  expect(monaco.view.goToDiff).toHaveBeenCalledExactlyOnceWith("next");
 });

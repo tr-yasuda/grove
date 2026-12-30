@@ -1,5 +1,5 @@
 import { storeDraft } from "../../shared/reviewStorage.ts";
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "../editor/editorStyles.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
@@ -50,14 +50,19 @@ export function CommentForm({
   onClose,
   setError,
 }: {
-  noteKey: string;
+  noteKey?: string;
   draft: Anchor;
   onComment: AddComment;
   onClose: () => void;
   setError: (error: string) => void;
 }) {
-  const [busy, setBusy] = useState(() => pendingComments.has(noteKey));
+  const practiceFieldId = useId();
+  const fieldId = noteKey ? "gc-comment" : practiceFieldId;
+  const [busy, setBusy] = useState(
+    () => noteKey !== undefined && pendingComments.has(noteKey),
+  );
   const [submitting, setSubmitting] = useState(false);
+  const [emptyNote, setEmptyNote] = useState(false);
   const finish = useCallback(
     (edited: boolean, error?: string) => {
       setBusy(false);
@@ -68,13 +73,17 @@ export function CommentForm({
     [onClose, setError],
   );
   useLayoutEffect(() => {
+    if (!noteKey) return;
     const pending = pendingComments.get(noteKey);
     if (!pending) return;
     pending.finish = finish;
     if (pending.storageError) setError(pending.storageError);
   }, [noteKey, finish, setError]);
-  const [initialText] = useState(() => readNote(noteKey)?.text ?? "");
-  function clearNote(submittedNote?: string) {
+  const [initialText] = useState(() =>
+    noteKey ? (readNote(noteKey)?.text ?? "") : "",
+  );
+  function clearStoredNote(submittedNote?: string) {
+    if (!noteKey) return;
     try {
       // Switching back while a request is pending may create a newer draft.
       if (
@@ -87,43 +96,50 @@ export function CommentForm({
     } catch (err) {
       setError(String(err));
     }
-    if (submittedNote === undefined) onClose();
+  }
+  function cancel() {
+    clearStoredNote();
+    onClose();
   }
 
   return (
     <form
+      noValidate
       className="gc-note grid gap-[8px] border-0 border-t border-solid border-[#334339] bg-[#181d1b] px-[12px] py-[10px]"
       onSubmit={async (e) => {
         e.preventDefault();
         const rawText = String(new FormData(e.currentTarget).get("note") ?? "");
         const text = rawText.trim();
-        if (!text) return;
-        if (busy || pendingComments.has(noteKey)) return;
+        if (!text) {
+          setEmptyNote(true);
+          return;
+        }
+        if (busy || (noteKey && pendingComments.has(noteKey))) return;
         const pending: PendingComment = {
           draft: { anchor: draft, text: rawText },
           edited: false,
           storedEdit: false,
           finish,
         };
-        pendingComments.set(noteKey, pending);
+        if (noteKey) pendingComments.set(noteKey, pending);
         setSubmitting(true);
         setBusy(true);
         setError("");
         try {
           await onComment(draft.side, draft.start, draft.end, draft.code, text);
-          if (!pending.storedEdit)
-            clearNote(JSON.stringify({ anchor: draft, text: rawText }));
+          if (noteKey && !pending.storedEdit)
+            clearStoredNote(JSON.stringify({ anchor: draft, text: rawText }));
           pending.finish(pending.edited);
         } catch (err) {
           pending.finish(pending.edited, String(err));
         } finally {
-          pendingComments.delete(noteKey);
+          if (noteKey) pendingComments.delete(noteKey);
         }
       }}
     >
       <label
         className="flex min-w-0 gap-[10px] whitespace-nowrap text-[#81d4ae]"
-        htmlFor="gc-comment"
+        htmlFor={fieldId}
       >
         {draft.side === "new" ? tr("変更後", "After") : tr("変更前", "Before")}{" "}
         · L{draft.start}
@@ -133,13 +149,16 @@ export function CommentForm({
         </code>
       </label>
       <textarea
-        className="w-full resize-y rounded-[4px] border border-solid border-[#36463e] bg-[#121514] p-[8px] font-sans text-[13px] leading-normal text-[#e0ebe5] outline-grove-green"
-        id="gc-comment"
+        className={`w-full ${noteKey ? "resize-y" : "resize-none"} rounded-[4px] border border-solid border-[#36463e] bg-[#121514] p-[8px] font-sans text-[13px] leading-normal text-[#e0ebe5] outline-grove-green`}
+        id={fieldId}
         ref={focusNote}
         name="note"
         readOnly={submitting}
         defaultValue={initialText}
+        aria-invalid={emptyNote || undefined}
         onChange={(e) => {
+          if (emptyNote) setEmptyNote(false);
+          if (!noteKey) return;
           const pending = pendingComments.get(noteKey);
           if (pending) {
             pending.draft = { anchor: draft, text: e.target.value };
@@ -168,7 +187,7 @@ export function CommentForm({
           if (isCompositionKey(e.nativeEvent)) return;
           if (e.key === "Escape" && !busy) {
             e.preventDefault();
-            clearNote();
+            cancel();
           }
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
@@ -176,12 +195,17 @@ export function CommentForm({
           }
         }}
       />
+      {emptyNote && (
+        <div role="alert" className="text-[#ffaaa2]">
+          {tr("コメントを入力してください。", "Enter a comment.")}
+        </div>
+      )}
       <div className="flex items-center justify-end gap-[5px]">
         <button
           className={editorAction}
           type="button"
           disabled={busy}
-          onClick={() => clearNote()}
+          onClick={cancel}
         >
           {tr("キャンセル", "Cancel")}
         </button>

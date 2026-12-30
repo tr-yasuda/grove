@@ -35,12 +35,10 @@ import {
   type ReviewText,
 } from "./comparison.ts";
 const DIFF_CONTEXT_LINES = 5;
-const deletedLineHint = tr(
+const defaultDeletedLineHint = tr(
   "削除した行は左右表示に切り替えて、変更前のペインから選択してください。",
   "Select deleted lines on the original side in split view.",
 );
-const clearDeletedLineHint = (message: string) =>
-  message === deletedLineHint ? "" : message;
 export type DiffReviewProps = ReviewText & {
   path: string;
   oldPath?: string;
@@ -48,6 +46,10 @@ export type DiffReviewProps = ReviewText & {
   modeChange?: Change["modeChange"];
   anchor?: Omit<Anchor, "code">;
   onComment?: AddComment;
+  commentDraftStorage?: "memory";
+  deletedLineHint?: string;
+  waitForDiffNavigation?: boolean;
+  validateCommentAnchor?: (target: Anchor) => string | undefined;
   coverageTarget?: string;
   originContext?: Pick<
     LineOriginSelection,
@@ -180,12 +182,20 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   const { diffHost } = props;
   const { node, view } = diffHost;
   const { session, path, before, after, split, onComment, modeChange } = props;
+  const deletedLineHint = props.deletedLineHint ?? defaultDeletedLineHint;
+  const clearDeletedLineHint = useCallback(
+    (message: string) => (message === deletedLineHint ? "" : message),
+    [deletedLineHint],
+  );
   const oldPath = props.oldPath ?? props.originContext?.oldPath ?? path;
   const missingBefore = missingFinalNewline(before);
   const missingAfter = missingFinalNewline(after);
-  const noteKey = `grove.note.${props.revisionKey}`;
+  const noteKey =
+    props.commentDraftStorage === "memory"
+      ? undefined
+      : `grove.note.${props.revisionKey}`;
   const [draft, setDraft] = useState<Anchor | undefined>(() =>
-    onComment ? readNote(noteKey)?.anchor : undefined,
+    onComment && noteKey ? readNote(noteKey)?.anchor : undefined,
   );
   const [error, setError] = useState("");
   const [originError, setOriginError] = useState("");
@@ -196,6 +206,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
   if (origin && origin.request.head !== props.originContext?.head)
     setOrigin(undefined);
   const [count, setCount] = useState<number>();
+  const navigationDisabled = props.waitForDiffNavigation && !count;
   const [coverageComparison, setCoverageComparison] = useState<{
     before: string;
     after: string;
@@ -225,13 +236,13 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
 
   const active = useRef<Side>("new");
   const deletedZone = useRef(false);
-  const latest = useRef(props);
+  const latest = useRef({ props, draft });
   useLayoutEffect(() => {
-    latest.current = props;
+    latest.current = { props, draft };
   });
   const readSelection = useCallback(
     (reportError: (message: string) => void) => {
-      if (!latest.current.split && deletedZone.current) {
+      if (!latest.current.props.split && deletedZone.current) {
         reportError(deletedLineHint);
         return;
       }
@@ -252,13 +263,18 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       reportError("");
       return target;
     },
-    [view],
+    [deletedLineHint, view],
   );
   const comment = useCallback(() => {
-    if (!latest.current.onComment || document.getElementById("gc-comment"))
-      return;
+    if (!latest.current.props.onComment || latest.current.draft) return;
     const target = readSelection(setError);
-    if (target) setDraft(target);
+    if (!target) return;
+    const problem = latest.current.props.validateCommentAnchor?.(target);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setDraft(target);
   }, [readSelection]);
   function inspectOrigin() {
     if (!props.originContext) return;
@@ -303,13 +319,17 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
         event.target instanceof Element &&
         !!event.target.closest(".line-delete");
       setOriginError("");
-      const { onComment, originContext, session } = latest.current;
+      const { onComment, originContext, session } = latest.current.props;
       if (deletedZone.current && (onComment || (session && originContext)))
         setError(deletedLineHint);
       else setError("");
     };
     node.addEventListener("pointerdown", track, true);
-    const comparison = diffHost.attach(latest.current, languages, comment);
+    const comparison = diffHost.attach(
+      latest.current.props,
+      languages,
+      comment,
+    );
     const { modified } = comparison;
     active.current = modified.getValueLength() ? "new" : "old";
     const originalFocus = view.getOriginalEditor().onDidFocusEditorText(() => {
@@ -352,7 +372,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       if (!firstUpdate || !changes) return;
       firstUpdate = false;
       // revealFirstDiff waits asynchronously and can scroll a later revision.
-      if (!latest.current.anchor && changes[0]) {
+      if (!latest.current.props.anchor && changes[0]) {
         view
           .getModifiedEditor()
           .revealLineInCenter(Math.max(1, changes[0].modifiedStartLineNumber));
@@ -370,7 +390,18 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
       modifiedHighlight?.();
       diffHost.detach(comparison, !firstUpdate);
     };
-  }, [path, oldPath, before, after, comment, node, view, diffHost]);
+  }, [
+    path,
+    oldPath,
+    before,
+    after,
+    comment,
+    node,
+    view,
+    diffHost,
+    deletedLineHint,
+    clearDeletedLineHint,
+  ]);
   useLayoutEffect(() => {
     view.updateOptions({ renderSideBySide: split });
     deletedZone.current = false;
@@ -432,6 +463,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           className={editorAction}
           type="button"
           aria-label={tr("前の変更箇所", "Previous change")}
+          disabled={navigationDisabled}
           onClick={() => step("previous")}
         >
           <ChevronUp size={15} />
@@ -440,6 +472,7 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
           className={editorAction}
           type="button"
           aria-label={tr("次の変更箇所", "Next change")}
+          disabled={navigationDisabled}
           onClick={() => step("next")}
         >
           <ChevronDown size={15} />
@@ -543,7 +576,16 @@ function RevisionControls(props: DiffReviewProps & { diffHost: DiffHost }) {
               noteKey={noteKey}
               draft={draft}
               onComment={onComment}
-              onClose={() => setDraft(undefined)}
+              onClose={() => {
+                setDraft(undefined);
+                if (props.commentDraftStorage === "memory") {
+                  const pane =
+                    draft.side === "old"
+                      ? view.getOriginalEditor()
+                      : view.getModifiedEditor();
+                  pane.focus();
+                }
+              }}
               setError={setError}
             />
           )}
