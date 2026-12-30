@@ -13,7 +13,10 @@ import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { editorAction } from "./editorStyles.ts";
 
-const ActionSearch = createContext<readonly string[]>([]);
+const ActionSearch = createContext<{
+  filters: readonly string[];
+  dismiss?: () => void;
+}>({ filters: [] });
 
 function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase();
@@ -26,7 +29,7 @@ export function FileAction({
   terms: string;
   children: ReactNode;
 }) {
-  const filters = useContext(ActionSearch);
+  const { filters } = useContext(ActionSearch);
   const searchable = normalize(terms);
   const hidden = !filters.every((filter) => searchable.includes(filter));
   const actionWrapper = useRef<HTMLDivElement>(null);
@@ -42,6 +45,10 @@ export function FileAction({
       {children}
     </div>
   );
+}
+
+export function useDismissFileActions() {
+  return useContext(ActionSearch).dismiss;
 }
 
 export function FileActionGroup({
@@ -197,7 +204,9 @@ export function FileActionBar({
               revealActionInStrip(event.currentTarget, event.target);
           }}
         >
-          <ActionSearch.Provider value={filters}>
+          <ActionSearch.Provider
+            value={{ filters, dismiss: expanded ? close : undefined }}
+          >
             {children}
           </ActionSearch.Provider>
           <output className="gc-file-actions-empty">

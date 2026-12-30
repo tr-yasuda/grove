@@ -449,8 +449,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "b1bf07fc-079e-41a6-9ac0-abfd892a3314",
       { path: "Order.java", source: "", directory: "../other" },
     ],
+    servletMappings: [
+      sessionId,
+      "WEB-INF/web-fragment.xml",
+      crypto.randomUUID(),
+      "",
+      true,
+    ],
     fxmlReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
     cancelFxmlReferences: [sessionId, "invalid"],
+    cancelServletMappings: [sessionId, "invalid"],
     faceletsReferences: [sessionId, "view.xml", crypto.randomUUID(), ""],
     cancelFaceletsReferences: [sessionId, "invalid"],
     searchJpaRepositoryProperties: [

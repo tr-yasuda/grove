@@ -63,6 +63,7 @@ import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
+import { useServletMappings } from "./ServletMappings.tsx";
 import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
@@ -97,6 +98,7 @@ import { JavaExternalization } from "../resourceBundles/JavaExternalization.tsx"
 import { JavaBundleReference } from "../resourceBundles/JavaBundleReference.tsx";
 import { SpringProperties } from "./SpringProperties.tsx";
 import { FileSnippets } from "./FileSnippets.tsx";
+import { FileScratchCalculation } from "./FileScratchCalculation.tsx";
 import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
@@ -459,6 +461,14 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft && !busy,
     after,
     dirty,
+    editing,
+    props.openLocation,
+  );
+  const servlet = useServletMappings(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    dirty ? undefined : after,
     editing,
     props.openLocation,
   );
@@ -1378,6 +1388,11 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          {servlet.toolbar && (
+            <FileAction terms="Servlet マッピング Servlet mappings web.xml url-pattern">
+              {servlet.toolbar}
+            </FileAction>
+          )}
           <FileAction terms="Facelets の EL 参照 Facelets EL references Bean getter setter">
             {facelets.toolbar}
           </FileAction>
@@ -1578,6 +1593,15 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     </FileAction>
                   )}
+                  <FileAction terms="スクラッチで計算 Calculate with scratch">
+                    <FileScratchCalculation
+                      key={JSON.stringify([props.session, path])}
+                      path={path}
+                      editorRef={editing}
+                      disabled={busy || mixedOrCr || waitingForDraft}
+                      diskText={after}
+                    />
+                  </FileAction>
                   <FileAction terms="定型コード Snippets">
                     <FileSnippets editorRef={editing} />
                   </FileAction>
@@ -2009,6 +2033,7 @@ export function FileEditor(props: FileEditorProps) {
       )}
       {jpa.panel}
       {fxml.panel}
+      {servlet.panel}
       {facelets.panel}
       {cdi.panel}
       {angularRelated.panel}

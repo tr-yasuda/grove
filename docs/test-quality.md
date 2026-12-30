@@ -16,6 +16,17 @@
 
 `linux` が成功しても、`e2e` が失敗したり取り消されたりすると公開は止まる。Actions に `linux-x64` が残っていても、Actions の対象の実行で `e2e` の結果と `publish` の状態を確認する。一時的な障害なら、[配布が止まった場合](release.md#配布が止まった場合)の手順で再実行する。
 
+## CI と同じ Gradle 試験を実行する
+
+Linux で JDK 21、Chromium、[Gradle 8.14.4 の公式配布物](https://gradle.org/release-checksums/#8.14.4)を用意し、JDK 21 のディレクトリを `JAVA_HOME` に設定し、その `bin` を `PATH` の先頭に加えて実行します。インストール済みの Chrome なら `CHROMIUM_CHANNEL=chrome`、任意の Chromium なら `CHROMIUM` に実行ファイルのパスを指定します。
+
+```sh
+pnpm run build
+GROVE_TEST_GRADLE=/path/to/gradle-8.14.4/bin/gradle pnpm run test:gradle
+```
+
+CI の `journeys` は配布物の SHA-256 を照合してから、JUnit デバッグとタスク実行の統合試験とブラウザー試験、依存関係の表示と中断のブラウザー試験を順に実行します。Gradle の未指定、版違い、対象の試験のスキップは失敗になります。`files` の一覧では実 Gradle が必要な試験がスキップされるため、実行結果は `journeys` の Gradle ステップで確認します。
+
 ## 指定した Gradle タスクの実行を確かめる
 
 通常の試験では、IPC で完全修飾タスクパスを検査し、確認時点の作業先と引数を使って起動し、結果を履歴に保存することを確かめます。Linux、JDK 21、展開済みの Gradle 8.14.4 がある場合は、同じ試験で実 Gradle を起動します。タスクの判定を確かめる試験は、専用の Gradle User Home でデーモンを事前に起動します。Chromium の試験では Grove が指定する `--no-daemon` で起動し、子プロセスの終了まで確かめます。設定が評価されても、略称で選ばれるタスクや実行直前に差し替えられたタスクがファイルを書き出さないことを確かめます。
@@ -100,6 +111,10 @@ GROVE_MUTATE_REPLACEMENT=1 pnpm exec stryker run stryker.extended.config.mjs
 - [Java の型階層](../test/java-hierarchy.e2e.ts)は Chromium と実 Git・JDK を使い、直接の関係の表示、中心の切り替え、宣言行への移動を確かめる。解析後に Java ファイルを増やし、古い図からは移動できないことを確認する。[型解決の試験](../test/java-hierarchy.test.ts)では、未解決の import を同じパッケージの同名型に結び付けないことも確かめる。
 - [変数の読み取り](../src/modules/nodeRun/readerInNode.ts)は関数を文字列にしてデバッグ対象の Node.js で評価する。手元で関数を直接呼ぶ試験では、実際の停止中に変数を取得できるかを判断できない。
 - [HTTP リクエスト](../ui/features/editor/HttpRequest.tsx)では、送信中のボタンを無効にする。通常の操作から呼べない重複送信防止の分岐を通すために、画面から取り出したコールバックを直接実行しない。
+
+## web.xml の Servlet マッピングから移動する
+
+[Chromium の試験](../test/servlet-mappings.e2e.ts)では、`WEB-INF/web.xml` で URL パターン、Servlet 名、クラス名、JSP の指定を検索し、選んだ XML の行へ移動できることを確かめます。JDK が使える場合は同じモジュールで見つけた Java の行も開き、観測後に同名の型を追加すると古い候補からの移動が拒否されることを確かめます。`GROVE_SERVLET_SCREENSHOTS` にファイル名の接頭辞を指定すると日英の確認画面を保存します。[IPC の試験](../test/servlet-mappings.test.ts)では別セッションへの移動、記述子と Java の版の変化、解析の取消も確かめます。
 
 ## Ktor のルートから HTTP リクエストを下書きする
 

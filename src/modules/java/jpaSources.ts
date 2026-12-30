@@ -1,3 +1,4 @@
+import { servletJavaDirectory } from "./servlet/path.ts";
 import { lstat, realpath } from "node:fs/promises";
 import { posix, resolve } from "node:path";
 import { fileTextVersion } from "../editor/location.ts";
@@ -27,6 +28,7 @@ export type JavaSourceSnapshot = {
     | "jakartaFind"
     | "hql"
     | "hierarchy"
+    | "servlet"
     | "facelets";
 };
 
@@ -243,10 +245,14 @@ export async function verifyJavaSourceSnapshot(
   session: string,
 ) {
   const recheckScope =
-    purpose === "hql" || purpose === "hierarchy" || purpose === "facelets";
+    purpose === "hql" ||
+    purpose === "hierarchy" ||
+    purpose === "servlet" ||
+    purpose === "facelets";
   const sessionBound = purpose === "springBeans" || recheckScope;
-  if (recheckScope && (!directory || directory !== mainJavaRoot(path)))
-    return false;
+  const expectedRoot =
+    purpose === "servlet" ? servletJavaDirectory(path) : mainJavaRoot(path);
+  if (recheckScope && (!directory || directory !== expectedRoot)) return false;
   const request = {
     path,
     directory,
