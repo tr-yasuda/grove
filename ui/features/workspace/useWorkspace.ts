@@ -713,6 +713,11 @@ export function useWorkspace(scratchOpen = false) {
           "参照を確認できませんでした。再検索してください。FXML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
           "Could not verify this reference. Search again. If you changed the FXML outside Grove, use Refresh changes first.",
         );
+      } else if (location?.javaSnapshot?.purpose === "facelets") {
+        message = tr(
+          "参照を確認できませんでした。再検索してください。XHTML を外部で変更した場合は、先に「変更を再読み込み」を押してください。",
+          "Could not verify this reference. Search again. If you changed the XHTML outside Grove, use Refresh changes first.",
+        );
       } else if (location?.javaSnapshot?.purpose === "hierarchy") {
         message = tr(
           "解析後に Java ファイルが変わりました。型階層を更新してください。",

@@ -200,6 +200,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - `WEB-INF/web.xml` では、[Servlet マッピングの検索と XML・Java の宣言への移動](docs/servlet-mappings.md)ができます。
 - レビューまたはエディターの **Tomcat** から、[保存済み WAR のデプロイ、HTTP 応答、ログ](docs/tomcat-war.md)を確認できます。
 - **Quarkus** から、[Maven の開発モード](docs/quarkus-dev.md)をセッションごとに起動し、保存した変更を HTTP リクエストで確認できます。
+- `src/main/webapp` の XHTML で **Facelets の EL 参照** を選ぶと、値式から[同じモジュールの Bean クラスと getter・setter の候補](docs/java.md#facelets-の値式から-java-の宣言を開く)を開けます。
 - Java の編集中に **Lombok** を選ぶと、公式 `delombok` で生成したソースと未保存の本文を比較できます。[準備と比較の手順](docs/java.md#lombok-の生成前後を比較する)
 - Java の編集中に **OpenFeign の HTTP 下書き** を選び、クライアントメソッドから[ローカル確認用のリクエスト](docs/java.md#openfeign-のクライアントメソッドから-http-リクエストを下書きする)を作れます。
 - Java の編集中に **Micronaut の HTTP 下書き** を選び、コントローラー宣言から[ローカル確認用のリクエスト](docs/java.md#micronaut-の宣言から-http-リクエストを下書きする)を作れます。

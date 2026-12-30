@@ -4,6 +4,7 @@ import type {
   HttpMockRoute,
 } from "../../../src/modules/http/mockDefinition.ts";
 import { call } from "../../shared/bridge.ts";
+import { CopyTextAction } from "../../shared/CopyTextAction.tsx";
 import { Run, Square } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
@@ -47,7 +48,6 @@ export function HttpMockPanel({
   const [pending, setPending] = useState(false);
   const [statusRequest, setStatusRequest] = useState(0);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
   const mock = state.kind === "ready" ? state.mock : undefined;
   const url = mock ? mock.origin + mock.route.path : "";
   const changed =
@@ -76,7 +76,6 @@ export function HttpMockPanel({
         if (status.kind === "archived") {
           loadedMockId.current = undefined;
           setState(status);
-          setCopied(false);
           setError("");
           return;
         }
@@ -84,7 +83,6 @@ export function HttpMockPanel({
         setState({ kind: "ready", mock });
         if (loadedMockId.current === mock?.id) return;
         loadedMockId.current = mock?.id;
-        setCopied(false);
         if (mock) {
           setMethod(mock.route.method);
           setPath(mock.route.path);
@@ -103,7 +101,6 @@ export function HttpMockPanel({
 
   function checkStatus() {
     panel.current?.focus();
-    setCopied(false);
     setError("");
     setState({ kind: "loading" });
     setStatusRequest((request) => request + 1);
@@ -132,9 +129,9 @@ export function HttpMockPanel({
       );
       return;
     }
+    setStatusRequest((request) => request + 1);
     setPending(true);
     setError("");
-    setCopied(false);
     try {
       if (mock) {
         await call("httpMockUpdate", session, mock.id, response);
@@ -171,8 +168,8 @@ export function HttpMockPanel({
 
   async function stop() {
     if (!mock || pending) return;
+    setStatusRequest((request) => request + 1);
     setPending(true);
-    setCopied(false);
     setError("");
     try {
       await call("httpMockStop", session, mock.id);
@@ -188,26 +185,6 @@ export function HttpMockPanel({
       setState({ kind: "loading" });
     } finally {
       setPending(false);
-    }
-  }
-
-  async function copyUrl() {
-    if (!mock) return;
-    setCopied(false);
-    try {
-      await navigator.clipboard.writeText(url);
-      if (loadedMockId.current === mock.id) setCopied(true);
-    } catch {
-      if (loadedMockId.current !== mock.id) return;
-      const input = urlField.current;
-      input?.focus();
-      input?.select();
-      setError(
-        tr(
-          "URL を選択しました。コピーしてください。",
-          "The URL is selected. Copy it using the keyboard.",
-        ),
-      );
     }
   }
 
@@ -277,18 +254,21 @@ export function HttpMockPanel({
                 value={url}
               />
             </label>
-            <button
-              type="button"
+            <CopyTextAction
+              key={`${mock.id}:${statusRequest}`}
               className={editorAction}
-              disabled={pending}
-              onClick={() => void copyUrl()}
-            >
-              {tr("URL をコピー", "Copy URL")}
-            </button>
+              disabled={!open || pending}
+              text={url}
+              field={urlField}
+              copyLabel={tr("URL をコピー", "Copy URL")}
+              selectLabel={tr("URL を選択", "Select URL")}
+              copiedMessage={tr("URL をコピーしました", "URL copied")}
+              selectedMessage={tr(
+                "URL を選択しました。",
+                "The URL is selected.",
+              )}
+            />
           </div>
-          <output className="block text-grove-dim">
-            {copied && tr("URL をコピーしました", "URL copied")}
-          </output>
         </div>
       )}
       {state.kind === "loading" && (

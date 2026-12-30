@@ -52,6 +52,16 @@ Grove は直接宣言された Spring の `@Component`、`@Service`、`@Reposito
 
 Grove が調べるのは、Git が認識するソースで型と注釈を確認できる単一の注入点です。`Optional<Port>` の場合は `Port` の宣言候補を表示します。`@Bean` メソッドに修飾子がなければ、宣言された戻り値の型の修飾子も照合します。合成アノテーションで指定する候補、複数 Bean を集める配列・コレクション、`ObjectProvider`、生成ソース、依存 JAR、XML やコードによる登録は実際のプロジェクトで確かめてください。JDK 17 以降の `java` と `jdk.compiler` が必要です。上限は 1 ファイル 512 KiB、同一ルート内で 1,024 ファイルかつ合計 16 MiB、候補 512 件です。[Spring の @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html) · [Spring の修飾子](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
 
+## Spring Security の式から Bean の宣言候補を開く
+
+1. セッションの `src/main/java` で Java ファイルを開いて保存します。Spring Security の `@PreAuthorize("@audit.canRead()")` や `@PostAuthorize("@'orders.audit'.canRead(returnObject)")` で、`@audit` または `@'orders.audit'` の名前にカーソルを置きます。
+2. **このファイルの操作** から **Spring Bean の候補** を選びます。Grove は同じモジュールの保存済み Java ソースを調べ、Bean 名や `@Bean` の別名が一致する宣言を表示します。例えば `@Bean(name = {"audit", "orders.audit"}, autowireCandidate = false)` は、SpEL で別名を直接参照する場合も候補に出ます。
+3. 複数の宣言に同じ名前があれば、ファイルのパスと行、`@Profile` などの表示を確認して宣言を選びます。検索後に Java ファイルが変わった場合は **再検索** してください。現在のファイルを Grove の外で変更した場合は、先に **変更を再読み込み** します。
+
+依存ライブラリーのインポートや継承元が検索範囲に含まれず、同名の型と Spring の注釈を区別できない場合があります。式の注釈を判別できなければ検索を止めます。宣言側で名前や条件に関わる注釈を判別できない場合は、その宣言を候補から除きます。
+
+対象は注釈に直接書いた Java の文字列リテラルとテキストブロック、Spring のコンポーネントと `@Configuration` 内の `@Bean` です。定数や文字列の連結、依存先の登録や認可の結果を調べるときは、実際の Spring の構成を確認してください。JDK と検索範囲の上限は [Spring の注入点から調べる場合](#spring-の注入点から-bean-の宣言候補を開く)と共通です。[SpEL の Bean 参照](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html) · [Spring Security のメソッド認可](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
+
 ## Jakarta CDI の注入先を探す
 
 1. JDK 17 以降を Grove の PATH に入れ、ファイル一覧から `src/main/java` の Java ファイルを開きます。Jakarta CDI の `@Inject` フィールド、または `@Inject` を付けたコンストラクター・初期化メソッドの引数にカーソルを置きます。未保存の編集があれば保存します。
@@ -96,6 +106,16 @@ Grove の起動環境に JDK 17 以降の `java` と `jdk.compiler` が必要で
 
 ビルド後に `node --test test/fxml-navigation.e2e.ts` で Chromium の操作を確認します。JavaFX SDK のライブラリーを `GROVE_JAVAFX_MODULE_PATH` に指定すると、同じ FXML と Java を `FXMLLoader` で読み、イベントを実行する試験も動きます。
 
+## Facelets の値式から Java の宣言を開く
+
+1. **ファイル** で `src/main/webapp` の `.xhtml` を開き、**Facelets の EL 参照** を選びます。Grove は編集中の本文から、`jakarta.faces.html` 名前空間の `inputText` と `outputText` の `value="#{checkout.email}"` を読み取ります。接頭辞はページで宣言したものを使えます。
+2. 式の下に表示された **Bean クラス**、**読取** の getter、**書込** の setter から、パスと行を確かめて開く宣言を選びます。書込の候補は `inputText` に表示します。setter が見つからない場合も getter を開けます。複数のクラスが同じ Bean 名を宣言した場合は、クラスごとの候補を表示します。一つの式に同じ行の書込候補が並ぶ場合は、列番号で開く宣言を区別できます。
+3. 未保存の編集がある場合は **保存** を押してから宣言を選びます。検索後に XHTML や同じモジュールの Java が変わった場合は、ページを開いたまま **再検索** します。XHTML を外部で編集した場合は先に **変更を再読み込み** を押します。
+
+Grove は同じモジュールの `src/main/java` にある、Git に登録済みまたは無視設定の対象外のソースを調べます。Jakarta の `@Named` を直接付けたトップレベルのクラスと、そのクラスで直接宣言した公開インスタンスの getter・setter が対象です。親クラスや実装インターフェースを JDK または同じモジュールのソースで解決できるクラスを掲載します。書込候補は継承した getter の型とも照合します。Faces が `Map` のキーや `List` のインデックスを先に解決するクラスには、クラスの候補だけを表示します。`ui:composition` がある XHTML ではその内側を調べます。対象は外側に空白や文字列が付かない `#{bean.property}` 形式の値です。繰り返しや `ui:param`、`c:if`、`c:set` などで同名の変数が見つかった式と、Faces の暗黙オブジェクトは候補から外します。CDI の発見・有効化、継承や生成されたメソッド、独自の ELResolver、別ファイルから渡される変数はアプリケーション側で確認してください。 [Jakarta Faces 4.1](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html) [Jakarta CDI 4.1](https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1.html) [Jakarta EL の BeanELResolver](https://jakarta.ee/specifications/expression-language/6.0/apidocs/jakarta.el/jakarta/el/BeanELResolver.html)
+
+Grove の起動環境に JDK 17 以降の `java` と `jdk.compiler`、`java.desktop` が必要です。XHTML は 512 KiB、要素の深さ 256 階層、対象の式 512 件が上限です。Java は 1,024 ファイル、1 ファイル 512 KiB、合計 16 MiB が上限です。式ごとに表示する Java の宣言候補が合計 1,536 件または 2 MiB を超えた場合は、一覧を作成できなかったことを知らせます。`<!DOCTYPE html>` を含む XHTML は読み取れます。外部 DTD や内部サブセットのある文書を解析できない場合は、DTD を含まない本文を開いて確認します。
+
 ## Lombok の生成前後を比較する
 
 1. 公式 Lombok 1.18.48 の JAR と、作業ツリーの外に置いた JDK 17 以降を用意します。JDK の `bin` を Grove の起動環境の `PATH` に入れるか、JDK の絶対パスを `JAVA_HOME` に指定します。[公式 Lombok 1.18.48 の JAR](https://projectlombok.org/downloads/lombok-1.18.48.jar)
@@ -139,7 +159,7 @@ Grove は Java ファイルのディレクトリーから作業ツリーのル�
 
 1. **ファイル** で保存済みの Java を開き、`ResourceBundle.getBundle("example.labels").getString("welcome")` の `"welcome"` にカーソルを置いて **翻訳の定義を探す** を押します。同じクラスで `private static final` なバンドルフィールドを `ResourceBundle.getBundle("example.labels")` で直接初期化している場合は、そのフィールドの `getString("welcome")` からも探せます。
 2. **翻訳差分** で **ロケール** を選びます。Grove は表示したリソースルートの `example/labels.properties` と同じフォルダーのロケールファイルを調べます。ファイル名と行番号を押すとその保存済みの定義を開きます。**空値** は空文字の明示定義です。別の候補が先に選ばれると表示された場合は、その候補のロケールを選んで定義を確認します。**候補から継承** や **訳なし・基準文を使用** が表示された場合も、選んだファイルにキーがあるか確認できます。
-3. **追記するキー** が表示されたら、**キーをコピー** を押し、ロケールファイルを開きます。キーの日本語や絵文字は Unicode エスケープでコピーされます。コピーしたキーを行の先頭に貼り付け、`=` の後ろに訳文を書いて **保存** を押します。末尾に追記する場合は、直前の行がバックスラッシュで続いていても新しいキーが連結されないよう、間に空行を一つ入れてください。Grove が編集できない ISO-8859-1 のファイルは、その文字コードを保てるエディターで編集し、Grove で **再読み込み** を押してください。ロケールファイル自体がない場合は、作業ツリーの該当フォルダーに用意し、**再読み込み** を押してください。
+3. **追記するキー** が表示されたら、**キーを選択** を押して Ctrl/Cmd+C でコピーし、ロケールファイルを開きます。キーの日本語や絵文字は Unicode エスケープでコピーされます。コピーしたキーを行の先頭に貼り付け、`=` の後ろに訳文を書いて **保存** を押します。末尾に追記する場合は、直前の行がバックスラッシュで続いていても新しいキーが連結されないよう、間に空行を一つ入れてください。Grove が編集できない ISO-8859-1 のファイルは、その文字コードを保てるエディターで編集し、Grove で **再読み込み** を押してください。ロケールファイル自体がない場合は、作業ツリーの該当フォルダーに用意し、**再読み込み** を押してください。
 4. Java に戻り、同じ参照から **翻訳の定義を探す** を押します。対象ロケールを選び、**明示定義** と訳文を確認します。外部で保存済みの Java や翻訳ファイルが変わって移動できなかったときは、変更を再読み込みして探し直してください。エディターで保存する前に外部で変更された場合、Grove は保存を拒否して編集中の本文を保持します。
 
 この操作には Grove の起動環境で JDK 17 以降の `java` と `jdk.compiler` が必要です。バンドル名とキーを文字列リテラルで指定し、引数一つの `getBundle` を使います。`ResourceBundle` は `import java.util.ResourceBundle;` で個別にインポートするか、完全修飾名で指定してください。Grove は Java ファイルを実行せず、javac で JDK のメソッドとフィールドを照合します。プロジェクトの依存関係は読み込みません。候補を表示できるのは参照元クラスの親型を javac が解決できる場合です。定数式や変数から名前を求める場合と、別クラスで初期化したフィールドは対象外です。
@@ -162,7 +182,7 @@ Grove は Java ファイルのディレクトリーから作業ツリーのル�
 1. セッションでコントローラーの `.java` ファイルを開き、**Spring MVC のエンドポイント**（幅が狭いときは **Spring MVC**）を選びます。保存前の編集も一覧に反映されます。
 2. HTTP メソッド、パス、行番号でエンドポイントを選びます。**宣言へ移動** で Java のメソッドを確認できます。
 3. **ローカルサーバー URL** に、起動した開発サーバーの `http://localhost`、`http://127.0.0.1` または `http://[::1]` の URL を入力します。ポートやアプリケーションのコンテキストパスがある場合は URL に含めます。パスに `{id}` のような変数がある場合は、専用の入力欄に値を入れます。
-4. **下書きをコピー** を選び、`.http` ファイルに貼り付けます。複数のリクエストを置く場合は、各リクエストを単独行の `###` で区切ります。必要な認証、ヘッダー、本文を追加し、送信したいリクエストの行にカーソルを置いて **HTTP リクエスト** を開きます。宛先と内容を確認してから **1件を送信** を選びます。サーバーに接続するのはこの送信操作です。
+4. **下書きを選択** を押して Ctrl/Cmd+C でコピーし、`.http` ファイルに貼り付けます。複数のリクエストを置く場合は、各リクエストを単独行の `###` で区切ります。必要な認証、ヘッダー、本文を追加し、送信したいリクエストの行にカーソルを置いて **HTTP リクエスト** を開きます。宛先と内容を確認してから **1件を送信** を選びます。サーバーに接続するのはこの送信操作です。
 
 Grove は Spring のアノテーションを明示インポートまたは完全修飾名から識別します。対象は、直接 `@RestController` を付けたトップレベルのクラスにある `@GetMapping`、`@PostMapping`、`@PutMapping`、`@PatchMapping`、`@DeleteMapping` と、HTTP メソッドを明示した `@RequestMapping` です。クラスの `@RequestMapping` とメソッドのパスをつなぎ、リテラルの配列は候補ごとに表示します。必須の `@PathVariable` がある場合は、その変数がパスに含まれる候補を表示します。実際のサーバーで Java の引数名を変数名として使うには、`-parameters` を指定してコンパイルするか、`@PathVariable("id")` のように変数名を明示します。
 
@@ -175,7 +195,7 @@ Java 本文を編集すると、以前の候補と入力値は閉じます。変
 1. セッションでクライアントの `.java` ファイルを開き、**OpenFeign の HTTP 下書き**（狭い画面では **OpenFeign**）を選びます。Grove は未保存の本文から候補を表示します。
 2. **クライアントメソッド**を HTTP メソッド、パス、行番号で選びます。ソースを確認するには **宣言へ移動** を選びます。
 3. **ローカルサーバー URL** に `http://localhost`、`http://127.0.0.1` または `http://[::1]` の接続先を入力します。ポートやコンテキストパスもここに含めます。パスとクエリの入力欄に値を入れ、展開後の URL を確認します。例えばパス変数に `a/b` を入れると、下書きでは `a` と `b` が別の区間になります。エンコード済みのパス値 `a%2Fb` も2区間に展開します。空の区間、`.`、`..` を作る値では下書きが表示されません。文字列のクエリで空文字を選ぶと `?q` のようにキーだけを出力します。
-4. **下書きをコピー** を選び、`.http` ファイルに貼り付けます。必要な認証やヘッダー、本文を加え、対象行にカーソルを置いて **HTTP リクエスト** を開きます。宛先と内容を確認して **1件を送信** を選ぶと、Grove が接続します。
+4. **下書きを選択** を押して Ctrl/Cmd+C でコピーし、`.http` ファイルに貼り付けます。必要な認証やヘッダー、本文を加え、対象行にカーソルを置いて **HTTP リクエスト** を開きます。宛先と内容を確認して **1件を送信** を選ぶと、Grove が接続します。
 
 Grove は `@FeignClient` を付けた、継承や型パラメーターのないトップレベルのインターフェースを調べます。Spring のアノテーションは明示インポートまたは完全修飾名で記述します。`@FeignClient(path = "…")` の固定プレフィックスと、抽象メソッドの `@GetMapping`、`@PostMapping`、`@PutMapping`、`@PatchMapping`、`@DeleteMapping` または `@RequestMapping` の単一パスを使います。例えばメソッドの固定パスに書いた `|` は下書きで `%7C` になります。パス指定を省略した場合は接続先と固定プレフィックスのパスを使い、`/` を明示した場合は末尾にスラッシュを付けます。`@RequestMapping` の `method` を省略するか空配列にすると GET の下書きになります。HTTP メソッドを指定する場合は、`RequestMethod.GET` のように書きます。名前を明示した `@PathVariable` と `@RequestParam` には、文字列、真偽値、整数の引数を使えます。整数欄で Grove が検査するのは十進整数の書式です。Java から呼び出す場合は、宣言の `byte`、`short`、`int`、`long` または対応するラッパー型の範囲に収まる値を使ってください。
 
@@ -189,7 +209,7 @@ Grove の下書きは、Java の宣言と利用者が入力した値からロー
 
 1. セッションでコントローラーの `.java` ファイルを開き、**Micronaut の HTTP 下書き**（幅が狭いときは **Micronaut**）を選びます。保存前の本文から、HTTP メソッド、パス、行番号を表示します。**宣言へ移動** で選んだメソッドを確認できます。
 2. **ローカルサーバー URL** に、起動した開発サーバーの `http://localhost`、`http://127.0.0.1` または `http://[::1]` の URL を入力します。ポートと `micronaut.server.context-path` のパスも含めます。`http://localhost:8080/shop` を入力し、`/products/{id}` を選んで `id` に `42` を入れると、下書きの URL は `http://localhost:8080/shop/products/42` になります。
-3. **下書きをコピー** を選びます。`.http` ファイルを開いて貼り付け、必要に応じて認証、ヘッダー、クエリ、本文を追加します。対象行で **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選びます。この操作で Grove がサーバーに接続します。
+3. **下書きを選択** を押して Ctrl/Cmd+C でコピーします。`.http` ファイルを開いて貼り付け、必要に応じて認証、ヘッダー、クエリ、本文を追加します。対象行で **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選びます。この操作で Grove がサーバーに接続します。
 
 Grove は親型を指定していないトップレベルのクラスに直接付けた `@Controller` と、そのクラスの本体を持つインスタンスメソッドに直接付けた `@Get`、`@Post`、`@Put`、`@Patch`、`@Delete`、`@Head`、`@Options` のいずれか1つを、明示インポートか完全修飾名から識別します。Java の package-private なクラスやメソッドも対象です。メソッドのパスはリテラルの `value`、`uri`、単一の `uris` のいずれかを読み取ります。`@Controller("/products")` と `@Get(produces = MediaType.TEXT_PLAIN)` では `GET /products` が候補になります。
 
@@ -204,7 +224,7 @@ Java 本文を編集した場合はパネルを開き直します。構文エラ
 1. セッションでリソースの `.java` ファイルを開き、**Jakarta REST の HTTP 下書き**（狭い画面では **Jakarta REST**）を選びます。Grove は保存前の本文を読み取ります。
 2. メソッド名、HTTP メソッド、パス、行番号でエンドポイントを選びます。**宣言へ移動** で `@Produces` や `@Consumes` を確認できます。
 3. **ローカルサーバー URL** に `http://localhost`、`http://127.0.0.1` または `http://[::1]` の接続先を入力します。実際のポート、コンテキストパス、`@ApplicationPath` などで決まるアプリケーションのパスも含めます。例えば `http://localhost:8080/shop/api` を入力して `/products/{id}` の `id` に `42` を入れると、下書きの URL は `http://localhost:8080/shop/api/products/42` になります。
-4. **下書きをコピー** を選び、`.http` ファイルに貼り付けます。クエリ、認証、ヘッダー、本文が必要な場合は追記します。メディア型を確認する場合は、`@Produces` に対応する `Accept` や、`@Consumes` に対応する `Content-Type` を指定します。サーバーはリソースクラスとパスを照合した後、残ったメソッドの候補をヘッダーで絞り込みます。対象の行にカーソルを置いて **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選ぶと Grove が接続します。
+4. **下書きを選択** を押して Ctrl/Cmd+C でコピーし、`.http` ファイルに貼り付けます。クエリ、認証、ヘッダー、本文が必要な場合は追記します。メディア型を確認する場合は、`@Produces` に対応する `Accept` や、`@Consumes` に対応する `Content-Type` を指定します。サーバーはリソースクラスとパスを照合した後、残ったメソッドの候補をヘッダーで絞り込みます。対象の行にカーソルを置いて **HTTP リクエスト** を開き、宛先と内容を確認して **1件を送信** を選ぶと Grove が接続します。
 
 候補には、別のクラスやインターフェースを継承しないトップレベルのリソースクラスの `@Path` と、公開メソッドの `@GET`、`@POST`、`@PUT`、`@DELETE`、`@PATCH`、`@HEAD`、`@OPTIONS` のいずれか1つが必要です。Grove は `jakarta.ws.rs` の明示インポートと完全修飾名を読み取ります。同じファイルのトップレベルで定義した `@NameBinding` や、標準の `@Transactional` を併用できます。メソッドにも `@Path` があればクラスのパスにつなぎます。空の文字列は空のパスとして扱い、例えばクラスの `@Path("/products/")` とメソッドの `@Path("/{id}/")` は `/products/{id}/` になります。
 

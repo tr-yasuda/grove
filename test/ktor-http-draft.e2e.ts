@@ -381,14 +381,12 @@ test(
               await page.setViewportSize({ width: 750, height: 760 });
             }
             await copy.press("Enter");
-            const copyStatus = panel.getByRole("status");
+            const copyStatus = panel
+              .getByRole("status")
+              .filter({ hasText: /\S/ });
             await copyStatus.waitFor();
             const modifier = process.platform === "darwin" ? "Meta" : "Control";
-            if (
-              (await copyStatus.innerText()).includes(
-                label("選択しました", "Draft selected"),
-              )
-            )
+            if ((await copyStatus.innerText()).includes("Ctrl/Cmd+C"))
               await page.keyboard.press(`${modifier}+c`);
             await page.keyboard.press("Escape");
             await panel.waitFor({ state: "detached" });

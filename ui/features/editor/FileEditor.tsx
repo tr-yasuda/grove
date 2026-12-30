@@ -65,6 +65,7 @@ import { useLanguageServer } from "./LanguageServer.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
 import { useServletMappings } from "./ServletMappings.tsx";
+import { useFaceletsReferences } from "./FaceletsReferences.tsx";
 import { useFxmlReferences } from "./FxmlReferences.tsx";
 import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
@@ -480,6 +481,14 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const fxml = useFxmlReferences(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
+  const facelets = useFaceletsReferences(
     props.session,
     path,
     editable && !checkingDraft,
@@ -1393,6 +1402,9 @@ export function FileEditor(props: FileEditorProps) {
               {servlet.toolbar}
             </FileAction>
           )}
+          <FileAction terms="Facelets の EL 参照 Facelets EL references Bean getter setter">
+            {facelets.toolbar}
+          </FileAction>
           <FileAction terms="FXML の参照 FXML references">
             {fxml.toolbar}
           </FileAction>
@@ -1402,7 +1414,7 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Java の型階層 Java type hierarchy extends implements 継承 実装">
                 {javaHierarchy.toolbar}
               </FileAction>
-              <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入">
+              <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}
               </FileAction>
               <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
@@ -2054,6 +2066,7 @@ export function FileEditor(props: FileEditorProps) {
       {jpa.panel}
       {fxml.panel}
       {servlet.panel}
+      {facelets.panel}
       {cdi.panel}
       {angularRelated.panel}
       {thymeleaf.panel}

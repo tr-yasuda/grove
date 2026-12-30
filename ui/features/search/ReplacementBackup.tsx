@@ -1,7 +1,10 @@
 import { useRef, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import { CopyTextAction } from "../../shared/CopyTextAction.tsx";
 import { tr } from "../../shared/ja.ts";
 
 const MAX_DISPLAY_UNITS = 8000;
+const DOWNLOAD_URL_LIFETIME_MS = 1_000;
 
 export function ReplacementBackup({
   path,
@@ -15,8 +18,8 @@ export function ReplacementBackup({
   back: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [status, setStatus] = useState("");
-  const [copyFailed, setCopyFailed] = useState(false);
+  const beforeField = useRef<HTMLTextAreaElement>(null);
+  const [showFullBackup, setShowFullBackup] = useState(false);
   useLayoutEffect(() => heading.current?.focus(), []);
   let start = 0;
   if (current !== undefined && current !== before) {
@@ -37,6 +40,19 @@ export function ReplacementBackup({
       (end < text.length ? "\n…" : "")
     );
   }
+
+  function saveBackup() {
+    const link = document.createElement("a");
+    // The textarea normalizes line endings. Download the original UTF-8 text.
+    const url = URL.createObjectURL(
+      new Blob([before], { type: "text/plain;charset=utf-8" }),
+    );
+    link.href = url;
+    link.download = `before-${path.split("/").at(-1) ?? "replacement.txt"}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+  }
+
   return (
     <div className="min-w-0 border-t border-grove-line px-4 py-2 text-xs">
       <h3 ref={heading} tabIndex={-1} className="text-sm font-medium">
@@ -45,13 +61,16 @@ export function ReplacementBackup({
       <p className="my-1 break-all text-[#acbcb2]">{path}</p>
       <div className="grid min-w-0 gap-2 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1">
-          {tr("置換前", "Before replacement")}
+          {showFullBackup
+            ? tr("置換前の全文", "Full backup")
+            : tr("置換前", "Before replacement")}
           <textarea
+            ref={beforeField}
             readOnly
             rows={8}
             wrap="off"
             className="w-full min-w-0 resize-none bg-[#101412] p-2 font-mono"
-            value={excerpt(before)}
+            value={showFullBackup ? before : excerpt(before)}
           />
         </label>
         {current !== undefined ? (
@@ -75,45 +94,38 @@ export function ReplacementBackup({
         )}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <output className="mr-auto">{status}</output>
         <button type="button" onClick={back}>
           {tr("戻る", "Back")}
         </button>
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(before);
-              setStatus(
-                tr("置換前の全文をコピーしました。", "Copied the full backup."),
-              );
-            } catch {
-              setCopyFailed(true);
-              setStatus(
-                tr("コピーできませんでした。", "Couldn't copy the backup."),
-              );
-            }
-          }}
-        >
-          {tr("置換前の全文をコピー", "Copy full backup")}
-        </button>
-        {copyFailed && (
+        <CopyTextAction
+          text={before}
+          field={beforeField}
+          copyLabel={tr("置換前の全文をコピー", "Copy full backup")}
+          selectLabel={tr("置換前の全文を選択", "Select full backup")}
+          copiedMessage={tr(
+            "置換前の全文をコピーしました。",
+            "Copied the full backup.",
+          )}
+          selectedMessage={tr(
+            "置換前の全文を選択しました。",
+            "Full backup selected.",
+          )}
+          reveal={() => flushSync(() => setShowFullBackup(true))}
+        />
+        {showFullBackup && (
           <button
             type="button"
             onClick={() => {
-              const link = document.createElement("a");
-              const url = URL.createObjectURL(
-                new Blob([before], { type: "text/plain;charset=utf-8" }),
-              );
-              link.href = url;
-              link.download = `before-${path.split("/").at(-1) ?? "replacement.txt"}`;
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1_000);
+              setShowFullBackup(false);
+              heading.current?.focus();
             }}
           >
-            {tr("退避ファイルを保存", "Save backup file")}
+            {tr("比較の抜粋に戻る", "Back to comparison excerpt")}
           </button>
         )}
+        <button type="button" onClick={saveBackup}>
+          {tr("退避ファイルを保存", "Save backup file")}
+        </button>
       </div>
     </div>
   );

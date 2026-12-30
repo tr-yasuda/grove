@@ -9,7 +9,10 @@ import {
 import { call } from "../../shared/bridge.ts";
 import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
-import { restoreFileActionFocus } from "./FileActionBar.tsx";
+import {
+  restoreFileActionFocus,
+  useDismissFileActions,
+} from "./FileActionBar.tsx";
 import { savedModelOffset } from "./lineEndings.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
 import { editorAction, editorError, editorPanel } from "./editorStyles.ts";
@@ -205,22 +208,12 @@ export function useSpringBeanCandidates(
   if (!offered) return {};
   return {
     toolbar: (
-      <button
-        ref={opener}
-        type="button"
-        className={editorAction}
+      <SpringBeanSearchAction
+        opener={opener}
         title={title}
-        aria-label={title}
-        aria-expanded={visible}
-        onClick={() => (visible ? close(true) : void search())}
-      >
-        <span data-file-action-abbreviation className="@min-[700px]:hidden">
-          Spring Bean
-        </span>
-        <span data-file-action-label className="hidden @min-[700px]:inline">
-          {title}
-        </span>
-      </button>
+        visible={visible}
+        activate={() => (visible ? close(true) : void search())}
+      />
     ),
     panel: result && (
       <section
@@ -232,10 +225,19 @@ export function useSpringBeanCandidates(
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           {result.kind === "matches" && (
             <p className="m-0 min-w-0 break-all font-mono">
-              {result.type} {result.name}
-              {result.qualifiers.map((value, index) => (
-                <span key={index}> · @Qualifier({JSON.stringify(value)})</span>
-              ))}
+              {"reference" in result ? (
+                <>SpEL · {result.reference}</>
+              ) : (
+                <>
+                  {result.type} {result.name}
+                  {result.qualifiers.map((value, index) => (
+                    <span key={index}>
+                      {" "}
+                      · @Qualifier({JSON.stringify(value)})
+                    </span>
+                  ))}
+                </>
+              )}
             </p>
           )}
           <div className="ml-auto flex gap-1">
@@ -264,10 +266,15 @@ export function useSpringBeanCandidates(
         {result.kind === "matches" && result.candidates.length ? (
           <>
             <p className="my-1 text-grove-dim">
-              {tr(
-                "実行時の注入先は Spring の設定によって変わります。",
-                "Runtime injection depends on the Spring configuration.",
-              )}
+              {"reference" in result
+                ? tr(
+                    "実行時に参照する Bean は Spring の設定によって変わります。",
+                    "Runtime bean resolution depends on the Spring configuration.",
+                  )
+                : tr(
+                    "実行時の注入先は Spring の設定によって変わります。",
+                    "Runtime injection depends on the Spring configuration.",
+                  )}
             </p>
             <ul className="list-none space-y-1 ps-0">
               {result.candidates.map((candidate) => (
@@ -323,6 +330,41 @@ export function useSpringBeanCandidates(
   };
 }
 
+function SpringBeanSearchAction({
+  opener,
+  title,
+  visible,
+  activate,
+}: {
+  opener: RefObject<HTMLButtonElement | null>;
+  title: string;
+  visible: boolean;
+  activate: () => void;
+}) {
+  const dismiss = useDismissFileActions();
+  return (
+    <button
+      ref={opener}
+      type="button"
+      className={editorAction}
+      title={title}
+      aria-label={title}
+      aria-expanded={visible}
+      onClick={() => {
+        dismiss?.();
+        activate();
+      }}
+    >
+      <span data-file-action-abbreviation className="@min-[700px]:hidden">
+        Spring Bean
+      </span>
+      <span data-file-action-label className="hidden @min-[700px]:inline">
+        {title}
+      </span>
+    </button>
+  );
+}
+
 function matchLabel(match: Exclude<Candidate["matchedBy"], "type">) {
   switch (match) {
     case "qualifier":
@@ -359,13 +401,13 @@ function message(kind: Result["kind"]) {
       );
     case "no-injection":
       return tr(
-        "@Autowired フィールドか Spring のコンストラクター引数にカーソルを置いて再検索してください。",
-        "Place the cursor on an @Autowired field or a Spring constructor parameter and search again.",
+        "@Autowired フィールド、Spring のコンストラクター引数、または @PreAuthorize・@PostAuthorize の @bean 名にカーソルを置いて再検索してください。",
+        "Place the cursor on an @Autowired field, a Spring constructor parameter, or an @bean name in @PreAuthorize or @PostAuthorize and search again.",
       );
     case "unresolved":
       return tr(
-        "注入点の型や注釈を Java ソースから確定できませんでした。",
-        "Could not resolve the injection type or annotations from Java source.",
+        "検索範囲の Java ソースから型や注釈を確定できませんでした。",
+        "Could not resolve types or annotations in the Java sources being searched.",
       );
     case "unsupported":
       return tr(

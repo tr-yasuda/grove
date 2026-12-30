@@ -206,7 +206,7 @@ test(
         if (screenshots)
           await page.screenshot({ path: `${screenshots}-ja.png` });
         await panel.getByRole("button", { name: "下書きをコピー" }).click();
-        const status = panel.getByRole("status");
+        const status = panel.getByRole("status").filter({ hasText: /\S/ });
         await status.waitFor();
         const modifier = process.platform === "darwin" ? "Meta" : "Control";
         if ((await status.innerText()).includes("選択"))

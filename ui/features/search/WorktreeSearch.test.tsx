@@ -876,8 +876,8 @@ it("書き込みできないセッションでも履歴と退避内容を読め�
   );
 });
 
-it("現在のファイルを読めず退避をコピーできないときは全文をファイルとして保存できる", async () => {
-  const before = "単価 = OLD_RATE;\n".repeat(1000);
+it("現行ファイルを読めない場合に退避した全文を選択し、元の改行と BOM で保存する", async () => {
+  const before = "\ufeff" + "単価 = OLD_RATE;\r\n".repeat(1000);
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn().mockRejectedValue(Error("権限なし")) },
   });
@@ -902,8 +902,26 @@ it("現在のファイルを読めず退避をコピーできないときは全�
   expect(
     await screen.findByText("現在のファイルを読み込めません。"),
   ).toBeTruthy();
+  const excerpt = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /^置換前$/,
+  }).value;
+  expect(button("退避ファイルを保存")).toBeTruthy();
   click("置換前の全文をコピー");
-  expect(await screen.findByText("コピーできませんでした。")).toBeTruthy();
+  expect(await screen.findByText(/置換前の全文を選択しました/)).toBeTruthy();
+  const full = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "置換前の全文",
+  });
+  expect(document.activeElement).toBe(full);
+  expect(full.value.slice(full.selectionStart, full.selectionEnd)).toBe(
+    "\ufeff" + "単価 = OLD_RATE;\n".repeat(1000),
+  );
+  click("比較の抜粋に戻る");
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /^置換前$/,
+    }).value,
+  ).toBe(excerpt);
+  expect(screen.queryByText(/置換前の全文を選択しました/)).toBeNull();
   vi.useFakeTimers();
   try {
     click("退避ファイルを保存");

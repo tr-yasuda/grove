@@ -62,7 +62,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.java.ide                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee                           | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.app.servers.integration   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.javaee.el                        | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.javaee.el                        | 中核・部分対応 | [Facelets から Java の読み書き先へ移動](java.md)     |
 | com.intellij.javaee.extensions                | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.javaee.jakarta.data              | 中核・部分対応 | [@Find の引数からフィールドへ移動](java.md)          |
 | com.intellij.javaee.jpa                       | 中核・部分対応 | Java と XML の JPA 宣言を一覧から開く                |
@@ -114,7 +114,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.spring.messaging                 | 中核・部分対応 | Kafka の送信元と受信候補をトピック名で照合           |
 | com.intellij.spring.modulith                  | 中核・部分対応 | [境界](spring-modulith.md)・[依存](editor.md)        |
 | com.intellij.spring.mvc                       | 中核・部分対応 | Java のマッピング候補から HTTP 下書きを作成          |
-| com.intellij.spring.security                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.spring.security                  | 中核・部分対応 | [SpEL の Bean 名から宣言を開く](java.md)             |
 | com.intellij.srmi.ijs                         | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.structuralSearch                 | 中核・部分対応 | [Java](java.md)・[Kotlin](kotlin.md)・JS/TS 構文検索 |
 | com.intellij.structureView                    | 中核・部分対応 | ファイル構造から移動、JS・TS の階層表示              |
