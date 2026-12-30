@@ -23,6 +23,42 @@ import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
 const models = {
+  StagedCommitLauncher: {
+    distinct: 97,
+    generated: 305,
+    depth: 12,
+    faults: {
+      withoutPermit: "NoUpdateAfterAcknowledgement",
+      earlyPermit: "NoUpdateAfterAcknowledgement",
+      ignoreLock: "NoUpdateAfterAcknowledgement",
+    },
+  },
+  StagedCommitRecovery: {
+    distinct: 132,
+    generated: 538,
+    depth: 16,
+    faults: {
+      earlyLaunch: "RecordBeforeGit",
+      forgetReceipt: "RetainUntilAcknowledged",
+      foreignAck: "ExactAcknowledgement",
+      unknownAck: "ExactAcknowledgement",
+      activeAck: "ExactAcknowledgement",
+      ignoreRecovery: "PendingBlocksPreview",
+    },
+  },
+  StagedCommit: {
+    distinct: 82,
+    generated: 336,
+    depth: 9,
+    faults: {
+      wrongRequest: "OnlyConfirmedSnapshot",
+      uncheckedIndex: "OnlyConfirmedSnapshot",
+      uncheckedRef: "OnlyConfirmedSnapshot",
+      uncheckedCandidate: "OnlyConfirmedSnapshot",
+      replay: "NoDoubleCommit",
+      assumedSuccess: "SuccessRequiresRefUpdate",
+    },
+  },
   GitHubDelivery: {
     distinct: 169,
     generated: 426,
@@ -213,6 +249,10 @@ const models = {
 async function verify(model: keyof typeof models) {
   const spec = `specs/${model}.qnt`;
   const profile = models[model];
+  const checksStagedCommitOutcomes =
+    model === "StagedCommit" ||
+    model === "StagedCommitRecovery" ||
+    model === "StagedCommitLauncher";
   typecheckQuint(spec);
   const checks = Object.entries(profile.faults);
   // REPL の数値・真偽値・文字列のリストだけを JSON として受け取る。
@@ -236,6 +276,7 @@ async function verify(model: keyof typeof models) {
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Permissions" ? ["replyCases"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
+    ...(checksStagedCommitOutcomes ? ["reachableOutcomes(normal.seen)"] : []),
     ...(model === "AnswerOwnership"
       ? ["reachable(normal.seen)", "replayCases"]
       : []),
@@ -275,6 +316,12 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
+  if (checksStagedCommitOutcomes)
+    assert.equal(
+      result.shift(),
+      "true",
+      `${model} の必要な結果に到達できません`,
+    );
   if (model === "LanguageServer" || model === "JavaProjectBuild")
     assert.equal(
       result.shift(),

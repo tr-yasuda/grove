@@ -4,6 +4,7 @@ import { pipeline } from "node:stream/promises";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { utf8 } from "./validation.ts";
+import { runCommitProcess } from "./commitProcess.ts";
 
 const exec = promisify(execFile);
 // Large listings and diffs can exceed the editor's single-file bound.
@@ -32,9 +33,20 @@ export async function git(
   input?: string | Buffer,
   signal?: AbortSignal,
   localOnly = false,
+  launcher?: string,
 ) {
   signal?.throwIfAborted();
-  const request = exec("git", ["--literal-pathspecs", ...args], {
+  const gitArguments = ["--literal-pathspecs", ...args];
+  if (launcher)
+    return runCommitProcess(
+      launcher,
+      gitArguments,
+      cwd,
+      gitEnvironment(index, localOnly),
+      input,
+      GIT_TIMEOUT_MS,
+    );
+  const request = exec("git", gitArguments, {
     cwd,
     env: gitEnvironment(index, localOnly),
     encoding: "buffer",

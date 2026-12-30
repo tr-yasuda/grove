@@ -772,6 +772,20 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     cancelFlywayMigrationReview: [sessionId, "not-a-request"],
     gitStagedChanges: [sessionId, "not-a-request"],
+    gitStagedCommitRecovery: [""],
+    gitStagedCommitAcknowledge: [
+      sessionId,
+      "1c194bd2-b964-4007-a524-1d3c84cae611",
+      "auto",
+    ],
+    gitStagedCommitRecoveryReady: [""],
+    gitStagedCommitPreview: [sessionId, "not-a-request", "料金変更"],
+    gitStagedCommit: [
+      sessionId,
+      "1c194bd2-b964-4007-a524-1d3c84cae611",
+      "not-a-request",
+      "料金変更",
+    ],
     gitStagedFile: [
       sessionId,
       "1c194bd2-b964-4007-a524-1d3c84cae611",

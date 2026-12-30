@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ImpactPanel } from "./ImpactPanel.tsx";
 import { PartialChanges } from "./PartialChanges.tsx";
 import { WorkingConflicts } from "./WorkingConflicts.tsx";
@@ -10,6 +11,10 @@ import {
 import { SpringModulithReview } from "./SpringModulithReview.tsx";
 import { KustomizeReview } from "./KustomizeReview.tsx";
 import { StagedReview } from "./StagedReview.tsx";
+import {
+  emptyStagedCommitDraft,
+  type StagedCommitDraft,
+} from "./StagedCommitDialog.tsx";
 import type { Point } from "../../../src/store.ts";
 import { nearbyFiles } from "../settings/keyboard.ts";
 import { clock } from "../../shared/common.tsx";
@@ -41,6 +46,7 @@ type Props = {
   base?: string;
   worktree?: string;
   stagedChangesDiffer?: boolean;
+  refreshAfterCommit?: () => void;
   split: boolean;
   divide: (split: boolean) => void;
   old: string;
@@ -64,6 +70,7 @@ export function ReviewToolbar({
   base,
   worktree,
   stagedChangesDiffer,
+  refreshAfterCommit,
   split,
   divide,
   old,
@@ -76,6 +83,9 @@ export function ReviewToolbar({
   browseNearby,
   openLiquibaseLocation,
 }: Props) {
+  const [commitDrafts, setCommitDrafts] = useState(
+    new Map<string, StagedCommitDraft>(),
+  );
   const fromRevision = old || base,
     toRevision = target || worktree;
   // A note may reference a branch tip from an earlier app run.
@@ -125,7 +135,20 @@ export function ReviewToolbar({
         <div className="push" />
         {children}
         {!editing && session && (
-          <StagedReview key={`staged:${session}`} session={session} />
+          <StagedReview
+            key={`staged:${session}`}
+            session={session}
+            draft={commitDrafts.get(session) ?? emptyStagedCommitDraft}
+            saveDraft={(draft) =>
+              setCommitDrafts((previous) => {
+                const next = new Map(previous);
+                if (draft === emptyStagedCommitDraft) next.delete(session);
+                else next.set(session, draft);
+                return next;
+              })
+            }
+            refreshWorkspace={refreshAfterCommit}
+          />
         )}
         {session && <GitStash key={`stash:${session}`} session={session} />}
         {conflictResolution && (
