@@ -109,6 +109,7 @@ import type {
   FlywayReviewRequest,
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
+import { springPointcutNavigation } from "../java/springPointcuts/navigation.ts";
 import { springBeanNavigation } from "../java/springBeans/navigation.ts";
 import { MarkupInspections } from "../java/markupInspections.ts";
 import { resolveFaceletsReferences } from "../java/facelets/references.ts";
@@ -198,6 +199,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const servlet = servletNavigation(store, queuedRead);
   const springBeans = springBeanNavigation(store);
   const facelets = new MarkupInspections(store, resolveFaceletsReferences);
+  const springPointcuts = springPointcutNavigation(store);
   const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
@@ -237,6 +239,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   function cancelEditorScans() {
     servlet.cancelAll();
     springBeans.cancelAll();
+    springPointcuts.cancelAll();
     javaHierarchy.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
@@ -255,6 +258,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ...pendingEditorScans,
       servlet.shutdown(),
       springBeans.shutdown(),
+      springPointcuts.shutdown(),
       javaHierarchy.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
@@ -268,6 +272,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const api = {
     diagnose,
     ...springBeans.api,
+    ...springPointcuts.api,
     ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
     faceletsReferences: facelets.inspect,
@@ -573,9 +578,12 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
         const snapshot = location.javaSnapshot;
+        const requiresModuleScope =
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springPointcuts";
         const servletSource = snapshot?.purpose === "servlet";
         if (
-          snapshot?.purpose === "hql" &&
+          requiresModuleScope &&
           (!location.version ||
             !snapshot.directory ||
             snapshot.directory !== mainJavaRoot(snapshot.path) ||
@@ -592,7 +600,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         )
           return undefined;
         const needsActiveSession =
-          snapshot?.purpose === "hql" ||
+          requiresModuleScope ||
           snapshot?.purpose === "springBeans" ||
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
@@ -625,7 +633,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           exactColumn,
         ).catch((error: unknown) => {
           if (
-            (snapshot?.purpose === "hql" ||
+            (requiresModuleScope ||
               snapshot?.purpose === "facelets" ||
               servletSource) &&
             error instanceof Error &&

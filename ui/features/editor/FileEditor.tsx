@@ -19,6 +19,7 @@ import {
   editor,
   KeyCode,
   KeyMod,
+  Selection,
   Uri,
   type IPosition,
 } from "monaco-editor/editor/editor.api.js";
@@ -79,6 +80,7 @@ import {
 } from "./JavaCodePatternPanel.tsx";
 import { useJavaHttpDrafts } from "./JavaHttpDrafts.tsx";
 import { useKtorHttpDrafts } from "./KtorHttpDrafts.tsx";
+import { useSpringPointcutDeclaration } from "./SpringPointcutDeclaration.tsx";
 import { useSpringBeanCandidates } from "./SpringBeanCandidates.tsx";
 import { useJavaHierarchy } from "./JavaHierarchy.tsx";
 import { useSpringKafkaTopics } from "./SpringKafkaTopics.tsx";
@@ -154,7 +156,7 @@ export type EditorPoint = { line: number; column: number };
 export type EditorLocation = {
   line: number;
   column?: number;
-  excerpt?: Pick<TextMatch, "before" | "match" | "after">;
+  excerpt?: Pick<TextMatch, "before" | "match" | "after"> & { select?: true };
 };
 
 type VisibleLocationExcerpt = {
@@ -442,6 +444,14 @@ export function FileEditor(props: FileEditorProps) {
     props.openLocation,
   );
   const springBeans = useSpringBeanCandidates(
+    props.session,
+    path,
+    editable && !checkingDraft && !busy,
+    dirty ? undefined : after,
+    editing,
+    props.openLocation,
+  );
+  const springPointcut = useSpringPointcutDeclaration(
     props.session,
     path,
     editable && !checkingDraft && !busy,
@@ -1059,7 +1069,23 @@ export function FileEditor(props: FileEditorProps) {
       } else {
         showExcerpt(undefined);
       }
-      pane.setPosition(position);
+      const excerpt = destination.excerpt;
+      const selectedName =
+        excerpt?.select &&
+        !hidden &&
+        model
+          .getLineContent(position.lineNumber)
+          .startsWith(excerpt.match, offset);
+      if (selectedName)
+        pane.setSelection(
+          new Selection(
+            position.lineNumber,
+            position.column + excerpt.match.length,
+            position.lineNumber,
+            position.column,
+          ),
+        );
+      else pane.setPosition(position);
       if (host.current?.ariaBusy === "true") draftStatus.current?.focus();
       else pane.focus();
       const frame = requestAnimationFrame(() => {
@@ -1419,6 +1445,9 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}
+              </FileAction>
+              <FileAction terms="ポイントカットの宣言を開く Spring AOP Open pointcut declaration">
+                {springPointcut.toolbar}
               </FileAction>
               <FileAction terms="CDI の注入先 CDI injection targets Jakarta Inject Bean Produces">
                 {cdi.toolbar}
@@ -2046,6 +2075,7 @@ export function FileEditor(props: FileEditorProps) {
       {ktorHttpDrafts.panel}
       {javaHierarchy.panel}
       {springBeans.panel}
+      {springPointcut.panel}
       {springKafka.panel}
       {javaCodePatternAvailable && javaCodePatternOpen && !waitingForDraft && (
         <JavaCodePatternPanel

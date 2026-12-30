@@ -522,6 +522,8 @@ const requestSchemas = {
   javaHierarchy: javaSourcePositionRequest,
   cancelJavaHierarchy: z.tuple([sessionId, z.uuid()]),
   springBeanCandidates: javaSourcePositionRequest,
+  springPointcutDeclaration: javaSourcePositionRequest,
+  cancelSpringPointcutDeclaration: z.tuple([sessionId, z.uuid()]),
   cancelSpringBeanCandidates: z.tuple([sessionId, z.uuid()]),
   searchCdiInjection: z.tuple([
     sessionId,
@@ -807,6 +809,7 @@ const requestSchemas = {
                 "kafkaTopics",
                 "cdi",
                 "springBeans",
+                "springPointcuts",
                 "jakartaFind",
                 "hierarchy",
                 "hql",
