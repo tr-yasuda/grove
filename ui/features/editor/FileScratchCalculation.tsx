@@ -47,6 +47,19 @@ export function FileScratchCalculation({
   const [error, setError] = useState("");
   const [changed, setChanged] = useState(false);
   const latest = useRef({ disabled, diskText });
+  const closedTarget = useRef<Target>(undefined);
+
+  useLayoutEffect(() => {
+    const closed = closedTarget.current;
+    if (target || !closed) return;
+    closedTarget.current = undefined;
+    // Until the dialog's cleanup runs, the browser blocks focus outside it.
+    if (
+      editorRef.current === closed.pane &&
+      closed.pane.getModel() === closed.model
+    )
+      closed.pane.focus();
+  }, [editorRef, target]);
 
   const isCurrent = useCallback(
     (snapshot: Target) => {
@@ -177,11 +190,8 @@ export function FileScratchCalculation({
   }
 
   function close() {
+    closedTarget.current = target;
     setTarget(undefined);
-    const pane = editorRef.current;
-    requestAnimationFrame(() => {
-      if (editorRef.current === pane) pane?.focus();
-    });
   }
 
   return (

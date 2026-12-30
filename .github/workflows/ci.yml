@@ -21,30 +21,37 @@ jobs:
           fail-on-severity: high
           fail-on-scopes: runtime, development, unknown
           comment-summary-in-pr: never
-  test-quality:
+  coverage:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &quality-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &quality-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
           package-manager-cache: false
-      - name: Verify workflow and package manager pins before bootstrap
+      - &quality-pins
+        name: Verify workflow and package manager pins before bootstrap
         run: node scripts/supply-chain.ts
-      - name: Enable the digest-pinned pnpm
+      - &quality-pnpm
+        name: Enable the digest-pinned pnpm
         run: |
           corepack enable pnpm
           corepack install
           pnpm --version
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm run check:deps
-      - name: Rebuild the approved PTY binding with local headers
+      - &quality-install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - &quality-dependencies
+        run: pnpm run check:deps
+      - &quality-pty
+        name: Rebuild the approved PTY binding with local headers
         env:
           pnpm_config_offline: "true"
         run: |
@@ -52,12 +59,33 @@ jobs:
           export npm_config_nodedir
           test -f "$npm_config_nodedir/include/node/node.h"
           pnpm rebuild node-pty
-      - name: Use the runner's JDK and browser
+      - &quality-runtime
+        name: Use the runner's JDK and browser
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           echo "CHROMIUM_CHANNEL=chrome" >> "$GITHUB_ENV"
       - run: pnpm run test:coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: test-coverage
+          path: coverage/
+          if-no-files-found: error
+  mutation:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - *quality-checkout
+      - *quality-node
+      - *quality-pins
+      - *quality-pnpm
+      - *quality-install
+      - *quality-dependencies
+      - *quality-pty
+      - *quality-runtime
       - run: pnpm run test:mutation
         timeout-minutes: 10
       - name: 変異ごとの判定を集計する
@@ -67,11 +95,20 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && !cancelled()
         with:
-          name: test-quality
-          path: |
-            coverage/
-            reports/mutation/
+          name: test-mutation
+          path: reports/mutation/
           if-no-files-found: error
+  test-quality:
+    needs: [coverage, mutation]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: カバレッジ計測と変異試験の両方が成功したことを確認する
+        env:
+          COVERAGE: ${{ needs.coverage.result }}
+          MUTATION: ${{ needs.mutation.result }}
+        run: test "$COVERAGE" = success && test "$MUTATION" = success
   journeys:
     runs-on: ubuntu-24.04
     permissions:
@@ -111,9 +148,15 @@ jobs:
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
           echo "CHROMIUM_CHANNEL=chrome" >> "$GITHUB_ENV"
       - run: pnpm run build
-      - run: pnpm run "e2e:$BROWSER_SUITE"
+      - name: ブラウザー試験を実行する
         env:
           GROVE_LCOV_VITEST_PROJECT: ${{ github.workspace }}
+        run: |
+          case "$BROWSER_SUITE" in
+            journeys) pnpm run e2e:journeys ;;
+            files) node --test --test-concurrency=1 --test-shard="${FILES_SHARD:?}" "test/*.e2e.ts" ;;
+            *) exit 1 ;;
+          esac
       - name: Gradle 8.14.4 でタスク実行、依存関係の表示、テストデバッグを確認する
         if: env.BROWSER_SUITE == 'journeys'
         shell: bash
@@ -125,14 +168,35 @@ jobs:
           unzip -q "$gradle_dir/gradle.zip" -d "$gradle_dir"
           export GROVE_TEST_GRADLE="$gradle_dir/gradle-8.14.4/bin/gradle"
           pnpm run test:gradle
-  files:
+  files-1:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 25
     env:
       BROWSER_SUITE: files
+      FILES_SHARD: 1/2
     steps: *browser-steps
+  files-2:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    env:
+      BROWSER_SUITE: files
+      FILES_SHARD: 2/2
+    steps: *browser-steps
+  files:
+    needs: [files-1, files-2]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: ファイル別のブラウザー試験が両方とも成功したことを確認する
+        env:
+          FIRST: ${{ needs.files-1.result }}
+          SECOND: ${{ needs.files-2.result }}
+        run: test "$FIRST" = success && test "$SECOND" = success
   e2e:
     needs: [journeys, files]
     if: always()

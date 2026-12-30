@@ -1028,6 +1028,23 @@ const requestSchemas = {
     checkoutPath.nullable(),
     z.uuid(),
   ]),
+  gitCommitHistorySearch: z.tuple([
+    sessionId,
+    z.strictObject({
+      tip: gitRevision,
+      path: checkoutPath.nullable(),
+      query: z.string(),
+      author: z.string(),
+    }),
+    z
+      .strictObject({
+        position: z.int().positive(),
+        boundary: gitRevision,
+        prefix: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .nullable(),
+    z.uuid(),
+  ]),
   gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitCommitHistoryFile: z.tuple([
     sessionId,

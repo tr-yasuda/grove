@@ -123,6 +123,7 @@ function setup(
               date: "2026-12-30T18:02:00Z",
               subject: "料金を変更",
               author: "Grove Test",
+              authorEmail: "grove-test@example.org",
             },
           ],
         };
@@ -255,6 +256,42 @@ it("一覧全体と実際のメッセージを明示的に確認した場合だ�
     "session",
     request,
     "result",
+  );
+});
+
+it("件名が空白かメッセージが 64 KiB を超えると確認できず、上限ちょうどの UTF-8 メッセージは確認できる", async () => {
+  const { invoke, user } = setup();
+  const { dialog } = await prepare(user);
+  const subject = dialog.getByRole("textbox", { name: "件名" });
+  const body = dialog.getByRole("textbox", { name: "本文（任意）" });
+  const review = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "コミット内容を確認",
+  });
+
+  await user.type(body, "本文だけではコミットしない");
+  await user.type(subject, "   ");
+  expect(review.disabled).toBe(true);
+  await user.clear(subject);
+  await user.type(subject, "題");
+  const withinLimit = "あ".repeat(21_843) + "ab";
+  fireEvent.change(body, { target: { value: withinLimit + "c" } });
+  expect(review.disabled).toBe(true);
+  expect(dialog.getByRole("alert").textContent).toContain("64 KiB");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "gitStagedCommitPreview",
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+
+  fireEvent.change(body, { target: { value: withinLimit } });
+  await user.click(review);
+  await dialog.findByRole("button", { name: "ローカルにコミット" });
+  expect(invoke).toHaveBeenCalledWith(
+    "gitStagedCommitPreview",
+    "session",
+    expect.any(String),
+    "題\n\n" + withinLimit,
   );
 });
 
@@ -771,6 +808,72 @@ it("履歴を読み込んだあとに復旧記録の解除を拒否された場�
     invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
   ).toHaveLength(1);
 });
+
+it.each([true, false])(
+  "解除の応答を失った場合は、記録が消えたことと Git の終了を確認してから戻る（終了 %s）",
+  async (gitFinished) => {
+    const ready = vi.fn(async () => gitFinished).mockResolvedValueOnce(true);
+    const { invoke, user } = setup(
+      async () => ({ status: "unknown", reason: "unconfirmed" }),
+      undefined,
+      undefined,
+      ready,
+    );
+    const reply = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (method, ...args) => {
+      const response = await reply(method, ...args);
+      if (method === "gitStagedCommitAcknowledge" && response === true)
+        throw Error("Acknowledgement response lost");
+      return response;
+    });
+
+    const { dialog, staged } = await prepare(user);
+    await user.type(
+      dialog.getByRole("textbox", { name: "件名" }),
+      "料金を変更",
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "コミット内容を確認" }),
+    );
+    await user.click(
+      await dialog.findByRole("button", { name: "ローカルにコミット" }),
+    );
+    await user.click(
+      await dialog.findByRole("button", { name: "コミット履歴を開く" }),
+    );
+    const history = within(
+      await screen.findByRole("dialog", { name: "コミット履歴" }),
+    );
+    expect(await history.findByText(commit)).toBeDefined();
+    await user.click(
+      within(history.getByRole("banner")).getByRole("button", {
+        name: "閉じる",
+      }),
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "履歴を確認したので一覧を更新" }),
+    );
+
+    const next = gitFinished
+      ? await staged.findByRole("button", { name: "コミットを準備" })
+      : await dialog.findByText(/Git の処理が終わったことを確認できません/);
+    expect(next).toBeDefined();
+    expect(
+      staged.queryByRole("button", { name: "コミットを準備" }) !== null,
+    ).toBe(gitFinished);
+    expect(
+      screen.queryByRole("button", { name: "履歴を確認したので一覧を更新" }),
+    ).toBeNull();
+    if (gitFinished) await user.click(next);
+    const field = screen.queryByRole<HTMLInputElement>("textbox", {
+      name: "件名",
+    });
+    expect(field?.value).toBe(gitFinished ? "料金を変更" : undefined);
+    expect(
+      invoke.mock.calls.filter(([method]) => method === "gitStagedCommit"),
+    ).toHaveLength(1);
+  },
+);
 
 it("フックが対象ブランチの名前を変えた場合は現在の HEAD の履歴を見て復旧記録を解除できる", async () => {
   const { invoke, user } = setup(

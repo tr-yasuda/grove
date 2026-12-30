@@ -371,3 +371,287 @@ test(
     }
   },
 );
+
+test(
+  "ローカル履歴全体を絞り込み、次の結果を追加して古い版の差分を確認する",
+  { timeout: 60_000 },
+  async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "grove-commit-search-browser-"));
+    const repository = join(scratch, "repo");
+    const screenshots = process.env.GROVE_GIT_LOG_SCREENSHOTS;
+    process.env.ADE_WORKTREES = join(scratch, "trees");
+    const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+    try {
+      mkdirSync(repository);
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim();
+      const path = "rates.txt";
+      git("init", "-qb", "main", "--template=", "--object-format=sha256");
+      const historyCount = 155;
+      const fixture = Array.from({ length: historyCount }, (_, index) => {
+        const email =
+          index === 0
+            ? "former+rates@example.org"
+            : "current+rates@example.org";
+        const date = 1_700_000_000 + index;
+        const subject =
+          index === 0 ? "Original rate sheet" : `Rate review ${index}`;
+        const body = `rates ${index}\n`;
+        return [
+          "commit refs/heads/main",
+          `author Aoi <${email}> ${date} +0000`,
+          `committer Fixture <fixture@example.org> ${date} +0000`,
+          `data ${Buffer.byteLength(subject)}`,
+          subject,
+          `M 100644 inline ${path}`,
+          `data ${Buffer.byteLength(body)}`,
+          body,
+        ].join("\n");
+      }).join("\n");
+      execFileSync("git", ["fast-import", "--quiet"], {
+        cwd: repository,
+        input: fixture,
+      });
+      git("restore", "--source=HEAD", "--staged", "--worktree", "--", path);
+      const tip = git("rev-parse", "HEAD");
+      const root = git("rev-list", "--max-parents=0", "HEAD");
+      const session = await service.api.create(repository, "料金の履歴を調査");
+      const browser = await launchChromium();
+      try {
+        const handlers = {
+          ...service.api,
+          flushDraftStorage: () => {},
+          reloadRenderer: async () => {},
+          setDialogLanguage: () => {},
+          pluginCatalog: async () => "",
+          choose: async () => undefined,
+          terminal: async () => {},
+          input: () => {},
+          terminalDrained: () => {},
+        };
+        for (const locale of ["ja", "en"] as const) {
+          const japanese = locale === "ja";
+          const label = (ja: string, en: string) => (japanese ? ja : en);
+          const page = await browser.newPage({
+            viewport: { width: japanese ? 560 : 480, height: 720 },
+          });
+          page.setDefaultTimeout(operationTimeoutMs);
+          const releaseFirstSearch = deferred<void>();
+          let holdFirstSearch = true;
+          await page.exposeFunction(
+            "invoke",
+            async (method: string, ...args: unknown[]) => {
+              const hold =
+                method === "gitCommitHistorySearch" && holdFirstSearch;
+              if (hold) holdFirstSearch = false;
+              const result = await dispatchDesktopRequest(
+                handlers,
+                method,
+                args,
+              );
+              if (hold) await releaseFirstSearch.promise;
+              return result;
+            },
+          );
+          await page.addInitScript(
+            ({ id, path, locale }) => {
+              localStorage.setItem("current", JSON.stringify(id));
+              localStorage.setItem("grove.locale", locale);
+              localStorage.setItem("selected", JSON.stringify(path));
+              if (locale === "en") localStorage.setItem("editing", "true");
+              window.grove = { invoke: window.invoke, on: () => () => {} };
+            },
+            { id: session.id, path, locale },
+          );
+          await page.goto(new URL("../dist/index.html", import.meta.url).href);
+          const opener = label("Git のコミットを比較", "File history");
+          if (!japanese)
+            await page.locator('.gc-file-host[aria-busy="false"]').waitFor();
+          await page.getByRole("button", { name: opener, exact: true }).click();
+          const historyName = label("コミット履歴", "Commit history");
+          await page
+            .getByRole("dialog", { name: opener, exact: true })
+            .getByRole("button", { name: historyName, exact: true })
+            .click();
+          const history = page.getByRole("dialog", {
+            name: historyName,
+            exact: true,
+          });
+          const start = history.getByRole("combobox", {
+            name: label("履歴の起点", "History starting point"),
+          });
+          await start
+            .locator('option[value="refs/heads/main"]')
+            .waitFor({ state: "attached" });
+          await start.selectOption("refs/heads/main");
+          await history
+            .getByRole("button", {
+              name: label("履歴を読み込む", "Load history"),
+            })
+            .click();
+          await history.getByText(tip, { exact: true }).waitFor();
+          git("update-ref", "refs/heads/main", root, tip);
+
+          const initialQuery = history.getByRole("textbox", {
+            name: label("表示中のコミットを検索", "Search displayed commits"),
+          });
+          const author = history.getByRole("textbox", {
+            name: label(
+              "著者名またはメールで絞り込む",
+              "Filter by author name or email",
+            ),
+          });
+          const chosen = history.getByRole("button", {
+            name: /Original rate sheet/,
+          });
+          const list = history.getByRole("list");
+          assert.equal(await list.getByRole("listitem").count(), 150);
+          await initialQuery.fill("Original rate  Aoi");
+          await author.fill("FORMER+rates@");
+          assert.equal(await chosen.count(), 0);
+          const searchFull = history.getByRole("button", {
+            name: label("履歴全体を検索", "Search full history"),
+          });
+          try {
+            await author.press("Enter");
+            const stop = history.getByRole("button", {
+              name: label("検索を中止", "Stop search"),
+            });
+            await stop.waitFor();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+            assert.equal(
+              await stop.evaluate(
+                (button) => button === document.activeElement,
+              ),
+              true,
+            );
+          } finally {
+            releaseFirstSearch.resolve();
+          }
+          await chosen.waitFor();
+          assert.equal(
+            await searchFull.evaluate(
+              (button) => button === document.activeElement,
+            ),
+            true,
+          );
+          assert.match(await chosen.innerText(), /former\+rates@example\.org/);
+          assert.equal(await list.getByRole("listitem").count(), 1);
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, `git-log-full-${locale}.png`),
+            });
+
+          await chosen.press("Enter");
+          await history.getByText(root, { exact: true }).waitFor();
+          await history
+            .locator(".modified .view-line")
+            .getByText("rates 0")
+            .waitFor();
+          await history
+            .getByRole("button", {
+              name: label("履歴に戻る", "Back to history"),
+            })
+            .click();
+          assert.equal(
+            await chosen.evaluate((entry) => entry === document.activeElement),
+            true,
+          );
+          assert.equal(await author.inputValue(), "FORMER+rates@");
+
+          const query = history.getByRole("textbox", {
+            name: label("コミットを検索", "Search commits"),
+          });
+          await query.fill("rate Aoi");
+          await author.clear();
+          await history
+            .getByRole("button", {
+              name: label("履歴全体を検索", "Search full history"),
+            })
+            .click();
+          const more = history.getByRole("button", {
+            name: label("次の150件を表示", "Show the next 150 commits"),
+          });
+          await more.waitFor();
+          assert.equal(await list.getByRole("listitem").count(), 150);
+          assert.equal(await chosen.count(), 0);
+          await more.press("Enter");
+          await chosen.waitFor({ state: "attached" });
+          assert.equal(await list.getByRole("listitem").count(), historyCount);
+          assert.equal(await more.count(), 0);
+          assert.equal(
+            await history
+              .locator("section.dialog")
+              .evaluate(
+                (panel) =>
+                  panel.scrollWidth <= panel.clientWidth &&
+                  panel.scrollHeight <= panel.clientHeight,
+              ),
+            true,
+          );
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, `git-log-more-${locale}.png`),
+            });
+          await chosen.click();
+          await history
+            .locator(".modified .view-line")
+            .getByText("rates 0")
+            .waitFor();
+          await history
+            .getByRole("button", {
+              name: label("履歴に戻る", "Back to history"),
+            })
+            .click();
+          const longQuery = Array.from({ length: 500 }, () => "rate").join(" ");
+          await query.fill(longQuery);
+          await author.fill("AOI");
+          await history
+            .getByRole("button", {
+              name: label("履歴全体を検索", "Search full history"),
+            })
+            .click();
+          await history
+            .getByText(longQuery, { exact: true })
+            .waitFor({ state: "attached" });
+          assert.equal(
+            await list.evaluate((node) => node.clientHeight > 0),
+            true,
+          );
+          assert.equal(await list.evaluate((node) => node.scrollTop), 0);
+          assert.equal(await query.inputValue(), longQuery);
+          assert.equal(await author.inputValue(), "AOI");
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, `git-log-long-${locale}.png`),
+            });
+          if (japanese) {
+            await page.setViewportSize({ width: 1020, height: 660 });
+            assert.equal(
+              await list.evaluate((node) => node.clientHeight > 0),
+              true,
+            );
+            if (screenshots)
+              await page.screenshot({
+                path: join(screenshots, "git-log-long-wide-ja.png"),
+              });
+          }
+          await list.getByRole("button", { name: /Rate review 154/ }).click();
+          await history
+            .locator(".modified .view-line")
+            .getByText("rates 154")
+            .waitFor();
+          git("update-ref", "refs/heads/main", tip, root);
+          await page.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await service.shutdown();
+      service.store.db.close();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
