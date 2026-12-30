@@ -24,6 +24,7 @@ export type JavaSourceSnapshot = {
     | "kafkaTopics"
     | "cdi"
     | "springBeans"
+    | "springPointcuts"
     | "jakartaFind"
     | "hql"
     | "hierarchy";
@@ -235,7 +236,10 @@ export async function verifyJavaSourceSnapshot(
   { path, directory, version, purpose }: JavaSourceSnapshot,
   session: string,
 ) {
-  const recheckScope = purpose === "hql" || purpose === "hierarchy";
+  const recheckScope =
+    purpose === "hql" ||
+    purpose === "hierarchy" ||
+    purpose === "springPointcuts";
   const sessionBound = purpose === "springBeans" || recheckScope;
   if (recheckScope && (!directory || directory !== mainJavaRoot(path)))
     return false;

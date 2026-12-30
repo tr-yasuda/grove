@@ -30,7 +30,7 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij                                  | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.LineProfiler                     | 中核・部分対応 | [JFR の行別実行サンプル](jfr.md)                     |
 | com.intellij.air                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.aop                              | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.aop                              | 中核・部分対応 | [名前付きポイントカットの宣言を開く](java.md)        |
 | com.intellij.beanValidation                   | 中核・部分対応 | Java の標準制約の引数を検査                          |
 | com.intellij.bookmarks                        | 中核・部分対応 | ファイルと行の登録、名前付きの行への移動             |
 | com.intellij.browserControl                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

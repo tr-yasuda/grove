@@ -102,6 +102,7 @@ import type {
   FlywayReviewRequest,
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
+import { springPointcutNavigation } from "../java/springPointcuts/navigation.ts";
 import { springBeanNavigation } from "../java/springBeans/navigation.ts";
 import { liquibaseReview } from "../liquibase/review.ts";
 import { springModulithReview } from "../modulith/review.ts";
@@ -186,6 +187,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const springBeans = springBeanNavigation(store);
+  const springPointcuts = springPointcutNavigation(store);
   const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
@@ -224,6 +226,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   }
   function cancelEditorScans() {
     springBeans.cancelAll();
+    springPointcuts.cancelAll();
     javaHierarchy.cancelAll();
     liquibase.cancelAll();
     kustomize.cancelAll();
@@ -240,6 +243,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     await Promise.allSettled([
       ...pendingEditorScans,
       springBeans.shutdown(),
+      springPointcuts.shutdown(),
       javaHierarchy.shutdown(),
       kustomize.shutdown(),
       liquibase.shutdown(),
@@ -252,6 +256,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
   const api = {
     diagnose,
     ...springBeans.api,
+    ...springPointcuts.api,
     ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
     cancelCdiInjection: cdi.cancelCdiInjection,
@@ -541,8 +546,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
         const snapshot = location.javaSnapshot;
+        const requiresModuleScope =
+          snapshot?.purpose === "hql" ||
+          snapshot?.purpose === "springPointcuts";
         if (
-          snapshot?.purpose === "hql" &&
+          requiresModuleScope &&
           (!location.version ||
             !snapshot.directory ||
             snapshot.directory !== mainJavaRoot(snapshot.path) ||
@@ -550,7 +558,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         )
           return undefined;
         const needsActiveSession =
-          snapshot?.purpose === "hql" ||
+          requiresModuleScope ||
           snapshot?.purpose === "springBeans" ||
           snapshot?.purpose === "hierarchy";
         if (needsActiveSession && store.get(location.session).archived)
@@ -566,7 +574,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           exactColumn,
         ).catch((error: unknown) => {
           if (
-            snapshot?.purpose === "hql" &&
+            requiresModuleScope &&
             error instanceof Error &&
             "code" in error &&
             error.code === "ENOENT"
