@@ -730,6 +730,15 @@ const requestSchemas = {
         .optional(),
     }),
   ]),
+  jspInclude: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+    z.uuid(),
+  ]),
+  cancelJspInclude: z.tuple([sessionId, z.uuid()]),
   thymeleafFragment: z.tuple([
     sessionId,
     checkoutPath,
@@ -763,6 +772,7 @@ const requestSchemas = {
           .strict()
           .optional(),
         absentPath: checkoutPath.optional(),
+        jspConfigVersion: fileVersion.nullable().optional(),
         fxmlScope: z
           .strictObject({
             controller: z

@@ -122,6 +122,16 @@ Spring Boot の既定の配置に沿って、パスとフラグメント名を�
 
 同名の宣言、タグや `th:ref` によって複数の要素が一致する場合や、Thymeleaf のコメントや HTML の構文修復によって選択される要素が変わりうる場合は、宣言の位置を確定できません。相対パス、名前、宣言の重複を確認してください。参照元を外部で編集した場合は **変更を再読み込み** を押します。移動先が検索後に変わった場合は、表示を閉じて検索し直します。検索が制限時間を超えた場合は **再試行** で元の参照を調べ直します。
 
+## JSP の静的 include からファイルを開く
+
+1. セッションの **ファイル** から、`src/main/webapp` 配下の `.jsp` または `.jspx` を開いて保存します。標準構文では `<%@ include file="../parts/header.jspf" %>`、XML 構文では `<jsp:directive.include file="/WEB-INF/parts/header.html"/>` の `file` の値にカーソルを置きます。
+2. エディターの **JSP のインクルード先を探す** を押します。先頭が `/` のパスは、開いているファイルを含む `src/main/webapp` が起点です。相対パスは記述元のディレクトリーが起点になり、同じ webapp 内なら `../` を使えます。
+3. 表示されたパスを確認して **ファイルを開く** を押すと、ファイルの先頭に移動します。候補にフォーカスがあるときは **Enter** でも開けます。**Esc** を押すとエディターに戻ります。
+
+標準構文では HTML コメント内でも静的 include が処理されるため、候補を表示します。JSP コメント内では表示しません。XML 構文は `http://java.sun.com/JSP/Page` に結び付いた `directive.include` を調べます。XML コメント内の記述、リクエストごとの `jsp:include`、`web.xml` による暗黙の include、独自のコンテキストルートは対象外です。[Jakarta Pages 4.0](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0)
+
+参照元は UTF-8 の通常ファイルで 512 KiB まで、移動先はエディターで開ける UTF-8 の通常ファイルで 8 MiB までです。標準構文の非 ASCII のパスは、UTF-8 BOM、`page-encoding`、`pageEncoding`、`contentType` の charset から、ページの文字コードが UTF-8 と分かるときに開けます。同じ webapp の `WEB-INF/web.xml` を読み、ファイルに適用される `is-xml`、`el-ignored`、`deferred-syntax-allowed-as-literal`、`page-encoding` を使います。同じ優先順位に矛盾する設定がある場合、暗黙の include がある場合、または確認できたタグライブラリーや先行する include によって本文の解釈が変わりうる場合は、移動を止めて理由を表示します。依存ライブラリーからコンテナーが発見する暗黙の TLD マッピングは解決できません。外部 URL、パーセント符号化、リンク、webapp の外に出るパスは開けません。参照元が外部で変わったら **変更を再読み込み** し、移動先が変わるか消えた場合や、`web.xml` が変わった場合は候補を閉じ、パスを確認してから探し直してください。
+
 ## Next.js のファイルルートを開く
 
 1. Next.js を含むセッションを選び、**コマンドパレット**（Ctrl/Cmd+Shift+P）から **Next.js のファイルルートを開く** を選びます。
