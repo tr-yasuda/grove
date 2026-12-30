@@ -597,9 +597,15 @@ paths:
       window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
     );
     assert.equal(readFileSync(backupFile, "utf8"), editedBackup);
+    // macOS paste removes the leading BOM. The selection and the downloaded
+    // bytes above must still preserve it on every platform.
+    const expectedPaste =
+      process.platform === "darwin"
+        ? expectedBackupText.slice(1)
+        : expectedBackupText;
     assert(
-      pastedBackup === expectedBackupText,
-      `貼り付けた退避内容が異なります（期待 ${expectedBackupText.length} 文字、実際 ${pastedBackup.length} 文字、先頭 BOM ${pastedBackup.startsWith("\ufeff")}）。`,
+      pastedBackup === expectedPaste,
+      `貼り付けた退避内容が異なります（期待 ${expectedPaste.length} 文字、実際 ${pastedBackup.length} 文字、先頭 BOM ${pastedBackup.startsWith("\ufeff")}）。`,
     );
     logger.info(
       "Electron で置換前の全文を貼り付け、元の BOM と CRLF を含む退避ファイルを保存する",
