@@ -65,7 +65,7 @@ node --test test/gradle-test-debug.e2e.ts
 
 ## Vitest が実行した範囲
 
-通常と厳格モードのカバレッジ計測では、同時に実行する試験ファイルを2つまでにする。子プロセスを使う試験が重なったときに Node.js と Compose の試験で待機期限を超えたため、並列数を変えるときは `test/` の `java-run.test.ts`、`language-server.test.ts`、`node-run.test.ts`、`compose-services.test.ts` を一緒に実行して全件の成功を確認し、所要時間を比べる。4ファイルに絞ると全体のカバレッジは下限に届かないため、試験の成否は Vitest の Tests 欄で確認する。変異試験を含む CI の test-quality が25分以内に完了することも確認する。
+通常と厳格モードのカバレッジ計測では、同時に実行する試験ファイルを2つまでにする。子プロセスを使う試験が重なったときに Node.js と Compose の試験で待機期限を超えたため、並列数を変えるときは `test/` の `java-run.test.ts`、`language-server.test.ts`、`node-run.test.ts`、`compose-services.test.ts` を一緒に実行して全件の成功を確認し、所要時間を比べる。4ファイルに絞ると全体のカバレッジは下限に届かないため、試験の成否は Vitest の Tests 欄で確認する。CI の `coverage` と `mutation` がそれぞれ25分以内に完了することも確認する。
 
 `pnpm run test:coverage` で `coverage/index.html` と `coverage/lcov.info` を作る。対象は src の ts・cts と ui の ts・tsx で、型宣言と試験自身を除く。未実行のファイルも含む。[対象一覧との照合](../scripts/check-coverage.ts)で、集計から消えたファイルと、実行可能な行があるのに1行も実行されなかったファイルを検出する。V8 の記録を引き継ぐテスト用 Node.js 子プロセスでは、元ファイルに対応付けられるコードも計測する。Electron やブラウザーの別実行の結果は加算しない。
 
@@ -87,7 +87,9 @@ pnpm run test:mutation && node scripts/check-mutation.ts
 2. Timeout は同じ入力で再実行し、無限ループと環境負荷を切り分ける。Killed は意図した結果の違いで失敗したかを確認する。
 3. Survived は利用者が違いを観測できる入力を探す。検索順が入れ替わるなら両候補の順を検査する。同じ結果を返す別の探索方法を区別するために内部の呼び出し回数を固定しない。
 
-CI の test-quality は通常のカバレッジ試験と変異試験のレポートを保存する。対象の欠落、古いソース、ファイルごとの変異数の下限割れ、変異 ID の重複、ファイルごとの Killed の下限割れ、未確認の Survived や Timeout、その他の判定は公開を止める。位置が変わった場合も、変異前後と失敗した試験を照合してから[判定の一覧](../scripts/mutation-targets.ts)を更新する。新しく検出した変異は一覧から外し、そのファイルの Killed の下限を上げる。
+CI はカバレッジ計測と変異試験を同じコミットの別々のランナーで実行する。両方が成功したときだけ `test-quality` が通り、片方でも失敗、中止、スキップになると公開を止める。レポートを手元で読む場合は、同じ実行の成果物 `test-coverage` を `coverage/` に、`test-mutation` を `reports/mutation/` に展開する。
+
+対象の欠落、古いソース、ファイルごとの変異数の下限割れ、変異 ID の重複、ファイルごとの Killed の下限割れ、未確認の Survived や Timeout、その他の判定は公開を止める。位置が変わった場合も、変異前後と失敗した試験を照合してから[判定の一覧](../scripts/mutation-targets.ts)を更新する。新しく検出した変異は一覧から外し、そのファイルの Killed の下限を上げる。
 
 ## 変異が残る理由
 
