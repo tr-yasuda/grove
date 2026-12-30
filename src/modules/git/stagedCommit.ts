@@ -20,6 +20,15 @@ import { revision } from "./validation.ts";
 
 export const MAX_STAGED_COMMIT_MESSAGE_BYTES = 64 * 1024;
 
+// Git expires shared indexes in the worktree's Git directory even with
+// GIT_INDEX_FILE. Hooks can explicitly split the private index again.
+const privateIndexOptions = [
+  "-c",
+  "core.splitIndex=false",
+  "-c",
+  "splitIndex.sharedIndexExpire=never",
+];
+
 function commitMessage(input: string) {
   if (
     !input.trim() ||
@@ -119,7 +128,13 @@ async function stagedTree(cwd: string, index: string) {
   return revision(
     await gitText(
       cwd,
-      ["--no-replace-objects", "-c", "core.fsmonitor=false", "write-tree"],
+      [
+        "--no-replace-objects",
+        ...privateIndexOptions,
+        "-c",
+        "core.fsmonitor=false",
+        "write-tree",
+      ],
       index,
     ),
   );
@@ -181,6 +196,7 @@ export async function commitStagedChanges(
             cwd,
             [
               "--no-replace-objects",
+              ...privateIndexOptions,
               ...configuration,
               "-c",
               "i18n.commitEncoding=UTF-8",

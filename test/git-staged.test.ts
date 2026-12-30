@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -141,6 +142,69 @@ function installCommitHook(
     mode: 0o700,
   });
 }
+
+test.skipIf(!supportsCommitGuard()).for([
+  { action: "Git が一時インデックスを更新するとき", hook: false },
+  { action: "フックが一時インデックスを分割するとき", hook: true },
+])(
+  "実インデックスの共有ファイルを保持する（$action）",
+  async ({ hook }, context) => {
+    const fixture = await commitFixture(context);
+    const {
+      repository,
+      service,
+      session: { id, cwd },
+      invoke,
+      git,
+      index,
+      message,
+    } = fixture;
+    git(repository, "config", "core.splitIndex", "true");
+    git(repository, "config", "splitIndex.maxPercentChange", "0");
+    git(cwd, "update-index", "--split-index");
+    git(repository, "config", "splitIndex.sharedIndexExpire", "now");
+    const sharedIndex = git(
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--shared-index-path",
+    ).trim();
+    const sharedBefore = readFileSync(sharedIndex);
+    const indexBefore = index(cwd);
+    const older = new Date("2000-01-01T00:00:00Z");
+    utimesSync(join(cwd, "rates.txt"), older, older);
+    if (hook)
+      installCommitHook(
+        fixture,
+        "pre-commit",
+        "git -c core.splitIndex=true update-index --split-index --assume-unchanged -- rates.txt",
+      );
+
+    const review = randomUUID();
+    await invoke("gitStagedChanges", id, review);
+    const { request } = await service.api.gitStagedCommitPreview(
+      id,
+      review,
+      message,
+    );
+    expect(readFileSync(sharedIndex)).toEqual(sharedBefore);
+    expect(
+      await invoke("gitStagedCommit", id, review, request, message),
+    ).toMatchObject({
+      status: "committed",
+    });
+    expect(readFileSync(sharedIndex)).toEqual(sharedBefore);
+    expect(index(cwd)).toEqual(indexBefore);
+    expect(git(cwd, "show", ":rates.txt")).toBe("20%\n");
+    expect(git(cwd, "show", "HEAD:rates.txt")).toBe("20%\n");
+    expect(git(repository, "config", "--get", "core.splitIndex")).toBe(
+      "true\n",
+    );
+    expect(
+      git(repository, "config", "--get", "splitIndex.sharedIndexExpire"),
+    ).toBe("now\n");
+  },
+);
 
 function startCommitTestProcess(script: string, ...args: string[]) {
   const child = spawn(
