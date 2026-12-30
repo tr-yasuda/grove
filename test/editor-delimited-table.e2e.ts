@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -16,13 +16,35 @@ const tsvPath = "notes.tsv";
 const mixedPath = "mixed.csv";
 const widePath = "wide.csv";
 const largePath = "large.csv";
+const summaryPath = "distinct.csv";
+const narrowPath = "narrow.csv";
+const scrollingPath = "scrolling.csv";
 const legacyPath = "encoded.csv";
+const commonPrefix = "shared-value-prefix-".repeat(12);
+const shortTable = Array.from({ length: 45 }, (_, row) => {
+  if (row === 0) return "Description,Amount";
+  if (row === 1) return `${commonPrefix}first,001`;
+  if (row === 2) return `${commonPrefix}second,2`;
+  if (row === 44) return `${commonPrefix}last,1`;
+  return `description-${row},${row + 1}`;
+}).join("\n");
+const scrollTable = Array.from({ length: 1_050 }, (_, row) =>
+  Array.from({ length: 10 }, (_, column) => {
+    if (row === 1_000 && (column === 2 || column === 9)) return "match";
+    if (column < 5) return "1";
+    return `Long text to fill column ${column + 1}`;
+  }).join(","),
+).join("\n");
 const legacyValue = "伝票の詳細".repeat(14) + "末尾の値";
 const tallHeader = `"${Array.from({ length: 81 }, (_, line) => `header ${line + 1}`).join("\n")}"`;
 const original =
   '\uFEFFnumber,name\r\n001,receipt\r\n002,"\r\n  untouched ""quoted""  "';
 const withDraft = original.replace("receipt", "receipt draft");
 const edited = withDraft.replace("001,", "009,");
+const distinct = Array.from(
+  { length: 5_000 },
+  (_, row) => `value-${row + 1}`,
+).join("\n");
 const tsv = 'id\tvalue\n007\t"literal, text"\n';
 const screenshots = process.env.GROVE_DELIMITED_TABLE_SCREENSHOTS;
 const service = new Service(join(temporary, "profile.sqlite"), () => {});
@@ -34,8 +56,9 @@ async function openFile(
   path: string,
   locale: "ja" | "en",
   width: number,
+  height = 680,
 ) {
-  const page = await browser.newPage({ viewport: { width, height: 680 } });
+  const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(8_000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.exposeFunction(
@@ -85,6 +108,20 @@ async function openTable(page: Page, locale: "ja" | "en") {
   return dialog;
 }
 
+async function assertSummaryCell(table: Locator, name: string) {
+  const cell = table.getByRole("button", { name, exact: true });
+  assert.equal(await cell.getAttribute("aria-current"), "location");
+  assert(
+    await cell.evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      const atCenter = document.elementFromPoint(x + width / 2, y + height / 2);
+      return document.activeElement === node && node.contains(atCenter);
+    }),
+    name,
+  );
+  assert.equal(await table.getByRole("textbox").count(), 0);
+}
+
 try {
   await mkdir(repository);
   await Promise.all([
@@ -94,11 +131,18 @@ try {
     writeFile(
       join(repository, widePath),
       Array.from({ length: 42 }, (_, row) =>
-        Array.from({ length: 14 }, (_, column) =>
-          row === 0 && column === 0 ? tallHeader : `${row + 1}-${column + 1}`,
-        ).join(","),
+        Array.from({ length: 14 }, (_, column) => {
+          if (row === 0 && column === 0) return tallHeader;
+          if (row === 0 && column >= 12) return "Amount";
+          if (column === 13 && (row === 1 || row === 41)) return "001";
+          if (column === 13 && row === 2) return "1";
+          return `${row + 1}-${column + 1}`;
+        }).join(","),
       ).join("\n"),
     ),
+    writeFile(join(repository, summaryPath), distinct),
+    writeFile(join(repository, narrowPath), shortTable),
+    writeFile(join(repository, scrollingPath), scrollTable),
     writeFile(join(repository, largePath), "a".repeat(512 * 1024 + 1)),
     writeFile(
       join(repository, legacyPath),
@@ -198,6 +242,23 @@ try {
   await table.getByText("receipt draft", { exact: true }).waitFor();
   await table.getByRole("checkbox", { name: "1 行目を見出しに使う" }).check();
   await table.getByRole("columnheader").filter({ hasText: "number" }).waitFor();
+  const summaryToggle = table.getByRole("button", {
+    name: "列の集計",
+    exact: true,
+  });
+  await summaryToggle.press("Enter");
+  const summary = table.getByRole("region", { name: "列の集計", exact: true });
+  await summary.getByRole("combobox", { name: "集計する列" }).selectOption("1");
+  const draftValue = summary
+    .getByRole("row")
+    .filter({ hasText: '"receipt draft"' });
+  await draftValue
+    .getByRole("button", { name: "元の行へ", exact: true })
+    .click();
+  await assertSummaryCell(table, "2 行 2 列");
+  assert.deepEqual(await readFile(worktreeFile), Buffer.from(original));
+  if (screenshots)
+    await japanese.screenshot({ path: `${screenshots}-summary-ja.png` });
   await table.getByRole("button", { name: "2 行 2 列", exact: true }).focus();
   await japanese.keyboard.press("ArrowLeft");
   assert(
@@ -210,6 +271,8 @@ try {
   assert(await input.evaluate((element) => document.activeElement === element));
   await input.fill("009");
   await input.dispatchEvent("compositionstart", { data: "" });
+  assert.equal(await summaryToggle.isDisabled(), true);
+  assert.equal(await summary.isVisible(), false);
   await input.press("Escape");
   await input.press("Control+Enter");
   assert.equal(await input.inputValue(), "009");
@@ -346,12 +409,191 @@ try {
     .getByText("Rows 41–42 / 42 · Columns 13–14 / 14", { exact: true })
     .waitFor();
 
+  await headers.check();
+  await paged
+    .getByRole("button", { name: "Column summary", exact: true })
+    .press("Enter");
+  const wideSummary = paged.getByRole("region", {
+    name: "Column summary",
+    exact: true,
+  });
+  const column = wideSummary.getByRole("combobox", {
+    name: "Column to summarize",
+  });
+  assert.equal(
+    await column
+      .getByRole("option", { name: "Column 13 · Amount", exact: true })
+      .count(),
+    1,
+  );
+  await column.selectOption({ label: "Column 14 · Amount" });
+  const twoMatches = wideSummary.getByRole("row").filter({ hasText: '"001"' });
+  await twoMatches
+    .getByRole("button", { name: "Go to row", exact: true })
+    .press("Enter");
+  await assertSummaryCell(paged, "Row 2, column 14");
+  await wide.keyboard.press("F3");
+  await assertSummaryCell(paged, "Row 42, column 14");
+  await wide.keyboard.press("Shift+F3");
+  await assertSummaryCell(paged, "Row 2, column 14");
+
+  const numeric = wideSummary.getByRole("button", {
+    name: "Numeric summary",
+    exact: true,
+  });
+  assert.equal(await numeric.getAttribute("aria-pressed"), "false");
+  await numeric.press("Enter");
+  const numericCount = wideSummary.getByText("Numeric", { exact: true });
+  assert.equal(
+    await numericCount.evaluate((node) => node.nextElementSibling?.textContent),
+    "3",
+  );
+  await wideSummary
+    .getByRole("button", { name: "Go to minimum rows", exact: true })
+    .click();
+  await assertSummaryCell(paged, "Row 2, column 14");
+  await wideSummary
+    .getByRole("button", { name: "Next match", exact: true })
+    .click();
+  await assertSummaryCell(paged, "Row 3, column 14");
+  await wideSummary
+    .getByRole("button", { name: "Next match", exact: true })
+    .click();
+  await assertSummaryCell(paged, "Row 42, column 14");
+  if (screenshots)
+    await wide.screenshot({ path: `${screenshots}-summary-en-narrow.png` });
+
+  const many = await openFile(session.id, summaryPath, "en", 520);
+  const manyTable = await openTable(many, "en");
+  await manyTable
+    .getByRole("button", { name: "Column summary", exact: true })
+    .click();
+  const manySummary = manyTable.getByRole("region", {
+    name: "Column summary",
+    exact: true,
+  });
+  assert.equal(await manySummary.getByRole("row").count(), 21);
+  await manySummary
+    .getByRole("combobox", { name: "Value page" })
+    .selectOption("250");
+  const lastValue = manySummary
+    .getByRole("row")
+    .filter({ hasText: '"value-5000"' });
+  await lastValue
+    .getByRole("button", { name: "Go to row", exact: true })
+    .click();
+  await assertSummaryCell(manyTable, "Row 5000, column 1");
+  if (screenshots)
+    await many.screenshot({ path: `${screenshots}-summary-en-paged.png` });
+  assert.equal(
+    await readFile(join(session.cwd, summaryPath), "utf8"),
+    distinct,
+  );
+
+  const narrow = await openFile(session.id, narrowPath, "en", 520, 560);
+  const narrowTable = await openTable(narrow, "en");
+  await narrowTable
+    .getByRole("checkbox", { name: "Use first row as headers" })
+    .check();
+  await narrowTable
+    .getByRole("button", { name: "Column summary", exact: true })
+    .click();
+  const narrowSummary = narrowTable.getByRole("region", {
+    name: "Column summary",
+    exact: true,
+  });
+  const expandedValue = narrowSummary.locator("summary").first();
+  await expandedValue.press("Enter");
+  const firstValue = expandedValue
+    .locator("..")
+    .getByRole("textbox", { name: "Entire value", exact: true });
+  assert.equal(
+    await firstValue.inputValue(),
+    JSON.stringify(`${commonPrefix}first`),
+  );
+  await expandedValue.press("Tab");
+  assert(await firstValue.evaluate((node) => document.activeElement === node));
+  await expandedValue.press("Enter");
+  await firstValue.waitFor({ state: "hidden" });
+  const secondDisclosure = narrowSummary.locator("summary").nth(1);
+  await secondDisclosure.press("Enter");
+  const secondValue = secondDisclosure
+    .locator("..")
+    .getByRole("textbox", { name: "Entire value", exact: true });
+  assert.equal(
+    await secondValue.inputValue(),
+    JSON.stringify(`${commonPrefix}second`),
+  );
+  await narrowSummary
+    .getByRole("combobox", { name: "Column to summarize" })
+    .selectOption("1");
+  await narrowSummary
+    .getByRole("button", { name: "Numeric summary", exact: true })
+    .click();
+  await narrowSummary
+    .getByRole("button", { name: "Go to minimum rows", exact: true })
+    .click();
+  await assertSummaryCell(narrowTable, "Row 2, column 2");
+  await narrowSummary
+    .getByRole("button", { name: "Next match", exact: true })
+    .click();
+  await assertSummaryCell(narrowTable, "Row 45, column 2");
+  if (screenshots)
+    await narrow.screenshot({ path: `${screenshots}-summary-en-short.png` });
+
+  const scrolling = await openFile(session.id, scrollingPath, "en", 460, 800);
+  const scrollingTable = await openTable(scrolling, "en");
+  await scrollingTable
+    .getByRole("button", { name: "Column summary", exact: true })
+    .click();
+  const scrollingSummary = scrollingTable.getByRole("region", {
+    name: "Column summary",
+    exact: true,
+  });
+  const columns = scrollingSummary.getByRole("combobox", {
+    name: "Column to summarize",
+  });
+  const locateMatch = scrollingSummary
+    .getByRole("row")
+    .filter({ hasText: '"match"' })
+    .getByRole("button", { name: "Go to row", exact: true });
+  await columns.selectOption("9");
+  await locateMatch.click();
+  await assertSummaryCell(scrollingTable, "Row 1001, column 10");
+  const grid = scrollingTable.getByRole("region", {
+    name: "Table cells",
+    exact: true,
+  });
+  assert((await grid.evaluate((element) => element.scrollLeft)) > 0);
+  await columns.selectOption("2");
+  await locateMatch.click();
+  await assertSummaryCell(scrollingTable, "Row 1001, column 3");
+  if (screenshots)
+    await scrolling.screenshot({
+      path: `${screenshots}-summary-en-scrolling.png`,
+    });
+
   const legacy = await openFile(session.id, legacyPath, "ja", 860);
   await legacy
     .getByRole("button", { name: "UTF-16（BOM 付き）", exact: true })
     .click();
   const readOnly = await openTable(legacy, "ja");
   await readOnly.getByText("読み取り専用", { exact: true }).waitFor();
+  await readOnly.getByRole("button", { name: "列の集計", exact: true }).click();
+  const readOnlySummary = readOnly.getByRole("region", {
+    name: "列の集計",
+    exact: true,
+  });
+  await readOnly
+    .getByRole("checkbox", { name: "1 行目を見出しに使う" })
+    .check();
+  await readOnlySummary
+    .getByRole("combobox", { name: "集計する列" })
+    .selectOption("1");
+  await readOnlySummary
+    .getByRole("button", { name: "元の行へ", exact: true })
+    .click();
+  await assertSummaryCell(readOnly, "2 行 2 列");
   await readOnly
     .getByRole("button", { name: "2 行 2 列", exact: true })
     .press("Enter");
