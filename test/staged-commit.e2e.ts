@@ -236,6 +236,11 @@ test(
             "Update the rate and tax tables.\nApply to the next calculation.",
           );
 
+          const stagedMismatch = page.getByText(
+            /ステージ済みの内容が作業ツリーと異なります/,
+          );
+          if (japanese) await stagedMismatch.waitFor();
+
           await opener.press("Enter");
           await staged
             .getByRole("combobox", {
@@ -574,6 +579,14 @@ test(
             ),
             true,
           );
+          if (japanese) {
+            await stagedMismatch.waitFor({ state: "hidden" });
+            git(session.cwd, "add", "--", "rates.txt");
+            await opener.press("Enter");
+            await prepare.press("Enter");
+            assert.equal(await subject.inputValue(), "");
+            assert.equal(await body.inputValue(), "");
+          }
           assert.equal(commits, 2);
           await page.close();
         }
