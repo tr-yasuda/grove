@@ -1,26 +1,36 @@
 import { errorWithMessage } from "./errorWithMessage.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi, type TestContext } from "vitest";
 import * as gitCli from "../src/modules/git/cli.ts";
+import * as commitProcess from "../src/modules/git/commitProcess.ts";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
 import { deferred } from "./deferred.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof fsPromises>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
+
 async function checkout(
   { onTestFinished }: TestContext,
   files: Record<string, string>,
   objectFormat: "sha1" | "sha256" = "sha1",
+  referenceFormat?: "reftable",
 ) {
   const root = mkdtempSync(join(tmpdir(), "grove-staged-review-"));
   const repository = join(root, "repo");
@@ -45,6 +55,7 @@ async function checkout(
     "main",
     "--template=",
     `--object-format=${objectFormat}`,
+    ...(referenceFormat ? [`--ref-format=${referenceFormat}`] : []),
   );
   for (const [path, content] of Object.entries(files))
     writeFileSync(join(repository, path), content);
@@ -76,6 +87,622 @@ async function checkout(
     );
   return { repository, service, session, invoke, git, index };
 }
+
+function supportsCommitGuard() {
+  const version = execFileSync("git", ["--version"], { encoding: "utf8" });
+  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 54);
+}
+
+async function commitFixture(context: TestContext) {
+  const checkoutResult = await checkout(context, { "rates.txt": "10%\n" });
+  const {
+    repository,
+    session: { id, cwd },
+    git,
+    invoke,
+    service,
+  } = checkoutResult;
+  git(repository, "config", "user.name", "Test");
+  git(repository, "config", "user.email", "test@example.org");
+  git(repository, "config", "commit.gpgSign", "false");
+  writeFileSync(join(cwd, "rates.txt"), "20%\n");
+  git(cwd, "add", "rates.txt");
+  const review = randomUUID();
+  const message = "料金を変更する";
+  await invoke("gitStagedChanges", id, review);
+  const preview = await service.api.gitStagedCommitPreview(id, review, message);
+  const confirm = () =>
+    invoke("gitStagedCommit", id, review, preview.request, message);
+  const realIndex = git(
+    cwd,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ).trim();
+  return { ...checkoutResult, review, message, preview, confirm, realIndex };
+}
+
+function installCommitHook(
+  fixture: Awaited<ReturnType<typeof commitFixture>>,
+  name: string,
+  script: string,
+) {
+  const directory = join(fixture.repository, "test-hooks");
+  mkdirSync(directory, { recursive: true });
+  fixture.git(fixture.repository, "config", "core.hooksPath", directory);
+  writeFileSync(join(directory, name), "#!/bin/sh\nset -eu\n" + script + "\n", {
+    mode: 0o700,
+  });
+}
+
+function startCommitTestProcess(script: string, ...args: string[]) {
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "--eval", script, ...args],
+    {
+      stdio: "ignore",
+    },
+  );
+  const exited = new Promise<NodeJS.Signals | null>((resolve) => {
+    child.once("exit", (_, signal) => resolve(signal));
+  });
+  return { child, exited };
+}
+
+test.skipIf(!supportsCommitGuard() || process.platform !== "linux")(
+  "確認前のインデックスコピー中に Grove を強制終了しても Git の操作を塞がない",
+  async (context) => {
+    const {
+      session: { cwd },
+      git,
+      realIndex,
+      preview,
+    } = await commitFixture(context);
+    const began = join(cwd, "preview-began");
+    const module = new URL(
+      "../src/modules/git/stagedCommitIndex.ts",
+      import.meta.url,
+    );
+    const { child, exited } = startCommitTestProcess(
+      `
+        import { withStagedCommitIndexCopy } from ${JSON.stringify(module.href)};
+        import { writeFile } from "node:fs/promises";
+        import { setTimeout } from "node:timers/promises";
+        const [cwd, marker] = process.argv.slice(1);
+        await withStagedCommitIndexCopy(cwd, async () => {
+          await writeFile(marker, "");
+          await setTimeout(60_000);
+        });
+      `,
+      cwd,
+      began,
+    );
+    try {
+      await vi.waitFor(() => expect(existsSync(began)).toBe(true), {
+        timeout: 5_000,
+      });
+    } finally {
+      child.kill("SIGKILL");
+    }
+    expect(await exited).toBe("SIGKILL");
+    expect(existsSync(realIndex + ".lock")).toBe(false);
+    expect(() => git(cwd, "add", "rates.txt")).not.toThrow();
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+  },
+);
+
+test.skipIf(!supportsCommitGuard() || process.platform !== "linux")(
+  "Grove を強制終了しても、動作中の Git が終わるまでロックを保持して解放する",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { id, cwd },
+      invoke,
+      git,
+      preview,
+      realIndex,
+    } = fixture;
+    const began = join(cwd, "hook-began");
+    const release = join(cwd, "hook-release");
+    installCommitHook(
+      fixture,
+      "pre-commit",
+      ": > hook-began\nwhile [ ! -e hook-release ]; do sleep 0.02; done",
+    );
+    const commitModule = new URL(
+      "../src/modules/git/stagedCommit.ts",
+      import.meta.url,
+    );
+    const indexModule = new URL(
+      "../src/modules/git/stagedCommitIndex.ts",
+      import.meta.url,
+    );
+    const { child, exited } = startCommitTestProcess(
+      `
+        import { commitStagedChanges } from ${JSON.stringify(commitModule.href)};
+        import { stagedIndexVersion } from ${JSON.stringify(indexModule.href)};
+        const [cwd, approved] = process.argv.slice(1);
+        await commitStagedChanges(cwd, {
+          ...JSON.parse(approved), index: await stagedIndexVersion(cwd)
+        }, async () => {});
+      `,
+      cwd,
+      JSON.stringify(preview),
+    );
+    const lock = realIndex + ".lock";
+    let lockedDirectory: string | undefined;
+    try {
+      await vi.waitFor(() => expect(existsSync(began)).toBe(true), {
+        timeout: 5_000,
+      });
+      child.kill("SIGKILL");
+      expect(await exited).toBe("SIGKILL");
+      lockedDirectory = readFileSync(lock, "utf8").split("\n")[1];
+      expect(lockedDirectory).toBeDefined();
+      expect(await invoke("gitStagedCommitRecoveryReady", id)).toBe(false);
+      expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+    } finally {
+      child.kill("SIGKILL");
+      writeFileSync(release, "");
+      await vi.waitFor(
+        () => {
+          expect(existsSync(lock)).toBe(false);
+          expect(lockedDirectory && existsSync(lockedDirectory)).toBeFalsy();
+        },
+        { timeout: 5_000 },
+      );
+    }
+    expect(git(cwd, "show", "HEAD:rates.txt")).toBe("20%\n");
+    expect(await invoke("gitStagedCommitRecoveryReady", id)).toBe(true);
+    expect(git(cwd, "rev-parse", "HEAD^").trim()).toBe(preview.head);
+    expect(() => git(cwd, "add", "rates.txt")).not.toThrow();
+  },
+  12_000,
+);
+
+test.skipIf(!supportsCommitGuard() || process.platform !== "linux")(
+  "Git フックが終了シグナルを無視しても時間切れ後に作業ファイルへ書き込めない",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { cwd },
+      git,
+      preview,
+      confirm,
+    } = fixture;
+    installCommitHook(
+      fixture,
+      "pre-commit",
+      "trap '' TERM\n : > waited-for-timeout\n sleep 1\n : > late-write",
+    );
+    const launch = commitProcess.runCommitProcess;
+    const shorter = vi
+      .spyOn(commitProcess, "runCommitProcess")
+      .mockImplementation((launcher, args, directory, env, input) =>
+        launch(launcher, args, directory, env, input, 350),
+      );
+    context.onTestFinished(() => shorter.mockRestore());
+    expect(await confirm()).toMatchObject({
+      status: "unknown",
+      reason: "unconfirmed",
+    });
+    expect(readFileSync(join(cwd, "waited-for-timeout"), "utf8")).toBe("");
+    await delay(1_050);
+    expect(existsSync(join(cwd, "late-write"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+  },
+);
+
+const hookChanges: Record<string, { hook: string; script: string }> = {
+  ツリーを変える: {
+    hook: "pre-commit",
+    script: "printf 'フックの変更\\n' > rates.txt\n git add rates.txt",
+  },
+  メッセージを変える: {
+    hook: "commit-msg",
+    script: "printf 'フックの変更\\n' >> \"$1\"",
+  },
+  同じコミットを指す別ブランチに切り替える: {
+    hook: "pre-commit",
+    script: "git symbolic-ref HEAD refs/heads/alternate",
+  },
+};
+
+test.skipIf(!supportsCommitGuard()).for(
+  Object.entries(hookChanges).map(([change, behavior]) => ({
+    change,
+    ...behavior,
+  })),
+)(
+  "既存フックが$change 場合は参照を更新しない",
+  async ({ hook, script }, context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+      index,
+    } = fixture;
+    const before = index(cwd);
+    git(cwd, "branch", "alternate", preview.head);
+    installCommitHook(fixture, hook, script);
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "guard-rejected",
+    });
+    expect(git(cwd, "rev-parse", "--verify", preview.branch).trim()).toBe(
+      preview.head,
+    );
+    expect(
+      git(cwd, "rev-parse", "--verify", "refs/heads/alternate").trim(),
+    ).toBe(preview.head);
+    expect(index(cwd)).toEqual(before);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "コミット前後の既存フックが起動した Git は動き、確定後のブランチ変更でも専用枝のコミットを返す",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+    } = fixture;
+    git(cwd, "branch", "alternate", preview.head);
+    installCommitHook(fixture, "pre-commit", "git tag before-commit");
+    installCommitHook(
+      fixture,
+      "post-commit",
+      "git tag after-commit\n git symbolic-ref HEAD refs/heads/alternate",
+    );
+    const result = await confirm();
+    const commit = git(cwd, "rev-parse", "--verify", preview.branch).trim();
+    expect(result).toEqual({
+      status: "committed",
+      commit,
+      branchChanged: true,
+    });
+    expect(git(cwd, "tag", "--list")).toBe("after-commit\nbefore-commit\n");
+    expect(git(cwd, "rev-parse", "before-commit").trim()).toBe(preview.head);
+    expect(git(cwd, "rev-parse", "after-commit").trim()).toBe(commit);
+    expect(git(cwd, "symbolic-ref", "HEAD")).toBe("refs/heads/alternate\n");
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "別のコミット文字コードが設定されていても、承認したメッセージを UTF-8 で履歴に表示する",
+  async (context) => {
+    const {
+      repository,
+      service,
+      session: { id, cwd },
+      review,
+      git,
+      invoke,
+    } = await commitFixture(context);
+    git(repository, "config", "i18n.commitEncoding", "ISO-8859-1");
+    const message = "Réparer les tarifs";
+    const { request } = await service.api.gitStagedCommitPreview(
+      id,
+      review,
+      message,
+    );
+    expect(
+      await invoke("gitStagedCommit", id, review, request, message),
+    ).toMatchObject({ status: "committed" });
+    expect(git(cwd, "log", "-1", "--encoding=UTF-8", "--format=%s")).toBe(
+      message + "\n",
+    );
+    expect(git(repository, "config", "--get", "i18n.commitEncoding")).toBe(
+      "ISO-8859-1\n",
+    );
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "Git の署名が失敗すれば署名を省いてコミットしない",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      repository,
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+      index,
+    } = fixture;
+    const before = index(cwd);
+    const signer = join(repository, "reject-signature");
+    writeFileSync(signer, "#!/bin/sh\n: > signer-called\nexit 1\n", {
+      mode: 0o700,
+    });
+    git(repository, "config", "commit.gpgSign", "true");
+    git(repository, "config", "gpg.format", "openpgp");
+    git(repository, "config", "gpg.openpgp.program", signer);
+    expect(await confirm()).toEqual({ status: "failed", reason: "git-failed" });
+    expect(readFileSync(join(cwd, "signer-called"), "utf8")).toBe("");
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+    expect(index(cwd)).toEqual(before);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "別操作の index.lock や再ステージを検出し、どちらも上書きしない",
+  async (context) => {
+    const {
+      session: { id, cwd },
+      git,
+      invoke,
+      confirm,
+      preview,
+      realIndex,
+      index,
+      message,
+      service,
+    } = await commitFixture(context);
+    const otherLock = realIndex + ".lock";
+    writeFileSync(otherLock, "別の Git 処理\n");
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "index-locked",
+    });
+    expect(readFileSync(otherLock, "utf8")).toBe("別の Git 処理\n");
+    rmSync(otherLock);
+    const review = randomUUID();
+    await invoke("gitStagedChanges", id, review);
+    const approval = await service.api.gitStagedCommitPreview(
+      id,
+      review,
+      message,
+    );
+    writeFileSync(join(cwd, "rates.txt"), "30%\n");
+    git(cwd, "add", "rates.txt");
+    const restaged = index(cwd);
+    expect(
+      await invoke("gitStagedCommit", id, review, approval.request, message),
+    ).toEqual({ status: "failed", reason: "stale" });
+    expect(git(cwd, "show", ":rates.txt")).toBe("30%\n");
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+    expect(index(cwd)).toEqual(restaged);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "別セッションや異なるメッセージでの確定を拒み、アーカイブ後の確認は使えない",
+  async (context) => {
+    const fixture = await commitFixture(context);
+    const {
+      repository,
+      service,
+      session: { id, cwd },
+      git,
+      invoke,
+      review,
+      preview,
+      message,
+      confirm,
+    } = fixture;
+    const sibling = await service.api.create(repository, "別件");
+    expect(
+      await invoke(
+        "gitStagedCommit",
+        sibling.id,
+        review,
+        preview.request,
+        message,
+      ),
+    ).toEqual({ status: "failed", reason: "stale" });
+    expect(
+      await invoke(
+        "gitStagedCommit",
+        id,
+        review,
+        preview.request,
+        message + "\n",
+      ),
+    ).toEqual({ status: "failed", reason: "stale" });
+    service.api.archive(id, true);
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "unavailable",
+    });
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "コミット処理中はセッションをアーカイブできず、Git が終わればアーカイブできる",
+  async (context) => {
+    const {
+      session: { id },
+      service,
+      confirm,
+    } = await commitFixture(context);
+    const gitCommand = gitCli.git;
+    const committing = deferred<void>();
+    const release = deferred<void>();
+    const spy = vi
+      .spyOn(gitCli, "git")
+      .mockImplementation(async (cwd, args, ...rest) => {
+        if (args.includes("commit")) {
+          committing.resolve();
+          await release.promise;
+        }
+        return gitCommand(cwd, args, ...rest);
+      });
+    context.onTestFinished(() => spy.mockRestore());
+    const pending = confirm();
+    try {
+      await committing.promise;
+      expect(() => service.api.archive(id, true)).toThrow(
+        errorWithMessage("コミットを実行中"),
+      );
+    } finally {
+      release.resolve();
+    }
+    expect(await pending).toMatchObject({ status: "committed" });
+    expect(() => service.api.archive(id, true)).not.toThrow();
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "一時領域を後片付けできなくてもコミット済みの版を返し、要求を再送しても増やさない",
+  async (context) => {
+    const {
+      session: { cwd },
+      git,
+      confirm,
+      realIndex,
+      preview,
+      index,
+    } = await commitFixture(context);
+    const before = index(cwd);
+    const originalRemove = vi.mocked(fsPromises.rm).getMockImplementation();
+    let leftBehind: string | undefined;
+    const cleanup = vi
+      .spyOn(fsPromises, "rm")
+      .mockImplementation((path, options) => {
+        if (
+          typeof path === "string" &&
+          basename(path).startsWith("grove-staged-commit-")
+        ) {
+          leftBehind = path;
+          return Promise.reject(new Error("一時領域を削除できない"));
+        }
+        return originalRemove!(path, options);
+      });
+    context.onTestFinished(() => {
+      cleanup.mockRestore();
+      if (leftBehind) rmSync(leftBehind, { recursive: true, force: true });
+    });
+    expect(await confirm()).toEqual({
+      status: "committed",
+      commit: git(cwd, "rev-parse", "HEAD").trim(),
+      cleanupRequired: true,
+    });
+    expect(leftBehind).toBeDefined();
+    expect(() => readFileSync(realIndex + ".lock")).toThrow(/ENOENT/);
+    expect(await confirm()).toEqual({ status: "failed", reason: "stale" });
+    expect(git(cwd, "rev-parse", "HEAD^").trim()).toBe(preview.head);
+    expect(index(cwd)).toEqual(before);
+  },
+);
+
+test.skipIf(!supportsCommitGuard())(
+  "フック一覧の照合後に参照検証フックが設定で無効化されたらコミットを止める",
+  async (context) => {
+    const {
+      repository,
+      session: { cwd },
+      git,
+      confirm,
+      preview,
+      index,
+    } = await commitFixture(context);
+    const before = index(cwd);
+    const gitCommand = gitCli.git;
+    const duringLaunch = vi
+      .spyOn(gitCli, "git")
+      .mockImplementation(async (directory, args, ...rest) => {
+        if (args.includes("commit"))
+          git(
+            repository,
+            "config",
+            "hook.reference-transaction.enabled",
+            "false",
+          );
+        return gitCommand(directory, args, ...rest);
+      });
+    context.onTestFinished(() => duringLaunch.mockRestore());
+    expect(await confirm()).toEqual({
+      status: "failed",
+      reason: "unsupported",
+    });
+    expect(git(cwd, "rev-parse", "HEAD").trim()).toBe(preview.head);
+    expect(
+      git(repository, "config", "--get", "hook.reference-transaction.enabled"),
+    ).toBe("false\n");
+    expect(index(cwd)).toEqual(before);
+  },
+);
+
+test.skipIf(!supportsCommitGuard()).for([undefined, "reftable"] as const)(
+  "確認したステージ全体を専用ブランチへコミットし、作業ファイルとインデックスを保持する（%s）",
+  async (referenceFormat, context) => {
+    const {
+      repository,
+      service,
+      session: { id, cwd },
+      invoke,
+      git,
+      index,
+    } = await checkout(
+      context,
+      { "rates.txt": "10%\n" },
+      "sha256",
+      referenceFormat,
+    );
+    git(repository, "config", "user.name", "Test");
+    git(repository, "config", "user.email", "test@example.org");
+    git(repository, "config", "commit.gpgSign", "false");
+    const sibling = await service.api.create(repository, "別件");
+    const originalIndex = index(repository);
+    const originalHead = git(repository, "rev-parse", "HEAD");
+    const siblingIndex = index(sibling.cwd);
+    const siblingHead = git(sibling.cwd, "rev-parse", "HEAD");
+    writeFileSync(join(cwd, "rates.txt"), "20%\n");
+    writeFileSync(join(cwd, "extra.txt"), "関連情報\n");
+    git(cwd, "add", "rates.txt", "extra.txt");
+    git(cwd, "update-index", "--split-index");
+    writeFileSync(join(cwd, "rates.txt"), "未ステージの30%\n");
+    const before = index(cwd);
+    const review = randomUUID();
+    const message = "料金を変更する\n\n関連情報を追加する";
+    await invoke("gitStagedChanges", id, review);
+    const preview = await service.api.gitStagedCommitPreview(
+      id,
+      review,
+      message,
+    );
+    expect(preview).toMatchObject({
+      branch: `refs/heads/ade/${basename(cwd)}`,
+      head: originalHead.trim(),
+      message: message + "\n",
+    });
+    expect(
+      await invoke("gitStagedCommit", id, review, preview.request, message),
+    ).toEqual({
+      status: "committed",
+      commit: git(cwd, "rev-parse", "HEAD").trim(),
+    });
+    expect(
+      git(cwd, "diff-tree", "--no-commit-id", "-r", "--name-only", "HEAD"),
+    ).toBe("extra.txt\nrates.txt\n");
+    expect(git(cwd, "show", "HEAD:rates.txt")).toBe("20%\n");
+    expect(git(cwd, "show", "HEAD:extra.txt")).toBe("関連情報\n");
+    expect(
+      git(cwd, "cat-file", "commit", "HEAD")
+        .split("\n\n")
+        .slice(1)
+        .join("\n\n"),
+    ).toBe(message + "\n");
+    expect(git(cwd, "rev-parse", "HEAD^")).toBe(originalHead);
+    expect(git(cwd, "diff", "--cached", "--name-only")).toBe("");
+    expect(index(cwd)).toEqual(before);
+    expect(readFileSync(join(cwd, "rates.txt"), "utf8")).toBe(
+      "未ステージの30%\n",
+    );
+    expect(git(repository, "rev-parse", "HEAD")).toBe(originalHead);
+    expect(git(sibling.cwd, "rev-parse", "HEAD")).toBe(siblingHead);
+    expect(index(repository)).toEqual(originalIndex);
+    expect(index(sibling.cwd)).toEqual(siblingIndex);
+  },
+);
 
 test("取得時の HEAD とインデックスの差分を開き、再ステージは一覧の更新後に反映する", async (context) => {
   const {

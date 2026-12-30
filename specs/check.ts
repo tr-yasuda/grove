@@ -23,6 +23,19 @@ import { logger } from "../src/platform/logger.ts";
 import { Store } from "../src/store.ts";
 
 const models = {
+  StagedCommit: {
+    distinct: 82,
+    generated: 336,
+    depth: 9,
+    faults: {
+      wrongRequest: "OnlyConfirmedSnapshot",
+      uncheckedIndex: "OnlyConfirmedSnapshot",
+      uncheckedRef: "OnlyConfirmedSnapshot",
+      uncheckedCandidate: "OnlyConfirmedSnapshot",
+      replay: "NoDoubleCommit",
+      assumedSuccess: "SuccessRequiresRefUpdate",
+    },
+  },
   GitHubDelivery: {
     distinct: 169,
     generated: 426,
@@ -236,6 +249,7 @@ async function verify(model: keyof typeof models) {
     ...(model === "EditorSave" ? ["observations(normal.seen)"] : []),
     ...(model === "Permissions" ? ["replyCases"] : []),
     ...(model === "Recovery" ? ["covered(normal.seen)"] : []),
+    ...(model === "StagedCommit" ? ["reachableOutcomes(normal.seen)"] : []),
     ...(model === "AnswerOwnership"
       ? ["reachable(normal.seen)", "replayCases"]
       : []),
@@ -275,6 +289,12 @@ async function verify(model: keyof typeof models) {
     );
     logger.info(`故障 ${fault} を検出（${invariant}）`);
   }
+  if (model === "StagedCommit")
+    assert.equal(
+      result.shift(),
+      "true",
+      "コミットの成功・結果不明・再試行拒否に到達できません",
+    );
   if (model === "LanguageServer" || model === "JavaProjectBuild")
     assert.equal(
       result.shift(),

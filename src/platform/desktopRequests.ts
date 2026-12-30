@@ -4,6 +4,7 @@ import {
   servletJavaDirectory,
 } from "../modules/java/servlet/path.ts";
 import { mainJavaRoot } from "../modules/java/jpaSources.ts";
+import { MAX_STAGED_COMMIT_MESSAGE_BYTES } from "../modules/git/stagedCommit.ts";
 import { MAX_FACELETS_SOURCE_BYTES } from "../modules/java/facelets/document.ts";
 import {
   kubernetesLogSelection,
@@ -901,6 +902,18 @@ const requestSchemas = {
   compareFlywayMigrations: z.tuple([sessionId, flywayReviewRequest, z.uuid()]),
   cancelFlywayMigrationReview: z.tuple([sessionId, z.uuid()]),
   gitStagedChanges: z.tuple([sessionId, z.uuid()]),
+  gitStagedCommitRecoveryReady: sessionRequest,
+  gitStagedCommitPreview: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().max(MAX_STAGED_COMMIT_MESSAGE_BYTES),
+  ]),
+  gitStagedCommit: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.uuid(),
+    z.string().max(MAX_STAGED_COMMIT_MESSAGE_BYTES),
+  ]),
   gitStagedFile: z.tuple([sessionId, z.uuid(), checkoutPath]),
   gitStagedCancel: z.tuple([sessionId, z.uuid()]),
   gitStashList: sessionRequest,
