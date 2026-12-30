@@ -286,27 +286,40 @@ it("逆順の復元を導入する前に作った置換記録から先頭のフ�
   expect(readFileSync(join(cwd, other), "utf8")).toBe("new\n");
 });
 
+function writeLabelsBundles(cwd: string) {
+  write(cwd, bundle, properties);
+  write(
+    cwd,
+    "demo/src/main/java/labels.java",
+    `public class labels extends java.util.ListResourceBundle {
+      protected Object[][] getContents() { return new Object[][] {{"old", "class"}}; }
+    }`,
+  );
+}
+
 it.skipIf(!compilerAvailable)(
-  "既定名やロケール名のクラス形式バンドルが翻訳ファイルを隠すときは適用しない",
+  "既定名のクラス形式バンドルが翻訳ファイルを隠すときは差分を作らない",
   async (context) => {
     const {
       service: { api },
       session: { id, cwd },
     } = await replacementSession(context);
     write(cwd, java, source);
-    write(cwd, bundle, properties);
-    const baseClass = "demo/src/main/java/labels.java";
-    write(
-      cwd,
-      baseClass,
-      `public class labels extends java.util.ListResourceBundle {
-      protected Object[][] getContents() { return new Object[][] {{"old", "class"}}; }
-    }`,
-    );
+    writeLabelsBundles(cwd);
     expect(await api.previewJavaExternalization(id, request)).toEqual({
       status: "bundleClass",
     });
+  },
+);
 
+it.skipIf(!compilerAvailable)(
+  "差分作成後にロケール名のクラス形式バンドルを追加すると両ファイルへの適用を拒否する",
+  async (context) => {
+    const {
+      service: { api },
+      session: { id, cwd },
+    } = await replacementSession(context);
+    writeLabelsBundles(cwd);
     const withoutClass = "screen.properties";
     write(cwd, bundle.replace("labels.properties", withoutClass), properties);
     const differentSource = source.replace(
