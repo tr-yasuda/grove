@@ -152,6 +152,29 @@ test("カーソルだけでは開かず、独立した複数選択も計算に�
   expect(readScratchSummaries).not.toHaveBeenCalled();
 });
 
+test("保存版の照合後にダイアログが閉じると、次の描画を待たずにエディターへ戻る", async () => {
+  const { model, pane } = openEditor();
+  await choose();
+  fireEvent.click(calculation());
+  await list().findByRole("textbox", { name: "計算結果" });
+
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog", { name: title });
+  const focus = vi.spyOn(pane, "focus").mockImplementation(() => {
+    expect(dialog.open).toBe(false);
+  });
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+  const revision = deferred<typeof saved>();
+  vi.mocked(readScratchSummary).mockReturnValueOnce(revision.promise);
+  fireEvent.click(list().getByRole("button", { name: "置き換える" }));
+  await list().findByText("保存版を確認中…");
+  expect(focus).not.toHaveBeenCalled();
+
+  await act(async () => revision.resolve(saved));
+  expect(dialog.open).toBe(false);
+  expect(model.getValue()).toBe("first RED\nsecond red");
+  expect(focus).toHaveBeenCalledOnce();
+});
+
 test("ファイルの IME 変換中は計算を開かず、計算後に変換を始めると結果を適用できない", async () => {
   const { model, pane } = openEditor();
   act(() => pane.trigger("keyboard", "compositionStart", undefined));
