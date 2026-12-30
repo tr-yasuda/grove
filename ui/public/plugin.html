@@ -2,7 +2,7 @@
 <meta charset="utf-8" />
 <meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'sha256-LYb35o5Gnwa1dtIU+3uR18R3X6rO4kforaQQ4OtlBEU='; worker-src blob:"
+  content="default-src 'none'; script-src 'sha256-bDslCd3reDfebTSbEaU3MADLNO5kcPskDEwHaDo/ey4='; worker-src blob:"
 />
 <script>
   // The frame has an opaque origin. Only the transferred port returns data
@@ -37,7 +37,10 @@
       if (typeof value === "string" && value.length <= maxResult) port.postMessage(value);
       else port.postMessage(value === false ? false : null);
     }
-    worker.onerror = () => finish(null);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      finish(null);
+    };
     channel.port1.onmessage = ({ data }) => finish(data);
     worker.postMessage({ validate: data.validate, input: data.input, maxResult }, [channel.port2]);
   }, { once: true });

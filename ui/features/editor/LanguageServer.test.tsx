@@ -18,6 +18,7 @@ import type {
   ConnectionStatus,
   LanguageServerConfig,
   LanguageResult,
+  JavaSourceResult,
   Snapshot,
 } from "../../../src/modules/lsp/contracts.ts";
 import { deferred } from "../../../test/deferred.ts";
@@ -908,6 +909,233 @@ it.each([
       connected.id,
       expect.objectContaining({ text: source }),
     );
+  },
+);
+
+const javaConnection: ConnectionStatus = {
+  ...connected,
+  id: "jdt-server",
+  config: { ...config, language: "java", suffix: ".java" },
+};
+
+it("未保存の Java に留まって定義先の読み取り専用の本文を開き、閉じると候補に戻る", async () => {
+  const dependency =
+    "package lib;\n\nclass Library {\n    int answer() { return 42; }\n}";
+  const target = {
+    id: "library-definition",
+    label: "library.jar/lib/Library.java",
+    range,
+  };
+  const state = openEditor({
+    session: "java-definition",
+    path: "Caller.java",
+    initialStatus: javaConnection,
+    replies: {
+      languageServerQuery: () => ({
+        kind: "definition",
+        targets: [{ path: "Other.java", range }],
+        javaTargets: [target],
+        excluded: false,
+      }),
+      languageServerJavaSource: () => ({
+        kind: "source",
+        text: dependency,
+        range,
+      }),
+    },
+  });
+  const draft = "class Caller { int x = Library.answer(); } // draft";
+  await click("言語サーバー");
+  state.edit(draft);
+  await click("定義を検索");
+  const navigate = deferred<boolean>();
+  state.openLocation.mockReturnValueOnce(navigate.promise);
+  await click("Other.java:3:5");
+  const signal = state.openLocation.mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+  expect(
+    screen.queryByText("作業ツリー内に移動先が見つかりませんでした。"),
+  ).toBeNull();
+  const option = screen.getByRole("button", {
+    name: "library.jar/lib/Library.java:3:5",
+  });
+  await click("library.jar/lib/Library.java:3:5");
+  const preview = within(
+    screen.getByRole("region", { name: "依存クラスの内容" }),
+  );
+  expect(preview.getByText("読み取り専用")).toBeTruthy();
+  expect(preview.getByText(/answer\(\) \{ return 42/)).toBeTruthy();
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerJavaSource",
+    "java-definition",
+    "jdt-server",
+    "library-definition",
+    expect.any(String),
+  );
+  expect(state.openLocation).toHaveBeenCalledTimes(1);
+  expect(signal?.aborted).toBe(true);
+  await act(() => navigate.resolve(false));
+  expect(state.model.getValue()).toBe(draft);
+  await click("閉じる", preview);
+  expect(screen.queryByRole("region", { name: "依存クラスの内容" })).toBeNull();
+  expect(document.activeElement).toBe(option);
+});
+
+it("定義の位置が不明なクラスでは候補に行番号を付けず本文の先頭行も強調しない", async () => {
+  const target = { id: "binary-class", label: "lib.jar/lib/Binary.class" };
+  openEditor({
+    session: "java-no-position",
+    path: "Caller.java",
+    initialStatus: javaConnection,
+    replies: {
+      languageServerQuery: () => ({
+        kind: "definition",
+        targets: [],
+        javaTargets: [target],
+        excluded: false,
+      }),
+      languageServerJavaSource: () => ({
+        kind: "source",
+        text: "package lib;\nclass Binary {}",
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("定義を検索");
+  const option = screen.getByRole("button", { name: target.label });
+  await act(() => {
+    fireEvent.click(option);
+  });
+  const contents = screen.getByRole("region", { name: "Java の本文" });
+  expect(contents.textContent).toBe("package lib;\nclass Binary {}");
+  expect(contents.querySelector("mark")).toBeNull();
+});
+
+it("依存クラスの候補を選び直したときは先に選んだ候補の遅い応答を表示しない", async () => {
+  const slow = deferred<JavaSourceResult>();
+  const first = { id: "one", label: "lib-one.jar/lib/Library.java", range };
+  const second = { id: "two", label: "lib-two.jar/lib/Library.java", range };
+  const state = openEditor({
+    session: "java-new-selection",
+    path: "Caller.java",
+    initialStatus: javaConnection,
+    replies: {
+      languageServerQuery: () => ({
+        kind: "definition",
+        targets: [],
+        javaTargets: [first, second],
+        excluded: false,
+      }),
+      languageServerJavaSource: (_session, _connection, target) =>
+        target === first.id
+          ? slow.promise
+          : { kind: "source", text: "package lib;\n\n// newer source", range },
+    },
+  });
+  await click("言語サーバー");
+  await click("定義を検索");
+  await click("lib-one.jar/lib/Library.java:3:5");
+  const firstRequest = state.invoke.mock.calls.find(
+    ([method]) => method === "languageServerJavaSource",
+  );
+  expect(screen.getByText("クラスの内容を取得しています…")).toBeTruthy();
+  await click("lib-two.jar/lib/Library.java:3:5");
+  await act(() =>
+    slow.resolve({
+      kind: "source",
+      text: "package lib;\n\n// old source",
+      range,
+    }),
+  );
+  expect(state.invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "java-new-selection",
+    "jdt-server",
+    firstRequest?.at(-1),
+  );
+  const preview = within(
+    screen.getByRole("region", { name: "依存クラスの内容" }),
+  );
+  expect(preview.getByText("// newer source")).toBeTruthy();
+  expect(preview.queryByText("// old source")).toBeNull();
+  expect(state.model.getValue()).toBe(source);
+});
+
+it("依存クラスの読み込みが失敗しても候補からやり直せ、編集中のファイルも保つ", async () => {
+  const target = { id: "error", label: "lib.jar/lib/Library.java", range };
+  const request = vi
+    .fn()
+    .mockRejectedValueOnce(Error("connection failure"))
+    .mockResolvedValueOnce({
+      kind: "source",
+      text: "\n\n// working source",
+      range,
+    });
+  const state = openEditor({
+    session: "java-retry",
+    path: "Caller.java",
+    initialStatus: javaConnection,
+    replies: {
+      languageServerQuery: () => ({
+        kind: "definition",
+        targets: [],
+        javaTargets: [target],
+        excluded: false,
+      }),
+      languageServerJavaSource: request,
+    },
+  });
+  await click("言語サーバー");
+  state.edit("class Caller { int value = Library.answer(); } // unsaved");
+  await click("定義を検索");
+  await click("lib.jar/lib/Library.java:3:5");
+  const preview = screen.getByRole("region", { name: "依存クラスの内容" });
+  expect(within(preview).getByRole("alert").textContent).toContain(
+    "クラスの内容を取得できませんでした。",
+  );
+  fireEvent.keyDown(preview, { key: "Escape", isComposing: true });
+  expect(screen.queryByRole("region", { name: "依存クラスの内容" })).toBe(
+    preview,
+  );
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "依存クラスの内容" })).toBeNull();
+  await click("lib.jar/lib/Library.java:3:5");
+  expect(screen.getByText("// working source")).toBeTruthy();
+  expect(state.model.getValue()).toContain("// unsaved");
+  state.edit("class Caller { } // newly edited");
+  expect(screen.queryByText("// working source")).toBeNull();
+  expect(state.openLocation).not.toHaveBeenCalled();
+});
+
+it.for([
+  ["stale", "定義をもう一度検索してください。"],
+  ["limit", "クラスの内容が 1 MiB を超えています。"],
+] as const)(
+  "依存クラスの本文を表示できない理由を候補から確認できる (%s)",
+  async ([kind, message]) => {
+    const target = { id: "binary-class", label: "lib.jar/lib/Binary.class" };
+    openEditor({
+      session: "java-" + kind,
+      path: "Caller.java",
+      initialStatus: javaConnection,
+      replies: {
+        languageServerQuery: () => ({
+          kind: "definition",
+          targets: [],
+          javaTargets: [target],
+          excluded: false,
+        }),
+        languageServerJavaSource: () => ({ kind }),
+      },
+    });
+    await click("言語サーバー");
+    await click("定義を検索");
+    await click(target.label);
+    const preview = within(
+      screen.getByRole("region", { name: "依存クラスの内容" }),
+    );
+    expect(preview.getByRole("alert").textContent).toBe(message);
+    expect(preview.queryByRole("region", { name: "Java の本文" })).toBeNull();
   },
 );
 

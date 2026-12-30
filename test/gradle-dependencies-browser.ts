@@ -311,6 +311,20 @@ if (file('hold-gradle').exists()) {
     await insight.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(screenshots, "gradle-insight-en.png") });
   }
+  assert.deepEqual(
+    grove.api
+      .detail(session.id)
+      .events.flatMap(({ jobResult }) => (jobResult ? [jobResult.state] : [])),
+    ["completed", "completed"],
+  );
+  const runs = readFileSync(
+    join(session.cwd, "app", ".gradle-wrapper-runs"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  assert.equal(runs.length, 2);
+  for (const args of runs) assert.match(args, /(?:^| )--offline(?: |$)/u);
   if (process.platform === "linux") {
     const module = join(session.cwd, "app");
     writeFileSync(join(module, "hold-gradle"), "");
