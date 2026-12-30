@@ -2,12 +2,21 @@ import { parseXmlDocument, type Element } from "slimdom";
 
 const jspNamespace = "http://java.sun.com/JSP/Page";
 
+class XmlDoctype extends Error {
+  readonly root: string | undefined;
+
+  constructor(declaration: string) {
+    super("DTD を含む JSP は解析できません。");
+    this.root = /^<!DOCTYPE[ \t\r\n]+([^ \t\r\n>[]+)/.exec(declaration)?.[1];
+  }
+}
+
 function* xmlStartTags(source: string) {
   const markup = /<!--|<!\[CDATA\[|<\?|<!DOCTYPE|<\/?[^<>!?"'=/ \t\r\n]+/g;
   const tagBoundary = /"[^"]*"|'[^']*'|>/g;
   for (let match = markup.exec(source); match; match = markup.exec(source)) {
     const token = match[0];
-    if (token === "<!DOCTYPE") throw Error("DTD を含む JSP は解析できません。");
+    if (token === "<!DOCTYPE") throw new XmlDoctype(source.slice(match.index));
     if (token === "<!--" || token === "<![CDATA[" || token === "<?") {
       const ending = token === "<!--" ? "-->" : token === "<?" ? "?>" : "]]>";
       const end = source.indexOf(ending, markup.lastIndex);
@@ -37,12 +46,10 @@ export function hasXmlJspRoot(source: string) {
       parseXmlDocument(standaloneRoot).documentElement?.namespaceURI ===
       jspNamespace
     );
-  } catch {
-    // A JSP document with a DTD must not fall back to scanning XML comments as standard JSP.
-    return (
-      source.includes(jspNamespace) &&
-      /<(?:[^<>:\s]+:)?root(?=[\s/>])/.test(source)
-    );
+  } catch (error) {
+    // A DTD can supply the root namespace. Falling back to standard syntax
+    // would turn directives inside XML comments into navigation targets.
+    return error instanceof XmlDoctype && /(?:^|:)root$/.test(error.root ?? "");
   }
 }
 

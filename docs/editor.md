@@ -128,7 +128,7 @@ Spring Boot の既定の配置に沿って、パスとフラグメント名を�
 2. エディターの **JSP のインクルード先を探す** を押します。先頭が `/` のパスは、開いているファイルを含む `src/main/webapp` が起点です。相対パスは記述元のディレクトリーが起点になり、同じ webapp 内なら `../` を使えます。
 3. 表示されたパスを確認して **ファイルを開く** を押すと、ファイルの先頭に移動します。候補にフォーカスがあるときは **Enter** でも開けます。**Esc** を押すとエディターに戻ります。
 
-標準構文では HTML コメント内でも静的 include が処理されるため、候補を表示します。JSP コメント内では表示しません。XML 構文は `http://java.sun.com/JSP/Page` に結び付いた `directive.include` を調べます。XML コメント内の記述、リクエストごとの `jsp:include`、`web.xml` による暗黙の include、独自のコンテキストルートは対象外です。[Jakarta Pages 4.0](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0)
+標準構文では HTML コメント内でも静的 include が処理されるため、候補を表示します。JSP コメント内では表示しません。XML 構文は `http://java.sun.com/JSP/Page` に結び付いた `directive.include` を調べます。DOCTYPE でルート要素に `root` または接頭辞付きの `root` を指定した場合は、XML コメント内の記述を誤って開かないように移動を止めます。XML コメント内の記述、リクエストごとの `jsp:include`、`web.xml` による暗黙の include、独自のコンテキストルートは対象外です。[Jakarta Pages 4.0](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0)
 
 参照元は UTF-8 の通常ファイルで 512 KiB まで、移動先はエディターで開ける UTF-8 の通常ファイルで 8 MiB までです。標準構文の非 ASCII のパスは、UTF-8 BOM、`page-encoding`、`pageEncoding`、`contentType` の charset から、ページの文字コードが UTF-8 と分かるときに開けます。同じ webapp の `WEB-INF/web.xml` を読み、ファイルに適用される `is-xml`、`el-ignored`、`deferred-syntax-allowed-as-literal`、`page-encoding` を使います。同じ優先順位に矛盾する設定がある場合、暗黙の include がある場合、または確認できたタグライブラリーや先行する include によって本文の解釈が変わりうる場合は、移動を止めて理由を表示します。依存ライブラリーからコンテナーが発見する暗黙の TLD マッピングは解決できません。外部 URL、パーセント符号化、リンク、webapp の外に出るパスは開けません。参照元が外部で変わったら **変更を再読み込み** し、移動先が変わるか消えた場合や、`web.xml` が変わった場合は候補を閉じ、パスを確認してから探し直してください。
 

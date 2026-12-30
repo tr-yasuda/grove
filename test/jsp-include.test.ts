@@ -838,12 +838,34 @@ test("JSPX で file 属性名の上にいるだけでは参照を開かない", 
   });
 });
 
-test("DTD を含む XML の JSP ルートで標準構文の解釈に切り替わらない", async () => {
-  const reference = "/WEB-INF/parts/banner.jspf";
-  const source = `<!DOCTYPE j:root><j:root xmlns:j="${xmlNamespace}"><!-- <%@ include file="${reference}" %> --></j:root>`;
-  await create(standardSourcePath, source);
-  await create(fragmentPath, fragment);
-  await expect(lookup(standardSourcePath, source, reference)).resolves.toEqual({
-    kind: "unsupportedMarkup",
-  });
-});
+test.each([xmlNamespace, xmlNamespace.replace("Page", "&#80;age")])(
+  "DTD を含む JSP ルートの名前空間 %s で XML コメントを標準構文として扱わない",
+  async (namespace) => {
+    const reference = "/WEB-INF/parts/banner.jspf";
+    const source = `<!DOCTYPE j:root><j:root xmlns:j="${namespace}"><!-- <%@ include file="${reference}" %> --></j:root>`;
+    await create(standardSourcePath, source);
+    await create(fragmentPath, fragment);
+    await expect(
+      lookup(standardSourcePath, source, reference),
+    ).resolves.toEqual({
+      kind: "unsupportedMarkup",
+    });
+  },
+);
+
+test.each([
+  '<!DOCTYPE html><html><body><!-- <root> --><%@ include file="/WEB-INF/parts/banner.jspf" %></body></html>',
+  '<root order="<%= order.id() %>"><%@ include file="/WEB-INF/parts/banner.jspf" %></root>',
+])(
+  "標準構文の本文中の root を JSP のルート宣言と混同しない %s",
+  async (source) => {
+    await create(fragmentPath, fragment);
+    await create(standardSourcePath, source);
+    await expect(
+      lookup(standardSourcePath, source, "banner.jspf"),
+    ).resolves.toMatchObject({
+      kind: "found",
+      path: fragmentPath,
+    });
+  },
+);
