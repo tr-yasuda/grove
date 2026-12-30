@@ -1,3 +1,5 @@
+import { KeyboardPresets } from "./KeyboardPresets.tsx";
+import type { ShortcutAlias } from "./keyPresets.ts";
 import { TextMateSettings } from "./TextMateSettings.tsx";
 import { useState } from "react";
 import { english, ja, savedLocale, tr } from "../../shared/ja.ts";
@@ -12,19 +14,35 @@ import {
 
 type Props = {
   bindings: typeof shortcuts;
-  bind: (value: typeof shortcuts) => void;
+  presetAliases?: readonly ShortcutAlias[];
+  bind: (value: typeof shortcuts, aliases: readonly ShortcutAlias[]) => boolean;
   dirty: boolean;
   hasOpenedTerminal?: boolean;
   fail: (message: string) => void;
 };
 export function Settings({
   bindings,
+  presetAliases = [],
   bind,
   dirty,
   hasOpenedTerminal,
   fail,
 }: Props) {
   const [locale, setLocale] = useState(savedLocale);
+  const [presetResetCount, setPresetResetCount] = useState(0);
+
+  function saveBindings(next: typeof shortcuts, aliases = presetAliases) {
+    const saved = bind(next, aliases);
+    fail(
+      saved
+        ? ""
+        : tr(
+            "ショートカットを保存できませんでした。空き容量と権限を確認してください。",
+            "Couldn't save shortcuts. Check storage space and permissions.",
+          ),
+    );
+    return saved;
+  }
   return (
     <>
       <label className="bar">
@@ -89,6 +107,16 @@ export function Settings({
       )}
       <TextMateSettings />
       <h4 className="mb-2 font-semibold">{ja("Key bindings")}</h4>
+      <KeyboardPresets
+        key={presetResetCount}
+        bindings={bindings}
+        aliases={presetAliases}
+        save={(aliases) => {
+          const saved = bind(bindings, aliases);
+          if (saved) fail("");
+          return saved;
+        }}
+      />
       {(Object.keys(bindings) as Action[]).map((action) => (
         <label className="bar" key={action}>
           {ja(action)}
@@ -134,11 +162,14 @@ export function Settings({
                 );
                 return;
               }
-              const conflict = (Object.keys(bindings) as Action[]).find(
-                (otherAction) =>
-                  otherAction !== action &&
-                  bindings[otherAction] === newBinding,
-              );
+              const conflict =
+                (Object.keys(bindings) as Action[]).find(
+                  (otherAction) =>
+                    otherAction !== action &&
+                    bindings[otherAction] === newBinding,
+                ) ??
+                presetAliases.find((alias) => alias.binding === newBinding)
+                  ?.action;
               if (conflict) {
                 fail(
                   tr("すでに割り当て済み　", "Already assigned to ") +
@@ -146,8 +177,7 @@ export function Settings({
                 );
                 return;
               }
-              fail("");
-              bind({ ...bindings, [action]: newBinding });
+              saveBindings({ ...bindings, [action]: newBinding });
             }}
           />
         </label>
@@ -155,8 +185,8 @@ export function Settings({
       <button
         type="button"
         onClick={() => {
-          bind(shortcuts);
-          fail("");
+          if (saveBindings(shortcuts, []))
+            setPresetResetCount((count) => count + 1);
         }}
       >
         {tr("初期設定に戻す", "Reset defaults")}

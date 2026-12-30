@@ -1,5 +1,5 @@
 import { errorWithMessage } from "../../test/errorWithMessage.ts";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { JsonLines } from "./jsonLines.ts";
 
 test.each([
@@ -64,4 +64,23 @@ test("改行を待たずに上限を超えた時点で拒否し、不正な文�
     errorWithMessage(/UTF-8/),
   );
   expect(lines).toEqual([]);
+});
+
+test("長い行をマルチバイト文字の途中で分割しても先頭から次の行まで復元する", () => {
+  const lines: string[] = [];
+  const reader = new JsonLines((line) => lines.push(line));
+  const line = "始".repeat(1365) + "🌱" + "終".repeat(2048);
+  const bytes = Buffer.from(line + "\r\n次\n");
+  // 再利用された領域に前の行が残ると、拡張時にコピーを忘れても同じ文字列を読めてしまう。
+  const allocation = vi
+    .spyOn(Buffer, "allocUnsafe")
+    .mockImplementation((size) => Buffer.alloc(size));
+  try {
+    reader.push(bytes.subarray(0, 4096));
+    expect(lines).toEqual([]);
+    reader.push(bytes.subarray(4096));
+    expect(lines).toEqual([line, "次"]);
+  } finally {
+    allocation.mockRestore();
+  }
 });
