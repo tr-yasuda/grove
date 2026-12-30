@@ -1,3 +1,4 @@
+import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
@@ -257,6 +258,8 @@ export function FileEditor(props: FileEditorProps) {
   );
   const [written, mark] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const bufferDirty = useRef(false);
+  const pendingTableCell = useRef(false);
   const [helmReviewOpen, setHelmReviewOpen] = useState(false);
   const helmReviewOpener = useRef<HTMLButtonElement>(null);
   const isHelmChart = path.split("/").at(-1) === "Chart.yaml";
@@ -297,6 +300,11 @@ export function FileEditor(props: FileEditorProps) {
   const isKotlinSource = path.endsWith(".kt");
   const [notebookOpen, setNotebookOpen] = useState(false);
   const isNotebook = /\.ipynb$/i.test(path);
+  const tableFormat = /\.csv$/i.test(path)
+    ? "csv"
+    : /\.tsv$/i.test(path)
+      ? "tsv"
+      : undefined;
   const isJsonFile = /\.json$/i.test(path);
   const isPnpmLockfile = path.split("/").at(-1) === "pnpm-lock.yaml";
   const retryRecovery = useRef<() => void>(() => {});
@@ -699,7 +707,8 @@ export function FileEditor(props: FileEditorProps) {
       if (changed === next) return;
       changed = next;
       setDirty(next);
-      latest.current.onDirty?.(next);
+      bufferDirty.current = next;
+      latest.current.onDirty?.(next || pendingTableCell.current);
     }
 
     function update() {
@@ -1417,6 +1426,29 @@ export function FileEditor(props: FileEditorProps) {
           )}
         </FileActionGroup>
         <FileActionGroup label={tr("編集", "Edit")}>
+          {tableFormat && (
+            <FileAction terms="表で編集 Edit as table CSV TSV">
+              <DelimitedTableAction
+                editing={editing}
+                format={tableFormat}
+                path={path}
+                endings={endings}
+                waiting={
+                  waitingForDraft || !!checkingBookmarks || !!recoveryFailure
+                }
+                readOnly={!editable}
+                dirty={dirty}
+                busy={busy}
+                error={error}
+                currentBase={() => savedText.current === latest.current.after}
+                onPendingCell={(pending) => {
+                  pendingTableCell.current = pending;
+                  latest.current.onDirty?.(bufferDirty.current || pending);
+                }}
+                save={() => save.current()}
+              />
+            </FileAction>
+          )}
           <FileAction
             terms={`文字コード Encoding UTF-8 ${props.encodingChoices?.flatMap(({ names }) => names).join(" ") ?? ""}`}
           >
