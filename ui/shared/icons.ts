@@ -27,6 +27,7 @@ export {
   MdKeyboardArrowUp as ChevronUp,
   MdOutlineAddComment as MessageSquarePlus,
   MdOutlineSave as Save,
+  MdOutlineMoveToInbox as StageIcon,
   MdOutlineStickyNote2 as ScratchIcon,
   MdKeyboardReturn as CornerDownLeft,
   MdFolder as Folder,
