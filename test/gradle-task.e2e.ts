@@ -27,9 +27,10 @@ function makeProject(repo: string) {
   mkdirSync(join(repo, "app"), { recursive: true });
   writeFileSync(join(repo, "settings.gradle"), "include 'app'\n");
   writeFileSync(join(repo, "input.txt"), "current\n");
+  // 各実行で JVM を起動し直すため、試験用の短命な JVM は段階的コンパイルを C1 に限定する。
   writeFileSync(
     join(repo, "gradle.properties"),
-    "org.gradle.jvmargs=-Xmx256m\n",
+    "org.gradle.jvmargs=-Xmx256m -XX:TieredStopAtLevel=1\n",
   );
   writeFileSync(
     join(repo, ".gitignore"),
@@ -37,7 +38,7 @@ function makeProject(repo: string) {
   );
   writeFileSync(
     join(repo, "gradlew"),
-    '#!/bin/sh\nprintf "%s\\n" "$*" >> wrapper.log\nexec "$GROVE_TEST_GRADLE" --offline --max-workers=1 "$@"\n',
+    '#!/bin/sh\nprintf "%s\\n" "$*" >> wrapper.log\nJAVA_OPTS=-XX:TieredStopAtLevel=1 exec "$GROVE_TEST_GRADLE" --offline --max-workers=1 "$@"\n',
     { mode: 0o700 },
   );
   writeFileSync(

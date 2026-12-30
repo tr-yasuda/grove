@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
 import { searchThymeleafFragment } from "../thymeleaf/fragmentTask.ts";
+import { servletNavigation } from "../java/servlet/navigation.ts";
 import { matchesFxmlControllerSources } from "../java/fxml/controllerSources.ts";
 import { angularRelatedFiles } from "../angular/relatedFiles.ts";
 import { searchText, type SearchTextCursor } from "./searchText.ts";
@@ -186,6 +187,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         scans.delete(worktree);
     }
   }
+  const servlet = servletNavigation(store, queuedRead);
   const springBeans = springBeanNavigation(store);
   const springPointcuts = springPointcutNavigation(store);
   const javaHierarchy = javaHierarchyNavigation(store);
@@ -225,6 +227,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   function cancelEditorScans() {
+    servlet.cancelAll();
     springBeans.cancelAll();
     springPointcuts.cancelAll();
     javaHierarchy.cancelAll();
@@ -242,6 +245,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     cancelEditorScans();
     await Promise.allSettled([
       ...pendingEditorScans,
+      servlet.shutdown(),
       springBeans.shutdown(),
       springPointcuts.shutdown(),
       javaHierarchy.shutdown(),
@@ -543,12 +547,14 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelNextRoutes: (id: string, requestId: string) =>
       cancelScan("next", id, requestId),
+    ...servlet.api,
     readWorktreeLocation: (location: WorktreeLocation, exactColumn?: true) => {
       const readLocation = async (cwd: string, signal?: AbortSignal) => {
         const snapshot = location.javaSnapshot;
         const requiresModuleScope =
           snapshot?.purpose === "hql" ||
           snapshot?.purpose === "springPointcuts";
+        const servletSource = snapshot?.purpose === "servlet";
         if (
           requiresModuleScope &&
           (!location.version ||
@@ -560,8 +566,18 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         const needsActiveSession =
           requiresModuleScope ||
           snapshot?.purpose === "springBeans" ||
-          snapshot?.purpose === "hierarchy";
+          snapshot?.purpose === "hierarchy" ||
+          servletSource;
         if (needsActiveSession && store.get(location.session).archived)
+          return undefined;
+        if (
+          servletSource &&
+          (!location.version ||
+            location.sourceFile?.path !== snapshot.path ||
+            !snapshot.directory ||
+            snapshot.directory !== mainJavaRoot(location.path) ||
+            !(await verifyJavaSourceSnapshot(cwd, snapshot, location.session)))
+        )
           return undefined;
         if (
           location.fxmlScope &&
@@ -574,7 +590,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           exactColumn,
         ).catch((error: unknown) => {
           if (
-            requiresModuleScope &&
+            (requiresModuleScope || servletSource) &&
             error instanceof Error &&
             "code" in error &&
             error.code === "ENOENT"
@@ -607,6 +623,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         }
         if (
           result &&
+          !servletSource &&
           location.javaSnapshot &&
           !(await verifyJavaSourceSnapshot(
             cwd,

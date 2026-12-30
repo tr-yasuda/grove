@@ -78,6 +78,11 @@ import {
   type JavaExternalizationCandidate,
 } from "./javaExternalizationParser.ts";
 
+import {
+  javaTypeDeclarations,
+  readJavaTypeDeclarations,
+} from "./servlet/typeDeclarations.ts";
+
 const exec = promisify(execFile);
 const JAVA_PROCESS_TIMEOUT_MS = 20_000;
 const MAX_JAVA_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -95,6 +100,7 @@ type JavaParseMode =
   | "jpa"
   | "code-pattern"
   | "fxml"
+  | "type-declarations"
   | "spring-repository"
   | "spring-modulith"
   | "bundle-reference"
@@ -130,6 +136,10 @@ const inspectJakartaRest = String.raw`
 const inspectJpa = String.raw`
       ${rejectSyntaxErrors}
       for (var unit : units) new JpaParser(unit, Trees.instance(task).getSourcePositions()).printDeclarations(args.length == 3);
+`;
+const inspectTypeDeclarations = String.raw`
+      ${rejectSyntaxErrors}
+      for (var unit : units) JavaTypeDeclarations.print(unit, Trees.instance(task).getSourcePositions());
 `;
 const inspectFxml = String.raw`
       ${rejectSyntaxErrors}
@@ -202,6 +212,7 @@ const inspectJava = {
   "micronaut-http": inspectMicronautHttp,
   jpa: inspectJpa,
   fxml: inspectFxml,
+  "type-declarations": inspectTypeDeclarations,
   "spring-repository": inspectSpringRepository,
   "spring-modulith": inspectSpringModulith,
   structure: inspectStructure,
@@ -307,6 +318,7 @@ ${mode === "code-pattern" ? javaCodePatternParser : ""}
 ${bundleAnalysis ? javaBundleReferenceParser : ""}
 ${mode === "externalize" ? javaExternalizationParser : ""}
 ${mode === "fxml" ? fxmlControllerParser : ""}
+${mode === "type-declarations" ? javaTypeDeclarations : ""}
 ${mode === "spring-repository" ? springRepositoryParser : ""}
 ${mode === "spring-modulith" ? springModulithParser : ""}
 `;
@@ -438,7 +450,7 @@ async function parseJava(
   locale: "ja" | "en",
   mode: Exclude<
     JavaParseMode,
-    "fxml" | "spring-repository" | "spring-modulith"
+    "fxml" | "spring-repository" | "spring-modulith" | "type-declarations"
   >,
   signal?: AbortSignal,
   stage?: (dir: string) => Promise<void>,
@@ -464,7 +476,13 @@ async function parseJava(
 
 type JavaProjectSource = { content: string; fileName: string };
 type JavaProjectCheck =
-  | { mode: "jpa" | "spring-repository" | "spring-modulith" }
+  | {
+      mode:
+        | "jpa"
+        | "spring-repository"
+        | "spring-modulith"
+        | "type-declarations";
+    }
   | { mode: "fxml"; controller: string };
 
 async function parseJavaProject(
@@ -490,7 +508,7 @@ async function parseJavaProject(
     signal?.throwIfAborted();
     const args = ["GroveParser.java", "en", check.mode, String(sources.length)];
     const output =
-      check.mode === "spring-modulith"
+      check.mode === "spring-modulith" || check.mode === "type-declarations"
         ? await runJavaSourceAnalysis(directory, args, signal)
         : await runJavaAnalysis(directory, args, signal);
     const results = output.split(/^--end-source--\r?\n/gm);
@@ -572,6 +590,15 @@ export async function runJavaSourceAnalysis(
       throw new JavaUnavailable(JAVA_REQUIRED);
     throw error;
   }
+}
+
+export async function findJavaTypeDeclarations(
+  sources: readonly JavaProjectSource[],
+  signal: AbortSignal,
+) {
+  return (
+    await parseJavaProject(sources, { mode: "type-declarations" }, signal)
+  ).map(readJavaTypeDeclarations);
 }
 
 async function hasSourceCompiler(dir: string, signal?: AbortSignal) {

@@ -163,8 +163,9 @@ test(
           const run = page.getByRole("region", {
             name: t("Java の実行", "Java run"),
           });
-          await run
-            .getByText(t("一時停止中", "Paused"))
+          const status = run.getByRole("status");
+          await status
+            .and(run.getByText(t("一時停止中", "Paused"), { exact: true }))
             .waitFor({ timeout: 45_000 });
           const paused = service.api.javaRunState(session.id);
           assert.equal(paused?.pause?.frames[0].line, debugLine);
@@ -233,7 +234,9 @@ test(
             await writeFile(hold, "");
             try {
               await resume.press("Enter");
-              const outcome = run.getByText(/^(実行中|実行できませんでした)$/u);
+              const outcome = status.filter({
+                hasText: /^(実行中|実行できませんでした)$/u,
+              });
               await outcome.waitFor({ timeout: 8_000 });
               assert.equal(await outcome.textContent(), "実行中");
               assert.equal(await variables.count(), 0);
@@ -250,7 +253,7 @@ test(
             } finally {
               await rm(hold, { force: true });
             }
-            await run.getByText(t("終了コード 1", "Exit code 1")).waitFor();
+            await status.filter({ hasText: /^終了コード 1$/u }).waitFor();
             assert.match(
               service.api.javaRunState(session.id)?.stdout ?? "",
               /SELECTED TEST/,
@@ -261,7 +264,8 @@ test(
             );
           } else {
             await stop.press("Enter");
-            await run.getByText(t("停止しました", "Stopped")).waitFor();
+            // Gradle の標準出力にも停止前から "will be stopped" が含まれる。
+            await status.filter({ hasText: /^Stopped$/u }).waitFor();
           }
           assert.equal(acceptedStarts, 1);
           for (const [pid, started] of processes) {

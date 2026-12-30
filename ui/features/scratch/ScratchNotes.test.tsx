@@ -10,9 +10,11 @@ import {
 import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
+import { runIsolatedTextWorker } from "../../shared/isolatedTextWorker.ts";
 import ScratchNotes from "./ScratchNotes.tsx";
 import {
   readScratchNote,
+  readScratchSummary,
   readScratchSummaries,
   writeScratchNote,
   type ScratchNote,
@@ -21,7 +23,11 @@ import {
 vi.mock("./storage.ts", () => ({
   readScratchNote: vi.fn(),
   readScratchSummaries: vi.fn(),
+  readScratchSummary: vi.fn(),
   writeScratchNote: vi.fn(),
+}));
+vi.mock("../../shared/isolatedTextWorker.ts", () => ({
+  runIsolatedTextWorker: vi.fn(),
 }));
 vi.mock("../editor/monaco.ts", () => ({ options: {} }));
 vi.mock("../editor/languages.ts", () => ({
@@ -186,6 +192,8 @@ beforeEach(() => {
   readIndex.mockReset();
   readNote.mockReset();
   writeNote.mockReset();
+  vi.mocked(readScratchSummary).mockReset();
+  vi.mocked(runIsolatedTextWorker).mockReset();
   vi.mocked(editor.setModelLanguage).mockClear();
 });
 afterEach(() => {
@@ -639,4 +647,82 @@ it("IME の変換中はアーカイブの確認を出さず、変換終了後に
     invoice.revision,
   );
   expect(screen.queryByRole("option", { name: invoice.name })).toBeNull();
+});
+
+it("保存済みスクラッチを開き、IME 確定後に手入力した値を計算して結果を選べる", async () => {
+  const script = {
+    ...invoice,
+    name: "色の名前を囲む",
+    language: "javascript",
+    body: 'function calculate(value) { return "【" + value + "】"; }',
+  };
+  showNotes([script]);
+  vi.mocked(readScratchSummary).mockResolvedValue(stored(script).summary);
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce("【緑】");
+  await openInvoice();
+
+  const title = "スクラッチで計算";
+  fireEvent.compositionStart(bodyField());
+  click(title);
+  expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+  fireEvent.compositionEnd(bodyField());
+
+  button(title).focus();
+  click(title);
+  const dialog = screen.getByRole("dialog", { name: title });
+  const calculation = within(dialog);
+  const input = calculation.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "渡す値",
+  });
+  const calculate = calculation.getByRole("button", { name: "計算する" });
+  expect(document.activeElement).toBe(input);
+  expect(calculation.getByText(script.name)).toBeTruthy();
+
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "みどり" } });
+  await act(async () => fireEvent.click(calculate));
+  expect(runIsolatedTextWorker).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "緑" } });
+  fireEvent.compositionEnd(input);
+  fireEvent.click(calculate);
+
+  const result = await calculation.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "計算結果",
+  });
+  expect(runIsolatedTextWorker).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ input: { value: "緑" } }),
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  expect(result.value).toBe("【緑】");
+  fireEvent.click(calculation.getByRole("button", { name: "結果を選択" }));
+  expect(document.activeElement).toBe(result);
+  expect(result.value.slice(result.selectionStart, result.selectionEnd)).toBe(
+    "【緑】",
+  );
+
+  input.focus();
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "赤" } });
+  expect(calculation.queryByRole("textbox", { name: "計算結果" })).toBeNull();
+  vi.mocked(runIsolatedTextWorker).mockResolvedValueOnce("【赤】");
+  calculate.focus();
+  fireEvent.click(calculate);
+  expect(
+    (
+      await calculation.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "計算結果",
+      })
+    ).value,
+  ).toBe("【赤】");
+  expect(runIsolatedTextWorker).toHaveBeenLastCalledWith(
+    expect.objectContaining({ input: { value: "赤" } }),
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+
+  fireEvent.click(calculation.getByText("閉じる"));
+  expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+  expect(bodyField().value).toBe(script.body);
+  expect(document.activeElement).toBe(button(title));
 });

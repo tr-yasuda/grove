@@ -114,6 +114,17 @@ jobs:
       - run: pnpm run "e2e:$BROWSER_SUITE"
         env:
           GROVE_LCOV_VITEST_PROJECT: ${{ github.workspace }}
+      - name: Gradle 8.14.4 でタスク実行、依存関係の表示、テストデバッグを確認する
+        if: env.BROWSER_SUITE == 'journeys'
+        shell: bash
+        run: |
+          gradle_dir=$(mktemp -d "$RUNNER_TEMP/gradle.XXXXXXXX")
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            https://downloads.gradle.org/distributions/gradle-8.14.4-bin.zip -o "$gradle_dir/gradle.zip"
+          echo "f1771298a70f6db5a29daf62378c4e18a17fc33c9ba6b14362e0cdf40610380d  $gradle_dir/gradle.zip" | sha256sum --check
+          unzip -q "$gradle_dir/gradle.zip" -d "$gradle_dir"
+          export GROVE_TEST_GRADLE="$gradle_dir/gradle-8.14.4/bin/gradle"
+          pnpm run test:gradle
   files:
     runs-on: ubuntu-24.04
     permissions:
