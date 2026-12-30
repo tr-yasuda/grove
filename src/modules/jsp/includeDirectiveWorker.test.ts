@@ -112,13 +112,15 @@ test.each(["exit", "error", "timeout", "cancel"] as const)(
       if (failure === "timeout") deadline.abort();
       if (failure === "cancel") caller.abort(cancellation);
 
-      if (failure === "cancel") {
-        await expect(resolving).rejects.toBe(cancellation);
-      } else {
-        await expect(resolving).resolves.toEqual({
-          kind: failure === "timeout" ? "timeout" : "unreadable",
-        });
-      }
+      const [result] = await Promise.allSettled([resolving]);
+      expect(result).toStrictEqual(
+        failure === "cancel"
+          ? { status: "rejected", reason: cancellation }
+          : {
+              status: "fulfilled",
+              value: { kind: failure === "timeout" ? "timeout" : "unreadable" },
+            },
+      );
       expect(worker.terminate).toHaveBeenCalledOnce();
     } finally {
       clock.mockRestore();
