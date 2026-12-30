@@ -504,6 +504,14 @@ FXML の参照一覧は、エディターに表示中の本文を XML として�
 
 例えば、FXML を編集中に外部のエディターで Java の先頭に行を挿入した場合、一覧にあった位置を選んでも FXML を開いたままにする。移動時には Java の候補集合を先に確認し、続いて参照の検索時とファイルを開く時点の FXML と Java の本文を照合する。候補集合にはコントローラー名を宣言しうるソースと、JavaFX の型名の解釈に影響するソースを含める。Monaco のモデルまたは版が変わったときは検索と移動を取り消す。保存中と未保存の編集がある場合はエディターの既存の移動条件を使う。解析結果の保存や既存データの移行は発生しない。 [OpenJFX の FXML 仕様](https://openjfx.io/javadoc/25/javafx.fxml/javafx/fxml/doc-files/introduction_to_fxml.html)
 
+## Facelets の値式から Java の宣言を開くときの照合
+
+XHTML は現在のエディター本文を名前空間付き XML として読む。単純な `<!DOCTYPE html>` を許可し、外部 DTD と内部サブセットは XML 解析の前に拒否する。`jakarta.faces.html` の値式を見つけたときは、同じモジュールの Java ソースと `jakarta.inject.Named` の注釈型を JavacTask に渡す。アノテーション処理を無効にし、空のクラスパスとソースパスで名前、公開メソッドの型、宣言位置を調べる。Facelets のデプロイと ELResolver の評価を使うと、移動先を調べるためにアプリケーションを実行してしまう。表示する宣言はソースから確かめた候補であり、実行時の解決結果はアプリケーション側で決まる。 [Jakarta Faces の評価コンテキスト](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html)
+
+式の外側に空白があると Jakarta EL はリテラルを含む複合式として扱います。入力欄で書き込める単一の値式を判定するため、XML から読んだ属性値全体で照合します。また `ui:composition` がある場合はその内側を対象とし、タグが公開する同名の変数は Bean とは照合しません。同じ式が多数並ぶと Java の宣言は式ごとに展開されるため、宣言数と宣言データの量を IPC に返す前に制限します。上限を超えた場合は一覧の作成を打ち切り、候補が多すぎる状態を表示します。XHTML の要素は明示的なスタックでたどり、256 階層を超えたときは入れ子の深さを案内します。 [Jakarta EL の式](https://jakarta.ee/specifications/expression-language/6.0/jakarta-expression-language-spec-6.0.html) [Facelets の composition](https://jakarta.ee/specifications/faces/4.1/vdldoc/ui/composition.html)
+
+例えば検索後に外部エディターで同名の Bean を追加すると、選んだ宣言先の Java ファイル自体が同じでも候補の前提が変わる。移動時にセッションと同じモジュールの Java ソース集合、元の XHTML、移動先の Java の版を確認し、一致しない場合は XHTML に留まる。未保存の編集とモデルの入れ替わりはエディターの移動保護で扱う。検索結果は画面に保持し、既存データの移行は発生しない。
+
 ## 名前付き HQL から Java の宣言を開く
 
 同じモジュールの `src/main/java` だけを既存の JPA 解析に渡し、コンパイラーで名前付きクエリのアノテーションと JPA の宣言元を照合する。クエリの実行やプロジェクトのクラスパスの読み込みを使う案は、ビルド前のソースに依存し、プロジェクトのコードを実行する。Grove の検索ではアノテーション処理を無効にし、固定のクエリ本文を別に読み取る。クエリ内の単一の `FROM` と別名に直接続く属性だけをソースと照合する。テーブル名や列名、別のモジュールの宣言は照合に含めない。[Hibernate Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/)

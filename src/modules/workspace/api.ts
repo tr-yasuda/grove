@@ -48,7 +48,11 @@ import {
 import { bytecode, diagnose } from "../java/java.ts";
 import { MAX_JAVA_BUNDLE_SOURCE_BYTES } from "../java/javaBundleReferenceParser.ts";
 import { javaBinaryApi } from "../java/binaryApi.ts";
-import { mainJavaRoot, verifyJavaSourceSnapshot } from "../java/jpaSources.ts";
+import {
+  faceletsJavaRoot,
+  mainJavaRoot,
+  verifyJavaSourceSnapshot,
+} from "../java/jpaSources.ts";
 import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
@@ -103,6 +107,8 @@ import type {
   FlywayReviewResult,
 } from "../flyway/reviewContract.ts";
 import { springBeanNavigation } from "../java/springBeans/navigation.ts";
+import { MarkupInspections } from "../java/markupInspections.ts";
+import { resolveFaceletsReferences } from "../java/facelets/references.ts";
 import { liquibaseReview } from "../liquibase/review.ts";
 import { springModulithReview } from "../modulith/review.ts";
 import { kustomizeReview } from "../kustomize/review.ts";
@@ -186,6 +192,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     }
   }
   const springBeans = springBeanNavigation(store);
+  const facelets = new MarkupInspections(store, resolveFaceletsReferences);
   const javaHierarchy = javaHierarchyNavigation(store);
   const liquibase = liquibaseReview(queuedRead, hasCheckpoint);
   const kustomize = kustomizeReview(queuedRead, (id) => store.get(id).repo);
@@ -231,6 +238,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     helmReview.cancelAll();
     bundleReference.cancelAll();
     cdi.cancelAll();
+    facelets.cancelAll();
     for (const scans of Object.values(editorScans))
       for (const active of scans.values()) active.controller.abort();
   }
@@ -247,6 +255,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       helmReview.shutdown(),
       bundleReference.shutdown(),
       cdi.shutdown(),
+      facelets.shutdown(),
     ]);
   }
   const api = {
@@ -254,6 +263,8 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     ...springBeans.api,
     ...javaHierarchy.api,
     searchCdiInjection: cdi.searchCdiInjection,
+    faceletsReferences: facelets.inspect,
+    cancelFaceletsReferences: facelets.cancel,
     cancelCdiInjection: cdi.cancelCdiInjection,
     impact: impactApi(store),
     impactSource: impactSourceApi(store),
@@ -549,15 +560,30 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
             snapshot.directory !== mainJavaRoot(location.path))
         )
           return undefined;
+        if (
+          snapshot?.purpose === "facelets" &&
+          (!location.version ||
+            !location.sourceFile ||
+            !snapshot.directory ||
+            snapshot.directory !== faceletsJavaRoot(location.sourceFile.path) ||
+            snapshot.directory !== mainJavaRoot(location.path))
+        )
+          return undefined;
         const needsActiveSession =
           snapshot?.purpose === "hql" ||
           snapshot?.purpose === "springBeans" ||
-          snapshot?.purpose === "hierarchy";
+          snapshot?.purpose === "hierarchy" ||
+          snapshot?.purpose === "facelets";
         if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         if (
           location.fxmlScope &&
           !(await matchesFxmlControllerSources(cwd, location.fxmlScope))
+        )
+          return undefined;
+        if (
+          snapshot?.purpose === "facelets" &&
+          !(await verifyJavaSourceSnapshot(cwd, snapshot, location.session))
         )
           return undefined;
         const result = await readWorktreeLocation(
@@ -566,7 +592,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           exactColumn,
         ).catch((error: unknown) => {
           if (
-            snapshot?.purpose === "hql" &&
+            (snapshot?.purpose === "hql" || snapshot?.purpose === "facelets") &&
             error instanceof Error &&
             "code" in error &&
             error.code === "ENOENT"
@@ -600,6 +626,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         if (
           result &&
           location.javaSnapshot &&
+          snapshot?.purpose !== "facelets" &&
           !(await verifyJavaSourceSnapshot(
             cwd,
             location.javaSnapshot,
