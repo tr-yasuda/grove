@@ -111,6 +111,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
+import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -549,6 +550,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
     props.openLocation,
+    !dirty && !busy,
   );
 
   const readDocumentSymbols = builtInStructure
@@ -1620,6 +1622,17 @@ export function FileEditor(props: FileEditorProps) {
                         path={path}
                         language={lang}
                         available={!busy && !mixedOrCr}
+                        diskText={after}
+                        editorRef={editing}
+                      />
+                    </FileAction>
+                  )}
+                  {lang === "xml" && (
+                    <FileAction terms="XML 属性を編集 Edit XML attributes">
+                      <XmlAttributeRefactoring
+                        key={JSON.stringify([props.session, path])}
+                        path={path}
+                        available={!busy && !mixedOrCr && !waitingForDraft}
                         diskText={after}
                         editorRef={editing}
                       />
