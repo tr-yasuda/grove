@@ -87,12 +87,12 @@ Vitest の失敗は実行前のコードと照合し、LCOV の未実行行は�
 | com.intellij.modules.ultimate                 | 現状不要       | IDEA のホスト・計測・索引基盤に依存                  |
 | com.intellij.navbar                           | 中核・部分対応 | [周辺のファイルを開く](editor.md)                    |
 | com.intellij.persistence                      | 中核・部分対応 | JPA の明示的なマッピングと宣言位置を確認             |
-| com.intellij.platform.charts                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.charts                  | 中核・部分対応 | [SQL の結果をグラフで調べる](editor.md)              |
 | com.intellij.platform.daemon                  | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.images                  | 中核・部分対応 | ローカル画像の表示                                   |
 | com.intellij.platform.serviceView             | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
 | com.intellij.platform.ssh                     | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
-| com.intellij.platform.tasks                   | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |
+| com.intellij.platform.tasks                   | 中核・部分対応 | [作業項目と記録した差分](git.md)                     |
 | com.intellij.platform.testRunner              | 中核・部分対応 | [Vitest の失敗箇所を確認](test-results.md)           |
 | com.intellij.platform.vcs                     | 中核・部分対応 | Git のみ                                             |
 | com.intellij.plugins.eclipsekeymap            | 将来・未実装   | 言語環境、外部サービスや個別の開発手順に合わせて検討 |

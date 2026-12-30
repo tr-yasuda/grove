@@ -1,3 +1,4 @@
+import { LocalWorkItems } from "./features/review/LocalWorkItems.tsx";
 import { ActivePlugins } from "./features/plugins/bundled.ts";
 import { Manager } from "./features/plugins/Manager.tsx";
 import { usePlugins } from "./features/plugins/registry.ts";
@@ -193,6 +194,35 @@ function App() {
     canStageConflict,
     canvas,
   } = useWorkspace(scratchOpen);
+  const reviewedDiff =
+    !editing &&
+    comparisonReady &&
+    canvas.previewReady &&
+    canvas.preview?.key === canvas.key &&
+    canvas.preview.before !== undefined
+      ? canvas.preview
+      : undefined;
+  const reviewedFile =
+    reviewedDiff && changes.find((change) => change.path === current);
+  const recordedComparison =
+    !!selectedSession &&
+    (canvas.base === selectedSession.base ||
+      detail.points.some((point) => point.rev === canvas.base));
+  const workItemSelection =
+    reviewedFile?.version &&
+    reviewedDiff?.before !== undefined &&
+    recordedComparison
+      ? {
+          base: canvas.base,
+          target: canvas.rev,
+          path: reviewedFile.path,
+          oldPath: reviewedFile.oldPath,
+          status: reviewedFile.status,
+          version: reviewedFile.version,
+          before: reviewedDiff.before,
+          after: reviewedDiff.after,
+        }
+      : undefined;
   const [fileToFocus, setFileToFocus] = useState<{
     session: string;
     path: string;
@@ -756,6 +786,14 @@ function App() {
               })
             }
           >
+            <LocalWorkItems
+              session={id}
+              showing={!editing}
+              source={{
+                selection: workItemSelection,
+                comparisonUnsupported: !!reviewedFile && !recordedComparison,
+              }}
+            />
             {selectedSession && !selectedSession.archived && (
               <>
                 <TomcatWarControl key={id} session={id} />

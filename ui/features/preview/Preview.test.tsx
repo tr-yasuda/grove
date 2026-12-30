@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, it, expect, vi } from "vitest";
 import { marked } from "marked";
 import Preview from "./Preview.tsx";
+import type { QueryResponse } from "./queryResult.ts";
 
 const workers = vi.hoisted(() => {
-  type Reply = {
-    tables?: { columns: string[]; rows: string[][] }[];
-    error?: string;
-  };
   const instances: QueryWorker[] = [];
   class QueryWorker {
-    onmessage?: (event: { data: Reply }) => void;
+    onmessage?: (event: { data: QueryResponse }) => void;
     onerror?: (event: { message: string }) => void;
     postMessage = vi.fn();
     terminate = vi.fn();
@@ -70,7 +68,7 @@ it("SQL の照会結果を列名と行で表示し、同名の列や重複する
     within(result)
       .getAllByRole("columnheader")
       .map((cell) => cell.textContent),
-  ).toEqual(["value", "value"]);
+  ).toEqual(["行", "value", "value"]);
   expect(
     within(result)
       .getAllByRole("row")
@@ -118,4 +116,140 @@ it("SQL が応答しないときは5秒で停止し、文書を閉じた後は�
   view.unmount();
   act(() => vi.advanceTimersByTime(5_000));
   expect(workers.instances[1].terminate).toHaveBeenCalledOnce();
+});
+
+it("結果セットで同じ値の二つ目の点を選び、対応する二番目の行へ移動する", async () => {
+  const user = userEvent.setup();
+  render(<Preview sql text="SELECT 3 AS score UNION ALL SELECT 3;" />);
+  act(() =>
+    workers.instances[0].onmessage?.({
+      data: { tables: [{ columns: ["score"], rows: [[3n], [3n]] }] },
+    }),
+  );
+  const table = screen.getByRole("table");
+  await user.click(screen.getByRole("button", { name: "グラフを表示" }));
+  const rows = screen.getByRole("combobox", { name: "グラフ上の行" });
+  await user.selectOptions(rows, "1");
+  await user.click(screen.getByRole("button", { name: "結果行へ移動" }));
+  expect(document.activeElement).toBe(within(table).getAllByRole("row")[2]);
+});
+
+it("SQL を変更すると前の表とグラフを消し、古い結果が遅れても復活しない", async () => {
+  const user = userEvent.setup();
+  const view = render(<Preview sql text="SELECT 91;" />);
+  const [first] = workers.instances;
+  const previous: QueryResponse = {
+    tables: [{ columns: ["first"], rows: [[91n]] }],
+  };
+  act(() => first.onmessage?.({ data: previous }));
+  await user.click(screen.getByRole("button", { name: "グラフを表示" }));
+  expect(screen.getByRole("group", { name: "結果グラフ" })).toBeTruthy();
+
+  view.rerender(<Preview sql text="SELECT 12;" />);
+  expect(screen.getByText("実行中…")).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("group", { name: "結果グラフ" })).toBeNull();
+  act(() => first.onmessage?.({ data: previous }));
+  expect(screen.queryByText("91")).toBeNull();
+
+  const next = workers.instances[1];
+  act(() =>
+    next.onmessage?.({
+      data: { tables: [{ columns: ["next"], rows: [[12n]] }] },
+    }),
+  );
+  expect(screen.getByRole("cell").textContent).toBe("12");
+  expect(
+    screen
+      .getByRole("button", { name: "グラフを表示" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+});
+
+it("空の結果、数値のない結果、両軸がそろわない結果を表示する", async () => {
+  const user = userEvent.setup();
+  render(<Preview sql text="SELECT NULL;" />);
+  act(() =>
+    workers.instances[0].onmessage?.({
+      data: {
+        tables: [
+          { columns: ["empty"], rows: [] },
+          {
+            columns: ["note"],
+            rows: [["3"], [null], [{ kind: "blob" }], [Infinity]],
+          },
+          {
+            columns: ["first", "second"],
+            rows: [
+              [3n, null],
+              [null, 5n],
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const [empty, text, disjoint] = screen.getAllByRole("region");
+  for (const result of [empty, text, disjoint])
+    await user.click(
+      within(result).getByRole("button", { name: "グラフを表示" }),
+    );
+  expect(within(empty).getByText("結果は0行です。")).toBeTruthy();
+  expect(
+    within(text).getByText("グラフに表示できる数値がありません。"),
+  ).toBeTruthy();
+
+  const axes = within(disjoint);
+  await user.selectOptions(axes.getByRole("combobox", { name: "X軸" }), "0");
+  await user.selectOptions(axes.getByRole("combobox", { name: "Y軸" }), "1");
+  expect(
+    axes.getByText("選んだ軸の両方に数値がある行はありません。"),
+  ).toBeTruthy();
+  expect(axes.queryByRole("button", { name: "結果行へ移動" })).toBeNull();
+  expect(axes.getAllByRole("row")).toHaveLength(3);
+});
+
+it("折れ線の点から選んだ行は散布図でも保ち、軸を変えたら選び直す", async () => {
+  const user = userEvent.setup();
+  render(<Preview sql text="SELECT day, amount FROM costs;" />);
+  act(() =>
+    workers.instances[0].onmessage?.({
+      data: {
+        tables: [
+          {
+            columns: ["day", "amount", ""],
+            rows: [
+              [1n, -1n, { kind: "truncated", text: "先頭" }],
+              [2n, 0n, 1n],
+              [3n, 100n, null],
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  expect(screen.getByTitle("残りの文字を省略")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "グラフを表示" }));
+  const axis = (name: string) => screen.getByRole("combobox", { name });
+  await user.selectOptions(axis("Y軸"), "1");
+  const point = () =>
+    screen.getByRole("button", { name: "2 行目 · X 2 · Y 0" });
+  await user.click(point());
+  await user.selectOptions(axis("種類"), "line");
+  expect(point().getAttribute("aria-pressed")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "1 行目 · X 1 · Y -1" }));
+  await user.selectOptions(axis("種類"), "scatter");
+  expect((axis("グラフ上の行") as HTMLSelectElement).value).toBe("0");
+  await user.selectOptions(axis("X軸"), "2");
+  expect(
+    screen
+      .getByRole("button", { name: "結果行へ移動" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  await user.selectOptions(axis("X軸"), "");
+  await user.click(point());
+  await user.click(screen.getByRole("button", { name: "結果行へ移動" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("row", { name: "2 行目" }),
+  );
 });
