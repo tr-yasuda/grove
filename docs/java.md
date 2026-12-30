@@ -72,6 +72,15 @@ Grove は同一モジュールの保存済みソースの型と継承関係を�
 
 ランタイムの設定、プロファイル、依存 JAR、他モジュールやテストルートは検索範囲に含まれません。値付き・繰り返しの独自 qualifier と、注入点のジェネリクスは照合範囲外です。必要な型や qualifier を確認できない場合と、検索範囲に一致する候補がない場合は表示を区別します。[Jakarta CDI 4.1 の型と qualifier の照合](https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1#typesafe_resolution)
 
+## Spring AOP のポイントカット宣言を開く
+
+1. セッションで対象の `src/main/java` のファイルを保存します。`@Before("local() && !example.shared.CommonPointcuts.excluded()")` の `local` または `example.shared.CommonPointcuts.excluded` にカーソルを置きます。
+2. **このファイルの操作** から **ポイントカットの宣言を開く** を選びます。Grove は一致した `@Pointcut` メソッドの行を開き、ソース上で宣言名を確認できた場合はその名前を選択します。検索後にソースが変わった場合は移動を止めます。開いているファイルを外部で変更した場合は、**変更を再読み込み** してから操作し直してください。
+
+Grove は `org.aspectj.lang.annotation` の `@Before`、`@After`、`@Around`、`@Pointcut` に直接書いた文字列で、引数なしの名前付き参照を探します。論理演算子は `&&`、`||`、`!` と、Spring が変換する半角空白で囲んだ `and`、`or`、`not` を使えます。非修飾名は同じ型に直接書いた宣言を探します。別の型は式に完全修飾名を書いた場合に、同一モジュールにある公開の宣言を探します。共有型の宣言に `@Aspect` は不要です。参照元と宣言先の注釈は、それぞれ個別に `import` するか、完全修飾名で書きます。
+
+探索先は同じ作業ツリーの `src/main/java` です。組み込みの `execution(...)` などの引数、引数つきの参照、継承元と定数から取得する式は対象外です。Grove は依存 JAR を走査しません。注釈の型を確定できない場合は、Grove が個別の import と継承元の確認を案内します。宣言を一意に特定できない場合も、表示中の位置を保ちます。操作には PATH 上の JDK 17 以降と `jdk.compiler` が必要です。アドバイスが適用される条件は Spring の実行環境で確認してください。[Spring の名前付きポイントカット](https://docs.spring.io/spring-framework/reference/core/aop/ataspectj/pointcuts.html#aop-common-pointcuts) · [AspectJ の注釈内の型名](https://eclipse.dev/aspectj/doc/latest/adk15notebook/ataspectj.html#_type_references_inside_aspectj_annotations)
+
 ## Spring Kafka の送信・受信箇所へ移動する
 
 1. `src/main/java` または `src/test/java` から送信側か受信側の Java ファイルを開き、編集中なら保存します。**Kafka トピック**を押すと、Grove は同じソースルートを調べます。

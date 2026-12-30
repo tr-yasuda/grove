@@ -470,16 +470,7 @@ async function parseJava(
     )
       return runJavaAnalysis(dir, args, signal);
 
-    try {
-      return await runJavaAnalysis(dir, ["--source", "17", ...args], signal);
-    } catch (error) {
-      if (
-        error instanceof JavaProcessFailed &&
-        !(await hasSourceCompiler(dir, signal))
-      )
-        throw new JavaUnavailable(JAVA_REQUIRED);
-      throw error;
-    }
+    return runJavaSourceAnalysis(dir, args, signal);
   });
 }
 
@@ -516,24 +507,10 @@ async function parseJavaProject(
     }
     signal?.throwIfAborted();
     const args = ["GroveParser.java", "en", check.mode, String(sources.length)];
-    const requiresCompiler =
-      check.mode === "spring-modulith" || check.mode === "type-declarations";
-    let output: string;
-    try {
-      output = await runJavaAnalysis(
-        directory,
-        requiresCompiler ? ["--source", "17", ...args] : args,
-        signal,
-      );
-    } catch (error) {
-      if (
-        requiresCompiler &&
-        error instanceof JavaProcessFailed &&
-        !(await hasSourceCompiler(directory, signal))
-      )
-        throw new JavaUnavailable(JAVA_REQUIRED);
-      throw error;
-    }
+    const output =
+      check.mode === "spring-modulith" || check.mode === "type-declarations"
+        ? await runJavaSourceAnalysis(directory, args, signal)
+        : await runJavaAnalysis(directory, args, signal);
     const results = output.split(/^--end-source--\r?\n/gm);
     if (results.pop() !== "" || results.length !== sources.length)
       throw Error("Java の作業ツリー解析結果を読み取れませんでした。");
@@ -592,6 +569,27 @@ export async function findJavaFxmlDeclarations(
   return (
     await parseJavaProject(sources, { mode: "fxml", controller }, signal)
   ).map(readFxmlDeclarations);
+}
+
+export async function runJavaSourceAnalysis(
+  directory: string,
+  args: string[],
+  signal?: AbortSignal,
+) {
+  try {
+    return await runJavaAnalysis(
+      directory,
+      ["--source", "17", ...args],
+      signal,
+    );
+  } catch (error) {
+    if (
+      error instanceof JavaProcessFailed &&
+      !(await hasSourceCompiler(directory, signal))
+    )
+      throw new JavaUnavailable(JAVA_REQUIRED);
+    throw error;
+  }
 }
 
 export async function findJavaTypeDeclarations(

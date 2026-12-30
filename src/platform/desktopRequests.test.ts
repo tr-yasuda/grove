@@ -419,6 +419,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
     javaHierarchy: [sessionId, "../Payment.java", crypto.randomUUID(), "", 0],
     cancelJavaHierarchy: [sessionId, "invalid"],
+    springPointcutDeclaration: [
+      sessionId,
+      "../Audit.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
+    cancelSpringPointcutDeclaration: [sessionId, "invalid"],
     cancelSpringBeanCandidates: [sessionId, "invalid"],
     springBeanCandidates: [
       sessionId,
@@ -868,6 +876,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     javaHierarchy: invalidPath,
+    springPointcutDeclaration: invalidPath,
     springBeanCandidates: invalidPath,
     searchHqlDeclarations: invalidPath,
     searchJakartaFindFields: invalidPath,
