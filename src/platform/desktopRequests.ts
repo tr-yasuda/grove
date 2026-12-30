@@ -827,6 +827,12 @@ const requestSchemas = {
           .optional(),
         symbolConfigs: symbolConfigVersions.optional(),
         symbolMissingSources: symbolMissingSources.optional(),
+        gradleCatalogReference: z
+          .strictObject({
+            line: z.int().positive(),
+            column: z.int().positive(),
+          })
+          .optional(),
         webpackAlias: z
           .strictObject({
             requestId: z.uuid(),
@@ -875,6 +881,13 @@ const requestSchemas = {
     z.uuid(),
   ]),
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
+  gradleCatalog: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+  ]),
   previewGradleDependencies: z.tuple([sessionId, gradleDependencyQuerySchema]),
   runGradleDependencies: z.tuple([sessionId, z.uuid()]),
   previewGradleTask: z.tuple([sessionId, gradleTaskQuerySchema]),
