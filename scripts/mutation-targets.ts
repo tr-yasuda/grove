@@ -54,7 +54,7 @@ export const mutationTargets: Record<
       "Survived 111:7 dataBytes -= length",
     ],
   },
-  "ui/features/search/fileIndex.ts": { killed: 5, reviewed: [] },
+  "ui/features/search/fileIndex.ts": { killed: 35, reviewed: [] },
   "ui/features/search/fileSlots.ts": { killed: 14, reviewed: [] },
   "ui/features/search/search.ts": {
     killed: 101,

@@ -81,3 +81,63 @@ it("異なる記号のサロゲートをつなぎ合わせて別の絵文字に�
   const matchFiles = createFileIndex(["😁🌀.ts", "🜀.ts"]);
   expect(matchFiles("🜀")).toEqual([{ type: "File", label: "🜀.ts" }]);
 });
+
+it("大文字小文字も一致するパス、表記違い、同名ファイルの順で並べ、部分一致は通常の順位を保つ", () => {
+  const paths = [
+    "aNotInvoice.ts",
+    "dir/invoice.ts",
+    "INVOICE.ts",
+    "Invoice.ts",
+    "invoice.ts",
+    "sub/Invoice.ts",
+    "invoice.ts/extra",
+    "other.ts",
+  ];
+  const match = createFileIndex(paths);
+  const ordinary = rank(
+    paths.map((label) => ({ type: "File", label })),
+    "Invoice.ts",
+  );
+  const preferred = [
+    "Invoice.ts",
+    "INVOICE.ts",
+    "invoice.ts",
+    "dir/invoice.ts",
+    "sub/Invoice.ts",
+  ];
+  expect(match("Invoice.ts", true).map((row) => row.label)).toEqual([
+    ...preferred,
+    ...ordinary
+      .map((row) => row.label)
+      .filter((label) => !preferred.includes(label)),
+  ]);
+  expect(match("Invoice.ts")).toEqual(ordinary);
+  expect(match("Invoice.ts", false)).toEqual(ordinary);
+});
+
+it("ファイル限定で同名候補が上限を超えても後から来た指定パスを落とさない", () => {
+  const paths = Array.from(
+    { length: 75 },
+    (_, index) => "dir" + index + "/main.ts",
+  );
+  const match = createFileIndex([...paths, "main.ts"]);
+  expect(match("main.ts", true).map((row) => row.label)).toEqual([
+    "main.ts",
+    ...paths.slice(0, 59),
+  ]);
+});
+
+it("表記違いだけで候補が埋まっても、大文字小文字が一致するパスを先頭にする", () => {
+  const variants = Array.from(
+    { length: 64 },
+    (_, index) =>
+      Array.from("report", (letter, bit) =>
+        index & (1 << bit) ? letter.toUpperCase() : letter,
+      ).join("") + ".ts",
+  );
+  const match = createFileIndex(variants);
+  expect(match("REPORT.ts", true).map((row) => row.label)).toEqual([
+    "REPORT.ts",
+    ...variants.slice(0, 59),
+  ]);
+});
