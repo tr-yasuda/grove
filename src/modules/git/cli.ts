@@ -123,6 +123,89 @@ export async function gitReadLocalText(
   return outputText(await gitReadLocal(cwd, args, options));
 }
 
+export async function gitReadLocalRecords(
+  cwd: string,
+  args: string[],
+  fieldCount: number,
+  consume: (fields: string[], bytes: number) => boolean,
+  signal: AbortSignal,
+) {
+  const lifetime = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(GIT_TIMEOUT_MS),
+  ]);
+  lifetime.throwIfAborted();
+  const child = spawn(
+    "git",
+    ["--literal-pathspecs", "--no-replace-objects", ...args],
+    {
+      cwd,
+      env: gitEnvironment(undefined, true),
+      stdio: ["ignore", "pipe", "ignore"],
+      signal: lifetime,
+      killSignal: "SIGKILL",
+    },
+  );
+  let processError: Error | undefined;
+  child.once("error", (error) => {
+    processError = error;
+  });
+  const closed = new Promise<{
+    code: number | null;
+    termination: NodeJS.Signals | null;
+  }>((resolve) =>
+    child.once("close", (code, termination) => resolve({ code, termination })),
+  );
+  let fields: string[] = [];
+  let fieldChunks: Buffer[] = [];
+  let recordBytes = 0;
+  let stopped = false;
+  try {
+    read: for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
+      lifetime.throwIfAborted();
+      for (let offset = 0; offset < chunk.length;) {
+        const delimiter = chunk.indexOf(0, offset);
+        const field = chunk.subarray(
+          offset,
+          delimiter === -1 ? undefined : delimiter,
+        );
+        recordBytes += field.length + (delimiter === -1 ? 0 : 1);
+        if (recordBytes > MAX_GIT_OUTPUT_BYTES)
+          throw Error("Git の履歴に大きすぎる項目があります。");
+        if (delimiter === -1) {
+          fieldChunks.push(field);
+          break;
+        }
+        fields.push(
+          (fieldChunks.length
+            ? Buffer.concat([...fieldChunks, field])
+            : field
+          ).toString("utf8"),
+        );
+        fieldChunks = [];
+        offset = delimiter + 1;
+        if (fields.length < fieldCount) continue;
+        if (consume(fields, recordBytes)) {
+          stopped = true;
+          child.kill("SIGKILL");
+          break read;
+        }
+        fields = [];
+        recordBytes = 0;
+      }
+    }
+    if (!stopped && recordBytes) throw Error("Git の履歴を読み取れません。");
+  } finally {
+    if (!child.stdout.readableEnded) child.kill("SIGKILL");
+    await closed;
+  }
+  lifetime.throwIfAborted();
+  if (processError) throw processError;
+  const { code, termination } = await closed;
+  if (code !== 0 && !(stopped && termination === "SIGKILL"))
+    throw Error("Git の履歴を読み込めません。");
+}
+
 export function gitReadLocalPreview(
   cwd: string,
   args: string[],

@@ -1,4 +1,5 @@
-import { gitReadLocal, gitReadLocalText } from "./cli.ts";
+import { createHash } from "node:crypto";
+import { gitReadLocal, gitReadLocalRecords, gitReadLocalText } from "./cli.ts";
 import { readCommitParents } from "./commitParents.ts";
 import { settleTogether } from "./settle.ts";
 import {
@@ -8,7 +9,45 @@ import {
 import { revision, validatePath } from "./validation.ts";
 
 const HISTORY_LIMIT = 150;
-const HISTORY_FIELDS = 4;
+const HISTORY_FIELDS = 5;
+const MAX_SEARCH_RESULT_BYTES = 128 * 1024 * 1024;
+
+function historyArguments(tip: string, path: string | null, maxCount?: number) {
+  return [
+    "log",
+    "--date-order",
+    "--full-history",
+    "--root",
+    "--no-follow",
+    "--no-use-mailmap",
+    "--no-notes",
+    "--no-show-signature",
+    "--no-decorate",
+    "--no-color",
+    "--no-patch",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--encoding=UTF-8",
+    ...(maxCount === undefined ? [] : [`--max-count=${maxCount}`]),
+    "--format=%H%x00%aI%x00%an%x00%ae%x00%s",
+    "-z",
+    tip,
+    "--",
+    ...(path === null ? [] : [path]),
+  ];
+}
+
+function historyEntry([id, date, author, authorEmail, subject]: string[]) {
+  return { id: revision(id), date, author, authorEmail, subject };
+}
+
+function isShallow(cwd: string, signal: AbortSignal) {
+  return gitReadLocalText(cwd, ["rev-parse", "--is-shallow-repository"], {
+    signal,
+  });
+}
 
 export async function listCommitHistory(
   cwd: string,
@@ -19,35 +58,10 @@ export async function listCommitHistory(
   if (path !== null) validatePath(path);
   const tip = await resolveCommit(cwd, selection, signal);
   const [output, shallow] = await settleTogether([
-    gitReadLocal(
-      cwd,
-      [
-        "log",
-        "--date-order",
-        "--full-history",
-        "--root",
-        "--no-follow",
-        "--no-use-mailmap",
-        "--no-notes",
-        "--no-show-signature",
-        "--no-decorate",
-        "--no-color",
-        "--no-patch",
-        "--no-renames",
-        "--ignore-submodules=none",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--encoding=UTF-8",
-        `--max-count=${HISTORY_LIMIT + 1}`,
-        "--format=%H%x00%aI%x00%an%x00%s",
-        "-z",
-        tip,
-        "--",
-        ...(path === null ? [] : [path]),
-      ],
-      { signal },
-    ),
-    gitReadLocalText(cwd, ["rev-parse", "--is-shallow-repository"], { signal }),
+    gitReadLocal(cwd, historyArguments(tip, path, HISTORY_LIMIT + 1), {
+      signal,
+    }),
+    isShallow(cwd, signal),
   ]);
   const fields = output.toString("utf8").split("\0");
   if (fields.pop() !== "" || fields.length % HISTORY_FIELDS !== 0)
@@ -58,17 +72,104 @@ export async function listCommitHistory(
     index < Math.min(fields.length, HISTORY_LIMIT * HISTORY_FIELDS);
     index += HISTORY_FIELDS
   ) {
-    const [id, date, author, subject] = fields.slice(
-      index,
-      index + HISTORY_FIELDS,
-    );
-    commits.push({ id: revision(id), date, author, subject });
+    commits.push(historyEntry(fields.slice(index, index + HISTORY_FIELDS)));
   }
   return {
     tip,
     commits,
     shallow: shallow === "true",
     limited: fields.length > HISTORY_LIMIT * HISTORY_FIELDS,
+  };
+}
+
+export type CommitHistorySearch = {
+  tip: string;
+  path: string | null;
+  query: string;
+  author: string;
+};
+
+export type CommitHistoryCursor = {
+  position: number;
+  boundary: string;
+  prefix: string;
+};
+
+type CommitHistorySearchResult = {
+  commits: ReturnType<typeof historyEntry>[];
+  shallow: boolean;
+  next: CommitHistoryCursor | null;
+  changed?: true;
+};
+
+export async function searchCommitHistory(
+  cwd: string,
+  criteria: CommitHistorySearch,
+  cursor: CommitHistoryCursor | null,
+  signal: AbortSignal,
+): Promise<CommitHistorySearchResult> {
+  const { path, query, author } = criteria;
+  if (path !== null) validatePath(path);
+  const tip = await resolveCommit(cwd, revision(criteria.tip), signal);
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const authorTerm = author.toLowerCase().trim();
+  const prefix = createHash("sha256").update(
+    JSON.stringify([tip, path, query, author]),
+  );
+  const commits: ReturnType<typeof historyEntry>[] = [];
+  let position = 0;
+  let needsBoundary = cursor !== null;
+  let acceptedBytes = 0;
+  let next: CommitHistoryCursor | null = null;
+  const [, shallow] = await settleTogether([
+    gitReadLocalRecords(
+      cwd,
+      historyArguments(tip, path),
+      HISTORY_FIELDS,
+      (fields, bytes) => {
+        const entry = historyEntry(fields);
+        position++;
+        prefix.update(entry.id + "\0");
+        if (cursor && needsBoundary) {
+          if (position < cursor.position) return false;
+          // Deepening a clone can insert commits before the same boundary.
+          if (
+            entry.id !== cursor.boundary ||
+            prefix.copy().digest("hex") !== cursor.prefix
+          )
+            return true;
+          needsBoundary = false;
+        }
+
+        if (
+          authorTerm &&
+          !entry.author.toLowerCase().includes(authorTerm) &&
+          !entry.authorEmail.toLowerCase().includes(authorTerm)
+        )
+          return false;
+        const searchable = [entry.id, entry.author, entry.subject]
+          .join(" ")
+          .toLowerCase();
+        if (!words.every((word) => searchable.includes(word))) return false;
+        if (commits.length === HISTORY_LIMIT) {
+          next = { position, boundary: entry.id, prefix: prefix.digest("hex") };
+          return true;
+        }
+        acceptedBytes += bytes;
+        if (acceptedBytes > MAX_SEARCH_RESULT_BYTES)
+          throw Error("Git の履歴検索結果が大きすぎます。");
+        commits.push(entry);
+        return false;
+      },
+      signal,
+    ),
+    isShallow(cwd, signal),
+  ]);
+  return {
+    commits,
+    shallow: shallow === "true",
+    next,
+    ...(needsBoundary ? { changed: true } : {}),
   };
 }
 
