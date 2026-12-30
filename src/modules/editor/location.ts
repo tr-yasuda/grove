@@ -19,6 +19,7 @@ export type WorktreeLocation = {
   symbolConfigs?: readonly SymbolConfigVersion[];
   symbolMissingSources?: readonly string[];
   webpackAlias?: WebpackAliasLocation;
+  mavenPomReference?: { line: number; column: number; chainVersion: string };
   gradleCatalogReference?: { line: number; column: number };
 };
 

@@ -722,6 +722,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     cancelReviewCoverage: [sessionId, "not-a-coverage-run"],
     gradleCatalog: [sessionId, "build.gradle.kts", comment.target, 0, 1],
+    mavenPom: [sessionId, "pom.xml", comment.target, 0, 1],
     previewGradleDependencies: [sessionId, { modulePath: "../outside" }],
     runGradleDependencies: [sessionId, "not-a-confirmation"],
     previewGradleTask: [sessionId, { taskPath: ":app:verify\ud800" }],

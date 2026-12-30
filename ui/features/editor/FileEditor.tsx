@@ -41,6 +41,7 @@ import { type Draft, getDraft, putDraft } from "./drafts.ts";
 import { monitor } from "./editorTools.ts";
 import { useDependencyTypes } from "./DependencyTypes.tsx";
 import { useGradleCatalog } from "./GradleCatalog.tsx";
+import { useMavenPom } from "./MavenPom.tsx";
 import { useFileSymbols } from "./FileSymbols.tsx";
 import {
   FileAction,
@@ -518,6 +519,15 @@ export function FileEditor(props: FileEditorProps) {
     after,
   );
   const gradleCatalog = useGradleCatalog(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !busy,
+    dirty,
+    editing,
+    props.openLocation,
+  );
+  const mavenPom = useMavenPom(
     props.session,
     path,
     after,
@@ -1477,6 +1487,9 @@ export function FileEditor(props: FileEditorProps) {
               <FileAction terms="Gradle カタログを探す Find in Gradle catalog libs.versions.toml">
                 {gradleCatalog.toolbar}
               </FileAction>
+              <FileAction terms="Maven の宣言を探す Find Maven declaration pom.xml parent properties profile 親 POM プロパティ">
+                {mavenPom.toolbar}
+              </FileAction>
               <FileAction terms="Angular の関連ファイル Angular related files">
                 {angularRelated.toolbar}
               </FileAction>
@@ -2138,6 +2151,7 @@ export function FileEditor(props: FileEditorProps) {
       {facelets.panel}
       {cdi.panel}
       {gradleCatalog.panel}
+      {mavenPom.panel}
       {angularRelated.panel}
       {thymeleaf.panel}
       {jspInclude.panel}

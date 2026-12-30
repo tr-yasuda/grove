@@ -1,38 +1,12 @@
 import { parseXmlDocument, type Element } from "slimdom";
 
+import {
+  XmlDoctype,
+  xmlDeclaredEncoding,
+  xmlStartTags,
+} from "../editor/xmlSource.ts";
+export { xmlDeclaredEncoding };
 const jspNamespace = "http://java.sun.com/JSP/Page";
-
-class XmlDoctype extends Error {
-  readonly root: string | undefined;
-
-  constructor(declaration: string) {
-    super("DTD を含む JSP は解析できません。");
-    this.root = /^<!DOCTYPE[ \t\r\n]+([^ \t\r\n>[]+)/.exec(declaration)?.[1];
-  }
-}
-
-function* xmlStartTags(source: string) {
-  const markup = /<!--|<!\[CDATA\[|<\?|<!DOCTYPE|<\/?[^<>!?"'=/ \t\r\n]+/g;
-  const tagBoundary = /"[^"]*"|'[^']*'|>/g;
-  for (let match = markup.exec(source); match; match = markup.exec(source)) {
-    const token = match[0];
-    if (token === "<!DOCTYPE") throw new XmlDoctype(source.slice(match.index));
-    if (token === "<!--" || token === "<![CDATA[" || token === "<?") {
-      const ending = token === "<!--" ? "-->" : token === "<?" ? "?>" : "]]>";
-      const end = source.indexOf(ending, markup.lastIndex);
-      if (end < 0) throw Error("XML マークアップの終端がありません。");
-      markup.lastIndex = end + ending.length;
-      continue;
-    }
-    tagBoundary.lastIndex = markup.lastIndex;
-    let boundary = tagBoundary.exec(source);
-    while (boundary && boundary[0] !== ">") boundary = tagBoundary.exec(source);
-    if (!boundary) throw Error("XML タグの終端がありません。");
-    markup.lastIndex = tagBoundary.lastIndex;
-    if (!token.startsWith("</"))
-      yield { name: token.slice(1), start: match.index, end: markup.lastIndex };
-  }
-}
 
 export function hasXmlJspRoot(source: string) {
   try {
@@ -74,12 +48,6 @@ function withinUnverifiedBody(element: Element, taglibUris: readonly string[]) {
     }
   }
   return false;
-}
-
-export function xmlDeclaredEncoding(source: string) {
-  return /^\ufeff?<\?xml[ \t\r\n]+[^?]*?[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([\w.-]+)\1/.exec(
-    source,
-  )?.[2];
 }
 
 export function xmlIncludeAt(

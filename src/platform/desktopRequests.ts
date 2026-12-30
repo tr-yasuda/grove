@@ -832,6 +832,13 @@ const requestSchemas = {
             column: z.int().positive(),
           })
           .optional(),
+        mavenPomReference: z
+          .strictObject({
+            line: z.int().positive(),
+            column: z.int().positive(),
+            chainVersion: fileVersion,
+          })
+          .optional(),
         webpackAlias: z
           .strictObject({
             requestId: z.uuid(),
@@ -881,6 +888,13 @@ const requestSchemas = {
   ]),
   cancelReviewCoverage: z.tuple([sessionId, z.uuid()]),
   gradleCatalog: z.tuple([
+    sessionId,
+    checkoutPath,
+    fileVersion,
+    z.int().positive(),
+    z.int().positive(),
+  ]),
+  mavenPom: z.tuple([
     sessionId,
     checkoutPath,
     fileVersion,
