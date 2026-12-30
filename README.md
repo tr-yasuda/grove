@@ -198,6 +198,7 @@ Kubernetes の試験では OpenSSL で使い捨ての HTTPS 証明書を生成�
 - **すべてを検索** から **作業ツリー内を検索** を開きます。保存済みの本文を大文字と小文字を区別して検索し、結果を選ぶとエディターで一致行を開きます。上限に達したら **続きを検索** で先へ進めます。ファイルの変更で一致行を開けなくなった場合は検索し直してください。
 - **コマンドパレット**から **Next.js のファイルルートを開く** を選ぶと、App Router の候補をパスで絞り込んでページやルートハンドラーを開けます。[Next.js のファイルルート](docs/editor.md#nextjs-のファイルルートを開く)
 - `WEB-INF/web.xml` では、[Servlet マッピングの検索と XML・Java の宣言への移動](docs/servlet-mappings.md)ができます。
+- 保存済みの JSP または JSPX で `jsp:useBean` の `class` や `type` の値にカーソルを置き、**JSP の Bean 宣言を探す**から同じモジュールの Java 宣言を開けます。[検索できる名前と JSPX の範囲](docs/design.md#jsp-の-bean-が参照する-java-宣言へ移動する)も参照。
 - レビューまたはエディターの **Tomcat** から、[保存済み WAR のデプロイ、HTTP 応答、ログ](docs/tomcat-war.md)を確認できます。
 - **Quarkus** から、[Maven の開発モード](docs/quarkus-dev.md)をセッションごとに起動し、保存した変更を HTTP リクエストで確認できます。
 - `src/main/webapp` の XHTML で **Facelets の EL 参照** を選ぶと、値式から[同じモジュールの Bean クラスと getter・setter の候補](docs/java.md#facelets-の値式から-java-の宣言を開く)を開けます。

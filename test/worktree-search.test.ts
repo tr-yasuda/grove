@@ -479,40 +479,59 @@ it("TODO の検索を閉じると、同じ作業ツリーで待機している�
   ]);
 });
 
-it("assume-unchanged のファイルを変更範囲から落とさず、実 index の内容と設定を保持する", async (context) => {
-  const { api, root } = await checkout(context);
-  const repo = join(root, "repo");
-  const path = "source.ts";
-  writeFileSync(join(repo, path), "// 初期の内容\n");
-  execFileSync("git", ["add", path], { cwd: repo });
-  execFileSync("git", [...testGitIdentity, "commit", "-qm", "source"], {
-    cwd: repo,
-  });
-  const { id, cwd } = await api.create(repo, "編集を調べる");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd });
-  git("update-index", "--assume-unchanged", "--", path);
-  const indexPath = git(
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "index",
-  )
-    .toString("utf8")
-    .trim();
-  const before = readFileSync(indexPath);
-  writeFileSync(join(cwd, path), "// FIXME: 確認が必要\n");
+it.for(["単一インデックス", "split index"] as const)(
+  "assume-unchanged のファイルを変更範囲から落とさず、実 index の内容と設定を保持する（%s）",
+  async (format, context) => {
+    const { api, root } = await checkout(context);
+    const repo = join(root, "repo");
+    const split = format === "split index";
+    execFileSync("git", ["config", "core.splitIndex", String(split)], {
+      cwd: repo,
+    });
+    const path = "source.ts";
+    writeFileSync(join(repo, path), "// 初期の内容\n");
+    execFileSync("git", ["add", path], { cwd: repo });
+    execFileSync("git", [...testGitIdentity, "commit", "-qm", "source"], {
+      cwd: repo,
+    });
+    const { id, cwd } = await api.create(repo, "編集を調べる");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd });
+    if (split) git("config", "splitIndex.maxPercentChange", "0");
+    git("update-index", "--assume-unchanged", "--", path);
+    if (split) git("config", "splitIndex.sharedIndexExpire", "now");
+    const indexPath = git(
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    )
+      .toString("utf8")
+      .trim();
+    const before = readFileSync(indexPath);
+    const shared = git(
+      "rev-parse",
+      "--path-format=absolute",
+      "--shared-index-path",
+    )
+      .toString("utf8")
+      .trim();
+    expect(Boolean(shared)).toBe(split);
+    const sharedBefore = shared ? readFileSync(shared) : undefined;
+    writeFileSync(join(cwd, path), "// FIXME: 確認が必要\n");
 
-  const result = await api.searchTodos(id, {
-    scope: "changed",
-    marker: "all",
-    filter: "",
-  });
-  expect(result.matches).toMatchObject([{ path, line: 1, match: "FIXME" }]);
-  expect(readFileSync(indexPath)).toEqual(before);
-  expect(git("ls-files", "-v", "--", path).toString("utf8")).toBe(
-    "h source.ts\n",
-  );
-});
+    const result = await api.searchTodos(id, {
+      scope: "changed",
+      marker: "all",
+      filter: "",
+    });
+    expect(result.matches).toMatchObject([{ path, line: 1, match: "FIXME" }]);
+    expect(readFileSync(indexPath)).toEqual(before);
+    expect(shared ? readFileSync(shared) : undefined).toEqual(sharedBefore);
+    expect(git("ls-files", "-v", "--", path).toString("utf8")).toBe(
+      "h source.ts\n",
+    );
+  },
+);
 
 it("ブロックコメントの説明を、その直前の TODO や FIXME で検索する", async (context) => {
   const {

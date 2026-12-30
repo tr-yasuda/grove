@@ -163,6 +163,12 @@ CSS のリンクは作業ツリー内の相対 URL とルート相対 URL を対
 
 検索時に作業ツリーの所有権、参照元の保存済み本文、移動先のファイル形式を確かめます。`web.xml` では適用される最も具体的な URL パターンごとに構文、EL、文字コードを確認します。解析は専用 Worker で実行し、検索を閉じるかエディターの対象を変えると中止します。例えば候補の表示後に外部エディターで参照先を書き換えた場合は、参照元・移動先の本文と `web.xml` の版を移動前に再確認します。`web.xml` が検索後に新設された場合にも、候補を開く操作を止めます。候補はメモリーに保持します。以前の版へ戻す際にデータの移行は必要ありません。
 
+## JSP の Bean が参照する Java 宣言へ移動する
+
+保存済みの `src/main/webapp` 内の JSP と JSPX を、静的 include と同じ Worker と `web.xml` の設定で読みます。標準 JSP では HTML コメント内のアクションも対象になり、JSPX では要素の名前空間を照合します。`jsp:useBean` の `class` と `type` が両方ある場合は、カーソルを置いた属性で探します。`beanName` に式があっても、静的な `type` を調べられます。静的 include があって参照元自身に EL の指定がない場合は、EL を有効・無効のどちらにしても同じ参照を選べることを確かめます。EL が有効か確かめられない場合は、型名の `\$` を引用として解釈しません。本文の扱いを確かめられない場合は移動を止めます。JSPX では JSP の名前空間と名前空間のない要素の内側を検索できます。たとえば XHTML 名前空間の内側では、依存 JAR の TLD がその URI をタグライブラリーとして定義しているか確認できないため、候補を表示しません。 [Jakarta Pages 4.0 §1.5](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0.html#comments) · [§5.1](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0.html#jsp:useBean) · [§6.3.1](https://jakarta.ee/specifications/pages/4.0/jakarta-server-pages-spec-4.0.html#namespaces-standard-actions-and-tag-libraries)
+
+Web コンテナーを起動するとプロジェクトのコードが実行されるため、同じモジュールの保存済み `src/main/java` を JavacTask で解析します。`class` はバイナリー名、`type` は正準名で照合します。名前付きパッケージの型宣言が対象です。メンバー型の `class` には `shop.Order$Details` のようにバイナリー名をそのまま指定してください。Tomcat 10.1.63 ではドル記号の前にバックスラッシュを付けると Bean を生成できません。たとえば `Order$Details` というトップレベル型と `Order` のメンバー型 `Details` が同じバイナリー名になる場合は、候補を開きません。Java の解析中は作業ツリーの読み取りロックを保持しません。候補を開く直前にセッション、JSP、`web.xml` の有無と本文、Java のファイル一覧と各本文を照合します。設定やデータの移行は発生せず、以前の Grove でもセッションを開けます。 [Java Language Specification §6.7](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.7) · [§13.1](https://docs.oracle.com/javase/specs/jls/se17/html/jls-13.html#jls-13.1)
+
 ## 依存の型宣言を読み取る範囲
 
 明示操作で受け取ったエディター本文とカーソル位置を、Monaco と同版の TypeScript resolver に渡します。エディターの通常解析の仮想ファイルシステムを広げると、編集中の操作だけで依存や設定を読み込むため、型宣言の確認に専用の IPC とワーカーを設けました。作業ツリーの所有権を確認したあと、読み取り専用の入出力でパッケージの設定と宣言を確認します。
@@ -319,7 +325,7 @@ Gradle の単回デーモンが別のプロセスグループを作るため、�
 
 ## Gradle のカタログ宣言へ移動する
 
-Gradle のモデルを読み込む方法では、宣言の位置を確認するために設定やプロジェクトのコードが実行されます。Grove は作業ツリー内の最寄りの `settings.gradle` または `settings.gradle.kts` と同じディレクトリーから既定のカタログを探します。設定に既定拡張名の指定がある場合と、`buildSrc` 内で対応する設定を確認できない場合は、外側のカタログへ移動しません。TOML の構文を検証し、`[libraries]` と `[versions]` のキーを照合します。ライブラリ別名は Gradle が作るアクセサー名と照合し、版キーは区切り文字をそろえて照合します。複数の宣言が一致する場合は候補を確定しません。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
+Gradle のモデルを読み込む方法では、宣言の位置を確認するために設定やプロジェクトのコードが実行されます。Grove は作業ツリー内の最寄りの `settings.gradle` または `settings.gradle.kts` と同じディレクトリーから既定のカタログを探します。設定に既定拡張名の指定がある場合と、`buildSrc` 内で対応する設定を確認できない場合は、外側のカタログへ移動しません。同じ別名をライブラリ、プラグイン、バンドルに使えるので、TOML の構文を検証し、参照の種類に応じて `[libraries]`、`[plugins]`、`[bundles]` のいずれかで宣言を探します。別名は Gradle が作るアクセサー名と照合し、版キーは区切り文字をそろえて照合します。複数の宣言が一致する場合は候補を確定しません。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
 
 検索後に子ディレクトリーへ `settings.gradle` が追加されると、同じ別名が他のカタログを指す場合があります。Grove は候補を開くときにビルド境界と参照元・移動先の版を照合し直します。結果は画面に保持します。既存データの移行はなく、以前の版へ戻すには Grove を終了して旧版を起動します。
 

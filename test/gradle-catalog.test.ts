@@ -86,18 +86,94 @@ test("サブプロジェクトの Gradle スクリプトから既定カタログ
     const result = await search();
     expect(result).toMatchObject({
       kind: "found",
-      library: {
+      declaration: {
         key: "http-client",
         location: { path: catalogPath, line: 2, column: 1 },
       },
     });
-    if (result?.kind !== "found" || !("library" in result))
+    if (result?.kind !== "found" || !("declaration" in result))
       throw Error("宣言を取得できませんでした。");
     expect(
-      await dispatch("readWorktreeLocation", [result.library.location]),
+      await dispatch("readWorktreeLocation", [result.declaration.location]),
     ).toEqual({
       content: catalog,
     });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("プラグイン別名からプラグインと版キーの宣言へ移動する", async () => {
+  const { search, write, dispatch, cleanup } = await fixture();
+  try {
+    const script = "plugins { alias(libs.plugins.http.client) apply false }\n";
+    const withPlugin = [
+      "[versions]",
+      'http-base = "1.0"',
+      "[plugins]",
+      'http-client = { id = "example.http", version.ref = "http_base" }',
+    ].join("\n");
+    await write(path, script);
+    await write(catalogPath, withPlugin);
+    const result = await search(path, script, 1, 35);
+    expect(result).toMatchObject({
+      kind: "found",
+      section: "plugins",
+      declaration: {
+        key: "http-client",
+        location: { path: catalogPath, line: 4, column: 1 },
+      },
+      version: {
+        kind: "found",
+        key: "http-base",
+        location: { path: catalogPath, line: 2, column: 1 },
+      },
+    });
+    for (const location of [
+      result.declaration.location,
+      result.version.location,
+    ])
+      expect(await dispatch("readWorktreeLocation", [location])).toEqual({
+        content: withPlugin,
+      });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("同名のライブラリやプラグインがあってもバンドルの宣言へ移動する", async () => {
+  const { search, write, dispatch, cleanup } = await fixture();
+  try {
+    const groovyPath = "app/build.gradle";
+    const script = "def bundled = libs.bundles.http.client\n";
+    const withBundle = [
+      "[libraries]",
+      'http-client = "example:client:1.0"',
+      "[plugins]",
+      'http-client = "example.http:1.0"',
+      "[bundles]",
+      'http-client = ["http-client"]',
+    ].join("\n");
+    await write(groovyPath, script);
+    await write(catalogPath, withBundle);
+    const result = await search(groovyPath, script, 1, 33);
+    expect(result).toMatchObject({
+      kind: "found",
+      section: "bundles",
+      declaration: {
+        key: "http-client",
+        location: { path: catalogPath, line: 6, column: 1 },
+      },
+    });
+    expect(result.version).toBeUndefined();
+    expect(
+      await dispatch("readWorktreeLocation", [result.declaration.location]),
+    ).toEqual({ content: withBundle });
+    expect(
+      await dispatch("readWorktreeLocation", [
+        { ...result.declaration.location, line: 4 },
+      ]),
+    ).toBeUndefined();
   } finally {
     await cleanup();
   }
@@ -119,7 +195,7 @@ test("別名を宣言する行と正規化した version.ref の宣言行を区�
     );
     expect(await search()).toMatchObject({
       kind: "found",
-      library: { key: "http_client", location: { line: 5, column: 3 } },
+      declaration: { key: "http_client", location: { line: 5, column: 3 } },
       version: {
         kind: "found",
         key: "http-base",
@@ -148,7 +224,7 @@ test.each([
       );
       expect(await search()).toMatchObject({
         kind: "found",
-        library: { key: "http-client" },
+        declaration: { key: "http-client" },
         version: { kind, key: "http-base" },
       });
     } finally {
@@ -164,7 +240,7 @@ test("入れ子ビルドの設定が追加された後は外側で検索した�
     expect(outer.kind).toBe("found");
     await write("app/settings.gradle", "rootProject.name = 'nested'\n");
     expect(
-      await dispatch("readWorktreeLocation", [outer.library.location]),
+      await dispatch("readWorktreeLocation", [outer.declaration.location]),
     ).toBeUndefined();
     expect(await search()).toEqual({
       kind: "missingCatalog",
@@ -173,7 +249,9 @@ test("入れ子ビルドの設定が追加された後は外側で検索した�
     await write("app/gradle/libs.versions.toml", "\n" + catalog);
     expect(await search()).toMatchObject({
       kind: "found",
-      library: { location: { path: "app/gradle/libs.versions.toml", line: 3 } },
+      declaration: {
+        location: { path: "app/gradle/libs.versions.toml", line: 3 },
+      },
     });
     await write("buildSrc/build.gradle", source);
     expect(await search("buildSrc/build.gradle")).toEqual({
@@ -191,13 +269,13 @@ test("別名の検索後に参照元かカタログが変わると行を開け�
     expect(found.kind).toBe("found");
     await write(catalogPath, "\n" + catalog);
     expect(
-      await dispatch("readWorktreeLocation", [found.library.location]),
+      await dispatch("readWorktreeLocation", [found.declaration.location]),
     ).toBeUndefined();
     await write(catalogPath, catalog);
     await write(path, source.replace("libs.http.client", "libs.http.other"));
     expect(await search()).toEqual({ kind: "stale" });
     expect(
-      await dispatch("readWorktreeLocation", [found.library.location]),
+      await dispatch("readWorktreeLocation", [found.declaration.location]),
     ).toBeUndefined();
   } finally {
     await cleanup();
@@ -219,7 +297,7 @@ include("app")
 `,
     );
     expect(
-      await dispatch("readWorktreeLocation", [found.library.location]),
+      await dispatch("readWorktreeLocation", [found.declaration.location]),
     ).toBeUndefined();
     expect(await search()).toEqual({
       kind: "customCatalog",
@@ -245,7 +323,7 @@ test("移動の読込中に子ビルドができると外側のカタログを�
       }
       return read(...args);
     });
-    const open = dispatch("readWorktreeLocation", [found.library.location]);
+    const open = dispatch("readWorktreeLocation", [found.declaration.location]);
     await reading.promise;
     await write("app/settings.gradle", "rootProject.name = 'new-build'\n");
     resume.resolve();
@@ -281,7 +359,7 @@ test("TOML 構文エラーとライブラリ別名の衝突はカタログを示
     });
     await write(catalogPath, catalog + 'http_client = "example:wrong:2.0"\n');
     expect(await search()).toEqual({
-      kind: "ambiguousLibrary",
+      kind: "ambiguousAlias",
       path: catalogPath,
     });
   } finally {

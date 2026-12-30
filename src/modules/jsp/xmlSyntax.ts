@@ -1,4 +1,9 @@
 import { parseXmlDocument, type Element } from "slimdom";
+import {
+  beanAttributeAt,
+  type JspAttribute,
+  type JspReference,
+} from "./referenceAttributes.ts";
 
 const jspNamespace = "http://java.sun.com/JSP/Page";
 
@@ -53,7 +58,11 @@ export function hasXmlJspRoot(source: string) {
   }
 }
 
-function withinUnverifiedBody(element: Element, taglibUris: readonly string[]) {
+function withinUnverifiedBody(
+  element: Element,
+  taglibUris: readonly string[],
+  kind: JspReference,
+) {
   for (
     let parent = element.parentElement;
     parent;
@@ -65,7 +74,8 @@ function withinUnverifiedBody(element: Element, taglibUris: readonly string[]) {
         return true;
     } else if (
       uri &&
-      (taglibUris.includes(uri) ||
+      (kind === "bean" ||
+        taglibUris.includes(uri) ||
         /^(?:urn:jsptld:|urn:jsptagdir:|jakarta\.tags\.|http:\/\/(?:java\.sun\.com|xmlns\.jcp\.org)\/jsp\/jstl\/)/.test(
           uri,
         ))
@@ -82,9 +92,10 @@ export function xmlDeclaredEncoding(source: string) {
   )?.[2];
 }
 
-export function xmlIncludeAt(
+export function xmlReferenceAt(
   source: string,
   cursor: number,
+  kind: JspReference,
   configuredEncoding?: string,
   taglibUris: readonly string[] = [],
 ) {
@@ -121,40 +132,60 @@ export function xmlIncludeAt(
     const element = elements[index];
     if (
       element.namespaceURI !== jspNamespace ||
-      element.localName !== "directive.include"
+      element.localName !==
+        (kind === "include" ? "directive.include" : "useBean")
     )
       return { kind: "noReference" } as const;
-    if (withinUnverifiedBody(element, taglibUris))
+    if (withinUnverifiedBody(element, taglibUris, kind))
       return { kind: "unsupportedTagBody" } as const;
     if (
-      element.childNodes.some(
+      kind === "include" &&
+      (element.childNodes.some(
         (child) =>
           child.nodeType !== 3 || /[^ \t\r\n]/.test(child.textContent ?? ""),
       ) ||
-      element.attributes.some(
-        (attribute) =>
-          attribute.name !== "file" &&
-          attribute.namespaceURI !== "http://www.w3.org/2000/xmlns/",
-      )
+        element.attributes.some(
+          (attribute) =>
+            attribute.name !== "file" &&
+            attribute.namespaceURI !== "http://www.w3.org/2000/xmlns/",
+        ))
     )
       return { kind: "unsupportedMarkup" } as const;
     const tag = tags[index];
     const offset = tag.start + tag.name.length + 1;
     const attributes =
       /[ \t\r\n]+([^ \t\r\n=]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/dg;
+    const values: JspAttribute[] = [];
     for (const attribute of source
       .slice(offset, tag.end)
       .matchAll(attributes)) {
-      if (attribute[1] !== "file") continue;
+      const name = attribute[1];
+      if (name === "xmlns" || name.startsWith("xmlns:")) continue;
       const range = attribute.indices?.[2] ?? attribute.indices?.[3];
-      const value = element.getAttribute("file");
-      if (
-        range &&
-        value !== null &&
-        cursor >= offset + range[0] &&
-        cursor < offset + range[1]
-      )
-        return { kind: "found", value } as const;
+      const value = element.getAttribute(name);
+      if (range && value !== null)
+        values.push({
+          name,
+          value,
+          start: offset + range[0],
+          end: offset + range[1],
+        });
+    }
+    if (kind === "bean") {
+      const selected = beanAttributeAt(values, cursor);
+      if (selected)
+        return {
+          kind: "found",
+          value: selected.value,
+          attribute: selected.name,
+        } as const;
+    } else {
+      const file = values.find(
+        ({ name, start, end }) =>
+          name === "file" && start <= cursor && cursor < end,
+      );
+      if (file)
+        return { kind: "found", value: file.value, attribute: "file" } as const;
     }
     return { kind: "noReference" } as const;
   } catch {

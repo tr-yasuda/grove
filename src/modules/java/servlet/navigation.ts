@@ -121,8 +121,8 @@ export function servletNavigation(store: Store, readWorktree: ReadWorktree) {
     );
     for (const [index, unit] of declarations.entries()) {
       const file = sources[index];
-      for (const { name, line, column } of unit ?? []) {
-        matches.get(name)?.push({
+      for (const { binaryName, line, column } of unit ?? []) {
+        matches.get(binaryName)?.push({
           session,
           path: file.path,
           version: file.version,

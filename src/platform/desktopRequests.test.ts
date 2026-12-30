@@ -654,6 +654,15 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "c964640b-2c1e-47bc-a84a-d47ae2340ea0",
     ],
     cancelJspInclude: [sessionId, "bad-token"],
+    jspBean: [
+      sessionId,
+      "../src/main/webapp/index.jsp",
+      comment.target,
+      1,
+      1,
+      "c964640b-2c1e-47bc-a84a-d47ae2340ea0",
+    ],
+    cancelJspBean: [sessionId, "bad-token"],
     thymeleafFragment: [
       sessionId,
       "index.html",
@@ -919,6 +928,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     javaBundleReference: invalidPath,
     resourceBundle: invalidPath,
     jspInclude: invalidPath,
+    jspBean: invalidPath,
     snapshotFile: invalidPath,
     sarifSource: invalidPath,
     checkpointFile: invalidPath,

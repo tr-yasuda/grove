@@ -3,6 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git, gitText } from "./cli.ts";
 
+// GIT_INDEX_FILE redirects index writes, but Git writes and expires
+// sharedindex files in the checkout's actual Git directory.
+export const privateCheckoutIndexConfig = [
+  "-c",
+  "core.splitIndex=false",
+  "-c",
+  "splitIndex.sharedIndexExpire=never",
+] as const;
+
 export async function withPrivateCheckoutIndex<T>(
   cwd: string,
   operation: (index: string) => Promise<T>,
@@ -40,7 +49,13 @@ async function copyCheckoutIndex(
     await utimes(index, mtime, mtime);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    await git(cwd, ["read-tree", "HEAD"], index, undefined, signal);
+    await git(
+      cwd,
+      [...privateCheckoutIndexConfig, "read-tree", "HEAD"],
+      index,
+      undefined,
+      signal,
+    );
   }
 }
 
@@ -55,7 +70,7 @@ export async function clearIndexReadHints(
   // assume-unchanged が残ると差分とチェックポイントが編集や削除を見落とす。
   const entries = await git(
     cwd,
-    ["ls-files", "-v", "-z"],
+    [...privateCheckoutIndexConfig, "ls-files", "-v", "-z"],
     index,
     undefined,
     signal,
@@ -77,7 +92,13 @@ export async function clearIndexReadHints(
   if (skippedFiles.length)
     await git(
       cwd,
-      ["update-index", "--no-skip-worktree", "-z", "--stdin"],
+      [
+        ...privateCheckoutIndexConfig,
+        "update-index",
+        "--no-skip-worktree",
+        "-z",
+        "--stdin",
+      ],
       index,
       Buffer.concat(skippedFiles),
       signal,
@@ -85,7 +106,13 @@ export async function clearIndexReadHints(
   if (assumedUnchanged.length)
     await git(
       cwd,
-      ["update-index", "--no-assume-unchanged", "-z", "--stdin"],
+      [
+        ...privateCheckoutIndexConfig,
+        "update-index",
+        "--no-assume-unchanged",
+        "-z",
+        "--stdin",
+      ],
       index,
       Buffer.concat(assumedUnchanged),
       signal,

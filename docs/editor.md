@@ -237,11 +237,19 @@ Grove は対象ファイルのディレクトリから作業ツリーのルー�
 
 ビルド後に `node --test test/jshint-check.e2e.ts` で検査の操作を試せます。`GROVE_TEST_JSHINT_MODULES` に npm で JSHint 2.13.6 を導入した `node_modules` の絶対パスを指定すると、実際の CLI を使います。`GROVE_JSHINT_SCREENSHOTS` にファイル名の接頭辞を指定すると日本語・英語の画面を保存します。
 
-## Gradle のライブラリ別名からカタログの宣言を開く
+## Gradle の別名からカタログの宣言を開く
 
-`build.gradle.kts` または `build.gradle` を保存し、`libs.http.client` のようなライブラリ別名にカーソルを置きます。狭い画面では **このファイルの操作** を開きます。**Gradle カタログを探す** を選ぶと、一番近いビルド設定に対応する `gradle/libs.versions.toml` を検索します。カタログの相対パスとキーを確認し、**ライブラリ宣言を開く** を押します。`version.ref` があれば、**版キーの宣言を開く** で `[versions]` の行にも移動できます。版キーが見つからないか、同じ名前に一致する宣言が複数あれば、ライブラリの宣言と版キーを開けない理由が表示されます。
+`build.gradle.kts` または `build.gradle` を保存し、確認したい別名にカーソルを置きます。**Gradle カタログを探す** を選び、表示されたカタログの相対パスとキーを確認して宣言を開きます。狭い画面では **このファイルの操作** から検索できます。
 
-この操作は既定カタログ内の宣言を検索します。Gradle での参照解決、採用版、独自のカタログ設定は Gradle で確認してください。検索後にスクリプト、カタログ、ビルド境界が変わった場合は、ファイルを開き直して検索します。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
+| スクリプトの例                         | `gradle/libs.versions.toml` で開く宣言 |
+| -------------------------------------- | -------------------------------------- |
+| `implementation(libs.http.client)`     | `[libraries]` のライブラリ             |
+| `alias(libs.plugins.kotlin.jvm)`       | `[plugins]` のプラグイン               |
+| `implementation(libs.bundles.testing)` | `[bundles]` のライブラリの組み合わせ   |
+
+ライブラリやプラグインが `version.ref` で版を共有していれば、**版キーの宣言を開く** で `[versions]` の行に移動できます。一致する版キーがない場合や複数ある場合も、別名の宣言を開いて指定を確認できます。
+
+Grove は最寄りのビルド設定に対応する既定カタログを検索します。スクリプトで版を上書きできるため、実際の採用版や独自のカタログ設定は Gradle で確認してください。検索後にスクリプト、カタログやビルド境界が変わった場合は、ファイルを開き直して検索します。[Gradle のバージョンカタログ](https://docs.gradle.org/current/userguide/version_catalogs.html)
 
 ## Groovy と Gradle の構文を色で見分ける
 

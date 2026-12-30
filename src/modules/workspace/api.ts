@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { nextRoutes } from "../nextRoutes/routes.ts";
 import { searchThymeleafFragment } from "../thymeleaf/fragmentTask.ts";
+import { findJspBean } from "../jsp/beanNavigation.ts";
+import { jspJavaDirectory } from "../java/webappLayout.ts";
 import { findJspInclude } from "../jsp/includeNavigation.ts";
 import { matchesJspConfiguration } from "../jsp/webConfigurationFile.ts";
 import { servletNavigation } from "../java/servlet/navigation.ts";
@@ -149,6 +151,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     webpack: new Map<string, ReadScan>(),
     thymeleaf: new Map<string, ReadScan>(),
     jspInclude: new Map<string, ReadScan>(),
+    jspBean: new Map<string, ReadScan>(),
     flyway: new Map<string, ReadScan>(),
   };
   const activeScans = { text: new Map<string, ReadScan>(), ...editorScans };
@@ -179,11 +182,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       return read(cwd);
     });
   }
-  async function scan<T>(
+  async function runScan<T>(
     kind: keyof typeof activeScans,
     id: string,
     requestId: string | undefined,
-    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+    run: (signal: AbortSignal) => Promise<T>,
   ) {
     const worktree = resolve(store.get(id).cwd);
     const scans = activeScans[kind];
@@ -191,15 +194,21 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     const controller = new AbortController();
     scans.set(worktree, { id, requestId, controller });
     try {
-      return await queuedRead(
-        id,
-        (cwd) => read(cwd, controller.signal),
-        controller.signal,
-      );
+      return await run(controller.signal);
     } finally {
       if (scans.get(worktree)?.controller === controller)
         scans.delete(worktree);
     }
+  }
+  function scan<T>(
+    kind: keyof typeof activeScans,
+    id: string,
+    requestId: string | undefined,
+    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    return runScan(kind, id, requestId, (signal) =>
+      queuedRead(id, (cwd) => read(cwd, signal), signal),
+    );
   }
   const servlet = servletNavigation(store, queuedRead);
   const springBeans = springBeanNavigation(store);
@@ -227,20 +236,30 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     if (active?.id === id && active.requestId === requestId)
       active.controller.abort();
   }
-  async function editorScan<T>(
+  async function runEditorScan<T>(
     kind: keyof typeof editorScans,
     id: string,
     requestId: string | undefined,
-    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+    run: (signal: AbortSignal) => Promise<T>,
   ) {
     if (closingEditorScans) throw Error("終了中です。");
-    const result = scan(kind, id, requestId, read);
+    const result = runScan(kind, id, requestId, run);
     pendingEditorScans.add(result);
     try {
       return await result;
     } finally {
       pendingEditorScans.delete(result);
     }
+  }
+  function editorScan<T>(
+    kind: keyof typeof editorScans,
+    id: string,
+    requestId: string | undefined,
+    read: (cwd: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    return runEditorScan(kind, id, requestId, (signal) =>
+      queuedRead(id, (cwd) => read(cwd, signal), signal),
+    );
   }
   function cancelEditorScans() {
     servlet.cancelAll();
@@ -526,6 +545,25 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       editorScan("jspInclude", id, requestId, (cwd, signal) =>
         findJspInclude(cwd, path, version, line, column, signal),
       ),
+    jspBean: (
+      id: string,
+      path: string,
+      version: string,
+      line: number,
+      column: number,
+      requestId: string,
+    ) =>
+      runEditorScan("jspBean", id, requestId, (signal) =>
+        findJspBean(
+          id,
+          { path, version, line, column },
+          signal,
+          (read) => queuedRead(id, read, signal),
+          () => Boolean(store.get(id).archived),
+        ),
+      ),
+    cancelJspBean: (id: string, requestId: string) =>
+      cancelScan("jspBean", id, requestId),
     cancelJspInclude: (id: string, requestId: string) =>
       cancelScan("jspInclude", id, requestId),
     thymeleafFragment: (
@@ -611,6 +649,14 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           snapshot?.purpose === "hql" ||
           snapshot?.purpose === "springPointcuts";
         const servletSource = snapshot?.purpose === "servlet";
+        const jspBeanSource = snapshot?.purpose === "jspBean";
+        const scopedJavaSource = servletSource || jspBeanSource;
+        if (
+          jspBeanSource &&
+          (location.jspConfigVersion === undefined ||
+            snapshot.directory !== jspJavaDirectory(snapshot.path))
+        )
+          return undefined;
         if (
           requiresModuleScope &&
           (!location.version ||
@@ -635,11 +681,11 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           snapshot?.purpose === "hierarchy" ||
           snapshot?.purpose === "facelets" ||
           location.jspConfigVersion !== undefined ||
-          servletSource;
+          scopedJavaSource;
         if (needsActiveSession && store.get(location.session).archived)
           return undefined;
         if (
-          servletSource &&
+          scopedJavaSource &&
           (!location.version ||
             location.sourceFile?.path !== snapshot.path ||
             !snapshot.directory ||
@@ -665,7 +711,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
           if (
             (requiresModuleScope ||
               snapshot?.purpose === "facelets" ||
-              servletSource) &&
+              scopedJavaSource) &&
             error instanceof Error &&
             "code" in error &&
             error.code === "ENOENT"
@@ -704,7 +750,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
         }
         if (
           result &&
-          !servletSource &&
+          !scopedJavaSource &&
           location.javaSnapshot &&
           snapshot?.purpose !== "facelets" &&
           !(await verifyJavaSourceSnapshot(
@@ -723,6 +769,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
               location.sourceFile.path,
               location.path,
               location.jspConfigVersion,
+              jspBeanSource,
             )))
         )
           return undefined;
