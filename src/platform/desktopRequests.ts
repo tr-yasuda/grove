@@ -988,6 +988,25 @@ const requestSchemas = {
     checkoutPath,
     z.string().regex(/^[a-f0-9]{64}$/),
   ]),
+  fileStagePaths: sessionRequest,
+  fileStagePreview: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["stage", "unstage"]),
+  ]),
+  fileStageApply: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.enum(["stage", "unstage"]),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
+  fileStageLast: sessionRequest,
+  fileStageUndoPreview: z.tuple([sessionId, z.uuid()]),
+  fileStageUndo: z.tuple([
+    sessionId,
+    z.uuid(),
+    z.string().regex(/^[a-f0-9]{64}$/),
+  ]),
   partialPaths: z.tuple([sessionId, gitRevision]),
   partialPreview: z.tuple([sessionId, checkoutPath, gitRevision]),
   partialApply: z.tuple([

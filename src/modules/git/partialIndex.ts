@@ -1,4 +1,4 @@
-import { constants, renameSync } from "node:fs";
+import { constants, lstatSync, renameSync, type Stats } from "node:fs";
 import {
   copyFile,
   lstat,
@@ -13,33 +13,61 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git, gitText } from "./cli.ts";
-import { confirmRenameDurability, fileIdentity } from "./files.ts";
+import {
+  confirmRenameDurability,
+  fileBirthIdentity,
+  fileIdentity,
+  renamedFileIdentity,
+} from "./files.ts";
 import { revision } from "./validation.ts";
 
-// Git and Grove both use the checkout's index.lock. The helper builds a new
-// index on a private copy, retaining unrelated staged changes and index flags.
-export async function withIndexLock<T>(
-  cwd: string,
-  operation: (context: {
-    writeBlob: (value: string) => Promise<string>;
-    stage: (
-      mode: string,
-      blob: string,
-      path: string,
-      verify: () => Promise<void>,
-    ) => Promise<void>;
-    remove: (path: string, verify: () => Promise<void>) => Promise<void>;
-    indexIdentity: () => Promise<string>;
-    confirmDurability: () => Promise<void>;
-  }) => Promise<T>,
-  beforeInstall?: () => void,
-) {
-  const index = await gitText(cwd, [
+async function indexPath(cwd: string) {
+  return gitText(cwd, [
     "rev-parse",
     "--path-format=absolute",
     "--git-path",
     "index",
   ]);
+}
+
+function installedIdentity(stat: Stats) {
+  return fileBirthIdentity(stat) + renamedFileIdentity(stat);
+}
+
+export async function installedIndexIdentity(cwd: string) {
+  return installedIdentity(await lstat(await indexPath(cwd)));
+}
+
+export async function confirmIndexDurability(cwd: string) {
+  await confirmRenameDurability(await indexPath(cwd));
+}
+
+export class InstalledIndexDurabilityError extends Error {}
+
+export type IndexLock = {
+  writeBlob: (value: string) => Promise<string>;
+  stage: (
+    mode: string,
+    blob: string,
+    path: string,
+    verify: (preparedIndex: string) => Promise<void>,
+  ) => Promise<void>;
+  remove: (
+    path: string,
+    verify: (preparedIndex: string) => Promise<void>,
+  ) => Promise<void>;
+  indexIdentity: () => Promise<string>;
+  confirmDurability: () => Promise<void>;
+};
+
+// Git and Grove both use the checkout's index.lock. The helper builds a new
+// index on a private copy, retaining unrelated staged changes and index flags.
+export async function withIndexLock<T>(
+  cwd: string,
+  operation: (context: IndexLock) => Promise<T>,
+  beforeInstall?: () => void,
+) {
+  const index = await indexPath(cwd);
   const current = await lstat(index);
   if (!current.isFile() || current.nlink !== 1)
     throw Error("Git インデックスを確認できません。");
@@ -57,7 +85,10 @@ export async function withIndexLock<T>(
         entry.nlink === 1
       );
     }
-    async function install(args: string[], verify: () => Promise<void>) {
+    async function install(
+      args: string[],
+      verify: (preparedIndex: string) => Promise<void>,
+    ) {
       const copy = join(temp, "index");
       const source = await lstat(index);
       if (!source.isFile() || source.nlink !== 1)
@@ -65,11 +96,31 @@ export async function withIndexLock<T>(
       await copyFile(index, copy);
       // Keep Git’s racy-clean check for same-size edits in unrelated files.
       await utimes(copy, source.mtime, source.mtime);
-      // Git can expire the old shared index while writing the copy. The
-      // actual index still references it if verification or installation fails.
+      // The private copy shares split-index files with the live index. Git
+      // must keep the live index's backing file until the replacement is installed.
       await git(
         cwd,
-        ["-c", "splitIndex.sharedIndexExpire=never", "update-index", ...args],
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.ignoreStat=false",
+          "-c",
+          "splitIndex.sharedIndexExpire=never",
+          "-c",
+          "core.fsync=index",
+          "-c",
+          "core.fsyncMethod=fsync",
+          "update-index",
+          ...args,
+        ],
+        copy,
+      );
+      const sharedIndex = await gitText(
+        cwd,
+        ["rev-parse", "--shared-index-path"],
         copy,
       );
       await handle.writeFile(await readFile(copy));
@@ -83,8 +134,13 @@ export async function withIndexLock<T>(
             )
           : undefined;
       try {
-        await verify();
+        if (sharedIndex) await parent?.sync();
+        await verify(installedIdentity(await handle.stat()));
         if (!(await ownsLock())) throw Error("Git のロックが変わりました。");
+        if (fileIdentity(lstatSync(index)) !== fileIdentity(source))
+          throw Error(
+            "Git インデックスが変わりました。差分を確認し直してください。",
+          );
         if (beforeInstall) {
           // Session state changes in the same process. Do not yield between
           // rechecking that state and installing the index entry.
@@ -97,7 +153,7 @@ export async function withIndexLock<T>(
       } catch (cause) {
         if (!installed) throw cause;
         const code = (cause as NodeJS.ErrnoException).code;
-        throw new Error(
+        throw new InstalledIndexDurabilityError(
           `Git インデックスは書き込み済みですが、永続化を確認できませんでした（${code ?? String(cause)}）。ステージの内容を再確認してください。`,
           { cause },
         );
@@ -112,6 +168,10 @@ export async function withIndexLock<T>(
           await writeFile(file, value, { mode: 0o600 });
           return revision(
             await gitText(cwd, [
+              "-c",
+              "core.fsync=loose-object",
+              "-c",
+              "core.fsyncMethod=fsync",
               "hash-object",
               "-w",
               "--no-filters",
@@ -121,7 +181,7 @@ export async function withIndexLock<T>(
           );
         },
         stage(mode, blob, path, verify) {
-          return install(["--cacheinfo", mode, blob, path], verify);
+          return install(["--add", "--cacheinfo", mode, blob, path], verify);
         },
         remove(path, verify) {
           return install(["--force-remove", "--", path], verify);

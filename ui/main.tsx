@@ -10,6 +10,7 @@ import {
   SessionRecovery,
   usePendingSessions,
 } from "./features/sessions/SessionRecovery.tsx";
+import { FileStaging } from "./features/fileStaging/FileStaging.tsx";
 import { ReviewToolbar } from "./features/review/ReviewToolbar.tsx";
 import { SessionForm } from "./features/sessions/SessionForm.tsx";
 import { SessionList } from "./features/sessions/SessionList.tsx";
@@ -186,6 +187,7 @@ function App() {
     refreshChanges,
     editedPath,
     worktreeFilesChanged,
+    refreshGitStatus,
     canStageConflict,
     canvas,
   } = useWorkspace(scratchOpen);
@@ -576,6 +578,19 @@ function App() {
             >
               {tr("ファイル", "Files")}
             </button>
+            {selectedSession && (
+              <FileStaging
+                key={id}
+                session={id}
+                worktree={selectedSession.cwd}
+                disabled={
+                  !!selectedSession.archived ||
+                  active ||
+                  !!detail.pendingOutcome
+                }
+                refreshIndex={refreshGitStatus}
+              />
+            )}
             <div className="ml-auto flex flex-wrap gap-[3px]">
               <button
                 type="button"

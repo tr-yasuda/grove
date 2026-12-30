@@ -818,6 +818,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     conflictPaths: [sessionId, "/foreign"],
     conflictFile: [sessionId, "../file"],
     stageConflict: [sessionId, "a", "bad"],
+    fileStagePaths: [""],
+    fileStagePreview: [sessionId, "../file", "stage"],
+    fileStageApply: [sessionId, "../file", "stage", "a".repeat(64)],
+    fileStageLast: [],
+    fileStageUndoPreview: [sessionId, "bad"],
+    fileStageUndo: [sessionId, "1c194bd2-b964-4007-a524-1d3c84cae611"],
     partialPaths: [sessionId, "HEAD"],
     partialPreview: [sessionId, "a", "HEAD"],
     partialApply: [sessionId, "a", comment.base, comment.target, -1, "stage"],
@@ -956,13 +962,19 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     gitStashFile: invalidPath,
     conflictFile: invalidPath,
     commitOriginPatch: invalidRevision,
+    fileStagePreview: invalidPath,
+    fileStageApply: invalidPath,
     partialPaths: invalidRevision,
     partialPreview: invalidRevision,
   };
+  const observedHandlers: Record<
+    keyof typeof handlers,
+    (...args: never[]) => unknown
+  > = handlers;
   for (const operation of Object.keys(
     invalidRequests,
   ) as (keyof typeof handlers)[]) {
-    const invoke = vi.spyOn(handlers, operation);
+    const invoke = vi.spyOn(observedHandlers, operation);
     expect(
       () =>
         dispatchDesktopRequest(handlers, operation, invalidRequests[operation]),

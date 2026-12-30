@@ -1061,13 +1061,16 @@ export function useWorkspace(scratchOpen = false) {
     )
       return current;
   }
+  function refreshGitStatus() {
+    requestedInspection.current = { sessionId: id };
+    invalidateGit((version) => version + 1);
+  }
   function worktreeFilesChanged(paths: string[], onReloaded?: () => void) {
     const reloading =
       editing && current && paths.includes(current)
         ? reloadPreview(onReloaded)
         : undefined;
-    requestedInspection.current = { sessionId: id };
-    invalidateGit((version) => version + 1);
+    refreshGitStatus();
     return reloading;
   }
   function refreshChanges() {
@@ -1075,8 +1078,7 @@ export function useWorkspace(scratchOpen = false) {
     setTargetRevision("");
     if (!isSinceReview(baseRevision, readReviewPoint(id), !!target))
       setBaseRevision("");
-    requestedInspection.current = { sessionId: id };
-    invalidateGit((version) => version + 1);
+    refreshGitStatus();
   }
   return {
     sessions,
@@ -1126,6 +1128,7 @@ export function useWorkspace(scratchOpen = false) {
     refreshChanges,
     editedPath,
     worktreeFilesChanged,
+    refreshGitStatus,
     canStageConflict: (path: string) =>
       !editing || current !== path || (!dirty.current && !saving.current),
     canvas: {

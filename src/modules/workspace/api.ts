@@ -17,6 +17,7 @@ import {
 } from "../editor/location.ts";
 import { impactApi, impactSourceApi } from "../impact/api.ts";
 import { partialApi } from "./partial.ts";
+import { fileStageApi } from "./fileStage.ts";
 import {
   checkCheckpointReplacement,
   readCheckpointFile,
@@ -305,6 +306,7 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
     impact: impactApi(store),
     impactSource: impactSourceApi(store),
     ...partialApi(store, busy),
+    ...fileStageApi(store, busy),
     ...stashApi(ownedCwd),
     ...stagedReview.api,
     ...kustomize.api,
