@@ -171,3 +171,14 @@ test("静的 include で EL の有効性が変わり得る場合は両方で同�
     kind: "noReference",
   });
 });
+
+test("ページ指示の終了タグの名前が一致するときだけ EL の無効化を反映する", () => {
+  const usage = '<jsp:useBean id="order" class="shop.Outer\\│$Inner"/>';
+  const page = '<jsp:directive.page isELIgnored="true">\n';
+  expect(beanAt(page + "</jsp:directive.page >" + usage).kind).toBe(
+    "noReference",
+  );
+  for (const close of ["directive.include", "directiveXpage"]) {
+    expect(beanAt(page + `</jsp:${close}>` + usage).kind).toBe("found");
+  }
+});

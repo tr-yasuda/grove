@@ -145,12 +145,10 @@ function* standardTokens(
       /^(directive\.include|directive\.page)$/.test(name)
     ) {
       if (!empty) {
-        const close = new RegExp(
-          `[ \\t\\r\\n]*</jsp:${name.replace(".", "\\.")}[ \\t\\r\\n]*>`,
-          "y",
-        );
+        const close =
+          /[ \t\r\n]*<\/jsp:(directive\.(?:page|include))[ \t\r\n]*>/y;
         close.lastIndex = openings.lastIndex;
-        if (!close.test(source)) continue;
+        if (close.exec(source)?.[1] !== name) continue;
         openings.lastIndex = close.lastIndex;
       }
       const attributes = readAttributes(
