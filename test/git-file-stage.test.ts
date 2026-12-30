@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -15,12 +16,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi, type TestContext } from "vitest";
 import { Service } from "../src/service.ts";
+import { errorWithMessage } from "./errorWithMessage.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 async function fixture({ onTestFinished }: TestContext, objectFormat = "sha1") {
   const root = mkdtempSync(join(tmpdir(), "grove-file-stage-"));
   const repo = join(root, "repo");
   mkdirSync(repo);
+  for (const name of Object.keys(process.env))
+    if (/^GIT_/i.test(name)) vi.stubEnv(name, undefined);
   vi.stubEnv("ADE_WORKTREES", join(root, "trees"));
   const db = join(root, "app.sqlite");
   let app = new Service(db, () => {});
@@ -33,6 +37,11 @@ async function fixture({ onTestFinished }: TestContext, objectFormat = "sha1") {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" });
   git(repo, "init", "-q", "--object-format=" + objectFormat);
+  const emptyRules = join(root, "empty-rules");
+  writeFileSync(emptyRules, "");
+  git(repo, "config", "core.excludesFile", emptyRules);
+  git(repo, "config", "core.attributesFile", emptyRules);
+  git(repo, "config", "core.autocrlf", "false");
   const path = "a b.txt";
   writeFileSync(join(repo, path), "HEAD\n");
   writeFileSync(join(repo, "other.txt"), "other HEAD\n");
@@ -251,6 +260,54 @@ test("外部処理を起動せずフィルターと改行変換を拒み、バ�
   expect(git(cwd, "show", ":" + path)).toBe("HEAD\n");
 });
 
+test.for(["text", "crlf=input", "eol=lf"])(
+  "確認後に未追跡ファイルへ改行変換を設定すると、ステージを拒む（%s）",
+  async (attribute, context) => {
+    const { app, cwd, git, id } = await fixture(context);
+    const path = "new.txt";
+    const file = join(cwd, path);
+    const attributes = join(cwd, ".gitattributes");
+    const saved = "one\r\ntwo\r\n";
+    writeFileSync(file, saved);
+    const preview = await app.api.fileStagePreview(id, path, "stage");
+
+    writeFileSync(attributes, path + " " + attribute + "\n");
+    expect(git(cwd, "hash-object", "--path=" + path, "--", path)).not.toBe(
+      git(cwd, "hash-object", "--no-filters", "--", path),
+    );
+    await expect(
+      app.api.fileStageApply(id, path, "stage", preview.token),
+    ).rejects.toThrow(errorWithMessage("改行変換"));
+    expect(git(cwd, "diff", "--cached", "--name-only")).toBe("");
+    expect(readFileSync(file, "utf8")).toBe(saved);
+
+    rmSync(attributes);
+    const refreshed = await app.api.fileStagePreview(id, path, "stage");
+    await app.api.fileStageApply(id, path, "stage", refreshed.token);
+    expect(git(cwd, "show", ":" + path)).toBe(saved);
+  },
+);
+
+test("不正なUTF-8を保存した後は差分を確認し直してもステージできない", async (context) => {
+  const { app, cwd, git, id, path } = await fixture(context);
+  const file = join(cwd, path);
+  writeFileSync(file, "already staged\n");
+  git(cwd, "add", "--", path);
+  writeFileSync(file, "valid when previewed\n");
+  const preview = await app.api.fileStagePreview(id, path, "stage");
+
+  const invalidUtf8 = Buffer.from([0x61, 0xff, 0x0a]);
+  writeFileSync(file, invalidUtf8);
+  await expect(app.api.fileStagePreview(id, path, "stage")).rejects.toThrow(
+    errorWithMessage("[file-stage:encoding]"),
+  );
+  await expect(
+    app.api.fileStageApply(id, path, "stage", preview.token),
+  ).rejects.toThrow(errorWithMessage("[file-stage:encoding]"));
+  expect(git(cwd, "show", ":" + path)).toBe("already staged\n");
+  expect(readFileSync(file)).toEqual(invalidUtf8);
+});
+
 test("ディレクトリとの置換、リンク、intent-to-add、競合の特殊な項目を拒む", async (context) => {
   const { app, cwd, git, id, path } = await fixture(context);
   const file = join(cwd, path);
@@ -289,6 +346,62 @@ test("ディレクトリとの置換、リンク、intent-to-add、競合の特�
     path,
     status: "unmerged",
   });
+});
+
+test("確認後にディレクトリへ置き換えたら、以前のステージと復元の記録を保持する", async (context) => {
+  const { app, cwd, git, id, path } = await fixture(context);
+  const file = join(cwd, path);
+  writeFileSync(file, "already staged\n");
+  git(cwd, "add", "--", path);
+  writeFileSync(join(cwd, "other.txt"), "other staged by Grove\n");
+  const other = await app.api.fileStagePreview(id, "other.txt", "stage");
+  await app.api.fileStageApply(id, "other.txt", "stage", other.token);
+  const last = await app.api.fileStageLast(id);
+  expect(last).toMatchObject({ path: "other.txt", action: "stage" });
+  const undo = await app.api.fileStageUndoPreview(id, last!.key);
+  writeFileSync(file, "previewed contents\n");
+  const preview = await app.api.fileStagePreview(id, path, "stage");
+  const indexEntries = git(cwd, "ls-files", "--stage");
+
+  rmSync(file);
+  mkdirSync(file);
+  const child = path + "/child.txt";
+  writeFileSync(join(cwd, child), "saved child\n");
+  expect((await app.api.fileStagePaths(id)).unstaged).toEqual([
+    { path, status: "type-changed" },
+    { path: child, status: "added" },
+  ]);
+  await expect(
+    app.api.fileStageApply(id, path, "stage", preview.token),
+  ).rejects.toThrow(errorWithMessage("[file-stage:unsupported]"));
+  expect(git(cwd, "ls-files", "--stage")).toBe(indexEntries);
+  expect(readFileSync(join(cwd, child), "utf8")).toBe("saved child\n");
+  expect(await app.api.fileStageLast(id)).toEqual(last);
+  await app.api.fileStageUndo(id, last!.key, undo.token);
+  expect(git(cwd, "show", ":other.txt")).toBe("other HEAD\n");
+  expect(git(cwd, "show", ":" + path)).toBe("already staged\n");
+  expect(readFileSync(join(cwd, child), "utf8")).toBe("saved child\n");
+});
+
+test("追跡中のシンボリックリンクは参照先が変わったものだけを未ステージに表示する", async (context) => {
+  const { app, cwd, git, id, path } = await fixture(context);
+  symlinkSync(path, join(cwd, "unchanged-link"));
+  const changedLink = join(cwd, "changed-link");
+  symlinkSync(path, changedLink);
+  git(cwd, "add", "--", "unchanged-link", "changed-link");
+  git(cwd, ...testGitIdentity, "commit", "-qm", "track both links");
+  rmSync(changedLink);
+  symlinkSync("other.txt", changedLink);
+
+  expect(await app.api.fileStagePaths(id)).toEqual({
+    staged: [],
+    unstaged: [{ path: "changed-link", status: "modified" }],
+  });
+  await expect(
+    app.api.fileStagePreview(id, "changed-link", "stage"),
+  ).rejects.toThrow(errorWithMessage("[file-stage:unsupported]"));
+  expect(git(cwd, "show", ":changed-link")).toBe(path);
+  expect(readlinkSync(changedLink)).toBe("other.txt");
 });
 
 test("実行ビットの変更をSHA-256リポジトリで扱い、操作前の確認を復元後に再使用しない", async (context) => {
