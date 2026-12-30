@@ -484,6 +484,10 @@ it.for(["単一インデックス", "split index"] as const)(
   async (format, context) => {
     const { api, root } = await checkout(context);
     const repo = join(root, "repo");
+    const split = format === "split index";
+    execFileSync("git", ["config", "core.splitIndex", String(split)], {
+      cwd: repo,
+    });
     const path = "source.ts";
     writeFileSync(join(repo, path), "// 初期の内容\n");
     execFileSync("git", ["add", path], { cwd: repo });
@@ -492,13 +496,9 @@ it.for(["単一インデックス", "split index"] as const)(
     });
     const { id, cwd } = await api.create(repo, "編集を調べる");
     const git = (...args: string[]) => execFileSync("git", args, { cwd });
-    if (format === "split index") {
-      git("config", "core.splitIndex", "true");
-      git("config", "splitIndex.maxPercentChange", "0");
-    }
+    if (split) git("config", "splitIndex.maxPercentChange", "0");
     git("update-index", "--assume-unchanged", "--", path);
-    if (format === "split index")
-      git("config", "splitIndex.sharedIndexExpire", "now");
+    if (split) git("config", "splitIndex.sharedIndexExpire", "now");
     const indexPath = git(
       "rev-parse",
       "--path-format=absolute",
@@ -515,7 +515,7 @@ it.for(["単一インデックス", "split index"] as const)(
     )
       .toString("utf8")
       .trim();
-    expect(Boolean(shared)).toBe(format === "split index");
+    expect(Boolean(shared)).toBe(split);
     const sharedBefore = shared ? readFileSync(shared) : undefined;
     writeFileSync(join(cwd, path), "// FIXME: 確認が必要\n");
 
