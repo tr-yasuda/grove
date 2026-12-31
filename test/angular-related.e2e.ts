@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import type { Browser } from "playwright";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { Service } from "../src/service.ts";
+import { browserSignal } from "./browserSignal.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
@@ -39,13 +40,27 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1360, height: 850 },
   });
-  page.setDefaultTimeout(4_000);
+  const operationTimeoutMs = 4_000;
+  page.setDefaultTimeout(operationTimeoutMs);
+  const sourceRead = browserSignal(
+    "英語画面のコンポーネントの読み込み",
+    operationTimeoutMs,
+  );
+  let reloading = false;
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.exposeFunction("invoke", (method: string, ...args: unknown[]) =>
     dispatchDesktopRequest(
       {
         ...service.api,
+        readEditorText: async (id, path) => {
+          const read = service.api.readEditorText(id, path);
+          if (!reloading || id !== session.id || path !== sourcePath)
+            return read;
+          const text = await read.catch(sourceRead.fail);
+          sourceRead.resolve();
+          return text;
+        },
         choose: async () => undefined,
         flushDraftStorage: () => {},
         reloadRenderer: async () => {},
@@ -147,9 +162,13 @@ try {
     /class\s+\/\*未保存の編集\*\/Receipt/,
   );
   await page.keyboard.press("Control+z");
+  await declaration.waitFor();
   await page.setViewportSize({ width: 920, height: 800 });
   await page.evaluate(() => localStorage.setItem("grove.locale", "en"));
+  reloading = true;
   await page.reload();
+  await sourceRead.wait();
+  await declaration.waitFor();
   const english = page.getByRole("button", {
     name: "Angular related files",
     exact: true,
