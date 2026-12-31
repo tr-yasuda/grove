@@ -1,6 +1,7 @@
 import type { MarkdownEditSource } from "./markdownEditSource.ts";
 import type { TableSource } from "./MarkdownTableDialog.tsx";
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
+import { useMarkdownFormat } from "./useMarkdownFormat.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { MarkdownExport } from "./MarkdownExport.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
@@ -1237,6 +1238,16 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const markdownFormat = useMarkdownFormat(
+    props.session,
+    path,
+    editable &&
+      !busy &&
+      !mixedOrCr &&
+      !waitingForDraft &&
+      !editMacros.indicator,
+    editing,
+  );
   const javaValueFlow = useJavaValueFlow(
     props.session,
     path,
@@ -1885,6 +1896,9 @@ export function FileEditor(props: FileEditorProps) {
                       </button>
                     </FileAction>
                   )}
+                  <FileAction terms="Markdown の書式 太字 斜体 取り消し線 インラインコード Format Markdown bold italic strikethrough inline code">
+                    {markdownFormat.action}
+                  </FileAction>
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
@@ -2326,6 +2340,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {markdownFormat.panel}
       {selectionHistory.panel}
       {history && (
         <FileHistory
