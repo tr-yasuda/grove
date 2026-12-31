@@ -342,3 +342,60 @@ it("改名前後のパスを使って改行差を示し、遅れた読み取り�
     ["gitRevisionFile", "release", before, after, "deleted.txt", null],
   ]);
 });
+
+it("片側だけのコミットを開いて両方向を調べ、閉じると元の比較条件が残る", async ({
+  onTestFinished,
+}) => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  });
+  const ref = "refs/heads/incoming";
+  const invoke = vi.fn(async (method: string) => {
+    if (method === "gitRevisionRefs") return [ref];
+    if (method === "gitExclusiveCommits")
+      return { before, after, commits: [], shallow: false, next: null };
+    throw Error(method);
+  });
+  vi.stubGlobal("grove", { invoke });
+  const user = userEvent.setup();
+  render(<GitRevisionComparison {...props} close={vi.fn()} />);
+  await within(targetChoice()).findByRole("option", { name: /incoming/ });
+  await user.selectOptions(targetChoice(), ref);
+  const open = screen.getByRole("button", { name: "片側だけのコミット" });
+  await user.click(open);
+  const dialog = await screen.findByRole("dialog", {
+    name: "片側だけのコミット",
+  });
+  expect(invoke).toHaveBeenCalledWith(
+    "gitExclusiveCommits",
+    "release",
+    before,
+    ref,
+    "after",
+    null,
+    expect.any(String),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "比較元のみ" }));
+  await user.click(within(dialog).getByRole("button", { name: "比較先のみ" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "gitExclusiveCommits",
+    "release",
+    before,
+    after,
+    "after",
+    null,
+    expect.any(String),
+  );
+  await user.click(within(dialog).getByText("閉じる", { selector: "button" }));
+  expect(dialog.isConnected).toBe(false);
+  expect(targetChoice().value).toBe(ref);
+});

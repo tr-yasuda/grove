@@ -926,6 +926,14 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     ],
     gitCommitHistoryRefs: [sessionId, "invalid"],
     gitCommitHistory: [sessionId, "HEAD", "../file", sessionId],
+    gitExclusiveCommits: [
+      sessionId,
+      "HEAD",
+      "refs/heads/main",
+      "both",
+      null,
+      sessionId,
+    ],
     gitCommitHistorySearch: [
       sessionId,
       { tip: "a".repeat(40), path: null, query: "subject", author: "A" },
