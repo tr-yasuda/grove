@@ -51,7 +51,9 @@ th, td {
   main { max-width: none; padding: 0; }
   .table-scroll, pre { overflow: visible; }
   pre { white-space: pre-wrap; }
-  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  table:not(:has(th:nth-child(n+9))) { table-layout: fixed; width: 100%; }
+  th, td { padding: .3em; }
+  h1, h2, h3, h4, h5, h6, .band { break-after: avoid; }
   tr { break-inside: avoid; }
 }
 `;
@@ -91,7 +93,15 @@ class BoundedTableTokenizer extends Tokenizer {
   }
 }
 
+// On A4, eight columns leave space for several full-width characters per cell.
+const columnsPerBand = 8;
 class MarkdownHtmlRenderer extends Renderer {
+  private readonly print: boolean;
+  constructor(print: boolean) {
+    super();
+    this.print = print;
+  }
+
   override html(token: Tokens.HTML | Tokens.Tag): string {
     const literal = escapeText(token.text);
     return "block" in token && token.block
@@ -124,14 +134,42 @@ class MarkdownHtmlRenderer extends Renderer {
   override table(token: Tokens.Table): string {
     this.remainingCells -= token.header.length * (token.rows.length + 1);
     if (this.remainingCells < 0) throw new TableCellLimitError();
+    if (this.print && token.header.length > columnsPerBand) {
+      const bands: string[] = [];
+      for (
+        let start = 0;
+        start < token.header.length;
+        start += columnsPerBand
+      ) {
+        const end = Math.min(start + columnsPerBand, token.header.length);
+        const label =
+          savedLocale() === "ja"
+            ? `列 ${start + 1}–${end}`
+            : `Columns ${start + 1}–${end}`;
+        bands.push(
+          `<p class="band">${label}</p>`,
+          super.table({
+            ...token,
+            header: token.header.slice(start, end),
+            align: token.align.slice(start, end),
+            rows: token.rows.map((row) => row.slice(start, end)),
+          }),
+        );
+      }
+      return bands.join("\n");
+    }
     return `<div class="table-scroll">${super.table(token)}</div>\n`;
   }
 }
 
-export function markdownHtml(text: string, title: string): string {
+export function markdownHtml(
+  text: string,
+  title: string,
+  format: "html" | "pdf" = "html",
+): string {
   const rendered = marked.parse(text, {
     async: false,
-    renderer: new MarkdownHtmlRenderer(),
+    renderer: new MarkdownHtmlRenderer(format === "pdf"),
     tokenizer: new BoundedTableTokenizer(),
   });
   const content = DOMPurify.sanitize(rendered, {

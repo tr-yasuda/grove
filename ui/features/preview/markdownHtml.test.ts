@@ -181,3 +181,30 @@ it("独立した HTML の例はコードとして改行と字下げを表示し�
   expect(output.querySelector("p")?.textContent).toBe("キー <kbd>Tab</kbd>");
   expect(output.querySelector("pre > code")?.textContent).toBe(block);
 });
+it("A4 では横長の表を列ごとに分け、見出しと本文を対応させたまま末尾まで印刷する", () => {
+  const row = (prefix: string) =>
+    Array.from({ length: 17 }, (_, i) => prefix + (i + 1)).join("|");
+  const source = [
+    row("列"),
+    Array(17).fill("---").join("|"),
+    row("上"),
+    row("下"),
+  ].join("\n");
+  const print = new DOMParser().parseFromString(
+    markdownHtml(source, "原稿", "pdf"),
+    "text/html",
+  );
+  const tables = [...print.querySelectorAll("table")];
+  expect(tables.map((table) => table.rows[0].cells.length)).toEqual([8, 8, 1]);
+  for (const [index, prefix] of ["列", "上", "下"].entries()) {
+    expect(
+      tables
+        .flatMap((table) =>
+          [...table.rows[index].cells].map((cell) => cell.textContent),
+        )
+        .join("|"),
+    ).toBe(row(prefix));
+  }
+  expect(print.querySelector("main")?.textContent).toContain("17");
+  expect(readHtml(source).querySelectorAll("table")).toHaveLength(1);
+});

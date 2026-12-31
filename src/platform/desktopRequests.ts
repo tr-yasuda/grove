@@ -123,6 +123,7 @@ type DesktopHandlers = Api & {
   setDialogLanguage: (locale: "ja" | "en") => void;
   pluginCatalog: (location: string) => Promise<string>;
   choose: () => Promise<string | undefined>;
+  renderMarkdownPdf?: (html: string) => Promise<Uint8Array>;
   chooseTextMateBundle?: () => Promise<TextMateBundleSource | undefined>;
   chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
   terminal: Shells["attach"];
@@ -132,6 +133,8 @@ type DesktopHandlers = Api & {
 
 type DesktopOperations = DesktopHandlers & VitePreviewApi;
 
+// Allow HTML markup around the 524,288-unit Markdown input while bounding IPC copies.
+const maxPrintDocumentLength = 4 * 1024 * 1024;
 const sessionId = z.string().min(1);
 const fileVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const referenceId = z.string().min(1);
@@ -295,6 +298,7 @@ const requestSchemas = {
   setDialogLanguage: z.tuple([z.enum(["ja", "en"])]),
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
+  renderMarkdownPdf: z.tuple([z.string().min(1).max(maxPrintDocumentLength)]),
   chooseTextMateBundle: z.tuple([]),
   chooseSpringProjectParent: z.tuple([]),
   springProjectStatus: z.tuple([]),

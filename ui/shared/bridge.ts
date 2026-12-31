@@ -9,6 +9,7 @@ type Calls = Api &
     discardDesktopOpen: () => void;
     pluginCatalog: (location: string) => Promise<string>;
     choose: () => string | undefined;
+    renderMarkdownPdf: (html: string) => Promise<Uint8Array>;
     chooseTextMateBundle: () => Promise<TextMateBundleSource | undefined>;
     chooseSpringProjectParent: () => SpringProjectChoice | undefined;
     terminal: (

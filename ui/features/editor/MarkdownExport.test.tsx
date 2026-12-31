@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { deferred } from "../../../test/deferred.ts";
 import {
   cleanup,
   fireEvent,
@@ -28,17 +29,27 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
-function open(path = "folder/作業メモ.md") {
+function open(path = "folder/作業メモ.md", format: "html" | "pdf" = "html") {
   const model = editor.createModel("# 保存済み", "markdown");
   const host = document.createElement("div");
   document.body.append(host);
   const pane = editor.create(host, { model, minimap: { enabled: false } });
   render(
-    <MarkdownExport path={path} editing={{ current: pane }} waiting={false} />,
+    <MarkdownExport
+      format={format}
+      path={path}
+      editing={{ current: pane }}
+      waiting={false}
+    />,
   );
   const start = () =>
-    fireEvent.click(screen.getByRole("button", { name: "HTML に書き出す" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: format === "pdf" ? "PDF に書き出す" : "HTML に書き出す",
+      }),
+    );
   return { model, pane, start };
 }
 it("HTML には未保存の本文を使い、元のファイルは保存しない", async () => {
@@ -179,4 +190,74 @@ it("引用の省略で表の解析を繰り返す場合はセル数と区別し�
   expect(
     (await within(screen.getByRole("dialog")).findByRole("alert")).textContent,
   ).toContain("引用記号");
+});
+it("PDF の準備中に書き換えた原稿は出力せず、再試行では最新の本文を使う", async () => {
+  const pending = deferred<Uint8Array>();
+  const invoke = vi
+    .fn()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(new Uint8Array([37, 80, 68, 70]));
+  vi.stubGlobal("grove", { invoke });
+  const { start, model } = open("原稿.markdown", "pdf");
+  const blob = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pdf");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  let name = "";
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    name = this.download;
+  });
+  start();
+  const download = () =>
+    fireEvent.click(screen.getByRole("button", { name: "ダウンロード" }));
+  download();
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "renderMarkdownPdf",
+      expect.stringContaining("保存済み"),
+    ),
+  );
+  model.setValue("# 編集中");
+  pending.resolve(new Uint8Array([1]));
+  expect(
+    (await within(screen.getByRole("dialog")).findByRole("alert")).textContent,
+  ).toContain("本文が変わりました");
+  expect(blob).not.toHaveBeenCalled();
+  download();
+  await waitFor(() => expect(name).toBe("原稿.pdf"));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "renderMarkdownPdf",
+    expect.stringContaining("編集中"),
+  );
+  expect(blob.mock.calls[0][0]).toMatchObject({
+    type: "application/pdf",
+    size: 4,
+  });
+});
+it("PDF の準備に失敗しても原稿を保ち、内部のエラーを表示しない", async () => {
+  vi.stubGlobal("grove", {
+    invoke: vi.fn().mockRejectedValue(Error("内部の詳細")),
+  });
+  const { start, model } = open("原稿.md", "pdf");
+  start();
+  fireEvent.click(screen.getByRole("button", { name: "ダウンロード" }));
+  const message = (await within(screen.getByRole("dialog")).findByRole("alert"))
+    .textContent;
+  expect(message).toContain("PDF を準備できませんでした");
+  expect(message).not.toContain("内部の詳細");
+  expect(model.getValue()).toBe("# 保存済み");
+});
+
+it("印刷用の本文が通信上限を超えたときは分割を案内し、印刷要求を送らない", async () => {
+  const html = await import("../preview/markdownHtml.ts");
+  vi.spyOn(html, "markdownHtml").mockReturnValueOnce("x".repeat(4194305));
+  const invoke = vi.fn();
+  vi.stubGlobal("grove", { invoke });
+  const { start } = open("原稿.md", "pdf");
+  start();
+  fireEvent.click(screen.getByRole("button", { name: "ダウンロード" }));
+  expect(
+    (await within(screen.getByRole("dialog")).findByRole("alert")).textContent,
+  ).toContain("文書を分けて");
+  expect(invoke).not.toHaveBeenCalled();
 });

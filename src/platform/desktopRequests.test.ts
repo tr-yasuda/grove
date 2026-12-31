@@ -37,6 +37,9 @@ const handlers = {
   pluginCatalog: vi.fn(async () => "[]"),
   choose: vi.fn(async () => undefined),
   chooseSpringProjectParent: vi.fn(async () => undefined),
+  renderMarkdownPdf: vi.fn(
+    async (_html: string) => new Uint8Array([37, 80, 68, 70]),
+  ),
   chooseTextMateBundle: vi.fn(async () => undefined),
   terminalDrained: vi.fn(),
   input: vi.fn(),
@@ -308,6 +311,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     setDialogLanguage: ["unknown"],
     choose: [false],
     chooseSpringProjectParent: ["/existing"],
+    renderMarkdownPdf: ["<p>原稿</p>", "/tmp/保存先.pdf"],
     chooseTextMateBundle: ["/existing.tmbundle"],
     springProjectStatus: [false],
     dismissSpringProjectResult: [false],
@@ -1407,4 +1411,23 @@ it("コード検索と差分の両方で単一行の検索語とモードを検�
     );
     expect(changes).toHaveBeenLastCalledWith(sessionId, tip, request, code);
   }
+});
+it("Markdown の PDF 変換は上限内の本文だけを受け取り、保存先の指定や空の入力を拒否する", async () => {
+  const render = (...args: unknown[]) =>
+    dispatchDesktopRequest(handlers, "renderMarkdownPdf", args);
+  const text = "<p>作業メモ</p>";
+  expect(await render(text)).toEqual(new Uint8Array([37, 80, 68, 70]));
+  expect(handlers.renderMarkdownPdf).toHaveBeenCalledWith(text);
+  for (const args of [
+    [],
+    [""],
+    [true],
+    [text, "other.pdf"],
+    ["x".repeat(4 * 1024 * 1024 + 1)],
+  ]) {
+    expect(() => render(...args)).toThrow(
+      "引数が不正です（renderMarkdownPdf）。",
+    );
+  }
+  expect(handlers.renderMarkdownPdf).toHaveBeenCalledOnce();
 });

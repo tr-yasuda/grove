@@ -1,3 +1,5 @@
+import { logger } from "./platform/logger.ts";
+import { createMarkdownPrinter } from "./platform/markdownPdf.ts";
 import { macPath } from "./platform/macPath.ts";
 import { pluginCatalog } from "./platform/pluginCatalog.ts";
 import { nativeDialogText } from "./platform/nativeDialogText.ts";
@@ -80,6 +82,26 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   wc.on("will-navigate", (e) => e.preventDefault());
   wc.session.setPermissionCheckHandler(() => false);
   wc.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+  wc.session.on("will-download", (_event, item, source) => {
+    if (
+      source !== wc ||
+      !item.getURL().startsWith("blob:") ||
+      item.getMimeType() !== "application/pdf"
+    )
+      return;
+    item.once("done", (_event, state) => {
+      if (state !== "interrupted" || win.isDestroyed()) return;
+      void dialog
+        .showMessageBox(win, {
+          type: "error",
+          message: dialogText("PDF を保存できませんでした。"),
+          detail: dialogText(
+            "元の Markdown は変更していません。保存先と空き容量を確認してから、もう一度書き出してください。",
+          ),
+        })
+        .catch(() => logger.error("PDF の保存失敗を通知できませんでした。"));
+    });
+  });
   const send = (id: string, data?: string, drainToken?: string) => {
     if (!win.isDestroyed()) wc.send("event", id, data, drainToken);
   };
@@ -99,8 +121,10 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     (approval, signal) =>
       approveKubernetesRead(win, dialogText, approval, signal),
   );
+  const markdownPrinter = createMarkdownPrinter();
   const vitePreviews = new VitePreviews(service.store, createVitePreviewWindow);
   function resetRendererRequests() {
+    markdownPrinter.cancel();
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
     service.cancelJavaBinaryViews();
@@ -135,6 +159,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   wc.on("did-navigate", resetRendererRequests);
   const terminals = new Shells(service.store, send);
   const handlers = {
+    renderMarkdownPdf: markdownPrinter.render,
     ...service.api,
     takeDesktopOpen: () => desktopOpen.take(() => service.store.list()),
     discardDesktopOpen: () => desktopOpen.discardPending(),
@@ -347,6 +372,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   });
   app.on("window-all-closed", () => {});
   win.on("closed", () => {
+    markdownPrinter.cancel();
     draining = true;
     void Promise.allSettled([
       terminals.close(),
