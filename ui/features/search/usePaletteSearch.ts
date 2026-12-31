@@ -26,6 +26,7 @@ export type PaletteMode = "Commands" | "Search everywhere" | typeof goToFile;
 type Options = {
   sessions: Session[];
   meta?: Meta;
+  worktreeFiles?: string[];
   mode: PaletteMode;
   bindings: typeof shortcuts;
   plugins?: Result[];
@@ -33,12 +34,13 @@ type Options = {
 export function usePaletteSearch({
   sessions,
   meta,
+  worktreeFiles,
   mode,
   plugins,
   bindings,
 }: Options) {
   const everywhere = mode === "Search everywhere";
-  const files = mode === "Commands" ? undefined : meta?.files;
+  const files = mode === "Commands" ? undefined : worktreeFiles;
   const fileListMissing = mode === goToFile && files === undefined;
   const branches = everywhere ? meta?.branches : undefined;
   const trees = everywhere ? meta?.trees : undefined;

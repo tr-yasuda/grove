@@ -6,6 +6,9 @@ import { reviewLanguage } from "./languages.ts";
 import { options } from "./monaco.ts";
 import { checkpointTextFormat } from "./checkpointTextFormat.ts";
 
+const captionClass =
+  "max-h-[3lh] min-w-0 overflow-auto wrap-anywhere focus-visible:outline focus-visible:outline-grove-green";
+
 export function ReadOnlyDiff({
   before,
   after,
@@ -75,14 +78,14 @@ export function ReadOnlyDiff({
   ]);
   return (
     <div className="@container flex min-h-0 flex-1 flex-col rounded border border-grove-line">
-      <div className="flex gap-2 border-b border-grove-line px-2 py-1 text-xs text-grove-dim @min-[680px]:grid @min-[680px]:grid-cols-2">
-        <span>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 border-b border-grove-line px-2 py-1 text-xs text-grove-dim @min-[680px]:grid-cols-2">
+        <span className={captionClass} title={originalLabel}>
           {originalLabel} · {originalFormat}
         </span>
         <span aria-hidden="true" className="@min-[680px]:hidden">
           →
         </span>
-        <span>
+        <span className={captionClass} title={modifiedLabel}>
           {modifiedLabel} · {modifiedFormat}
         </span>
       </div>
