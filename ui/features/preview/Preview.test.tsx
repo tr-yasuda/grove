@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, it, expect, vi } from "vitest";
 import { Parser } from "marked";
@@ -26,6 +33,7 @@ afterEach(() => {
   workers.instances.length = 0;
   vi.restoreAllMocks();
   vi.useRealTimers();
+  localStorage.removeItem("grove.markdownPreview.textSize");
 });
 
 it("Markdown の変換に失敗しても画面を維持し、次の文書を表示できる", () => {
@@ -38,10 +46,51 @@ it("Markdown の変換に失敗しても画面を維持し、次の文書を表�
   expect(screen.getByRole("heading", { name: "別の文書" })).toBeTruthy();
 });
 
+it.each(["13", "16.5", '"28"', "null", "{"])(
+  "保存済みの文字サイズ %s が不正なときは既定の14 pxで表示する",
+  (stored) => {
+    localStorage.setItem("grove.markdownPreview.textSize", stored);
+    render(<Preview sql={false} text="本文" />);
+    const size = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "文字サイズ",
+    });
+    expect(size.value).toBe("14");
+    expect(Array.from(size.options, (option) => option.value)).toEqual([
+      "12",
+      "14",
+      "16",
+      "18",
+      "20",
+      "24",
+      "28",
+    ]);
+    expect(screen.getByText("本文").parentElement?.style.fontSize).toBe("14px");
+  },
+);
+
+it("選択肢にない値を受け取っても表示中と保存済みの文字サイズを保つ", () => {
+  localStorage.setItem("grove.markdownPreview.textSize", "24");
+  render(<Preview sql={false} text="本文" />);
+  const size = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "文字サイズ",
+  });
+  expect(size.value).toBe("24");
+  fireEvent.change(size, { target: { value: "18" } });
+  expect(screen.getByText("本文").parentElement?.style.fontSize).toBe("18px");
+  expect(localStorage.getItem("grove.markdownPreview.textSize")).toBe("18");
+  fireEvent.change(size, { target: { value: "24" } });
+  fireEvent.change(size, { target: { value: "50" } });
+  expect(size.value).toBe("24");
+  expect(screen.getByText("本文").parentElement?.style.fontSize).toBe("24px");
+  expect(localStorage.getItem("grove.markdownPreview.textSize")).toBe("24");
+});
+
 it("SQL の照会結果を列名と行で表示し、同名の列や重複する行を消さない", () => {
   const sql = "SELECT 1 AS value, 2 AS value UNION ALL SELECT 1, 2;";
+  localStorage.setItem("grove.markdownPreview.textSize", "28");
   render(<Preview sql text={sql} />);
   expect(screen.getByText("実行中…")).toBeDefined();
+  expect(screen.queryByRole("combobox", { name: "文字サイズ" })).toBeNull();
   const [worker] = workers.instances;
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith({
     source: sql,

@@ -4,6 +4,9 @@
   background: #0e1210;
   padding: 3px;
 }
+.markdown-preview-content pre {
+  font-size: calc(1em * 12 / 14);
+}
 .document-preview table {
   border-collapse: collapse;
 }
