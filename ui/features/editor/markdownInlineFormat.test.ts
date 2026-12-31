@@ -406,3 +406,19 @@ test.each([
   );
   expect(reverse.text).toBe("対象");
 });
+
+test("別段落に HTML があっても選択内のリンクと斜体のタグを変更しない", () => {
+  const prefix = "前 <br> 後\n\n";
+  const body = "[資料](guide.md) と *要約*";
+  const added = markdownInlineFormat(
+    prefix + body,
+    prefix.length,
+    prefix.length + body.length,
+    "bold",
+  );
+  expect(added.text).toBe("**" + body + "**");
+  expect(
+    markdownInlineFormat(prefix + added.text, added.start, added.end, "bold")
+      .text,
+  ).toBe(body);
+});

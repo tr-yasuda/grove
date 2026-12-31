@@ -199,7 +199,10 @@ function preservesHtml(
   const { strong, em, del, codespan } = renderer;
   function mark(token: Token, output: string) {
     return token === decoration
-      ? output.replace(">", ` data-grove-format="${marker}">`)
+      ? output.replace(
+          /^<(strong|em|del|code)>/,
+          `<$1 data-grove-format="${marker}">`,
+        )
       : output;
   }
   renderer.strong = (token) => mark(token, strong.call(renderer, token));
