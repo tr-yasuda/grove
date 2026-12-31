@@ -732,17 +732,16 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
     name: "メモプレビュー",
   });
   setPlugins([builtIn, custom]);
-  vi.mocked(execute)
-    .mockResolvedValueOnce(text)
-    .mockResolvedValueOnce("# 拡張の表示");
+  vi.mocked(execute).mockResolvedValueOnce("# 拡張の表示");
   fireEvent.click(button("プレビュー"));
   expect(await screen.findByRole("heading", { name: "メモ" })).toBeTruthy();
-  expect(execute).toHaveBeenCalledWith(
-    builtIn,
-    "preview",
-    { document: text },
-    expect.any(AbortSignal),
-  );
+  act(() => model.setValue("# 最新"));
+  expect(await screen.findByRole("heading", { name: "最新" })).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "最新" }).closest("[inert]"),
+  ).toBeNull();
+  expect(execute).not.toHaveBeenCalled();
+  act(() => model.setValue(text));
   fireEvent.click(button("メモプレビュー"));
   expect(
     await screen.findByRole("heading", { name: "拡張の表示" }),
@@ -760,6 +759,96 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
   expect(save).not.toHaveBeenCalled();
 });
 
+it("Markdown の更新を待つ間に閉じるか拡張を無効にすると古い本文は戻らない", async () => {
+  const { model, setPlugins, save } = await openFile("notes.md", "# 古い本文");
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "古い本文" });
+  act(() => model.setValue("# 変更中"));
+  fireEvent.click(button("閉じる"));
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "変更中" });
+  act(() => model.setValue("# 変更後"));
+  setPlugins([]);
+  expect(
+    screen.queryByRole("region", { name: "Markdown プレビュー" }),
+  ).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+it.each(["x".repeat(32769), "a\n".repeat(1024)])(
+  "大きな文書は手動で更新し、短い本文に戻すと再び追従する %#",
+  async (body) => {
+    const { model, save } = await openFile("notes.md", "# 初期");
+    fireEvent.click(button("プレビュー"));
+    await screen.findByRole("heading", { name: "初期" });
+    act(() => model.setValue("# 大きい\n\n" + body));
+    fireEvent.click(await screen.findByRole("button", { name: "表示を更新" }));
+    await screen.findByRole("heading", { name: "大きい" });
+    act(() => model.setValue("# 短い"));
+    await screen.findByRole("heading", { name: "短い" });
+    expect(screen.queryByRole("button", { name: "表示を更新" })).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+it("更新待ちのモデルが別の本文に切り替わると Markdown の表示を閉じる", async () => {
+  const { pane, model } = await openFile("notes.md", "# 現在");
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "現在" });
+  const next = editor.createModel("# 別のモデル", "markdown");
+  try {
+    act(() => {
+      model.setValue("# 変更");
+      pane.setModel(next);
+    });
+    expect(
+      screen.queryByRole("region", { name: "Markdown プレビュー" }),
+    ).toBeNull();
+    expect(button("プレビュー")).toBeTruthy();
+  } finally {
+    act(() => pane.setModel(model));
+    next.dispose();
+  }
+});
+it.each([true, false])(
+  "変換中は Markdown の更新を保留し確定後に最新の見出しを表示する（直前の入力 %s）",
+  async (before) => {
+    const { pane, model } = await openFile("notes.md", "# 開始");
+    fireEvent.click(button("プレビュー"));
+    await screen.findByRole("heading", { name: "開始" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        pane.trigger("keyboard", "compositionStart", undefined);
+        pane.trigger("keyboard", "compositionEnd", undefined);
+        if (before) model.setValue("# 変更前");
+        pane.trigger("keyboard", "compositionStart", undefined);
+        model.setValue("# にほん");
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByRole("heading", { name: "開始" })).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "にほん" })).toBeNull();
+      act(() => {
+        model.setValue("# 日本");
+        pane.trigger("keyboard", "compositionEnd", undefined);
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByRole("heading", { name: "日本" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+it("第三者の Markdown 拡張は本文を編集すると閉じ、自動実行しない", async () => {
+  const { model, setPlugins } = await openFile("notes.md", "# 初期");
+  setPlugins([
+    install({ ...markdown, id: "test.notes", name: "拡張プレビュー" }),
+  ]);
+  vi.mocked(execute).mockResolvedValue("# 外部");
+  fireEvent.click(button("拡張プレビュー"));
+  await screen.findByRole("heading", { name: "外部" });
+  act(() => model.setValue("# 変化"));
+  expect(screen.queryByRole("heading", { name: "外部" })).toBeNull();
+  expect(execute).toHaveBeenCalledTimes(1);
+});
 it("ドキュメント整形はエディターの本文に反映し、保存しない", async () => {
   const { model, save } = await openFile("notes.json", "{}");
   const formatted = '{\n  "author": "Grove"\n}';
@@ -847,4 +936,36 @@ it("Kotlin の編集通知が届かなくても版を照合して古い指摘を
     act(() => pane.setModel(model));
     replacement.dispose();
   }
+});
+it("手動更新する長さの Markdown でも Undo で表示中の版に戻ると再度操作できる", async () => {
+  const { model } = await openFile(
+    "notes.md",
+    "# 見出し\n\n" + "x".repeat(33000),
+  );
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "見出し" });
+  act(() => {
+    model.pushStackElement();
+    model.pushEditOperations(
+      [],
+      [
+        {
+          range: model.getFullModelRange(),
+          text: "# 変更中\n\n" + "y".repeat(33000),
+        },
+      ],
+      () => null,
+    );
+    model.pushStackElement();
+  });
+  expect(
+    await screen.findByRole("button", { name: "表示を更新" }),
+  ).toBeTruthy();
+  await act(async () => {
+    await model.undo();
+  });
+  expect(screen.queryByRole("button", { name: "表示を更新" })).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: "見出し" }).closest("[inert]"),
+  ).toBeNull();
 });

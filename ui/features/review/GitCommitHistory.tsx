@@ -13,6 +13,7 @@ import { english, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { editorError } from "../editor/editorStyles.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
+import { ContainingBranches } from "./ContainingBranches.tsx";
 import { GitComparisonFiles } from "./GitComparisonFiles.tsx";
 import {
   RevisionChoice,
@@ -851,6 +852,11 @@ export function SelectedCommit({
           {commit.subject || tr("件名なし", "No subject")}
         </h3>
       </div>
+      <ContainingBranches
+        key={`${session}:${commit.id}`}
+        session={session}
+        commit={commit.id}
+      />
       {!result ? (
         <output>{tr("差分を読み込み中…", "Loading changes…")}</output>
       ) : result === "error" || result.kind === "missing-parent" ? (

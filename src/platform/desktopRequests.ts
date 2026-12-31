@@ -1173,6 +1173,7 @@ const requestSchemas = {
     historyCursor,
     z.uuid(),
   ]),
+  gitContainingBranches: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitCommitHistoryChanges: z.tuple([
     sessionId,
     gitRevision,

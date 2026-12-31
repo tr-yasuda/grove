@@ -1,3 +1,4 @@
+import { LiveMarkdown } from "./LiveMarkdown.tsx";
 import { FileAction } from "./FileActionBar.tsx";
 import { useEslintCheck } from "./EslintCheck.tsx";
 import { useManualLintCheck } from "./ManualLintCheck.tsx";
@@ -7,7 +8,14 @@ import { ActivePlugins, markdown } from "../plugins/bundled.ts";
 import { PluginPreview } from "../plugins/PluginPreview.tsx";
 import type { Installed } from "../plugins/installation.ts";
 import { editor, MarkerSeverity } from "monaco-editor/editor/editor.api.js";
-import { lazy, Suspense, useState, useContext, useRef } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  useContext,
+  useRef,
+  useLayoutEffect,
+} from "react";
 import { call } from "../../shared/bridge.ts";
 import { showIssues } from "./editorTools.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
@@ -24,7 +32,12 @@ const problemColor = {
   [MarkerSeverity.Hint]: "text-[#9cb0a6]",
 };
 type PreviewProvider = "sql" | "migration" | Installed;
-type PreviewState = { provider: PreviewProvider; text: string };
+type PreviewState =
+  | { provider: PreviewProvider; text: string }
+  | {
+      provider: Installed;
+      live: { pane: editor.IStandaloneCodeEditor; model: editor.ITextModel };
+    };
 
 export function useInspection(
   sessionId: string,
@@ -164,13 +177,33 @@ export function useInspection(
     preview && providers.includes(preview.provider) ? preview : undefined;
   if (preview && !visiblePreview) setPreview(undefined);
 
+  useLayoutEffect(() => {
+    if (!visiblePreview || !("live" in visiblePreview)) return;
+    const { pane: current, model } = visiblePreview.live;
+    const close = () =>
+      setPreview((previous) =>
+        previous === visiblePreview ? undefined : previous,
+      );
+    if (current.getModel() !== model || model.isDisposed()) {
+      close();
+      return;
+    }
+    const replaced = current.onDidChangeModel(close);
+    const disposed = model.onWillDispose(close);
+    return () => {
+      replaced.dispose();
+      disposed.dispose();
+    };
+  }, [visiblePreview]);
+
   function togglePreview(provider: PreviewProvider) {
-    const text = pane.current?.getValue();
-    setPreview(
-      visiblePreview?.provider === provider || text === undefined
-        ? undefined
-        : { provider, text },
-    );
+    const current = pane.current;
+    const model = current?.getModel();
+    if (!current || !model || visiblePreview?.provider === provider)
+      return setPreview(undefined);
+    if (typeof provider !== "string" && provider.plugin === markdown) {
+      setPreview({ provider, live: { pane: current, model } });
+    } else setPreview({ provider, text: current.getValue() });
   }
 
   const toolbar = (
@@ -398,7 +431,9 @@ export function useInspection(
         </section>
       )}
       {visiblePreview &&
-        (visiblePreview.provider === "sql" ? (
+        ("live" in visiblePreview ? (
+          <LiveMarkdown {...visiblePreview.live} />
+        ) : visiblePreview.provider === "sql" ? (
           <Suspense>
             <DocumentPreview text={visiblePreview.text} sql />
           </Suspense>
@@ -425,7 +460,10 @@ export function useInspection(
     panel,
     report,
     clearEslint: eslint.clear,
-    closePreview: () => setPreview(undefined),
+    closeSnapshot: () =>
+      setPreview((current) =>
+        current && "live" in current ? current : undefined,
+      ),
     setShellCheckModel: shell.setModel,
     clearInspection: (firstLineChanged: boolean) => {
       kotlin.clear();

@@ -2,7 +2,7 @@
 <meta charset="utf-8" />
 <meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'sha256-bDslCd3reDfebTSbEaU3MADLNO5kcPskDEwHaDo/ey4='; worker-src blob:"
+  content="default-src 'none'; script-src 'sha256-tLUwJn7DKvzc7SmaL9Jr9jhTKagOVqsPXIJjDH5x4yo='; worker-src blob:"
 />
 <script>
   // The frame has an opaque origin. Only the transferred port returns data
@@ -10,8 +10,7 @@
   addEventListener("message", ({ source, data, ports }) => {
     if (source !== parent || !ports.length) return;
     const port = ports[0];
-    // Only the bundled Markdown pass-through gets the editor's full input length.
-    const maxResult = data.resultLimit ?? 1500000;
+    const maxResult = 1500000;
     const start = `
       self.onmessage = async ({ data, ports: [reply] }) => {
         try {

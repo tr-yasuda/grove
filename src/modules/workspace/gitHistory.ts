@@ -1,3 +1,4 @@
+import { containingBranches } from "../git/containingBranches.ts";
 import { authorPage, type AuthorPageRequest } from "./gitAuthorPage.ts";
 import { EditorFileTooLargeError } from "../git/validation.ts";
 import { historyFile, HistoryTextError } from "../git/diff.ts";
@@ -147,6 +148,10 @@ export class GitHistoryReads {
     ) =>
       this.read(session, request, (cwd, signal) =>
         searchCommitHistory(cwd, criteria, cursor, signal),
+      ),
+    gitContainingBranches: (session: string, commit: string, request: string) =>
+      this.read(session, request, (cwd, signal) =>
+        containingBranches(cwd, commit, signal),
       ),
     gitCommitHistoryChanges: (
       session: string,
