@@ -39,7 +39,7 @@ export function markdownLinkMarkup(
   // Marked percent-encodes literal brackets in href, including IPv6 hosts,
   // and a pipe would split a GFM table cell before Marked reads its link.
   const href = encodeLinkSpaces(destination)
-    .replace(/[()<>]/g, "\\$&")
+    .replace(/[\\()<>]/g, "\\$&")
     .replaceAll("&", "&amp;")
     .replace(/[[\]|]/g, (character) => `&#${character.charCodeAt(0)};`);
   const escapedTitle = title
