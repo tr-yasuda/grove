@@ -2,6 +2,7 @@ import { settleTogether } from "./settle.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execFile, spawn } from "node:child_process";
+import { devNull } from "node:os";
 import { promisify } from "node:util";
 import { utf8 } from "./validation.ts";
 import { runCommitProcess } from "./commitProcess.ts";
@@ -127,20 +128,23 @@ export async function gitReadLocalRecords(
   cwd: string,
   args: string[],
   fieldCount: number,
-  consume: (fields: string[], bytes: number) => boolean,
+  consume: (fields: string[], bytes: number) => boolean | Promise<boolean>,
   signal: AbortSignal,
+  { ignoreGrafts = false }: { ignoreGrafts?: boolean } = {},
 ) {
   const lifetime = AbortSignal.any([
     signal,
     AbortSignal.timeout(GIT_TIMEOUT_MS),
   ]);
   lifetime.throwIfAborted();
+  const env = gitEnvironment(undefined, true);
+  if (ignoreGrafts) env.GIT_GRAFT_FILE = devNull;
   const child = spawn(
     "git",
     ["--literal-pathspecs", "--no-replace-objects", ...args],
     {
       cwd,
-      env: gitEnvironment(undefined, true),
+      env,
       stdio: ["ignore", "pipe", "ignore"],
       signal: lifetime,
       killSignal: "SIGKILL",
@@ -185,7 +189,8 @@ export async function gitReadLocalRecords(
         fieldChunks = [];
         offset = delimiter + 1;
         if (fields.length < fieldCount) continue;
-        if (consume(fields, recordBytes)) {
+        const stop = consume(fields, recordBytes);
+        if (typeof stop === "boolean" ? stop : await stop) {
           stopped = true;
           child.kill("SIGKILL");
           break read;

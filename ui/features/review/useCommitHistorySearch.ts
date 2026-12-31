@@ -13,11 +13,17 @@ type SearchResults = SearchPage & {
 
 export function useCommitHistorySearch(
   session: string,
-  beforeFinishing: () => void,
+  {
+    beforeFinishing,
+    onFirstPage,
+  }: {
+    beforeFinishing: () => void;
+    onFirstPage: (criteria: CommitHistorySearch) => void;
+  },
 ) {
   const [results, setResults] = useState<SearchResults>();
   const [pending, setPending] = useState(false);
-  const [issue, setIssue] = useState<"changed" | "failed">();
+  const [issue, setIssue] = useState<"changed" | "failed" | "code-failed">();
   const active = useRef<string | undefined>(undefined);
   const cancel = useCallback(() => {
     const request = active.current;
@@ -71,8 +77,10 @@ export function useCommitHistorySearch(
             : page.commits,
         firstAdded: cursor ? page.commits[0]?.id : undefined,
       });
+      if (!cursor) onFirstPage(criteria);
     } catch {
-      if (active.current === request) setIssue("failed");
+      if (active.current === request)
+        setIssue(criteria.code ? "code-failed" : "failed");
     } finally {
       if (active.current === request) {
         active.current = undefined;
