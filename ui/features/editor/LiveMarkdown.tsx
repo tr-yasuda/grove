@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -25,9 +26,15 @@ const typingPauseMs = 200;
 export function LiveMarkdown({
   pane,
   model,
+  sideBySide,
+  canPlaceSideBySide,
+  toggleLayout,
 }: {
   pane: editor.IStandaloneCodeEditor;
   model: editor.ITextModel;
+  sideBySide: boolean;
+  canPlaceSideBySide: boolean;
+  toggleLayout: () => void;
 }) {
   const [snapshot, setSnapshot] = useState(() => ({
     text: model.getValue(),
@@ -36,6 +43,7 @@ export function LiveMarkdown({
   // A model edit can arrive after refresh() queues a render but before React commits it.
   const requestedVersion = useRef(snapshot.version);
   const [sync, setSync] = useState(true);
+  const widthHintId = useId();
   const [rendered, setRendered] = useState<{
     snapshot: typeof snapshot;
     blocks: MarkdownBlock[];
@@ -112,16 +120,34 @@ export function LiveMarkdown({
     );
   }, [pane, model, pending, rendered, snapshot, sync]);
   return (
-    <div className="flex min-h-0 max-h-[40%] flex-col border-0 border-t border-solid border-[#3c4d45] bg-[#141b18]">
-      <label className="flex min-h-7 w-fit shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs text-[#c3d2cb]">
-        <input
-          className="accent-[#38a875]"
-          type="checkbox"
-          checked={sync}
-          onChange={(event) => setSync(event.currentTarget.checked)}
-        />
-        {tr("スクロールを同期", "Sync scrolling")}
-      </label>
+    <div className="gc-live-markdown flex min-h-0 min-w-0 flex-col bg-[#141b18]">
+      <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 px-2 text-xs">
+        <button
+          className={`${editorAction} aria-disabled:opacity-55 aria-disabled:hover:bg-transparent aria-disabled:hover:text-[#c3d2cb]`}
+          type="button"
+          aria-disabled={!canPlaceSideBySide || undefined}
+          aria-describedby={canPlaceSideBySide ? undefined : widthHintId}
+          onClick={toggleLayout}
+        >
+          {sideBySide
+            ? tr("上下に並べる", "Stack vertically")
+            : tr("左右に並べる", "Side by side")}
+        </button>
+        <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-[#c3d2cb]">
+          <input
+            className="accent-[#38a875]"
+            type="checkbox"
+            checked={sync}
+            onChange={(event) => setSync(event.currentTarget.checked)}
+          />
+          {tr("スクロールを同期", "Sync scrolling")}
+        </label>
+        {!canPlaceSideBySide && (
+          <span id={widthHintId} className="wrap-anywhere text-grove-dim">
+            {tr("エディターを広げてください。", "Widen the editor.")}
+          </span>
+        )}
+      </div>
       <section
         ref={panel}
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Tab must reach the scroll region for PageDown even when it contains focusable controls.

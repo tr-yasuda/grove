@@ -87,6 +87,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -128,6 +129,15 @@ async function openFile(path: string, text: string) {
 
 function button(name: string | RegExp) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
+}
+
+function mockMarkdownWidth(pane: editor.ICodeEditor, width: number) {
+  const layout = pane.getContainerDomNode().parentElement;
+  if (!layout) throw Error("原稿を表示できませんでした。");
+  const measureWidth = vi
+    .spyOn(layout, "clientWidth", "get")
+    .mockReturnValue(width);
+  return { layout, measureWidth };
 }
 
 function problems() {
@@ -757,6 +767,111 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
   expect(button("プレビュー")).toBeTruthy();
   expect(model.getValue()).toBe(text);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("Markdown の原稿とプレビューを並べ替えても編集中の本文と選択が残る", async () => {
+  const { pane, model, save } = await openFile("notes.md", "# 連絡\n\n下書き");
+  const host = pane.getContainerDomNode();
+  const { layout } = mockMarkdownWidth(pane, 900);
+  act(() => {
+    model.setValue("# 明日の連絡\n\n下書き");
+    pane.setSelection({
+      startLineNumber: 3,
+      startColumn: 1,
+      endLineNumber: 3,
+      endColumn: 4,
+    });
+  });
+  const selection = pane.getSelection();
+  fireEvent.click(button("プレビュー"));
+  const heading = await screen.findByRole("heading", { name: "明日の連絡" });
+  const sync = screen.getByRole("checkbox", { name: "スクロールを同期" });
+  fireEvent.click(sync);
+  expect(layout.getAttribute("data-markdown-layout")).toBe("stacked");
+  fireEvent.click(button("左右に並べる"));
+  expect(layout.getAttribute("data-markdown-layout")).toBe("side-by-side");
+  expect(host.parentElement).toBe(layout);
+  expect(layout.contains(heading)).toBe(true);
+  expect(screen.getByRole("checkbox", { name: "スクロールを同期" })).toBe(sync);
+  expect(sync).toHaveProperty("checked", false);
+  expect(editor.getEditors()).toContain(pane);
+  expect(pane.getModel()).toBe(model);
+  expect(model.getValue()).toBe("# 明日の連絡\n\n下書き");
+  expect(pane.getSelection()).toEqual(selection);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(button("上下に並べる"));
+  expect(layout.getAttribute("data-markdown-layout")).toBe("stacked");
+});
+
+it("原稿とプレビューを置く場所が狭くなると上下に戻り、広げると左右に戻る", async () => {
+  let resizeLayout: (() => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      readonly notify: () => void;
+      constructor(notify: () => void) {
+        this.notify = notify;
+      }
+      observe(element: Element) {
+        if (element.classList.contains("gc-markdown-editor-layout"))
+          resizeLayout = this.notify;
+      }
+      disconnect() {}
+    },
+  );
+  const { pane } = await openFile("notes.md", "# 連絡");
+  const { layout, measureWidth } = mockMarkdownWidth(pane, 639);
+  expect(resizeLayout).toBeUndefined();
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "連絡" });
+  const toggle = button("左右に並べる");
+  expect(toggle.getAttribute("aria-disabled")).toBe("true");
+  const hint = screen.getByText("エディターを広げてください。");
+  expect(toggle.getAttribute("aria-describedby")).toBe(hint.id);
+  fireEvent.click(toggle);
+  act(() => {
+    measureWidth.mockReturnValue(640);
+    resizeLayout?.();
+  });
+  expect(toggle.hasAttribute("aria-disabled")).toBe(false);
+  expect(layout.getAttribute("data-markdown-layout")).toBe("stacked");
+  fireEvent.click(toggle);
+  expect(layout.getAttribute("data-markdown-layout")).toBe("side-by-side");
+  act(() => {
+    measureWidth.mockReturnValue(639);
+    resizeLayout?.();
+  });
+  expect(layout.getAttribute("data-markdown-layout")).toBe("stacked");
+  expect(button("左右に並べる")).toBe(toggle);
+  expect(toggle.getAttribute("aria-disabled")).toBe("true");
+  act(() => {
+    measureWidth.mockReturnValue(640);
+    resizeLayout?.();
+  });
+  expect(layout.getAttribute("data-markdown-layout")).toBe("side-by-side");
+  expect(button("上下に並べる")).toBe(toggle);
+  expect(screen.queryByText("エディターを広げてください。")).toBeNull();
+});
+
+it("狭いエディターで別の Markdown を開いても記録した左右表示を引き継ぐ", async () => {
+  const first = await openFile("notes.md", "# 連絡");
+  const { layout: firstLayout } = mockMarkdownWidth(first.pane, 900);
+  fireEvent.click(button("プレビュー"));
+  fireEvent.click(button("左右に並べる"));
+  expect(firstLayout.getAttribute("data-markdown-layout")).toBe("side-by-side");
+  first.unmount();
+
+  const narrow = await openFile("other.markdown", "# 確認");
+  const { layout: narrowLayout } = mockMarkdownWidth(narrow.pane, 420);
+  fireEvent.click(button("プレビュー"));
+  expect(narrowLayout.getAttribute("data-markdown-layout")).toBe("stacked");
+  narrow.unmount();
+
+  const wide = await openFile("other.markdown", "# 確認");
+  const { layout: wideLayout } = mockMarkdownWidth(wide.pane, 900);
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "確認" });
+  expect(wideLayout.getAttribute("data-markdown-layout")).toBe("side-by-side");
 });
 
 it("Markdown の更新を待つ間に閉じるか拡張を無効にすると古い本文は戻らない", async () => {
