@@ -142,3 +142,39 @@ test("改行の文字参照を1行の表示名にまとめ、行内の連続空�
   const text = "#   A   B  &#13;&#10;  C";
   expect(markdownHeadings(text).headings[0].label).toBe("A   B C");
 });
+
+test("数式の中の見出しと目次コメントを無視し、見出し内の数式は原文で目次に載せる", () => {
+  const text = [
+    "$$",
+    "# 数式の一部",
+    "<!-- TOC -->",
+    "",
+    "$$",
+    "",
+    "# 確認 $x*y*+1$",
+    "",
+    "<!-- TOC -->",
+  ].join("\n");
+  expect(markdownHeadings(text)).toEqual({
+    headings: [
+      {
+        line: 7,
+        depth: 1,
+        label: "確認 $x*y*+1$",
+        slug: "確認-xy1",
+        omitted: false,
+      },
+    ],
+    markers: [9],
+    boundaries: [1, 6, 7, 8, 9],
+  });
+});
+
+test("数式中の行内のバッククォートと独立行のコードフェンスを区別する", () => {
+  expect(markdownHeadings("$$\n\\text{``` }\nx\n$$\n").boundaries).toEqual([
+    1, 5,
+  ]);
+  expect(
+    markdownHeadings("$$\n\\text{``` }\n```\n$$\n").boundaries,
+  ).not.toContain(5);
+});

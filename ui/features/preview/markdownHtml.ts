@@ -5,7 +5,8 @@ import {
 } from "./markdownTableLimit.ts";
 import DOMPurify from "dompurify";
 import { escapeText } from "entities";
-import { marked, Renderer, Tokenizer, type Tokens } from "marked";
+import { Marked, Renderer, Tokenizer, type Tokens } from "marked";
+import { isMarkdownMath, markdownMathExtension } from "./markdownMathTokens.ts";
 import { savedLocale } from "../../shared/ja.ts";
 
 const documentStyles = `
@@ -103,6 +104,11 @@ class MarkdownHtmlRenderer extends Renderer {
     this.print = print;
   }
 
+  override codespan(token: Tokens.Codespan): string {
+    if (isMarkdownMath(token)) return `<code>${escapeText(token.text)}</code>`;
+    return super.codespan(token);
+  }
+
   override html(token: Tokens.HTML | Tokens.Tag): string {
     const literal = escapeText(token.text);
     return "block" in token && token.block
@@ -165,7 +171,9 @@ class MarkdownHtmlRenderer extends Renderer {
 
 function markdownBody(text: string, format: "html" | "docx" | "pdf") {
   const word = format === "docx";
-  const rendered = marked.parse(text, {
+  const markdown = new Marked();
+  if (text.includes("$")) markdown.use(markdownMathExtension());
+  const rendered = markdown.parse(text, {
     async: false,
     renderer: new MarkdownHtmlRenderer(format === "pdf"),
     tokenizer: new BoundedTableTokenizer(),

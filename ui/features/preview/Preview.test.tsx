@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, it, expect, vi } from "vitest";
-import { marked } from "marked";
+import { Parser } from "marked";
 import Preview from "./Preview.tsx";
 import type { QueryResponse } from "./queryResult.ts";
 
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 it("Markdown の変換に失敗しても画面を維持し、次の文書を表示できる", () => {
-  vi.spyOn(marked, "parse").mockImplementationOnce(() => {
+  vi.spyOn(Parser, "parse").mockImplementationOnce(() => {
     throw new RangeError();
   });
   const view = render(<Preview sql={false} text="変換できない文書" />);

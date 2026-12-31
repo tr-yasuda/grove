@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { markdownHtml } from "./markdownHtml.ts";
+import { markdownHtml, markdownWordBody } from "./markdownHtml.ts";
 
 function readHtml(text: string, title = "案内.md"): Document {
   return new DOMParser().parseFromString(
@@ -181,6 +181,23 @@ it("独立した HTML の例はコードとして改行と字下げを表示し�
   expect(output.querySelector("p")?.textContent).toBe("キー <kbd>Tab</kbd>");
   expect(output.querySelector("pre > code")?.textContent).toBe(block);
 });
+
+it.each(["html", "pdf", "docx"] as const)(
+  "%s に書き出すときは数式を表や強調として再解釈せず TeX 原文を残す",
+  (format) => {
+    const original = "$$\n# 見出しではない\n\na | b\n---|---\nc | d\n$$";
+    const source = "原稿 $a*b*c$\n\n" + original;
+    const html =
+      format === "docx"
+        ? markdownWordBody(source)
+        : markdownHtml(source, "原稿", format);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    expect(doc.querySelector("h1, table, em")).toBeNull();
+    expect(doc.body.textContent).toContain("$a*b*c$");
+    expect(doc.body.textContent).toContain(original);
+  },
+);
+
 it("A4 では横長の表を列ごとに分け、見出しと本文を対応させたまま末尾まで印刷する", () => {
   const row = (prefix: string) =>
     Array.from({ length: 17 }, (_, i) => prefix + (i + 1)).join("|");
