@@ -1,129 +1,126 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import Preview from "./Preview.tsx";
+import { MarkdownPreview, type MarkdownBlock } from "./MarkdownPreview.tsx";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
-it("Markdown の目次を選ぶとプレビュー内の見出しに移動してフォーカスする", async () => {
-  const user = userEvent.setup();
-  const { container } = render(
-    <Preview sql={false} text={"- [使い方](#使い方)\n\n## 使い方"} />,
-  );
-  const panel = container.querySelector<HTMLDivElement>(".document-preview")!;
-  const heading = screen.getByRole("heading", { name: "使い方", level: 2 });
-  panel.scrollTop = 25;
-  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 50, 400, 100),
-  );
-  vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 300, 400, 20),
-  );
-  const url = window.location.href;
+it("描画した見出しを原稿の行番号に対応付ける", () => {
+  const onBlocks = vi.fn();
+  render(<MarkdownPreview text={"\n## 見出し"} onBlocks={onBlocks} />);
 
-  await user.click(screen.getByRole("link", { name: "使い方" }));
-
-  expect(panel.scrollTop).toBe(275);
-  expect(document.activeElement).toBe(heading);
-  expect(window.location.href).toBe(url);
-});
-
-it("Tab で目次を選び Enter を押すとパーセント符号化された参照先へ移動する", async () => {
-  const user = userEvent.setup();
-  render(
-    <Preview
-      sql={false}
-      text={"[節へ][section]\n\n[section]: #%E7%AF%80\n\n## 節"}
-    />,
-  );
-  const link = screen.getByRole("link", { name: "節へ" });
-
-  await user.tab();
-  expect(document.activeElement).toBe(link);
-  fireEvent.keyDown(link, { key: "Enter", isComposing: true });
-  expect(document.activeElement).toBe(link);
-  await user.keyboard("{Enter}");
-
-  expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "節" }),
-  );
-});
-
-it("Markdown の見出しに一致するリンクだけを有効にし、HTML と外部参照を無害化する", async () => {
-  const user = userEvent.setup();
-  const { container } = render(
-    <Preview
-      sql={false}
-      text={[
-        "[Markdown 目次](#section)",
-        "[対象のないリンク](#html-only)",
-        "[別ファイル](other.md#section)",
-        "[外部サイト](https://example.invalid/#section)",
-        "[壊れたフラグメント](#%FF)",
-        "![外部画像](https://example.invalid/a.png)",
-        "",
-        '<a href="#section" data-markdown-link="section" tabindex="0">HTML リンク</a>',
-        '<h2 id="section" data-markdown-heading="section">HTML の偽の移動先</h2>',
-        '<h2 id="html-only">HTML 専用の見出し</h2>',
-        "",
-        "## Section",
-      ].join("\n")}
-    />,
-  );
-
-  expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-    "Markdown 目次",
+  expect(onBlocks).toHaveBeenLastCalledWith([
+    { line: 2, element: screen.getByRole("heading", { name: "見出し" }) },
   ]);
-  expect(container.querySelector("[href], [id], img")).toBeNull();
-  const url = window.location.href;
-  const link = screen.getByRole("link", { name: "Markdown 目次" });
-  await user.click(screen.getByText("HTML リンク"));
-  expect(document.activeElement).not.toBe(
-    screen.getByRole("heading", { name: "Section" }),
-  );
-  await user.click(screen.getByText("外部サイト"));
-  expect(window.location.href).toBe(url);
-
-  await user.click(link);
-  expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Section" }),
-  );
 });
 
-it("装飾付きの見出しが重複するときに指定された二つ目へ移動する", async () => {
-  const user = userEvent.setup();
+it("CRLF の原稿で、引用全体と続く見出しをそれぞれの開始行に対応付ける", () => {
+  const onBlocks = vi.fn();
   render(
-    <Preview
-      sql={false}
-      text={"[二つ目の接続](#api-接続-1)\n\n## **API** 接続\n\n## API 接続"}
+    <MarkdownPreview
+      text={"> ## 引用内\r\n> 本文\r\n\r\n## 引用の後"}
+      onBlocks={onBlocks}
     />,
   );
-  const [, secondHeading] = screen.getAllByRole("heading", {
-    name: "API 接続",
+
+  expect(onBlocks).toHaveBeenLastCalledWith([
+    { line: 1, element: screen.getByText("引用内").closest("blockquote") },
+    { line: 4, element: screen.getByRole("heading", { name: "引用の後" }) },
+  ]);
+});
+
+it("非表示の見出し、コメント、参照定義、HTML 内の独自行属性には対応付けない", () => {
+  const onBlocks = vi.fn();
+  render(
+    <MarkdownPreview
+      text={[
+        "<!-- コメント -->",
+        "",
+        "[参照]: https://example.com",
+        "",
+        '<div hidden data-markdown-block="handwritten">',
+        "",
+        "## 非表示",
+        "",
+        "</div>",
+        "",
+        "## 表示",
+      ].join("\n")}
+      onBlocks={onBlocks}
+    />,
+  );
+
+  expect(onBlocks).toHaveBeenLastCalledWith([
+    { line: 11, element: screen.getByRole("heading", { name: "表示" }) },
+  ]);
+});
+
+it("表と Mermaid の表示枠をそれぞれの原稿の開始行に対応付ける", () => {
+  const onBlocks = vi.fn<(blocks: MarkdownBlock[]) => void>();
+  render(
+    <MarkdownPreview
+      text={[
+        "| 名前 |",
+        "| --- |",
+        "| 値 |",
+        "",
+        "```mermaid",
+        "flowchart LR",
+        "  A --> B",
+        "```",
+      ].join("\n")}
+      onBlocks={onBlocks}
+    />,
+  );
+
+  const blocks = onBlocks.mock.lastCall?.[0];
+  expect(blocks?.map(({ line }) => line)).toEqual([1, 5]);
+  expect(blocks?.[0].element).toBe(screen.getByRole("table"));
+  const fenceButton = screen.getByRole("button", {
+    name: "Mermaid の図を表示",
   });
-
-  await user.click(screen.getByRole("link", { name: "二つ目の接続" }));
-
-  expect(document.activeElement).toBe(secondHeading);
+  expect(blocks?.[1].element.contains(fenceButton)).toBe(true);
 });
-it("文字参照で指定した見出しには移動でき、非表示の見出しへのリンクは無効にする", () => {
+
+it("段落、リスト、水平線、コードを原稿の開始行に対応付ける", () => {
+  const onBlocks = vi.fn<(blocks: MarkdownBlock[]) => void>();
   render(
-    <Preview
-      sql={false}
-      text={
-        "[日へ](#&#x65E5;) [同じ日へ](&#35;日) [非表示](#hidden)\n\n# 日\n\n<div hidden>\n\n# Hidden\n\n</div>"
-      }
+    <MarkdownPreview
+      text={"本文\n\n- 項目\n\n---\n\n```sh\nprintf\n```"}
+      onBlocks={onBlocks}
     />,
   );
-  expect(screen.queryByRole("link", { name: "非表示" })).toBeNull();
-  for (const name of ["日へ", "同じ日へ"]) {
-    fireEvent.click(screen.getByRole("link", { name }));
-    expect(document.activeElement).toBe(
-      screen.getByRole("heading", { name: "日" }),
-    );
-  }
+
+  expect(onBlocks.mock.lastCall?.[0]).toEqual([
+    { line: 1, element: screen.getByText("本文") },
+    { line: 3, element: screen.getByRole("list") },
+    { line: 5, element: screen.getByRole("separator") },
+    { line: 7, element: screen.getByText("printf").closest("pre") },
+  ]);
 });
+
+it.each([
+  [30, 0],
+  [190, 190],
+  [-100, -100],
+])(
+  "直前の図が閉じて次の図が上端から%dpxにあるとき、表示に必要な分だけ移動する",
+  (offset, delta) => {
+    const onBlocks = vi.fn<(blocks: MarkdownBlock[]) => void>();
+    const source = "```mermaid\nflowchart TD\nA --> B\n```";
+    render(
+      <section aria-label="表示" className="document-preview">
+        <MarkdownPreview text={source} onBlocks={onBlocks} />
+      </section>,
+    );
+    const panel = screen.getByRole("region", { name: "表示" });
+    Object.defineProperty(panel, "clientHeight", { value: 240 });
+    panel.scrollTop = 500;
+    const target = onBlocks.mock.calls[0][0][0].element;
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, offset, 100, 80),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Mermaid の図を表示" }));
+    expect(panel.scrollTop).toBe(500 + delta);
+  },
+);

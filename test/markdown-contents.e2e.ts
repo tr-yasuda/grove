@@ -225,6 +225,10 @@ void test("未保存の Markdown に目次を挿入し、一度の Undo で除�
               ),
             );
             assert(await preview.evaluate((element) => element.scrollTop > 0));
+            await editor
+              .locator(".view-line")
+              .filter({ hasText: /^##.*送信完了.*Delivered/ })
+              .waitFor({ state: "visible" });
             assert.equal(page.url(), originalLocation);
             if (screenshots)
               await page.screenshot({

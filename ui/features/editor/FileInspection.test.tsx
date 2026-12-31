@@ -969,3 +969,39 @@ it("手動更新する長さの Markdown でも Undo で表示中の版に戻る
     screen.getByRole("heading", { name: "見出し" }).closest("[inert]"),
   ).toBeNull();
 });
+it("プレビューの同期を切ったまま表示を更新し、閉じて開き直すと同期を再開する", async () => {
+  const { model, save } = await openFile("notes.md", "# 連絡");
+  const sync = () => screen.getByRole("checkbox", { name: "スクロールを同期" });
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "連絡" });
+  expect(sync()).toHaveProperty("checked", true);
+  fireEvent.click(sync());
+  act(() => model.setValue("# 修正後"));
+  await screen.findByRole("heading", { name: "修正後" });
+  expect(sync()).toHaveProperty("checked", false);
+  fireEvent.click(button("閉じる"));
+  expect(
+    screen.queryByRole("checkbox", { name: "スクロールを同期" }),
+  ).toBeNull();
+  fireEvent.click(button("プレビュー"));
+  expect(sync()).toHaveProperty("checked", true);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("前の表示を更新する瞬間に次の編集が届いても、入力を止めると最後の版を表示する", async () => {
+  const { model } = await openFile("notes.md", "# 初版");
+  fireEvent.click(button("プレビュー"));
+  await screen.findByRole("heading", { name: "初版" });
+  vi.useFakeTimers();
+  try {
+    act(() => model.setValue("# 二版"));
+    act(() => {
+      vi.advanceTimersByTime(200);
+      model.setValue("# 最新版");
+    });
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("heading", { name: "最新版" })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
