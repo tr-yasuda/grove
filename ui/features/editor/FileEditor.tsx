@@ -58,6 +58,7 @@ import {
 import { useInspection } from "./Inspection.tsx";
 import type { OpenMarkdownLink } from "./LiveMarkdown.tsx";
 import { MarkdownEditorLayout } from "./MarkdownEditorLayout.tsx";
+import { useMarkdownImageInsertion } from "./useMarkdownImageInsertion.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
@@ -1266,14 +1267,23 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const canEditMarkdown =
+    editable &&
+    !busy &&
+    !mixedOrCr &&
+    !waitingForDraft &&
+    !editMacros.indicator;
+  const imageInsertion = useMarkdownImageInsertion(
+    props.session,
+    path,
+    canEditMarkdown,
+    editing,
+    props.projectFiles,
+  );
   const markdownFormat = useMarkdownFormat(
     props.session,
     path,
-    editable &&
-      !busy &&
-      !mixedOrCr &&
-      !waitingForDraft &&
-      !editMacros.indicator,
+    canEditMarkdown,
     editing,
   );
   const javaValueFlow = useJavaValueFlow(
@@ -1934,6 +1944,9 @@ export function FileEditor(props: FileEditorProps) {
                       </button>
                     </FileAction>
                   )}
+                  <FileAction terms="Markdown 画像を挿入 図 Insert Markdown image picture">
+                    {imageInsertion.action}
+                  </FileAction>
                   <FileAction terms="Markdown の書式 太字 斜体 取り消し線 インラインコード Format Markdown bold italic strikethrough inline code">
                     {markdownFormat.action}
                   </FileAction>
@@ -2362,6 +2375,7 @@ export function FileEditor(props: FileEditorProps) {
           </MarkdownEditorLayout>
         </div>
       </div>
+      {imageInsertion.panel}
       {formatting.panel}
       {authorView?.session === props.session && authorView.path === path && (
         <GitLineAuthors
