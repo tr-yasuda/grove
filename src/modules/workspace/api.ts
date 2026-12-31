@@ -63,8 +63,13 @@ import {
 import { javaHierarchyNavigation } from "../java/hierarchy/navigation.ts";
 import { cdiNavigation } from "../java/cdi/navigation.ts";
 import { javaTraceApi } from "../java/traceApi.ts";
+import {
+  directDependencyLine,
+  type DependencyCoordinate,
+} from "../mavenPom/pom.ts";
 import { quintJobs } from "../build/quint.ts";
 import {
+  MAX_POM_BYTES,
   findMavenPom,
   matchesMavenPomLocation,
 } from "../mavenPom/navigation.ts";
@@ -588,6 +593,24 @@ export function workspaceApi(store: Store, busy: (id: string) => boolean) {
       ),
     cancelThymeleafFragment: (id: string, requestId: string) =>
       cancelScan("thymeleaf", id, requestId),
+    mavenDependencyDeclaration: async (
+      id: string,
+      rev: string,
+      modulePath: string,
+      target: DependencyCoordinate,
+    ) => {
+      const path = modulePath ? modulePath + "/pom.xml" : "pom.xml";
+      const file = await snapshotFile(await ownedCwd(id), rev, path, {
+        localOnly: true,
+      });
+      if (
+        !file.exists ||
+        file.symlink ||
+        Buffer.byteLength(file.text) > MAX_POM_BYTES
+      )
+        return;
+      return directDependencyLine(file.text, target);
+    },
     mavenPom: (
       id: string,
       path: string,

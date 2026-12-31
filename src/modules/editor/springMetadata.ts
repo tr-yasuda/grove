@@ -1,5 +1,5 @@
+import { statIfPresent } from "../../platform/statIfPresent.ts";
 import { basename, dirname, join } from "node:path";
-import { statIfPresent } from "../build/moduleTarget.ts";
 import { checked, readCheckedBytes } from "../git/files.ts";
 import { assertEditorSize, text } from "../git/validation.ts";
 import {

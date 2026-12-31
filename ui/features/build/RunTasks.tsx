@@ -14,6 +14,11 @@ import type { Job } from "../../../src/modules/build/jobs.ts";
 import { call } from "../../shared/bridge.ts";
 import { Run } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
+import {
+  mavenDependencyExecutionMessage,
+  mavenDependencyScopeMessage,
+  mavenPomPath,
+} from "./taskMessages.ts";
 
 export function RunTasks({
   id,
@@ -148,13 +153,29 @@ export function RunTasks({
       {visibleJobs?.map((job) => (
         <button
           type="button"
-          className={`w-full p-[8px] ${selectedJob === job ? "selected" : ""}`}
+          className={`w-full p-[8px] ${selectedJob === job ? "selected" : ""} ${job.mavenDependencies ? "flex-col items-start gap-1" : ""}`}
           key={job.key}
           aria-pressed={selectedJob === job}
           onClick={() => select(job)}
         >
-          <small className="w-[100px] flex-none">{job.group}</small>{" "}
-          <code>{job.command}</code>
+          <small
+            className={
+              job.mavenDependencies ? undefined : "w-[100px] flex-none"
+            }
+          >
+            {job.mavenDependencies
+              ? tr("Maven の依存関係", "Maven dependencies")
+              : job.group}
+          </small>{" "}
+          <code
+            className={
+              job.mavenDependencies
+                ? "whitespace-normal wrap-anywhere"
+                : undefined
+            }
+          >
+            {job.command}
+          </code>
         </button>
       ))}
       {selectedJob && (
@@ -165,16 +186,29 @@ export function RunTasks({
               <code>{selectedJob.modulePath ?? rootLabel}</code>
             </p>
           )}
+          {selectedJob.mavenDependencies && (
+            <p className="wrap-anywhere">
+              {tr("対象 POM", "Selected POM")} ·{" "}
+              <code>{mavenPomPath(selectedJob.modulePath)}</code>
+            </p>
+          )}
           <pre className="whitespace-pre-wrap wrap-anywhere">
             {selectedJob.command}
             {selectedJob.script ? `\n${selectedJob.script}` : ""}
           </pre>
-          <p>
-            {tr(
-              "作業ツリー内でローカルユーザーの権限で実行します。フックやビルド定義を含め、信頼できるプロジェクトでのみ実行してください。",
-              "Runs locally with your user permissions. Only run trusted build files and hooks.",
-            )}
-          </p>
+          {selectedJob.mavenDependencies ? (
+            <>
+              <p>{mavenDependencyScopeMessage()}</p>
+              <p>{mavenDependencyExecutionMessage()}</p>
+            </>
+          ) : (
+            <p>
+              {tr(
+                "作業ツリー内でローカルユーザーの権限で実行します。フックやビルド定義を含め、信頼できるプロジェクトでのみ実行してください。",
+                "Runs locally with your user permissions. Only run trusted build files and hooks.",
+              )}
+            </p>
+          )}
           {selectedJob.script !== undefined && (
             <div className="mb-3">
               <label className="flex items-center gap-2">

@@ -42,7 +42,13 @@ it("ビルド定義ごとに対応するタスクを一覧に出し、実行先�
     [
       undefined,
       "Maven",
-      ["./mvnw compile", "./mvnw test", "./mvnw package", "./mvnw verify"],
+      [
+        "./mvnw compile",
+        "./mvnw test",
+        "./mvnw package",
+        "./mvnw verify",
+        "./mvnw -B -o -N -ntp --file pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree -Dverbose -Dtokens=standard -DoutputType=text",
+      ],
     ],
     [
       "modules/maven",
@@ -52,6 +58,7 @@ it("ビルド定義ごとに対応するタスクを一覧に出し、実行先�
         "../../mvnw test",
         "../../mvnw package",
         "../../mvnw verify",
+        "../../mvnw -B -o -N -ntp --file pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree -Dverbose -Dtokens=standard -DoutputType=text",
       ],
     ],
     ["modules/ant", "Ant", ["ant -projecthelp", "ant compile", "ant test"]],
