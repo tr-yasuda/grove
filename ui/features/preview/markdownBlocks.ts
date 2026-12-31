@@ -1,10 +1,14 @@
 import { Marked, type Token } from "marked";
+import { markdownMathExtension } from "./markdownMathTokens.ts";
 
-export function markdownBlocks(source: string) {
+export function markdownBlocks(source: string, mathEnabled = true) {
   const offsets: number[] = [];
   let topLevelTokens: Token[] | undefined;
   let previousOffset = 0;
-  const markdown = new Marked({
+  const markdown = new Marked();
+  if (mathEnabled && source.includes("$"))
+    markdown.use(markdownMathExtension());
+  markdown.use({
     extensions: [
       {
         name: "groveMarkdownBlockOffsets",

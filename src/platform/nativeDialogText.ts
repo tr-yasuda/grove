@@ -1,4 +1,5 @@
 const englishDialogs = {
+  "Word 文書を保存できませんでした。": "Could not save the Word document.",
   "PDF を保存できませんでした。": "Could not save the PDF.",
   "元の Markdown は変更していません。保存先と空き容量を確認してから、もう一度書き出してください。":
     "Your Markdown is unchanged. Check the destination and free space, then export again.",

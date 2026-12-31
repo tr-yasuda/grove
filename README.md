@@ -153,7 +153,7 @@ grove open --line 42 --column 3 -- 'src/請求 明細.ts'
 
 テスト名は日本語で、操作の条件と期待する結果を書く。プロトコルの識別子や外部ツールの出力は原文のまま扱う。
 
-`pnpm test` は Vitest で UI・単体・統合テストを実行する。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
+`pnpm test` は Vitest で UI・単体・統合テストを実行する。Word 書き出しの統合試験、ブラウザー試験、ネイティブ試験では、文書の内容を検査するために `unzip` が必要。Node 環境で実行する統合テストに絞る場合は `pnpm run test:integration`。Git の1万ファイル計測も含める場合は `ADE_BENCH=1 pnpm test`。ブラウザーと Electron の実機能は別途 E2E で確認する。
 
 新しいブラウザー試験は `test/*.e2e.ts` に置く。ビルド後に `pnpm run e2e` を実行すると、既存の試験に続いて Node.js がファイルごとに別プロセスで1件ずつ実行する。
 

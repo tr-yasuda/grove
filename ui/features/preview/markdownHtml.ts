@@ -1,10 +1,12 @@
+import { checkWordLimits } from "./wordLimits.ts";
 import {
   TableCellLimitError,
   TableParsingLimitError,
 } from "./markdownTableLimit.ts";
 import DOMPurify from "dompurify";
 import { escapeText } from "entities";
-import { marked, Renderer, Tokenizer, type Tokens } from "marked";
+import { Marked, Renderer, Tokenizer, type Tokens } from "marked";
+import { isMarkdownMath, markdownMathExtension } from "./markdownMathTokens.ts";
 import { savedLocale } from "../../shared/ja.ts";
 
 const documentStyles = `
@@ -102,6 +104,11 @@ class MarkdownHtmlRenderer extends Renderer {
     this.print = print;
   }
 
+  override codespan(token: Tokens.Codespan): string {
+    if (isMarkdownMath(token)) return `<code>${escapeText(token.text)}</code>`;
+    return super.codespan(token);
+  }
+
   override html(token: Tokens.HTML | Tokens.Tag): string {
     const literal = escapeText(token.text);
     return "block" in token && token.block
@@ -162,17 +169,18 @@ class MarkdownHtmlRenderer extends Renderer {
   }
 }
 
-export function markdownHtml(
-  text: string,
-  title: string,
-  format: "html" | "pdf" = "html",
-): string {
-  const rendered = marked.parse(text, {
+function markdownBody(text: string, format: "html" | "docx" | "pdf") {
+  const word = format === "docx";
+  const markdown = new Marked();
+  if (text.includes("$")) markdown.use(markdownMathExtension());
+  const rendered = markdown.parse(text, {
     async: false,
     renderer: new MarkdownHtmlRenderer(format === "pdf"),
     tokenizer: new BoundedTableTokenizer(),
   });
-  const content = DOMPurify.sanitize(rendered, {
+  if (word) checkWordLimits(rendered);
+  const body = DOMPurify.sanitize(rendered, {
+    RETURN_DOM: true,
     ALLOWED_TAGS: [
       "blockquote",
       "br",
@@ -205,6 +213,45 @@ export function markdownHtml(
     ALLOW_ARIA_ATTR: false,
     ALLOW_DATA_ATTR: false,
   });
+  if (!body) throw Error("Markdown の本文を変換できませんでした。");
+  return body;
+}
+
+// Word assigns the parent number to the first child if the item starts with a
+// nested list. An empty quote can precede that list without providing a paragraph.
+export function markdownWordBody(text: string) {
+  const body = markdownBody(text, "docx");
+  for (const item of body.querySelectorAll("li")) {
+    const walker = body.ownerDocument.createTreeWalker(
+      item,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (
+        node.nodeType === Node.TEXT_NODE &&
+        !/[^ \t\r\n\f]/.test(node.textContent ?? "")
+      )
+        continue;
+      if (
+        ["BLOCKQUOTE", "DIV", "EM", "STRONG", "DEL", "CODE"].includes(
+          node.nodeName,
+        )
+      )
+        continue;
+      if (["OL", "UL", "TABLE"].includes(node.nodeName))
+        item.prepend(body.ownerDocument.createElement("p"));
+      break;
+    }
+  }
+  return body.innerHTML;
+}
+
+export function markdownHtml(
+  text: string,
+  title: string,
+  format: "html" | "pdf" = "html",
+): string {
+  const content = markdownBody(text, format).innerHTML;
   return `<!doctype html>
 <html lang="${savedLocale()}">
 <head>

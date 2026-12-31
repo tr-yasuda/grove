@@ -90,19 +90,21 @@ try {
     async function exportTo(
       savePath: string,
       state: "completed" | "interrupted",
+      format: "PDF" | "Word" = "PDF",
     ) {
-      const title = "PDF に書き出す";
+      const title = format + " に書き出す";
+      const filename = format === "PDF" ? pdfName : "shipping.docx";
       await page
         .getByRole("button", { name: "このファイルの操作", exact: true })
         .press("Enter");
       await page
         .getByRole("searchbox", { name: "ファイルの操作を検索" })
-        .fill("PDF");
+        .fill(format);
       await page
         .getByRole("button", { name: title, exact: true })
         .press("Enter");
       const dialog = page.getByRole("dialog", { name: title });
-      await dialog.getByText(pdfName, { exact: true }).waitFor();
+      await dialog.getByText(filename, { exact: true }).waitFor();
 
       const download = await app.evaluateHandle(
         ({ session }, { savePath, timeoutMs }) => {
@@ -136,7 +138,7 @@ try {
         assert.deepEqual(
           await download.evaluate(({ completed }) => completed),
           {
-            filename: pdfName,
+            filename,
             state,
           },
         );
@@ -173,12 +175,25 @@ try {
         assert.deepEqual(await notice.evaluate(({ messages }) => messages), [
           "PDF を保存できませんでした。",
         ]);
+        await exportTo(join(blocked, "shipping.docx"), "interrupted", "Word");
+        assert.deepEqual(await notice.evaluate(({ messages }) => messages), [
+          "PDF を保存できませんでした。",
+          "Word 文書を保存できませんでした。",
+        ]);
         assert.equal(readFileSync(blocked, "utf8"), "変更しない");
       } finally {
         await notice.evaluate(({ restore }) => restore());
         await notice.dispose();
       }
     }
+    const wordPath = join(scratch, "shipping.docx");
+    await exportTo(wordPath, "completed", "Word");
+    assert.match(
+      execFileSync("unzip", ["-p", wordPath, "word/document.xml"], {
+        encoding: "utf8",
+      }),
+      /未保存の最終行/,
+    );
     const savePath = join(scratch, pdfName);
     await exportTo(savePath, "completed");
     const pdf = readFileSync(savePath).toString("latin1");
@@ -204,7 +219,7 @@ try {
       assert.equal(git(directory, "status", "--porcelain"), "");
     }
     logger.info(
-      "Electron で未保存の Markdown を PDF に書き出してダウンロードする",
+      "Electron で未保存の Markdown を Word と PDF に書き出してダウンロードする",
     );
   } finally {
     // 未保存のテスト原稿があるため、終了時に保存確認を開かないようにする。
