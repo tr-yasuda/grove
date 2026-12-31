@@ -82,8 +82,10 @@ function attachLinks(
     if (!otherFile && !heading && !sameFileTop) continue;
     if (otherFile) {
       const destination = target.path + (slug ? "#" + slug : "");
-      link.title = tr("原稿を開く", "Open in editor") + " · " + destination;
-      link.setAttribute("aria-description", link.title);
+      const description =
+        tr("原稿を開く", "Open in editor") + " · " + destination;
+      if (!link.title) link.title = description;
+      link.setAttribute("aria-description", description);
     }
 
     link.setAttribute("role", "link");

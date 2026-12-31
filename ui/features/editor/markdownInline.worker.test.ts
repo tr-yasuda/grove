@@ -18,6 +18,34 @@ it("ワーカーは編集範囲と変更後の選択範囲を区別し、構造�
       data: { source: "[資料](guide.md)", start: 5, end: 10, format: "bold" },
     });
     expect(worker.postMessage).toHaveBeenLastCalledWith({ issue: "structure" });
+    worker.onmessage?.({
+      data: {
+        source: "",
+        start: 0,
+        end: 0,
+        format: "link",
+        label: "本文",
+        destination: "a.md",
+        title: "",
+      },
+    });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      edit: { from: 0, to: 0, text: "[本文](a.md)", start: 10, end: 10 },
+    });
+    worker.onmessage?.({
+      data: {
+        source: "",
+        start: 0,
+        end: 0,
+        format: "link",
+        label: "本文",
+        destination: "",
+        title: "",
+      },
+    });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      issue: "destination",
+    });
   } finally {
     vi.unstubAllGlobals();
   }

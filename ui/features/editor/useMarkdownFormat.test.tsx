@@ -61,10 +61,16 @@ function Controls({
   path: string;
 }) {
   const editing = useRef(pane);
-  const { action, panel } = useMarkdownFormat("session", path, true, editing);
+  const { action, linkAction, panel } = useMarkdownFormat(
+    "session",
+    path,
+    true,
+    editing,
+  );
   return (
     <>
       {action}
+      {linkAction}
       {panel}
     </>
   );
@@ -250,4 +256,108 @@ it("日本語の変換中はパネルにフォーカスを移さない", () => {
   pane.getDomNode()?.setAttribute("data-editor-composing", "true");
   fireEvent.click(screen.getByRole("button", { name: "Markdown の書式" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("選択をラベルにしてリンク先へフォーカスし、反映後はリンクの直後へ戻る", () => {
+  const { model, pane } = open();
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Markdown リンクを挿入" }),
+  );
+  const destination = screen.getByRole("textbox", { name: "リンク先" });
+  expect(
+    screen.getByRole("textbox", { name: "表示テキスト（選択した Markdown）" }),
+  ).toHaveProperty("value", "本文");
+  fireEvent.change(destination, { target: { value: "a.md" } });
+  fireEvent.click(screen.getByRole("button", { name: "挿入" }));
+  expect(port.send).toHaveBeenCalledWith({
+    source: "A\r\n本文",
+    start: 3,
+    end: 5,
+    format: "link",
+    label: "本文",
+    destination: "a.md",
+    title: "",
+  });
+  reply({ edit: { from: 3, to: 5, text: "[本文](a.md)", start: 13, end: 13 } });
+  expect(model.getValue()).toBe("A\r\n[本文](a.md)");
+  expect(pane.getPosition()?.column).toBe(11);
+});
+
+it.each([
+  ["destination", "相対パス"],
+  ["title", "タイトル"],
+  ["label", "表示テキスト"],
+  ["heading", "見出し"],
+  ["structure", "構造"],
+  ["limit", "大きさ"],
+])(
+  "カーソル位置への挿入で %s を拒否しても入力欄を保持する",
+  (issue, message) => {
+    const { pane } = open(new Selection(2, 3, 2, 3));
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Markdown リンクを挿入" }),
+    );
+    const box = (name: string) => screen.getByRole("textbox", { name });
+    fireEvent.change(box("表示テキスト（Markdown）"), {
+      target: { value: "資料" },
+    });
+    fireEvent.change(box("リンク先"), { target: { value: "a.md" } });
+    fireEvent.change(box("タイトル（任意）"), { target: { value: "読む" } });
+    fireEvent.compositionStart(box("リンク先"));
+    expect(fireEvent.keyDown(box("リンク先"), { key: "Escape" })).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "挿入" }));
+    expect(port.start).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(box("リンク先"));
+    fireEvent.click(screen.getByRole("button", { name: "挿入" }));
+    expect(port.send).toHaveBeenCalledWith({
+      source: "A\r\n本文",
+      start: 5,
+      end: 5,
+      format: "link",
+      label: "資料",
+      destination: "a.md",
+      title: "読む",
+    });
+    reply({ issue });
+    expect(screen.getByRole("alert").textContent).toContain(message);
+    expect(box("タイトル（任意）")).toHaveProperty("value", "読む");
+    expect(box("リンク先")).toHaveProperty("value", "a.md");
+    expect(pane.getValue()).toBe("A\r\n本文");
+  },
+);
+
+it("選択メニューから書式とリンクを開き、貼り付けた複数行を別のURLに連結しない", async () => {
+  const { pane } = open();
+  const cancel = () =>
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  cancel();
+  await act(async () => {
+    await pane.getAction("grove.markdown.format")?.run();
+  });
+  expect(screen.getByRole("dialog", { name: "Markdown の書式" })).toBeTruthy();
+  cancel();
+  await act(async () => {
+    await pane.getAction("grove.markdown.insertLink")?.run();
+  });
+  const destination = screen.getByRole("textbox", { name: "リンク先" });
+  const paste = (value: string) =>
+    fireEvent.paste(destination, { clipboardData: { getData: () => value } });
+  expect(paste("https://example.test\n別の文字")).toBe(false);
+  expect(screen.getByRole("alert").textContent).toContain("複数行");
+  expect(paste("https://example.test")).toBe(true);
+  expect(port.send).not.toHaveBeenCalled();
+});
+
+it("空白だけを選択したときは入力を求めず、選択解除を案内する", () => {
+  const { pane, model } = open();
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  model.setValue("前  後");
+  pane.setSelection(new Selection(1, 2, 1, 4));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Markdown リンクを挿入" }),
+  );
+  expect(screen.getByRole("alert").textContent).toContain("選択を解除");
+  expect(screen.queryByRole("textbox", { name: /リンク先/ })).toBeNull();
 });

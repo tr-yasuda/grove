@@ -1950,6 +1950,9 @@ export function FileEditor(props: FileEditorProps) {
                   <FileAction terms="Markdown の書式 太字 斜体 取り消し線 インラインコード Format Markdown bold italic strikethrough inline code">
                     {markdownFormat.action}
                   </FileAction>
+                  <FileAction terms="Markdown リンクを挿入 URL Insert Markdown link">
+                    {markdownFormat.linkAction}
+                  </FileAction>
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
