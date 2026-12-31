@@ -118,6 +118,56 @@ void test("Markdown の選択範囲の書式を切り替え一度の Undo で戻
             await page.keyboard.press("Control+Home");
             for (let i = 0; i < 2; i++)
               await page.keyboard.press("Shift+ArrowRight");
+            await page.keyboard.press("Shift+F10");
+            const insertLabel = label(
+              "Markdown リンクを挿入",
+              "Insert Markdown link",
+            );
+            await page
+              .getByRole("menuitem", { name: insertLabel, exact: true })
+              .click({ delay: 120 });
+            const insertion = page.getByRole("dialog", { name: insertLabel });
+            const url = insertion.getByRole("textbox", {
+              name: label("リンク先", "Link destination"),
+            });
+            await url.waitFor();
+            assert(
+              await url.evaluate((field) => field === document.activeElement),
+            );
+            await page.evaluate(() =>
+              navigator.clipboard.writeText("https://example.test/\nsecond"),
+            );
+            await page.keyboard.press("Control+v");
+            await insertion.getByRole("alert").waitFor();
+            assert.equal(await url.inputValue(), "");
+            await page.evaluate(() =>
+              navigator.clipboard.writeText("guide.md#setup"),
+            );
+            await page.keyboard.press("Control+v");
+            await page.waitForFunction(
+              () =>
+                document.querySelector<HTMLInputElement>(
+                  "[data-dialog-initial-focus]",
+                )?.value === "guide.md#setup",
+            );
+            const titleInput = insertion.getByRole("textbox", {
+              name: label("タイトル（任意）", "Title (optional)"),
+            });
+            await titleInput.fill("使い方");
+            if (screenshots)
+              await page.screenshot({
+                path: screenshots + "-" + locale + "-link.png",
+              });
+            await titleInput.press("Enter");
+            await insertion.waitFor({ state: "hidden" });
+            await line
+              .filter({ hasText: '[先頭](guide.md#setup "使い方")の語を確認' })
+              .waitFor();
+            await page.keyboard.press("Control+z");
+            await line.filter({ hasText: /^先頭の語を確認$/ }).waitFor();
+            await page.keyboard.press("Control+Home");
+            for (let i = 0; i < 2; i++)
+              await page.keyboard.press("Shift+ArrowRight");
             await open();
             if (screenshots)
               await page.screenshot({ path: `${screenshots}-${locale}.png` });

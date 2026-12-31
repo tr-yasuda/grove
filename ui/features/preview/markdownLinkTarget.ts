@@ -19,55 +19,58 @@ export function isAbsoluteMarkdownLinkReference(href: string): boolean {
   }
 }
 
-export function markdownLinkTarget(
-  currentPath: string,
-  href: string,
-): { path: string; fragment?: string } | undefined {
-  const destination = decodeHTMLStrict(href);
+export function relativeMarkdownReference(destination: string) {
   const fragmentStart = destination.indexOf("#");
   const reference =
     fragmentStart === -1 ? destination : destination.slice(0, fragmentStart);
   if (reference.includes("?")) return;
-
-  const parts = currentPath.split("/");
-  parts.pop();
-
   try {
-    const relativeParts = reference.split("/").map(decodeURIComponent);
-    const lastPart = relativeParts.at(-1);
-    if (
-      isAbsoluteReferencePart(relativeParts[0]) ||
-      lastPart === "." ||
-      lastPart === ".."
-    )
-      return;
-
-    for (const part of relativeParts) {
-      if (
-        !part ||
-        /[/\\]/.test(part) ||
-        controlCharacter.test(part) ||
-        /^\.git$/i.test(part)
-      )
-        return;
-
-      if (part === ".") continue;
-      if (part === "..") {
-        if (parts.length === 0) return;
-        parts.pop();
-      } else {
-        parts.push(part);
-      }
-    }
-
-    const path = parts.join("/");
     const fragment =
       fragmentStart === -1
         ? ""
         : decodeURIComponent(destination.slice(fragmentStart + 1));
     if (controlCharacter.test(fragment)) return;
-    return fragment ? { path, fragment } : { path };
+    const parts = reference ? reference.split("/").map(decodeURIComponent) : [];
+    const last = parts.at(-1);
+    if (
+      isAbsoluteReferencePart(parts[0] ?? "") ||
+      last === "." ||
+      last === ".."
+    )
+      return;
+    if (
+      parts.some(
+        (part) =>
+          !part ||
+          /[/\\]/.test(part) ||
+          controlCharacter.test(part) ||
+          /^\.git$/i.test(part),
+      )
+    )
+      return;
+    return { parts, fragment };
   } catch {
     return;
   }
+}
+
+export function markdownLinkTarget(
+  currentPath: string,
+  href: string,
+): { path: string; fragment?: string } | undefined {
+  const reference = relativeMarkdownReference(decodeHTMLStrict(href));
+  if (!reference || !reference.parts.length) return;
+  const parts = currentPath.split("/");
+  parts.pop();
+  for (const part of reference.parts) {
+    if (part === ".") continue;
+    if (part === "..") {
+      if (parts.length === 0) return;
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  const path = parts.join("/");
+  return reference.fragment ? { path, fragment: reference.fragment } : { path };
 }

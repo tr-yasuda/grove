@@ -1166,13 +1166,20 @@ it("同じ文書は保存せずプレビュー内へ移り、別の文書を開�
   const open = vi.fn<OpenMarkdownLink>().mockResolvedValue(false);
   const { model, unmount } = await openFile(
     "guide/index.md",
-    "[手順](../手順.md#導入-1) [設定](setup.txt) [戻る](./index.md#目次) [先頭](index.md) [外部](https://example.invalid)\n\n# 目次",
+    '[手順](../手順.md#導入-1 "著者の説明") [設定](setup.txt) [戻る](./index.md#目次) [先頭](index.md) [外部](https://example.invalid)\n\n# 目次',
     open,
   );
   fireEvent.click(button("プレビュー"));
   const link = await screen.findByRole("link", { name: "手順" });
   expect(screen.getAllByRole("link")).toHaveLength(4);
   expect(link.hasAttribute("href")).toBe(false);
+  expect(link.title).toBe("著者の説明");
+  expect(link.getAttribute("aria-description")).toBe(
+    "原稿を開く · 手順.md#導入-1",
+  );
+  expect(screen.getByRole("link", { name: "設定" }).title).toBe(
+    "原稿を開く · guide/setup.txt",
+  );
   fireEvent.keyDown(link, { key: "Enter", isComposing: true });
   expect(open).not.toHaveBeenCalled();
   fireEvent.keyDown(link, { key: "Enter" });
