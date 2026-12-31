@@ -1,7 +1,11 @@
-import { Marked, type Token } from "marked";
+import { Marked, type Token, type Tokenizer } from "marked";
 import { markdownMathExtension } from "./markdownMathTokens.ts";
 
-export function markdownBlocks(source: string, mathEnabled = true) {
+export function markdownBlocks(
+  source: string,
+  mathEnabled = true,
+  tokenizer?: Tokenizer,
+) {
   const offsets: number[] = [];
   let topLevelTokens: Token[] | undefined;
   let previousOffset = 0;
@@ -23,7 +27,7 @@ export function markdownBlocks(source: string, mathEnabled = true) {
       },
     ],
   });
-  const tokens = markdown.lexer(source);
+  const tokens = markdown.lexer(source, { ...markdown.defaults, tokenizer });
   if (tokens.length > offsets.length) offsets.push(previousOffset);
   return { tokens, offsets };
 }
