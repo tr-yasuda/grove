@@ -121,6 +121,7 @@ import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
+import { useMarkdownSnippet } from "./useMarkdownSnippet.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import {
   KotlinCodePatternPanel,
@@ -1254,6 +1255,16 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     javaCodePatternAvailable && editable && !waitingForDraft,
   );
+  const snippet = useMarkdownSnippet(
+    props.session,
+    path,
+    editable &&
+      !busy &&
+      !waitingForDraft &&
+      !mixedOrCr &&
+      !editMacros.indicator,
+    editing,
+  );
   const addLineBookmark = useEditorLineBookmarks(
     path,
     editing,
@@ -1958,6 +1969,11 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     )}
                   </FileAction>
+                  {snippet.action && (
+                    <FileAction terms="Markdown のコード例 構文 補完 Check Markdown snippet syntax completion JavaScript TypeScript">
+                      {snippet.action}
+                    </FileAction>
+                  )}
                   <FileAction terms="編集マクロ Edit macros">
                     {editMacros.toolbar}
                   </FileAction>
@@ -2161,6 +2177,7 @@ export function FileEditor(props: FileEditorProps) {
           />
         )}
       {editMacros.panel}
+      {snippet.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>
           {props.encodingError}

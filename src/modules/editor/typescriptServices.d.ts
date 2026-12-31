@@ -97,6 +97,7 @@ declare module "monaco-editor/languages/features/typescript/lib/typescriptServic
     kind: string;
     sortText: string;
     source?: string;
+    hasAction?: boolean;
     replacementSpan?: { start: number; length: number };
   };
   type DisplayPart = { text: string };
