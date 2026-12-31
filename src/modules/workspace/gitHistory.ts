@@ -1,4 +1,5 @@
 import { containingBranches } from "../git/containingBranches.ts";
+import { authorPage, type AuthorPageRequest } from "./gitAuthorPage.ts";
 import { EditorFileTooLargeError } from "../git/validation.ts";
 import { historyFile, HistoryTextError } from "../git/diff.ts";
 import { selectionHistory } from "../git/selectionHistory.ts";
@@ -89,6 +90,24 @@ export class GitHistoryReads {
   }
 
   readonly api = {
+    gitLineAuthorChanges: (
+      session: string,
+      commit: string,
+      parent: string,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        commitHistoryChanges(cwd, commit, signal, parent),
+      ),
+    gitLineAuthors: (
+      session: string,
+      path: string,
+      selection: AuthorPageRequest,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        authorPage(cwd, path, selection, signal),
+      ),
     gitSelectionHistory: (
       session: string,
       path: string,

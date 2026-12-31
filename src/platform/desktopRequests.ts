@@ -1074,6 +1074,29 @@ const requestSchemas = {
   cancelCherryPick: z.tuple([sessionId, z.uuid()]),
   applyCherryPick: z.tuple([sessionId, z.uuid()]),
   gitRevisionRefs: sessionRequest,
+  gitLineAuthorChanges: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    z.uuid(),
+  ]),
+  gitLineAuthors: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.union([
+      z.strictObject({
+        tip: z.null(),
+        source: z.string().max(8 * 1024 * 1024),
+        line: z.int().positive(),
+      }),
+      z.strictObject({
+        tip: gitRevision,
+        source: z.null(),
+        line: z.int().positive(),
+      }),
+    ]),
+    z.uuid(),
+  ]),
   gitSelectionHistory: z.tuple([
     sessionId,
     checkoutPath,

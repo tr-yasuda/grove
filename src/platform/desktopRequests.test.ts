@@ -910,6 +910,13 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     previewCherryPick: [sessionId, "HEAD^", sessionId],
     cancelCherryPick: [sessionId, "invalid preview token"],
     applyCherryPick: [sessionId, "invalid preview token"],
+    gitLineAuthorChanges: [sessionId, "a".repeat(40), "HEAD", sessionId],
+    gitLineAuthors: [
+      sessionId,
+      "../file",
+      { tip: null, source: "text", line: 1 },
+      sessionId,
+    ],
     gitRevisionRefs: [],
     gitSelectionHistory: [
       sessionId,
@@ -1036,6 +1043,8 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     testSource: invalidPath,
     indentation: invalidPath,
     previewCherryPick: "ブランチ、タグ、またはコミット ID を指定してください。",
+    gitLineAuthorChanges: invalidRevision,
+    gitLineAuthors: invalidPath,
     gitRevisionFile: invalidPath,
     gitSelectionHistory: invalidPath,
     gitCommitHistory: invalidPath,
