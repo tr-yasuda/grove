@@ -1,6 +1,7 @@
 export const compareGitCommits = "Compare Git commits";
 export const reviewPractice = "Practice reviewing changes";
 export const createSpringProject = "Create with Spring Initializr";
+export const importWordCommand = "Import Word as Markdown";
 export const createFlywaySql = "Create Flyway SQL";
 export const goToFile = "Go to File";
 export const nearbyFiles = "Open nearby files";
@@ -11,6 +12,7 @@ export const shortcuts = {
   "Run tasks": "Ctrl+Shift+F10",
   [runningProgramsCommand]: "",
   "Spring cron preview": "",
+  [importWordCommand]: "",
   [createFlywaySql]: "",
   [createSpringProject]: "",
   "Inspect Docker Compose configuration": "",
