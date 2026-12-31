@@ -83,10 +83,13 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   wc.session.setPermissionCheckHandler(() => false);
   wc.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   wc.session.on("will-download", (_event, item, source) => {
+    const word =
+      item.getMimeType() ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     if (
       source !== wc ||
       !item.getURL().startsWith("blob:") ||
-      item.getMimeType() !== "application/pdf"
+      (!word && item.getMimeType() !== "application/pdf")
     )
       return;
     item.once("done", (_event, state) => {
@@ -94,12 +97,16 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
       void dialog
         .showMessageBox(win, {
           type: "error",
-          message: dialogText("PDF を保存できませんでした。"),
+          message: word
+            ? dialogText("Word 文書を保存できませんでした。")
+            : dialogText("PDF を保存できませんでした。"),
           detail: dialogText(
             "元の Markdown は変更していません。保存先と空き容量を確認してから、もう一度書き出してください。",
           ),
         })
-        .catch(() => logger.error("PDF の保存失敗を通知できませんでした。"));
+        .catch(() =>
+          logger.error("Markdown の書き出し失敗を通知できませんでした。"),
+        );
     });
   });
   const send = (id: string, data?: string, drainToken?: string) => {

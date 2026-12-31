@@ -1950,6 +1950,16 @@ export function FileEditor(props: FileEditorProps) {
               />
             </FileAction>
           )}
+          {/\.(md|markdown)$/i.test(path) && (
+            <FileAction terms="Word に書き出す Export to Word DOCX Markdown">
+              <MarkdownExport
+                format="docx"
+                path={path}
+                editing={editing}
+                waiting={waitingForDraft}
+              />
+            </FileAction>
+          )}
           <FileAction terms="ノートブックを表示 Show notebook">
             {isNotebook && (
               <button
