@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { deferred } from "../../../test/deferred.ts";
+import { WordLimitError } from "../preview/wordLimits.ts";
 import {
   cleanup,
   fireEvent,
@@ -12,6 +13,7 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { MarkdownExport } from "./MarkdownExport.tsx";
+import * as wordExport from "../preview/prepareWord.ts";
 beforeEach(() => {
   stubMonacoEnvironment();
   HTMLDialogElement.prototype.showModal = function () {
@@ -31,7 +33,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function open(path = "folder/作業メモ.md", format: "html" | "pdf" = "html") {
+function open(
+  path = "folder/作業メモ.md",
+  format: "html" | "docx" | "pdf" = "html",
+) {
   const model = editor.createModel("# 保存済み", "markdown");
   const host = document.createElement("div");
   document.body.append(host);
@@ -47,7 +52,12 @@ function open(path = "folder/作業メモ.md", format: "html" | "pdf" = "html") 
   const start = () =>
     fireEvent.click(
       screen.getByRole("button", {
-        name: format === "pdf" ? "PDF に書き出す" : "HTML に書き出す",
+        name:
+          format === "docx"
+            ? "Word に書き出す"
+            : format === "pdf"
+              ? "PDF に書き出す"
+              : "HTML に書き出す",
       }),
     );
   return { model, pane, start };
@@ -190,6 +200,58 @@ it("引用の省略で表の解析を繰り返す場合はセル数と区別し�
   expect(
     (await within(screen.getByRole("dialog")).findByRole("alert")).textContent,
   ).toContain("引用記号");
+});
+it("Word の作成中に編集された原稿は配布せず、再試行で最新の内容だけを渡す", async () => {
+  const { model, start } = open("下書き.md", "docx");
+  const file = new Blob(["Word"]);
+  const pending = deferred<Blob>();
+  const convert = vi
+    .spyOn(wordExport, "prepareWord")
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(file);
+  const blob = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:docx");
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  start();
+  const download = screen.getByRole("button", { name: "ダウンロード" });
+  fireEvent.click(download);
+  await waitFor(() => expect(convert).toHaveBeenCalledOnce());
+  model.setValue("# 編集後");
+  pending.resolve(file);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "本文が変わりました",
+  );
+  expect(blob).not.toHaveBeenCalled();
+  fireEvent.click(download);
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(convert).toHaveBeenLastCalledWith(expect.stringContaining("編集後"));
+  expect(blob).toHaveBeenCalledWith(file);
+});
+it.each([
+  [new WordLimitError(), "63列"],
+  [Error("変換エラー"), "Word 文書を準備できませんでした"],
+] as const)(
+  "Word の変換失敗時に原稿を保ち対処を示す (%#)",
+  async (error, message) => {
+    const { model, start } = open("原稿.md", "docx");
+    vi.spyOn(wordExport, "prepareWord").mockRejectedValue(error);
+    const blob = vi.spyOn(URL, "createObjectURL");
+    start();
+    fireEvent.click(screen.getByRole("button", { name: "ダウンロード" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    expect(blob).not.toHaveBeenCalled();
+    expect(model.getValue()).toBe("# 保存済み");
+  },
+);
+it("端末ログの ESC を除いた Word 文書を黙って配布しない", async () => {
+  const { model, start } = open("端末.md", "docx");
+  model.setValue("~~~\nnormal\u001b[31merror\u001b[0m\n~~~");
+  const blob = vi.spyOn(URL, "createObjectURL");
+  start();
+  fireEvent.click(screen.getByRole("button", { name: "ダウンロード" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("制御文字");
+  expect(blob).not.toHaveBeenCalled();
 });
 it("PDF の準備中に書き換えた原稿は出力せず、再試行では最新の本文を使う", async () => {
   const pending = deferred<Uint8Array>();

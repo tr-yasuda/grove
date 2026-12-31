@@ -819,7 +819,7 @@ it("端末の要求は登録済みの作業ツリーに対応付け、棄却後�
   }
 });
 
-it("自分の画面で準備した PDF の保存が中断したときだけ再試行を案内する", async () => {
+it("自分の画面で準備した PDF または Word 文書の保存が中断したときだけ再試行を案内する", async () => {
   const directory = mkdtempSync(join(tmpdir(), "grove-download-"));
   desktop.userData.mockReturnValue(directory);
   desktop.quit.mockClear();
@@ -852,6 +852,20 @@ it("自分の画面で準備した PDF の保存が中断したときだけ再�
       window,
       expect.objectContaining({
         message: "PDF を保存できませんでした。",
+        detail: expect.stringContaining("保存先"),
+      }),
+    );
+    desktop.notice.mockClear();
+    download(
+      "interrupted",
+      source,
+      "blob:docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    expect(desktop.notice).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "Word 文書を保存できませんでした。",
         detail: expect.stringContaining("保存先"),
       }),
     );
