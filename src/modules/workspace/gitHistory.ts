@@ -1,3 +1,4 @@
+import { authorPage, type AuthorPageRequest } from "./gitAuthorPage.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
   gitRevisionFile,
@@ -30,6 +31,24 @@ export class GitHistoryReads {
   }
 
   readonly api = {
+    gitLineAuthorChanges: (
+      session: string,
+      commit: string,
+      parent: string,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        commitHistoryChanges(cwd, commit, signal, parent),
+      ),
+    gitLineAuthors: (
+      session: string,
+      path: string,
+      selection: AuthorPageRequest,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        authorPage(cwd, path, selection, signal),
+      ),
     gitCommitHistoryRefs: (session: string, request: string) =>
       this.read(session, request, listGitRevisionRefs),
     gitCommitHistory: (

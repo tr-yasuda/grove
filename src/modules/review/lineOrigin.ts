@@ -1,10 +1,11 @@
+import { blamePath } from "../git/blamePath.ts";
 import {
   gitReadLocal,
   gitReadLocalPreview,
   gitReadLocalText,
 } from "../git/cli.ts";
 import { changes, historyFile } from "../git/diff.ts";
-import { revision, utf8, validatePath } from "../git/validation.ts";
+import { revision, validatePath } from "../git/validation.ts";
 
 export type LineOriginSelection = {
   base: string;
@@ -205,30 +206,6 @@ async function blamedLine(
 function porcelainValue(fields: string[], key: string) {
   const prefix = `${key} `;
   return fields.find((field) => field.startsWith(prefix))?.slice(prefix.length);
-}
-
-const pathEscapes: Readonly<Record<string, string>> = {
-  a: "\x07",
-  b: "\b",
-  t: "\t",
-  n: "\n",
-  v: "\v",
-  f: "\f",
-  r: "\r",
-  '"': '"',
-  "\\": "\\",
-};
-
-function blamePath(filename: string) {
-  if (!filename.startsWith('"')) return filename;
-  const escapedBytes = filename
-    .slice(1, -1)
-    .replace(/\\([0-7]{3}|[abtnvfr"\\])/g, (_match, escape: string) =>
-      escape.length === 3
-        ? String.fromCharCode(Number.parseInt(escape, 8))
-        : pathEscapes[escape],
-    );
-  return utf8(Buffer.from(escapedBytes, "latin1"));
 }
 
 async function firstParent(cwd: string, commit: string) {

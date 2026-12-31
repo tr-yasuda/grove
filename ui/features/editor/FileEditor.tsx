@@ -118,6 +118,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
+import { GitLineAuthors, gitLineAuthorsTitle } from "./GitLineAuthors.tsx";
 import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
@@ -262,6 +263,12 @@ export function FileEditor(props: FileEditorProps) {
     points: readonly Point[];
     apply?: ApplyCheckpoint;
   }>();
+  const [authorView, setAuthorView] = useState<{
+    session: string;
+    path: string;
+    source: string;
+    line: number;
+  }>();
   const [comparisonSource, setComparisonSource] =
     useState<EditorComparisonSource>();
   const [backup, recover] = useState<Draft>();
@@ -341,6 +348,7 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  useLayoutEffect(() => () => setAuthorView(undefined), [props.session, path]);
   const editMacros = useEditMacros(editing, editable && !checkingDraft);
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
@@ -1474,6 +1482,34 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          <FileAction terms="行ごとの変更者 Line authors Git blame">
+            {editable && (
+              <button
+                type="button"
+                className={editorAction}
+                disabled={waitingForDraft}
+                onClick={() => {
+                  const pane = editing.current;
+                  const model = pane?.getModel();
+                  const position = pane?.getPosition();
+                  if (
+                    !model ||
+                    !position ||
+                    pane?.getDomNode()?.closest("[data-editor-composing]")
+                  )
+                    return;
+                  setAuthorView({
+                    session: props.session,
+                    path,
+                    source: model.getValue(editor.EndOfLinePreference.LF, true),
+                    line: position.lineNumber,
+                  });
+                }}
+              >
+                {gitLineAuthorsTitle}
+              </button>
+            )}
+          </FileAction>
           {servlet.toolbar && (
             <FileAction terms="Servlet マッピング Servlet mappings web.xml url-pattern">
               {servlet.toolbar}
@@ -2103,6 +2139,15 @@ export function FileEditor(props: FileEditorProps) {
         </div>
       </div>
       {formatting.panel}
+      {authorView?.session === props.session && authorView.path === path && (
+        <GitLineAuthors
+          {...authorView}
+          close={() => {
+            flushSync(() => setAuthorView(undefined));
+            editing.current?.focus();
+          }}
+        />
+      )}
       {comparisonSource && (
         <EditorFileComparison
           session={props.session}
