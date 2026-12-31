@@ -17,6 +17,7 @@ import {
   revisionSelection,
   type RefChoice,
 } from "./GitRevisionChoice.tsx";
+import { authorDayFormatter, inAuthorDateRange } from "./historyDates.ts";
 import { useCommitHistorySearch } from "./useCommitHistorySearch.ts";
 
 export const commitHistoryTitle = tr("コミット履歴", "Commit history");
@@ -24,6 +25,13 @@ const commitDate = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
   dateStyle: "medium",
   timeStyle: "short",
 });
+const timeZone = commitDate.resolvedOptions().timeZone;
+const authorDay = authorDayFormatter(timeZone);
+
+function dateRange({ from, through }: { from: string; through: string }) {
+  return (from || "…") + " – " + (through || "…");
+}
+
 const shortIdLength = 12;
 type History = Awaited<ReturnType<typeof call<"gitCommitHistory">>>;
 type Commit = History["commits"][number];
@@ -62,6 +70,16 @@ export function GitCommitHistory({
   const [history, setHistory] = useState<History | "error">();
   const [query, setQuery] = useState("");
   const [author, setAuthor] = useState("");
+  const [from, setFrom] = useState("");
+  const [through, setThrough] = useState("");
+  const dateFields = useRef<HTMLFieldSetElement>(null);
+  const [incompleteDate, setIncompleteDate] = useState(false);
+  // Chromium では日付の一部だけを入力しても値は空のままで、input が発火しないことがある。
+  function checkDates() {
+    setIncompleteDate(!!dateFields.current?.querySelector("input:invalid"));
+  }
+  const invalidPeriod = incompleteDate || (!!through && from > through);
+  const dates = from || through ? { from, through, timeZone } : undefined;
   const searchButton = useRef<HTMLButtonElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
   const { results, pending, issue, search, stop, reset } =
@@ -168,7 +186,12 @@ export function GitCommitHistory({
   const authorTerm = author.toLowerCase().trim();
   const matches =
     results?.commits ??
-    loaded?.commits.filter(({ id, author, authorEmail, subject }) => {
+    loaded?.commits.filter(({ id, author, authorEmail, subject, date }) => {
+      if (
+        invalidPeriod ||
+        (dates && !inAuthorDateRange(date, authorDay, from, through))
+      )
+        return false;
       const searchable = [id, author, subject].join(" ").toLowerCase();
       return (
         words.every((word) => searchable.includes(word)) &&
@@ -182,7 +205,7 @@ export function GitCommitHistory({
 
   return (
     <Modal title={commitHistoryTitle} close={close}>
-      <section className="dialog relative flex h-[min(690px,87vh)] w-[min(940px,94vw)] flex-col gap-3 p-3 sm:p-4">
+      <section className="dialog relative flex h-[min(690px,87vh)] w-[min(940px,94vw)] flex-col gap-2 overflow-y-auto p-3 sm:p-4">
         <header className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className="m-0 text-sm font-semibold">{commitHistoryTitle}</h2>
@@ -296,7 +319,9 @@ export function GitCommitHistory({
                   className="grid grid-cols-1 gap-2 sm:grid-cols-2"
                   onSubmit={(event) => {
                     event.preventDefault();
+                    if (invalidPeriod) return;
                     void search({
+                      dates,
                       tip: loaded.tip,
                       path,
                       query: query.trim(),
@@ -304,6 +329,63 @@ export function GitCommitHistory({
                     });
                   }}
                 >
+                  <fieldset
+                    ref={dateFields}
+                    className="m-0 grid min-w-0 grid-cols-2 gap-x-2 border-0 max-[440px]:[&_label]:flex-col max-[440px]:[&_label]:items-stretch p-0 sm:col-span-2"
+                  >
+                    <legend className="text-xs text-grove-dim">
+                      {tr(
+                        "著者日時（現地時間・両日を含む）",
+                        "Author date (local time, inclusive)",
+                      )}
+                      {dates && !invalidPeriod && (
+                        <span className="ml-2 inline-block">
+                          {dateRange(dates)}
+                        </span>
+                      )}
+                    </legend>
+                    <label className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      {tr("開始日", "From")}
+                      <input
+                        className="m-0 min-w-[8.5rem] flex-1 scheme-dark"
+                        type="date"
+                        onKeyUp={checkDates}
+                        onBlur={checkDates}
+                        onInput={checkDates}
+                        onInvalid={checkDates}
+                        max="9999-12-31"
+                        value={from}
+                        onChange={(event) => setFrom(event.target.value)}
+                      />
+                    </label>
+                    <label className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      {tr("終了日", "Through")}
+                      <input
+                        className="m-0 min-w-[8.5rem] flex-1 scheme-dark"
+                        type="date"
+                        onKeyUp={checkDates}
+                        onBlur={checkDates}
+                        onInput={checkDates}
+                        onInvalid={checkDates}
+                        max="9999-12-31"
+                        value={through}
+                        onChange={(event) => setThrough(event.target.value)}
+                      />
+                    </label>
+                    {invalidPeriod && (
+                      <div role="alert" className={editorError + " col-span-2"}>
+                        {incompleteDate
+                          ? tr(
+                              "日付を最後まで入力するか、空欄にしてください。",
+                              "Complete the date or clear the field.",
+                            )
+                          : tr(
+                              "終了日は開始日以降にしてください。",
+                              "The end date must be on or after the start date.",
+                            )}
+                      </div>
+                    )}
+                  </fieldset>
                   <label className="grid min-w-0 gap-1">
                     <span>
                       {results
@@ -338,9 +420,10 @@ export function GitCommitHistory({
                   <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
                     <button
                       ref={searchButton}
+
                       type="submit"
                       className="border border-grove-line text-grove-green aria-disabled:opacity-60"
-                      aria-disabled={pending}
+                      aria-disabled={pending || invalidPeriod}
                     >
                       {tr("履歴全体を検索", "Search full history")}
                     </button>
@@ -400,6 +483,12 @@ export function GitCommitHistory({
                             "No commits in the local history match the search.",
                           )}
                     </span>
+                    {results.criteria.dates && (
+                      <span className="block">
+                        {tr("著者日時", "Author date")}{" "}
+                        {dateRange(results.criteria.dates)}
+                      </span>
+                    )}
                     {(results.criteria.query || results.criteria.author) && (
                       <span className="flex min-w-0 gap-x-2">
                         {results.criteria.query && (
@@ -427,7 +516,7 @@ export function GitCommitHistory({
                 {matches?.length ? (
                   <ul
                     ref={commitList}
-                    className="m-0 min-h-0 flex-1 divide-y divide-grove-line overflow-auto rounded border border-grove-line p-0"
+                    className="m-0 min-h-24 flex-1 divide-y divide-grove-line overflow-auto rounded border border-grove-line p-0"
                   >
                     {matches.map((entry) => {
                       const timestamp = new Date(entry.date);
@@ -468,7 +557,7 @@ export function GitCommitHistory({
                       );
                     })}
                   </ul>
-                ) : !results ? (
+                ) : !results && !invalidPeriod ? (
                   <output>
                     {loaded.commits.length
                       ? tr(

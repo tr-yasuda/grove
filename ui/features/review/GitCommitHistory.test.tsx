@@ -320,7 +320,14 @@ it("ページ取得の中止と失敗で結果を保ち、確定した条件の�
     next,
     expect.any(String),
   ]);
+  const through = view.getByLabelText("終了日");
+  await user.type(view.getByLabelText("開始日"), "2024-03-01");
+  await user.type(through, "2024-02-01");
   await user.click(view.getByRole("button", { name: "検索を中止" }));
+  expect(document.activeElement).toBe(
+    view.getByRole("button", { name: "履歴全体を検索" }),
+  );
+  await user.clear(through);
   expect(invoke).toHaveBeenCalledWith(
     "gitCommitHistoryCancel",
     "review",
@@ -774,3 +781,67 @@ it.each([false, true])(
     ).toContain("Haru");
   },
 );
+
+it("著者日時の両端を含めて絞り、逆順の期間を送信せず、全履歴の適用条件を残す", async () => {
+  const at = (date: string) => ({ ...older, date });
+  const commits = [
+    { ...at("2024-01-31T23:59:59"), subject: "開始前" },
+    { ...at("2024-02-01T00:00:00"), subject: "開始時刻" },
+    { ...at("2024-02-29T23:59:59"), subject: "最終秒" },
+    { ...at("2024-03-01T00:00:00"), subject: "翌日" },
+    { ...at("unknown"), subject: "日時なし" },
+  ].map((entry, index) => ({ ...entry, id: String(index).repeat(40) }));
+  const invoke = vi.fn(async (method: string, ..._args: unknown[]) => {
+    if (method === "gitRevisionRefs" || method === "gitCommitHistoryRefs")
+      return [];
+    if (method === "gitCommitHistory") return { ...history, commits };
+    if (method === "gitCommitHistorySearch")
+      return { commits: commits.slice(1, 3), shallow: false, next: null };
+    if (method === "gitCommitHistoryCancel") return;
+    throw Error(method);
+  });
+  vi.stubGlobal("grove", { invoke });
+  const user = userEvent.setup();
+  render(compareCommits());
+  const view = within(await openHistory(user));
+  const from = await view.findByLabelText("開始日");
+  const through = view.getByLabelText("終了日");
+  const submit = view.getByRole<HTMLButtonElement>("button", {
+    name: "履歴全体を検索",
+  });
+  const shown = () =>
+    view
+      .getAllByRole("listitem")
+      .map((row) => row.querySelector("span")?.textContent);
+  expect(shown()).toContain("日時なし");
+  await user.type(through, "2024-02-29");
+  expect(shown()).toEqual(["開始前", "開始時刻", "最終秒"]);
+  await user.type(from, "2024-03-01");
+  expect(view.getByRole("alert").textContent).toContain("開始日以降");
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  await user.click(submit);
+  expect(
+    invoke.mock.calls.some(([name]) => name === "gitCommitHistorySearch"),
+  ).toBe(false);
+  await user.clear(from);
+  await user.type(from, "2024-02-01");
+  expect(shown()).toEqual(["開始時刻", "最終秒"]);
+  await user.click(submit);
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistorySearch",
+    "review",
+    expect.objectContaining({
+      dates: {
+        from: "2024-02-01",
+        through: "2024-02-29",
+        timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    }),
+    null,
+    expect.any(String),
+  );
+  await user.clear(through);
+  expect(view.getByText(/著者日時 2024-02-01 – 2024-02-29/)).toBeDefined();
+  await user.click(view.getByRole("button", { name: "直近の履歴に戻る" }));
+  expect(shown()).toEqual(["開始時刻", "最終秒", "翌日"]);
+});

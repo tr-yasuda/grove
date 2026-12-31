@@ -394,12 +394,19 @@ test(
             ? "former+rates@example.org"
             : "current+rates@example.org";
         const date = 1_700_000_000 + index;
+        // ニューヨークで夏時間に切り替わる日の最終秒と翌日の午前0時。
+        const authored =
+          index === 0
+            ? 1_710_129_599
+            : index === historyCount - 1
+              ? 1_710_129_600
+              : date;
         const subject =
           index === 0 ? "Original rate sheet" : `Rate review ${index}`;
         const body = `rates ${index}\n`;
         return [
           "commit refs/heads/main",
-          `author Aoi <${email}> ${date} +0000`,
+          `author Aoi <${email}> ${authored} +0000`,
           `committer Fixture <fixture@example.org> ${date} +0000`,
           `data ${Buffer.byteLength(subject)}`,
           subject,
@@ -433,7 +440,8 @@ test(
           const japanese = locale === "ja";
           const label = (ja: string, en: string) => (japanese ? ja : en);
           const page = await browser.newPage({
-            viewport: { width: japanese ? 560 : 480, height: 720 },
+            timezoneId: "America/New_York",
+            viewport: { width: japanese ? 560 : 390, height: 720 },
           });
           page.setDefaultTimeout(operationTimeoutMs);
           const releaseFirstSearch = deferred<void>();
@@ -506,12 +514,43 @@ test(
           });
           const list = history.getByRole("list");
           assert.equal(await list.getByRole("listitem").count(), 150);
-          await initialQuery.fill("Original rate  Aoi");
-          await author.fill("FORMER+rates@");
-          assert.equal(await chosen.count(), 0);
+          const from = history.getByLabel(label("開始日", "From"), {
+            exact: true,
+          });
+          const through = history.getByLabel(label("終了日", "Through"), {
+            exact: true,
+          });
           const searchFull = history.getByRole("button", {
             name: label("履歴全体を検索", "Search full history"),
           });
+          await from.press("1");
+          await history.getByRole("alert").waitFor();
+          assert.equal(await searchFull.getAttribute("aria-disabled"), "true");
+          await from.fill("2024-03-10");
+          assert.equal(await list.getByRole("listitem").count(), 1);
+          await from.press("Backspace");
+          assert.ok(
+            await from.evaluate(
+              (field: HTMLInputElement) => field.validity.badInput,
+            ),
+          );
+          assert.equal(await list.getByRole("listitem").count(), 0);
+          assert.equal(await searchFull.getAttribute("aria-disabled"), "true");
+          await history.getByRole("alert").waitFor();
+          await from.fill("2024-03-10");
+          assert.equal(await list.getByRole("listitem").count(), 1);
+          await through.fill("2024-03-10");
+          await history
+            .getByText(
+              label(
+                "検索条件に一致するコミットはありません。",
+                "No displayed commits match the search.",
+              ),
+            )
+            .waitFor();
+          await initialQuery.fill("Original rate  Aoi");
+          await author.fill("FORMER+rates@");
+          assert.equal(await chosen.count(), 0);
           try {
             await author.press("Enter");
             const stop = history.getByRole("button", {
@@ -563,6 +602,9 @@ test(
           const query = history.getByRole("textbox", {
             name: label("コミットを検索", "Search commits"),
           });
+          assert.equal(await through.inputValue(), "2024-03-10");
+          await from.clear();
+          await through.clear();
           await query.fill("rate Aoi");
           await author.clear();
           await history

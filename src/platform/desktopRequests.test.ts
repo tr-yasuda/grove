@@ -49,6 +49,47 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("コミット履歴の期間は片側と同日を受け付け、不正な日付・期間・タイムゾーンを拒否する", async () => {
+  const search = vi
+    .spyOn(handlers, "gitCommitHistorySearch")
+    .mockResolvedValue({ commits: [], next: null, shallow: false });
+  const request = "1c194bd2-b964-4007-a524-1d3c84cae611";
+  const criteria = { tip: "a".repeat(40), path: null, query: "", author: "" };
+  const dates = { from: "2026-12-28", through: "2026-12-28", timeZone: "UTC" };
+
+  for (const invalidDates of [
+    { ...dates, from: "2026-02-29" },
+    { ...dates, through: "2026-12-28T00:00:00Z" },
+    { ...dates, from: "2026-12-29" },
+    { ...dates, from: "", through: "" },
+    { ...dates, timeZone: "Invalid/Time_Zone" },
+  ])
+    expect(() =>
+      dispatchDesktopRequest(handlers, "gitCommitHistorySearch", [
+        sessionId,
+        { ...criteria, dates: invalidDates },
+        null,
+        request,
+      ]),
+    ).toThrow(errorWithMessage("引数が不正"));
+  expect(search).not.toHaveBeenCalled();
+
+  for (const query of [
+    criteria,
+    { ...criteria, dates },
+    { ...criteria, dates: { ...dates, through: "" } },
+    { ...criteria, dates: { ...dates, from: "" } },
+  ]) {
+    await dispatchDesktopRequest(handlers, "gitCommitHistorySearch", [
+      sessionId,
+      query,
+      null,
+      request,
+    ]);
+    expect(search).toHaveBeenLastCalledWith(sessionId, query, null, request);
+  }
+});
+
 it("端末からの要求は、受信口を持たない画面では受理しない", () => {
   expect(() =>
     dispatchDesktopRequest(
