@@ -590,3 +590,96 @@ test("移動前に最終ソースを開く間に同名型が増えたら古い�
     },
   );
 });
+
+test.skipIf(noJdk)(
+  "継承した実装の宣言を開き、後から同じモジュールの継承関係が変われば移動を止める",
+  async () => {
+    const contract =
+      "package example; public interface Payment<T> { void pay(T amount); }\n";
+    const basePath = root + "/example/Base.java";
+    const base =
+      "package example;\npublic class Base {\n public void pay(Integer amount) {}\n}\n";
+    await withRepository(
+      {
+        [paymentPath]: contract,
+        [basePath]: base,
+        [cardPath]:
+          "package example; public class Card extends Base implements Payment<Integer> {}\n",
+      },
+      async ({ api }, { id, cwd }) => {
+        const search = (source: string) =>
+          api.javaMethodHierarchy(
+            id,
+            paymentPath,
+            crypto.randomUUID(),
+            source,
+            source.indexOf("pay("),
+          );
+        expect(await search(contract + " ")).toEqual({ kind: "sourceChanged" });
+        const result = await search(contract);
+        if (result.kind !== "methods") throw Error(result.kind);
+        expect(result.descendants).toMatchObject([
+          {
+            status: "inherited",
+            type: { name: "example.Card", path: cardPath },
+            methods: [{ name: "example.Base", path: basePath, line: 3 }],
+          },
+        ]);
+        const { path, line, column, version } =
+          result.descendants[0].methods[0];
+        const open = () =>
+          api.readWorktreeLocation({
+            session: id,
+            path,
+            line,
+            column,
+            version,
+            javaSnapshot: result.javaSnapshot,
+          });
+        expect(await open()).toEqual({ content: base });
+        await writeFile(
+          join(cwd, cardPath),
+          "package example; public class Card {}\n",
+        );
+        expect(await open()).toBeUndefined();
+      },
+    );
+  },
+);
+
+test("メソッド解析の待機中は同じセッションの型階層を重ねず、取り消すと次の解析を受け付ける", async () => {
+  await withRepository(
+    { [paymentPath]: payment },
+    async ({ api }, { id, cwd }) => {
+      const hold = deferred<void>();
+      const lock = withWorktreeLock(cwd, () => hold.promise);
+      const request = crypto.randomUUID();
+      const pending = api.javaMethodHierarchy(
+        id,
+        paymentPath,
+        request,
+        payment,
+        18,
+      );
+      try {
+        const types = () =>
+          api.javaHierarchy(
+            id,
+            paymentPath,
+            crypto.randomUUID(),
+            payment + " ",
+            18,
+          );
+        expect(await types()).toEqual({ kind: "busy" });
+        api.cancelJavaMethodHierarchy(id, request);
+        expect(await pending).toEqual({ kind: "cancelled" });
+        hold.resolve();
+        expect(await types()).toEqual({ kind: "sourceChanged" });
+      } finally {
+        hold.resolve();
+        await lock;
+        await pending;
+      }
+    },
+  );
+});

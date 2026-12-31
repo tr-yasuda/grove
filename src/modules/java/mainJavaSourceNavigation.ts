@@ -26,6 +26,14 @@ export function mainJavaSourceNavigation<Analysis>(
   purpose: MainJavaSnapshotPurpose,
   analyze: (selection: SavedJavaSelection) => Promise<Analysis>,
 ) {
+  const { searchWith, ...lifecycle } = mainJavaSourceSearches(store, purpose);
+  return { ...lifecycle, search: searchWith(analyze) };
+}
+
+export function mainJavaSourceSearches(
+  store: Store,
+  purpose: MainJavaSnapshotPurpose,
+) {
   let closing = false;
   const active = new Map<
     string,
@@ -53,73 +61,79 @@ export function mainJavaSourceNavigation<Analysis>(
       const request = active.get(requestId);
       if (request?.session === session) request.controller.abort();
     },
-    async search(
-      session: string,
-      path: string,
-      requestId: string,
-      source: string,
-      offset: number,
+    searchWith<Analysis>(
+      analyze: (selection: SavedJavaSelection) => Promise<Analysis>,
     ) {
-      if (closing) return { kind: "cancelled" } as const;
-      if (
-        active.size >= MAX_ACTIVE_MAIN_JAVA_SCANS ||
-        active.has(requestId) ||
-        [...active.values()].some((request) => request.session === session)
-      )
-        return { kind: "busy" } as const;
-      const { cwd, repo, archived } = store.get(session);
-      if (archived) return { kind: "cancelled" } as const;
-      const directory = mainJavaRoot(path);
-      if (!directory) return { kind: "outsideRoot" } as const;
-      if (Buffer.byteLength(source) > MAX_JPA_SOURCE_BYTES)
-        return { kind: "tooLarge" } as const;
+      return async (
+        session: string,
+        path: string,
+        requestId: string,
+        source: string,
+        offset: number,
+      ) => {
+        if (closing) return { kind: "cancelled" } as const;
+        if (
+          active.size >= MAX_ACTIVE_MAIN_JAVA_SCANS ||
+          active.has(requestId) ||
+          [...active.values()].some((request) => request.session === session)
+        )
+          return { kind: "busy" } as const;
+        const { cwd, repo, archived } = store.get(session);
+        if (archived) return { kind: "cancelled" } as const;
+        const directory = mainJavaRoot(path);
+        if (!directory) return { kind: "outsideRoot" } as const;
+        if (Buffer.byteLength(source) > MAX_JPA_SOURCE_BYTES)
+          return { kind: "tooLarge" } as const;
 
-      const controller = new AbortController();
-      const { signal } = controller;
-      const verify = () => assertOwner(cwd, repo, undefined, undefined, signal);
-      const result = (async () => {
-        const files = await readSources(
-          cwd,
-          path,
-          directory,
-          purpose,
-          verify,
-          signal,
-        );
-        if (files.kind !== "sources") return files;
-        if (files.skipped) return { kind: "incomplete" } as const;
-        const sourceIndex = files.sources.findIndex(
-          (file) => file.path === path,
-        );
-        if (files.sources[sourceIndex]?.content !== source)
-          return { kind: "sourceChanged" } as const;
-        const selection = await analyze({
-          sources: files.sources,
-          sourceIndex,
-          offsetWithoutBom: source.startsWith("\ufeff") ? offset - 1 : offset,
-          signal,
-          snapshot: {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const verify = () =>
+          assertOwner(cwd, repo, undefined, undefined, signal);
+        const result = (async () => {
+          const files = await readSources(
+            cwd,
             path,
             directory,
-            version: javaSourceSnapshotVersion(files.sources, session),
             purpose,
-          },
-        });
-        await verify();
-        return selection;
-      })();
-      active.set(requestId, { session, controller, result });
-      try {
-        const selection = await result;
-        signal.throwIfAborted();
-        if (store.get(session).archived) return { kind: "cancelled" } as const;
-        return selection;
-      } catch (error) {
-        if (!signal.aborted) throw error;
-        return { kind: "cancelled" } as const;
-      } finally {
-        active.delete(requestId);
-      }
+            verify,
+            signal,
+          );
+          if (files.kind !== "sources") return files;
+          if (files.skipped) return { kind: "incomplete" } as const;
+          const sourceIndex = files.sources.findIndex(
+            (file) => file.path === path,
+          );
+          if (files.sources[sourceIndex]?.content !== source)
+            return { kind: "sourceChanged" } as const;
+          const selection = await analyze({
+            sources: files.sources,
+            sourceIndex,
+            offsetWithoutBom: source.startsWith("\ufeff") ? offset - 1 : offset,
+            signal,
+            snapshot: {
+              path,
+              directory,
+              version: javaSourceSnapshotVersion(files.sources, session),
+              purpose,
+            },
+          });
+          await verify();
+          return selection;
+        })();
+        active.set(requestId, { session, controller, result });
+        try {
+          const selection = await result;
+          signal.throwIfAborted();
+          if (store.get(session).archived)
+            return { kind: "cancelled" } as const;
+          return selection;
+        } catch (error) {
+          if (!signal.aborted) throw error;
+          return { kind: "cancelled" } as const;
+        } finally {
+          active.delete(requestId);
+        }
+      };
     },
   };
 }
