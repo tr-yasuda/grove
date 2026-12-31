@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MarkdownPreview } from "./MarkdownPreview.tsx";
 import {
   act,
   cleanup,
@@ -242,4 +243,19 @@ it("画像の URL を作れないときはソースを失わずに再試行で�
     screen.getByRole("button", { name: "Mermaid の図を再試行" }),
   ).toBeTruthy();
   expect(screen.getByText("A --> B", { exact: false })).toBeTruthy();
+});
+it("手動更新を待つ間は古い本文の図を停止し、同じ本文に戻っても自動で描画しない", () => {
+  const text = fence("graph LR\n A --> B");
+  const view = render(<MarkdownPreview text={text} stale={false} />);
+  fireEvent.click(show());
+  const [old] = workers.instances;
+  view.rerender(<MarkdownPreview text={text} stale />);
+  expect(old.terminate).toHaveBeenCalledOnce();
+  act(() =>
+    old.onmessage?.({ data: { kind: "svg", svg: "<svg/>", width: 180 } }),
+  );
+  expect(screen.queryByRole("img")).toBeNull();
+  view.rerender(<MarkdownPreview text={text} stale={false} />);
+  expect(workers.instances).toHaveLength(1);
+  expect(show()).toBeTruthy();
 });

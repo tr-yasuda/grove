@@ -8,7 +8,6 @@ type WorkerRequest =
       source: string;
       validate: false;
       input: unknown;
-      resultLimit?: number;
     };
 
 export function runIsolatedTextWorker(

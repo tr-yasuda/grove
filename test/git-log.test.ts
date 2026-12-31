@@ -441,6 +441,52 @@ describe("Git のコミット履歴", () => {
       "セッションの作業内容\n",
     );
   });
+  it("削除済みの呼び出しを追加・削除行と出現数で探し、該当ファイルから親との差分を読む", async () => {
+    const root = await commit("初期設定", "rate(10)");
+    const edited = await commit("変更", "rate(20)");
+    await writeFile(join(repo, "other.txt"), "100\n");
+    git("add", "other.txt");
+    const removed = await commit("移行", "price(20)");
+    const tip = await commit("rate(", "price(30)");
+    const session = await service.api.create(repo, "以前の料金を確認");
+    const request = crypto.randomUUID();
+    const lines = { mode: "lines", text: "rate(" };
+    const criteria = { tip, path: null, query: "", author: "" };
+    const lookup = (code: unknown) =>
+      call(
+        "gitCommitHistorySearch",
+        session.id,
+        { ...criteria, code },
+        null,
+        request,
+      );
+    await expect(lookup(lines)).resolves.toMatchObject({
+      commits: [{ id: removed }, { id: edited }, { id: root }],
+      next: null,
+    });
+    await expect(lookup({ ...lines, mode: "count" })).resolves.toMatchObject({
+      commits: [{ id: removed }, { id: root }],
+    });
+    await expect(
+      call("gitCommitHistoryChanges", session.id, removed, request, lines),
+    ).resolves.toMatchObject({
+      before: edited,
+      after: removed,
+      matchingPaths: ["rates.txt"],
+      files: [{ path: "other.txt" }, { path: "rates.txt" }],
+    });
+    await expect(
+      call(
+        "gitCommitHistoryFile",
+        session.id,
+        edited,
+        removed,
+        "rates.txt",
+        "rates.txt",
+        request,
+      ),
+    ).resolves.toEqual({ before: "rate(20)\n", after: "price(20)\n" });
+  });
   it("参照が移動しても選んだコミットを実際の親と比較し、ルートは空のツリーと比較する", async () => {
     const root = await commit("最初の料金", "100");
     const release = await commit("料金を変更", "200");
@@ -575,6 +621,29 @@ describe("Git のコミット履歴", () => {
         crypto.randomUUID(),
       ),
     ).resolves.toMatchObject({ commits: [{ id: second }], next: null });
+  });
+
+  it("選択したコミットを含むブランチだけを取得し、別の作業先で参照が動いた後に再検索できる", async () => {
+    const base = await commit("以前の料金", "100");
+    const release = await commit("新しい料金", "200");
+    git("branch", "review", base);
+    git("update-ref", "refs/remotes/origin/release", release);
+    const session = await service.api.create(repo, "配布先");
+    const branches = () =>
+      call("gitContainingBranches", session.id, release, crypto.randomUUID());
+    const first = await branches();
+    expect(first).toMatchObject({
+      local: expect.arrayContaining(["main"]),
+      remote: ["origin/release"],
+      shallow: false,
+    });
+    expect(first).toMatchObject({
+      local: expect.not.arrayContaining(["review"]),
+    });
+    git("branch", "-f", "review", release);
+    await expect(branches()).resolves.toMatchObject({
+      local: expect.arrayContaining(["main", "review"]),
+    });
   });
 
   it("両先端を固定し、参照が動いても逆方向の固有コミットを同じ版で調べられる", async () => {
@@ -863,6 +932,8 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
     ["直近の履歴", "サービスの終了"],
     ["履歴全体の検索", "同じセッションからの取り消し"],
     ["履歴全体の検索", "サービスの終了"],
+    ["コードの検索", "同じセッションからの取り消し"],
+    ["コードの検索", "サービスの終了"],
   ])(
     "%sでは別セッションの取り消しを無視し、%sで Git プロセスを止める",
     async (view, operation) => {
@@ -902,10 +973,18 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       try {
         const request = crypto.randomUUID();
         const read =
-          view === "履歴全体の検索"
+          view !== "直近の履歴"
             ? service.api.gitCommitHistorySearch(
                 session.id,
-                { tip, path: null, query: "料金", author: "" },
+                {
+                  tip,
+                  path: null,
+                  query: "料金",
+                  author: "",
+                  ...(view === "コードの検索" && {
+                    code: { mode: "lines" as const, text: "100" },
+                  }),
+                },
                 null,
                 request,
               )

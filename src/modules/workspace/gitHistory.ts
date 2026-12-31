@@ -1,3 +1,4 @@
+import { containingBranches } from "../git/containingBranches.ts";
 import { authorPage, type AuthorPageRequest } from "./gitAuthorPage.ts";
 import { EditorFileTooLargeError } from "../git/validation.ts";
 import { historyFile, HistoryTextError } from "../git/diff.ts";
@@ -97,7 +98,7 @@ export class GitHistoryReads {
       request: string,
     ) =>
       this.read(session, request, (cwd, signal) =>
-        commitHistoryChanges(cwd, commit, signal, parent),
+        commitHistoryChanges(cwd, commit, signal, { lineParent: parent }),
       ),
     gitLineAuthors: (
       session: string,
@@ -148,13 +149,18 @@ export class GitHistoryReads {
       this.read(session, request, (cwd, signal) =>
         searchCommitHistory(cwd, criteria, cursor, signal),
       ),
+    gitContainingBranches: (session: string, commit: string, request: string) =>
+      this.read(session, request, (cwd, signal) =>
+        containingBranches(cwd, commit, signal),
+      ),
     gitCommitHistoryChanges: (
       session: string,
       commit: string,
       request: string,
+      code?: CommitHistorySearch["code"],
     ) =>
       this.read(session, request, (cwd, signal) =>
-        commitHistoryChanges(cwd, commit, signal),
+        commitHistoryChanges(cwd, commit, signal, code),
       ),
     gitCommitHistoryFile: (
       session: string,

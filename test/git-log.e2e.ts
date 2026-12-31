@@ -74,6 +74,14 @@ test(
       const root = commit("Base rates", path, "Old rate");
       const release = commit("Reduce shipping rate", path, "Reduced rate");
       git(repository, "branch", "incoming");
+      execFileSync("git", ["update-ref", "--stdin"], {
+        cwd: repository,
+        input: Array.from(
+          { length: 24 },
+          (_, i) => `create refs/heads/versions/v${100 + i} ${release}\n`,
+        ).join(""),
+      });
+      git(repository, "update-ref", "refs/remotes/origin/shipping", release);
       git(repository, "switch", "-qc", "topic");
       commit("Topic rate", path, "Topic rate");
       commit("Record topic note", "topic-note.txt", "Saved topic note");
@@ -301,6 +309,51 @@ test(
             await page.screenshot({
               path: join(screenshots, `git-log-diff-${locale}.png`),
             });
+          await history
+            .getByRole("button", {
+              name: label("含むブランチを調べる", "Find containing branches"),
+            })
+            .press("Enter");
+          await history.getByText("main", { exact: true }).waitFor();
+          assert.equal(
+            await history.getByText("incoming", { exact: true }).count(),
+            japanese ? 1 : 0,
+          );
+          await history.getByText("origin/shipping", { exact: true }).waitFor();
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, `containing-branches-${locale}.png`),
+            });
+          await history
+            .getByRole("button", {
+              name: label(
+                "次のページ（ローカルブランチ）",
+                "Next page (Local branches)",
+              ),
+            })
+            .press("Enter");
+          await history.getByText("versions/v123", { exact: true }).waitFor();
+          const branchFilter = history.getByRole("searchbox", {
+            name: label("ブランチ名で絞り込む", "Filter by branch name"),
+          });
+          await branchFilter.fill("versions/v100");
+          await history.getByText("versions/v100", { exact: true }).waitFor();
+          await history
+            .getByRole("button", {
+              name: label("ブランチを再検索", "Search branches again"),
+            })
+            .click();
+          await history.getByText("main", { exact: true }).waitFor();
+          assert.equal(await branchFilter.inputValue(), "");
+          await history
+            .getByRole("button", {
+              name: label("ブランチの結果を閉じる", "Close branch results"),
+            })
+            .click();
+          await history
+            .locator(".modified .view-line")
+            .getByText("Reduced rate")
+            .waitFor();
           await history
             .getByRole("button", {
               name: label("履歴に戻る", "Back to history"),
@@ -557,7 +610,20 @@ test(
               name: label("検索を中止", "Stop search"),
             });
             await stop.waitFor();
+            if (japanese) {
+              await page.keyboard.press("Tab");
+              assert.ok(
+                await history
+                  .getByRole("button", { name: "コードの変更を検索" })
+                  .evaluate((field) => field === document.activeElement),
+              );
+            }
             await page.keyboard.press("Tab");
+            assert.ok(
+              await searchFull.evaluate(
+                (button) => button === document.activeElement,
+              ),
+            );
             await page.keyboard.press("Tab");
             assert.equal(
               await stop.evaluate(
@@ -697,3 +763,162 @@ test(
     }
   },
 );
+
+test("削除したコードを調べ、呼び方の変更と出現数の変化を区別して該当ファイルを開く", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "grove-code-history-"));
+  const repository = join(scratch, "repo");
+  const screenshots = process.env.GROVE_GIT_LOG_SCREENSHOTS;
+  process.env.ADE_WORKTREES = join(scratch, "trees");
+  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  try {
+    mkdirSync(repository);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repository });
+    git("init", "-qb", "main", "--template=");
+    function record(subject: string, code: string) {
+      writeFileSync(join(repository, "rates.txt"), code + "\n");
+      writeFileSync(join(repository, "notes.txt"), subject + "\n");
+      git("add", ".");
+      git(...testGitIdentity, "commit", "-qm", subject);
+    }
+    record("Add delivery rates", "rate(10)");
+    record("Raise delivery rates", "rate(20)");
+    record("Switch pricing", "price(20)");
+    const session = await service.api.create(repository, "料金の変更を確認");
+    const browser = await launchChromium();
+    try {
+      const handlers = {
+        ...service.api,
+        flushDraftStorage: () => {},
+        reloadRenderer: async () => {},
+        setDialogLanguage: () => {},
+        pluginCatalog: async () => "",
+        choose: async () => undefined,
+        terminal: async () => {},
+        input: () => {},
+        terminalDrained: () => {},
+      };
+      for (const locale of ["ja", "en"] as const) {
+        const japanese = locale === "ja";
+        const label = (ja: string, en: string) => (japanese ? ja : en);
+        const page = await browser.newPage({
+          viewport: { width: japanese ? 1280 : 390, height: 800 },
+        });
+        page.setDefaultTimeout(operationTimeoutMs);
+        await page.exposeFunction(
+          "invoke",
+          (method: string, ...args: unknown[]) =>
+            dispatchDesktopRequest(handlers, method, args),
+        );
+        await page.addInitScript(
+          ({ id, locale }) => {
+            localStorage.setItem("current", JSON.stringify(id));
+            localStorage.setItem("grove.locale", locale);
+            window.grove = { invoke: window.invoke, on: () => () => {} };
+          },
+          { id: session.id, locale },
+        );
+        await page.goto(new URL("../dist/index.html", import.meta.url).href);
+        const opener = label("Git のコミットを比較", "Compare Git commits");
+        await page.getByRole("button", { name: opener, exact: true }).click();
+        const title = label("コミット履歴", "Commit history");
+        await page
+          .getByRole("dialog", { name: opener, exact: true })
+          .getByRole("button", { name: title, exact: true })
+          .click();
+        const history = page.getByRole("dialog", { name: title, exact: true });
+        const code = history.getByRole("textbox", {
+          name: label("コードの文字列", "Code text"),
+        });
+        const toggle = history.getByRole("button", {
+          name: label("コードの変更を検索", "Search code changes"),
+        });
+        await toggle.click();
+        await code.fill("rate(");
+        if (screenshots)
+          await page.screenshot({
+            path: join(screenshots, `code-form-${locale}.png`),
+          });
+        const submit = history.getByRole("button", {
+          name: label("履歴全体を検索", "Search full history"),
+        });
+        await submit.click();
+        await history
+          .getByText(
+            label(
+              "検索結果 3 件を表示しています。",
+              "Showing 3 matching commits.",
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        const modified = history.getByRole("button", {
+          name: /Raise delivery rates/,
+        });
+        await modified.waitFor();
+        await toggle.click();
+        await history
+          .getByRole("combobox", { name: label("一致条件", "Match condition") })
+          .selectOption("count");
+        await submit.click();
+        await history
+          .getByText(
+            label(
+              "検索結果 2 件を表示しています。",
+              "Showing 2 matching commits.",
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        assert.equal(await modified.count(), 0);
+        const removed = history.getByRole("button", { name: /Switch pricing/ });
+        await removed.waitFor();
+        if (screenshots)
+          await page.screenshot({
+            path: join(screenshots, `code-results-${locale}.png`),
+          });
+        await toggle.click();
+        await code.fill("Switch pricing");
+        await toggle.click();
+        await removed.click();
+        const matching = history.getByRole("checkbox", {
+          name: label(
+            "コード検索に一致したファイルのみ",
+            "Only files matching the code search",
+          ),
+        });
+        await matching.waitFor();
+        assert.equal(await matching.isChecked(), true);
+        await history
+          .locator(".original .view-line")
+          .getByText("rate(20)")
+          .waitFor();
+        await history
+          .locator(".modified .view-line")
+          .getByText("price(20)")
+          .waitFor();
+        if (screenshots)
+          await page.screenshot({
+            path: join(screenshots, `code-changes-${locale}.png`),
+          });
+        await matching.uncheck();
+        await history
+          .getByRole("option", { name: /notes.txt/ })
+          .waitFor({ state: "attached" });
+        await history
+          .getByRole("button", { name: label("履歴に戻る", "Back to history") })
+          .click();
+        await toggle.click();
+        assert.equal(await code.inputValue(), "Switch pricing");
+        assert.equal(await modified.count(), 0);
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await service.shutdown();
+    service.store.db.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

@@ -170,8 +170,12 @@ it.each([
   },
 );
 
-it("同梱の Markdown プレビューは文書全体を渡し、実行失敗を表示してから開き直せる", async () => {
-  const installed = { ...entry, plugin: markdown, settings: {} };
+it("追加した Markdown プレビューは文書全体を渡し、実行失敗を表示してから開き直せる", async () => {
+  const installed = {
+    ...entry,
+    plugin: { ...markdown, id: "example.preview", name: "追加のプレビュー" },
+    settings: {},
+  };
   const view = render(
     <PluginPreview entry={installed} text="# 最新の仕様 📦" />,
   );
@@ -181,7 +185,7 @@ it("同梱の Markdown プレビューは文書全体を渡し、実行失敗を
     document: "# 最新の仕様 📦",
     settings: {},
   });
-  expect(request).toHaveProperty("resultLimit", "# 最新の仕様 📦".length);
+  expect(request).not.toHaveProperty("resultLimit");
   reply(null);
   expect(
     await screen.findByText("プラグインの実行に失敗しました。"),

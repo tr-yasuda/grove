@@ -1,6 +1,7 @@
 // Google Material Design icons via React Icons. Keep each icon tree-shakeable.
 export {
   MdExtension as PluginsIcon,
+  MdTableChart as TableIcon,
   MdOutlineDashboard as PanelsTopLeft,
   MdOutlineFolderOpen as FolderOpen,
   MdAltRoute as GitBranch,

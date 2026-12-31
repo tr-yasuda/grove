@@ -1,3 +1,4 @@
+import type { TableSource } from "./MarkdownTableDialog.tsx";
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { MarkdownExport } from "./MarkdownExport.tsx";
@@ -55,6 +56,7 @@ import { useInspection } from "./Inspection.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
+  TableIcon,
   Bookmark,
   ChevronDown,
   History,
@@ -163,6 +165,8 @@ const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
 let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
+const MarkdownTable = lazy(() => import("./MarkdownTableDialog.tsx"));
+const markdownTableTitle = tr("Markdown の表", "Markdown table");
 const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
 
 export type EditorPoint = { line: number; column: number };
@@ -338,6 +342,10 @@ export function FileEditor(props: FileEditorProps) {
   const draftStatus = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  function reportPendingTableInput(pending: boolean) {
+    pendingTableCell.current = pending;
+    latest.current.onDirty?.(bufferDirty.current || pending);
+  }
   const savedText = useRef(after);
   const save = useRef<() => void>(() => {});
   const applyCheckpoint = useRef<
@@ -421,6 +429,7 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
+  const [markdownTable, setMarkdownTable] = useState<TableSource>();
   const mixedOrCr = endings === "mixed" || endings === "CR";
   const tools = useInspection(
     props.session,
@@ -783,7 +792,7 @@ export function FileEditor(props: FileEditorProps) {
     }
 
     function update() {
-      callbacks.current.closePreview();
+      callbacks.current.closeSnapshot();
       clearSymbols();
       cancelLocationReveal.current?.();
       showExcerpt(undefined);
@@ -1626,10 +1635,7 @@ export function FileEditor(props: FileEditorProps) {
                 busy={busy}
                 error={error}
                 currentBase={() => savedText.current === latest.current.after}
-                onPendingCell={(pending) => {
-                  pendingTableCell.current = pending;
-                  latest.current.onDirty?.(bufferDirty.current || pending);
-                }}
+                onPendingCell={reportPendingTableInput}
                 save={() => save.current()}
               />
             </FileAction>
@@ -1773,6 +1779,40 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               {!checkingDraft && (
                 <>
+                  {/\.(md|markdown)$/i.test(path) && (
+                    <FileAction terms="Markdown の表 Markdown table GFM">
+                      <button
+                        type="button"
+                        className={editorAction}
+                        aria-haspopup="dialog"
+                        title={markdownTableTitle}
+                        disabled={busy || mixedOrCr || waitingForDraft}
+                        onClick={() => {
+                          const pane = editing.current;
+                          const model = pane?.getModel();
+                          const position = pane?.getPosition();
+                          if (model && position)
+                            setMarkdownTable({
+                              path,
+                              session: props.session,
+                              model,
+                              line: position.lineNumber,
+                              column: position.column,
+                              version: model.getVersionId(),
+                              text: model.getValue(),
+                            });
+                        }}
+                      >
+                        <TableIcon aria-hidden="true" />
+                        <span
+                          data-file-action-label
+                          className="@max-[560px]:sr-only"
+                        >
+                          {markdownTableTitle}
+                        </span>
+                      </button>
+                    </FileAction>
+                  )}
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
@@ -2209,6 +2249,23 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {tools.panel}
+      {markdownTable &&
+        markdownTable.path === path &&
+        markdownTable.session === props.session && (
+          <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
+            <MarkdownTable
+              title={markdownTableTitle}
+              source={markdownTable}
+              onPending={reportPendingTableInput}
+              editing={editing}
+              available={editable && !busy && !mixedOrCr && !waitingForDraft}
+              close={() => {
+                setMarkdownTable(undefined);
+                requestAnimationFrame(() => editing.current?.focus());
+              }}
+            />
+          </Suspense>
+        )}
       {symbols.panel}
       {dependencyTypes.panel}
       {isPnpmLockfile && pnpmPathsOpen && (
