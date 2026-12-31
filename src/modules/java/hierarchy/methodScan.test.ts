@@ -2,11 +2,12 @@ import { expect, test } from "vitest";
 import { jdkCompilerAvailable } from "../../../../test/fixtures/jdkCompiler.ts";
 import { scanMethodHierarchy } from "./methodScan.ts";
 
+const compilerAvailable = jdkCompilerAvailable();
 function source(fileName: string, content: string, version: string) {
   return { fileName, path: `src/main/java/${fileName}`, content, version };
 }
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "派生型が親クラスから継承したインターフェースの実装元を返す",
   async () => {
     const contract = source(
@@ -70,7 +71,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "型引数を置き換えた上位宣言と下位型をたどり、違う引数型の宣言は混ぜない",
   async () => {
     const contract = source(
@@ -124,7 +125,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "抽象宣言の継承と具象型の実装不足を区別し、不正な実装は案内しない",
   async () => {
     const contract = source(
@@ -167,7 +168,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "入れ子の具象型に出た実装不足をその型に結び付ける",
   async () => {
     const contract = source(
@@ -202,7 +203,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "デフォルト実装と上書きした抽象宣言を区別する",
   async () => {
     const contract = source(
@@ -243,7 +244,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "解決できない import と同名型を結び付けない",
   async () => {
     const contract = source(
@@ -280,7 +281,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "別パッケージにある同名の宣言を既定アクセスのメソッドの上書きとして返さない",
   async () => {
     const parent = source(
@@ -306,7 +307,7 @@ test.skipIf(!jdkCompilerAvailable())(
 );
 
 test
-  .skipIf(!jdkCompilerAvailable())
+  .skipIf(!compilerAvailable)
   .each(["Example()", "privateMethod", "staticMethod", "bodyCall"])(
   "%s の位置をメソッド階層の起点にしない",
   async (cursor) => {
@@ -325,7 +326,7 @@ test
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "列挙定数ごとのクラス本体にある実装を列挙型の継承として案内しない",
   async () => {
     const contract = source(
@@ -362,61 +363,62 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
-  "別パッケージを経由して宣言元のパッケージに戻る上書きをたどる",
+async function crossPackageMethods(
+  fileName: "Parent.java" | "Derived.java" | "OverridingLeaf.java",
+) {
+  const parent = source(
+    "Parent.java",
+    [
+      "package original;",
+      "public class Parent<T> {",
+      "  T run(T value) { return value; }",
+      "  T run(int value) { return null; }",
+      "}",
+    ].join("\n"),
+    "parent",
+  );
+  const middle = source(
+    "Middle.java",
+    "package other; public class Middle extends original.Parent<String> {}",
+    "middle",
+  );
+  const derived = source(
+    "Derived.java",
+    [
+      "package original;",
+      "public class Derived extends other.Middle {",
+      "  @Override public String run(String value) { return value; }",
+      "}",
+    ].join("\n"),
+    "derived",
+  );
+  const leaf = source(
+    "Leaf.java",
+    "package other; public class Leaf extends original.Derived {}",
+    "leaf",
+  );
+  const overridingLeaf = source(
+    "OverridingLeaf.java",
+    "package other; class OverridingLeaf extends Leaf { @Override public String run(String value) { return value; } }",
+    "overriding-leaf",
+  );
+  const sources = [parent, middle, derived, leaf, overridingLeaf];
+  const index = sources.findIndex((file) => file.fileName === fileName);
+  const result = await scanMethodHierarchy(
+    sources,
+    index,
+    sources[index].content.indexOf("run"),
+    new AbortController().signal,
+  );
+  if (result.kind !== "methods") throw Error(result.kind);
+  expect(result.partial).toBe(false);
+  return result;
+}
+
+test.skipIf(!compilerAvailable)(
+  "別パッケージを経由して宣言元に戻る上書きと、その継承先をたどる",
   async () => {
-    const parent = source(
-      "Parent.java",
-      [
-        "package original;",
-        "public class Parent<T> {",
-        "  T run(T value) { return value; }",
-        "  T run(int value) { return null; }",
-        "}",
-      ].join("\n"),
-      "parent",
-    );
-    const middle = source(
-      "Middle.java",
-      "package other; public class Middle extends original.Parent<String> {}",
-      "middle",
-    );
-    const derived = source(
-      "Derived.java",
-      [
-        "package original;",
-        "public class Derived extends other.Middle {",
-        "  @Override public String run(String value) { return value; }",
-        "}",
-      ].join("\n"),
-      "derived",
-    );
-    const leaf = source(
-      "Leaf.java",
-      "package other; public class Leaf extends original.Derived {}",
-      "leaf",
-    );
-    const overridingLeaf = source(
-      "OverridingLeaf.java",
-      "package other; class OverridingLeaf extends Leaf { @Override public String run(String value) { return value; } }",
-      "overriding-leaf",
-    );
-    const sources = [parent, middle, derived, leaf, overridingLeaf];
-    const search = (index: number) =>
-      scanMethodHierarchy(
-        sources,
-        index,
-        sources[index].content.indexOf("run"),
-        new AbortController().signal,
-      );
-    const descendants = await search(0);
-    const ancestors = await search(2);
-    const leafAncestors = await search(4);
-    if (leafAncestors.kind !== "methods") throw Error(leafAncestors.kind);
-    if (descendants.kind !== "methods") throw Error(descendants.kind);
-    if (ancestors.kind !== "methods") throw Error(ancestors.kind);
-    expect(descendants.partial).toBe(false);
-    expect(ancestors.partial).toBe(false);
+    const descendants = await crossPackageMethods("Parent.java");
     expect(
       descendants.descendants.map(({ type, status, methods }) => [
         type.name,
@@ -440,9 +442,21 @@ test.skipIf(!jdkCompilerAvailable())(
         [["other.OverridingLeaf", "run(java.lang.String)"]],
       ],
     ]);
+  },
+);
+test.skipIf(!compilerAvailable)(
+  "別パッケージを経由して親クラスの型引数を含む上位宣言をたどる",
+  async () => {
+    const ancestors = await crossPackageMethods("Derived.java");
     expect(
       ancestors.ancestors.map(({ name, signature }) => [name, signature]),
     ).toEqual([["original.Parent", "run(T)"]]);
+  },
+);
+test.skipIf(!compilerAvailable)(
+  "別パッケージを経由して末端の上書きから二つの上位宣言をたどる",
+  async () => {
+    const leafAncestors = await crossPackageMethods("OverridingLeaf.java");
     expect(
       leafAncestors.ancestors.map(({ name, signature }) => [name, signature]),
     ).toEqual([
@@ -452,7 +466,7 @@ test.skipIf(!jdkCompilerAvailable())(
   },
 );
 
-test.skipIf(!jdkCompilerAvailable()).each([
+test.skipIf(!compilerAvailable).each([
   ["String toString()", "class Example implements Contract {}"],
   ["int size()", "record Example(int size) implements Contract {}"],
 ])(
@@ -477,7 +491,7 @@ test.skipIf(!jdkCompilerAvailable()).each([
   },
 );
 
-test.skipIf(!jdkCompilerAvailable())(
+test.skipIf(!compilerAvailable)(
   "親クラスの型引数を置き換えて成立した実装を別パッケージの孫型までたどる",
   async () => {
     const root = source(
