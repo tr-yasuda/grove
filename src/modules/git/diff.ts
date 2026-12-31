@@ -98,8 +98,15 @@ export async function snapshotFile(
   return { exists, text, ...(symlink && { symlink }) };
 }
 
-export function historyFile(cwd: string, rev: string, path: string) {
-  return readEntry(cwd, rev, path, "history");
+export class HistoryTextError extends Error {}
+
+export function historyFile(
+  cwd: string,
+  rev: string,
+  path: string,
+  signal?: AbortSignal,
+) {
+  return readEntry(cwd, rev, path, "history", { signal });
 }
 
 async function readEntry(
@@ -143,9 +150,12 @@ async function readEntry(
   if (type !== "blob" || !/^\d+$/.test(size))
     throw new Error("Git オブジェクトのサイズが無効です。");
   assertEditorSize(Number(size));
-  return {
-    exists: true,
-    blob: id,
-    text: text(await read([...options, "cat-file", "blob", id])),
-  };
+  const contents = await read([...options, "cat-file", "blob", id]);
+  try {
+    return { exists: true, blob: id, text: text(contents) };
+  } catch (error) {
+    if (purpose === "history" && error instanceof Error)
+      throw new HistoryTextError(error.message, { cause: error });
+    throw error;
+  }
 }

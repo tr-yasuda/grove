@@ -21,6 +21,24 @@ export function gradleTaskExecutionMessage() {
   );
 }
 
+export function mavenPomPath(modulePath?: string) {
+  return modulePath ? `${modulePath}/pom.xml` : "pom.xml";
+}
+
+export function mavenDependencyScopeMessage() {
+  return tr(
+    "選択した POM だけを対象に、依存関係をオフラインで調べます。同じ Maven ビルド内の別モジュールもローカルリポジトリにある版を使います。Grove はツリーの出力先に一時ファイルを指定します。",
+    "Maven checks dependencies offline for the selected POM only. Sibling modules are resolved from the local repository. Grove directs the tree output to a temporary file.",
+  );
+}
+
+export function mavenDependencyExecutionMessage() {
+  return tr(
+    "Maven Wrapper、拡張機能、POM の設定に従う処理はローカルユーザーの権限で動き、ファイルを書き込んだり通信したりすることがあります。信頼できるプロジェクトで実行してください。",
+    "The Maven Wrapper, extensions, and code configured in the POM run with your local user permissions and may write files or access the network. Only run trusted projects.",
+  );
+}
+
 export function gradleLaunchUnavailableMessage() {
   return tr(
     "Gradle の起動内容を確認できませんでした。作業先のビルド定義と、Gradle Wrapper または Grove の PATH 上の Gradle を確認してください。",

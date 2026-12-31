@@ -1,3 +1,4 @@
+import { statIfPresent } from "../../platform/statIfPresent.ts";
 import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { findGradleDependencyJob } from "../build/gradleDependencies.ts";
@@ -5,7 +6,6 @@ import { gradleFiles } from "../build/gradleLauncher.ts";
 import {
   buildModuleVersion,
   parentDirectories,
-  statIfPresent,
 } from "../build/moduleTarget.ts";
 import { editorLines, fileTextVersion } from "../editor/location.ts";
 import { checked, readCheckedBytes, sameVersion } from "../git/files.ts";

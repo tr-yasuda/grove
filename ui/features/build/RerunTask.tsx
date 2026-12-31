@@ -7,6 +7,9 @@ import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import {
   gradleTaskExecutionMessage,
   gradleTaskStopScopeMessage,
+  mavenDependencyExecutionMessage,
+  mavenDependencyScopeMessage,
+  mavenPomPath,
   taskDefinitionChangedMessage,
   taskSnapshotScopeMessage,
 } from "./taskMessages.ts";
@@ -168,6 +171,14 @@ function RerunConfirmation({
                   </dd>
                 </>
               )}
+              {preview.job.mavenDependencies && (
+                <>
+                  <dt>{tr("対象 POM", "Selected POM")}</dt>
+                  <dd>
+                    <code>{mavenPomPath(preview.job.modulePath)}</code>
+                  </dd>
+                </>
+              )}
               <dt>{tr("コマンド", "Command")}</dt>
               <dd>
                 <pre className="whitespace-pre-wrap wrap-anywhere">
@@ -184,13 +195,18 @@ function RerunConfirmation({
                 )}
               </p>
             )}
+            {preview.job.mavenDependencies && (
+              <p>{mavenDependencyScopeMessage()}</p>
+            )}
             <p>
               {preview.gradleTask
                 ? gradleTaskExecutionMessage()
-                : tr(
-                    "ローカルユーザーの権限で実行します。フックやビルド定義も確認してください。",
-                    "Runs with your local user permissions. Check the build files and hooks too.",
-                  )}
+                : preview.job.mavenDependencies
+                  ? mavenDependencyExecutionMessage()
+                  : tr(
+                      "ローカルユーザーの権限で実行します。フックやビルド定義も確認してください。",
+                      "Runs with your local user permissions. Check the build files and hooks too.",
+                    )}
             </p>
             <p>{taskSnapshotScopeMessage()}</p>
             {preview.gradleTask && <p>{gradleTaskStopScopeMessage()}</p>}

@@ -5,6 +5,7 @@ import { jobRevision } from "./jobRevision.ts";
 import { SourceLine } from "./SourceLine.tsx";
 import { TestFailureList } from "./TestFailureList.tsx";
 import { GradleDependencyReport } from "./GradleDependencyReport.tsx";
+import { MavenDependencyReport } from "./MavenDependencyReport.tsx";
 import { KarmaTaskResult, type KarmaDetails } from "./KarmaTaskResult.tsx";
 
 const SHORT_REVISION_LENGTH = 8;
@@ -59,6 +60,16 @@ export function JobResultView({
       )}
       {result.gradleDependencies && (
         <GradleDependencyReport report={result.gradleDependencies} />
+      )}
+      {result.mavenDependencies && (
+        <MavenDependencyReport
+          key={JSON.stringify([session, revision, result.modulePath])}
+          report={result.mavenDependencies}
+          state={state}
+          session={session}
+          revision={revision}
+          modulePath={result.modulePath}
+        />
       )}
       {result.quint?.output && (
         <details open={state === "failed"}>

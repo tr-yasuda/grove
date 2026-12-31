@@ -1,5 +1,6 @@
+import { statIfPresent } from "../../platform/statIfPresent.ts";
 import { createHash } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import { z } from "zod";
 import { git } from "../git/cli.ts";
@@ -69,16 +70,6 @@ export function isUnavailableBuildPath(error: unknown) {
     code === "EACCES" ||
     code === "EPERM"
   );
-}
-
-export function statIfPresent(path: string) {
-  try {
-    return lstatSync(path, { bigint: true });
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return;
-    throw error;
-  }
 }
 
 export function buildModuleVersion(

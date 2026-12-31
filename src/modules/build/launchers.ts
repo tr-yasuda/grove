@@ -1,3 +1,4 @@
+import { statIfPresent } from "../../platform/statIfPresent.ts";
 import { accessSync, constants, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { read } from "../../git.ts";
@@ -5,7 +6,6 @@ import {
   buildModuleVersion,
   isUnavailableBuildPath,
   modulePathSchema,
-  statIfPresent,
 } from "./moduleTarget.ts";
 
 const packageManagerFiles = [

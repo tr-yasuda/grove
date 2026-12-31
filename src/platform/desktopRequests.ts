@@ -1,3 +1,4 @@
+import { modulePathSchema } from "../modules/build/moduleTarget.ts";
 import { localWorkItemOperation } from "../modules/localWorkItems/contracts.ts";
 import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
 import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
@@ -139,6 +140,11 @@ const checkoutPath = z.string().transform((path) => {
   validatePath(path);
   return path;
 });
+const dependencyField = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[^:\s\p{Cc}]+$/u);
 const htmlRegistrationQuery = z
   .strictObject({
     path: checkoutPath,
@@ -547,7 +553,9 @@ const requestSchemas = {
     z.string().max(MAX_KAFKA_SOURCE_BYTES),
   ]),
   javaHierarchy: javaSourcePositionRequest,
+  javaMethodHierarchy: javaSourcePositionRequest,
   cancelJavaHierarchy: z.tuple([sessionId, z.uuid()]),
+  cancelJavaMethodHierarchy: z.tuple([sessionId, z.uuid()]),
   springBeanCandidates: javaSourcePositionRequest,
   springPointcutDeclaration: javaSourcePositionRequest,
   cancelSpringPointcutDeclaration: z.tuple([sessionId, z.uuid()]),
@@ -943,6 +951,17 @@ const requestSchemas = {
     z.int().positive(),
     z.int().positive(),
   ]),
+  mavenDependencyDeclaration: z.tuple([
+    sessionId,
+    gitRevision,
+    z.union([z.literal(""), modulePathSchema]),
+    z.strictObject({
+      groupId: dependencyField,
+      artifactId: dependencyField,
+      type: dependencyField,
+      classifier: dependencyField.optional(),
+    }),
+  ]),
   mavenPom: z.tuple([
     sessionId,
     checkoutPath,
@@ -1065,6 +1084,17 @@ const requestSchemas = {
   cancelCherryPick: z.tuple([sessionId, z.uuid()]),
   applyCherryPick: z.tuple([sessionId, z.uuid()]),
   gitRevisionRefs: sessionRequest,
+  gitSelectionHistory: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.strictObject({
+      tip: gitRevision.nullable(),
+      source: z.string().max(8 * 1024 * 1024),
+      start: z.int().positive(),
+      end: z.int().positive(),
+    }),
+    z.uuid(),
+  ]),
   gitCommitHistoryRefs: z.tuple([sessionId, z.uuid()]),
   gitCommitHistory: z.tuple([
     sessionId,

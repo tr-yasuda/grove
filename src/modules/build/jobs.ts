@@ -44,6 +44,7 @@ export type Job = {
   group: string;
   command: string;
   script?: string;
+  mavenDependencies?: true;
   modulePath?: string;
   moduleVersion?: string;
 };
@@ -73,17 +74,18 @@ export async function jobs(root: string, module?: ModuleDirectory) {
     group: string,
     exe: string,
     inputs: string[],
-    commands: { args: string[]; script?: string }[],
+    commands: { args: string[]; script?: string; mavenDependencies?: true }[],
     managerPin?: unknown,
     installedLauncher?: string,
   ) {
-    const moduleInputs = modulePath
-      ? inputs.map((file) => resolve(cwd, file))
-      : undefined;
+    const moduleInputs =
+      modulePath || commands.some((command) => command.mavenDependencies)
+        ? inputs.map((file) => resolve(cwd, file))
+        : undefined;
     const moduleVersion =
       moduleInputs && buildModuleVersion(cwd, moduleInputs, installedLauncher);
     if (moduleInputs && !moduleVersion) return;
-    for (const { args, script } of commands) {
+    for (const { args, script, mavenDependencies } of commands) {
       const identity = [exe, args, script, managerPin];
       // Saved root tasks use the original key. Module keys survive new worktrees.
       if (modulePath) identity.push(modulePath, inputs);
@@ -92,6 +94,7 @@ export async function jobs(root: string, module?: ModuleDirectory) {
         .digest("hex");
       discoveredJobs.push({
         key,
+        ...(mavenDependencies && { mavenDependencies }),
         group,
         exe,
         args,
@@ -151,6 +154,28 @@ export async function jobs(root: string, module?: ModuleDirectory) {
       exe,
       ["pom.xml", ...inputs],
       ["compile", "test", "package", "verify"],
+    );
+    addTasks(
+      "Maven",
+      exe,
+      ["pom.xml", ...(modulePath ? inputs : ["mvnw"])],
+      [
+        {
+          mavenDependencies: true,
+          args: [
+            "-B",
+            "-o",
+            "-N",
+            "-ntp",
+            "--file",
+            "pom.xml",
+            "org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree",
+            "-Dverbose",
+            "-Dtokens=standard",
+            "-DoutputType=text",
+          ],
+        },
+      ],
     );
   }
   if (gradleFiles.some(hasDefinition)) {
@@ -231,6 +256,7 @@ export function presentJob({
   group,
   command,
   script,
+  mavenDependencies,
   modulePath,
   moduleVersion,
 }: ExecutableJob): Job {
@@ -239,6 +265,7 @@ export function presentJob({
     group,
     command,
     script,
+    ...(mavenDependencies && { mavenDependencies }),
     ...(modulePath && { modulePath }),
     ...(moduleVersion && { moduleVersion }),
   };

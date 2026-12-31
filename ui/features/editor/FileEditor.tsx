@@ -1,3 +1,4 @@
+import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
@@ -460,6 +461,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft && !busy,
     dirty ? undefined : after,
     editing,
+    host,
     props.openLocation,
   );
   const springBeans = useSpringBeanCandidates(
@@ -1015,6 +1017,12 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [lang, path, builtInStructure, clearSymbols, clearFormatting]);
+  const selectionHistory = useSelectionHistory(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    editing,
+  );
   useLayoutEffect(() => {
     const model = editing.current?.getModel();
     if (!model || (lang !== "typescript" && lang !== "javascript")) return;
@@ -1461,6 +1469,9 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          <FileAction terms="選択範囲の Git 履歴 Git history for selection 行の変更">
+            {selectionHistory.action}
+          </FileAction>
           <FileAction terms="現在行をブックマーク Bookmark current line">
             {props.lineBookmarks && (
               <button
@@ -1489,7 +1500,10 @@ export function FileEditor(props: FileEditorProps) {
             <>
               {symbols.toolbar}
               <FileAction terms="Java の型階層 Java type hierarchy extends implements 継承 実装">
-                {javaHierarchy.toolbar}
+                {javaHierarchy.typeAction}
+              </FileAction>
+              <FileAction terms="Java のメソッド階層 Java method hierarchy override 継承 オーバーライド 実装">
+                {javaHierarchy.methodAction}
               </FileAction>
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}
@@ -2115,6 +2129,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {selectionHistory.panel}
       {history && (
         <FileHistory
           session={props.session}

@@ -22,6 +22,7 @@ const path = "orders/src/main/java/Payment.java";
 const target = "orders/src/main/java/Card.java";
 const source = "\ufeffpackage example;\r\n\tinterface Payment {}\r\n";
 const title = "Java の型階層";
+const methodTitle = "Java のメソッド階層";
 const version = "a".repeat(64);
 const declaration = { path: target, line: 10, column: 5, version };
 const javaSnapshot = {
@@ -52,6 +53,38 @@ const results = {
   ],
 };
 
+const methodSource =
+  "\ufeffpackage example;\r\n\tinterface Payment { void pay(); }\r\n";
+const selectedMethod = {
+  path,
+  line: 2,
+  column: 27,
+  version,
+  name: "example.Payment",
+  signature: "pay()",
+  abstract: true,
+};
+const cardMethod = {
+  ...declaration,
+  name: "example.Card",
+  signature: "pay()",
+  abstract: false,
+};
+const methods = {
+  kind: "methods",
+  javaSnapshot,
+  partial: false,
+  selected: selectedMethod,
+  ancestors: [],
+  descendants: [
+    {
+      type: { ...declaration, name: "example.Card", line: 5, column: 1 },
+      status: "declared",
+      methods: [cardMethod],
+    },
+  ],
+} as const;
+
 function file(
   openLocation: OpenEditorLocation,
   currentSession = session,
@@ -72,12 +105,19 @@ function file(
   );
 }
 
-function bridge(search: (...args: unknown[]) => unknown) {
+function bridge(
+  search: (...args: unknown[]) => unknown,
+  searchMethods = vi.fn(),
+  cancelMethods = vi.fn(),
+) {
   const cancel = vi.fn();
   vi.stubGlobal("grove", {
     invoke: async (operation: string, ...args: unknown[]) => {
       if (operation === "javaHierarchy") return search(...args);
       if (operation === "cancelJavaHierarchy") return cancel(...args);
+      if (operation === "javaMethodHierarchy") return searchMethods(...args);
+      if (operation === "cancelJavaMethodHierarchy")
+        return cancelMethods(...args);
     },
     on: () => () => {},
   });
@@ -386,4 +426,334 @@ it("宣言を開く応答を待つ間に閉じると移動要求を取り消す"
   });
   expect(panel.isConnected).toBe(false);
   expect(document.activeElement).toBe(opener);
+});
+
+it("ファイル操作からメソッド階層を開き、実装の宣言行と版を渡す", async () => {
+  const searchTypes = vi.fn();
+  const searchMethods = vi.fn().mockResolvedValue(methods);
+  bridge(searchTypes, searchMethods);
+  const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(true);
+  render(file(openLocation, session, methodSource));
+  await screen.findByText("保存済み");
+  act(() => editor.getEditors()[0]?.setPosition({ lineNumber: 2, column: 27 }));
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const controls = within(screen.getByRole("region", { name: methodTitle }));
+  expect(searchMethods).toHaveBeenCalledWith(
+    session,
+    path,
+    expect.any(String),
+    methodSource,
+    methodSource.indexOf("pay"),
+  );
+  expect(searchTypes).not.toHaveBeenCalled();
+  fireEvent.click(
+    await controls.findByRole("button", {
+      name: "example.Card.pay() の宣言を開く",
+    }),
+  );
+  expect(openLocation).toHaveBeenCalledWith(
+    { session, ...declaration, javaSnapshot },
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+});
+
+it("継承する下位型とメソッドを宣言した型を分け、上位の宣言も辿れる", async () => {
+  const inheritedType = {
+    path: "orders/src/main/java/RewardCard.java",
+    line: 3,
+    column: 1,
+    version,
+    name: "example.RewardCard",
+  };
+  const ancestor = {
+    path: "orders/src/main/java/Billable.java",
+    line: 4,
+    column: 3,
+    version,
+    name: "example.Billable",
+    signature: "pay()",
+    abstract: true,
+  };
+  bridge(
+    vi.fn(),
+    vi.fn().mockResolvedValue({
+      ...methods,
+      partial: true,
+      ancestors: [ancestor],
+      descendants: [
+        ...methods.descendants,
+        { type: inheritedType, status: "inherited", methods: [cardMethod] },
+        {
+          type: { ...inheritedType, name: "example.Cash" },
+          status: "required",
+          methods: [],
+        },
+        {
+          type: { ...inheritedType, name: "example.Record" },
+          status: "outsideScope",
+          methods: [],
+        },
+        {
+          type: { ...inheritedType, name: "example.Missing" },
+          status: "unknown",
+          methods: [],
+        },
+      ],
+    }),
+  );
+  const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(false);
+  render(file(openLocation, session, methodSource));
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const controls = within(screen.getByRole("region", { name: methodTitle }));
+  expect(await controls.findByText(/一部を表示しています/u)).toBeTruthy();
+  const ancestors = within(controls.getByRole("list", { name: "上位の宣言" }));
+  const descending = within(controls.getByRole("list", { name: "下位型" }));
+  const inherited = within(
+    descending.getByRole("listitem", { name: "example.RewardCard" }),
+  );
+  expect(inherited.getByText("メソッドを継承")).toBeTruthy();
+  expect(descending.getByText("実装元は検索範囲外です")).toBeTruthy();
+  expect(descending.getByText("実装が必要")).toBeTruthy();
+  expect(descending.getByText("関係を確認できません")).toBeTruthy();
+  const assertLocation = async (button: HTMLElement, location: object) => {
+    await act(async () => fireEvent.click(button));
+    expect(openLocation).toHaveBeenLastCalledWith(
+      { session, ...location, javaSnapshot },
+      undefined,
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+  };
+  await assertLocation(
+    ancestors.getByRole("button", {
+      name: "example.Billable.pay() の宣言を開く",
+    }),
+    { path: ancestor.path, line: 4, column: 3, version },
+  );
+  await assertLocation(
+    inherited.getByRole("button", {
+      name: "example.RewardCard の型宣言を開く",
+    }),
+    { path: inheritedType.path, line: 3, column: 1, version },
+  );
+  await assertLocation(
+    inherited.getByRole("button", { name: "example.Card.pay() の宣言を開く" }),
+    declaration,
+  );
+});
+
+it("カーソルがメソッド宣言ヘッダーにないときは更新する方法を案内する", async () => {
+  const search = vi
+    .fn()
+    .mockResolvedValueOnce({ kind: "no-method" })
+    .mockResolvedValueOnce(methods);
+  bridge(vi.fn(), search);
+  render(file(vi.fn<OpenEditorLocation>(), session, methodSource));
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const controls = within(screen.getByRole("region", { name: methodTitle }));
+  expect(
+    await controls.findByText(
+      "トップレベル型またはメンバー型にある static・private 以外のインスタンスメソッドの宣言ヘッダーにカーソルを置いて更新してください。",
+    ),
+  ).toBeTruthy();
+  expect(controls.queryByRole("button", { name: /宣言を開く/u })).toBeNull();
+  act(() => editor.getEditors()[0]?.setPosition({ lineNumber: 2, column: 27 }));
+  fireEvent.click(controls.getByRole("button", { name: "更新" }));
+  expect(
+    await controls.findByRole("button", {
+      name: "example.Payment.pay() の宣言を開く",
+    }),
+  ).toBeTruthy();
+});
+
+it("下位型が多い場合も最後まで辿れ、更新で関係がなくなったときは対象範囲を示す", async () => {
+  const descendants = Array.from({ length: 42 }, (_, index) => ({
+    type: { ...declaration, name: `example.Card${index + 1}` },
+    status: "inherited",
+    methods: [cardMethod],
+  }));
+  bridge(
+    vi.fn(),
+    vi
+      .fn()
+      .mockResolvedValueOnce({ ...methods, descendants })
+      .mockResolvedValueOnce({ ...methods, descendants: [] }),
+  );
+  render(file(vi.fn<OpenEditorLocation>(), session, methodSource));
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const controls = within(screen.getByRole("region", { name: methodTitle }));
+  const list = within(await controls.findByRole("list", { name: "下位型" }));
+  const first = "example.Card1";
+  const last = "example.Card42";
+  expect(list.getByRole("listitem", { name: first })).toBeTruthy();
+  expect(list.queryByRole("listitem", { name: last })).toBeNull();
+  const next = controls.getByRole("button", { name: "下位型の次のページ" });
+  const previous = controls.getByRole("button", { name: "下位型の前のページ" });
+  expect((previous as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(next);
+  fireEvent.click(next);
+  expect(list.getByRole("listitem", { name: last })).toBeTruthy();
+  expect((next as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(previous);
+  fireEvent.click(previous);
+  expect(list.getByRole("listitem", { name: first })).toBeTruthy();
+
+  fireEvent.click(controls.getByRole("button", { name: "更新" }));
+  expect(
+    await controls.findByText(
+      "この調査範囲では、上位の宣言や下位型は見つかりませんでした。",
+    ),
+  ).toBeTruthy();
+  expect(controls.queryByRole("list", { name: "下位型" })).toBeNull();
+});
+
+it("幅の狭いエディターでは階層をダイアログで開き、取消後に操作へ戻れる", async () => {
+  const response = deferred<typeof methods>();
+  const search = vi.fn().mockReturnValue(response.promise);
+  const cancel = vi.fn();
+  bridge(vi.fn(), search, cancel);
+  const { container } = render(
+    file(vi.fn<OpenEditorLocation>(), session, methodSource),
+  );
+  await screen.findByText("保存済み");
+  const host = container.querySelector(".gc-host");
+  if (!host) throw Error("Java エディターが開きませんでした。");
+  Object.defineProperty(host, "clientWidth", { value: 140 });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+
+  const trigger = screen.getByRole("button", { name: methodTitle });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: methodTitle });
+  const panel = within(dialog).getByRole("region", { name: methodTitle });
+  expect(document.activeElement).toBe(panel);
+  fireEvent.keyDown(panel, { key: "Escape", isComposing: true });
+  expect(dialog.isConnected).toBe(true);
+  fireEvent.keyDown(panel, { key: "Escape" });
+  await act(async () => response.resolve(methods));
+  expect(cancel).toHaveBeenCalledWith(session, search.mock.calls[0][2]);
+  expect(dialog.isConnected).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+  expect(screen.queryByRole("region", { name: methodTitle })).toBeNull();
+
+  search.mockResolvedValueOnce({ kind: "no-method" });
+  fireEvent.click(trigger);
+  const reopened = screen.getByRole("dialog", { name: methodTitle });
+  expect(
+    await within(reopened).findByText(
+      "閉じてから、トップレベル型またはメンバー型にある static・private 以外のインスタンスメソッドの宣言ヘッダーにカーソルを置き、もう一度開いてください。",
+    ),
+  ).toBeTruthy();
+  for (const [kind, hint] of [
+    ["syntax", "閉じてから修正"],
+    ["sourceChanged", "閉じてから変更を再読み込み"],
+    ["unverified", "メソッドの関係を確認できませんでした"],
+  ] as const) {
+    search.mockResolvedValueOnce({ kind });
+    fireEvent.click(within(reopened).getByRole("button", { name: "更新" }));
+    expect(await within(reopened).findByText(new RegExp(hint))).toBeTruthy();
+  }
+  fireEvent(reopened, new Event("cancel", { cancelable: true }));
+  await act(async () => {});
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("メソッド解析を取り消してから型階層へ切り替え、新しい結果とフォーカスを守る", async () => {
+  const response = deferred<typeof methods>();
+  const searchMethods = vi.fn().mockReturnValue(response.promise);
+  const cancelMethods = vi.fn();
+  const searchTypes = vi.fn().mockResolvedValue(results);
+  const cancelTypes = bridge(searchTypes, searchMethods, cancelMethods);
+  render(file(vi.fn<OpenEditorLocation>(), session, methodSource));
+  await screen.findByText("保存済み");
+
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const typeOpener = screen.getByRole("button", { name: title });
+  fireEvent.click(typeOpener);
+  const typePanel = screen.getByRole("region", { name: title });
+  expect(cancelMethods).toHaveBeenCalledWith(
+    session,
+    searchMethods.mock.calls[0][2],
+  );
+  expect(cancelTypes).not.toHaveBeenCalled();
+  expect(searchTypes).not.toHaveBeenCalled();
+  await act(async () => response.resolve(methods));
+  await within(typePanel).findByRole("heading", {
+    name: "interface example.Payment",
+  });
+  expect(screen.queryByRole("region", { name: methodTitle })).toBeNull();
+  fireEvent.keyDown(typePanel, { key: "Escape" });
+  expect(document.activeElement).toBe(typeOpener);
+});
+
+it("切替先の解析が待っている間に閉じると、先の要求が終了しても解析を始めない", async () => {
+  const response = deferred<typeof results>();
+  const searchTypes = vi.fn().mockReturnValue(response.promise);
+  const searchMethods = vi.fn();
+  bridge(searchTypes, searchMethods);
+  render(file(vi.fn<OpenEditorLocation>(), session, methodSource));
+  await inspect();
+
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const controls = within(screen.getByRole("region", { name: methodTitle }));
+  fireEvent.click(controls.getByRole("button", { name: "閉じる" }));
+  await act(async () => response.resolve(results));
+  expect(searchMethods).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: methodTitle })).toBeNull();
+});
+
+it("解析の上限を超えた本文は送信せず、再度の操作で結果を閉じる", async () => {
+  const search = vi.fn();
+  bridge(vi.fn(), search);
+  render(
+    file(
+      vi.fn<OpenEditorLocation>(),
+      session,
+      methodSource + " ".repeat(512 * 1024),
+    ),
+  );
+  await screen.findByText("保存済み");
+  const trigger = screen.getByRole("button", { name: methodTitle });
+  fireEvent.click(trigger);
+  expect(
+    screen.getByRole("region", { name: methodTitle }).textContent,
+  ).toContain("512");
+  expect(search).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("region", { name: methodTitle })).toBeNull();
+});
+
+it("メソッド解析と取消の両方が失敗しても切り替えた型階層を表示する", async () => {
+  const pending = deferred<void>();
+  const searchTypes = vi.fn().mockResolvedValue(results);
+  const cancel = vi.fn().mockRejectedValue(Error("先に解析が終了しました"));
+  bridge(
+    searchTypes,
+    vi.fn(async () => {
+      await pending.promise;
+      throw Error("解析を中止しました");
+    }),
+    cancel,
+  );
+  render(file(vi.fn<OpenEditorLocation>(), session, methodSource));
+  await screen.findByText("保存済み");
+  fireEvent.click(screen.getByRole("button", { name: methodTitle }));
+  const { controls } = await inspect();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(searchTypes).not.toHaveBeenCalled();
+  await act(async () => pending.resolve());
+  expect(
+    await controls.findByRole("heading", { name: "interface example.Payment" }),
+  ).toBeTruthy();
+  expect(searchTypes).toHaveBeenCalledOnce();
 });
