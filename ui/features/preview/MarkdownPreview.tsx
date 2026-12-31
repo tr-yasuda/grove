@@ -11,6 +11,7 @@ import {
 import { headingSlugger, headingText } from "./markdownHeadings.ts";
 import { displayFormulas, formulaSlots } from "./markdownFormulas.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
+import { DEFAULT_MARKDOWN_TEXT_SIZE } from "./MarkdownTextSize.tsx";
 
 export type { MarkdownBlock } from "./markdownRenderedBlocks.ts";
 
@@ -168,10 +169,12 @@ function renderMarkdown(text: string, content: HTMLDivElement) {
 
 export function MarkdownPreview({
   text,
+  textSize = DEFAULT_MARKDOWN_TEXT_SIZE,
   stale = false,
   onBlocks,
 }: {
   text: string;
+  textSize?: number;
   stale?: boolean;
   onBlocks?: (blocks: MarkdownBlock[]) => void;
 }) {
@@ -212,7 +215,11 @@ export function MarkdownPreview({
   }, [openFence, fences, onBlocks]);
   return (
     <>
-      <div ref={content} />
+      <div
+        ref={content}
+        className="markdown-preview-content"
+        style={{ fontSize: textSize }}
+      />
       {fences.map(({ source, placeholder }, index) =>
         createPortal(
           <MermaidFence

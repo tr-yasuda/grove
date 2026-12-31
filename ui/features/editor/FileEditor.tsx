@@ -1,4 +1,4 @@
-import type { ContentsSource } from "./MarkdownContentsDialog.tsx";
+import type { MarkdownEditSource } from "./markdownEditSource.ts";
 import type { TableSource } from "./MarkdownTableDialog.tsx";
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { useMarkdownFormat } from "./useMarkdownFormat.tsx";
@@ -60,6 +60,7 @@ import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
   TableOfContents,
+  NumberedList,
   TableIcon,
   Bookmark,
   ChevronDown,
@@ -170,7 +171,23 @@ const MAX_EDITOR_CURSORS = 10_000;
 let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
 const MarkdownContents = lazy(() => import("./MarkdownContentsDialog.tsx"));
+const MarkdownList = lazy(() => import("./MarkdownListDialog.tsx"));
+const listTitle = tr("Markdown のリスト番号", "Markdown list numbering");
 const contentsTitle = tr("Markdown の目次", "Markdown table of contents");
+const markdownActions = [
+  {
+    kind: "contents",
+    title: contentsTitle,
+    Icon: TableOfContents,
+    terms: "Markdown の目次 Markdown table of contents TOC",
+  },
+  {
+    kind: "list",
+    title: listTitle,
+    Icon: NumberedList,
+    terms: "Markdown のリスト番号 振り直す Markdown list numbering renumber",
+  },
+] as const;
 const MarkdownTable = lazy(() => import("./MarkdownTableDialog.tsx"));
 const markdownTableTitle = tr("Markdown の表", "Markdown table");
 const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
@@ -435,7 +452,12 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
-  const [contents, setContents] = useState<ContentsSource>();
+  const [documentAction, setDocumentAction] = useState<{
+    kind: "contents" | "list";
+    source: MarkdownEditSource;
+  }>();
+  const DocumentDialog =
+    documentAction?.kind === "list" ? MarkdownList : MarkdownContents;
   const [markdownTable, setMarkdownTable] = useState<TableSource>();
   const mixedOrCr = endings === "mixed" || endings === "CR";
   const tools = useInspection(
@@ -1796,39 +1818,48 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               {!checkingDraft && (
                 <>
-                  {/\.(md|markdown)$/i.test(path) && (
-                    <FileAction terms="Markdown の目次 Markdown table of contents TOC">
-                      <button
-                        type="button"
-                        className={editorAction}
-                        aria-haspopup="dialog"
-                        title={contentsTitle}
-                        disabled={busy || mixedOrCr || waitingForDraft}
-                        onClick={() => {
-                          const pane = editing.current;
-                          const model = pane?.getModel();
-                          const position = pane?.getPosition();
-                          if (model && position)
-                            setContents({
-                              path,
-                              session: props.session,
-                              model,
-                              line: position.lineNumber,
-                              version: model.getVersionId(),
-                              text: model.getValue(),
-                            });
-                        }}
-                      >
-                        <TableOfContents aria-hidden="true" />
-                        <span
-                          data-file-action-label
-                          className="@max-[560px]:sr-only"
+                  {/\.(md|markdown)$/i.test(path) &&
+                    markdownActions.map(({ kind, title, Icon, terms }) => (
+                      <FileAction key={kind} terms={terms}>
+                        <button
+                          type="button"
+                          className={editorAction}
+                          aria-haspopup="dialog"
+                          title={title}
+                          disabled={
+                            (kind === "list" && !!editMacros.indicator) ||
+                            busy ||
+                            mixedOrCr ||
+                            waitingForDraft
+                          }
+                          onClick={() => {
+                            const pane = editing.current;
+                            const model = pane?.getModel();
+                            const position = pane?.getPosition();
+                            if (model && position)
+                              setDocumentAction({
+                                kind,
+                                source: {
+                                  path,
+                                  session: props.session,
+                                  model,
+                                  line: position.lineNumber,
+                                  version: model.getVersionId(),
+                                  text: model.getValue(),
+                                },
+                              });
+                          }}
                         >
-                          {contentsTitle}
-                        </span>
-                      </button>
-                    </FileAction>
-                  )}
+                          <Icon aria-hidden="true" />
+                          <span
+                            data-file-action-label
+                            className="@max-[560px]:sr-only"
+                          >
+                            {title}
+                          </span>
+                        </button>
+                      </FileAction>
+                    ))}
                   {/\.(md|markdown)$/i.test(path) && (
                     <FileAction terms="Markdown の表 Markdown table GFM">
                       <button
@@ -2325,17 +2356,17 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {tools.panel}
-      {contents &&
-        contents.path === path &&
-        contents.session === props.session && (
+      {documentAction &&
+        documentAction.source.path === path &&
+        documentAction.source.session === props.session && (
           <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
-            <MarkdownContents
-              title={contentsTitle}
-              source={contents}
+            <DocumentDialog
+              title={documentAction.kind === "list" ? listTitle : contentsTitle}
+              source={documentAction.source}
               editing={editing}
               available={editable && !busy && !mixedOrCr && !waitingForDraft}
               close={() => {
-                setContents(undefined);
+                setDocumentAction(undefined);
                 requestAnimationFrame(() => editing.current?.focus());
               }}
             />

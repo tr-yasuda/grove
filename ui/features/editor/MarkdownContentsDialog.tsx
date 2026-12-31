@@ -1,3 +1,4 @@
+import type { MarkdownEditSource } from "./markdownEditSource.ts";
 import { Range, type editor } from "monaco-editor/editor/editor.api.js";
 import { useState, type RefObject } from "react";
 import { Modal } from "../../shared/Modal.tsx";
@@ -9,19 +10,10 @@ import {
   preservesHeadings,
 } from "./markdownContents.ts";
 
-export type ContentsSource = {
-  path: string;
-  session: string;
-  model: editor.ITextModel;
-  line: number;
-  version: number;
-  text: string;
-};
-
 // Parsing and mounting all heading controls run synchronously on the editor thread.
 const MAX_CONTENTS_CHARACTERS = 512 * 1024;
 const MAX_CONTENTS_HEADINGS = 1000;
-function prepare({ text, line }: ContentsSource) {
+function prepare({ text, line }: MarkdownEditSource) {
   try {
     if (text.length > MAX_CONTENTS_CHARACTERS)
       return tr(
@@ -61,7 +53,7 @@ export default function MarkdownContentsDialog({
   close,
 }: {
   title: string;
-  source: ContentsSource;
+  source: MarkdownEditSource;
   editing: RefObject<editor.ICodeEditor | null>;
   available: boolean;
   close: () => void;
