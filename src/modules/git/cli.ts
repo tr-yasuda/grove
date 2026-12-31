@@ -137,7 +137,7 @@ export async function gitReadLocalRecords(
   cwd: string,
   args: string[],
   fieldCount: number,
-  consume: (fields: string[], bytes: number) => boolean,
+  consume: (fields: string[], bytes: number) => boolean | Promise<boolean>,
   signal: AbortSignal,
   { ignoreGrafts = false }: { ignoreGrafts?: boolean } = {},
 ) {
@@ -198,7 +198,8 @@ export async function gitReadLocalRecords(
         fieldChunks = [];
         offset = delimiter + 1;
         if (fields.length < fieldCount) continue;
-        if (consume(fields, recordBytes)) {
+        const stop = consume(fields, recordBytes);
+        if (typeof stop === "boolean" ? stop : await stop) {
           stopped = true;
           child.kill("SIGKILL");
           break read;

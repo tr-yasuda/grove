@@ -1350,3 +1350,59 @@ it("Spring Bean の候補検索は保存した Java 本文の範囲にあるカ�
   dispatchDesktopRequest(handlers, "springBeanCandidates", [...args, 17]);
   expect(search).toHaveBeenCalledWith(...args, 17);
 });
+
+it("コード検索と差分の両方で単一行の検索語とモードを検査し、パス限定との併用を拒否する", async () => {
+  const search = vi
+    .spyOn(handlers, "gitCommitHistorySearch")
+    .mockResolvedValue({ commits: [], next: null, shallow: false });
+  const changes = vi
+    .spyOn(handlers, "gitCommitHistoryChanges")
+    .mockResolvedValue({ kind: "missing-parent", parent: "b".repeat(40) });
+  const tip = "a".repeat(40);
+  const request = crypto.randomUUID();
+  const criteria = { tip, path: null, query: "", author: "" };
+  const invoke = (code: unknown, path: string | null = null) =>
+    dispatchDesktopRequest(handlers, "gitCommitHistorySearch", [
+      sessionId,
+      { ...criteria, path, code },
+      null,
+      request,
+    ]);
+  const show = (code: unknown) =>
+    dispatchDesktopRequest(handlers, "gitCommitHistoryChanges", [
+      sessionId,
+      tip,
+      request,
+      code,
+    ]);
+  for (const invalid of [
+    { mode: "regex", text: "x" },
+    { mode: "count", text: "x", other: true },
+    ...["", "a\nb", "a\rb", "a\0b", "x".repeat(257), "\ud800"].map((text) => ({
+      mode: "lines",
+      text,
+    })),
+  ]) {
+    expect(() => invoke(invalid)).toThrow(errorWithMessage("引数が不正"));
+    expect(() => show(invalid)).toThrow(errorWithMessage("引数が不正"));
+  }
+  expect(() => invoke({ mode: "lines", text: "a" }, "a.ts")).toThrow(
+    errorWithMessage("引数が不正"),
+  );
+  expect(search).not.toHaveBeenCalled();
+  expect(changes).not.toHaveBeenCalled();
+  for (const code of [
+    { mode: "lines", text: "  " },
+    { mode: "count", text: "🔍".repeat(128) },
+  ]) {
+    await invoke(code);
+    await show(code);
+    expect(search).toHaveBeenLastCalledWith(
+      sessionId,
+      { ...criteria, code },
+      null,
+      request,
+    );
+    expect(changes).toHaveBeenLastCalledWith(sessionId, tip, request, code);
+  }
+});
