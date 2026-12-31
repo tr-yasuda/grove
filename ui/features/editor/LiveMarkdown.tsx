@@ -11,6 +11,10 @@ import {
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
 import type { MarkdownBlock } from "../preview/MarkdownPreview.tsx";
+import {
+  MarkdownTextSizeSelect,
+  useMarkdownTextSize,
+} from "../preview/MarkdownTextSize.tsx";
 import { synchronizeMarkdownScroll } from "./markdownScroll.ts";
 import { editorAction } from "./editorStyles.ts";
 
@@ -110,6 +114,8 @@ export function LiveMarkdown({
         : undefined,
     [canOpen, path, cancelLink, model, pane, snapshot.version],
   );
+  const [textSize, changeTextSize] = useMarkdownTextSize(panel);
+  const scrollSync = useRef<ReturnType<typeof synchronizeMarkdownScroll>>(null);
   const refresh = useCallback(() => {
     if (model.isDisposed() || pane.getModel() !== model) return;
     requestedVersion.current = model.getAlternativeVersionId();
@@ -167,7 +173,7 @@ export function LiveMarkdown({
   useLayoutEffect(() => {
     if (!sync || pending || !panel.current || rendered?.snapshot !== snapshot)
       return;
-    return synchronizeMarkdownScroll(
+    const connection = synchronizeMarkdownScroll(
       pane,
       panel.current,
       rendered.blocks,
@@ -176,7 +182,15 @@ export function LiveMarkdown({
         pane.getModel() === model &&
         model.getAlternativeVersionId() === snapshot.version,
     );
+    scrollSync.current = connection;
+    return () => {
+      scrollSync.current = null;
+      connection.dispose();
+    };
   }, [pane, model, pending, rendered, snapshot, sync]);
+  useLayoutEffect(() => {
+    scrollSync.current?.remeasureTextLayout();
+  }, [textSize]);
   return (
     <div className="gc-live-markdown flex min-h-0 min-w-0 flex-col bg-[#141b18]">
       <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 px-2 text-xs">
@@ -191,6 +205,7 @@ export function LiveMarkdown({
             ? tr("上下に並べる", "Stack vertically")
             : tr("左右に並べる", "Side by side")}
         </button>
+        <MarkdownTextSizeSelect size={textSize} changeSize={changeTextSize} />
         <label className="flex min-h-7 cursor-pointer items-center gap-1.5 text-[#c3d2cb]">
           <input
             className="accent-[#38a875]"
@@ -250,6 +265,7 @@ export function LiveMarkdown({
             <Markdown
               key={snapshot.text}
               text={snapshot.text}
+              textSize={textSize}
               onBlocks={onBlocks}
               fileLinks={fileLinks}
               stale={!!pending}

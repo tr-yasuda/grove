@@ -91,6 +91,7 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.removeItem("grove.markdownPreview.textSize");
 });
 
 async function openFile(
@@ -738,7 +739,7 @@ it("SQL の未保存の本文は一時 DB で実行し、表を表示して閉�
   expect(save).not.toHaveBeenCalled();
 });
 
-it("Markdown と追加のプレビュー拡張を切り替え、無効にした拡張のプレビューを閉じる", async () => {
+it("同梱と追加の Markdown プレビューで文字サイズを共有し、無効にした拡張の表示を閉じる", async () => {
   const text = "# メモ";
   const { setPlugins, model, save } = await openFile("notes.md", text);
   const builtIn = install(markdown);
@@ -751,6 +752,9 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
   vi.mocked(execute).mockResolvedValueOnce("# 拡張の表示");
   fireEvent.click(button("プレビュー"));
   expect(await screen.findByRole("heading", { name: "メモ" })).toBeTruthy();
+  const size = () =>
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "文字サイズ" });
+  fireEvent.change(size(), { target: { value: "24" } });
   act(() => model.setValue("# 最新"));
   expect(await screen.findByRole("heading", { name: "最新" })).toBeTruthy();
   expect(
@@ -759,10 +763,13 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
   expect(execute).not.toHaveBeenCalled();
   act(() => model.setValue(text));
   fireEvent.click(button("メモプレビュー"));
-  expect(
-    await screen.findByRole("heading", { name: "拡張の表示" }),
-  ).toBeTruthy();
-  expect(execute).toHaveBeenLastCalledWith(
+  const output = await screen.findByRole("heading", { name: "拡張の表示" });
+  expect(size().value).toBe("24");
+  expect(output.parentElement?.style.fontSize).toBe("24px");
+  fireEvent.change(size(), { target: { value: "18" } });
+  expect(output.parentElement?.style.fontSize).toBe("18px");
+  expect(screen.getByRole("heading", { name: "拡張の表示" })).toBe(output);
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
     custom,
     "preview",
     { document: text },
@@ -770,9 +777,37 @@ it("Markdown と追加のプレビュー拡張を切り替え、無効にした�
   );
   setPlugins([builtIn]);
   expect(screen.queryByRole("heading", { name: "拡張の表示" })).toBeNull();
-  expect(button("プレビュー")).toBeTruthy();
+  fireEvent.click(button("プレビュー"));
+  expect(size().value).toBe("18");
   expect(model.getValue()).toBe(text);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("Markdown の文字サイズを変えると表示中の本文に反映し、次に開いたときも使う", async () => {
+  const source = "# プレビュー本文";
+  const { model, save } = await openFile("notes.md", source);
+  const size = () =>
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "文字サイズ" });
+  fireEvent.click(button("プレビュー"));
+  const heading = await screen.findByRole("heading", {
+    name: "プレビュー本文",
+  });
+  expect(size().value).toBe("14");
+  expect(heading.parentElement?.style.fontSize).toBe("14px");
+
+  fireEvent.change(size(), { target: { value: "20" } });
+  expect(heading.parentElement?.style.fontSize).toBe("20px");
+  expect(screen.getByRole("heading", { name: "プレビュー本文" })).toBe(heading);
+  expect(model.getValue()).toBe(source);
+  expect(save).not.toHaveBeenCalled();
+
+  fireEvent.click(button("閉じる"));
+  fireEvent.click(button("プレビュー"));
+  expect(size().value).toBe("20");
+  const reopened = await screen.findByRole("heading", {
+    name: "プレビュー本文",
+  });
+  expect(reopened.parentElement?.style.fontSize).toBe("20px");
 });
 
 it("Markdown の原稿とプレビューを並べ替えても編集中の本文と選択が残る", async () => {

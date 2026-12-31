@@ -600,6 +600,30 @@ export async function findJavaFxmlDeclarations(
   ).map(readFxmlDeclarations);
 }
 
+export async function runSingleScanJavaAnalysis(
+  directory: string,
+  args: string[],
+  signal: AbortSignal,
+) {
+  // Limit JIT warmup for a JVM that exits after scanning one snapshot.
+  const option = "-XX:TieredStopAtLevel=1";
+  try {
+    return await runJavaAnalysis(directory, [option, ...args], signal);
+  } catch (error) {
+    if (!(error instanceof JavaProcessFailed)) throw error;
+    // Some JVMs reject HotSpot options. Probe without running the scanner again.
+    signal.throwIfAborted();
+    try {
+      await runJavaAnalysis(directory, [option, "-version"], signal);
+    } catch (probeError) {
+      if (!(probeError instanceof JavaProcessFailed)) throw probeError;
+      signal.throwIfAborted();
+      return runJavaAnalysis(directory, args, signal);
+    }
+    throw error;
+  }
+}
+
 export async function runJavaSourceAnalysis(
   directory: string,
   args: string[],

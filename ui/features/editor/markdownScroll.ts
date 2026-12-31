@@ -62,7 +62,7 @@ export function synchronizeMarkdownScroll(
   panel: HTMLElement,
   blocks: readonly MarkdownBlock[],
   current: () => boolean,
-): () => void {
+) {
   let frame: number | undefined;
   let source: ScrollSide | undefined;
   let geometry: ReturnType<typeof measureScrollGeometry> | undefined;
@@ -156,10 +156,21 @@ export function synchronizeMarkdownScroll(
   observer.observe(panel);
   if (panel.firstElementChild) observer.observe(panel.firstElementChild);
   schedule();
-  return () => {
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    observer.disconnect();
-    panel.removeEventListener("scroll", previewScrolled);
-    subscriptions.forEach((subscription) => subscription.dispose());
+  return {
+    remeasureTextLayout() {
+      const top = panel.scrollTop;
+      if (top !== lastPreviewTop) {
+        // Reading scrollTop applies Chromium's layout adjustment before its scroll event.
+        lastPreviewTop = top;
+        expectedPreviewTop = top;
+      }
+      resize();
+    },
+    dispose() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      observer.disconnect();
+      panel.removeEventListener("scroll", previewScrolled);
+      subscriptions.forEach((subscription) => subscription.dispose());
+    },
   };
 }

@@ -33,6 +33,8 @@ function message(kind: Exclude<Result["kind"], "image">) {
   }
 }
 
+const diagramAction = `${editorAction} h-auto! min-h-[25px] max-w-full whitespace-normal! wrap-anywhere text-[14px]`;
+
 export function MermaidFence({
   source,
   open,
@@ -110,7 +112,7 @@ export function MermaidFence({
         ref={toggleButton}
         type="button"
         aria-expanded={open}
-        className={editorAction}
+        className={diagramAction}
         onClick={() => {
           setResult({ kind: "loading" });
           toggle();
@@ -123,7 +125,7 @@ export function MermaidFence({
       {retry && (
         <button
           type="button"
-          className={editorAction}
+          className={diagramAction}
           onClick={() => {
             toggleButton.current?.focus();
             setResult({ kind: "loading" });
@@ -148,7 +150,7 @@ export function MermaidFence({
           <output className="my-2 block">{message(result.kind)}</output>
         ))}
       <details className="px-[5px]" open={!open || result.kind !== "image"}>
-        <summary className="cursor-pointer">
+        <summary className="cursor-pointer text-[14px]">
           {tr("Mermaid のソース", "Mermaid source")}
         </summary>
         <pre className="overflow-auto">

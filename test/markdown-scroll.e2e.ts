@@ -334,6 +334,48 @@ void test("縦に長い図を挟む原稿とプレビューの表示位置を両
       );
       if (screenshots)
         await page.screenshot({ path: `${screenshots}-${locale}-second.png` });
+      const size = page.getByRole("combobox", {
+        name: locale === "ja" ? "文字サイズ" : "Text size",
+        exact: true,
+      });
+      await size.waitFor();
+      const paragraph = preview.getByText(selectedText, { exact: true });
+      const code = preview.locator("pre").first();
+      const font = (locator: Locator) =>
+        locator.evaluate((element) => getComputedStyle(element).fontSize);
+      assert.equal(await size.inputValue(), "14");
+      assert.equal(await font(paragraph), "14px");
+      assert.equal(await font(code), "12px");
+      await scrollPreviewTo(page, preview, finishHeading);
+      await headingNearTop(page, editor, ".view-line", finish);
+      const originalPosition = await sourceHeadingOffset(editor, finish);
+      const closeDiagram = preview.getByRole("button", {
+        name:
+          locale === "ja" ? "Mermaid の図を閉じる" : "Close Mermaid diagram",
+      });
+      const controlFont = await font(closeDiagram);
+      await size.press("End");
+      await afterScroll(page);
+      assert.equal(await size.inputValue(), "28");
+      assert.equal(await font(paragraph), "28px");
+      assert.equal(await font(code), "24px");
+      assert.equal(await font(closeDiagram), controlFont);
+      assert.equal(await image.count(), 1);
+      assert(
+        await size.evaluate((element) => element === document.activeElement),
+      );
+      await headingNearTop(page, preview, "h2", finish);
+      assert.equal(await sourceHeadingOffset(editor, finish), originalPosition);
+      if (screenshots)
+        await page.screenshot({ path: `${screenshots}-${locale}-size.png` });
+      await sync.uncheck();
+      await scrollPreviewTo(page, preview, reviewHeading);
+      await headingNearTop(page, preview, "h2", review);
+      await size.press("Home");
+      await afterScroll(page);
+      assert.equal(await font(paragraph), "12px");
+      assert.equal(await sourceHeadingOffset(editor, finish), originalPosition);
+      await headingNearTop(page, preview, "h2", review);
       const side = page.getByRole("button", {
         name: locale === "ja" ? "左右に並べる" : "Side by side",
         exact: true,
@@ -406,6 +448,9 @@ void test("縦に長い図を挟む原稿とプレビューの表示位置を両
         .press("Enter");
       await stack.waitFor();
       await reviewHeading.waitFor();
+      assert.equal(await font(paragraph), "12px");
+      await size.selectOption("14");
+      assert.equal(await font(paragraph), "14px");
       await verifyLayout(true);
       await stack.press("Enter");
       await side.waitFor();
@@ -460,10 +505,19 @@ void test("縦に長い図を挟む原稿とプレビューの表示位置を両
       await afterScroll(page);
       await wheel(page, preview, 600);
       await afterScroll(page);
+      const diagramTop = await previewHeadingOffset(image);
       const beforeStack = await preview.evaluate(
         (element) => element.scrollTop,
       );
       assert(beforeStack > 400);
+      await size.selectOption("28");
+      await afterScroll(page);
+      assert.equal(
+        Math.round(await previewHeadingOffset(image)),
+        Math.round(diagramTop),
+      );
+      await size.selectOption("14");
+      await afterScroll(page);
       await stack.press("Enter");
       await side.waitFor();
       await afterScroll(page);

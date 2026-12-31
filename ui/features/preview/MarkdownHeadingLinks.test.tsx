@@ -43,6 +43,10 @@ it("Tab で目次を選び Enter を押すとパーセント符号化された�
   const link = screen.getByRole("link", { name: "節へ" });
 
   await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("combobox", { name: "文字サイズ" }),
+  );
+  await user.tab();
   expect(document.activeElement).toBe(link);
   fireEvent.keyDown(link, { key: "Enter", isComposing: true });
   expect(document.activeElement).toBe(link);
