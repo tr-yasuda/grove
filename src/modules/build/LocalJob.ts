@@ -1,3 +1,5 @@
+import { checkDependencyOutput } from "../mavenPom/navigation.ts";
+import { MavenDependencyOutput } from "./mavenDependencyOutput.ts";
 import { GradleWorkers } from "../../platform/gradleWorkers.ts";
 import { worktreeEnvironment } from "../../platform/worktreeEnvironment.ts";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -8,7 +10,7 @@ import {
   QUINT_OUTPUT_CHARS,
   type JobResult,
 } from "./jobResult.ts";
-import { findModuleJob, jobs, type Job } from "./jobs.ts";
+import { findWorktreeJob, jobs, type Job } from "./jobs.ts";
 import { buildModuleVersion } from "./moduleTarget.ts";
 import { VitestFailures } from "./vitestFailures.ts";
 import {
@@ -59,6 +61,7 @@ export class LocalJob {
   private readonly gradleSelection?: GradleSelection;
   private readonly gradleDependencies?: GradleDependencyCapture;
   private readonly karmaRun?: KarmaRun;
+  private mavenDependencies?: JobResult["mavenDependencies"];
   private karma?: JobResult["karma"];
   evidence(revision: string) {
     if (!this.command) return;
@@ -68,6 +71,9 @@ export class LocalJob {
       ...(!this.quint && { taskKey: this.key }),
       ...(this.modulePath && { modulePath: this.modulePath }),
       ...(testFailures && { testFailures }),
+      ...(this.mavenDependencies && {
+        mavenDependencies: this.mavenDependencies,
+      }),
       ...(this.karma && { karma: this.karma }),
       ...(this.quint && { quint: { ...this.quint } }),
       ...(this.gradleSelection?.kind === "task" && {
@@ -123,7 +129,7 @@ export class LocalJob {
     const job = this.gradleSelection
       ? await findSelectedGradleJob(this.cwd, this.gradleSelection)
       : this.moduleVersion
-        ? await findModuleJob(this.cwd, this.key)
+        ? await findWorktreeJob(this.cwd, this.key)
         : (await jobs(this.cwd)).find(
             (definition) => definition.key === this.key,
           );
@@ -134,6 +140,10 @@ export class LocalJob {
       (this.karmaRun && (!("script" in job) || job.script === undefined))
     )
       throw new TaskDefinitionChanged();
+    if ("mavenDependencies" in job && job.mavenDependencies) {
+      const base = await checkDependencyOutput(this.cwd, job.modulePath);
+      return { ...job, env: { MAVEN_BASEDIR: base, MAVEN_SKIP_RC: "1" } };
+    }
     return job;
   }
   async run(
@@ -167,7 +177,10 @@ export class LocalJob {
     return completion;
   }
   startPreparedJob(
-    job: Pick<Job, "command" | "modulePath" | "moduleVersion"> & {
+    job: Pick<
+      Job,
+      "command" | "modulePath" | "moduleVersion" | "mavenDependencies"
+    > & {
       exe: string;
       args: string[];
       cwd?: string;
@@ -200,13 +213,19 @@ export class LocalJob {
         ? this.gradleSelection.query.taskPath
         : undefined;
     const gradleTaskInit = gradleTaskPath ? createGradleTaskInit() : undefined;
+    const mavenOutput = job.mavenDependencies
+      ? new MavenDependencyOutput()
+      : undefined;
     const args = gradleTaskInit
       ? ["--init-script", gradleTaskInit.path, ...job.args]
-      : job.args;
+      : mavenOutput
+        ? [...job.args, "-DoutputFile=" + mavenOutput.path]
+        : job.args;
     let exitCode: number | null = null;
     const completion = new Promise<void>((resolve, reject) => {
       const environment = worktreeEnvironment(cwd);
       delete environment[KARMA_JUNIT_DIRECTORY];
+      if (mavenOutput) delete environment.MAVEN_ARGS;
       if (job.exe === "pnpm") {
         // Approval covers running the script, not fetching another manager
         // or automatically installing missing dependencies before it runs.
@@ -266,6 +285,7 @@ export class LocalJob {
         const appendOutput = (chunk: string) => {
           if (!chunk) return;
           collect(chunk);
+          mavenOutput?.observe(stream, chunk);
           this.gradleDependencies?.write(stream, chunk);
           if (this.quint) {
             const tail = (
@@ -345,6 +365,23 @@ export class LocalJob {
         else finish(code, signal);
       });
     });
+    if (mavenOutput)
+      return completion.finally(async () => {
+        try {
+          this.mavenDependencies =
+            exitCode === 0 && !this.stopped
+              ? await mavenOutput.read()
+              : { kind: "unavailable" };
+          if (this.interrupted)
+            throw new DOMException("タスクを中断しました", "AbortError");
+          if (exitCode === 0 && this.mavenDependencies.kind !== "tree")
+            throw Error(
+              "Maven の依存ツリーを取得できませんでした。出力設定と実行ログを確認してください。",
+            );
+        } finally {
+          mavenOutput.close();
+        }
+      });
     if (gradleTaskInit) return completion.finally(gradleTaskInit.remove);
     if (!karmaOutput || !karmaRun) return completion;
     return completion.finally(async () => {

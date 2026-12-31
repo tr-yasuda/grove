@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 import type { Element } from "slimdom";
 import {
   editorLines,
@@ -14,6 +14,7 @@ import {
 import {
   definesOrganizationField,
   parsePom,
+  overridesTreeOutput,
   pomPosition,
   pomProperties,
   pomReferenceAt,
@@ -22,7 +23,7 @@ import {
   type Pom,
 } from "./pom.ts";
 
-const MAX_POM_BYTES = 256 * 1024;
+export const MAX_POM_BYTES = 256 * 1024;
 const MAX_POM_CHAIN_FILES = 32;
 const MAX_LOCAL_PATH_BYTES = 4096;
 const MAX_DECLARATIONS = 100;
@@ -318,4 +319,77 @@ export async function matchesMavenPomLocation(
           mavenPomReference.chainVersion,
     )
   );
+}
+
+// Maven applies plugin configuration from the project ahead of the CLI's outputFile property.
+export async function checkDependencyOutput(cwd: string, modulePath?: string) {
+  const base = await checkMavenArguments(cwd, modulePath);
+  let path = modulePath ? modulePath + "/pom.xml" : "pom.xml";
+  const checked = new Set<string>();
+  for (;;) {
+    if (checked.has(path) || checked.size >= MAX_POM_CHAIN_FILES)
+      throw Error("親 POM の出力設定を確認できません。");
+    checked.add(path);
+    const { pom } = await readPom(cwd, path);
+    if (overridesTreeOutput(pom))
+      throw Error(
+        "maven-dependency-plugin の設定が出力先（outputFile）やツリーの内容を変更するため起動しませんでした。",
+      );
+    if (!pom.parent) return base;
+    const next = await parentPath(cwd, path, pom.parent.relativePath);
+    if (next.kind !== "path") return base;
+    path = next.path;
+  }
+}
+
+// Maven reads project arguments before launching the goal. Additional goals,
+// file redirection and dependency filters can change both outputs and inputs.
+async function checkMavenArguments(cwd: string, modulePath = ".") {
+  for (const name of [
+    "MAVEN_OPTS",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+  ]) {
+    checkJvmOptions(name, process.env[name] ?? "");
+  }
+  let base: string | undefined;
+  for (let directory = modulePath; ; directory = posix.dirname(directory)) {
+    const folder = posix.join(directory, ".mvn");
+    const entry = await checkoutEntryStat(cwd, folder);
+    if (entry) {
+      if (!entry.isDirectory()) throw Error(folder + " を確認できません。");
+      base ??= join(cwd, directory);
+      const jvm = folder + "/jvm.config";
+      if (await checkoutEntryStat(cwd, jvm))
+        checkJvmOptions(jvm, await read(cwd, jvm, MAX_POM_BYTES));
+      const config = folder + "/maven.config";
+      if (await checkoutEntryStat(cwd, config)) {
+        const options = await read(cwd, config, MAX_POM_BYTES);
+        for (const line of options.split(/\r?\n/)) {
+          if (!line.trim() || line.startsWith("#")) continue;
+          if (
+            !/^(?:-B|--batch-mode|-o|--offline|-ntp|--no-transfer-progress|-q|--quiet|-e|--errors|-V|--show-version|-P[\w.,!-]+|-D(?:skipTests|maven.test.skip)(?:=true)?)$/.test(
+              line.trim(),
+            )
+          )
+            throw Error(
+              config + " に依存ツリーの実行時に確認できない引数があります。",
+            );
+        }
+      }
+    }
+    if (directory === ".") return base ?? join(cwd, modulePath);
+  }
+}
+
+function checkJvmOptions(name: string, options: string) {
+  if (
+    /-D(?:includes|excludes|scope|maven\.multiModuleProjectDirectory)(?:[=\s"']|$)/.test(
+      options,
+    )
+  )
+    throw Error(
+      name + " の JVM 設定が依存ツリーの対象を変更するため起動しませんでした。",
+    );
 }

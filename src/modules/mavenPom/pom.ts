@@ -214,3 +214,107 @@ export function pomProperties(pom: Pom, name: string) {
   }
   return { direct, profiled };
 }
+
+export type DependencyCoordinate = {
+  groupId: string;
+  artifactId: string;
+  type: string;
+  classifier?: string;
+};
+
+// Maven's artifact handlers supply these classifiers when dependencies omit them.
+const defaultDependencyClassifiers = new Map([
+  ["test-jar", "tests"],
+  ["ejb-client", "client"],
+  ["java-source", "sources"],
+  ["javadoc", "javadoc"],
+]);
+
+export function directDependencyLine(
+  source: string,
+  target: DependencyCoordinate,
+) {
+  try {
+    const pom = parsePom(source);
+    const defaultClassifier = defaultDependencyClassifiers.get(target.type);
+    const possibleMatches = (element: Element) => {
+      const group = one(element, "dependencies");
+      if (!group) return [];
+      return children(group, "dependency").flatMap((dependency) => {
+        const artifact = one(dependency, "artifactId");
+        const classifier =
+          value(one(dependency, "classifier")) ?? defaultClassifier;
+        const fields = [
+          [value(one(dependency, "groupId")), target.groupId],
+          [value(artifact), target.artifactId],
+          [value(one(dependency, "type")) ?? "jar", target.type],
+          [classifier || undefined, target.classifier],
+        ];
+        if (
+          fields.some(
+            ([actual, expected]) =>
+              actual !== expected && !actual?.includes("${"),
+          )
+        )
+          return [];
+        return [
+          {
+            artifact,
+            exact: fields.every(([actual, expected]) => actual === expected),
+          },
+        ];
+      });
+    };
+    const direct = possibleMatches(pom.root);
+    if (direct.length !== 1 || !direct[0].exact) return;
+    const profiles = one(pom.root, "profiles");
+    if (
+      profiles &&
+      children(profiles, "profile").some(
+        (profile) => possibleMatches(profile).length,
+      )
+    )
+      return;
+    const { artifact } = direct[0];
+    if (artifact) return pomPosition(source, pom, artifact).line;
+  } catch (error) {
+    if (!(error instanceof UnsupportedPom)) throw error;
+  }
+}
+
+const treeSettings = new Set([
+  "outputFile",
+  "verbose",
+  "includes",
+  "excludes",
+  "scope",
+  "skip",
+  "outputType",
+  "tokens",
+  "appendOutput",
+  "outputEncoding",
+]);
+
+export function overridesTreeOutput(pom: Pom) {
+  function overrides(element: Element) {
+    return one(element, "configuration")?.children.some((child) =>
+      treeSettings.has(child.localName),
+    );
+  }
+  return pom.root.getElementsByTagName("plugin").some((plugin) => {
+    const artifact = value(one(plugin, "artifactId"));
+    if (artifact !== "maven-dependency-plugin" && !artifact?.includes("${"))
+      return false;
+    if (overrides(plugin)) return true;
+    const executions = one(plugin, "executions");
+    return (
+      executions &&
+      children(executions, "execution").some((execution) => {
+        const id = value(one(execution, "id"));
+        return (
+          (id === "default-cli" || id?.includes("${")) && overrides(execution)
+        );
+      })
+    );
+  });
+}

@@ -1,3 +1,4 @@
+import { modulePathSchema } from "../modules/build/moduleTarget.ts";
 import { localWorkItemOperation } from "../modules/localWorkItems/contracts.ts";
 import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
 import { MAX_WEB_XML_BYTES } from "../modules/java/servlet/descriptor.ts";
@@ -138,6 +139,11 @@ const checkoutPath = z.string().transform((path) => {
   validatePath(path);
   return path;
 });
+const dependencyField = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[^:\s\p{Cc}]+$/u);
 const htmlRegistrationQuery = z
   .strictObject({
     path: checkoutPath,
@@ -924,6 +930,17 @@ const requestSchemas = {
     fileVersion,
     z.int().positive(),
     z.int().positive(),
+  ]),
+  mavenDependencyDeclaration: z.tuple([
+    sessionId,
+    gitRevision,
+    z.union([z.literal(""), modulePathSchema]),
+    z.strictObject({
+      groupId: dependencyField,
+      artifactId: dependencyField,
+      type: dependencyField,
+      classifier: dependencyField.optional(),
+    }),
   ]),
   mavenPom: z.tuple([
     sessionId,

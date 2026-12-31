@@ -1,3 +1,4 @@
+import { mavenDependencyOutputSchema } from "./mavenDependencyOutput.ts";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
@@ -29,6 +30,7 @@ const resultSchema = z.object({
   taskKey: taskKeySchema.optional(),
   modulePath: modulePathSchema.optional(),
   quint: quintResult.optional(),
+  mavenDependencies: mavenDependencyOutputSchema.optional(),
   gradleDependencies: gradleDependencyOutputSchema.optional(),
   gradleTask: gradleTaskQuerySchema.optional(),
   karma: karmaEvidenceSchema.optional(),
