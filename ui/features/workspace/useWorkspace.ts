@@ -700,8 +700,8 @@ export function useWorkspace(scratchOpen = false) {
     ) {
       refuseJump(
         tr(
-          "アーカイブ済みのセッションからは型の宣言を開けません。",
-          "Cannot open a type declaration from an archived session.",
+          "アーカイブ済みのセッションからは Java の宣言を開けません。",
+          "Cannot open a Java declaration from an archived session.",
         ),
       );
       return false;
@@ -769,8 +769,8 @@ export function useWorkspace(scratchOpen = false) {
         );
       } else if (location?.javaSnapshot?.purpose === "hierarchy") {
         message = tr(
-          "解析後に Java ファイルが変わりました。型階層を更新してください。",
-          "Java files changed after analysis. Refresh the type hierarchy.",
+          "解析後に Java ファイルが変わりました。階層を更新してください。",
+          "Java files changed after analysis. Refresh the hierarchy.",
         );
       } else if (location?.javaSnapshot?.purpose === "springBeans") {
         message = tr(

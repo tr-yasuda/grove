@@ -1,15 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
-import {
-  inJavaScratchDirectory,
-  JavaAnalysisOutputLimit,
-  JavaAnalysisTimeout,
-  JavaUnavailable,
-  runJavaAnalysis,
-} from "../java.ts";
 import type { JpaSource } from "../jpaSources.ts";
-import { javaHierarchyScanner } from "./scanner.ts";
+import { runHierarchyScan } from "./scan.ts";
 
 const index = z
   .string()
@@ -50,44 +41,14 @@ export async function scanJavaHierarchy(
   offset: number,
   signal: AbortSignal,
 ) {
-  try {
-    return await inJavaScratchDirectory(async (directory) => {
-      await writeFile(
-        join(directory, "JavaHierarchyScan.java"),
-        javaHierarchyScanner,
-      );
-      const manifest = [];
-      for (const [sourceIndex, source] of sources.entries()) {
-        signal.throwIfAborted();
-        await writeFile(
-          join(directory, `${sourceIndex}.txt`),
-          source.content.replace(/^\ufeff/u, ""),
-        );
-        manifest.push(Buffer.from(source.fileName, "utf8").toString("base64"));
-      }
-      await writeFile(join(directory, "Sources.txt"), manifest.join("\n"));
-      signal.throwIfAborted();
-      const output = await runJavaAnalysis(
-        directory,
-        [
-          "--source",
-          "17",
-          "JavaHierarchyScan.java",
-          String(active),
-          String(offset),
-        ],
-        signal,
-      );
-      return readHierarchy(output, sources);
-    });
-  } catch (error) {
-    if (error instanceof JavaUnavailable) return { kind: "jdk" } as const;
-    if (error instanceof JavaAnalysisTimeout)
-      return { kind: "timeout" } as const;
-    if (error instanceof JavaAnalysisOutputLimit)
-      return { kind: "outputLimit" } as const;
-    throw error;
-  }
+  const output = await runHierarchyScan(
+    sources,
+    active,
+    offset,
+    signal,
+    "type",
+  );
+  return typeof output === "string" ? readHierarchy(output, sources) : output;
 }
 
 function readHierarchy(output: string, sources: readonly JpaSource[]) {

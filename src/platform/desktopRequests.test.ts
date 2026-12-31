@@ -471,7 +471,15 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelMicronautHttpEndpoints: ["invalid"],
     springKafkaTopics: [sessionId, "../Producer.java", crypto.randomUUID(), ""],
     javaHierarchy: [sessionId, "../Payment.java", crypto.randomUUID(), "", 0],
+    javaMethodHierarchy: [
+      sessionId,
+      "../Payment.java",
+      crypto.randomUUID(),
+      "",
+      0,
+    ],
     cancelJavaHierarchy: [sessionId, "invalid"],
+    cancelJavaMethodHierarchy: [sessionId, "invalid"],
     springPointcutDeclaration: [
       sessionId,
       "../Audit.java",
@@ -976,6 +984,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     lombokSource: invalidPath,
     springKafkaTopics: invalidPath,
     javaHierarchy: invalidPath,
+    javaMethodHierarchy: invalidPath,
     springPointcutDeclaration: invalidPath,
     springBeanCandidates: invalidPath,
     searchHqlDeclarations: invalidPath,

@@ -526,6 +526,10 @@ Grove は保存済みの同じ `src/main/java` のソースだけを隔離した
 
 例えば `import external.Payment` が解決できない場合、javac が同じパッケージにある `Payment` を返すことがあります。Grove は import にエラーがあるソースの親型を未解決として扱います。別ファイルの継承経由で得たメンバー型や、不明な親を継承する外側の型に依存する参照も、宣言元を確定できない場合は未解決とします。構文木で完全修飾名が重複した場合は関係を表示しません。解析後に同名型を宣言するファイルが加わると、移動先のファイルが変わっていなくても図の意味が変わります。移動直前にはセッション、ルート内のソース一覧と本文の版、移動先を照合します。本文の照合中に増えた Java ファイルも検出できるよう、最後にソース一覧を取得し直します。編集中の本文やモデルが変わった場合も解析と移動を取り消します。型階層は画面が閉じると破棄されるため、旧版に戻してもデータの移行は不要です。
 
+### メソッドの宣言元と継承先
+
+メソッド階層でも型階層と同じソースを使い、同じセッションから重ねて解析しません。引数の型名だけでは、たとえば `Payment<T>.pay(T)` と `Payment<Integer>` の実装を照合できません。[Elements.overrides](<https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/lang/model/util/Elements.html#overrides(javax.lang.model.element.ExecutableElement,javax.lang.model.element.ExecutableElement,javax.lang.model.element.TypeElement)>) に対象の下位型を渡して判定します。親クラスのメソッドが子クラスで初めてインターフェースの契約を満たす場合もあります。下位型と実際の宣言の位置を別々に保持し、移動時には解析したソース全体の版を照合します。表示中の結果だけを使うため保存形式は変わりません。
+
 ## Java の構造ツリーが使う宣言位置
 
 保存済みのファイルを解析すると、未保存の変更で行がずれたときに別の宣言へ移動する。Java の構造ツリーは、開いた時点の Monaco の本文を既存の隔離された `JavacTask.parse()` に渡し、JDK の `SourcePositions` が返す宣言範囲を使う。位置のない宣言は表示せず、文字列検索から名前の位置を推測しない。構文エラーで構文木が不完全な場合は選択できる結果を表示しない。[Java Compiler Tree API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html)
