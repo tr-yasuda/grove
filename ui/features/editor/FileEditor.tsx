@@ -86,6 +86,7 @@ import { useJpaDeclarations } from "./JpaDeclarations.tsx";
 import { useThymeleafFragment } from "./ThymeleafFragment.tsx";
 import { useJspNavigation } from "./JspNavigation.tsx";
 import { useAngularRelatedFiles } from "./AngularRelatedFiles.tsx";
+import { useMarkdownUsages } from "./useMarkdownUsages.tsx";
 import { useHtmlStyleSelectors } from "./HtmlStyleSelectors.tsx";
 import { useCustomMediaNavigation } from "./CustomMediaNavigation.tsx";
 import { useHtmlRegistrationSearch } from "./HtmlRegistrationSearch.tsx";
@@ -622,6 +623,16 @@ export function FileEditor(props: FileEditorProps) {
     after,
     lang === "html" && editable && !checkingDraft && !busy,
     dirty,
+    editing,
+    props.openLocation,
+  );
+  const markdownUsages = useMarkdownUsages(
+    props.session,
+    path,
+    after,
+    editable && !checkingDraft && !backup && !busy,
+    dirty,
+    props.projectFiles,
     editing,
     props.openLocation,
   );
@@ -1582,6 +1593,9 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          <FileAction terms="Markdown 見出しへのリンクを検索 Find links to heading">
+            {markdownUsages.toolbar}
+          </FileAction>
           <FileAction terms="行ごとの変更者 Line authors Git blame">
             {editable && (
               <button
@@ -2524,6 +2538,7 @@ export function FileEditor(props: FileEditorProps) {
       {angularRelated.panel}
       {thymeleaf.panel}
       {jspNavigation.panel}
+      {markdownUsages.panel}
       {htmlStyle.panel}
       {htmlRegistrations.panel}
       {customMedia.panel}
