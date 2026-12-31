@@ -8,7 +8,13 @@ import {
   renderMarkdownBlocks,
   type MarkdownBlock,
 } from "./markdownRenderedBlocks.ts";
-import { headingSlugger, headingText } from "./markdownHeadings.ts";
+import { BoundedTableTokenizer } from "./markdownTableTokenizer.ts";
+import { markdownLinkTarget } from "./markdownLinkTarget.ts";
+import {
+  markdownHeadings,
+  headingSlugger,
+  headingText,
+} from "./markdownHeadings.ts";
 import { displayFormulas, formulaSlots } from "./markdownFormulas.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 
@@ -16,10 +22,32 @@ export type { MarkdownBlock } from "./markdownRenderedBlocks.ts";
 
 type Fence = { source: string; placeholder: HTMLElement };
 
-function attachHeadingLinks(
+type FileLinks = {
+  path: string;
+  cancel: () => void;
+  open: (
+    path: string,
+    findLine: ((content: string) => number | undefined) | undefined,
+  ) => void;
+};
+
+// Match the editor's table of contents limit when scanning a linked file.
+const maxLinkedDocumentLength = 512 * 1024;
+function linkedHeadingLine(content: string, slug: string) {
+  if (content.length > maxLinkedDocumentLength)
+    throw new RangeError("Linked document too large");
+  // Monaco separates a leading BOM from the preview text. Keep the saved bytes for version checks.
+  return markdownHeadings(
+    content.replace(/^\uFEFF/, ""),
+    new BoundedTableTokenizer(),
+  ).headings.find((item) => item.slug === slug)?.line;
+}
+
+function attachLinks(
   content: HTMLDivElement,
   headingSlugs: Map<string, string>,
-  linkFragments: Map<string, string>,
+  linkTargets: Map<string, string>,
+  fileLinks?: FileLinks,
 ) {
   const panel = content.closest<HTMLDivElement>(".document-preview");
   if (!panel) return;
@@ -38,16 +66,40 @@ function attachHeadingLinks(
   for (const link of content.querySelectorAll<HTMLAnchorElement>(
     "a[data-markdown-link]",
   )) {
-    const slug = linkFragments.get(link.dataset.markdownLink ?? "");
+    const href = linkTargets.get(link.dataset.markdownLink ?? "");
     link.removeAttribute("data-markdown-link");
+    if (!href || !link.textContent?.trim()) continue;
+    const target = fileLinks && markdownLinkTarget(fileLinks.path, href);
+    const otherFile = target && target.path !== fileLinks?.path;
+    const sameFileTop = target && !otherFile && !target.fragment;
+    const slug = target?.fragment ?? localFragment(href);
     const heading = slug ? headings.get(slug) : undefined;
-    if (!heading) continue;
+    if (!otherFile && !heading && !sameFileTop) continue;
+    if (otherFile) {
+      const destination = target.path + (slug ? "#" + slug : "");
+      link.title = tr("原稿を開く", "Open in editor") + " · " + destination;
+      link.setAttribute("aria-description", link.title);
+    }
 
     link.setAttribute("role", "link");
     link.tabIndex = 0;
     link.className =
       "cursor-pointer text-[#a7d5b7] underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-grove-green";
     const reveal = () => {
+      if (!content.contains(link) || link.closest("[inert]")) return;
+      fileLinks?.cancel();
+      if (otherFile) {
+        fileLinks?.open(
+          target.path,
+          slug ? (content) => linkedHeadingLine(content, slug) : undefined,
+        );
+        return;
+      }
+      if (!heading) {
+        panel.focus({ preventScroll: true });
+        panel.scrollTop = 0;
+        return;
+      }
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
       panel.scrollTop +=
@@ -64,7 +116,11 @@ function attachHeadingLinks(
   }
 }
 
-function renderMarkdown(text: string, content: HTMLDivElement) {
+function renderMarkdown(
+  text: string,
+  content: HTMLDivElement,
+  fileLinks?: FileLinks,
+) {
   const sources = new Map<string, string>();
   const marker = crypto.randomUUID();
   const renderer = new Renderer();
@@ -75,7 +131,7 @@ function renderMarkdown(text: string, content: HTMLDivElement) {
     return `<span role="img" aria-label="${state}">${checked ? "☑" : "☐"}</span> `;
   };
   const headingSlugs = new Map<string, string>();
-  const linkFragments = new Map<string, string>();
+  const linkTargets = new Map<string, string>();
   const nextHeadingSlug = headingSlugger();
   const renderHeading = renderer.heading.bind(renderer);
   renderer.heading = (token) => {
@@ -89,10 +145,8 @@ function renderMarkdown(text: string, content: HTMLDivElement) {
   const renderLink = renderer.link.bind(renderer);
   renderer.link = (token) => {
     const html = renderLink(token);
-    const fragment = localFragment(token.href);
-    if (fragment === undefined) return html;
-    const id = `${marker}-${linkFragments.size}`;
-    linkFragments.set(id, fragment);
+    const id = `${marker}-${linkTargets.size}`;
+    linkTargets.set(id, token.href);
     return html.replace(/^<a /, `<a data-markdown-link="${id}" `);
   };
 
@@ -157,7 +211,7 @@ function renderMarkdown(text: string, content: HTMLDivElement) {
     placeholder.replaceChildren();
     return [{ source, placeholder }];
   });
-  attachHeadingLinks(content, headingSlugs, linkFragments);
+  attachLinks(content, headingSlugs, linkTargets, fileLinks);
   const blocks = positions.collect(content);
   return {
     fences,
@@ -169,10 +223,12 @@ function renderMarkdown(text: string, content: HTMLDivElement) {
 export function MarkdownPreview({
   text,
   stale = false,
+  fileLinks,
   onBlocks,
 }: {
   text: string;
   stale?: boolean;
+  fileLinks?: FileLinks;
   onBlocks?: (blocks: MarkdownBlock[]) => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
@@ -184,7 +240,7 @@ export function MarkdownPreview({
     const container = content.current!;
     let rendered: ReturnType<typeof renderMarkdown>;
     try {
-      rendered = renderMarkdown(text, container);
+      rendered = renderMarkdown(text, container, fileLinks);
     } catch {
       container.textContent = tr(
         "Markdown を表示できませんでした。",
@@ -195,7 +251,7 @@ export function MarkdownPreview({
     formulas.current = rendered.formulas;
     setFences(rendered.fences);
     onBlocks?.(rendered.blocks);
-  }, [text, onBlocks]);
+  }, [text, onBlocks, fileLinks]);
   useLayoutEffect(() => {
     if (!stale) return displayFormulas(formulas.current);
   }, [text, onBlocks, stale]);

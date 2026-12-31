@@ -31,7 +31,7 @@ import { tr } from "../../shared/ja.ts";
 import type { Detail } from "../activity/Activity.tsx";
 import { hasUnsavedPromptDrafts } from "../activity/useSubmission.ts";
 import { type Comparison, Views } from "./switching.ts";
-import { usePreview } from "./usePreview.ts";
+import { usePreview, worktreePreviewKind } from "./usePreview.ts";
 import { useDesktopOpen } from "./useDesktopOpen.ts";
 import { observeDomComposition } from "./domComposition.ts";
 import { goToFile } from "../settings/keyboard.ts";
@@ -103,6 +103,33 @@ const recentLocationErrors = {
     "記録した位置を確認できませんでした。ファイルが変更されたか、行がありません。現在のファイルを開くか、検索し直してください。",
     "Could not verify the saved location. The file changed or the line is missing. Open the current file or search again.",
   ),
+};
+const markdownLinkErrors = {
+  unsaved: tr(
+    "編集中のファイルを保存してから、リンクを開き直してください。",
+    "Save the current file, then open the link again.",
+  ),
+  unreadable: tr(
+    "リンク先のファイルを読み込めませんでした。作業ツリーを確認してください。",
+    "Could not read the linked file. Check the worktree.",
+  ),
+  stale: tr(
+    "リンク先の位置を確認できませんでした。ファイルを確認してリンクを開き直してください。",
+    "Could not verify the linked location. Check the file and open the link again.",
+  ),
+  missingHeading: tr(
+    "リンク先の見出しが見つかりません。ファイルとリンクを確認してください。",
+    "Could not find the linked heading. Check the file and the link.",
+  ),
+  unsupportedFile: tr(
+    "リンク先のファイルをテキストエディターで開けません。",
+    "Cannot open the linked file in the text editor.",
+  ),
+};
+type MarkdownLinkLocation = {
+  session: string;
+  path: string;
+  findMarkdownLine: ((content: string) => number | undefined) | undefined;
 };
 function desktopOpenPauseReason(
   dialogPending: boolean,
@@ -676,7 +703,10 @@ export function useWorkspace(scratchOpen = false) {
   }
 
   async function openWorktreeLocation(
-    target: WorktreeLocation | VitePreviewExceptionRequest,
+    target:
+      | WorktreeLocation
+      | VitePreviewExceptionRequest
+      | MarkdownLinkLocation,
     excerpt?: EditorLocation["excerpt"],
     signal?: AbortSignal,
     report: (message: string) => void = reportError,
@@ -684,6 +714,7 @@ export function useWorkspace(scratchOpen = false) {
     interruptDesktopOpen?: (message: string) => void,
   ) {
     const fromDesktop = interruptDesktopOpen !== undefined;
+    const markdownLink = "findMarkdownLine" in target;
     const destination = fromDesktop
       ? sessions.find((session) => session.id === target.session)
       : selectedSession;
@@ -718,6 +749,10 @@ export function useWorkspace(scratchOpen = false) {
     if (!canJump()) return false;
     setBookmarkJump(undefined);
     const request = ++pendingLocation.current;
+    if (markdownLink && worktreePreviewKind(target.path) !== "text") {
+      report(markdownLinkErrors.unsupportedFile);
+      return false;
+    }
     function canContinue() {
       if (signal?.aborted) return false;
       if (request !== pendingLocation.current) {
@@ -745,10 +780,41 @@ export function useWorkspace(scratchOpen = false) {
         );
         location = opened?.location;
       } else {
-        location = target;
+        location = markdownLink
+          ? { session: target.session, path: target.path, line: 1, column: 1 }
+          : target;
         opened = fromDesktop
           ? await call("readWorktreeLocation", location, true)
           : await call("readWorktreeLocation", location);
+        if (markdownLink) {
+          if (!canContinue() || !canJump()) return false;
+          if (!opened || !("content" in opened)) {
+            report(errors.unreadable);
+            return false;
+          }
+          if (target.findMarkdownLine) {
+            let line;
+            try {
+              line = target.findMarkdownLine(opened.content);
+            } catch {
+              report(
+                tr(
+                  "リンク先の見出しを解析できません。ファイル一覧から原稿を開いてください。",
+                  "Could not parse the linked headings. Open the document from Files.",
+                ),
+              );
+              return false;
+            }
+            if (line === undefined) {
+              report(markdownLinkErrors.missingHeading);
+              return false;
+            }
+            const version = await textVersion(opened.content);
+            if (!canContinue() || !canJump()) return false;
+            location = { ...location, line, version };
+            opened = await call("readWorktreeLocation", location);
+          }
+        }
       }
     } catch {
       if (canContinue()) report(errors.unreadable);
@@ -936,6 +1002,20 @@ export function useWorkspace(scratchOpen = false) {
   useDesktopOpen(loadedSessions !== undefined, takeDesktopOpen, () =>
     setDesktopOpenNotice(desktopOpenErrors.unreadable),
   );
+  function openMarkdownLink(
+    path: string,
+    findLine: MarkdownLinkLocation["findMarkdownLine"],
+    signal: AbortSignal,
+    report: (message: string) => void,
+  ) {
+    return openWorktreeLocation(
+      { session: id, path, findMarkdownLine: findLine },
+      undefined,
+      signal,
+      report,
+      markdownLinkErrors,
+    );
+  }
   function openRecentLocation(
     { path, line, column, version }: RecentLocation,
     report: (message: string) => void,
@@ -1028,10 +1108,11 @@ export function useWorkspace(scratchOpen = false) {
   }
   function openView(isFile: boolean, path = "") {
     setBookmarkJump(undefined);
-    if (
-      editing === isFile &&
-      (path === file || (warning && path === current))
-    ) {
+    const alreadyOpen =
+      editing === isFile && (path === file || (warning && path === current));
+    if (!alreadyOpen && !canLeaveFile()) return false;
+    pendingLocation.current++;
+    if (alreadyOpen) {
       if (isFile && path) {
         setDirectory(parentDirectory(path));
         if (!warning && previewReady) rememberFile(path);
@@ -1041,7 +1122,6 @@ export function useWorkspace(scratchOpen = false) {
       showModal("");
       return true;
     }
-    if (!canLeaveFile()) return false;
     recordCurrentLocation();
     dirty.current = false;
     requestedFileOpen.current = isFile && path ? path : undefined;
@@ -1268,6 +1348,7 @@ export function useWorkspace(scratchOpen = false) {
             }
           : undefined,
       openWorktreeLocation,
+      openMarkdownLink,
       readEditorPosition,
       focusEditor,
       hasUnsupportedChanges: unsupportedChanges.length > 0,

@@ -54,6 +54,7 @@ import {
   restoreFileActionFocus,
 } from "./FileActionBar.tsx";
 import { useInspection } from "./Inspection.tsx";
+import type { OpenMarkdownLink } from "./LiveMarkdown.tsx";
 import { MarkdownEditorLayout } from "./MarkdownEditorLayout.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
@@ -209,6 +210,7 @@ export type FileEditorProps = {
   location?: EditorLocation;
   lineBookmarks?: EditorLineBookmarkActions;
   openLocation: OpenEditorLocation;
+  openMarkdownLink?: OpenMarkdownLink;
   structureTreeOpen: boolean;
   setStructureTreeOpen: (open: boolean) => void;
   sourceEncoding?: {
@@ -2252,7 +2254,15 @@ export function FileEditor(props: FileEditorProps) {
               close={closeStructure}
             />
           )}
-          <MarkdownEditorLayout preview={tools.liveMarkdown}>
+          <MarkdownEditorLayout
+            preview={
+              tools.liveMarkdown && {
+                ...tools.liveMarkdown,
+                path,
+                openMarkdownLink: props.openMarkdownLink,
+              }
+            }
+          >
             <div
               className={`${editorHost} gc-file-host`}
               ref={host}

@@ -24,6 +24,7 @@ import { install } from "../plugins/installation.ts";
 import { execute } from "../plugins/runtime.ts";
 import { getDraft, putDraft } from "./drafts.ts";
 import { FileEditor } from "./FileEditor.tsx";
+import type { OpenMarkdownLink } from "./LiveMarkdown.tsx";
 import { SnippetLibrary } from "./SnippetLibrary.tsx";
 
 vi.mock("./drafts.ts", () => ({ getDraft: vi.fn(), putDraft: vi.fn() }));
@@ -92,7 +93,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openFile(path: string, text: string) {
+async function openFile(
+  path: string,
+  text: string,
+  openMarkdownLink?: OpenMarkdownLink,
+) {
   const save = vi.fn().mockResolvedValue(undefined);
   const defaultPlugins = [install(markdown)];
   const file = (plugins = defaultPlugins, savedText = text) => (
@@ -104,6 +109,7 @@ async function openFile(path: string, text: string) {
           after={savedText}
           onSave={save}
           openLocation={async () => false}
+          openMarkdownLink={openMarkdownLink}
           structureTreeOpen={false}
           setStructureTreeOpen={() => {}}
         />
@@ -1119,4 +1125,59 @@ it("前の表示を更新する瞬間に次の編集が届いても、入力を�
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("同じ文書は保存せずプレビュー内へ移り、別の文書を開く前に新しい操作で読み込みを中止する", async () => {
+  const open = vi.fn<OpenMarkdownLink>().mockResolvedValue(false);
+  const { model, unmount } = await openFile(
+    "guide/index.md",
+    "[手順](../手順.md#導入-1) [設定](setup.txt) [戻る](./index.md#目次) [先頭](index.md) [外部](https://example.invalid)\n\n# 目次",
+    open,
+  );
+  fireEvent.click(button("プレビュー"));
+  const link = await screen.findByRole("link", { name: "手順" });
+  expect(screen.getAllByRole("link")).toHaveLength(4);
+  expect(link.hasAttribute("href")).toBe(false);
+  fireEvent.keyDown(link, { key: "Enter", isComposing: true });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.keyDown(link, { key: "Enter" });
+  const [path, resolve, signal, report] = open.mock.calls[0];
+  expect(path).toBe("手順.md");
+  expect(resolve?.("> # 導入\n\n# 導入")).toBe(3);
+  expect(resolve?.("\uFEFF# 導入\n\n## 導入")).toBe(3);
+  expect(resolve?.("# 導入")).toBeUndefined();
+  expect(() => resolve?.("# 導入\n" + "a".repeat(524289))).toThrow(RangeError);
+  expect(() =>
+    resolve?.(
+      "a|".repeat(101) + "\n" + "-|".repeat(101) + "\n" + "a\n".repeat(100),
+    ),
+  ).toThrow(RangeError);
+  act(() => report("見出しがありません"));
+  const preview = within(link.closest<HTMLElement>(".gc-live-markdown")!);
+  expect(preview.getByRole("alert").textContent).toContain(
+    "見出しがありません",
+  );
+  fireEvent.click(screen.getByRole("link", { name: "戻る" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "目次" }),
+  );
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(signal.aborted).toBe(true);
+  act(() => report("古いエラー"));
+  const panel = link.closest<HTMLElement>(".document-preview")!;
+  panel.scrollTop = 100;
+  fireEvent.click(screen.getByRole("link", { name: "先頭" }));
+  expect(panel.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(panel);
+  expect(preview.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "設定" }));
+  expect(open.mock.calls[1].slice(0, 2)).toEqual([
+    "guide/setup.txt",
+    undefined,
+  ]);
+  act(() => model.setValue("[次](other.md)"));
+  expect(open.mock.calls[1][2].aborted).toBe(true);
+  fireEvent.click(await screen.findByRole("link", { name: "次" }));
+  unmount();
+  expect(open.mock.calls[2][2].aborted).toBe(true);
 });

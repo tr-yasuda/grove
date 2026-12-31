@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useId,
+  useMemo,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,13 +24,24 @@ const maxLiveLength = 32768;
 const maxLiveLines = 1024;
 const typingPauseMs = 200;
 
+export type OpenMarkdownLink = (
+  path: string,
+  findLine: ((content: string) => number | undefined) | undefined,
+  signal: AbortSignal,
+  report: (message: string) => void,
+) => Promise<boolean>;
+
 export function LiveMarkdown({
+  path,
+  openMarkdownLink,
   pane,
   model,
   sideBySide,
   canPlaceSideBySide,
   toggleLayout,
 }: {
+  path: string;
+  openMarkdownLink?: OpenMarkdownLink;
   pane: editor.IStandaloneCodeEditor;
   model: editor.ITextModel;
   sideBySide: boolean;
@@ -54,6 +66,50 @@ export function LiveMarkdown({
   );
   const [pending, setPending] = useState<"automatic" | "manual">();
   const panel = useRef<HTMLElement>(null);
+  const [failure, setFailure] = useState<string>();
+  const navigation = useRef<AbortController | undefined>(undefined);
+  const opener = useRef(openMarkdownLink);
+  useLayoutEffect(() => {
+    opener.current = openMarkdownLink;
+  }, [openMarkdownLink]);
+  const cancelLink = useCallback(() => {
+    navigation.current?.abort();
+    navigation.current = undefined;
+    setFailure(undefined);
+  }, []);
+  const canOpen = !!openMarkdownLink;
+  const fileLinks = useMemo(
+    () =>
+      canOpen
+        ? {
+            path,
+            cancel: cancelLink,
+            open(
+              target: string,
+              findLine: ((content: string) => number | undefined) | undefined,
+            ) {
+              if (
+                !opener.current ||
+                model.isDisposed() ||
+                pane.getModel() !== model ||
+                model.getAlternativeVersionId() !== snapshot.version
+              )
+                return;
+              const controller = new AbortController();
+              navigation.current = controller;
+              void opener.current(
+                target,
+                findLine,
+                controller.signal,
+                (message) => {
+                  if (!controller.signal.aborted) setFailure(message);
+                },
+              );
+            },
+          }
+        : undefined,
+    [canOpen, path, cancelLink, model, pane, snapshot.version],
+  );
   const refresh = useCallback(() => {
     if (model.isDisposed() || pane.getModel() !== model) return;
     requestedVersion.current = model.getAlternativeVersionId();
@@ -68,6 +124,7 @@ export function LiveMarkdown({
     let composing = false;
     let waitingForComposition = false;
     function schedule() {
+      cancelLink();
       clearTimeout(timer);
       timer = undefined;
       waitingForComposition = composing;
@@ -103,9 +160,10 @@ export function LiveMarkdown({
     ];
     return () => {
       clearTimeout(timer);
+      navigation.current?.abort();
       subscriptions.forEach((subscription) => subscription.dispose());
     };
-  }, [pane, model, refresh]);
+  }, [pane, model, refresh, cancelLink]);
   useLayoutEffect(() => {
     if (!sync || pending || !panel.current || rendered?.snapshot !== snapshot)
       return;
@@ -148,6 +206,14 @@ export function LiveMarkdown({
           </span>
         )}
       </div>
+      {failure && (
+        <div
+          role="alert"
+          className="shrink-0 px-2 py-1 text-xs wrap-anywhere text-amber-200"
+        >
+          {failure}
+        </div>
+      )}
       <section
         ref={panel}
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Tab must reach the scroll region for PageDown even when it contains focusable controls.
@@ -185,6 +251,7 @@ export function LiveMarkdown({
               key={snapshot.text}
               text={snapshot.text}
               onBlocks={onBlocks}
+              fileLinks={fileLinks}
               stale={!!pending}
             />
           </Suspense>

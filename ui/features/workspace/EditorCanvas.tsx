@@ -277,6 +277,7 @@ export function EditorCanvas({
               viewPosition={canvas.readEditorPosition}
               focusEditor={canvas.focusEditor}
               openLocation={canvas.openWorktreeLocation}
+              openMarkdownLink={canvas.openMarkdownLink}
               split={split}
               structureTreeOpen={structureTreeOpen}
               setStructureTreeOpen={setStructureTreeOpen}

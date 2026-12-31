@@ -1,7 +1,14 @@
 import { markdownBlocks } from "./markdownBlocks.ts";
 import { isMarkdownMath } from "./markdownMathTokens.ts";
 import { decodeHTMLStrict } from "entities";
-import { marked, Parser, TextRenderer, type Token, type Tokens } from "marked";
+import {
+  marked,
+  Parser,
+  TextRenderer,
+  type Tokenizer,
+  type Token,
+  type Tokens,
+} from "marked";
 
 type MarkdownHeading = {
   line: number;
@@ -61,14 +68,17 @@ function isHeading(token: Token): token is Tokens.Heading {
   return token.type === "heading";
 }
 
-export function markdownHeadings(text: string): {
+export function markdownHeadings(
+  text: string,
+  tokenizer?: Tokenizer,
+): {
   headings: MarkdownHeading[];
   markers: number[];
   boundaries: number[];
 } {
   const source = text.replace(/\r\n?/g, "\n");
   const lines = source.split("\n");
-  const { tokens, offsets } = markdownBlocks(source);
+  const { tokens, offsets } = markdownBlocks(source, true, tokenizer);
   const blankLine = /^[ \t]*$/;
   const lastBlockIndex = tokens.findLastIndex(
     (token) => token.type !== "space",

@@ -1660,6 +1660,316 @@ it("離れたセッションの本文照合が遅れても、新しいセッシ�
   ]);
 });
 
+async function openMarkdownSource() {
+  vi.stubGlobal("crypto", webcrypto);
+  const workspace = await openTwoReviews();
+  const invoke = window.grove.invoke;
+  const readLocation = vi.fn();
+  const write = vi.fn();
+  const source = "[準備](guide.md#準備)";
+  vi.spyOn(window.grove, "invoke").mockImplementation(
+    async (method, ...args) => {
+      if (method === "readEditorText") return source;
+      if (method === "readWorktreeLocation") return readLocation(...args);
+      if (method === "write") return write(...args);
+      return invoke(method, ...args);
+    },
+  );
+  await act(async () =>
+    workspace.result.current.openView(true, "docs/index.md"),
+  );
+  return { ...workspace, readLocation, source, write };
+}
+
+it("プレビューのファイルリンクから別の Markdown 原稿の先頭を開く", async () => {
+  const { result, preview, readLocation } = await openMarkdownSource();
+  readLocation.mockResolvedValue({ content: "# リンク先\n" });
+  const report = vi.fn();
+  await act(async () => {
+    expect(
+      await result.current.canvas.openMarkdownLink(
+        "docs/guide.md",
+        undefined,
+        new AbortController().signal,
+        report,
+      ),
+    ).toBe(true);
+  });
+  expect(readLocation).toHaveBeenCalledExactlyOnceWith({
+    session: "bravo",
+    path: "docs/guide.md",
+    line: 1,
+    column: 1,
+  });
+  expect(result.current.current).toBe("docs/guide.md");
+  expect(preview()).toBe("# リンク先\n");
+  expect(result.current.canvas.fileLocation).toMatchObject({
+    line: 1,
+    column: 1,
+  });
+  expect(result.current.recentFiles).toEqual([
+    "docs/guide.md",
+    "docs/index.md",
+  ]);
+  expect(report).toHaveBeenCalledExactlyOnceWith("");
+});
+
+it("プレビューの見出しリンクは移動先の版と行を照合してから原稿を開く", async () => {
+  const { result, preview, readLocation } = await openMarkdownSource();
+  const content = "# ガイド\n\n## 準備\n説明\n";
+  readLocation.mockResolvedValue({ content });
+  const findLine = vi.fn(() => 3);
+  const version = createHash("sha256").update(content).digest("hex");
+  const target = { session: "bravo", path: "docs/guide.md", column: 1 };
+  await act(async () => {
+    expect(
+      await result.current.canvas.openMarkdownLink(
+        target.path,
+        findLine,
+        new AbortController().signal,
+        vi.fn(),
+      ),
+    ).toBe(true);
+  });
+  expect(findLine).toHaveBeenCalledExactlyOnceWith(content);
+  expect(readLocation.mock.calls).toEqual([
+    [{ ...target, line: 1 }],
+    [{ ...target, line: 3, version }],
+  ]);
+  expect(result.current.current).toBe("docs/guide.md");
+  expect(preview()).toBe(content);
+  expect(result.current.canvas.fileLocation).toMatchObject({
+    line: 3,
+    column: 1,
+  });
+  expect(result.current.recentLocations).toContainEqual({
+    path: "docs/guide.md",
+    line: 3,
+    column: 1,
+    version,
+    kind: "viewed",
+  });
+});
+
+it.each([
+  {
+    failure: "ファイルを読めない",
+    attempts: 1,
+    message: "ファイルを読み込めませんでした",
+  },
+  {
+    failure: "テキストを開けない",
+    attempts: 1,
+    message: "ファイルを読み込めませんでした",
+  },
+  {
+    failure: "上限超過",
+    attempts: 1,
+    message: "見出しを解析できません",
+  },
+  {
+    failure: "見出しが存在しない",
+    attempts: 1,
+    message: "見出しが見つかりません",
+  },
+  {
+    failure: "照合時に版が変わった",
+    attempts: 2,
+    message: "位置を確認できませんでした",
+  },
+])(
+  "リンク先を開けないときは案内を表示し、元の原稿に留まる（$failure）",
+  async ({ failure, attempts, message }) => {
+    const { result, preview, readLocation, source } =
+      await openMarkdownSource();
+    if (failure === "ファイルを読めない")
+      readLocation.mockRejectedValueOnce(new Error("ENOENT"));
+    else if (failure !== "テキストを開けない")
+      readLocation.mockResolvedValueOnce({ content: "# ガイド\n\n## 準備\n" });
+    const findLine = vi
+      .fn()
+      .mockReturnValue(failure === "見出しが存在しない" ? undefined : 3);
+    if (failure === "上限超過")
+      findLine.mockImplementation(() => {
+        throw new RangeError();
+      });
+    const report = vi.fn();
+    await act(async () => {
+      expect(
+        await result.current.canvas.openMarkdownLink(
+          "docs/guide.md",
+          findLine,
+          new AbortController().signal,
+          report,
+        ),
+      ).toBe(false);
+    });
+    expect(readLocation).toHaveBeenCalledTimes(attempts);
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(message),
+    );
+    expect(result.current.current).toBe("docs/index.md");
+    expect(preview()).toBe(source);
+    expect(result.current.canvas.fileLocation).toBeUndefined();
+    expect(result.current.recentFiles).toEqual(["docs/index.md"]);
+    expect(result.current.recentLocations).toEqual([]);
+  },
+);
+
+it.each(["プレビューを閉じる", "原稿を編集する", "元のファイルを選び直す"])(
+  "見出しリンクの読み込み中に%sと元の原稿に留まる",
+  async (action) => {
+    const { result, preview, readLocation, source } =
+      await openMarkdownSource();
+    const reading = deferred<{ content: string }>();
+    readLocation.mockReturnValueOnce(reading.promise);
+    const controller = new AbortController();
+    const report = vi.fn();
+    const findLine = vi.fn(() => 2);
+    let opening: Promise<boolean> | undefined;
+    act(() => {
+      opening = result.current.canvas.openMarkdownLink(
+        "docs/guide.md",
+        findLine,
+        controller.signal,
+        report,
+      );
+    });
+    expect(readLocation).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      if (action === "プレビューを閉じる") controller.abort();
+      else if (action === "原稿を編集する")
+        result.current.canvas.dirty.current = true;
+      else result.current.openView(true, "docs/index.md");
+    });
+    await act(async () => reading.resolve({ content: "# ガイド\n## 準備\n" }));
+    await expect(opening).resolves.toBe(false);
+    expect(findLine).not.toHaveBeenCalled();
+    expect(readLocation).toHaveBeenCalledTimes(1);
+    const editingSource = action === "原稿を編集する";
+    const saveFirst = [expect.stringContaining("ファイルを保存してから")];
+    expect(report.mock.calls).toEqual(editingSource ? [saveFirst] : []);
+    expect(result.current.canvas.dirty.current).toBe(editingSource);
+    expect(result.current.current).toBe("docs/index.md");
+    expect(preview()).toBe(source);
+    expect(result.current.canvas.fileLocation).toBeUndefined();
+    expect(result.current.recentFiles).toEqual(["docs/index.md"]);
+  },
+);
+
+it.each([
+  "example.JPEG",
+  "file.class",
+  "recording.jfr",
+  "archive.jar",
+  "snapshot.sqlite3",
+])(
+  "専用ビューで開くファイルへのリンク（%s）は元の原稿に留まる",
+  async (path) => {
+    const { result, preview, readLocation, source } =
+      await openMarkdownSource();
+    readLocation.mockResolvedValue({ content: "UTF-8 の本文" });
+    const report = vi.fn();
+    await act(async () => {
+      expect(
+        await result.current.canvas.openMarkdownLink(
+          path,
+          undefined,
+          new AbortController().signal,
+          report,
+        ),
+      ).toBe(false);
+    });
+    expect(readLocation).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("テキストエディターで開けません"),
+    );
+    expect(result.current.current).toBe("docs/index.md");
+    expect(preview()).toBe(source);
+  },
+);
+
+it("リンク先を読み込む間に別の移動を要求すると、その移動だけを表示する", async () => {
+  const { result, preview, readLocation, source } = await openMarkdownSource();
+  const linkRead = deferred<{ content: string }>();
+  const laterRead = deferred<{ content: string }>();
+  readLocation
+    .mockReturnValueOnce(linkRead.promise)
+    .mockReturnValueOnce(laterRead.promise);
+  const report = vi.fn();
+  const findLine = vi.fn(() => 2);
+  let following: Promise<boolean> | undefined;
+  let opening: Promise<boolean> | undefined;
+  act(() => {
+    following = result.current.canvas.openMarkdownLink(
+      "docs/guide.md",
+      findLine,
+      new AbortController().signal,
+      report,
+    );
+    opening = result.current.openWorktreeLocation({
+      session: "bravo",
+      path: "docs/other.md",
+      line: 1,
+    });
+  });
+  await act(async () => linkRead.resolve({ content: "# ガイド\n## 準備\n" }));
+  await expect(following).resolves.toBe(false);
+  expect(findLine).not.toHaveBeenCalled();
+  expect(report).not.toHaveBeenCalled();
+  expect(preview()).toBe(source);
+  await act(async () => laterRead.resolve({ content: "# 別のガイド\n" }));
+  await expect(opening).resolves.toBe(true);
+  expect(result.current.current).toBe("docs/other.md");
+  expect(preview()).toBe("# 別のガイド\n");
+  expect(result.current.recentFiles).toEqual([
+    "docs/other.md",
+    "docs/index.md",
+  ]);
+});
+
+it("未保存または保存中の原稿があれば、リンク先を読まずに保存を案内する", async () => {
+  const { result, preview, readLocation, source, write } =
+    await openMarkdownSource();
+  const confirmChange = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const report = vi.fn();
+  const follow = () =>
+    result.current.canvas.openMarkdownLink(
+      "docs/guide.md",
+      undefined,
+      new AbortController().signal,
+      report,
+    );
+  result.current.canvas.dirty.current = true;
+  await act(async () => expect(await follow()).toBe(false));
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("ファイルを保存してから"),
+  );
+  expect(preview()).toBe(source);
+  expect(result.current.canvas.dirty.current).toBe(true);
+  const writing = deferred<void>();
+  write.mockReturnValueOnce(writing.promise);
+  let saving: Promise<void> | undefined;
+  act(() => {
+    saving = result.current.canvas.saveFile("保存中の原稿");
+    result.current.canvas.dirty.current = false;
+  });
+  report.mockClear();
+  await act(async () => expect(await follow()).toBe(false));
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("保存が完了してから"),
+  );
+  expect(readLocation).not.toHaveBeenCalled();
+  expect(confirmChange).not.toHaveBeenCalled();
+  await act(async () => {
+    writing.resolve();
+    await saving;
+  });
+  expect(result.current.current).toBe("docs/index.md");
+  expect(preview()).toBe("保存中の原稿");
+  expect(readLocation).not.toHaveBeenCalled();
+});
+
 it("FXML の保存版が変わっていたら再読み込みを案内し、元のエディターに留まる", async () => {
   const { result, preview } = await openTwoReviews();
   const invoke = window.grove.invoke;
