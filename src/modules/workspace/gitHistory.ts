@@ -1,8 +1,12 @@
 import { containingBranches } from "../git/containingBranches.ts";
+import { EditorFileTooLargeError } from "../git/validation.ts";
+import { historyFile, HistoryTextError } from "../git/diff.ts";
+import { selectionHistory } from "../git/selectionHistory.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
   gitRevisionFile,
   listGitRevisionRefs,
+  resolveCommit,
 } from "../git/revisionComparison.ts";
 import {
   commitHistoryChanges,
@@ -12,6 +16,60 @@ import {
   type CommitHistoryCursor,
 } from "../git/commitHistory.ts";
 import type { Store } from "../../store.ts";
+
+type SelectedLines = {
+  tip: string | null;
+  source: string;
+  start: number;
+  end: number;
+};
+
+async function selectedLineHistory(
+  cwd: string,
+  path: string,
+  { tip, source, start, end }: SelectedLines,
+  signal: AbortSignal,
+) {
+  const revision = await resolveCommit(cwd, tip ?? "HEAD", signal);
+  const file = await historyFile(cwd, revision, path, signal).catch(
+    (error: unknown) => {
+      if (
+        error instanceof EditorFileTooLargeError ||
+        error instanceof HistoryTextError
+      )
+        return null;
+      throw error;
+    },
+  );
+  if (!file || file.symlink) return { kind: "unsupported" } as const;
+  if (!file.exists) return { kind: "missing" } as const;
+  if (/\r(?!\n)/u.test(file.text)) return { kind: "unsupported" } as const;
+  // Git counts LF separators. Monaco normalizes CRLF and shows an extra empty row after a trailing LF.
+  const head = file.text.replaceAll("\r\n", "\n");
+  if (!head) return { kind: "empty" } as const;
+  if (source.replaceAll("\r\n", "\n") !== head)
+    return { kind: "choose", head, tip: revision } as const;
+  let lines = head.endsWith("\n") ? 0 : 1;
+  for (let index = 0; index < head.length; index++)
+    if (head.charCodeAt(index) === 10) lines++;
+  if (start < 1 || end < start || end > lines)
+    return { kind: "range" } as const;
+  try {
+    const result = await selectionHistory(
+      cwd,
+      revision,
+      path,
+      start,
+      end,
+      signal,
+    );
+    return { kind: "history" as const, ...result };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      return { kind: "timeout" } as const;
+    throw error;
+  }
+}
 
 export class GitHistoryReads {
   private readonly pending = new Map<
@@ -31,6 +89,15 @@ export class GitHistoryReads {
   }
 
   readonly api = {
+    gitSelectionHistory: (
+      session: string,
+      path: string,
+      selection: SelectedLines,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        selectedLineHistory(cwd, path, selection, signal),
+      ),
     gitCommitHistoryRefs: (session: string, request: string) =>
       this.read(session, request, listGitRevisionRefs),
     gitCommitHistory: (

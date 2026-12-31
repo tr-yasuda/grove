@@ -83,6 +83,114 @@ describe("Git のコミット履歴", () => {
     );
   }
 
+  it("行の追加や削除があれば同じ文の別の行に履歴を移さず、選び直した版を保つ", async () => {
+    const first = await commit("通常料金", "same\nold");
+    const tip = await commit("翌日料金", "same\nsame");
+    const session = await service.api.create(repo, "行を調べる");
+    const lookup = (
+      source: string,
+      start: number,
+      end: number,
+      revision: string | null = null,
+    ) =>
+      call(
+        "gitSelectionHistory",
+        session.id,
+        "rates.txt",
+        { tip: revision, source, start, end },
+        crypto.randomUUID(),
+      );
+    expect(await lookup("same\n", 1, 1)).toEqual({
+      kind: "choose",
+      head: "same\nsame\n",
+      tip,
+    });
+    expect(await lookup("header\nsame\nsame\n", 3, 3)).toEqual({
+      kind: "choose",
+      head: "same\nsame\n",
+      tip,
+    });
+    expect(await lookup("same\r\nsame\r\n", 1, 1)).toMatchObject({
+      kind: "history",
+      tip,
+      commits: [{ id: first }],
+    });
+    execFileSync(
+      "git",
+      [...testGitIdentity, "commit", "--allow-empty", "-qm", "後の変更"],
+      { cwd: session.cwd },
+    );
+    expect(await lookup("same\nsame\n", 2, 2, tip)).toMatchObject({
+      kind: "history",
+      tip,
+      commits: [{ id: tip }, { id: first }],
+    });
+    expect(await lookup("same\nsame\n", 2, 3, tip)).toEqual({ kind: "range" });
+    expect(await lookup("same\nsame\n", 2, 1, tip)).toEqual({ kind: "range" });
+    expect(() => lookup("same\nsame\n", 0, 1)).toThrow(/引数が不正/);
+  });
+
+  it.each([
+    ["NUL", Buffer.from([0])],
+    ["不正な UTF-8", Buffer.from([255])],
+    ["8 MiB 超", Buffer.alloc(8 * 1024 * 1024 + 1, 65)],
+  ] as const)(
+    "HEAD が %s なら編集中のテキストを代わりに使わず対象外と伝える",
+    async (_, bytes) => {
+      await writeFile(join(repo, "rates.txt"), bytes);
+      git("add", "rates.txt");
+      git(...testGitIdentity, "commit", "-qm", "料金表を用意");
+      const session = await service.api.create(repo, "料金表");
+      expect(
+        await call(
+          "gitSelectionHistory",
+          session.id,
+          "rates.txt",
+          { tip: null, source: "100", start: 1, end: 1 },
+          crypto.randomUUID(),
+        ),
+      ).toEqual({ kind: "unsupported" });
+    },
+  );
+  it("HEAD の空ファイルに行を書き始めても、選べない行を案内しない", async () => {
+    await writeFile(join(repo, "rates.txt"), "");
+    git("add", "rates.txt");
+    git(...testGitIdentity, "commit", "-qm", "料金表を用意");
+    const session = await service.api.create(repo, "空の料金表");
+    for (const source of ["", "100"])
+      expect(
+        await call(
+          "gitSelectionHistory",
+          session.id,
+          "rates.txt",
+          { tip: null, source, start: 1, end: 1 },
+          crypto.randomUUID(),
+        ),
+      ).toEqual({ kind: "empty" });
+  });
+  it("コミット前の新規ファイルと Git が行として扱えない単独 CR を区別する", async () => {
+    await commit("料金", "old\rvalue");
+    const session = await service.api.create(repo, "料金の行を確認する");
+    const selection = { tip: null, source: "old\rvalue\n", start: 1, end: 1 };
+    expect(
+      await call(
+        "gitSelectionHistory",
+        session.id,
+        "rates.txt",
+        selection,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "unsupported" });
+    expect(
+      await call(
+        "gitSelectionHistory",
+        session.id,
+        "new.txt",
+        selection,
+        crypto.randomUUID(),
+      ),
+    ).toEqual({ kind: "missing" });
+  });
   it("履歴順と著者日時が前後しても期間とほかの条件のすべてで絞り込む", async () => {
     const first = await commit(
       "料金の調査開始",
