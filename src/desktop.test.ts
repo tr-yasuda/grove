@@ -2,7 +2,7 @@ import { errorWithMessage } from "../test/errorWithMessage.ts";
 import { deferred } from "../test/deferred.ts";
 import { testGitIdentity } from "../test/fixtures/gitIdentity.ts";
 import { execFileSync } from "node:child_process";
-import type { EventEmitter } from "node:events";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ const desktop = vi.hoisted(() => ({
         ) => void,
       ) => void
     >(),
+  notice: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
   choose: vi.fn<() => number>(),
   handle: vi.fn(),
   exit: vi.fn(),
@@ -59,12 +60,20 @@ vi.mock("electron", async () => {
   });
   return {
     app,
+    session: {
+      fromPartition: () => ({
+        setPermissionCheckHandler: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        webRequest: { onBeforeRequest: vi.fn() },
+      }),
+    },
     screen: Object.assign(new EventEmitter(), {
       getPrimaryDisplay: () => display,
       getAllDisplays: () => [display],
     }),
     ipcMain: { handle: desktop.handle },
     dialog: {
+      showMessageBox: desktop.notice,
       showMessageBoxSync: desktop.choose,
       showErrorBox: desktop.startupError,
       showOpenDialog: desktop.openDialog,
@@ -85,11 +94,11 @@ vi.mock("electron", async () => {
       maximize = desktop.maximize;
       private destroyed = false;
       webContents = Object.assign(new EventEmitter(), {
-        session: {
+        session: Object.assign(new EventEmitter(), {
           setPermissionRequestHandler: desktop.permissionRequest,
           setPermissionCheckHandler: desktop.permissionCheck,
           flushStorageData: desktop.flush,
-        },
+        }),
         setWindowOpenHandler: vi.fn(),
         send: desktop.send,
       });
@@ -807,5 +816,48 @@ it("端末の要求は登録済みの作業ツリーに対応付け、棄却後�
   } finally {
     window.close();
     await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+  }
+});
+
+it("自分の画面で準備した PDF の保存が中断したときだけ再試行を案内する", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "grove-download-"));
+  desktop.userData.mockReturnValue(directory);
+  desktop.quit.mockClear();
+  desktop.notice.mockClear();
+  const window = await start();
+  try {
+    const source = window.webContents;
+    const session: EventEmitter = source.session;
+    function download(
+      state: string,
+      owner: unknown = source,
+      url = "blob:pdf",
+      type = "application/pdf",
+    ) {
+      const item = Object.assign(new EventEmitter(), {
+        getURL: () => url,
+        getMimeType: () => type,
+      });
+      session.emit("will-download", {}, item, owner);
+      item.emit("done", {}, state);
+    }
+    download("completed");
+    download("cancelled");
+    download("interrupted", {});
+    download("interrupted", source, "https://example.invalid/file.pdf");
+    download("interrupted", source, "blob:text", "text/plain");
+    expect(desktop.notice).not.toHaveBeenCalled();
+    download("interrupted");
+    expect(desktop.notice).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "PDF を保存できませんでした。",
+        detail: expect.stringContaining("保存先"),
+      }),
+    );
+  } finally {
+    window.close();
+    await vi.waitFor(() => expect(desktop.quit).toHaveBeenCalledOnce());
+    rmSync(directory, { recursive: true, force: true });
   }
 });
