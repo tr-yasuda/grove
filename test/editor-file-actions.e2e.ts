@@ -270,6 +270,10 @@ try {
     name: "Code pattern search",
     exact: true,
   });
+  const selectionHistory = english.getByRole("button", {
+    name: "Git history for selection",
+    exact: true,
+  });
   const englishBookmark = english.getByRole("button", {
     name: "Bookmark current line",
     exact: true,
@@ -318,6 +322,11 @@ try {
         .boundingBox())!.width > 20,
     );
     await english.keyboard.press("Tab");
+    await english.keyboard.press("Tab");
+    await assertFocused(selectionHistory);
+    await assertWithin(selectionHistory, englishStrip);
+    if (screenshots && viewport.width === 420)
+      await english.screenshot({ path: `${screenshots}-selection.png` });
     await english.keyboard.press("Tab");
     await assertFocused(englishBookmark);
     await assertWithin(englishBookmark, englishStrip);

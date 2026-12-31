@@ -911,6 +911,12 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     cancelCherryPick: [sessionId, "invalid preview token"],
     applyCherryPick: [sessionId, "invalid preview token"],
     gitRevisionRefs: [],
+    gitSelectionHistory: [
+      sessionId,
+      "../file",
+      { tip: null, source: "a", start: 1, end: 1 },
+      sessionId,
+    ],
     gitCommitHistoryRefs: [sessionId, "invalid"],
     gitCommitHistory: [sessionId, "HEAD", "../file", sessionId],
     gitCommitHistorySearch: [
@@ -1030,6 +1036,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     indentation: invalidPath,
     previewCherryPick: "ブランチ、タグ、またはコミット ID を指定してください。",
     gitRevisionFile: invalidPath,
+    gitSelectionHistory: invalidPath,
     gitCommitHistory: invalidPath,
     gitCommitHistoryFile: invalidPath,
     gitCommitHistoryChanges: invalidRevision,
