@@ -64,6 +64,7 @@ import {
   AccountTree,
   TableOfContents,
   NumberedList,
+  BulletedList,
   TableIcon,
   Bookmark,
   ChevronDown,
@@ -176,6 +177,7 @@ let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
 const MarkdownContents = lazy(() => import("./MarkdownContentsDialog.tsx"));
 const MarkdownList = lazy(() => import("./MarkdownListDialog.tsx"));
+const listFormatTitle = tr("Markdown のリスト形式", "Markdown list format");
 const listTitle = tr("Markdown のリスト番号", "Markdown list numbering");
 const contentsTitle = tr("Markdown の目次", "Markdown table of contents");
 const markdownActions = [
@@ -184,6 +186,13 @@ const markdownActions = [
     title: contentsTitle,
     Icon: TableOfContents,
     terms: "Markdown の目次 Markdown table of contents TOC",
+  },
+  {
+    kind: "listFormat",
+    title: listFormatTitle,
+    Icon: BulletedList,
+    terms:
+      "Markdown のリスト形式 箇条書き 番号付きリスト チェックリスト Markdown list format bullet ordered numbered checklist task",
   },
   {
     kind: "list",
@@ -458,11 +467,11 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const [documentAction, setDocumentAction] = useState<{
-    kind: "contents" | "list";
+    kind: (typeof markdownActions)[number]["kind"];
     source: MarkdownEditSource;
   }>();
   const DocumentDialog =
-    documentAction?.kind === "list" ? MarkdownList : MarkdownContents;
+    documentAction?.kind === "contents" ? MarkdownContents : MarkdownList;
   const [markdownTable, setMarkdownTable] = useState<TableSource>();
   const mixedOrCr = endings === "mixed" || endings === "CR";
   const tools = useInspection(
@@ -1280,6 +1289,45 @@ export function FileEditor(props: FileEditorProps) {
     editing,
     props.projectFiles,
   );
+  const listFormatAvailable = canEditMarkdown && /\.(md|markdown)$/i.test(path);
+  const openListFormat = useCallback(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    const selections = pane?.getSelections();
+    if (
+      !listFormatAvailable ||
+      !pane ||
+      !model ||
+      !selections?.length ||
+      pane.inComposition ||
+      pane.getDomNode()?.closest("[data-editor-composing]")
+    )
+      return;
+    setDocumentAction({
+      kind: "listFormat",
+      source: {
+        path,
+        session: props.session,
+        model,
+        line: selections[0].positionLineNumber,
+        version: model.getVersionId(),
+        text: model.getValue(),
+        listSelection: selections.length === 1 ? selections[0] : "multiple",
+      },
+    });
+  }, [listFormatAvailable, path, props.session]);
+  useLayoutEffect(() => {
+    if (!listFormatAvailable) return;
+    const action = editing.current?.addAction({
+      id: "grove.markdown.listFormat",
+      label: listFormatTitle,
+      contextMenuGroupId: "1_modification",
+      precondition: "!editorReadonly",
+      run: openListFormat,
+    });
+    return () => action?.dispose();
+  }, [listFormatAvailable, openListFormat]);
+
   const markdownFormat = useMarkdownFormat(
     props.session,
     path,
@@ -1877,12 +1925,13 @@ export function FileEditor(props: FileEditorProps) {
                           aria-haspopup="dialog"
                           title={title}
                           disabled={
-                            (kind === "list" && !!editMacros.indicator) ||
+                            (kind !== "contents" && !!editMacros.indicator) ||
                             busy ||
                             mixedOrCr ||
                             waitingForDraft
                           }
                           onClick={() => {
+                            if (kind === "listFormat") return openListFormat();
                             const pane = editing.current;
                             const model = pane?.getModel();
                             const position = pane?.getPosition();
@@ -2429,13 +2478,24 @@ export function FileEditor(props: FileEditorProps) {
         documentAction.source.session === props.session && (
           <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
             <DocumentDialog
-              title={documentAction.kind === "list" ? listTitle : contentsTitle}
+              title={
+                documentAction.kind === "listFormat"
+                  ? listFormatTitle
+                  : documentAction.kind === "list"
+                    ? listTitle
+                    : contentsTitle
+              }
               source={documentAction.source}
               editing={editing}
-              available={editable && !busy && !mixedOrCr && !waitingForDraft}
+              available={
+                documentAction.kind === "contents"
+                  ? editable && !busy && !mixedOrCr && !waitingForDraft
+                  : listFormatAvailable
+              }
               close={() => {
-                setDocumentAction(undefined);
-                requestAnimationFrame(() => editing.current?.focus());
+                flushSync(() => setDocumentAction(undefined));
+                if (editing.current?.getModel() === documentAction.source.model)
+                  editing.current.focus();
               }}
             />
           </Suspense>

@@ -22,7 +22,7 @@ function isOrderedList(
   );
 }
 
-function listItemRows(
+export function listItemRows(
   list: Tokens.List,
   source: string,
   listOffset: number,
@@ -62,11 +62,12 @@ function indentationColumn(whitespace: string, initialColumn = 0) {
   return column;
 }
 
-function renumberItem(before: string, number: number) {
-  const marker = orderedMarker.exec(before);
-  if (!marker) throw Error("position");
-  const previousMarker = marker[0];
-  const updatedMarker = `${marker[1]}${number}${marker[3]}`;
+export function replaceListMarker(
+  before: string,
+  previousMarker: string,
+  updatedMarker: string,
+  contentPrefix = "",
+) {
   const suffix = before.slice(previousMarker.length);
   const separator = /^[ \t]*/.exec(suffix)?.[0] ?? "";
   const separatorWidth =
@@ -81,13 +82,13 @@ function renumberItem(before: string, number: number) {
   const gap =
     newWidth === separatorWidth ? separator : " ".repeat(separatorWidth);
   return {
-    after: updatedMarker + gap + suffix.slice(separator.length),
+    after: updatedMarker + gap + contentPrefix + suffix.slice(separator.length),
     previousIndent: previousMarker.length + padding,
     updatedIndent: updatedMarker.length + padding,
   };
 }
 
-function reindentContinuation(line: string, from: number, to: number) {
+export function reindentContinuation(line: string, from: number, to: number) {
   const leadingSpace = /^[ \t]*/.exec(line)?.[0] ?? "";
   const indentation = indentationColumn(leadingSpace);
   if (leadingSpace.length === line.length && indentation <= from)
@@ -143,9 +144,12 @@ export function markdownListPlan(
   for (const [index, row] of rows.entries()) {
     const before = lines[row.line - 1];
     const number = style === "repeat" ? start : start + index;
-    const { after, previousIndent, updatedIndent } = renumberItem(
+    const marker = orderedMarker.exec(before);
+    if (!marker) throw Error("position");
+    const { after, previousIndent, updatedIndent } = replaceListMarker(
       before,
-      number,
+      marker[0],
+      `${marker[1]}${number}${marker[3]}`,
     );
     items.push({ line: row.line, before, after });
     if (previousIndent === updatedIndent) continue;
