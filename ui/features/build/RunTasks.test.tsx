@@ -848,12 +848,14 @@ it("IME の変換を実行確認にせず、確認エラーから入力した Gr
   expect((await screen.findByRole("alert")).textContent).toMatch(
     /履歴で実行状況/u,
   );
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith(
+      "cancelGradleConfirmation",
+      props.id,
+      "checked",
+    );
+  });
   expect(done).not.toHaveBeenCalled();
-  expect(invoke).toHaveBeenCalledWith(
-    "cancelGradleConfirmation",
-    props.id,
-    "checked",
-  );
 
   fireEvent.click(disclosure);
   fireEvent.click(disclosure);
