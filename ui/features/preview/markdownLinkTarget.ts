@@ -3,6 +3,22 @@ import { decodeHTMLStrict } from "entities";
 const uriScheme = /^[a-z][a-z\d+.-]*:/i;
 const controlCharacter = /\p{Cc}/u;
 
+function isAbsoluteReferencePart(part: string): boolean {
+  return part.startsWith("/") || uriScheme.test(part.trimStart());
+}
+
+export function isAbsoluteMarkdownLinkReference(href: string): boolean {
+  const destination = decodeHTMLStrict(href);
+  if (destination.startsWith("/")) return true;
+  const [firstPart] = destination.split(/[/?#]/, 1);
+  if (isAbsoluteReferencePart(firstPart)) return true;
+  try {
+    return isAbsoluteReferencePart(decodeURIComponent(firstPart));
+  } catch {
+    return false;
+  }
+}
+
 export function markdownLinkTarget(
   currentPath: string,
   href: string,
@@ -20,7 +36,7 @@ export function markdownLinkTarget(
     const relativeParts = reference.split("/").map(decodeURIComponent);
     const lastPart = relativeParts.at(-1);
     if (
-      uriScheme.test(relativeParts[0].trimStart()) ||
+      isAbsoluteReferencePart(relativeParts[0]) ||
       lastPart === "." ||
       lastPart === ".."
     )

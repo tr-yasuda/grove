@@ -5,6 +5,7 @@ import { useMarkdownFormat } from "./useMarkdownFormat.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { MarkdownExport } from "./MarkdownExport.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
+import { registerMarkdownLinkCompletion } from "./markdownLinkCompletion.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
 import type { NodeRunState } from "../../../src/modules/nodeRun/contract.ts";
@@ -1073,6 +1074,32 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft,
     editing,
   );
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    if (
+      !pane ||
+      !model ||
+      !editable ||
+      checkingDraft ||
+      !/\.(md|markdown)$/i.test(path)
+    )
+      return;
+    return registerMarkdownLinkCompletion(
+      pane,
+      model,
+      props.session,
+      path,
+      props.projectFiles ?? [],
+    );
+  }, [
+    path,
+    props.session,
+    props.projectFiles,
+    props.projectRevision,
+    editable,
+    checkingDraft,
+  ]);
   useLayoutEffect(() => {
     const model = editing.current?.getModel();
     if (!model || (lang !== "typescript" && lang !== "javascript")) return;
