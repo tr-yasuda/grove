@@ -24,6 +24,21 @@ it("ワーカーは適用できる行と対象外を区別して返す", async (
       data: { text: "文章", line: 1, style: "sequential" },
     });
     expect(worker.postMessage).toHaveBeenLastCalledWith({ issue: "position" });
+    worker.onmessage?.({
+      data: { text: "一\n二", line: 1, last: 2, format: "task" },
+    });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      plan: {
+        items: [
+          { line: 1, before: "一", after: "- [ ] 一" },
+          { line: 2, before: "二", after: "- [ ] 二" },
+        ],
+      },
+    });
+    worker.onmessage?.({
+      data: { text: "一\n二", line: 1, last: 1, format: "ordered" },
+    });
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ issue: "structure" });
     const table = [
       "a|".repeat(101),
       "-|".repeat(101),

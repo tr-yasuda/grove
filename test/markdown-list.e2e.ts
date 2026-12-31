@@ -104,12 +104,11 @@ void test("手順の番号を振り直して子項目を保ち、一度の Undo 
               );
             await editor.locator(".view-line").first().click();
             await page.keyboard.press("Control+Home");
-            await page
-              .getByRole("button", {
-                name: label("このファイルの操作", "Actions for this file"),
-                exact: true,
-              })
-              .click();
+            const fileActions = page.getByRole("button", {
+              name: label("このファイルの操作", "Actions for this file"),
+              exact: true,
+            });
+            await fileActions.click();
             await page
               .getByRole("searchbox", {
                 name: label("ファイルの操作を検索", "Search file actions"),
@@ -154,6 +153,99 @@ void test("手順の番号を振り直して子項目を保ち、一度の Undo 
               await readFile(join(session.cwd, file), "utf8"),
               original,
             );
+            assert.deepEqual(remoteRequests, []);
+            const formatTitle = label(
+              "Markdown のリスト形式",
+              "Markdown list format",
+            );
+            const formatDialog = page.getByRole("dialog", {
+              name: formatTitle,
+            });
+            const applyFormat = formatDialog.getByRole("button", {
+              name: label("反映", "Apply"),
+              exact: true,
+            });
+            await page.keyboard.press("Control+a");
+            await page.keyboard.insertText("準備\n実行\n確認");
+            await page.keyboard.press("Control+a");
+            await page.keyboard.press("Shift+F10");
+            await page
+              .getByRole("menuitem", { name: new RegExp(formatTitle) })
+              .click({ delay: 120 });
+            await formatDialog.getByText("- 実行", { exact: true }).waitFor();
+            await formatDialog
+              .getByRole("radio", {
+                name: label("チェックリスト", "Checklist"),
+              })
+              .check();
+            await formatDialog
+              .getByText("- [ ] 実行", { exact: true })
+              .waitFor();
+            if (screenshots)
+              await page.screenshot({
+                path: screenshots + "-" + locale + "-tasks.png",
+              });
+            await applyFormat.click();
+            await focusEditor();
+            await editor
+              .locator(".view-line")
+              .filter({ hasText: /-\s+\[\s\]\s+確認/ })
+              .waitFor();
+            await page
+              .getByRole("searchbox", {
+                name: label("ファイルの操作を検索", "Search file actions"),
+              })
+              .fill("");
+            await page
+              .getByRole("button", {
+                name: label("プレビュー", "Preview"),
+                exact: true,
+              })
+              .click();
+            const preview = page.locator(".document-preview");
+            const checks = preview.getByRole("img", {
+              name: label("未完了", "Incomplete"),
+            });
+            await checks.nth(2).waitFor();
+            assert.equal(await checks.count(), 3);
+            await fileActions.click();
+            await page
+              .getByRole("searchbox", {
+                name: label("ファイルの操作を検索", "Search file actions"),
+              })
+              .waitFor({ state: "hidden" });
+            if (screenshots)
+              await page.screenshot({
+                path: screenshots + "-" + locale + "-preview.png",
+              });
+            await editor.locator(".view-line").first().click();
+            await page.keyboard.press("Control+a");
+            await page.keyboard.press("Shift+F10");
+            await page
+              .getByRole("menuitem", { name: new RegExp(formatTitle) })
+              .click({ delay: 120 });
+            await formatDialog
+              .getByRole("radio", {
+                name: label("番号付きリスト", "Numbered list"),
+                exact: true,
+              })
+              .check();
+            await formatDialog
+              .getByText("2. [ ] 実行", { exact: true })
+              .waitFor();
+            await applyFormat.press("Enter");
+            await focusEditor();
+            assert.equal(
+              await copyEditorText(page),
+              "1. [ ] 準備\n2. [ ] 実行\n3. [ ] 確認",
+            );
+            await page.keyboard.press("Control+z");
+            assert.equal(
+              await copyEditorText(page),
+              "- [ ] 準備\n- [ ] 実行\n- [ ] 確認",
+            );
+            await page.keyboard.press("Control+z");
+            assert.equal(await copyEditorText(page), "準備\n実行\n確認");
             assert.deepEqual(remoteRequests, []);
             assert.deepEqual(pageErrors, []);
           } catch (error) {

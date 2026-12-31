@@ -6,7 +6,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { editor } from "monaco-editor/editor/editor.api.js";
+import { editor, Selection } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import MarkdownListDialog from "./MarkdownListDialog.tsx";
@@ -32,11 +32,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function open(text = "9. A\r\n9. B\r\n   - C", line = 1) {
+function open(
+  text = "9. A\r\n9. B\r\n   - C",
+  line = 1,
+  listSelection?: Selection | "multiple",
+) {
   const model = editor.createModel(text, "markdown");
   const host = document.createElement("div");
   document.body.append(host);
   const pane = editor.create(host, { model, minimap: { enabled: false } });
+  if (listSelection && listSelection !== "multiple")
+    pane.setSelection(listSelection);
   const close = vi.fn();
   render(
     <MarkdownListDialog
@@ -50,6 +56,7 @@ function open(text = "9. A\r\n9. B\r\n   - C", line = 1) {
         session: "test",
         path: "guide.md",
         line,
+        listSelection,
         text,
       }}
     />,
@@ -88,6 +95,7 @@ afterEach(() => {
 const apply = () => screen.getByRole("button", { name: "反映" });
 function finish() {
   const task = parser.tasks.at(-1)!;
+  if ("format" in task.request) throw Error("番号の指定がありません");
   const { text, line, style, start } = task.request;
   act(() => task.reply({ plan: markdownListPlan(text, line, style, start) }));
 }
@@ -101,13 +109,18 @@ it("桁が増えると子項目も字下げし、改行と行末の空白を保�
   await model.undo();
   expect(model.getValue()).toBe(original);
 });
-it.each(["本文", "版", "カーソル", "モデル"])(
+it.each(["本文", "版", "カーソル", "モデル", "IME の変換状態"])(
   "%s が変わった後はプレビューを適用しない",
   (kind) => {
     const { pane, model, close } = open();
     finish();
     const original = model.getValue();
     if (kind === "カーソル") pane.setPosition({ lineNumber: 2, column: 1 });
+    else if (kind === "IME の変換状態")
+      Object.defineProperty(pane, "inComposition", {
+        value: true,
+        configurable: true,
+      });
     else if (kind === "モデル")
       pane.setModel(editor.createModel(original, "markdown"));
     else {
@@ -201,4 +214,53 @@ it("初期値の読み込み中は番号を入力できず、初期値が届く�
   finish();
   expect(start).toHaveProperty("readOnly", false);
   expect(start).toHaveProperty("value", "9");
+});
+
+it("逆向きの選択でも終端が次行の先頭ならその行は対象にしない", async () => {
+  const { model, pane } = open(
+    "一\r\n二\r\n\r\n三",
+    1,
+    new Selection(3, 1, 1, 1),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "チェックリスト" }));
+  const task = parser.tasks.at(-1)!;
+  expect(task.request).toMatchObject({ format: "task", line: 1, last: 2 });
+  act(() =>
+    task.reply({
+      plan: {
+        items: [
+          { line: 1, before: "一", after: "- [ ] 一" },
+          { line: 2, before: "二", after: "- [ ] 二" },
+        ],
+      },
+    }),
+  );
+  fireEvent.click(apply());
+  expect(model.getValue()).toBe("- [ ] 一\r\n- [ ] 二\r\n\r\n三");
+  expect(pane.getSelection()?.getPosition()).toMatchObject({
+    lineNumber: 1,
+    column: 1,
+  });
+  await model.undo();
+  expect(model.getValue()).toBe("一\r\n二\r\n\r\n三");
+});
+it("複数の選択を先頭の範囲だけに縮めない", () => {
+  open("一\n二", 1, "multiple");
+  expect(parser.tasks).toHaveLength(0);
+  expect(screen.getByRole("alert").textContent).toContain("1か所");
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByText("開始番号")).toBeNull();
+  expect(screen.queryByText(/行目のリスト/)).toBeNull();
+});
+it("同じ行の選択が変わったらプレビューを反映しない", () => {
+  const { pane, model } = open("項目", 1, new Selection(1, 1, 1, 3));
+  act(() =>
+    parser.tasks[0].reply({
+      plan: { items: [{ line: 1, before: "項目", after: "- 項目" }] },
+    }),
+  );
+  pane.setSelection(new Selection(1, 2, 1, 3));
+  fireEvent.click(apply());
+  expect(model.getValue()).toBe("項目");
+  expect(screen.getByRole("alert").textContent).toContain("開き直し");
 });
