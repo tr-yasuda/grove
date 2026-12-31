@@ -51,6 +51,15 @@ type PreviewSource = {
   reportError: (message: string) => void;
 };
 
+export function worktreePreviewKind(path: string) {
+  if (/\.(png|jpe?g|gif|webp|ico)$/i.test(path)) return "image";
+  if (/\.class$/i.test(path)) return "compiled";
+  if (/\.jar$/i.test(path)) return "javaArchive";
+  if (/\.jfr$/i.test(path)) return "jfr";
+  if (/\.(db|sqlite3?)$/i.test(path)) return "snapshot";
+  return "text";
+}
+
 export function usePreview({
   id,
   current,
@@ -107,20 +116,13 @@ export function usePreview({
       editable ? fileGeneration : [base, rev],
     ]);
   const key = keyAt(generation);
-  const isImage = editing && /\.(png|jpe?g|gif|webp|ico)$/i.test(current || "");
-  const compiled = editing && /\.class$/i.test(current || "");
-  const isJavaArchive = editing && /\.jar$/i.test(current || "");
-  const isJfr = editing && /\.jfr$/i.test(current || "");
-  const isSnapshot = editing && /\.(db|sqlite3?)$/i.test(current || "");
-  const isOrdinaryText =
-    !!id &&
-    !!current &&
-    editing &&
-    !isImage &&
-    !compiled &&
-    !isJavaArchive &&
-    !isJfr &&
-    !isSnapshot;
+  const kind = editing && current ? worktreePreviewKind(current) : undefined;
+  const isImage = kind === "image";
+  const compiled = kind === "compiled";
+  const isJavaArchive = kind === "javaArchive";
+  const isJfr = kind === "jfr";
+  const isSnapshot = kind === "snapshot";
+  const isOrdinaryText = !!id && kind === "text";
   function cancelReload() {
     reloadRequest.current++;
   }

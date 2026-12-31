@@ -131,3 +131,22 @@ it("文字参照で指定した見出しには移動でき、非表示の見出�
     );
   }
 });
+
+it("画像が取り除かれたリンクや空のリンクを飛ばして読めるリンクにフォーカスする", async () => {
+  const user = userEvent.setup();
+  render(
+    <Preview
+      sql={false}
+      text={"[![案内](badge.svg)](#節) [](#節) [**案内**](#節)\n\n# 節"}
+    />,
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("combobox", { name: "文字サイズ" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("link", { name: "案内" }),
+  );
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+});

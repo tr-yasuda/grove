@@ -4,7 +4,7 @@ import {
   readPreference,
   writePreference,
 } from "../../shared/preferenceStorage.ts";
-import { LiveMarkdown } from "./LiveMarkdown.tsx";
+import { LiveMarkdown, type OpenMarkdownLink } from "./LiveMarkdown.tsx";
 
 const MIN_SIDE_BY_SIDE_WIDTH_PX = 640;
 const PREFERENCE_KEY = "grove.editor.markdownLayout";
@@ -14,7 +14,12 @@ export function MarkdownEditorLayout({
   preview,
 }: {
   children: ReactNode;
-  preview?: { pane: editor.IStandaloneCodeEditor; model: editor.ITextModel };
+  preview?: {
+    pane: editor.IStandaloneCodeEditor;
+    model: editor.ITextModel;
+    path: string;
+    openMarkdownLink?: OpenMarkdownLink;
+  };
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [preferredDirection, setPreferredDirection] = useState(() =>
