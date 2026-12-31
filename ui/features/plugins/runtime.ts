@@ -1,4 +1,3 @@
-import { markdown } from "./bundled.ts";
 import type { Plugin, PluginInput } from "./sdk/manifest.ts";
 import { tr } from "../../shared/ja.ts";
 import type { Installed } from "./installation.ts";
@@ -38,7 +37,6 @@ export function execute(
       source: plugin.source,
       validate: false,
       input,
-      resultLimit: plugin === markdown ? input.document?.length : undefined,
     },
     signal,
     pluginFailure,

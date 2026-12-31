@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { marked, Renderer } from "marked";
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 
@@ -68,11 +68,18 @@ function renderMarkdown(text: string, content: HTMLDivElement): Fence[] {
   });
 }
 
-export function MarkdownPreview({ text }: { text: string }) {
+export function MarkdownPreview({
+  text,
+  stale = false,
+}: {
+  text: string;
+  stale?: boolean;
+}) {
   const content = useRef<HTMLDivElement>(null);
   const [fences, setFences] = useState<Fence[]>([]);
   const [openFence, setOpenFence] = useState<number>();
-  useEffect(() => {
+  if (stale && openFence !== undefined) setOpenFence(undefined);
+  useLayoutEffect(() => {
     const container = content.current!;
     try {
       setFences(renderMarkdown(text, container));
