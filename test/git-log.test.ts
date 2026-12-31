@@ -441,6 +441,52 @@ describe("Git のコミット履歴", () => {
       "セッションの作業内容\n",
     );
   });
+  it("削除済みの呼び出しを追加・削除行と出現数で探し、該当ファイルから親との差分を読む", async () => {
+    const root = await commit("初期設定", "rate(10)");
+    const edited = await commit("変更", "rate(20)");
+    await writeFile(join(repo, "other.txt"), "100\n");
+    git("add", "other.txt");
+    const removed = await commit("移行", "price(20)");
+    const tip = await commit("rate(", "price(30)");
+    const session = await service.api.create(repo, "以前の料金を確認");
+    const request = crypto.randomUUID();
+    const lines = { mode: "lines", text: "rate(" };
+    const criteria = { tip, path: null, query: "", author: "" };
+    const lookup = (code: unknown) =>
+      call(
+        "gitCommitHistorySearch",
+        session.id,
+        { ...criteria, code },
+        null,
+        request,
+      );
+    await expect(lookup(lines)).resolves.toMatchObject({
+      commits: [{ id: removed }, { id: edited }, { id: root }],
+      next: null,
+    });
+    await expect(lookup({ ...lines, mode: "count" })).resolves.toMatchObject({
+      commits: [{ id: removed }, { id: root }],
+    });
+    await expect(
+      call("gitCommitHistoryChanges", session.id, removed, request, lines),
+    ).resolves.toMatchObject({
+      before: edited,
+      after: removed,
+      matchingPaths: ["rates.txt"],
+      files: [{ path: "other.txt" }, { path: "rates.txt" }],
+    });
+    await expect(
+      call(
+        "gitCommitHistoryFile",
+        session.id,
+        edited,
+        removed,
+        "rates.txt",
+        "rates.txt",
+        request,
+      ),
+    ).resolves.toEqual({ before: "rate(20)\n", after: "price(20)\n" });
+  });
   it("参照が移動しても選んだコミットを実際の親と比較し、ルートは空のツリーと比較する", async () => {
     const root = await commit("最初の料金", "100");
     const release = await commit("料金を変更", "200");
@@ -577,6 +623,42 @@ describe("Git のコミット履歴", () => {
     ).resolves.toMatchObject({ commits: [{ id: second }], next: null });
   });
 
+  it("両先端を固定し、参照が動いても逆方向の固有コミットを同じ版で調べられる", async () => {
+    const base = await commit("共通の料金", "100");
+    git("switch", "-qc", "review");
+    const topic = await commit("提案", "200");
+    git("switch", "-q", "main");
+    const current = await commit("現在", "150");
+    const session = await service.api.create(repo, "比較");
+    const compare = (before: string, after: string, side: string) =>
+      call(
+        "gitExclusiveCommits",
+        session.id,
+        before,
+        after,
+        side,
+        null,
+        crypto.randomUUID(),
+      );
+    await expect(
+      compare("HEAD", "refs/heads/review", "after"),
+    ).resolves.toMatchObject({
+      before: current,
+      after: topic,
+      commits: [{ id: topic, subject: "提案" }],
+      next: null,
+    });
+    git("branch", "-f", "review", base);
+    await expect(compare(current, topic, "before")).resolves.toMatchObject({
+      before: current,
+      after: topic,
+      commits: [{ id: current, subject: "現在" }],
+    });
+    await expect(
+      compare("HEAD", "refs/heads/review", "after"),
+    ).resolves.toMatchObject({ after: base, commits: [] });
+  });
+
   it("マージの第一親を比較元にし、浅い境界では親がローカルにないと返す", async () => {
     const root = await commit("元の料金", "100");
     git("switch", "-qc", "topic");
@@ -628,6 +710,27 @@ describe("Git のコミット履歴", () => {
       root: false,
       files: [{ path: "rates.txt", status: "M" }],
     });
+
+    await expect(
+      service.api.gitLineAuthorChanges(
+        session.id,
+        merge,
+        topic,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({
+      before: topic,
+      after: merge,
+      files: [{ path: "memo.txt", status: "A" }],
+    });
+    await expect(
+      service.api.gitLineAuthorChanges(
+        session.id,
+        merge,
+        root,
+        crypto.randomUUID(),
+      ),
+    ).rejects.toThrow("親コミット");
 
     const shallowRepo = join(directory, "shallow");
     git(
@@ -767,7 +870,7 @@ describe("Git のコミット履歴", () => {
     await writeFile(
       join(bin, "git"),
       `#!/bin/sh
-if [ "$3" = log ]; then
+if [ "$3" = log ] || { [ "$3" = --shallow-file ] && [ "$5" = log ]; }; then
   "$GROVE_TEST_REAL_GIT" "$@" || exit 1
   printf "ok" > "$GROVE_TEST_LOG_READY" || exit 1
   ${finish.replace("{tip}", tip)}
@@ -806,6 +909,8 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
     ["直近の履歴", "サービスの終了"],
     ["履歴全体の検索", "同じセッションからの取り消し"],
     ["履歴全体の検索", "サービスの終了"],
+    ["コードの検索", "同じセッションからの取り消し"],
+    ["コードの検索", "サービスの終了"],
   ])(
     "%sでは別セッションの取り消しを無視し、%sで Git プロセスを止める",
     async (view, operation) => {
@@ -824,7 +929,7 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       await writeFile(
         join(bin, "git"),
         `#!/bin/sh
-if [ "$3" = log ]; then
+if [ "$3" = log ] || { [ "$3" = --shallow-file ] && [ "$5" = log ]; }; then
   # The disposable stand-in runs no Grove code and may be stopped mid-write.
   unset NODE_V8_COVERAGE
   exec "$GROVE_TEST_NODE" -e '
@@ -845,10 +950,18 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       try {
         const request = crypto.randomUUID();
         const read =
-          view === "履歴全体の検索"
+          view !== "直近の履歴"
             ? service.api.gitCommitHistorySearch(
                 session.id,
-                { tip, path: null, query: "料金", author: "" },
+                {
+                  tip,
+                  path: null,
+                  query: "料金",
+                  author: "",
+                  ...(view === "コードの検索" && {
+                    code: { mode: "lines" as const, text: "100" },
+                  }),
+                },
                 null,
                 request,
               )
@@ -877,6 +990,107 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       }
     },
   );
+  it("行ごとの変更者は空ファイルと未対応の本文を区別し、最終改行のない行も扱う", async () => {
+    await writeFile(join(repo, "empty.txt"), "");
+    await writeFile(join(repo, "binary.txt"), Buffer.from([0]));
+    await writeFile(join(repo, "old.txt"), "a\rb");
+    await writeFile(join(repo, "rates.txt"), "a\nb");
+    git("add", ".");
+    git(...testGitIdentity, "commit", "-qm", "最初の版");
+    const session = await service.api.create(repo, "行の種類");
+    const page = (file: string, source: string, line: number) =>
+      call(
+        "gitLineAuthors",
+        session.id,
+        file,
+        { tip: null, source, line },
+        crypto.randomUUID(),
+      );
+    expect(await page("empty.txt", "edited", 1)).toEqual({ kind: "empty" });
+    expect(await page("binary.txt", "edited", 1)).toEqual({
+      kind: "unsupported",
+    });
+    expect(await page("old.txt", "a\nb", 2)).toEqual({ kind: "unsupported" });
+    expect(await page("rates.txt", "a\nb", 2)).toMatchObject({
+      kind: "authors",
+      first: 1,
+      total: 2,
+      changed: false,
+      rows: [{ text: "a" }, { text: "b" }],
+    });
+  });
+  it("行ごとの変更者は固定した版から100行ずつ読み、編集で行がずれた場合は先頭を表示する", async () => {
+    const content = Array.from(
+      { length: 201 },
+      (_, index) => "rate " + (index + 1),
+    ).join("\n");
+    const tip = await commit("料金表", content);
+    const session = await service.api.create(repo, "料金の担当を調べる");
+    const lookup = (
+      line: number,
+      source: string | null,
+      revision: string | null = null,
+      path = "rates.txt",
+    ) =>
+      call(
+        "gitLineAuthors",
+        session.id,
+        path,
+        { line, source, tip: revision },
+        crypto.randomUUID(),
+      );
+    const initial = await lookup(
+      159,
+      content.replaceAll("\n", "\r\n") + "\r\n",
+    );
+    expect(initial).toMatchObject({
+      kind: "authors",
+      tip,
+      first: 101,
+      total: 201,
+      changed: false,
+    });
+    expect(initial).toHaveProperty("rows.length", 100);
+    expect(initial).toHaveProperty("rows.58", {
+      text: "rate 159",
+      origin: expect.objectContaining({
+        kind: "commit",
+        commit: tip,
+        line: 159,
+        path: "rates.txt",
+      }),
+    });
+    expect(await lookup(159, "draft\n" + content + "\n")).toMatchObject({
+      kind: "authors",
+      first: 1,
+      changed: true,
+    });
+    await writeFile(join(session.cwd, "rates.txt"), "edited\n");
+    execFileSync("git", [...testGitIdentity, "commit", "-qam", "料金を変更"], {
+      cwd: session.cwd,
+    });
+    expect(await lookup(201, null, tip)).toMatchObject({
+      kind: "authors",
+      first: 201,
+      total: 201,
+      changed: false,
+      rows: [{ text: "rate 201", origin: { line: 201, commit: tip } }],
+    });
+    expect(await lookup(202, null, tip)).toEqual({ kind: "range" });
+    expect(await lookup(1, null, tip, "missing.txt")).toEqual({
+      kind: "missing",
+    });
+    expect(await lookup(1, "edited\n")).toMatchObject({
+      kind: "authors",
+      total: 1,
+      rows: [{ text: "edited" }],
+    });
+    expect(() => lookup(0, null, tip)).toThrow(errorWithMessage("引数が不正"));
+    expect(() => lookup(1, null)).toThrow(errorWithMessage("引数が不正"));
+    expect(() => lookup(1, "draft", tip)).toThrow(
+      errorWithMessage("引数が不正"),
+    );
+  });
   it("直近150件を返し、それ以前にたどれるコミットがあれば知らせる", async () => {
     const root = await commit("最初の料金", "100");
     const tree = git("rev-parse", "HEAD^{tree}");

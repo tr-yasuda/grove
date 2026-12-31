@@ -1,12 +1,6 @@
+import { markdownBlocks } from "./markdownBlocks.ts";
 import { decodeHTMLStrict } from "entities";
-import {
-  marked,
-  Marked,
-  Parser,
-  TextRenderer,
-  type Token,
-  type Tokens,
-} from "marked";
+import { marked, Parser, TextRenderer, type Token, type Tokens } from "marked";
 
 type MarkdownHeading = {
   line: number;
@@ -64,30 +58,6 @@ export function headingSlugger(): (label: string) => string {
 
 function isHeading(token: Token): token is Tokens.Heading {
   return token.type === "heading";
-}
-
-function markdownBlocks(source: string) {
-  const offsets: number[] = [];
-  let topLevelTokens: Token[] | undefined;
-  let previousOffset = 0;
-  const markdown = new Marked({
-    extensions: [
-      {
-        name: "groveMarkdownBlockOffsets",
-        level: "block",
-        tokenizer(remaining, tokens) {
-          topLevelTokens ??= tokens;
-          if (tokens !== topLevelTokens) return;
-          // Marked may merge tokens or adjust raw text. Its remaining source gives the original offset.
-          if (tokens.length > offsets.length) offsets.push(previousOffset);
-          previousOffset = source.length - remaining.length;
-        },
-      },
-    ],
-  });
-  const tokens = markdown.lexer(source);
-  if (tokens.length > offsets.length) offsets.push(previousOffset);
-  return { tokens, offsets };
 }
 
 export function markdownHeadings(text: string): {

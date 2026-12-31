@@ -2,6 +2,7 @@
 export {
   MdExtension as PluginsIcon,
   MdToc as TableOfContents,
+  MdTableChart as TableIcon,
   MdOutlineDashboard as PanelsTopLeft,
   MdOutlineFolderOpen as FolderOpen,
   MdAltRoute as GitBranch,

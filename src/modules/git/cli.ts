@@ -2,6 +2,7 @@ import { settleTogether } from "./settle.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execFile, spawn } from "node:child_process";
+import { devNull } from "node:os";
 import { promisify } from "node:util";
 import { utf8 } from "./validation.ts";
 import { runCommitProcess } from "./commitProcess.ts";
@@ -34,6 +35,7 @@ export async function git(
   signal?: AbortSignal,
   localOnly = false,
   launcher?: string,
+  ignoreGrafts = false,
 ) {
   signal?.throwIfAborted();
   const gitArguments = ["--literal-pathspecs", ...args];
@@ -46,9 +48,11 @@ export async function git(
       input,
       GIT_TIMEOUT_MS,
     );
+  const env = gitEnvironment(index, localOnly);
+  if (ignoreGrafts) env.GIT_GRAFT_FILE = devNull;
   const request = exec("git", gitArguments, {
     cwd,
-    env: gitEnvironment(index, localOnly),
+    env,
     encoding: "buffer",
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_TIMEOUT_MS,
@@ -98,12 +102,16 @@ function outputText(stdout: Buffer) {
   return utf8(stdout).replace(/\n$/, "");
 }
 
-type LocalGitRead = { input?: string; signal?: AbortSignal };
+type LocalGitRead = {
+  input?: string;
+  signal?: AbortSignal;
+  ignoreGrafts?: boolean;
+};
 
 export function gitReadLocal(
   cwd: string,
   args: string[],
-  { input, signal }: LocalGitRead = {},
+  { input, signal, ignoreGrafts }: LocalGitRead = {},
 ) {
   return git(
     cwd,
@@ -112,6 +120,8 @@ export function gitReadLocal(
     input,
     signal,
     true,
+    undefined,
+    ignoreGrafts,
   );
 }
 
@@ -127,20 +137,23 @@ export async function gitReadLocalRecords(
   cwd: string,
   args: string[],
   fieldCount: number,
-  consume: (fields: string[], bytes: number) => boolean,
+  consume: (fields: string[], bytes: number) => boolean | Promise<boolean>,
   signal: AbortSignal,
+  { ignoreGrafts = false }: { ignoreGrafts?: boolean } = {},
 ) {
   const lifetime = AbortSignal.any([
     signal,
     AbortSignal.timeout(GIT_TIMEOUT_MS),
   ]);
   lifetime.throwIfAborted();
+  const env = gitEnvironment(undefined, true);
+  if (ignoreGrafts) env.GIT_GRAFT_FILE = devNull;
   const child = spawn(
     "git",
     ["--literal-pathspecs", "--no-replace-objects", ...args],
     {
       cwd,
-      env: gitEnvironment(undefined, true),
+      env,
       stdio: ["ignore", "pipe", "ignore"],
       signal: lifetime,
       killSignal: "SIGKILL",
@@ -185,7 +198,8 @@ export async function gitReadLocalRecords(
         fieldChunks = [];
         offset = delimiter + 1;
         if (fields.length < fieldCount) continue;
-        if (consume(fields, recordBytes)) {
+        const stop = consume(fields, recordBytes);
+        if (typeof stop === "boolean" ? stop : await stop) {
           stopped = true;
           child.kill("SIGKILL");
           break read;

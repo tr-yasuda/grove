@@ -1,3 +1,4 @@
+import { authorPage, type AuthorPageRequest } from "./gitAuthorPage.ts";
 import { EditorFileTooLargeError } from "../git/validation.ts";
 import { historyFile, HistoryTextError } from "../git/diff.ts";
 import { selectionHistory } from "../git/selectionHistory.ts";
@@ -9,6 +10,7 @@ import {
 } from "../git/revisionComparison.ts";
 import {
   commitHistoryChanges,
+  exclusiveCommits,
   listCommitHistory,
   searchCommitHistory,
   type CommitHistorySearch,
@@ -88,6 +90,24 @@ export class GitHistoryReads {
   }
 
   readonly api = {
+    gitLineAuthorChanges: (
+      session: string,
+      commit: string,
+      parent: string,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        commitHistoryChanges(cwd, commit, signal, { lineParent: parent }),
+      ),
+    gitLineAuthors: (
+      session: string,
+      path: string,
+      selection: AuthorPageRequest,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        authorPage(cwd, path, selection, signal),
+      ),
     gitSelectionHistory: (
       session: string,
       path: string,
@@ -108,6 +128,17 @@ export class GitHistoryReads {
       this.read(session, request, (cwd, signal) =>
         listCommitHistory(cwd, selection, path, signal),
       ),
+    gitExclusiveCommits: (
+      session: string,
+      before: string,
+      after: string,
+      side: "before" | "after",
+      cursor: CommitHistoryCursor | null,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        exclusiveCommits(cwd, before, after, side, cursor, signal),
+      ),
     gitCommitHistorySearch: (
       session: string,
       criteria: CommitHistorySearch,
@@ -121,9 +152,10 @@ export class GitHistoryReads {
       session: string,
       commit: string,
       request: string,
+      code?: CommitHistorySearch["code"],
     ) =>
       this.read(session, request, (cwd, signal) =>
-        commitHistoryChanges(cwd, commit, signal),
+        commitHistoryChanges(cwd, commit, signal, code),
       ),
     gitCommitHistoryFile: (
       session: string,

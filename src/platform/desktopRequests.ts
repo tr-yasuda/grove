@@ -155,6 +155,23 @@ const htmlRegistrationQuery = z
   .refine(({ path }) => /\.html?$/i.test(path));
 const gitRevision = z.string().transform(revision);
 const gitRevisionChoice = z.string().transform(validateGitRevisionChoice);
+const historyCode = z.strictObject({
+  mode: z.enum(["lines", "count"]),
+  text: z
+    .string()
+    .min(1)
+    .max(256)
+    .refine(
+      (value) => !/[\r\n\p{Surrogate}]/u.test(value) && !value.includes("\0"),
+    ),
+});
+const historyCursor = z
+  .strictObject({
+    position: z.int().positive(),
+    boundary: gitRevision,
+    prefix: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .nullable();
 const commitHistoryDate = z.union([z.iso.date(), z.literal("")]);
 const sessionRequest = z.tuple([sessionId]);
 const symbolConfigVersions = z
@@ -1074,6 +1091,29 @@ const requestSchemas = {
   cancelCherryPick: z.tuple([sessionId, z.uuid()]),
   applyCherryPick: z.tuple([sessionId, z.uuid()]),
   gitRevisionRefs: sessionRequest,
+  gitLineAuthorChanges: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    z.uuid(),
+  ]),
+  gitLineAuthors: z.tuple([
+    sessionId,
+    checkoutPath,
+    z.union([
+      z.strictObject({
+        tip: z.null(),
+        source: z.string().max(8 * 1024 * 1024),
+        line: z.int().positive(),
+      }),
+      z.strictObject({
+        tip: gitRevision,
+        source: z.null(),
+        line: z.int().positive(),
+      }),
+    ]),
+    z.uuid(),
+  ]),
   gitSelectionHistory: z.tuple([
     sessionId,
     checkoutPath,
@@ -1092,42 +1132,53 @@ const requestSchemas = {
     checkoutPath.nullable(),
     z.uuid(),
   ]),
-  gitCommitHistorySearch: z.tuple([
+  gitExclusiveCommits: z.tuple([
     sessionId,
-    z.strictObject({
-      tip: gitRevision,
-      path: checkoutPath.nullable(),
-      query: z.string(),
-      author: z.string(),
-      dates: z
-        .strictObject({
-          from: commitHistoryDate,
-          through: commitHistoryDate,
-          timeZone: z.string().refine((timeZone) => {
-            try {
-              new Intl.DateTimeFormat("sv-SE", { timeZone });
-              return true;
-            } catch {
-              return false;
-            }
-          }),
-        })
-        .refine(
-          ({ from, through }) =>
-            Boolean(from || through) && (!from || !through || from <= through),
-        )
-        .optional(),
-    }),
-    z
-      .strictObject({
-        position: z.int().positive(),
-        boundary: gitRevision,
-        prefix: z.string().regex(/^[a-f0-9]{64}$/),
-      })
-      .nullable(),
+    gitRevisionChoice,
+    gitRevisionChoice,
+    z.enum(["before", "after"]),
+    historyCursor,
     z.uuid(),
   ]),
-  gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
+  gitCommitHistorySearch: z.tuple([
+    sessionId,
+    z
+      .strictObject({
+        tip: gitRevision,
+        path: checkoutPath.nullable(),
+        query: z.string(),
+        author: z.string(),
+        code: historyCode.optional(),
+        dates: z
+          .strictObject({
+            from: commitHistoryDate,
+            through: commitHistoryDate,
+            timeZone: z.string().refine((timeZone) => {
+              try {
+                new Intl.DateTimeFormat("sv-SE", { timeZone });
+                return true;
+              } catch {
+                return false;
+              }
+            }),
+          })
+          .refine(
+            ({ from, through }) =>
+              Boolean(from || through) &&
+              (!from || !through || from <= through),
+          )
+          .optional(),
+      })
+      .refine(({ path, code }) => !code || path === null),
+    historyCursor,
+    z.uuid(),
+  ]),
+  gitCommitHistoryChanges: z.tuple([
+    sessionId,
+    gitRevision,
+    z.uuid(),
+    historyCode.optional(),
+  ]),
   gitCommitHistoryFile: z.tuple([
     sessionId,
     gitRevision,

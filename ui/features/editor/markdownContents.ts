@@ -1,3 +1,4 @@
+import { markdownMetadataEnd } from "../preview/markdownBlocks.ts";
 import { markdownHeadings } from "../preview/markdownHeadings.ts";
 
 const marker = "<!-- TOC -->";
@@ -7,17 +8,7 @@ export function contentsPlan(text: string, line: number) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(eol);
   const { headings, markers, boundaries } = markdownHeadings(text);
-  // A leading YAML or TOML block must stay at byte zero for static site generators.
-  const opening = lines[0].trimEnd();
-  const metadataEnd =
-    opening === "---" || opening === "+++"
-      ? lines.findIndex(
-          (value, i) =>
-            i > 0 &&
-            (value.trimEnd() === opening ||
-              (opening === "---" && value.trimEnd() === "...")),
-        ) + 1
-      : 0;
+  const metadataEnd = markdownMetadataEnd(lines);
   const [start = line, end = line] = markers;
   const update = markers.length > 0;
   if (start <= metadataEnd) throw Error("position");

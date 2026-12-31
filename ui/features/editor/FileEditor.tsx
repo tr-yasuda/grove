@@ -1,4 +1,5 @@
 import type { ContentsSource } from "./MarkdownContentsDialog.tsx";
+import type { TableSource } from "./MarkdownTableDialog.tsx";
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
@@ -56,6 +57,7 @@ import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
   TableOfContents,
+  TableIcon,
   Bookmark,
   ChevronDown,
   History,
@@ -121,6 +123,7 @@ import {
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
+import { GitLineAuthors, gitLineAuthorsTitle } from "./GitLineAuthors.tsx";
 import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
@@ -165,6 +168,8 @@ let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
 const MarkdownContents = lazy(() => import("./MarkdownContentsDialog.tsx"));
 const contentsTitle = tr("Markdown の目次", "Markdown table of contents");
+const MarkdownTable = lazy(() => import("./MarkdownTableDialog.tsx"));
+const markdownTableTitle = tr("Markdown の表", "Markdown table");
 const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
 
 export type EditorPoint = { line: number; column: number };
@@ -267,6 +272,12 @@ export function FileEditor(props: FileEditorProps) {
     points: readonly Point[];
     apply?: ApplyCheckpoint;
   }>();
+  const [authorView, setAuthorView] = useState<{
+    session: string;
+    path: string;
+    source: string;
+    line: number;
+  }>();
   const [comparisonSource, setComparisonSource] =
     useState<EditorComparisonSource>();
   const [backup, recover] = useState<Draft>();
@@ -334,6 +345,10 @@ export function FileEditor(props: FileEditorProps) {
   const draftStatus = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  function reportPendingTableInput(pending: boolean) {
+    pendingTableCell.current = pending;
+    latest.current.onDirty?.(bufferDirty.current || pending);
+  }
   const savedText = useRef(after);
   const save = useRef<() => void>(() => {});
   const applyCheckpoint = useRef<
@@ -346,6 +361,7 @@ export function FileEditor(props: FileEditorProps) {
     | undefined
   >(undefined);
   const editing = useRef<editor.IStandaloneCodeEditor | null>(null);
+  useLayoutEffect(() => () => setAuthorView(undefined), [props.session, path]);
   const editMacros = useEditMacros(editing, editable && !checkingDraft);
   const trackedBookmarks = useRef<
     ReturnType<typeof trackLineBookmarks> | undefined
@@ -417,6 +433,7 @@ export function FileEditor(props: FileEditorProps) {
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
   const [contents, setContents] = useState<ContentsSource>();
+  const [markdownTable, setMarkdownTable] = useState<TableSource>();
   const mixedOrCr = endings === "mixed" || endings === "CR";
   const tools = useInspection(
     props.session,
@@ -1490,6 +1507,34 @@ export function FileEditor(props: FileEditorProps) {
               </button>
             )}
           </FileAction>
+          <FileAction terms="行ごとの変更者 Line authors Git blame">
+            {editable && (
+              <button
+                type="button"
+                className={editorAction}
+                disabled={waitingForDraft}
+                onClick={() => {
+                  const pane = editing.current;
+                  const model = pane?.getModel();
+                  const position = pane?.getPosition();
+                  if (
+                    !model ||
+                    !position ||
+                    pane?.getDomNode()?.closest("[data-editor-composing]")
+                  )
+                    return;
+                  setAuthorView({
+                    session: props.session,
+                    path,
+                    source: model.getValue(editor.EndOfLinePreference.LF, true),
+                    line: position.lineNumber,
+                  });
+                }}
+              >
+                {gitLineAuthorsTitle}
+              </button>
+            )}
+          </FileAction>
           {servlet.toolbar && (
             <FileAction terms="Servlet マッピング Servlet mappings web.xml url-pattern">
               {servlet.toolbar}
@@ -1594,10 +1639,7 @@ export function FileEditor(props: FileEditorProps) {
                 busy={busy}
                 error={error}
                 currentBase={() => savedText.current === latest.current.after}
-                onPendingCell={(pending) => {
-                  pendingTableCell.current = pending;
-                  latest.current.onDirty?.(bufferDirty.current || pending);
-                }}
+                onPendingCell={reportPendingTableInput}
                 save={() => save.current()}
               />
             </FileAction>
@@ -1770,6 +1812,40 @@ export function FileEditor(props: FileEditorProps) {
                           className="@max-[560px]:sr-only"
                         >
                           {contentsTitle}
+                        </span>
+                      </button>
+                    </FileAction>
+                  )}
+                  {/\.(md|markdown)$/i.test(path) && (
+                    <FileAction terms="Markdown の表 Markdown table GFM">
+                      <button
+                        type="button"
+                        className={editorAction}
+                        aria-haspopup="dialog"
+                        title={markdownTableTitle}
+                        disabled={busy || mixedOrCr || waitingForDraft}
+                        onClick={() => {
+                          const pane = editing.current;
+                          const model = pane?.getModel();
+                          const position = pane?.getPosition();
+                          if (model && position)
+                            setMarkdownTable({
+                              path,
+                              session: props.session,
+                              model,
+                              line: position.lineNumber,
+                              column: position.column,
+                              version: model.getVersionId(),
+                              text: model.getValue(),
+                            });
+                        }}
+                      >
+                        <TableIcon aria-hidden="true" />
+                        <span
+                          data-file-action-label
+                          className="@max-[560px]:sr-only"
+                        >
+                          {markdownTableTitle}
                         </span>
                       </button>
                     </FileAction>
@@ -2155,6 +2231,15 @@ export function FileEditor(props: FileEditorProps) {
         </div>
       </div>
       {formatting.panel}
+      {authorView?.session === props.session && authorView.path === path && (
+        <GitLineAuthors
+          {...authorView}
+          close={() => {
+            flushSync(() => setAuthorView(undefined));
+            editing.current?.focus();
+          }}
+        />
+      )}
       {comparisonSource && (
         <EditorFileComparison
           session={props.session}
@@ -2203,6 +2288,23 @@ export function FileEditor(props: FileEditorProps) {
               available={editable && !busy && !mixedOrCr && !waitingForDraft}
               close={() => {
                 setContents(undefined);
+                requestAnimationFrame(() => editing.current?.focus());
+              }}
+            />
+          </Suspense>
+        )}
+      {markdownTable &&
+        markdownTable.path === path &&
+        markdownTable.session === props.session && (
+          <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
+            <MarkdownTable
+              title={markdownTableTitle}
+              source={markdownTable}
+              onPending={reportPendingTableInput}
+              editing={editing}
+              available={editable && !busy && !mixedOrCr && !waitingForDraft}
+              close={() => {
+                setMarkdownTable(undefined);
                 requestAnimationFrame(() => editing.current?.focus());
               }}
             />
