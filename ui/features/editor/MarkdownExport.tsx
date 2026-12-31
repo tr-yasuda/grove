@@ -5,6 +5,7 @@ import {
   TableCellLimitError,
   TableParsingLimitError,
 } from "../preview/markdownTableLimit.ts";
+import { call } from "../../shared/bridge.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { useDismissFileActions } from "./FileActionBar.tsx";
@@ -14,12 +15,12 @@ import { editorAction } from "./editorStyles.ts";
 const maxDocumentLength = 524288;
 // Keep the URL alive until the browser has accepted the download request.
 const downloadLifetimeMs = 1000;
+// Markup may exceed the desktop IPC limit even for a short list-heavy source.
+const maxPrintDocumentLength = 4 * 1024 * 1024;
 
-function downloadHtml(html: string, name: string) {
+function downloadDocument(blob: Blob, name: string) {
   const link = document.createElement("a");
-  const url = URL.createObjectURL(
-    new Blob([html], { type: "text/html;charset=utf-8" }),
-  );
+  const url = URL.createObjectURL(blob);
   setTimeout(() => URL.revokeObjectURL(url), downloadLifetimeMs);
   link.href = url;
   link.download = name;
@@ -27,10 +28,12 @@ function downloadHtml(html: string, name: string) {
 }
 
 export function MarkdownExport({
+  format = "html",
   path,
   editing,
   waiting,
 }: {
+  format?: "html" | "pdf";
   path: string;
   editing: RefObject<editor.ICodeEditor | null>;
   waiting: boolean;
@@ -39,13 +42,16 @@ export function MarkdownExport({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dismiss = useDismissFileActions();
-  const title = tr("HTML に書き出す", "Export to HTML");
+  const pdf = format === "pdf";
+  const title = pdf
+    ? tr("PDF に書き出す", "Export to PDF")
+    : tr("HTML に書き出す", "Export to HTML");
   const base =
     path
       .split("/")
       .at(-1)
       ?.replace(/\.(md|markdown)$/i, "") || "document";
-  const name = base.replace(/[\\:*?"<>|\p{Cc}\p{Cf}]/gu, "_") + ".html";
+  const name = base.replace(/[\\:*?"<>|\p{Cc}\p{Cf}]/gu, "_") + "." + format;
   function close() {
     if (!busy) setOpen(false);
   }
@@ -73,22 +79,36 @@ export function MarkdownExport({
     setBusy(true);
     try {
       const { markdownHtml } = await import("../preview/markdownHtml.ts");
-      if (
+      const changed = () =>
         editing.current !== pane ||
         pane.getModel() !== model ||
         model.isDisposed() ||
-        model.getVersionId() !== version
-      ) {
+        model.getVersionId() !== version;
+      const reportChange = () =>
         setError(
           tr(
             "本文が変わりました。内容を確認してからもう一度お試しください。",
             "The document changed. Review it and try again.",
           ),
         );
+      if (changed()) return reportChange();
+      const html = markdownHtml(model.getValue(), base, format);
+      if (pdf && html.length > maxPrintDocumentLength) {
+        setError(
+          tr(
+            "印刷用のデータが大きすぎます。文書を分けて書き出してください。",
+            "The print data is too large. Split the document and export each part.",
+          ),
+        );
         return;
       }
-      const html = markdownHtml(model.getValue(), base);
-      downloadHtml(html, name);
+      const documentBlob = pdf
+        ? new Blob([Uint8Array.from(await call("renderMarkdownPdf", html))], {
+            type: "application/pdf",
+          })
+        : new Blob([html], { type: "text/html;charset=utf-8" });
+      if (changed()) return reportChange();
+      downloadDocument(documentBlob, name);
       setOpen(false);
     } catch (error) {
       if (error instanceof TableParsingLimitError) {
@@ -110,10 +130,15 @@ export function MarkdownExport({
         return;
       }
       setError(
-        tr(
-          "HTML を準備できませんでした。原稿は変更していません。",
-          "Could not prepare the HTML. Your Markdown is unchanged.",
-        ),
+        pdf
+          ? tr(
+              "PDF を準備できませんでした。原稿は変更していません。",
+              "Could not prepare the PDF. Your Markdown is unchanged.",
+            )
+          : tr(
+              "HTML を準備できませんでした。原稿は変更していません。",
+              "Could not prepare the HTML. Your Markdown is unchanged.",
+            ),
       );
     } finally {
       setBusy(false);
@@ -145,10 +170,15 @@ export function MarkdownExport({
               <h2 className="m-0 text-base font-semibold">{title}</h2>
               <strong className="wrap-anywhere">{name}</strong>
               <p className="m-0">
-                {tr(
-                  "未保存の編集を含めて、ブラウザーで開けるファイルを作ります。元の Markdown は保存しません。",
-                  "Include unsaved edits in a file you can open in a browser. The Markdown file stays unchanged.",
-                )}
+                {pdf
+                  ? tr(
+                      "未保存の編集を含めて、A4 サイズの PDF を作ります。表は8列ごとに分けます。元の Markdown は保存しません。",
+                      "Create an A4 PDF with unsaved edits. Wide tables are split into groups of eight columns. The Markdown file stays unchanged.",
+                    )
+                  : tr(
+                      "未保存の編集を含めて、ブラウザーで開けるファイルを作ります。元の Markdown は保存しません。",
+                      "Include unsaved edits in a file you can open in a browser. The Markdown file stays unchanged.",
+                    )}
               </p>
               <p className="m-0 text-xs text-[#bccdc4]">
                 {tr(

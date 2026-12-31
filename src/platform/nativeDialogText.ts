@@ -1,4 +1,7 @@
 const englishDialogs = {
+  "PDF を保存できませんでした。": "Could not save the PDF.",
+  "元の Markdown は変更していません。保存先と空き容量を確認してから、もう一度書き出してください。":
+    "Your Markdown is unchanged. Check the destination and free space, then export again.",
   "未保存の変更があります。最後の入力は下書きに残らない場合があります。":
     "You have unsaved changes. Your draft may be missing your latest edits.",
   作業に戻る: "Keep working",

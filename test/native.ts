@@ -21,6 +21,7 @@ const PHASE_TIMEOUT_MS = 60_000;
 for (const journey of [
   "daily-journey.ts",
   "http-request-native.ts",
+  "markdown-pdf-native.ts",
   "sqlite-snapshot-native.ts",
   "java-run-native.ts",
   "cli-open-native.ts",
