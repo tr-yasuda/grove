@@ -106,6 +106,43 @@ module LanguageServer {
       if (states.exists(s => s.delivery == "stale" and s.requested < s.search)) "stale" else "missing"
     )
 
+  type HierarchyBranch = {
+    refreshed: bool, replaced: bool, cancelled: bool, sent: bool, delivery: str
+  }
+
+  pure def hierarchySteps(s: HierarchyBranch, fault: str): Set[HierarchyBranch] = {
+    val invalid = (s.refreshed and fault != "search") or
+      (s.replaced and fault != "parent") or (s.cancelled and fault != "cancel")
+    if (s.delivery != "none") Set(s) else
+    Set(s,
+      { ...s, refreshed: true },
+      { ...s, replaced: true },
+      if (s.sent) { ...s, cancelled: true } else s,
+      if (invalid) { ...s, delivery: "stale" }
+      else if (s.sent) { ...s, delivery: "calls" }
+      else { ...s, sent: true, delivery: if (s.refreshed or s.replaced) "invalidSend" else "none" }
+    )
+  }
+
+  pure def checkHierarchy(fault: str): ExplorationResult[HierarchyBranch] =
+    explore(Set({ refreshed: false, replaced: false, cancelled: false, sent: false, delivery: "none" }),
+      s => hierarchySteps(s, fault),
+      s => if (s.delivery == "invalidSend" or
+          (s.delivery == "calls" and (s.refreshed or s.replaced or s.cancelled)))
+        Set("CurrentBranchOnly") else Set(), explorationLimit)
+
+  pure def hierarchyReceipts(states: Set[HierarchyBranch]): List[str] = {
+    val stale = states.filter(s => s.delivery == "stale")
+    List(
+      if (states.exists(s => s.delivery == "calls")) "calls" else "missing",
+      if (stale.exists(s => not(s.sent) and s.replaced and not(s.refreshed))) "stale" else "missing",
+      if (stale.exists(s => not(s.sent) and s.refreshed and not(s.replaced))) "stale" else "missing",
+      if (stale.exists(s => s.cancelled and not(s.refreshed or s.replaced))) "stale" else "missing",
+      if (stale.exists(s => s.sent and s.refreshed and not(s.cancelled or s.replaced))) "stale" else "missing",
+      if (stale.exists(s => s.sent and s.replaced and not(s.cancelled or s.refreshed))) "stale" else "missing"
+    )
+  }
+
   var connection: State
   action init = {
     nondet state = initial.oneOf()

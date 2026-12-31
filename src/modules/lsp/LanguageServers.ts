@@ -10,6 +10,8 @@ import {
   LANGUAGE_SERVER_BUFFER_BYTES,
   languageServerConfiguration,
   languageServerSnapshot,
+  type CallHierarchyQuery,
+  type CallHierarchyResult,
   type ConnectionStatus,
   type Feature,
   type JavaDefinition,
@@ -45,6 +47,7 @@ import {
   parseDocumentSymbols,
 } from "./documentSymbols.ts";
 import { RpcFailure, StdioLanguageServer } from "./transport.ts";
+import { CallHierarchySearch } from "./callHierarchy.ts";
 import { tailwindClientReply } from "./tailwindClientReply.ts";
 import {
   activeTailwindV4Project,
@@ -92,6 +95,7 @@ type Document = Snapshot & {
   lines: string[];
   controller: AbortController;
   javaDefinitionSearch?: JavaDefinitionSearch;
+  callHierarchy?: CallHierarchySearch;
   diagnostics?: { revision: number; state: NonNullable<DiagnosticState> };
 };
 type AngularTemplateProbe = {
@@ -122,7 +126,18 @@ type Run = {
   lspVersion: number;
   diagnosticRevision: number;
   requests: Map<string, AbortController>;
+  callHierarchyPrepare: number;
 };
+
+function obsoleteSnapshot(run: Run, { view, path, version }: Snapshot) {
+  const previous = run.document;
+  return (
+    view <= run.closedView ||
+    view < run.view ||
+    (previous?.view === view &&
+      (previous.path !== path || previous.version > version))
+  );
+}
 
 export class LanguageServers {
   private readonly approvals = new Map<string, Approval>();
@@ -182,6 +197,13 @@ export class LanguageServers {
         { feature, position },
         request,
       ),
+    languageServerCallHierarchy: (
+      id: string,
+      connection: string,
+      snapshot: Snapshot,
+      query: CallHierarchyQuery,
+      request: string,
+    ) => this.callHierarchy(id, connection, snapshot, query, request),
     languageServerDocumentSymbols: (
       id: string,
       connection: string,
@@ -339,6 +361,7 @@ export class LanguageServers {
       lspVersion: 0,
       diagnosticRevision: 0,
       requests: new Map(),
+      callHierarchyPrepare: 0,
       implementationProviders: { primary: false, companion: false },
     };
     this.runs.set(id, run);
@@ -470,6 +493,7 @@ export class LanguageServers {
             },
             hover: { contentFormat: ["plaintext"] },
             implementation: { linkSupport: true },
+            callHierarchy: { dynamicRegistration: false },
             ...(approval.config.language === "java" && {
               definition: { linkSupport: true },
             }),
@@ -769,13 +793,7 @@ export class LanguageServers {
       if (run.unavailableAngularView === view && run.view <= view)
         return "unsupported";
       const previous = run.document;
-      if (
-        this.running(id) !== run ||
-        view <= run.closedView ||
-        view < run.view ||
-        (previous?.view === view &&
-          (previous.path !== path || previous.version > version))
-      )
+      if (this.running(id) !== run || obsoleteSnapshot(run, snapshot))
         return "stale";
       try {
         await this.confirmOwnership(id, run);
@@ -1071,6 +1089,126 @@ export class LanguageServers {
       return current() && (await validSourceDocument()) && current()
         ? classSource(search.method, reply, definition.range)
         : { kind: "stale" };
+    } finally {
+      run.requests.delete(request);
+    }
+  }
+
+  private async callHierarchy(
+    id: string,
+    connection: string,
+    snapshot: Snapshot,
+    query: CallHierarchyQuery,
+    request: string,
+  ): Promise<CallHierarchyResult> {
+    const active = this.connected(id, connection);
+    if (!active) return { kind: "stale" };
+    const { run, peer, status } = active;
+    if (!status.features.includes("callHierarchy"))
+      return { kind: "unsupported" };
+    if (run.requests.has(request) || run.requests.size >= MAX_EDITOR_QUERIES)
+      return { kind: "failed" };
+    const cancel = new AbortController();
+    run.requests.set(request, cancel);
+    try {
+      if (query.kind === "prepare") {
+        if (obsoleteSnapshot(run, snapshot)) return { kind: "stale" };
+        const preparation = ++run.callHierarchyPrepare;
+        run.document?.callHierarchy?.controller.abort();
+        const synced = await this.sync(id, connection, snapshot);
+        if (synced !== "synced") return { kind: synced };
+        if (preparation !== run.callHierarchyPrepare) return { kind: "stale" };
+      }
+      const doc = run.document;
+      if (
+        !doc ||
+        cancel.signal.aborted ||
+        this.running(id) !== run ||
+        doc.path !== snapshot.path ||
+        doc.view !== snapshot.view ||
+        doc.version !== snapshot.version ||
+        doc.text !== snapshot.text
+      )
+        return { kind: "stale" };
+      if (query.kind === "prepare") {
+        if (!validPosition(doc.lines, query.position)) return { kind: "stale" };
+        doc.callHierarchy = new CallHierarchySearch(
+          status.cwd,
+          doc,
+          status.config.angularProject,
+          status.config.language === "java",
+        );
+      }
+      const search = doc.callHierarchy;
+      if (!search) return { kind: "stale" };
+      const signal = AbortSignal.any([
+        cancel.signal,
+        doc.controller.signal,
+        search.controller.signal,
+      ]);
+      const current = () =>
+        !signal.aborted &&
+        this.running(id) === run &&
+        run.document === doc &&
+        doc.callHierarchy === search;
+      const item =
+        query.kind === "prepare" ? undefined : search.target(query.id);
+      const owned = async () => {
+        try {
+          await this.confirmOwnership(id, run);
+          await checked(status.cwd, doc.path);
+        } catch {
+          if (current()) this.fail(id, run, "changed");
+          return false;
+        }
+        return current();
+      };
+      let method: string;
+      let params: object;
+      if (query.kind === "prepare") {
+        method = "textDocument/prepareCallHierarchy";
+        params = { textDocument: { uri: doc.uri }, position: query.position };
+      } else {
+        if (
+          !item ||
+          !(await owned()) ||
+          !(await search.currentBranch(item, signal))
+        )
+          return { kind: "stale" };
+        method =
+          query.kind === "incoming"
+            ? "callHierarchy/incomingCalls"
+            : "callHierarchy/outgoingCalls";
+        params = { item: item.raw };
+      }
+      const requestedAt = Date.now();
+      let reply: unknown;
+      try {
+        reply = await peer.request(method, params, signal);
+      } catch (error) {
+        if (!current()) return { kind: "stale" };
+        return {
+          kind:
+            error instanceof RpcFailure && error.code === -32601
+              ? "unsupported"
+              : "failed",
+        };
+      }
+      if (!current()) return { kind: "stale" };
+      const result = await search.collect(
+        reply,
+        query.kind,
+        item,
+        requestedAt,
+        signal,
+      );
+      if (
+        !(await owned()) ||
+        (item && !(await search.currentBranch(item, signal))) ||
+        !current()
+      )
+        return { kind: "stale" };
+      return result ? search.accept(result) : { kind: "failed" };
     } finally {
       run.requests.delete(request);
     }

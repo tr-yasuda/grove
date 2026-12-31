@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { CallHierarchyResult } from "../src/modules/lsp/contracts.ts";
 import { VueTypeScript } from "../src/modules/lsp/vueTypeScript.ts";
 import {
   beforeAll,
@@ -240,6 +241,588 @@ async function connect(
   assert.equal(connection.state, "connected", JSON.stringify(connection));
   return connection.id;
 }
+
+test.skipIf(process.platform === "win32")(
+  "呼び出し階層を準備し、元の項目で展開して未保存本文の呼び出し箇所を返す",
+  async (context) => {
+    const { root, service, session, request } = await fixture(context);
+    const definition = "callee.go";
+    await writeFile(join(session.cwd, definition), "func callee() {}");
+    const source = "func caller() { callee() }";
+    const { config } = await installServer(
+      root,
+      `
+      const span = (start, end) => ({ start: { line: 0, character: start }, end: { line: 0, character: end } });
+      const caller = {
+        name: "caller", kind: 12, uri: pathToFileURL(path.join(process.cwd(), "example.go")).href,
+        range: span(5, 11), selectionRange: span(5, 11), data: { token: [null, "round trip"] },
+      };
+      if (method === "textDocument/prepareCallHierarchy") {
+        if (params.textDocument.uri !== caller.uri || params.position.character !== 5) throw Error("Unexpected prepare");
+        answer(id, [caller]);
+      }
+      if (method === "callHierarchy/outgoingCalls") {
+        if (JSON.stringify(params.item) !== JSON.stringify(caller)) throw Error("Missing original item");
+        answer(id, [{
+          to: {
+            name: "callee", kind: 12, uri: pathToFileURL(path.join(process.cwd(), "callee.go")).href,
+            range: span(0, 16), selectionRange: span(5, 11)
+          }, fromRanges: [span(16, 22)]
+        }]);
+      }
+      `,
+      { capabilities: { ...usualCapabilities, callHierarchyProvider: true } },
+    );
+    const connection = await connect(service, session.id, config);
+    const snapshot = { path, view: 1, version: 1, text: source };
+    const query = async (selection: object) =>
+      (await request(
+        "languageServerCallHierarchy",
+        session.id,
+        connection,
+        snapshot,
+        selection,
+        randomUUID(),
+      )) as CallHierarchyResult;
+    const prepared = await query({
+      kind: "prepare",
+      position: { line: 0, character: 5 },
+    });
+    assert.equal(prepared.kind, "calls");
+    assert.equal(prepared.excluded, false);
+    assert.equal(prepared.items.length, 1);
+    const caller = prepared.items[0];
+    expect(caller).toEqual({
+      id: expect.any(String),
+      key: expect.any(String),
+      name: "caller",
+      path,
+      sites: [],
+    });
+    const result = await query({ kind: "outgoing", id: caller.id });
+    expect(result).toEqual({
+      kind: "calls",
+      excluded: false,
+      items: [
+        {
+          id: expect.any(String),
+          key: expect.any(String),
+          name: "callee",
+          path: definition,
+          sites: [
+            {
+              target: {
+                path,
+                version: createHash("sha256").update(source).digest("hex"),
+                range: {
+                  start: { line: 0, character: 16 },
+                  end: { line: 0, character: 22 },
+                },
+              },
+              text: source,
+              previewRange: { start: 16, end: 22 },
+            },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+const callHierarchyCapabilities = {
+  capabilities: { ...usualCapabilities, callHierarchyProvider: {} },
+};
+
+const hierarchyItems = `
+  const span = (start, end, line = 0) => ({start: {line, character: start}, end: {line, character: end}});
+  const caller = {
+    name: "caller", kind: 12, uri: pathToFileURL(path.join(process.cwd(), "example.go")).href,
+    range: span(0, 16), selectionRange: span(5, 11),
+  };
+  const worker = {
+    name: "worker", kind: 12, uri: pathToFileURL(path.join(process.cwd(), "worker.go")).href,
+    range: span(0, 40), selectionRange: span(5, 11),
+    data: { methodHandle: "preserve on every level" },
+  };
+  const incoming = { from: { ...worker, selectionRange: span(20, 26) }, fromRanges: [span(20, 26), span(30, 36)] };
+`;
+
+const callHierarchySnapshot = {
+  path,
+  view: 1,
+  version: 1,
+  text: "func caller() {}",
+};
+const callHierarchyPrepare = {
+  kind: "prepare",
+  position: { line: 0, character: 5 },
+} as const;
+const workerText = "func worker() { 😀; caller(); caller() }";
+
+function hierarchyNodes(result: CallHierarchyResult) {
+  assert.equal(result.kind, "calls");
+  return result.items;
+}
+
+test.skipIf(process.platform === "win32")(
+  "二段の呼び出し元と呼び出し箇所を返し、循環する項目を同じキーで識別する",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    await writeFile(join(session.cwd, "worker.go"), workerText);
+    const { config } = await installServer(
+      root,
+      `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [caller]);
+      if (method === "callHierarchy/incomingCalls")
+        answer(id, params.item.name === "caller" ? [{
+          ...incoming, fromRanges: [...incoming.fromRanges, span(17, 18), span(0, 2, 100)],
+        }] : [{ from: { ...caller, selectionRange: span(6, 8) }, fromRanges: [span(6, 8)] }]);
+      if (method === "callHierarchy/outgoingCalls") {
+        if (params.item.data.methodHandle !== worker.data.methodHandle) throw Error("Wrong expansion");
+        answer(id, [{ to: caller, fromRanges: [span(20, 26)] }]);
+      }
+      `,
+      callHierarchyCapabilities,
+    );
+    const connection = await connect(service, session.id, config);
+    const query = (
+      selection: Parameters<Service["api"]["languageServerCallHierarchy"]>[3],
+    ) =>
+      service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        callHierarchySnapshot,
+        selection,
+        randomUUID(),
+      );
+    const [caller] = hierarchyNodes(await query(callHierarchyPrepare));
+    const result = await query({ kind: "incoming", id: caller.id });
+    const [worker] = hierarchyNodes(result);
+    assert.deepEqual(result, {
+      kind: "calls",
+      excluded: true,
+      items: [
+        {
+          id: worker.id,
+          key: worker.key,
+          name: "worker",
+          path: "worker.go",
+          sites: [
+            [20, 26],
+            [30, 36],
+          ].map(([start, end]) => ({
+            target: {
+              path: "worker.go",
+              version: createHash("sha256").update(workerText).digest("hex"),
+              range: {
+                start: { line: 0, character: start },
+                end: { line: 0, character: end },
+              },
+            },
+            text: workerText,
+            previewRange: { start, end },
+          })),
+        },
+      ],
+    });
+    const [loop] = hierarchyNodes(
+      await query({ kind: "incoming", id: worker.id }),
+    );
+    assert.equal(loop.key, caller.key);
+    assert.notEqual(loop.id, caller.id);
+    const [reverse] = hierarchyNodes(
+      await query({ kind: "outgoing", id: worker.id }),
+    );
+    assert.equal(reverse.key, caller.key);
+    assert.equal(reverse.sites[0]?.target.path, "worker.go");
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "呼び出し階層の展開と失効",
+  () => {
+    let expected: ReturnType<typeof hierarchyExpectations>;
+    function hierarchyExpectations() {
+      const [result] = quintLines(
+        "specs/LanguageServer.qnt::LanguageServer",
+        'hierarchyReceipts(checkHierarchy("none").seen)',
+      );
+      const stale = z.literal("stale");
+      const [
+        expanded,
+        changedBeforeSend,
+        searchedBeforeSend,
+        cancelled,
+        searchedWhileWaiting,
+        changedWhileWaiting,
+      ] = z
+        .tuple([z.literal("calls"), stale, stale, stale, stale, stale])
+        .parse(JSON.parse(result));
+      return {
+        expanded,
+        changedBeforeSend,
+        searchedBeforeSend,
+        cancelled,
+        searchedWhileWaiting,
+        changedWhileWaiting,
+      };
+    }
+    beforeAll(() => {
+      expected = hierarchyExpectations();
+    });
+    test("閉じた親ファイルの変更で子の展開を拒否し、新しい同期版と探索に以前の候補を渡さない", async (context) => {
+      const { root, service, session } = await fixture(context);
+      const workerPath = join(session.cwd, "worker.go");
+      await writeFile(workerPath, workerText);
+      const { config } = await installServer(
+        root,
+        `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [caller]);
+      if (method === "callHierarchy/outgoingCalls") {
+        fs.writeFileSync(marker + "-wait", "waiting");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(marker + "-reply")) return;
+          clearInterval(timer);
+          answer(id, []);
+        }, 10);
+      }
+      if (method === "callHierarchy/incomingCalls") {
+        fs.appendFileSync(marker, params.item.name + "\\n");
+        answer(id, params.item.name === "caller" ? [incoming] : [{from: caller, fromRanges: [span(6, 8)]}]);
+      }
+      `,
+        callHierarchyCapabilities,
+      );
+      const connection = await connect(service, session.id, config);
+      const query = (
+        selection: Parameters<Service["api"]["languageServerCallHierarchy"]>[3],
+        snapshot = callHierarchySnapshot,
+      ) =>
+        service.api.languageServerCallHierarchy(
+          session.id,
+          connection,
+          snapshot,
+          selection,
+          randomUUID(),
+        );
+      const [rootNode] = hierarchyNodes(await query(callHierarchyPrepare));
+      const response = await query({ kind: "incoming", id: rootNode.id });
+      assert.equal(response.kind, expected.expanded);
+      const [parent] = hierarchyNodes(response);
+      const [child] = hierarchyNodes(
+        await query({ kind: "incoming", id: parent.id }),
+      );
+      const pending = query({ kind: "outgoing", id: child.id });
+      await vi.waitFor(async () =>
+        assert.equal(
+          await readFile(join(root, "marker-wait"), "utf8"),
+          "waiting",
+        ),
+      );
+      await writeFile(workerPath, workerText.replace("😀", "⭐️"));
+      await writeFile(join(root, "marker-reply"), "ready");
+      assert.deepEqual(await pending, { kind: expected.changedWhileWaiting });
+      assert.deepEqual(await query({ kind: "incoming", id: child.id }), {
+        kind: expected.changedBeforeSend,
+      });
+      const [newRoot] = hierarchyNodes(await query(callHierarchyPrepare));
+      assert.notEqual(newRoot.key, rootNode.key);
+      assert.deepEqual(await query({ kind: "incoming", id: rootNode.id }), {
+        kind: expected.searchedBeforeSend,
+      });
+      const next = {
+        ...callHierarchySnapshot,
+        version: 2,
+        text: callHierarchySnapshot.text + "\n",
+      };
+      assert.equal(
+        await service.api.languageServerSync(session.id, connection, next),
+        "synced",
+      );
+      assert.deepEqual(
+        await query({ kind: "incoming", id: newRoot.id }, next),
+        {
+          kind: "stale",
+        },
+      );
+      assert.equal(
+        await readFile(join(root, "marker"), "utf8"),
+        "caller\nworker\n",
+      );
+    });
+
+    test("要求の取消と探索の再実行が遅れて届いた呼び出し階層を無効にする", async (context) => {
+      const { root, service, session } = await fixture(context);
+      const { config } = await installServer(
+        root,
+        `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [caller]);
+      if (method === "callHierarchy/outgoingCalls") {
+        delayed = id;
+        fs.writeFileSync(marker, String(id));
+      }
+      if (method === "$/cancelRequest" && params.id === delayed) {
+        fs.appendFileSync(marker + "-cancel", String(delayed) + "\\n");
+        answer(delayed, [{ to: caller, fromRanges: [span(6, 8)] }]);
+      }
+      `,
+        callHierarchyCapabilities,
+      );
+      const connection = await connect(service, session.id, config);
+      const query = (
+        selection: Parameters<Service["api"]["languageServerCallHierarchy"]>[3],
+        requestId = randomUUID(),
+      ) =>
+        service.api.languageServerCallHierarchy(
+          session.id,
+          connection,
+          callHierarchySnapshot,
+          selection,
+          requestId,
+        );
+      const [caller] = hierarchyNodes(await query(callHierarchyPrepare));
+      const token = randomUUID();
+      const delayed = query({ kind: "outgoing", id: caller.id }, token);
+      let firstRPC = "";
+      await vi.waitFor(async () => {
+        firstRPC = await readFile(join(root, "marker"), "utf8");
+        assert.ok(firstRPC);
+      });
+      assert.deepEqual(
+        await query({ kind: "outgoing", id: caller.id }, token),
+        {
+          kind: "failed",
+        },
+      );
+      service.api.languageServerCancelQuery(session.id, connection, token);
+      assert.deepEqual(await delayed, { kind: expected.cancelled });
+      const second = query({ kind: "outgoing", id: caller.id });
+      let secondRPC = "";
+      await vi.waitFor(async () => {
+        secondRPC = await readFile(join(root, "marker"), "utf8");
+        assert.notEqual(secondRPC, firstRPC);
+      });
+      const release = deferred<void>();
+      const locked = withWorktreeLock(session.cwd, () => release.promise);
+      const refresh = query(callHierarchyPrepare);
+      try {
+        await vi.waitFor(async () =>
+          assert.equal(
+            await readFile(join(root, "marker-cancel"), "utf8"),
+            firstRPC + "\n" + secondRPC + "\n",
+          ),
+        );
+      } finally {
+        release.resolve();
+        await locked;
+      }
+      assert.deepEqual(await second, { kind: expected.searchedWhileWaiting });
+      const [current] = hierarchyNodes(await refresh);
+      assert.notEqual(current.key, caller.key);
+    });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "呼び出し階層に未対応の言語サーバーへ要求を送らない",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const { config } = await installServer(
+      root,
+      `
+      if (method === "textDocument/prepareCallHierarchy") fs.writeFileSync(marker, method);
+    `,
+    );
+    const connection = await connect(service, session.id, config);
+    assert.deepEqual(
+      await service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        callHierarchySnapshot,
+        callHierarchyPrepare,
+        randomUUID(),
+      ),
+      { kind: "unsupported" },
+    );
+    await assert.rejects(readFile(join(root, "marker")), { code: "ENOENT" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "呼び出し階層は作業ツリー外とリンクを除き、結果と探索全体の保持量を制限する",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    await writeFile(join(root, "outside.go"), workerText);
+    await symlink(join(root, "outside.go"), join(session.cwd, "worker.go"));
+    const { config } = await installServer(
+      root,
+      `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [caller]);
+      if (method === "callHierarchy/incomingCalls") answer(id, [
+        incoming,
+        { ...incoming, from: { ...worker, uri: pathToFileURL(marker + "/../outside.go").href } },
+        ...Array.from({length: 101}, (_, index) => ({
+          from: { ...caller, name: "caller " + index, data: "a".repeat(10000) },
+          fromRanges: [span(6, 8)],
+        })),
+      ]);
+    `,
+      callHierarchyCapabilities,
+    );
+    const connection = await connect(service, session.id, config);
+    const query = (
+      selection: Parameters<Service["api"]["languageServerCallHierarchy"]>[3],
+    ) =>
+      service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        callHierarchySnapshot,
+        selection,
+        randomUUID(),
+      );
+    const [caller] = hierarchyNodes(await query(callHierarchyPrepare));
+    const expand = () => query({ kind: "incoming", id: caller.id });
+    const first = await expand();
+    const nodes = hierarchyNodes(first);
+    assert.equal(nodes.length, 98);
+    assert.ok(
+      nodes.every(
+        (node, index) => node.path === path && node.name === "caller " + index,
+      ),
+    );
+    assert.equal("excluded" in first && first.excluded, true);
+    for (let index = 0; index < 3; index++)
+      assert.equal(hierarchyNodes(await expand()).length, 98);
+    const truncated = await expand();
+    assert.ok(hierarchyNodes(truncated).length < 98);
+    assert.equal("excluded" in truncated && truncated.excluded, true);
+    assert.deepEqual(await expand(), { kind: "limit" });
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "同じ項目と呼び出し箇所をまとめ、異なる元データでの展開を保つ",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    await writeFile(join(session.cwd, "worker.go"), workerText);
+    const { config } = await installServer(
+      root,
+      `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [caller, Object.fromEntries(Object.entries(caller).reverse())]);
+      if (method === "callHierarchy/incomingCalls") answer(id, [
+        { ...incoming, fromRanges: [span(20, 26), span(20, 26)] },
+        incoming,
+        { ...incoming, from: { ...incoming.from, data: { methodHandle: "alternate" } } },
+      ]);
+      if (method === "callHierarchy/outgoingCalls") {
+        const handle = params.item.data.methodHandle;
+        fs.appendFileSync(marker, handle + "\\n");
+        answer(id, [{ to: { ...caller, name: handle }, fromRanges: [span(20, 26)] }]);
+      }
+    `,
+      callHierarchyCapabilities,
+    );
+    const connection = await connect(service, session.id, config);
+    const query = (
+      selection: Parameters<Service["api"]["languageServerCallHierarchy"]>[3],
+    ) =>
+      service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        callHierarchySnapshot,
+        selection,
+        randomUUID(),
+      );
+    const prepared = hierarchyNodes(await query(callHierarchyPrepare));
+    assert.equal(prepared.length, 1);
+    const result = await query({ kind: "incoming", id: prepared[0].id });
+    const items = hierarchyNodes(result);
+    assert.equal("excluded" in result && result.excluded, false);
+    assert.equal(items.length, 2);
+    const [first, alternate] = items;
+    assert.equal(first.key, alternate.key);
+    assert.notEqual(first.id, alternate.id);
+    assert.deepEqual(
+      first.sites.map(({ target }) => target.range.start.character),
+      [20, 30],
+    );
+    assert.deepEqual(alternate.sites, first.sites);
+    for (const [item, name] of [
+      [first, "preserve on every level"],
+      [alternate, "alternate"],
+    ] as const) {
+      const [expanded] = hierarchyNodes(
+        await query({ kind: "outgoing", id: item.id }),
+      );
+      assert.equal(expanded.name, name);
+    }
+    assert.equal(
+      await readFile(join(root, "marker"), "utf8"),
+      "preserve on every level\nalternate\n",
+    );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "長い複数行の呼び出しでは最初の行を抜粋し UTF-16 の強調範囲を返す",
+  async (context) => {
+    const { root, service, session } = await fixture(context);
+    const line =
+      "  " +
+      "x".repeat(80) +
+      "😀" +
+      "x".repeat(119) +
+      "call(" +
+      "x".repeat(120);
+    const { config } = await installServer(
+      root,
+      `
+      ${hierarchyItems}
+      if (method === "textDocument/prepareCallHierarchy") answer(id, [{...caller, range:{start:{line:0,character:0},end:{line:1,character:8}}}]);
+      if (method === "callHierarchy/outgoingCalls") answer(id, [{
+        to: caller,
+        fromRanges: [{start: {line: 0, character: 203}, end: {line: 1, character: 8}}],
+      }]);
+    `,
+      callHierarchyCapabilities,
+    );
+    const connection = await connect(service, session.id, config);
+    const snapshot = { ...callHierarchySnapshot, text: line + "\n  other)" };
+    const [rootItem] = hierarchyNodes(
+      await service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        snapshot,
+        callHierarchyPrepare,
+        randomUUID(),
+      ),
+    );
+    const [expanded] = hierarchyNodes(
+      await service.api.languageServerCallHierarchy(
+        session.id,
+        connection,
+        snapshot,
+        { kind: "outgoing", id: rootItem.id },
+        randomUUID(),
+      ),
+    );
+    const [site] = expanded.sites;
+    assert.ok(site.previewRange);
+    assert.equal(
+      site.text,
+      "…😀" + "x".repeat(119) + "call(" + "x".repeat(114) + "…",
+    );
+    assert.equal(
+      site.text.slice(site.previewRange.start, site.previewRange.end),
+      "call(" + "x".repeat(114),
+    );
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "Java の定義を返した接続から依存クラスの本文を選んで取得する",

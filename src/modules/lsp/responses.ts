@@ -113,6 +113,7 @@ const initialize = z.object({
       .optional(),
     hoverProvider: enabled.optional(),
     documentSymbolProvider: enabled.optional(),
+    callHierarchyProvider: enabled.optional(),
     definitionProvider: enabled.optional(),
     referencesProvider: enabled.optional(),
     implementationProvider: enabled.optional(),
@@ -136,6 +137,7 @@ export function capabilities(value: unknown) {
   if (server.completionProvider) features.push("completion");
   if (server.hoverProvider) features.push("hover");
   if (server.documentSymbolProvider) features.push("documentSymbol");
+  if (server.callHierarchyProvider) features.push("callHierarchy");
   const saveCapability = typeof requested === "object" ? requested.save : false;
   const save = saveCapability
     ? {

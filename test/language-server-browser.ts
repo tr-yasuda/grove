@@ -252,6 +252,25 @@ try {
       .getByText(/Greeting sounds friendly/)
       .waitFor();
 
+    const hierarchy = ja ? "呼び出し階層" : "Call hierarchy";
+    await panel.getByRole("button", { name: hierarchy, exact: true }).click();
+    const callers = panel.getByRole("region", { name: hierarchy, exact: true });
+    await callers
+      .getByRole("button", { name: ja ? "Greeting を展開" : "Expand Greeting" })
+      .click();
+    await callers.getByRole("button", { name: /other\.go:3:32$/ }).click();
+    const preview = callers.getByRole("region", {
+      name: ja ? "呼び出し行のプレビュー" : "Call line preview",
+    });
+    assert.equal(await preview.locator("mark").textContent(), "Greeting");
+    const another = callers.getByRole("button", {
+      name: ja ? "Another を展開" : "Expand Another",
+    });
+    assert.equal((await another.innerText()).match(/other\.go/g)?.length, 1);
+    await screenshot("callers");
+    await page.keyboard.press("Escape");
+    await callers.waitFor({ state: "hidden" });
+
     const definition = ja ? "定義を検索" : "Find definition";
     await panel.getByRole("button", { name: definition }).click();
     const definitionResults = panel.getByRole("region", { name: definition });
@@ -403,7 +422,7 @@ try {
   }
   assert.deepEqual(failures, []);
   process.stdout.write(
-    "実 gopls とブラウザーで、日英の起動確認、未保存診断、定義、参照、実装関係、補完、ホバー、停止と再接続を確認しました。\n",
+    "実 gopls とブラウザーで、日英の起動確認、未保存診断、定義、参照、呼び出し元、実装関係、補完、ホバー、停止と再接続を確認しました。\n",
   );
 } catch (error) {
   const screenshots = process.env.GROVE_LSP_SCREENSHOTS;

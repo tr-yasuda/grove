@@ -279,6 +279,16 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       "jdt://contents/library.jar/example/Example.java?=example",
       crypto.randomUUID(),
     ],
+    languageServerCallHierarchy: [
+      sessionId,
+      crypto.randomUUID(),
+      { path: "file.go", view: 1, version: 1, text: "" },
+      {
+        kind: "incoming",
+        id: "jdt://contents/library.jar/Example.java?=example",
+      },
+      crypto.randomUUID(),
+    ],
     languageServerDocumentSymbols: [
       sessionId,
       crypto.randomUUID(),

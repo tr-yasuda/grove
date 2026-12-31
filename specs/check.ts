@@ -261,7 +261,10 @@ async function verify(model: keyof typeof models) {
     `${spec}::${model}`,
     'val normal = check("none")',
     ...(model === "LanguageServer"
-      ? ["val java = checkJavaSource(false)"]
+      ? [
+          "val java = checkJavaSource(false)",
+          'val hierarchy = checkHierarchy("none")',
+        ]
       : []),
     "List(normal.seen.size(),normal.generated,normal.depth,normal.frontier.size(),normal.failures.size())",
     ...checks.map(
@@ -290,6 +293,12 @@ async function verify(model: keyof typeof models) {
           "List(java.seen.size(),java.generated,java.depth,java.frontier.size(),java.failures.size())",
           "javaSourceReceipts(java.seen)",
           'checkJavaSource(true).failures.contains("CurrentDefinitionOnly")',
+          "List(hierarchy.seen.size(),hierarchy.generated,hierarchy.depth,hierarchy.frontier.size(),hierarchy.failures.size())",
+          "hierarchyReceipts(hierarchy.seen)",
+          ...["search", "parent", "cancel"].map(
+            (fault) =>
+              `checkHierarchy("${fault}").failures.contains("CurrentBranchOnly")`,
+          ),
         ]
       : []),
   );
@@ -336,6 +345,21 @@ async function verify(model: keyof typeof models) {
       "true",
       "古い定義の本文を表示する反例がありません",
     );
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), [23, 52, 6, 0, 0]);
+    assert.deepEqual(JSON.parse(result.shift() ?? ""), [
+      "calls",
+      "stale",
+      "stale",
+      "stale",
+      "stale",
+      "stale",
+    ]);
+    for (const cause of ["再検索", "親の変更", "取消"])
+      assert.equal(
+        result.shift(),
+        "true",
+        `${cause}後の古い階層を受理する反例がありません`,
+      );
   }
   if (model === "GitHubDelivery") {
     assert.equal(
