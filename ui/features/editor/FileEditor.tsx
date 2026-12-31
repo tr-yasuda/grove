@@ -460,6 +460,7 @@ export function FileEditor(props: FileEditorProps) {
     editable && !checkingDraft && !busy,
     dirty ? undefined : after,
     editing,
+    host,
     props.openLocation,
   );
   const springBeans = useSpringBeanCandidates(
@@ -1489,7 +1490,10 @@ export function FileEditor(props: FileEditorProps) {
             <>
               {symbols.toolbar}
               <FileAction terms="Java の型階層 Java type hierarchy extends implements 継承 実装">
-                {javaHierarchy.toolbar}
+                {javaHierarchy.typeAction}
+              </FileAction>
+              <FileAction terms="Java のメソッド階層 Java method hierarchy override 継承 オーバーライド 実装">
+                {javaHierarchy.methodAction}
               </FileAction>
               <FileAction terms="Spring Bean の候補 Spring bean candidates Autowired injection Qualifier 注入 SpEL PreAuthorize PostAuthorize 参照">
                 {springBeans.toolbar}

@@ -1,3 +1,5 @@
+import { javaMethodHierarchyScanner } from "./methodScanner.ts";
+
 export const javaHierarchyScanner = String.raw`
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
@@ -7,6 +9,7 @@ import java.nio.file.*;
 import java.util.*;
 import javax.lang.model.element.*;
 import javax.lang.model.type.*;
+import javax.lang.model.util.*;
 import javax.tools.*;
 
 class JavaHierarchyScan {
@@ -57,9 +60,15 @@ class JavaHierarchyScan {
         System.out.println("unverified");
         return;
       }
+      boolean methodHierarchy = args[2].equals("method");
       var errorOffsets = new HashMap<URI, List<Long>>();
-      for (var error : errors)
-        errorOffsets.computeIfAbsent(error.getSource().toUri(), ignored -> new ArrayList<>()).add(error.getPosition());
+      var missingImplementations = new HashMap<URI, List<Long>>();
+      for (var error : errors) {
+        // javac reports a missing override at the class header even when its parent types resolved.
+        var offsets = methodHierarchy && error.getCode().equals("compiler.err.does.not.override.abstract")
+            ? missingImplementations : errorOffsets;
+        offsets.computeIfAbsent(error.getSource().toUri(), ignored -> new ArrayList<>()).add(error.getPosition());
+      }
 
       var trees = Trees.instance(task);
       var positions = trees.getSourcePositions();
@@ -74,6 +83,12 @@ class JavaHierarchyScan {
 
       int active = Integer.parseInt(args[0]);
       int cursor = Integer.parseInt(args[1]);
+      if (methodHierarchy) {
+        var relations = collectRelations(declarations, trees, units, errorOffsets, !errors.isEmpty());
+        JavaMethodHierarchy.print(task.getElements(), task.getTypes(), trees, declarations, relations,
+            errorOffsets, missingImplementations, active, cursor);
+        return;
+      }
       var identities = new IdentityHashMap<Element, Integer>();
       int center = -1;
       for (int index = 0; index < declarations.size(); index++) {
@@ -89,14 +104,10 @@ class JavaHierarchyScan {
 
       boolean partial = !errors.isEmpty();
       var relations = collectRelations(declarations, trees, units, errorOffsets, partial);
-      var uncertain = uncertainScopes(declarations, relations);
+      var uncertain = uncertainScopes(declarations, relations, Set.of());
       System.out.println("hierarchy\t" + center + "\t" + (partial || !uncertain.isEmpty()));
       for (var declaration : declarations) {
-        var lines = declaration.unit().getLineMap();
-        long line = lines.getLineNumber(declaration.start());
-        // getColumnNumber expands tab characters, while the editor counts UTF-16 code units.
-        long column = declaration.start() - lines.getStartPosition(line) + 1;
-        System.out.println("type\t" + declaration.source() + "\t" + line + "\t" + column
+        System.out.println("type\t" + declaration.source() + "\t" + coordinates(declaration.unit(), declaration.start())
             + "\t" + declaration.type().getKind() + "\t" + encoded(declaration.type().getQualifiedName().toString()));
       }
       for (var edge : relations) {
@@ -117,12 +128,11 @@ class JavaHierarchyScan {
       Map<URI, List<Long>> errorOffsets, boolean partial) {
     var positions = trees.getSourcePositions();
     var relations = new ArrayList<Relation>();
-    var invalidImports = new HashSet<URI>();
+    var invalidImportUnits = new HashSet<URI>();
     for (var unit : units) {
       var uri = unit.getSourceFile().toUri();
       var offsets = errorOffsets.getOrDefault(uri, List.of());
-      if (unit.getImports().stream().anyMatch(tree -> errorIn(unit, positions, tree, offsets)))
-        invalidImports.add(uri);
+      if (invalidImports(positions, unit, offsets)) invalidImportUnits.add(uri);
     }
     for (int index = 0; index < declarations.size(); index++) {
       var declaration = declarations.get(index);
@@ -136,7 +146,7 @@ class JavaHierarchyScan {
       if (firstParent == null) continue;
       long headerEnd = positions.getStartPosition(unit, firstParent);
       // On an invalid import javac can return a same-package type as a recovery symbol.
-      boolean invalidHeader = invalidImports.contains(uri)
+      boolean invalidHeader = invalidImportUnits.contains(uri)
           || offsets.stream().anyMatch(offset -> declaration.start() <= offset && offset < headerEnd);
       if (superclass != null)
         relations.add(parentRelation(trees, index, declaration.path(), superclass, "extends",
@@ -149,13 +159,14 @@ class JavaHierarchyScan {
     return relations;
   }
 
-  static Set<Element> uncertainScopes(List<Declaration> declarations, List<Relation> relations) {
+  static Set<Element> uncertainScopes(List<Declaration> declarations, List<Relation> relations,
+      Collection<? extends Element> invalid) {
     var dependents = new IdentityHashMap<Element, List<Element>>();
     for (var declaration : declarations) {
       if (declaration.type().getEnclosingElement() instanceof TypeElement enclosing)
         dependents.computeIfAbsent(enclosing, ignored -> new ArrayList<>()).add(declaration.type());
     }
-    var pending = new ArrayDeque<Element>();
+    var pending = new ArrayDeque<Element>(invalid);
     for (var edge : relations) {
       var child = declarations.get(edge.child()).type();
       if (edge.target() == null) pending.add(child);
@@ -252,8 +263,21 @@ class JavaHierarchyScan {
     return explicitlyImports(reference.getCompilationUnit(), type);
   }
 
+  static boolean invalidImports(SourcePositions positions, CompilationUnitTree unit, List<Long> offsets) {
+    return unit.getImports().stream().anyMatch(tree -> errorIn(unit, positions, tree, offsets));
+  }
+
+  static String coordinates(CompilationUnitTree unit, long start) {
+    var lines = unit.getLineMap();
+    long line = lines.getLineNumber(start);
+    // getColumnNumber expands tab characters, while the editor counts UTF-16 code units.
+    long column = start - lines.getStartPosition(line) + 1;
+    return line + "\t" + column;
+  }
+
   static String encoded(String value) {
     return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
   }
 }
+${javaMethodHierarchyScanner}
 `;
