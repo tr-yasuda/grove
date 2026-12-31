@@ -133,3 +133,8 @@ it.each([
 ])("端にある空白の表示を維持する（%#）", (body, after) => {
   expect(markdownHeadingLevel(body, 1, 1, 2).after).toBe(after);
 });
+it("冒頭の水平線の間にある見出しを設定欄として除外しない", () => {
+  expect(markdownHeadingLevel("---\n\n## 題\n\n---", 3, 3, 3).after).toBe(
+    "### 題",
+  );
+});

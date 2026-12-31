@@ -1,3 +1,4 @@
+import { markdownStartLine } from "../preview/markdownStartLine.ts";
 import {
   Parser,
   Renderer,
@@ -7,10 +8,7 @@ import {
   type TokensList,
 } from "marked";
 import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
-import {
-  markdownBlocks,
-  markdownMetadataEnd,
-} from "../preview/markdownBlocks.ts";
+import { markdownBlocks } from "../preview/markdownBlocks.ts";
 import { BoundedTableTokenizer } from "../preview/markdownTableTokenizer.ts";
 
 export type MarkdownHeadingLevelEdit = {
@@ -127,7 +125,7 @@ export function markdownHeadingLevel(
   level: number,
 ): MarkdownHeadingLevelEdit {
   const lines = text.split("\n");
-  const metadataEnd = markdownMetadataEnd(lines);
+  const metadataEnd = markdownStartLine(lines);
   if (
     ![first, last, level].every(Number.isInteger) ||
     first <= metadataEnd ||
@@ -215,7 +213,7 @@ export function markdownHeadingLevel(
   for (const { body, leading, trailing } of candidates) {
     const after = leading + body + trailing;
     const updatedText = text.slice(0, start) + after + text.slice(end);
-    if (markdownMetadataEnd(updatedText.split("\n")) !== metadataEnd) continue;
+    if (markdownStartLine(updatedText.split("\n")) !== metadataEnd) continue;
     const updated = parse(updatedText);
     const updatedBlock = updated.blocks[targetIndex];
     if (
