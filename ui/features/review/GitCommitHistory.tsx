@@ -597,7 +597,7 @@ export function GitCommitHistory({
   );
 }
 
-function SelectedCommit({
+export function SelectedCommit({
   session,
   commit,
   path,

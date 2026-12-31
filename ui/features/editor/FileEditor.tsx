@@ -1,3 +1,4 @@
+import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
@@ -1015,6 +1016,12 @@ export function FileEditor(props: FileEditorProps) {
       model.dispose();
     };
   }, [lang, path, builtInStructure, clearSymbols, clearFormatting]);
+  const selectionHistory = useSelectionHistory(
+    props.session,
+    path,
+    editable && !checkingDraft,
+    editing,
+  );
   useLayoutEffect(() => {
     const model = editing.current?.getModel();
     if (!model || (lang !== "typescript" && lang !== "javascript")) return;
@@ -1460,6 +1467,9 @@ export function FileEditor(props: FileEditorProps) {
                 </span>
               </button>
             )}
+          </FileAction>
+          <FileAction terms="選択範囲の Git 履歴 Git history for selection 行の変更">
+            {selectionHistory.action}
           </FileAction>
           <FileAction terms="現在行をブックマーク Bookmark current line">
             {props.lineBookmarks && (
@@ -2115,6 +2125,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {selectionHistory.panel}
       {history && (
         <FileHistory
           session={props.session}
