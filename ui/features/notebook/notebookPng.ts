@@ -1,3 +1,5 @@
+import { crc32 } from "../../shared/crc32.ts";
+
 const MAX_IMAGE_PIXELS = 4_000_000;
 const PNG_SIGNATURE = "\x89PNG\r\n\x1a\n";
 const CHUNK_OVERHEAD_BYTES = 12;
@@ -14,19 +16,6 @@ export const NOTEBOOK_IMAGE_BUDGET = {
   bytes: 750_000,
   pixels: 8_000_000,
 };
-
-const pngCrcTable = Uint32Array.from({ length: 256 }, (_, value) => {
-  for (let bit = 0; bit < 8; bit++)
-    value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-  return value;
-});
-
-function chunkChecksum(bytes: Uint8Array, start: number, end: number) {
-  let crc = 0xffffffff;
-  for (let offset = start; offset < end; offset++)
-    crc = (crc >>> 8) ^ pngCrcTable[(crc ^ bytes[offset]) & 0xff];
-  return (crc ^ 0xffffffff) >>> 0;
-}
 
 export function embeddedPng(
   value: string,
@@ -90,7 +79,7 @@ export function embeddedPng(
     const next = checksumOffset + 4;
     if (
       next > bytes.length ||
-      chunkChecksum(bytes, offset + 4, checksumOffset) !==
+      crc32(bytes, offset + 4, checksumOffset) !==
         header.getUint32(checksumOffset)
     )
       return;

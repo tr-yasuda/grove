@@ -44,6 +44,7 @@ import { ComposeServices } from "./features/compose/ComposeServices.tsx";
 import { FlywaySqlPanel } from "./features/flyway/FlywaySqlPanel.tsx";
 import { SpringInitializrPanel } from "./features/springInitializr/SpringInitializrPanel.tsx";
 import { SpringCronPanel } from "./features/springCron/SpringCronPanel.tsx";
+import { WordImportPanel } from "./features/wordImport/WordImportPanel.tsx";
 import { RunTasks } from "./features/build/RunTasks.tsx";
 import "./features.css";
 import {
@@ -90,6 +91,7 @@ import {
   reviewPractice,
   createSpringProject,
   goToFile,
+  importWordCommand,
   nearbyFiles,
   runningProgramsCommand,
   scratchNotes,
@@ -354,7 +356,7 @@ function App() {
       return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
-    if (modal === "Kubernetes Pod")
+    if (modal === "Kubernetes Pod" || modal === importWordCommand)
       requestAnimationFrame(() => {
         const active = document.activeElement;
         if (
@@ -375,7 +377,11 @@ function App() {
     dismiss: () => {
       if (scratchOpen) return;
       closeModal();
-      if (modal !== "Recent locations" && modal !== reviewPractice)
+      if (
+        modal !== "Recent locations" &&
+        modal !== reviewPractice &&
+        modal !== importWordCommand
+      )
         reportError("");
     },
   });
@@ -914,7 +920,8 @@ function App() {
           showOperationNotice={
             modal !== "Find in worktree" &&
             modal !== "TODO & FIXME" &&
-            modal !== reviewPractice
+            modal !== reviewPractice &&
+            modal !== importWordCommand
           }
         >
           {modal === runningProgramsCommand ? (
@@ -1066,6 +1073,8 @@ function App() {
             />
           ) : modal === "Spring cron preview" ? (
             <SpringCronPanel close={closeModal} />
+          ) : modal === importWordCommand ? (
+            <WordImportPanel close={closeModal} />
           ) : modal === "Run tasks" ? (
             selectedSession ? (
               <RunTasks
