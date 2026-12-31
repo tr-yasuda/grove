@@ -71,6 +71,12 @@ function renderMarkdown(
   const sources = new Map<string, string>();
   const marker = crypto.randomUUID();
   const renderer = new Renderer();
+  renderer.checkbox = ({ checked }) => {
+    const state = checked
+      ? tr("完了", "Completed")
+      : tr("未完了", "Incomplete");
+    return `<span role="img" aria-label="${state}">${checked ? "☑" : "☐"}</span> `;
+  };
   const headingSlugs = new Map<string, string>();
   const linkFragments = new Map<string, string>();
   const nextHeadingSlug = headingSlugger();

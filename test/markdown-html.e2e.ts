@@ -58,7 +58,7 @@ async function assertFocused(control: Locator) {
   );
 }
 
-void test("未保存の Markdown から HTML をダウンロードし、別の場所で読み直す", async (testContext) => {
+void test("未保存の Markdown のタスクをプレビューと書き出した HTML で確認する", async (testContext) => {
   const scratch = await mkdtemp(join(tmpdir(), "grove-markdown-html-"));
   const resources: { browser?: Browser; service?: Service } = {};
   testContext.after(async () => {
@@ -219,6 +219,50 @@ void test("未保存の Markdown から HTML をダウンロードし、別の�
       assert.deepEqual(downloads, [exportName]);
       await assertFocused(actions);
       assert(await modified.isVisible());
+      await page
+        .getByRole("button", {
+          name: japanese ? "プレビュー" : "Preview",
+          exact: true,
+        })
+        .press("Enter");
+      const preview = page.getByRole("region", {
+        name: japanese ? "Markdown プレビュー" : "Markdown preview",
+      });
+      const checked = japanese ? "完了" : "Completed";
+      const unchecked = japanese ? "未完了" : "Incomplete";
+      const tasks = preview.getByRole("listitem");
+      const review = tasks.filter({ hasText: "内容を確認" });
+      const share = tasks.filter({ hasText: "原稿を共有" });
+      async function verifyTasks(shared: boolean) {
+        const state = share.getByRole("img", {
+          name: shared ? checked : unchecked,
+          exact: true,
+        });
+        await state.scrollIntoViewIfNeeded();
+        assert.equal(await state.innerText(), shared ? "☑" : "☐");
+        assert.equal(
+          await review
+            .getByRole("img", { name: checked, exact: true })
+            .innerText(),
+          "☑",
+        );
+      }
+      await verifyTasks(false);
+      await screenshot(page, `${locale}-tasks`);
+      await editor.locator(".editor-scrollable").click();
+      await page.keyboard.press("Control+Home");
+      await editor
+        .locator(".view-line")
+        .filter({ hasText: "原稿を共有" })
+        .click();
+      await page.keyboard.press("Home");
+      for (let index = 0; index < "- [".length; index++)
+        await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Shift+ArrowRight");
+      await page.keyboard.press("x");
+      await verifyTasks(true);
+      await page.keyboard.press("Control+z");
+      await verifyTasks(false);
     } catch (error) {
       await screenshot(page, `${locale}-error`).catch(() => {});
       throw error;

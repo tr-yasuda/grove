@@ -124,3 +124,39 @@ it.each([
     expect(panel.scrollTop).toBe(500 + delta);
   },
 );
+
+it.each([false, true])(
+  "引用や入れ子のタスクの完了状態を本文と一緒に読める（原稿位置の追跡 %s）",
+  (track) => {
+    const text = [
+      "- [x] 確認済み",
+      "  - [ ] 作業中",
+      "",
+      "> 1. [X] 送信済み",
+      ">",
+      ">    追記",
+      "",
+      "- 通常の項目",
+      "- `[x]` 記法の例",
+      "",
+      '<input type="checkbox" checked>',
+    ].join("\n");
+    const { container } = render(
+      <MarkdownPreview text={text} onBlocks={track ? vi.fn() : undefined} />,
+    );
+    const markers = screen.getAllByRole("img");
+    expect(
+      markers.map((marker) => [
+        marker.getAttribute("aria-label"),
+        marker.textContent,
+        marker.nextSibling?.textContent,
+      ]),
+    ).toEqual([
+      ["完了", "☑", " 確認済み"],
+      ["未完了", "☐", " 作業中"],
+      ["完了", "☑", " 送信済み"],
+    ]);
+    expect(container.querySelector("input")).toBeNull();
+    expect(screen.getByText("[x]").tagName).toBe("CODE");
+  },
+);
