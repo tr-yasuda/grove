@@ -11,9 +11,11 @@ const files = [
 ];
 const read = vi.fn<(path: string) => Promise<string>>();
 function complete(text: string) {
-  const offset = text.indexOf("|");
+  const [before, after, extra] = text.split("|");
+  if (after === undefined || extra !== undefined)
+    throw Error("補完位置を1か所だけ指定してください");
   return markdownLinkSuggestions(
-    { path, files, source: text.replace("|", ""), offset },
+    { path, files, source: before + after, offset: before.length },
     read,
   );
 }
