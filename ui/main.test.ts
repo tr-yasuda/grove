@@ -942,7 +942,6 @@ it("比較完了前のプラグイン実行を止め、完了後に現在のセ�
       {
         source: summaryPlugin.plugin.source,
         validate: false,
-        resultLimit: undefined,
         input: {
           command: "summary",
           settings: {},

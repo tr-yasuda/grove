@@ -782,7 +782,7 @@ export function FileEditor(props: FileEditorProps) {
     }
 
     function update() {
-      callbacks.current.closePreview();
+      callbacks.current.closeSnapshot();
       clearSymbols();
       cancelLocationReveal.current?.();
       showExcerpt(undefined);

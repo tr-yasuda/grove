@@ -29,6 +29,7 @@ const localOnlyDiagram = [
 ].join("\n");
 const fence = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
 const screenshots = process.env.GROVE_MERMAID_SCREENSHOTS;
+const liveScreenshots = process.env.GROVE_LIVE_SCREENSHOTS;
 
 async function verifyImage(image: Locator) {
   assert(
@@ -39,13 +40,14 @@ async function verifyImage(image: Locator) {
   );
 }
 
-void test("Markdown の図をオフラインで開き、失敗のあと本文をコピーして編集する", async () => {
+void test("Markdown の編集中もプレビューを開いたまま、明示した図をオフラインで描画する", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "grove-mermaid-"));
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const repo = join(scratch, "repo");
   const file = "workflow.md";
+  const originalHeading = "受け付けの流れ / Intake workflow";
   const markdown = [
-    "# 受け付けの流れ / Intake workflow",
+    `# ${originalHeading}`,
     "",
     "処理の前後を確認します。",
     "",
@@ -81,6 +83,7 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
   const pageErrors: string[] = [];
   const remoteRequests: string[] = [];
   const workerUrls: string[] = [];
+  const fileWrites: string[] = [];
 
   async function openFile(
     fileName: string,
@@ -97,6 +100,7 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
     await page.exposeFunction(
       "invoke",
       (method: string, ...args: unknown[]) => {
+        if (method === "write") fileWrites.push(String(args[1]));
         assert(Object.hasOwn(service.api, method), method);
         const operation: unknown = Reflect.get(service.api, method);
         assert(typeof operation === "function", method);
@@ -106,6 +110,17 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
     await page.addInitScript(
       ({ id, fileName, locale }) => {
         if (window !== window.top) return;
+        const diagramImages = new Map<string, Blob>();
+        const createObjectURL = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = (object) => {
+          const url = createObjectURL(object);
+          if (object instanceof Blob && object.type === "image/svg+xml")
+            diagramImages.set(url, object);
+          return url;
+        };
+        Object.defineProperty(window, "diagramImages", {
+          value: diagramImages,
+        });
         localStorage.setItem("grove.locale", locale);
         localStorage.setItem("current", JSON.stringify(id));
         localStorage.setItem("editing", "true");
@@ -127,9 +142,7 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
   try {
     const page = await openFile(file, "ja", 1280);
     const preview = page.locator(".document-preview");
-    await preview
-      .getByRole("heading", { name: "受け付けの流れ / Intake workflow" })
-      .waitFor();
+    await preview.getByRole("heading", { name: originalHeading }).waitFor();
     const showDiagram = preview.getByRole("button", {
       name: "Mermaid の図を表示",
     });
@@ -150,6 +163,73 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
     assert.equal(await image.count(), 1);
     assert(await preview.getByText("確認後に担当者へ連絡します。").isVisible());
     assert(await preview.getByText("ordinary HTML").isVisible());
+
+    const fileEditor = page.locator('.gc-file-host[aria-busy="false"]');
+    const updatedHeading = "変更後の受け付けの流れ";
+    const updatedDiagram = [
+      "flowchart LR",
+      "  Intake[受付] --> Review[確認] --> Assign[担当者を割り当てる]",
+    ].join("\n");
+    const workersBeforeEdit = workerUrls.filter((url) =>
+      url.includes("mermaid.worker"),
+    ).length;
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(
+      (text) => navigator.clipboard.writeText(text),
+      markdown
+        .replace(originalHeading, updatedHeading)
+        .replace(validDiagram, updatedDiagram),
+    );
+    await fileEditor.locator(".view-line").first().click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+v");
+    const updatedPreviewHeading = preview.getByRole("heading", {
+      name: updatedHeading,
+    });
+    await updatedPreviewHeading.waitFor();
+    assert.equal(await fileEditor.locator(":focus").count(), 1);
+    assert.equal(await image.count(), 0);
+    assert.equal(await showDiagram.count(), 2);
+    assert.equal(
+      workerUrls.filter((url) => url.includes("mermaid.worker")).length,
+      workersBeforeEdit,
+    );
+    assert.equal(await readFile(join(session.cwd, file), "utf8"), markdown);
+    if (liveScreenshots) {
+      await updatedPreviewHeading.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${liveScreenshots}-editing.png` });
+    }
+
+    await showDiagram.first().press("Enter");
+    await verifyImage(image);
+    const renderedLabels = await image.evaluate(
+      async (element: HTMLImageElement) => {
+        const diagramImages: unknown = Reflect.get(window, "diagramImages");
+        const blob: unknown =
+          diagramImages instanceof Map ? diagramImages.get(element.src) : null;
+        if (!(blob instanceof Blob)) return [];
+        const svg = new DOMParser().parseFromString(
+          await blob.text(),
+          "image/svg+xml",
+        );
+        return Array.from(
+          svg.querySelectorAll("text"),
+          (label) => label.textContent,
+        );
+      },
+    );
+    assert.deepEqual(renderedLabels, ["受付", "確認", "担当者を割り当てる"]);
+    if (liveScreenshots)
+      await page.screenshot({ path: `${liveScreenshots}-diagram.png` });
+
+    await fileEditor.locator(".view-line").first().click();
+    await page.keyboard.press("Control+z");
+    await preview.getByRole("heading", { name: originalHeading }).waitFor();
+    assert.equal(await fileEditor.locator(":focus").count(), 1);
+    assert.equal(await image.count(), 0);
+    assert.equal(await readFile(join(session.cwd, file), "utf8"), markdown);
     await page.close();
 
     const draft = await openFile(invalidFile, "ja", 1280);
@@ -189,12 +269,12 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
     await draft.keyboard.press("Control+End");
     await draft.keyboard.press("Control+a");
     await draft.keyboard.insertText(
-      fence("sequenceDiagram\n  Alice->>Bob: Fixed draft"),
+      `# 修正した手順\n\n${fence("sequenceDiagram\n  Alice->>Bob: Fixed draft")}`,
     );
-    await draftPreview.waitFor({ state: "detached" });
-    await draft
-      .getByRole("button", { name: "プレビュー", exact: true })
-      .press("Enter");
+    await draftPreview.getByRole("heading", { name: "修正した手順" }).waitFor();
+    assert.equal(await draftPreview.getByRole("img").count(), 0);
+    if (liveScreenshots)
+      await draft.screenshot({ path: `${liveScreenshots}-draft.png` });
     await draftPreview
       .getByRole("button", { name: "Mermaid の図を表示" })
       .press("Enter");
@@ -273,11 +353,13 @@ void test("Markdown の図をオフラインで開き、失敗のあと本文を
       await english.screenshot({ path: `${screenshots}-en-right.png` });
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(remoteRequests, []);
+    assert.deepEqual(fileWrites, []);
   } catch (error) {
     const errorsPage = browser.contexts().at(-1)?.pages().at(-1);
-    if (screenshots && errorsPage)
+    const errorScreenshots = liveScreenshots ?? screenshots;
+    if (errorScreenshots && errorsPage)
       await errorsPage
-        .screenshot({ path: `${screenshots}-error.png` })
+        .screenshot({ path: `${errorScreenshots}-error.png` })
         .catch(() => {});
     throw error;
   } finally {
