@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   parsePom,
+  overridesTreeOutput,
   directDependencyLine,
   pomProperties,
   pomReferenceAt,
@@ -198,3 +199,17 @@ test("明示的な空の classifier で型の既定値を使わない依存の�
     }),
   ).toBeUndefined();
 });
+
+test.each(["includes", "excludes", "scope"])(
+  "プロファイルのプロパティ %s が依存ツリーの範囲を変える場合を検出する",
+  (key) => {
+    const property = "<" + key + ">org.example:api</" + key + ">";
+    const source =
+      open +
+      model +
+      "<profiles><profile><id>custom</id><properties>" +
+      property +
+      "</properties></profile></profiles></project>";
+    expect(overridesTreeOutput(parsePom(source))).toBe(true);
+  },
+);

@@ -296,6 +296,20 @@ const treeSettings = new Set([
 ]);
 
 export function overridesTreeOutput(pom: Pom) {
+  // Mojo parameters also resolve project properties outside the plugin configuration.
+  if (
+    pom.root
+      .getElementsByTagName("properties")
+      .some((properties) =>
+        properties.children.some(
+          ({ localName }) =>
+            localName === "includes" ||
+            localName === "excludes" ||
+            localName === "scope",
+        ),
+      )
+  )
+    return true;
   function overrides(element: Element) {
     return one(element, "configuration")?.children.some((child) =>
       treeSettings.has(child.localName),
