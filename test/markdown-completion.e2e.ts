@@ -151,19 +151,25 @@ void test("編集中の Markdown のリンク先をファイルと見出しか�
               await page.keyboard.press("Enter");
               await page.keyboard.press("Enter");
               await page.keyboard.insertText("## 未保存");
-              await placeCaret("[現在]", "[現在](#".length);
-              const caret = await editor
-                .locator(".cursors-layer .cursor")
-                .first()
-                .boundingBox();
-              assert(caret);
-              await page.mouse.click(
-                caret.x + caret.width / 2,
-                caret.y + caret.height / 2,
-                {
-                  button: "right",
-                },
-              );
+              const currentLink = lines.filter({ hasText: /^\[現在\]\(#\)$/ });
+              await currentLink.scrollIntoViewIfNeeded();
+              // Monaco moves the caret to the right-click position before opening the menu.
+              const linkDestination = await currentLink.evaluate((line) => {
+                const text = document
+                  .createTreeWalker(line, NodeFilter.SHOW_TEXT)
+                  .lastChild();
+                if (!text?.textContent?.endsWith(")"))
+                  throw new Error("リンクの閉じ括弧が表示されていません。");
+                const closingParen = document.createRange();
+                closingParen.setStart(text, text.textContent.length - 1);
+                closingParen.setEnd(text, text.textContent.length);
+                const { x, y, width, height } =
+                  closingParen.getBoundingClientRect();
+                return { x: x + width / 4, y: y + height / 2 };
+              });
+              await page.mouse.click(linkDestination.x, linkDestination.y, {
+                button: "right",
+              });
               // Monaco ignores menu mouse-up events for 100 ms after opening.
               await page
                 .getByRole("menuitem", {
