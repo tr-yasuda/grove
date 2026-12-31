@@ -5,6 +5,7 @@ import { useDialogLifetime } from "../../shared/useDialogLifetime.ts";
 import { editorError } from "../editor/editorStyles.ts";
 import { compareGitCommits } from "../settings/keyboard.ts";
 import { CherryPickConfirmation } from "./CherryPickConfirmation.tsx";
+import { ExclusiveCommits } from "./ExclusiveCommits.tsx";
 import { GitCommitHistory, commitHistoryTitle } from "./GitCommitHistory.tsx";
 import { GitComparisonFiles, type Comparison } from "./GitComparisonFiles.tsx";
 import {
@@ -41,6 +42,7 @@ export function GitRevisionComparison({
   const [before, setBefore] = useState<RefChoice>({ value: "oid", oid: base });
   const [after, setAfter] = useState<RefChoice>({ value: "HEAD", oid: "" });
   const [refs, setRefs] = useState<string[] | "error">();
+  const [exclusive, showExclusive] = useState(false);
   const [history, showHistory] = useState(false);
   const [filter, setFilter] = useState("");
   const [result, setResult] = useState<ComparisonState>();
@@ -245,6 +247,17 @@ export function GitRevisionComparison({
               pending={pending}
             />
             <div className="col-span-2 flex flex-wrap justify-end gap-2 sm:col-span-1 sm:mt-5">
+              {!parentMode && (
+                <button
+                  type="button"
+                  disabled={pending || !beforeSelection || !afterSelection}
+                  onClick={() => {
+                    if (!requestInFlight.current) showExclusive(true);
+                  }}
+                >
+                  {tr("片側だけのコミット", "Unique commits")}
+                </button>
+              )}
               {parentMode ? (
                 <button
                   type="button"
@@ -347,6 +360,14 @@ export function GitRevisionComparison({
             </>
           )}
         </>
+      )}
+      {exclusive && beforeSelection && afterSelection && (
+        <ExclusiveCommits
+          session={session}
+          before={beforeSelection}
+          after={afterSelection}
+          close={() => showExclusive(false)}
+        />
       )}
       {history && (
         <GitCommitHistory

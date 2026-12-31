@@ -443,3 +443,83 @@ test("最初のコミットとマージコミットには履歴からの取り�
   assert.equal(await compareSelected.count(), 0);
   assert.equal(service.api.list().length, 1);
 });
+
+for (const locale of ["ja", "en"]) {
+  test(
+    "片側だけのコミットを同じ両先端で調べ、再比較で参照の移動を反映する（" +
+      locale +
+      "）",
+    async (t) => {
+      const label = (ja: string, en: string) => (locale === "ja" ? ja : en);
+      const fixture = await createCherryPickFixture({ objectFormat: "sha256" });
+      t.after(fixture.close);
+      const { git, session, service, parent, incoming, base, gitAt } = fixture;
+      const browser = await launchChromium();
+      t.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: locale === "ja" ? 1180 : 390, height: 780 },
+      });
+      await mountApp(page, service, session.id, locale);
+      const compare = label("Git のコミットを比較", "Compare Git commits");
+      await page.getByRole("button", { name: compare, exact: true }).click();
+      const comparison = page.getByRole("dialog", {
+        name: compare,
+        exact: true,
+      });
+      await comparison
+        .getByRole("combobox", { name: label("比較先", "Target"), exact: true })
+        .selectOption("refs/heads/incoming");
+      const title = label("片側だけのコミット", "Unique commits");
+      const open = comparison.getByRole("button", { name: title });
+      await open.press("Enter");
+      const dialog = page.getByRole("dialog", { name: title });
+      const row = dialog.getByRole("button", { name: /Adjust rates/ });
+      await row.waitFor();
+      await dialog.getByText(incoming, { exact: true }).waitFor();
+      await dialog.getByText(base, { exact: true }).waitFor();
+      assert.equal(
+        await dialog.getByRole("button", { name: /^target / }).count(),
+        0,
+      );
+      assert.equal(
+        await dialog
+          .locator("section.dialog")
+          .evaluate((panel) => panel.scrollWidth <= panel.clientWidth),
+        true,
+      );
+      await screenshot(page, "exclusive-" + locale + ".png");
+      git("branch", "-f", "incoming", parent);
+      await row.press("Enter");
+      await dialog
+        .locator(".modified .view-line")
+        .getByText("Incoming")
+        .waitFor();
+      await screenshot(page, "exclusive-diff-" + locale + ".png");
+      await dialog
+        .getByRole("button", { name: label("履歴に戻る", "Back to history") })
+        .click();
+      await row.waitFor();
+      assert.equal(
+        await row.evaluate((button) => button === document.activeElement),
+        true,
+      );
+      await dialog
+        .getByRole("button", { name: label("比較元のみ", "Base only") })
+        .click();
+      await dialog.getByRole("button", { name: /^target / }).waitFor();
+      await dialog.getByText(incoming, { exact: true }).waitFor();
+      await dialog
+        .getByRole("button", { name: label("再比較", "Compare again") })
+        .click();
+      await dialog.getByText(parent, { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(
+        await open.evaluate((button) => button === document.activeElement),
+        true,
+      );
+      assert.equal(gitAt(session.cwd, "rev-parse", "HEAD"), base);
+      assert.equal(gitAt(session.cwd, "status", "--porcelain"), "");
+    },
+  );
+}

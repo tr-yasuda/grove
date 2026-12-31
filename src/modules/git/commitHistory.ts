@@ -27,7 +27,7 @@ const LOCAL_DIFF_ARGUMENTS = [
 ];
 
 function historyArguments(
-  tip: string,
+  range: string | { before: string; after: string; side: "before" | "after" },
   path: string | null,
   {
     maxCount,
@@ -54,7 +54,12 @@ function historyArguments(
     ...(maxCount === undefined ? [] : [`--max-count=${maxCount}`]),
     `--format=%H%x00%aI%x00%an%x00%ae%x00%s${code ? "%x00%P" : ""}`,
     "-z",
-    tip,
+    ...(typeof range === "string"
+      ? [range]
+      : [
+          range.side === "before" ? "--left-only" : "--right-only",
+          range.before + "..." + range.after,
+        ]),
     ...excludedBoundaries.map((id) => "^" + id),
     "--",
     ...(path === null ? [] : [path]),
@@ -206,11 +211,98 @@ export async function searchCommitHistory(
   if (dates)
     prefix.update(JSON.stringify([dates.from, dates.through, dates.timeZone]));
   if (code) prefix.update(JSON.stringify([code.mode, code.text]));
+  return readCommitHistoryPage(cwd, tip, prefix, cursor, signal, {
+    path,
+    code,
+    matches: (entry) => {
+      if (
+        authorTerm &&
+        !entry.author.toLowerCase().includes(authorTerm) &&
+        !entry.authorEmail.toLowerCase().includes(authorTerm)
+      )
+        return false;
+      const searchable = [entry.id, entry.author, entry.subject]
+        .join(" ")
+        .toLowerCase();
+      if (!words.every((word) => searchable.includes(word))) return false;
+      if (dateFormat) {
+        const authoredAt = Date.parse(entry.date);
+        if (Number.isNaN(authoredAt)) return false;
+        const authoredOn = Number(
+          dateFormat.format(authoredAt).replaceAll("-", ""),
+        );
+        if (!(fromDate <= authoredOn && authoredOn <= throughDate))
+          return false;
+      }
+      return true;
+    },
+  });
+}
+
+export async function exclusiveCommits(
+  cwd: string,
+  beforeSelection: string,
+  afterSelection: string,
+  side: "before" | "after",
+  cursor: CommitHistoryCursor | null,
+  signal: AbortSignal,
+) {
+  if (cursor) {
+    revision(beforeSelection);
+    revision(afterSelection);
+  }
+  const beforeCommit = resolveCommit(cwd, beforeSelection, signal);
+  const [before, after] = await settleTogether([
+    beforeCommit,
+    beforeSelection === afterSelection
+      ? beforeCommit
+      : resolveCommit(cwd, afterSelection, signal),
+  ]);
+  if (cursor && (before !== beforeSelection || after !== afterSelection))
+    throw Error("続きの取得には完全なコミット ID を指定してください。");
+  const prefix = createHash("sha256").update(
+    JSON.stringify(["exclusive-commits", before, after, side]),
+  );
+  const page = await readCommitHistoryPage(
+    cwd,
+    { before, after, side },
+    prefix,
+    cursor,
+    signal,
+    { ignoreGrafts: true },
+  );
+  return { before, after, ...page };
+}
+
+async function readCommitHistoryPage(
+  cwd: string,
+  range: Parameters<typeof historyArguments>[0],
+  prefix: ReturnType<typeof createHash>,
+  cursor: CommitHistoryCursor | null,
+  signal: AbortSignal,
+  {
+    matches,
+    path = null,
+    code,
+    ignoreGrafts = code !== undefined,
+  }: {
+    path?: string | null;
+    code?: CommitHistorySearch["code"];
+    matches?: (entry: ReturnType<typeof historyEntry>) => boolean;
+    ignoreGrafts?: boolean;
+  },
+): Promise<CommitHistorySearchResult> {
   const commits: ReturnType<typeof historyEntry>[] = [];
   let position = 0;
   let needsBoundary = cursor !== null;
   let acceptedBytes = 0;
   let next: CommitHistoryCursor | null = null;
+  const shallow = await isShallow(cwd, signal);
+  const excludedBoundaries =
+    code && typeof range === "string" && shallow === "true"
+      ? await shallowBoundaries(cwd, range, signal)
+      : [];
+  const args = historyArguments(range, path, { code, excludedBoundaries });
   const consume = (fields: string[], bytes: number) => {
     const entry = historyEntry(fields);
     position++;
@@ -226,24 +318,7 @@ export async function searchCommitHistory(
       needsBoundary = false;
     }
 
-    if (
-      authorTerm &&
-      !entry.author.toLowerCase().includes(authorTerm) &&
-      !entry.authorEmail.toLowerCase().includes(authorTerm)
-    )
-      return false;
-    const searchable = [entry.id, entry.author, entry.subject]
-      .join(" ")
-      .toLowerCase();
-    if (!words.every((word) => searchable.includes(word))) return false;
-    if (dateFormat) {
-      const authoredAt = Date.parse(entry.date);
-      if (Number.isNaN(authoredAt)) return false;
-      const authoredOn = Number(
-        dateFormat.format(authoredAt).replaceAll("-", ""),
-      );
-      if (!(fromDate <= authoredOn && authoredOn <= throughDate)) return false;
-    }
+    if (matches && !matches(entry)) return false;
     if (commits.length === HISTORY_LIMIT) {
       next = { position, boundary: entry.id, prefix: prefix.digest("hex") };
       return true;
@@ -254,29 +329,20 @@ export async function searchCommitHistory(
     commits.push(entry);
     return false;
   };
-  const shallowRepository = isShallow(cwd, signal);
-  const excludedBoundaries =
-    code && (await shallowRepository) === "true"
-      ? await shallowBoundaries(cwd, tip, signal)
-      : [];
-  const [, shallow] = await settleTogether([
-    gitReadLocalRecords(
-      cwd,
-      historyArguments(tip, path, { code, excludedBoundaries }),
-      code ? HISTORY_FIELDS + 1 : HISTORY_FIELDS,
-      (fields, bytes) => {
-        if (!code || fields[HISTORY_FIELDS] !== "")
-          return consume(fields, bytes);
-        // A concurrent fetch can change the shallow boundary after the preflight.
-        return readCommitParents(cwd, fields[0], signal).then(
-          (parents) => parents.length === 0 && consume(fields, bytes),
-        );
-      },
-      signal,
-      { ignoreGrafts: code !== undefined },
-    ),
-    shallowRepository,
-  ]);
+  // A fetch may add a shallow boundary between the check and the history walk.
+  await gitReadLocalRecords(
+    cwd,
+    shallow === "false" ? ["--shallow-file", "", ...args] : args,
+    code ? HISTORY_FIELDS + 1 : HISTORY_FIELDS,
+    (fields, bytes) => {
+      if (!code || fields[HISTORY_FIELDS] !== "") return consume(fields, bytes);
+      return readCommitParents(cwd, fields[0], signal).then(
+        (parents) => parents.length === 0 && consume(fields, bytes),
+      );
+    },
+    signal,
+    { ignoreGrafts },
+  );
   return {
     commits,
     shallow: shallow === "true",

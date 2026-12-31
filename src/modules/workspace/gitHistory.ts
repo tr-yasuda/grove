@@ -10,6 +10,7 @@ import {
 } from "../git/revisionComparison.ts";
 import {
   commitHistoryChanges,
+  exclusiveCommits,
   listCommitHistory,
   searchCommitHistory,
   type CommitHistorySearch,
@@ -126,6 +127,17 @@ export class GitHistoryReads {
     ) =>
       this.read(session, request, (cwd, signal) =>
         listCommitHistory(cwd, selection, path, signal),
+      ),
+    gitExclusiveCommits: (
+      session: string,
+      before: string,
+      after: string,
+      side: "before" | "after",
+      cursor: CommitHistoryCursor | null,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        exclusiveCommits(cwd, before, after, side, cursor, signal),
       ),
     gitCommitHistorySearch: (
       session: string,

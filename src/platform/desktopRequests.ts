@@ -165,6 +165,13 @@ const historyCode = z.strictObject({
       (value) => !/[\r\n\p{Surrogate}]/u.test(value) && !value.includes("\0"),
     ),
 });
+const historyCursor = z
+  .strictObject({
+    position: z.int().positive(),
+    boundary: gitRevision,
+    prefix: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .nullable();
 const commitHistoryDate = z.union([z.iso.date(), z.literal("")]);
 const sessionRequest = z.tuple([sessionId]);
 const symbolConfigVersions = z
@@ -1125,6 +1132,14 @@ const requestSchemas = {
     checkoutPath.nullable(),
     z.uuid(),
   ]),
+  gitExclusiveCommits: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    gitRevisionChoice,
+    z.enum(["before", "after"]),
+    historyCursor,
+    z.uuid(),
+  ]),
   gitCommitHistorySearch: z.tuple([
     sessionId,
     z
@@ -1155,13 +1170,7 @@ const requestSchemas = {
           .optional(),
       })
       .refine(({ path, code }) => !code || path === null),
-    z
-      .strictObject({
-        position: z.int().positive(),
-        boundary: gitRevision,
-        prefix: z.string().regex(/^[a-f0-9]{64}$/),
-      })
-      .nullable(),
+    historyCursor,
     z.uuid(),
   ]),
   gitCommitHistoryChanges: z.tuple([
