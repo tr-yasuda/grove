@@ -469,6 +469,29 @@ describe("Git のコミット履歴", () => {
     ).resolves.toMatchObject({ commits: [{ id: second }], next: null });
   });
 
+  it("選択したコミットを含むブランチだけを取得し、別の作業先で参照が動いた後に再検索できる", async () => {
+    const base = await commit("以前の料金", "100");
+    const release = await commit("新しい料金", "200");
+    git("branch", "review", base);
+    git("update-ref", "refs/remotes/origin/release", release);
+    const session = await service.api.create(repo, "配布先");
+    const branches = () =>
+      call("gitContainingBranches", session.id, release, crypto.randomUUID());
+    const first = await branches();
+    expect(first).toMatchObject({
+      local: expect.arrayContaining(["main"]),
+      remote: ["origin/release"],
+      shallow: false,
+    });
+    expect(first).toMatchObject({
+      local: expect.not.arrayContaining(["review"]),
+    });
+    git("branch", "-f", "review", release);
+    await expect(branches()).resolves.toMatchObject({
+      local: expect.arrayContaining(["main", "review"]),
+    });
+  });
+
   it("マージの第一親を比較元にし、浅い境界では親がローカルにないと返す", async () => {
     const root = await commit("元の料金", "100");
     git("switch", "-qc", "topic");

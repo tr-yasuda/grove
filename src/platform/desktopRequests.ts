@@ -1116,6 +1116,7 @@ const requestSchemas = {
       .nullable(),
     z.uuid(),
   ]),
+  gitContainingBranches: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitCommitHistoryChanges: z.tuple([sessionId, gitRevision, z.uuid()]),
   gitCommitHistoryFile: z.tuple([
     sessionId,

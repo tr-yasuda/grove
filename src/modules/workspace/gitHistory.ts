@@ -1,3 +1,4 @@
+import { containingBranches } from "../git/containingBranches.ts";
 import { assertOwner } from "../git/worktrees.ts";
 import {
   gitRevisionFile,
@@ -49,6 +50,10 @@ export class GitHistoryReads {
     ) =>
       this.read(session, request, (cwd, signal) =>
         searchCommitHistory(cwd, criteria, cursor, signal),
+      ),
+    gitContainingBranches: (session: string, commit: string, request: string) =>
+      this.read(session, request, (cwd, signal) =>
+        containingBranches(cwd, commit, signal),
       ),
     gitCommitHistoryChanges: (
       session: string,

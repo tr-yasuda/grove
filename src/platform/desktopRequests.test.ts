@@ -919,6 +919,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
       { position: -1, boundary: "b".repeat(40), prefix: "c".repeat(64) },
       sessionId,
     ],
+    gitContainingBranches: [sessionId, "HEAD", sessionId],
     gitCommitHistoryChanges: [sessionId, "HEAD", sessionId],
     gitCommitHistoryFile: [
       sessionId,
@@ -1032,6 +1033,7 @@ it("デスクトップ操作はどのハンドラーでも実行前に引数を�
     gitRevisionFile: invalidPath,
     gitCommitHistory: invalidPath,
     gitCommitHistoryFile: invalidPath,
+    gitContainingBranches: invalidRevision,
     gitCommitHistoryChanges: invalidRevision,
     javaTraceSource: invalidPath,
     javaTraceSources: invalidPath,
