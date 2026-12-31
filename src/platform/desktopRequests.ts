@@ -155,6 +155,13 @@ const htmlRegistrationQuery = z
   .refine(({ path }) => /\.html?$/i.test(path));
 const gitRevision = z.string().transform(revision);
 const gitRevisionChoice = z.string().transform(validateGitRevisionChoice);
+const historyCursor = z
+  .strictObject({
+    position: z.int().positive(),
+    boundary: gitRevision,
+    prefix: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .nullable();
 const commitHistoryDate = z.union([z.iso.date(), z.literal("")]);
 const sessionRequest = z.tuple([sessionId]);
 const symbolConfigVersions = z
@@ -1115,6 +1122,14 @@ const requestSchemas = {
     checkoutPath.nullable(),
     z.uuid(),
   ]),
+  gitExclusiveCommits: z.tuple([
+    sessionId,
+    gitRevisionChoice,
+    gitRevisionChoice,
+    z.enum(["before", "after"]),
+    historyCursor,
+    z.uuid(),
+  ]),
   gitCommitHistorySearch: z.tuple([
     sessionId,
     z.strictObject({
@@ -1141,13 +1156,7 @@ const requestSchemas = {
         )
         .optional(),
     }),
-    z
-      .strictObject({
-        position: z.int().positive(),
-        boundary: gitRevision,
-        prefix: z.string().regex(/^[a-f0-9]{64}$/),
-      })
-      .nullable(),
+    historyCursor,
     z.uuid(),
   ]),
   gitContainingBranches: z.tuple([sessionId, gitRevision, z.uuid()]),

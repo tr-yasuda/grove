@@ -600,6 +600,42 @@ describe("Git のコミット履歴", () => {
     });
   });
 
+  it("両先端を固定し、参照が動いても逆方向の固有コミットを同じ版で調べられる", async () => {
+    const base = await commit("共通の料金", "100");
+    git("switch", "-qc", "review");
+    const topic = await commit("提案", "200");
+    git("switch", "-q", "main");
+    const current = await commit("現在", "150");
+    const session = await service.api.create(repo, "比較");
+    const compare = (before: string, after: string, side: string) =>
+      call(
+        "gitExclusiveCommits",
+        session.id,
+        before,
+        after,
+        side,
+        null,
+        crypto.randomUUID(),
+      );
+    await expect(
+      compare("HEAD", "refs/heads/review", "after"),
+    ).resolves.toMatchObject({
+      before: current,
+      after: topic,
+      commits: [{ id: topic, subject: "提案" }],
+      next: null,
+    });
+    git("branch", "-f", "review", base);
+    await expect(compare(current, topic, "before")).resolves.toMatchObject({
+      before: current,
+      after: topic,
+      commits: [{ id: current, subject: "現在" }],
+    });
+    await expect(
+      compare("HEAD", "refs/heads/review", "after"),
+    ).resolves.toMatchObject({ after: base, commits: [] });
+  });
+
   it("マージの第一親を比較元にし、浅い境界では親がローカルにないと返す", async () => {
     const root = await commit("元の料金", "100");
     git("switch", "-qc", "topic");
@@ -811,7 +847,7 @@ describe("Git のコミット履歴", () => {
     await writeFile(
       join(bin, "git"),
       `#!/bin/sh
-if [ "$3" = log ]; then
+if [ "$3" = log ] || { [ "$3" = --shallow-file ] && [ "$5" = log ]; }; then
   "$GROVE_TEST_REAL_GIT" "$@" || exit 1
   printf "ok" > "$GROVE_TEST_LOG_READY" || exit 1
   ${finish.replace("{tip}", tip)}
@@ -868,7 +904,7 @@ exec "$GROVE_TEST_REAL_GIT" "$@"
       await writeFile(
         join(bin, "git"),
         `#!/bin/sh
-if [ "$3" = log ]; then
+if [ "$3" = log ] || { [ "$3" = --shallow-file ] && [ "$5" = log ]; }; then
   # The disposable stand-in runs no Grove code and may be stopped mid-write.
   unset NODE_V8_COVERAGE
   exec "$GROVE_TEST_NODE" -e '

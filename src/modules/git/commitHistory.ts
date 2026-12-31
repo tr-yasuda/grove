@@ -12,7 +12,11 @@ const HISTORY_LIMIT = 150;
 const HISTORY_FIELDS = 5;
 const MAX_SEARCH_RESULT_BYTES = 128 * 1024 * 1024;
 
-function historyArguments(tip: string, path: string | null, maxCount?: number) {
+function historyArguments(
+  range: string | { before: string; after: string; side: "before" | "after" },
+  path: string | null,
+  maxCount?: number,
+) {
   return [
     "log",
     "--date-order",
@@ -33,7 +37,12 @@ function historyArguments(tip: string, path: string | null, maxCount?: number) {
     ...(maxCount === undefined ? [] : [`--max-count=${maxCount}`]),
     "--format=%H%x00%aI%x00%an%x00%ae%x00%s",
     "-z",
-    tip,
+    ...(typeof range === "string"
+      ? [range]
+      : [
+          range.side === "before" ? "--left-only" : "--right-only",
+          range.before + "..." + range.after,
+        ]),
     "--",
     ...(path === null ? [] : [path]),
   ];
@@ -133,31 +142,14 @@ export async function searchCommitHistory(
   );
   if (dates)
     prefix.update(JSON.stringify([dates.from, dates.through, dates.timeZone]));
-  const commits: ReturnType<typeof historyEntry>[] = [];
-  let position = 0;
-  let needsBoundary = cursor !== null;
-  let acceptedBytes = 0;
-  let next: CommitHistoryCursor | null = null;
-  const [, shallow] = await settleTogether([
-    gitReadLocalRecords(
-      cwd,
-      historyArguments(tip, path),
-      HISTORY_FIELDS,
-      (fields, bytes) => {
-        const entry = historyEntry(fields);
-        position++;
-        prefix.update(entry.id + "\0");
-        if (cursor && needsBoundary) {
-          if (position < cursor.position) return false;
-          // Deepening a clone can insert commits before the same boundary.
-          if (
-            entry.id !== cursor.boundary ||
-            prefix.copy().digest("hex") !== cursor.prefix
-          )
-            return true;
-          needsBoundary = false;
-        }
-
+  return readCommitHistoryPage(
+    cwd,
+    historyArguments(tip, path),
+    prefix,
+    cursor,
+    signal,
+    {
+      matches: (entry) => {
         if (
           authorTerm &&
           !entry.author.toLowerCase().includes(authorTerm) &&
@@ -177,20 +169,101 @@ export async function searchCommitHistory(
           if (!(fromDate <= authoredOn && authoredOn <= throughDate))
             return false;
         }
-        if (commits.length === HISTORY_LIMIT) {
-          next = { position, boundary: entry.id, prefix: prefix.digest("hex") };
-          return true;
-        }
-        acceptedBytes += bytes;
-        if (acceptedBytes > MAX_SEARCH_RESULT_BYTES)
-          throw Error("Git の履歴検索結果が大きすぎます。");
-        commits.push(entry);
-        return false;
+        return true;
       },
-      signal,
-    ),
-    isShallow(cwd, signal),
+    },
+  );
+}
+
+export async function exclusiveCommits(
+  cwd: string,
+  beforeSelection: string,
+  afterSelection: string,
+  side: "before" | "after",
+  cursor: CommitHistoryCursor | null,
+  signal: AbortSignal,
+) {
+  if (cursor) {
+    revision(beforeSelection);
+    revision(afterSelection);
+  }
+  const beforeCommit = resolveCommit(cwd, beforeSelection, signal);
+  const [before, after] = await settleTogether([
+    beforeCommit,
+    beforeSelection === afterSelection
+      ? beforeCommit
+      : resolveCommit(cwd, afterSelection, signal),
   ]);
+  if (cursor && (before !== beforeSelection || after !== afterSelection))
+    throw Error("続きの取得には完全なコミット ID を指定してください。");
+  const prefix = createHash("sha256").update(
+    JSON.stringify(["exclusive-commits", before, after, side]),
+  );
+  const page = await readCommitHistoryPage(
+    cwd,
+    historyArguments({ before, after, side }, null),
+    prefix,
+    cursor,
+    signal,
+    { ignoreGrafts: true },
+  );
+  return { before, after, ...page };
+}
+
+async function readCommitHistoryPage(
+  cwd: string,
+  args: string[],
+  prefix: ReturnType<typeof createHash>,
+  cursor: CommitHistoryCursor | null,
+  signal: AbortSignal,
+  {
+    matches,
+    ignoreGrafts,
+  }: {
+    matches?: (entry: ReturnType<typeof historyEntry>) => boolean;
+    ignoreGrafts?: boolean;
+  },
+): Promise<CommitHistorySearchResult> {
+  const commits: ReturnType<typeof historyEntry>[] = [];
+  let position = 0;
+  let needsBoundary = cursor !== null;
+  let acceptedBytes = 0;
+  let next: CommitHistoryCursor | null = null;
+  const shallow = await isShallow(cwd, signal);
+  // A fetch may add a shallow boundary between the check and the history walk.
+  await gitReadLocalRecords(
+    cwd,
+    shallow === "false" ? ["--shallow-file", "", ...args] : args,
+    HISTORY_FIELDS,
+    (fields, bytes) => {
+      const entry = historyEntry(fields);
+      position++;
+      prefix.update(entry.id + "\0");
+      if (cursor && needsBoundary) {
+        if (position < cursor.position) return false;
+        // Deepening a clone can insert commits before the same boundary.
+        if (
+          entry.id !== cursor.boundary ||
+          prefix.copy().digest("hex") !== cursor.prefix
+        )
+          return true;
+        needsBoundary = false;
+      }
+
+      if (matches && !matches(entry)) return false;
+      if (commits.length === HISTORY_LIMIT) {
+        next = { position, boundary: entry.id, prefix: prefix.digest("hex") };
+        return true;
+      }
+      acceptedBytes += bytes;
+      if (acceptedBytes > MAX_SEARCH_RESULT_BYTES)
+        throw Error("Git の履歴検索結果が大きすぎます。");
+      commits.push(entry);
+      return false;
+    },
+    signal,
+    { ignoreGrafts },
+  );
   return {
     commits,
     shallow: shallow === "true",
