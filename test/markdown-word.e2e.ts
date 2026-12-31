@@ -23,6 +23,8 @@ const draftHeading = "未保存の作業メモ / Review notes";
 const draftMarkdown = [
   `# ${draftHeading}`,
   "",
+  "<!-- 共有前の注記 -->",
+  "",
   "レビューの **手順** を共有します。",
   "",
   "- [x] 内容を確認",
@@ -232,6 +234,7 @@ void test("未保存の Markdown を Word に書き出し、元のファイル�
       (checkbox) => checkbox[1],
     );
     assert.deepEqual(checkboxValues, ["1", "0"]);
+    assert.doesNotMatch(documentXml, /共有前の注記/);
     assert.match(documentXml, /内容を確認/);
     assert.match(documentXml, /原稿を共有/);
     assert.match(documentXml, /手順書/);

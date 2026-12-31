@@ -6,7 +6,8 @@ import {
 import { TableCellLimitError } from "./markdownTableLimit.ts";
 import DOMPurify from "dompurify";
 import { escapeText } from "entities";
-import { Marked, Renderer, type Tokens } from "marked";
+import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { Lexer, Marked, Renderer, type Token, type Tokens } from "marked";
 import { isMarkdownMath, markdownMathExtension } from "./markdownMathTokens.ts";
 import { savedLocale } from "../../shared/ja.ts";
 
@@ -61,6 +62,86 @@ th, td {
 }
 `;
 
+function protectExamples(token: Token): string {
+  if (token.type === "codespan" || token.type === "escape")
+    return token.raw.replaceAll("<", " ");
+  if (!("tokens" in token) || !token.tokens?.length) return token.raw;
+  const content = token.tokens.map((child: Token) => child.raw).join("");
+  const index = token.raw.indexOf(content);
+  if (index < 0) return token.raw;
+  return (
+    token.raw.slice(0, index) +
+    token.tokens.map(protectExamples).join("") +
+    token.raw.slice(index + content.length)
+  );
+}
+
+// Marked includes trailing text and tags on the closing line in one HTML block.
+// Keep source spelling and attributes intact, removing only complete comments.
+function commentRanges(source: string) {
+  const input = /[\\`]/.test(source)
+    ? Lexer.lexInline(source).map(protectExamples).join("")
+    : source;
+  const tree = parseFragment(input, { sourceCodeLocationInfo: true });
+  const ranges: { startOffset: number; endOffset: number }[] = [];
+  const pending: DefaultTreeAdapterTypes.ChildNode[] = [...tree.childNodes];
+  for (const node of pending) {
+    if ("childNodes" in node) {
+      if (!["code", "pre", "kbd"].includes(node.tagName)) {
+        for (const child of node.childNodes) pending.push(child);
+      }
+    } else if (node.nodeName === "#comment" && node.sourceCodeLocation) {
+      const location = node.sourceCodeLocation;
+      const raw = source.slice(location.startOffset, location.endOffset);
+      if (raw.startsWith("<!--")) ranges.push(location);
+    }
+  }
+  return ranges.sort((a, b) => a.startOffset - b.startOffset);
+}
+
+function isClosedComment(raw: string) {
+  return raw.endsWith("-->") || raw === "<!-->" || raw === "<!--->";
+}
+
+class ExportTokenizer extends BoundedTableTokenizer {
+  override html(source: string) {
+    const block = super.html(source);
+    if (!block || !/^ {0,3}<!--/.test(block.raw)) return block;
+    // Marked stops at the first closing line even when a second comment starts there.
+    let chunk = block.raw;
+    let length = chunk.length;
+    while (
+      length < source.length &&
+      chunk.lastIndexOf("<!--") > chunk.lastIndexOf("-->")
+    ) {
+      const last = commentRanges(chunk).at(-1);
+      if (
+        !last ||
+        isClosedComment(chunk.slice(last.startOffset, last.endOffset))
+      )
+        break;
+      const start = length - chunk.length + last.startOffset;
+      const continuation = super.html(source.slice(start));
+      if (!continuation || start + continuation.raw.length <= length) break;
+      chunk = continuation.raw;
+      length = start + chunk.length;
+    }
+    const raw = source.slice(0, length);
+    return { ...block, raw, text: raw };
+  }
+}
+
+function withoutComments(source: string) {
+  let offset = 0;
+  const kept: string[] = [];
+  for (const { startOffset, endOffset } of commentRanges(source)) {
+    if (!isClosedComment(source.slice(startOffset, endOffset))) continue;
+    kept.push(source.slice(offset, startOffset));
+    offset = endOffset;
+  }
+  return kept.join("") + source.slice(offset);
+}
+
 // On A4, eight columns leave space for several full-width characters per cell.
 const columnsPerBand = 8;
 class MarkdownHtmlRenderer extends Renderer {
@@ -76,10 +157,19 @@ class MarkdownHtmlRenderer extends Renderer {
   }
 
   override html(token: Tokens.HTML | Tokens.Tag): string {
-    const literal = escapeText(token.text);
-    return "block" in token && token.block
-      ? `<pre><code>${literal}</code></pre>\n`
-      : literal;
+    if (!token.block) {
+      return token.raw.startsWith("<!--") &&
+        "inRawBlock" in token &&
+        !token.inRawBlock
+        ? ""
+        : escapeText(token.text);
+    }
+
+    const text = /^ {0,3}<!--/.test(token.text)
+      ? withoutComments(token.text)
+      : token.text;
+    if (!text.trim()) return "";
+    return `<pre><code>${escapeText(text)}</code></pre>\n`;
   }
 
   override text(token: Tokens.Text | Tokens.Escape): string {
@@ -142,7 +232,7 @@ function markdownBody(text: string, format: "html" | "docx" | "pdf") {
   const rendered = markdown.parse(text, {
     async: false,
     renderer: new MarkdownHtmlRenderer(format === "pdf"),
-    tokenizer: new BoundedTableTokenizer(),
+    tokenizer: new ExportTokenizer(),
   });
   if (word) checkWordLimits(rendered);
   const body = DOMPurify.sanitize(rendered, {
