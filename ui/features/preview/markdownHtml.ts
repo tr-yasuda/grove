@@ -1,0 +1,184 @@
+import {
+  TableCellLimitError,
+  TableParsingLimitError,
+} from "./markdownTableLimit.ts";
+import DOMPurify from "dompurify";
+import { escapeText } from "entities";
+import { marked, Renderer, Tokenizer, type Tokens } from "marked";
+import { savedLocale } from "../../shared/ja.ts";
+
+const documentStyles = `
+:root { color-scheme: light dark; }
+body {
+  margin: 0;
+  color: CanvasText;
+  background: Canvas;
+  font: 1rem/1.6 system-ui, sans-serif;
+}
+main {
+  box-sizing: border-box;
+  max-width: 80ch;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; }
+blockquote {
+  margin-inline: 0;
+  border-inline-start: 3px solid GrayText;
+  padding-inline-start: 1rem;
+}
+.table-scroll,
+pre { overflow-x: auto; }
+.table-scroll { margin-block: 1em; }
+pre {
+  padding: .75rem;
+  border: 1px solid GrayText;
+  border-radius: .35rem;
+  tab-size: 4;
+}
+code { font-family: ui-monospace, monospace; }
+table { border-collapse: collapse; }
+th, td {
+  padding: .35em .6em;
+  border: 1px solid GrayText;
+}
+.align-left { text-align: left; }
+.align-center { text-align: center; }
+.align-right { text-align: right; }
+@media print {
+  :root { color-scheme: light; }
+  main { max-width: none; padding: 0; }
+  .table-scroll, pre { overflow: visible; }
+  pre { white-space: pre-wrap; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  tr { break-inside: avoid; }
+}
+`;
+
+const maxTableCells = 10_000;
+
+// Marked pads every short row to the delimiter width before rendering.
+// Bound that allocation before tokenization, including tables nested in quotes.
+class BoundedTableTokenizer extends Tokenizer {
+  // A lazy continuation in a blockquote can cause Marked to parse a list
+  // again. Allow repeated parsing separately from the final output budget.
+  private remainingWork = maxTableCells * 4;
+  override table(source: string) {
+    const header = this.rules.other.tableHeader.exec(source);
+    if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
+    const match = this.rules.block.table.exec(source);
+    if (!match) return;
+    const columns = match[2]
+      .replace(this.rules.other.tableAlignChars, "")
+      .split("|").length;
+    const body = match[3] ?? "";
+    const rows = this.rules.other.tableContent.test(body)
+      ? body.replace(this.rules.other.tableRowBlankLine, "").split("\n").length
+      : 0;
+    const cells = columns * (rows + 1);
+    if (cells > maxTableCells || cells > this.remainingWork) {
+      // A mismatched header is a paragraph. Let Marked check escaped pipes
+      // on the two header lines without expanding the body.
+      if (!super.table(header[1] + "\n" + header[2])) return;
+      if (cells > maxTableCells) throw new TableCellLimitError();
+      throw new TableParsingLimitError("Markdown table parsing limit");
+    }
+    const table = super.table(source);
+    if (table)
+      this.remainingWork -= table.header.length * (table.rows.length + 1);
+    return table;
+  }
+}
+
+class MarkdownHtmlRenderer extends Renderer {
+  override html(token: Tokens.HTML | Tokens.Tag): string {
+    const literal = escapeText(token.text);
+    return "block" in token && token.block
+      ? `<pre><code>${literal}</code></pre>\n`
+      : literal;
+  }
+
+  override text(token: Tokens.Text | Tokens.Escape): string {
+    // Marked does not escape text inside inline raw HTML tags. Escape it when showing the tags literally.
+    return "escaped" in token && token.escaped
+      ? escapeText(token.text)
+      : super.text(token);
+  }
+
+  override link({ autolink, text, tokens }: Tokens.Link): string {
+    return autolink ? escapeText(text) : this.parser.parseInline(tokens);
+  }
+
+  override image({ tokens }: Tokens.Image): string {
+    return this.parser.parseInline(tokens);
+  }
+
+  override tablecell({ align, header, tokens }: Tokens.TableCell): string {
+    const tag = header ? "th" : "td";
+    const alignment = align ? ` class="align-${align}"` : "";
+    return `<${tag}${alignment}>${this.parser.parseInline(tokens)}</${tag}>\n`;
+  }
+
+  private remainingCells = maxTableCells;
+  override table(token: Tokens.Table): string {
+    this.remainingCells -= token.header.length * (token.rows.length + 1);
+    if (this.remainingCells < 0) throw new TableCellLimitError();
+    return `<div class="table-scroll">${super.table(token)}</div>\n`;
+  }
+}
+
+export function markdownHtml(text: string, title: string): string {
+  const rendered = marked.parse(text, {
+    async: false,
+    renderer: new MarkdownHtmlRenderer(),
+    tokenizer: new BoundedTableTokenizer(),
+  });
+  const content = DOMPurify.sanitize(rendered, {
+    ALLOWED_TAGS: [
+      "blockquote",
+      "br",
+      "code",
+      "del",
+      "div",
+      "em",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "hr",
+      "input",
+      "li",
+      "ol",
+      "p",
+      "pre",
+      "strong",
+      "table",
+      "tbody",
+      "td",
+      "th",
+      "thead",
+      "tr",
+      "ul",
+    ],
+    ALLOWED_ATTR: ["checked", "class", "disabled", "start", "type"],
+    ALLOW_ARIA_ATTR: false,
+    ALLOW_DATA_ATTR: false,
+  });
+  return `<!doctype html>
+<html lang="${savedLocale()}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'">
+<title>${escapeText(title)}</title>
+<style>${documentStyles}</style>
+</head>
+<body>
+<main>${content}</main>
+</body>
+</html>
+`;
+}
