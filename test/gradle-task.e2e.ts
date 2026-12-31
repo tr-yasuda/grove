@@ -231,6 +231,14 @@ test(
           name: t("完全修飾タスクパス", "Full task path"),
         });
         await input.fill(path);
+        // 履歴に結果が出てもチェックポイントの保存中は Enter で送信できない。
+        await dialog
+          .getByRole("button", {
+            name: t("実行内容を確認", "Review command"),
+            exact: true,
+            disabled: false,
+          })
+          .waitFor();
         await input.press("Enter");
         const run = dialog.getByRole("button", {
           name: t("Gradle タスクを実行", "Run Gradle task"),
