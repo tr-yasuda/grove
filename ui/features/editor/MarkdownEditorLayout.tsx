@@ -18,6 +18,7 @@ export function MarkdownEditorLayout({
     pane: editor.IStandaloneCodeEditor;
     model: editor.ITextModel;
     path: string;
+    session?: string;
     openMarkdownLink?: OpenMarkdownLink;
   };
 }) {
