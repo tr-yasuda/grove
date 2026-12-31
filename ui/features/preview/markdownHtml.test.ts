@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { expect, it } from "vitest";
+import { markdownHtml } from "./markdownHtml.ts";
+
+function readHtml(text: string, title = "案内.md"): Document {
+  return new DOMParser().parseFromString(
+    markdownHtml(text, title),
+    "text/html",
+  );
+}
+
+it("Markdown の見出しと段落を、別に開ける HTML 文書に保存する", () => {
+  const exported = readHtml("# 準備\n\n作業を **始める**。");
+
+  expect(exported.doctype?.name).toBe("html");
+  expect(exported.title).toBe("案内.md");
+  expect(
+    exported.head.querySelector("meta[charset]")?.getAttribute("charset"),
+  ).toBe("utf-8");
+  expect(exported.body.querySelector("main > h1")?.textContent).toBe("準備");
+  expect(exported.body.querySelector("main > p > strong")?.textContent).toBe(
+    "始める",
+  );
+});
+
+it("画像とリンクは名前だけを表示し、raw HTML やファイル名からタグを作らない", () => {
+  const title = "記録 & </title><p>改変</p>.md";
+  const exported = readHtml(
+    [
+      "[手順 **PDF**](https://example.test/readme.pdf)",
+      "![正常 &amp; **終了**](https://example.test/result.png)",
+      "![画面](./result.png)",
+      '<iframe src="https://example.test/frame"></iframe>',
+      "開始 <kbd>Enter &amp; & <</kbd> 終了",
+    ].join("\n\n"),
+    title,
+  );
+
+  expect(exported.title).toBe(title);
+  expect(exported.body.textContent).toContain("手順 PDF");
+  expect(exported.body.textContent).toContain("正常 & 終了");
+  expect(exported.body.textContent).toContain("画面");
+  expect(exported.body.textContent).toContain("<kbd>Enter &amp; & <</kbd>");
+  expect(exported.body.textContent).not.toContain("改変");
+  expect(
+    exported.querySelector(
+      "a, iframe, img, kbd, script, [href], [src], [srcset]",
+    ),
+  ).toBeNull();
+  const policy = exported.head.querySelector(
+    'meta[http-equiv="Content-Security-Policy"]',
+  );
+  expect(policy?.getAttribute("content")).toContain("default-src 'none'");
+});
+
+it("チェックの状態と列の揃え、コードの字下げと Mermaid の原文を残す", () => {
+  const exported = readHtml(
+    [
+      "- [x] 完了",
+      "- [ ] 未完了",
+      "",
+      "| 左 | 中 | 右 |",
+      "| :--- | :---: | ---: |",
+      "| A | B | C |",
+      "",
+      "```html",
+      "  <div> &amp; </div>",
+      "```",
+      "",
+      "```mermaid",
+      "graph LR",
+      "  A --> B",
+      "```",
+    ].join("\n"),
+  );
+
+  expect(
+    Array.from(
+      exported.querySelectorAll<HTMLInputElement>(
+        'li > input[type="checkbox"]',
+      ),
+      (checkbox) => [checkbox.checked, checkbox.disabled],
+    ),
+  ).toEqual([
+    [true, true],
+    [false, true],
+  ]);
+  expect(
+    Array.from(exported.querySelectorAll("th, td"), (cell) => cell.className),
+  ).toEqual([
+    "align-left",
+    "align-center",
+    "align-right",
+    "align-left",
+    "align-center",
+    "align-right",
+  ]);
+  expect(
+    Array.from(
+      exported.querySelectorAll("pre > code"),
+      (code) => code.textContent,
+    ),
+  ).toEqual(["  <div> &amp; </div>\n", "graph LR\n  A --> B\n"]);
+  expect(exported.querySelector("svg")).toBeNull();
+});
+
+it("狭い画面と印刷に使うスタイルを文書内に含める", () => {
+  const exported = readHtml("| 列 |\n| --- |\n| 例 |\n\n```text\n長い行\n```");
+  const css = exported.head.querySelector("style")?.textContent;
+
+  expect(
+    exported.head
+      .querySelector('meta[name="viewport"]')
+      ?.getAttribute("content"),
+  ).toContain("width=device-width");
+  expect(exported.querySelector("table")?.parentElement?.className).toBe(
+    "table-scroll",
+  );
+  expect(css).toMatch(/\.table-scroll,\s*pre\s*\{[^}]*overflow-x:\s*auto/);
+  expect(css).toContain("@media print");
+  expect(exported.querySelector("link[rel=stylesheet]")).toBeNull();
+});
+
+it.each(["ja", "en"])("Grove の表示言語 %s を文書に指定する", (locale) => {
+  localStorage.setItem("grove.locale", locale);
+  try {
+    expect(readHtml("# Readme").documentElement.lang).toBe(locale);
+  } finally {
+    localStorage.removeItem("grove.locale");
+  }
+});
+it("自動リンクは参照先に移動せずアドレスを文字として読める", () => {
+  const output = readHtml("<https://example.invalid/notes>");
+  expect(output.body.textContent).toContain("https://example.invalid/notes");
+  expect(output.querySelector("a")).toBeNull();
+});
+it("省略された列の補完でセル数が膨らむ表を出力しない", () => {
+  const wide = [
+    "a|".repeat(100) + "a",
+    "-|".repeat(100) + "-",
+    "x\n".repeat(99),
+  ].join("\n");
+  expect(() => markdownHtml(wide, "長い表")).toThrow(/10,000/);
+});
+it("複数の表の合計で上限を超える場合も切り詰めない", () => {
+  const table = [
+    "a|".repeat(99) + "a",
+    "-|".repeat(99) + "-",
+    "x\n".repeat(49),
+  ].join("\n");
+  expect(() =>
+    markdownHtml(table + "\n" + table + "\n|a|b|\n|-|-|", "合計"),
+  ).toThrow(/10,000/);
+});
+it("見出しと区切りの列数が違う通常の段落は表の予算を使わない", () => {
+  const paragraph = [
+    "| heading |",
+    "|-".repeat(40) + "|",
+    "| x |\n".repeat(250),
+  ].join("\n");
+  expect(readHtml(paragraph).querySelector("p")?.textContent).toContain(
+    "heading",
+  );
+});
+it("引用中のリストで段落を続けても同じ表を二重に数えない", () => {
+  const row = (value: string) => "|" + (value + "|").repeat(100);
+  const source = [
+    "> - " + row("見出し"),
+    ">   " + row("-"),
+    ...Array(50).fill(">   " + row("値")),
+    ">",
+    ">   説明の段落",
+    "引用記号を省いた段落の続き",
+  ].join("\n");
+  const html = markdownHtml(source, "引用中の表");
+  expect(html.match(/<t[dh]>/g)).toHaveLength(5100);
+});
+it("独立した HTML の例はコードとして改行と字下げを表示し、行内タグは段落内に保つ", () => {
+  const block = "<pre>\n  左    右\n  次    行\n</pre>";
+  const output = readHtml("キー <kbd>Tab</kbd>\n\n" + block);
+  expect(output.querySelector("p")?.textContent).toBe("キー <kbd>Tab</kbd>");
+  expect(output.querySelector("pre > code")?.textContent).toBe(block);
+});

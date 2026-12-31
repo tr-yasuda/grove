@@ -1,5 +1,6 @@
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
+import { MarkdownExport } from "./MarkdownExport.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { registerReactPropsCompletion } from "./reactPropsCompletion.ts";
 import { monitorTypeScriptDiagnostics } from "./typescriptDiagnostics.ts";
@@ -1852,6 +1853,15 @@ export function FileEditor(props: FileEditorProps) {
           )}
         </FileActionGroup>
         <FileActionGroup label={tr("検査とプレビュー", "Inspect and preview")}>
+          {/\.(md|markdown)$/i.test(path) && (
+            <FileAction terms="HTML に書き出す Export to HTML Markdown">
+              <MarkdownExport
+                path={path}
+                editing={editing}
+                waiting={waitingForDraft}
+              />
+            </FileAction>
+          )}
           <FileAction terms="ノートブックを表示 Show notebook">
             {isNotebook && (
               <button
