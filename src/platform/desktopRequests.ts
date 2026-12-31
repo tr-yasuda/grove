@@ -88,6 +88,7 @@ import {
   httpMockRouteSchema,
 } from "../modules/http/mockDefinition.ts";
 import {
+  languageServerCallHierarchyQuery,
   languageServerConfiguration,
   languageServerFeature,
   languageServerPosition,
@@ -427,6 +428,13 @@ const requestSchemas = {
     z.uuid().optional(),
   ]),
   languageServerJavaSource: z.tuple([sessionId, z.uuid(), z.uuid(), z.uuid()]),
+  languageServerCallHierarchy: z.tuple([
+    sessionId,
+    z.uuid(),
+    languageServerSnapshot,
+    languageServerCallHierarchyQuery,
+    z.uuid(),
+  ]),
   languageServerDocumentSymbols: z.tuple([
     sessionId,
     z.uuid(),

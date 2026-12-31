@@ -26,6 +26,11 @@ import { call } from "../../shared/bridge.ts";
 import { PluginsIcon } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import type { OpenEditorLocation } from "./FileEditor.tsx";
+import {
+  CallHierarchy,
+  hierarchyTitle,
+  type HierarchyOrigin,
+} from "./CallHierarchy.tsx";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import { JavaDependencySource } from "./JavaDependencySource.tsx";
 import { JavaProjectBuild } from "./JavaProjectBuild.tsx";
@@ -223,9 +228,18 @@ export function useLanguageServer(
 ) {
   const view = useRef(0);
   const [shown, show] = useState(false);
+  const [hierarchy, setHierarchy] = useState<{
+    owner: string;
+    origin: HierarchyOrigin;
+  }>();
   const [stopping, setStopping] = useState(false);
   const stopInProgress = useRef(false);
-  const [status, setStatus] = useState<ConnectionStatus>();
+  const [statusEntry, setStatusEntry] = useState<{
+    session: string;
+    status?: ConnectionStatus;
+  }>();
+  const status =
+    statusEntry?.session === session ? statusEntry.status : undefined;
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [problems, setProblems] = useState<Problems>();
   const [result, showResult] = useState<LanguageResult>();
@@ -299,15 +313,19 @@ export function useLanguageServer(
           statusPoll.current === pollingGeneration
         ) {
           setStatusUnavailable(false);
-          setStatus((current) =>
-            current?.id === next?.id &&
-            current?.state === next?.state &&
-            (current?.state !== "connected" ||
-              (next?.state === "connected" &&
-                current.jdtBuild === next.jdtBuild))
-              ? current
-              : next,
-          );
+          setStatusEntry((entry) => {
+            const current = entry?.status;
+            return entry?.session === session &&
+              current?.id === next?.id &&
+              current?.state === next?.state &&
+              (current?.state !== "connected" ||
+                (next?.state === "connected" &&
+                  current.jdtBuild === next.jdtBuild &&
+                  current.features.includes("callHierarchy") ===
+                    next.features.includes("callHierarchy")))
+              ? entry
+              : { session, status: next };
+          });
         }
       } catch {
         if (
@@ -734,7 +752,7 @@ export function useLanguageServer(
       const next = await call("languageServerStart", session, approved.token);
       if (mounted.current && statusPoll.current === generation) {
         setStatusUnavailable(false);
-        setStatus(next);
+        setStatusEntry({ session, status: next });
       }
     } catch {
       if (mounted.current && statusPoll.current === generation)
@@ -751,6 +769,7 @@ export function useLanguageServer(
     if (!status || stopInProgress.current) return;
     stopInProgress.current = true;
     setStopping(true);
+    setHierarchy(undefined);
     ++requestState.current.action;
     const generation = ++statusPoll.current;
     navigation.current?.abort();
@@ -767,7 +786,7 @@ export function useLanguageServer(
         knownSessions.delete(session);
         if (mounted.current && statusPoll.current === generation) {
           setStatusUnavailable(false);
-          setStatus(undefined);
+          setStatusEntry(undefined);
         }
       }
     } catch {
@@ -791,6 +810,51 @@ export function useLanguageServer(
       ? tr("接続状態を確認できません。", "Could not read connection status.")
       : "");
   const actions = tailwind ? tailwindFeatures : features;
+  const hierarchyOwner = JSON.stringify([session, path, connected?.id]);
+  const hierarchyOpener = useRef<HTMLButtonElement>(null);
+  const hierarchySupported = connected?.features.includes("callHierarchy");
+  const jdtProjectLoading = connected?.jdtBuild === "loading";
+  const hierarchyVisible =
+    shown &&
+    hierarchySupported &&
+    !jdtProjectLoading &&
+    !stopping &&
+    !statusUnavailable &&
+    buffer !== "unsupported" &&
+    hierarchy?.owner === hierarchyOwner;
+  if (hierarchy && !hierarchyVisible) setHierarchy(undefined);
+  function readHierarchyOrigin(): HierarchyOrigin | undefined {
+    const active = pane.current;
+    const model = active?.getModel();
+    const position = active?.getPosition();
+    if (!active || !model || !position || active.inComposition) return;
+    const snapshot = documentSnapshot(model, path, view.current);
+    if (!snapshot) return;
+    return {
+      model,
+      snapshot,
+      position: {
+        line: position.lineNumber - 1,
+        character: position.column - 1,
+      },
+    };
+  }
+  function closeHierarchy() {
+    setHierarchy(undefined);
+    const opener = hierarchyOpener.current;
+    if (opener && !opener.disabled) opener.focus();
+    else pane.current?.focus();
+  }
+  function toggleHierarchy() {
+    if (jdtProjectLoading || pane.current?.inComposition) return;
+    if (hierarchyVisible) {
+      closeHierarchy();
+      return;
+    }
+    const origin = readHierarchyOrigin();
+    if (origin) setHierarchy({ owner: hierarchyOwner, origin });
+    else setBuffer("limit");
+  }
   const unsupported = actions.filter(
     (feature) => !connected?.features.includes(feature),
   );
@@ -826,6 +890,7 @@ export function useLanguageServer(
         onClick={() => {
           if (shown) {
             closeJavaSource();
+            setHierarchy(undefined);
             show(false);
             pane.current?.focus();
           } else show(true);
@@ -887,12 +952,17 @@ export function useLanguageServer(
                   )}
             </p>
           )}
-        {connected?.jdtBuild === "loading" && (
+        {jdtProjectLoading && (
           <p>
-            {tr(
-              "JDT LS がプロジェクトを読み込んだ後に増分ビルドできます。",
-              "Incremental builds are available once JDT LS loads the projects.",
-            )}
+            {hierarchySupported
+              ? tr(
+                  "JDT LS がプロジェクトを読み込んだ後に呼び出し階層と増分ビルドを利用できます。",
+                  "Call hierarchy and incremental builds are available once JDT LS loads the projects.",
+                )
+              : tr(
+                  "JDT LS がプロジェクトを読み込んだ後に増分ビルドできます。",
+                  "Incremental builds are available once JDT LS loads the projects.",
+                )}
           </p>
         )}
         {connected?.jdtBuild === "ready" && !stopping && (
@@ -947,6 +1017,30 @@ export function useLanguageServer(
                   {featureLabel(feature)}
                 </button>
               ))}
+              {!tailwind && (
+                <button
+                  type="button"
+                  className={editorAction}
+                  ref={hierarchyOpener}
+                  disabled={
+                    !hierarchySupported ||
+                    jdtProjectLoading ||
+                    stopping ||
+                    statusUnavailable ||
+                    !!waiting ||
+                    (!!buffer && !hierarchyVisible)
+                  }
+                  aria-expanded={!!hierarchyVisible}
+                  title={
+                    hierarchySupported
+                      ? undefined
+                      : tr("サーバーが未対応です", "Unsupported by server")
+                  }
+                  onClick={toggleHierarchy}
+                >
+                  {hierarchyTitle()}
+                </button>
+              )}
             </div>
             {unsupported.length > 0 && (
               <p>
@@ -994,6 +1088,19 @@ export function useLanguageServer(
             target={javaPreview.target}
             result={javaPreview.result}
             close={closeJavaSource}
+          />
+        )}
+        {hierarchyVisible && connected && hierarchy && (
+          <CallHierarchy
+            key={hierarchyOwner}
+            session={session}
+            connection={connected.id}
+            origin={hierarchy.origin}
+            readOrigin={readHierarchyOrigin}
+            pane={pane}
+            saved={saved}
+            openLocation={openLocation}
+            close={closeHierarchy}
           />
         )}
         {supportsDocument && !tailwind && (

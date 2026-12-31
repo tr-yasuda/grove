@@ -98,6 +98,12 @@ export const languageServerFeature = z.enum([
   "completion",
   "hover",
 ]);
+export const languageServerCallHierarchyQuery = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("prepare"), position: languageServerPosition })
+    .strict(),
+  z.object({ kind: z.enum(["incoming", "outgoing"]), id: z.uuid() }).strict(),
+]);
 export const languageServerSnapshot = z
   .object({
     path: z.string().min(1).max(4096),
@@ -110,7 +116,7 @@ export const languageServerSnapshot = z
 export type LanguageServerConfig = z.infer<typeof languageServerConfiguration>;
 export type Position = z.infer<typeof languageServerPosition>;
 export type Feature = z.infer<typeof languageServerFeature>;
-export type SupportedFeature = Feature | "documentSymbol";
+export type SupportedFeature = Feature | "documentSymbol" | "callHierarchy";
 export type Snapshot = z.infer<typeof languageServerSnapshot>;
 export type Range = { start: Position; end: Position };
 export type DocumentSymbol = {
@@ -121,6 +127,25 @@ export type DocumentSymbol = {
   children: DocumentSymbol[];
 };
 export type Target = { path: string; range: Range; version?: string };
+export type CallHierarchyQuery = z.infer<
+  typeof languageServerCallHierarchyQuery
+>;
+export type CallHierarchyNode = {
+  id: string;
+  key: string;
+  name: string;
+  detail?: string;
+  path: string;
+  external?: true;
+  sites: {
+    target: Target;
+    text: string;
+    previewRange?: { start: number; end: number };
+  }[];
+};
+export type CallHierarchyResult =
+  | { kind: "stale" | "failed" | "unsupported" | "limit" }
+  | { kind: "calls"; items: CallHierarchyNode[]; excluded: boolean };
 export type JavaDefinition = { id: string; label: string; range?: Range };
 export type JavaSourceResult =
   | { kind: "source"; text: string; range?: Range }

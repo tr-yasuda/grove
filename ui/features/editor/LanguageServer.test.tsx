@@ -15,6 +15,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
+  CallHierarchyNode,
+  CallHierarchyResult,
   ConnectionStatus,
   LanguageServerConfig,
   LanguageResult,
@@ -117,6 +119,7 @@ function openEditor({
   session,
   path = "main.go",
   editable = true,
+  saved = true,
   initialStatus,
   replies = {},
   useServer = useLanguageServer,
@@ -124,6 +127,7 @@ function openEditor({
   session: string;
   path?: string;
   editable?: boolean;
+  saved?: boolean;
   initialStatus?: ConnectionStatus;
   replies?: Record<string, (...args: unknown[]) => unknown>;
   useServer?: typeof useLanguageServer;
@@ -169,6 +173,7 @@ function openEditor({
   const model = MonacoModel as unknown as editor.ITextModel;
   const editorPane = {
     getModel: () => model,
+    onDidChangeModel: () => ({ dispose: vi.fn() }),
     getPosition: () => ({ lineNumber: 3, column: 10 }),
     setPosition: vi.fn(),
     revealPositionInCenterIfOutsideViewport: vi.fn(),
@@ -183,7 +188,15 @@ function openEditor({
   const openLocation = vi.fn<OpenEditorLocation>().mockResolvedValue(true);
   let save: ((model: editor.ITextModel, version: number) => void) | undefined;
   function EditorHarness() {
-    const tools = useServer(session, path, "go", editable, pane, openLocation);
+    const tools = useServer(
+      session,
+      path,
+      "go",
+      editable,
+      pane,
+      openLocation,
+      saved,
+    );
     save = tools.saved;
     return (
       <>
@@ -224,6 +237,688 @@ async function reviewLaunch() {
   );
   await click("実行内容を確認");
 }
+
+const callHierarchyRoot = {
+  id: "root-token",
+  key: "demo.method",
+  name: "method",
+  path: "main.go",
+  sites: [],
+};
+const callHierarchyTarget = {
+  path: "other.go",
+  version: "a".repeat(64),
+  range: range,
+};
+const callHierarchyChild = {
+  id: "caller-token",
+  key: "demo.run",
+  name: "run",
+  path: "other.go",
+  sites: [{ target: callHierarchyTarget, text: "    method()" }],
+};
+const callHierarchyConnection: ConnectionStatus = {
+  ...connected,
+  features: [...connected.features, "callHierarchy"],
+};
+
+it("呼び出し階層の全候補を除外した場合は対象がないと断定しない", async () => {
+  openEditor({
+    session: "excluded-calls",
+    initialStatus: callHierarchyConnection,
+    replies: {
+      languageServerCallHierarchy: () => ({
+        kind: "calls",
+        items: [],
+        excluded: true,
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  expect(screen.getByText(/確認できない項目/)).toBeTruthy();
+  expect(
+    screen.queryByText(/この位置に呼び出し階層の対象がありません/),
+  ).toBeNull();
+});
+
+it("カーソル位置から呼び出し階層を開き、展開した枝の呼び出し行を読める", async () => {
+  const { invoke, openLocation } = openEditor({
+    session: "call-hierarchy",
+    initialStatus: callHierarchyConnection,
+    replies: {
+      languageServerCallHierarchy: (_session, _connection, _snapshot, query) =>
+        (query as { kind: string }).kind === "prepare"
+          ? { kind: "calls", items: [callHierarchyRoot], excluded: false }
+          : { kind: "calls", items: [callHierarchyChild], excluded: false },
+    },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCallHierarchy",
+    "call-hierarchy",
+    "go-server",
+    { path: "main.go", view: expect.any(Number), version: 1, text: source },
+    { kind: "prepare", position: { line: 2, character: 9 } },
+    expect.any(String),
+  );
+  expect(
+    invoke.mock.calls.filter(([key]) => key === "languageServerCallHierarchy"),
+  ).toHaveLength(1);
+  expect(
+    panel.getByRole("button", {
+      name: "method を展開",
+      description: "main.go",
+    }),
+  ).toBeTruthy();
+  await click("method を展開", panel);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCallHierarchy",
+    "call-hierarchy",
+    "go-server",
+    { path: "main.go", view: expect.any(Number), version: 1, text: source },
+    { kind: "incoming", id: "root-token" },
+    expect.any(String),
+  );
+  await click("呼び出し箇所 other.go:3:5", panel);
+  expect(panel.getByText("method()")).toBeTruthy();
+  expect(openLocation).not.toHaveBeenCalled();
+  await click("呼び出し箇所を開く", panel);
+  expect(openLocation).toHaveBeenCalledWith(
+    {
+      session: "call-hierarchy",
+      path: "other.go",
+      line: 3,
+      column: 5,
+      version: callHierarchyTarget.version,
+    },
+    undefined,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+});
+
+it("展開した枝だけをたどり、再帰を示して折りたたみと方向の切り替えができる", async () => {
+  const response = {
+    prepare: [callHierarchyRoot],
+    incoming: [callHierarchyChild],
+    outgoing: [
+      {
+        ...callHierarchyChild,
+        id: "library-token",
+        key: "external",
+        name: "libraryMethod",
+        path: "demo.library",
+        external: true,
+      },
+    ],
+  };
+  const { invoke } = openEditor({
+    session: "hierarchy-directions",
+    initialStatus: callHierarchyConnection,
+    replies: {
+      languageServerCallHierarchy: (
+        _session,
+        _connection,
+        _snapshot,
+        request,
+      ) => {
+        const { kind, id } = request as {
+          kind: keyof typeof response;
+          id?: string;
+        };
+        return {
+          kind: "calls",
+          items:
+            id === "caller-token"
+              ? [{ ...callHierarchyRoot, id: "recursive-token" }]
+              : response[kind],
+          excluded: false,
+        };
+      },
+    },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  const queries = () =>
+    invoke.mock.calls
+      .filter(([key]) => key === "languageServerCallHierarchy")
+      .map((args) => args[4]);
+  await click("method を展開", panel);
+  await click("run を展開", panel);
+  expect(queries()).toEqual([
+    { kind: "prepare", position: { line: 2, character: 9 } },
+    { kind: "incoming", id: "root-token" },
+    { kind: "incoming", id: "caller-token" },
+  ]);
+  expect(panel.getByText("再帰")).toBeTruthy();
+  expect(panel.queryByRole("button", { name: "method を展開" })).toBeNull();
+  await click("method を折りたたむ", panel);
+  expect(panel.queryByText("run")).toBeNull();
+  await click("method を展開", panel);
+  expect(panel.getByText("再帰")).toBeTruthy();
+  expect(queries()).toHaveLength(3);
+
+  await click("呼び出し先", panel);
+  expect(panel.queryByText("run")).toBeNull();
+  await click("method を展開", panel);
+  expect(queries().at(-1)).toEqual({ kind: "outgoing", id: "root-token" });
+  expect(panel.getByText("libraryMethod")).toBeTruthy();
+  expect(panel.getByText("依存ライブラリー")).toBeTruthy();
+  expect(
+    panel.queryByRole("button", { name: "libraryMethod を展開" }),
+  ).toBeNull();
+  expect(
+    panel.getByRole("button", { name: "呼び出し箇所 other.go:3:5" }),
+  ).toBeTruthy();
+  await click("呼び出し元", panel);
+  expect(panel.getByText("再帰")).toBeTruthy();
+  expect(queries()).toHaveLength(4);
+});
+
+it("古い枝の照会を中止し、更新後の版に結果を書き戻さない", async () => {
+  const pending = deferred<unknown>();
+  const search = vi
+    .fn()
+    .mockReturnValueOnce({
+      kind: "calls",
+      items: [callHierarchyRoot],
+      excluded: false,
+    })
+    .mockReturnValueOnce(pending.promise)
+    .mockReturnValueOnce({
+      kind: "calls",
+      items: [{ ...callHierarchyRoot, name: "fresh" }],
+      excluded: false,
+    });
+  const { invoke, edit } = openEditor({
+    session: "hierarchy-edit",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  await click("method を展開", panel);
+  const token = search.mock.calls[1][4];
+  edit(source + "// changed");
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "hierarchy-edit",
+    "go-server",
+    token,
+  );
+  expect(panel.getByText(/呼び出し階層を更新/)).toBeTruthy();
+  await click("更新", panel);
+  expect(search).toHaveBeenLastCalledWith(
+    "hierarchy-edit",
+    "go-server",
+    {
+      path: "main.go",
+      view: expect.any(Number),
+      version: 2,
+      text: source + "// changed",
+    },
+    { kind: "prepare", position: { line: 2, character: 9 } },
+    expect.any(String),
+  );
+  await act(() =>
+    pending.resolve({
+      kind: "calls",
+      items: [callHierarchyChild],
+      excluded: false,
+    }),
+  );
+  expect(panel.getByRole("button", { name: "fresh を展開" })).toBeTruthy();
+  expect(panel.queryByText("run")).toBeNull();
+});
+
+it("応答待ちを中止でき、IME 変換中の Esc はパネルを閉じない", async () => {
+  const pending = deferred<unknown>();
+  const search = vi.fn().mockReturnValue(pending.promise);
+  const { invoke, editorPane } = openEditor({
+    session: "hierarchy-cancel",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  await click("言語サーバー");
+  editorPane.inComposition = true;
+  await click("呼び出し階層");
+  expect(search).not.toHaveBeenCalled();
+  editorPane.inComposition = false;
+  await click("呼び出し階層");
+  const region = screen.getByRole("region", { name: "呼び出し階層" });
+  const panel = within(region);
+  const token = search.mock.calls[0][4];
+  await click("中止", panel);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "hierarchy-cancel",
+    "go-server",
+    token,
+  );
+  await act(() =>
+    pending.resolve({
+      kind: "calls",
+      items: [callHierarchyRoot],
+      excluded: false,
+    }),
+  );
+  expect(panel.queryByText("method")).toBeNull();
+  fireEvent.keyDown(region, { key: "Escape", isComposing: true });
+  expect(screen.getByRole("region", { name: "呼び出し階層" })).toBe(region);
+  fireEvent.keyDown(region, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "呼び出し階層" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "呼び出し階層" }),
+  );
+});
+
+it("同じ行の複数の呼び出しから選んだ範囲を強調し、未保存の間は移動しない", async () => {
+  const line = "x=method()+method();";
+  const sites = [2, 11].map((character) => ({
+    target: {
+      path: "main.go",
+      version: "b".repeat(64),
+      range: {
+        start: { line: 2, character },
+        end: { line: 2, character: character + 6 },
+      },
+    },
+    text: line,
+    previewRange: { start: character, end: character + 6 },
+  }));
+  const { openLocation } = openEditor({
+    session: "hierarchy-preview",
+    initialStatus: callHierarchyConnection,
+    saved: false,
+    replies: {
+      languageServerCallHierarchy: (
+        _session,
+        _connection,
+        _snapshot,
+        query,
+      ) => ({
+        kind: "calls",
+        items:
+          (query as { kind: string }).kind === "prepare"
+            ? [callHierarchyRoot]
+            : [{ ...callHierarchyChild, sites }],
+        excluded: false,
+      }),
+    },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  await click("method を展開");
+  await click("呼び出し箇所 main.go:3:3");
+  const preview = () =>
+    screen.getByRole("region", { name: "呼び出し行のプレビュー" });
+  expect(document.activeElement).toBe(preview());
+  expect(preview().querySelector("mark")?.previousSibling?.textContent).toBe(
+    "x=",
+  );
+  expect(preview().querySelector("mark")?.textContent).toBe("method");
+
+  await click("呼び出し箇所 main.go:3:12");
+  expect(document.activeElement).toBe(preview());
+  expect(preview().querySelector("mark")?.previousSibling?.textContent).toBe(
+    "x=method()+",
+  );
+  expect(preview().querySelector("mark")?.textContent).toBe("method");
+  expect(within(preview()).getByText(/保存してから/)).toBeTruthy();
+  await click("呼び出し箇所を開く", within(preview()));
+  expect(openLocation).not.toHaveBeenCalled();
+});
+
+it("接続を取り替えた場合に照会を中止し、古い結果を表示しない", async () => {
+  const pending = deferred<unknown>();
+  let status = callHierarchyConnection;
+  const search = vi.fn().mockReturnValue(pending.promise);
+  const { invoke } = openEditor({
+    session: "hierarchy-connection",
+    replies: {
+      languageServerStatus: () => status,
+      languageServerCallHierarchy: search,
+    },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const token = search.mock.calls[0][4];
+  status = { ...connected, id: "new-server" };
+  await advance(500);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "hierarchy-connection",
+    "go-server",
+    token,
+  );
+  await act(() =>
+    pending.resolve({
+      kind: "calls",
+      items: [callHierarchyRoot],
+      excluded: false,
+    }),
+  );
+  expect(screen.queryByRole("region", { name: "呼び出し階層" })).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "呼び出し階層" })
+      .disabled,
+  ).toBe(true);
+  expect(search).toHaveBeenCalledTimes(1);
+});
+
+it("本文を変更せずカーソルを動かしたときも更新は現在の位置を調べる", async () => {
+  const search = vi.fn().mockReturnValue({
+    kind: "calls",
+    items: [callHierarchyRoot],
+    excluded: false,
+  });
+  const { editorPane } = openEditor({
+    session: "hierarchy-refresh-caret",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  editorPane.getPosition = () => ({ lineNumber: 2, column: 1 });
+  await click(
+    "更新",
+    within(screen.getByRole("region", { name: "呼び出し階層" })),
+  );
+  expect(search.mock.calls.map((args) => args[2].version)).toEqual([1, 1]);
+  expect(search.mock.calls.map((args) => args[3])).toEqual([
+    { kind: "prepare", position: { line: 2, character: 9 } },
+    { kind: "prepare", position: { line: 1, character: 0 } },
+  ]);
+});
+
+function hierarchyCalls(...items: CallHierarchyNode[]): CallHierarchyResult {
+  return { kind: "calls", items, excluded: false };
+}
+
+it("照会中に祖先を折りたたむと子の照会と移動を中止し、開き直した子だけ照会する", async () => {
+  const pendingChild = deferred<CallHierarchyResult>();
+  const pendingMove = deferred<boolean>();
+  const cachedRoot = { ...callHierarchyRoot, id: "cached", name: "cached" };
+  const otherRoot = { ...callHierarchyRoot, id: "other", name: "other" };
+  const search = vi
+    .fn()
+    .mockReturnValueOnce(
+      hierarchyCalls(callHierarchyRoot, cachedRoot, otherRoot),
+    )
+    .mockReturnValueOnce(hierarchyCalls())
+    .mockReturnValueOnce(hierarchyCalls(callHierarchyChild))
+    .mockReturnValueOnce(pendingChild.promise)
+    .mockReturnValueOnce(hierarchyCalls());
+  const { invoke, openLocation } = openEditor({
+    session: "hierarchy-collapse",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  openLocation.mockReturnValueOnce(pendingMove.promise);
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  await click("cached を展開", panel);
+  await click("cached を折りたたむ", panel);
+  await click("method を展開", panel);
+  await click("呼び出し箇所 other.go:3:5", panel);
+  await click("呼び出し箇所を開く", panel);
+  await click("run を展開", panel);
+
+  const [location, , moveSignal, report] = openLocation.mock.calls[0];
+  expect(location.path).toBe("other.go");
+  expect(moveSignal.aborted).toBe(false);
+  expect(
+    panel
+      .getByRole("button", { name: "other を展開" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await click("other を展開", panel);
+  await click("cached を展開", panel);
+  await click("更新", panel);
+  expect(
+    panel.getByRole("button", { name: "cached を折りたたむ" }),
+  ).toBeTruthy();
+  expect(search).toHaveBeenCalledTimes(4);
+
+  await click("method を折りたたむ", panel);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "hierarchy-collapse",
+    "go-server",
+    search.mock.calls[3][4],
+  );
+  expect(moveSignal.aborted).toBe(true);
+  expect(
+    panel.queryByRole("region", { name: "呼び出し行のプレビュー" }),
+  ).toBeNull();
+  await act(() => {
+    report?.("古い移動エラー");
+    pendingMove.resolve(false);
+    pendingChild.resolve(hierarchyCalls(otherRoot));
+  });
+  expect(panel.queryByText("古い移動エラー")).toBeNull();
+
+  await click("method を展開", panel);
+  expect(search).toHaveBeenCalledTimes(4);
+  expect(panel.getAllByText("other")).toHaveLength(1);
+  await click("run を展開", panel);
+  expect(search).toHaveBeenLastCalledWith(
+    "hierarchy-collapse",
+    "go-server",
+    expect.objectContaining({ path: "main.go", version: 1 }),
+    { kind: "incoming", id: "caller-token" },
+    expect.any(String),
+  );
+  expect(panel.queryByRole("button", { name: "中止" })).toBeNull();
+  expect(panel.getAllByText("呼び出しは見つかりませんでした。")).toHaveLength(
+    2,
+  );
+});
+
+it("方向を切り替えると処理中の照会を中止し、取得済みの枝は方向ごとに残す", async () => {
+  const pendingCallees = deferred<CallHierarchyResult>();
+  const search = vi
+    .fn()
+    .mockReturnValueOnce(hierarchyCalls(callHierarchyRoot))
+    .mockReturnValueOnce(hierarchyCalls(callHierarchyChild))
+    .mockReturnValueOnce(pendingCallees.promise)
+    .mockReturnValueOnce(hierarchyCalls());
+  const { invoke } = openEditor({
+    session: "hierarchy-switch-pending",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  await click("method を展開", panel);
+  await click("呼び出し先", panel);
+  await click("method を展開", panel);
+  await click("呼び出し先", panel);
+  expect(panel.getByRole("button", { name: "中止" })).toBeTruthy();
+  await click("呼び出し元", panel);
+  expect(invoke).toHaveBeenCalledWith(
+    "languageServerCancelQuery",
+    "hierarchy-switch-pending",
+    "go-server",
+    search.mock.calls[2][4],
+  );
+  expect(panel.getByRole("button", { name: "run を展開" })).toBeTruthy();
+  expect(search).toHaveBeenCalledTimes(3);
+
+  await act(() => pendingCallees.resolve(hierarchyCalls(callHierarchyChild)));
+  await click("呼び出し先", panel);
+  expect(panel.queryByRole("button", { name: "run を展開" })).toBeNull();
+  await click("method を展開", panel);
+  expect(search.mock.calls[3][3]).toEqual({
+    kind: "outgoing",
+    id: "root-token",
+  });
+  expect(panel.getByText("呼び出しは見つかりませんでした。")).toBeTruthy();
+});
+
+it("照会を拒否されたときは更新でき、失効した枝からは操作を続けられない", async () => {
+  const search = vi
+    .fn()
+    .mockRejectedValueOnce(Error("language server transport failed"))
+    .mockReturnValueOnce(
+      hierarchyCalls({ ...callHierarchyRoot, detail: "demo.Package" }),
+    )
+    .mockReturnValueOnce({ kind: "stale" })
+    .mockReturnValueOnce(hierarchyCalls());
+  openEditor({
+    session: "hierarchy-retry",
+    initialStatus: callHierarchyConnection,
+    replies: { languageServerCallHierarchy: search },
+  });
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const region = screen.getByRole("region", { name: "呼び出し階層" });
+  const panel = within(region);
+  expect(panel.getByRole("alert").textContent).toMatch(
+    /応答を取得できませんでした/,
+  );
+  await click("更新", panel);
+  const expand = panel.getByRole("button", {
+    name: "method を展開",
+    description: "demo.Package main.go",
+  });
+  expand.focus();
+  await click("method を展開", panel);
+  expect(panel.getByRole("alert").textContent).toMatch(
+    /検索対象が変わりました/,
+  );
+  expect(document.activeElement).toBe(region);
+  expect(
+    panel.queryByRole("button", { name: "method を折りたたむ" }),
+  ).toBeNull();
+
+  await click("更新", panel);
+  expect(
+    panel.getByText("この位置に呼び出し階層の対象がありません。"),
+  ).toBeTruthy();
+  expect(panel.queryByRole("alert")).toBeNull();
+});
+
+it("移動要求を重複させず、移動に失敗しても同じプレビューから再試行できる", async () => {
+  const pendingMove = deferred<boolean>();
+  const { editorPane, openLocation } = openEditor({
+    session: "hierarchy-move-retry",
+    initialStatus: callHierarchyConnection,
+    replies: {
+      languageServerCallHierarchy: (_session, _connection, _snapshot, query) =>
+        hierarchyCalls(
+          (query as { kind: string }).kind === "prepare"
+            ? callHierarchyRoot
+            : callHierarchyChild,
+        ),
+    },
+  });
+  openLocation
+    .mockReturnValueOnce(pendingMove.promise)
+    .mockRejectedValueOnce(Error("file lookup failed"));
+  await click("言語サーバー");
+  await click("呼び出し階層");
+  const panel = within(screen.getByRole("region", { name: "呼び出し階層" }));
+  await click("method を展開", panel);
+  editorPane.inComposition = true;
+  await click("run を展開", panel);
+  await click("呼び出し先", panel);
+  await click("呼び出し箇所 other.go:3:5", panel);
+  expect(panel.getByRole("button", { name: "run を展開" })).toBeTruthy();
+  expect(
+    panel
+      .getByRole("button", { name: "呼び出し元" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    panel.queryByRole("region", { name: "呼び出し行のプレビュー" }),
+  ).toBeNull();
+  editorPane.inComposition = false;
+  await click("呼び出し箇所 other.go:3:5", panel);
+
+  const preview = within(
+    panel.getByRole("region", { name: "呼び出し行のプレビュー" }),
+  );
+  await click("呼び出し箇所を開く", preview);
+  await click("呼び出し箇所を開く", preview);
+  expect(openLocation).toHaveBeenCalledTimes(1);
+  await act(() => {
+    openLocation.mock.calls[0][3]?.("移動先のファイルが変わりました。");
+    pendingMove.resolve(false);
+  });
+  expect(preview.getByRole("alert").textContent).toBe(
+    "移動先のファイルが変わりました。",
+  );
+  expect(preview.getByText("method()")).toBeTruthy();
+  await click("呼び出し箇所を開く", preview);
+  expect(preview.getByRole("alert").textContent).toMatch(
+    /呼び出し箇所を開けませんでした/,
+  );
+  await click("呼び出し箇所を開く", preview);
+  expect(preview.queryByRole("alert")).toBeNull();
+  expect(editorPane.focus).toHaveBeenCalled();
+});
+
+it("JDT LS がプロジェクトを読み込むまで呼び出し階層の照会を始めない", async () => {
+  const loading: ConnectionStatus = {
+    state: "connected",
+    id: "java-server",
+    cwd: preview.cwd,
+    config: {
+      executable: "/test/bin/jdtls",
+      args: [],
+      language: "java",
+      suffix: ".java",
+      jdtBuild: true,
+    },
+    features: ["callHierarchy"],
+    jdtBuild: "loading",
+  };
+  let status = loading;
+  const search = vi.fn().mockReturnValue({
+    kind: "calls",
+    items: [callHierarchyRoot],
+    excluded: false,
+  });
+  openEditor({
+    session: "hierarchy-jdt-loading",
+    path: "App.java",
+    replies: {
+      languageServerStatus: () => status,
+      languageServerCallHierarchy: search,
+    },
+  });
+  await click("言語サーバー");
+  const hierarchy = screen.getByRole<HTMLButtonElement>("button", {
+    name: "呼び出し階層",
+  });
+  expect(hierarchy.disabled).toBe(true);
+  expect(
+    screen.getByText(/プロジェクトを読み込んだ後に呼び出し階層/),
+  ).toBeTruthy();
+  await click("呼び出し階層");
+  expect(search).not.toHaveBeenCalled();
+
+  status = { ...loading, jdtBuild: "ready" };
+  await advance(500);
+  expect(hierarchy.disabled).toBe(false);
+  expect(search).not.toHaveBeenCalled();
+  await click("呼び出し階層");
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(
+    within(screen.getByRole("region", { name: "呼び出し階層" })).getByRole(
+      "button",
+      { name: "method を展開" },
+    ),
+  ).toBeTruthy();
+});
 
 it("Tailwind の CSS と作業ツリーを確認してから起動する", async () => {
   const tailwind = {
