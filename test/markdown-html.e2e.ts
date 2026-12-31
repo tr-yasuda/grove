@@ -26,6 +26,8 @@ const longLine = "review_notes_".repeat(9);
 const draftMarkdown = [
   `# ${draftHeading}`,
   "",
+  "共有前の注記",
+  "",
   "レビューの **手順** を共有します。",
   "",
   "- [x] 内容を確認",
@@ -138,6 +140,14 @@ void test("未保存の Markdown のタスクをプレビューと書き出し�
       await editor.getByText("# 保存済みの原稿", { exact: true }).click();
       await page.keyboard.press("Control+a");
       await page.keyboard.insertText(draftMarkdown);
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Control+/");
+      const note = editor
+        .locator(".view-line")
+        .filter({ hasText: /<!--\s*共有前の注記\s*-->/ });
+      await note.waitFor();
       const modified = page
         .locator(".gc-file-save-status")
         .getByText(japanese ? /^未保存/ : /^Modified/);
@@ -248,7 +258,19 @@ void test("未保存の Markdown のタスクをプレビューと書き出し�
         );
       }
       await verifyTasks(false);
+      assert.doesNotMatch(await preview.innerText(), /共有前の注記/);
       await screenshot(page, `${locale}-tasks`);
+      await editor.locator(".editor-scrollable").click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Control+/");
+      await preview.getByText("共有前の注記", { exact: true }).waitFor();
+      await page.keyboard.press("Control+z");
+      await note.waitFor();
+      await preview
+        .getByText("共有前の注記", { exact: true })
+        .waitFor({ state: "detached" });
       await editor.locator(".editor-scrollable").click();
       await page.keyboard.press("Control+Home");
       await editor
@@ -284,6 +306,7 @@ void test("未保存の Markdown のタスクをプレビューと書き出し�
     });
     try {
       await watch(exported);
+      assert.doesNotMatch(await readFile(exportPath, "utf8"), /共有前の注記/);
       await exported.goto(pathToFileURL(exportPath).href);
       assert.equal(await exported.locator("html").getAttribute("lang"), locale);
       await exported
