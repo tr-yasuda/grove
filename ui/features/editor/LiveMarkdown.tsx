@@ -8,7 +8,9 @@ import {
 } from "react";
 import type { editor } from "monaco-editor/editor/editor.api.js";
 import { tr } from "../../shared/ja.ts";
-import { editorAction, editorPanel } from "./editorStyles.ts";
+import type { MarkdownBlock } from "../preview/MarkdownPreview.tsx";
+import { synchronizeMarkdownScroll } from "./markdownScroll.ts";
+import { editorAction } from "./editorStyles.ts";
 
 const Markdown = lazy(async () => ({
   default: (await import("../preview/MarkdownPreview.tsx")).MarkdownPreview,
@@ -27,14 +29,30 @@ export function LiveMarkdown({
   pane: editor.IStandaloneCodeEditor;
   model: editor.ITextModel;
 }) {
-  const [text, setText] = useState(() => model.getValue());
-  const displayedVersion = useRef(model.getAlternativeVersionId());
+  const [snapshot, setSnapshot] = useState(() => ({
+    text: model.getValue(),
+    version: model.getAlternativeVersionId(),
+  }));
+  // A model edit can arrive after refresh() queues a render but before React commits it.
+  const requestedVersion = useRef(snapshot.version);
+  const [sync, setSync] = useState(true);
+  const [rendered, setRendered] = useState<{
+    snapshot: typeof snapshot;
+    blocks: MarkdownBlock[];
+  }>();
+  const onBlocks = useCallback(
+    (blocks: MarkdownBlock[]) => setRendered({ snapshot, blocks }),
+    [snapshot],
+  );
   const [pending, setPending] = useState<"automatic" | "manual">();
   const panel = useRef<HTMLElement>(null);
   const refresh = useCallback(() => {
     if (model.isDisposed() || pane.getModel() !== model) return;
-    displayedVersion.current = model.getAlternativeVersionId();
-    setText(model.getValue());
+    requestedVersion.current = model.getAlternativeVersionId();
+    setSnapshot({
+      text: model.getValue(),
+      version: requestedVersion.current,
+    });
     setPending(undefined);
   }, [model, pane]);
   useLayoutEffect(() => {
@@ -46,7 +64,7 @@ export function LiveMarkdown({
       timer = undefined;
       waitingForComposition = composing;
       if (model.isDisposed() || pane.getModel() !== model) return;
-      if (model.getAlternativeVersionId() === displayedVersion.current) {
+      if (model.getAlternativeVersionId() === requestedVersion.current) {
         setPending(undefined);
         return;
       }
@@ -80,42 +98,72 @@ export function LiveMarkdown({
       subscriptions.forEach((subscription) => subscription.dispose());
     };
   }, [pane, model, refresh]);
+  useLayoutEffect(() => {
+    if (!sync || pending || !panel.current || rendered?.snapshot !== snapshot)
+      return;
+    return synchronizeMarkdownScroll(
+      pane,
+      panel.current,
+      rendered.blocks,
+      () =>
+        !model.isDisposed() &&
+        pane.getModel() === model &&
+        model.getAlternativeVersionId() === snapshot.version,
+    );
+  }, [pane, model, pending, rendered, snapshot, sync]);
   return (
-    <section
-      ref={panel}
-      tabIndex={-1}
-      aria-label={tr("Markdown プレビュー", "Markdown preview")}
-      className={`document-preview ${editorPanel} font-sans text-[14px] leading-[1.6] text-[#dbe4df]`}
-    >
-      {pending && (
-        <div className="sticky top-0 z-10 bg-[#141b18] text-xs text-[#bccdc4]">
-          {pending === "manual" ? (
-            <>
-              {tr(
-                "文書が大きいため、編集前の内容を表示しています。",
-                "Large document. Showing the previous version.",
-              )}{" "}
-              <button
-                className={editorAction}
-                type="button"
-                onClick={() => {
-                  panel.current?.focus({ preventScroll: true });
-                  refresh();
-                }}
-              >
-                {tr("表示を更新", "Refresh preview")}
-              </button>
-            </>
-          ) : (
-            tr("更新中…", "Updating…")
-          )}
+    <div className="flex min-h-0 max-h-[40%] flex-col border-0 border-t border-solid border-[#3c4d45] bg-[#141b18]">
+      <label className="flex min-h-7 w-fit shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs text-[#c3d2cb]">
+        <input
+          className="accent-[#38a875]"
+          type="checkbox"
+          checked={sync}
+          onChange={(event) => setSync(event.currentTarget.checked)}
+        />
+        {tr("スクロールを同期", "Sync scrolling")}
+      </label>
+      <section
+        ref={panel}
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Tab must reach the scroll region for PageDown even when it contains focusable controls.
+        tabIndex={0}
+        aria-label={tr("Markdown プレビュー", "Markdown preview")}
+        className="document-preview focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#38a875] min-h-0 overflow-auto wrap-anywhere px-[14px] py-[9px] font-sans text-[14px] leading-[1.6] text-[#dbe4df]"
+      >
+        {pending && (
+          <div className="sticky top-0 z-10 bg-[#141b18] text-xs text-[#bccdc4]">
+            {pending === "manual" ? (
+              <>
+                {tr(
+                  "文書が大きいため、編集前の内容を表示しています。",
+                  "Large document. Showing the previous version.",
+                )}{" "}
+                <button
+                  className={editorAction}
+                  type="button"
+                  onClick={() => {
+                    panel.current?.focus({ preventScroll: true });
+                    refresh();
+                  }}
+                >
+                  {tr("表示を更新", "Refresh preview")}
+                </button>
+              </>
+            ) : (
+              tr("更新中…", "Updating…")
+            )}
+          </div>
+        )}
+        <div inert={!!pending} aria-busy={!!pending}>
+          <Suspense>
+            <Markdown
+              key={snapshot.text}
+              text={snapshot.text}
+              onBlocks={onBlocks}
+              stale={!!pending}
+            />
+          </Suspense>
         </div>
-      )}
-      <div inert={!!pending} aria-busy={!!pending}>
-        <Suspense>
-          <Markdown key={text} text={text} stale={!!pending} />
-        </Suspense>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
