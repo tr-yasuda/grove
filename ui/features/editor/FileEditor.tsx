@@ -1,3 +1,4 @@
+import type { ContentsSource } from "./MarkdownContentsDialog.tsx";
 import { useSelectionHistory } from "./useSelectionHistory.tsx";
 import { DelimitedTableAction } from "./DelimitedTable.tsx";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
@@ -54,6 +55,7 @@ import { useInspection } from "./Inspection.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
+  TableOfContents,
   Bookmark,
   ChevronDown,
   History,
@@ -161,6 +163,8 @@ const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
 let nextTypeScriptModel = 0;
 const RECENT_EDIT_VERSIONS = 1024;
+const MarkdownContents = lazy(() => import("./MarkdownContentsDialog.tsx"));
+const contentsTitle = tr("Markdown の目次", "Markdown table of contents");
 const NotebookPanel = lazy(() => import("../notebook/NotebookPanel.tsx"));
 
 export type EditorPoint = { line: number; column: number };
@@ -412,6 +416,7 @@ export function FileEditor(props: FileEditorProps) {
     [],
   );
   const cursor = useRef<ReturnType<typeof trackCursor> | undefined>(undefined);
+  const [contents, setContents] = useState<ContentsSource>();
   const mixedOrCr = endings === "mixed" || endings === "CR";
   const tools = useInspection(
     props.session,
@@ -1736,6 +1741,39 @@ export function FileEditor(props: FileEditorProps) {
               </FileAction>
               {!checkingDraft && (
                 <>
+                  {/\.(md|markdown)$/i.test(path) && (
+                    <FileAction terms="Markdown の目次 Markdown table of contents TOC">
+                      <button
+                        type="button"
+                        className={editorAction}
+                        aria-haspopup="dialog"
+                        title={contentsTitle}
+                        disabled={busy || mixedOrCr || waitingForDraft}
+                        onClick={() => {
+                          const pane = editing.current;
+                          const model = pane?.getModel();
+                          const position = pane?.getPosition();
+                          if (model && position)
+                            setContents({
+                              path,
+                              session: props.session,
+                              model,
+                              line: position.lineNumber,
+                              version: model.getVersionId(),
+                              text: model.getValue(),
+                            });
+                        }}
+                      >
+                        <TableOfContents aria-hidden="true" />
+                        <span
+                          data-file-action-label
+                          className="@max-[560px]:sr-only"
+                        >
+                          {contentsTitle}
+                        </span>
+                      </button>
+                    </FileAction>
+                  )}
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
@@ -2154,6 +2192,22 @@ export function FileEditor(props: FileEditorProps) {
         />
       )}
       {tools.panel}
+      {contents &&
+        contents.path === path &&
+        contents.session === props.session && (
+          <Suspense fallback={<output>{tr("読み込み中", "Loading")}</output>}>
+            <MarkdownContents
+              title={contentsTitle}
+              source={contents}
+              editing={editing}
+              available={editable && !busy && !mixedOrCr && !waitingForDraft}
+              close={() => {
+                setContents(undefined);
+                requestAnimationFrame(() => editing.current?.focus());
+              }}
+            />
+          </Suspense>
+        )}
       {symbols.panel}
       {dependencyTypes.panel}
       {isPnpmLockfile && pnpmPathsOpen && (

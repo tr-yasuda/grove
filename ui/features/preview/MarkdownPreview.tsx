@@ -1,16 +1,97 @@
+import { decodeHTMLStrict } from "entities";
 import DOMPurify from "dompurify";
 import { marked, Renderer } from "marked";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
+import { headingSlugger, headingText } from "./markdownHeadings.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 
 type Fence = { source: string; placeholder: HTMLElement };
+
+function localFragment(raw: string) {
+  const href = decodeHTMLStrict(raw);
+  if (!href.startsWith("#") || href.length === 1) return;
+  try {
+    return decodeURIComponent(href.slice(1));
+  } catch {
+    return;
+  }
+}
+
+function attachHeadingLinks(
+  content: HTMLDivElement,
+  headingSlugs: Map<string, string>,
+  linkFragments: Map<string, string>,
+) {
+  const panel = content.closest<HTMLDivElement>(".document-preview");
+  if (!panel) return;
+
+  // Raw HTML can supply data attributes. Only this render's private markers identify Markdown tokens.
+  const headings = new Map<string, HTMLElement>();
+  for (const heading of content.querySelectorAll<HTMLElement>(
+    ":is(h1,h2,h3,h4,h5,h6)[data-markdown-heading]",
+  )) {
+    const slug = headingSlugs.get(heading.dataset.markdownHeading ?? "");
+    heading.removeAttribute("data-markdown-heading");
+    if (slug && !heading.closest("[hidden], [inert]"))
+      headings.set(slug, heading);
+  }
+
+  for (const link of content.querySelectorAll<HTMLAnchorElement>(
+    "a[data-markdown-link]",
+  )) {
+    const slug = linkFragments.get(link.dataset.markdownLink ?? "");
+    link.removeAttribute("data-markdown-link");
+    const heading = slug ? headings.get(slug) : undefined;
+    if (!heading) continue;
+
+    link.setAttribute("role", "link");
+    link.tabIndex = 0;
+    link.className =
+      "cursor-pointer text-[#a7d5b7] underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-grove-green";
+    const reveal = () => {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      panel.scrollTop +=
+        heading.getBoundingClientRect().top -
+        panel.getBoundingClientRect().top -
+        panel.clientTop;
+    };
+    link.addEventListener("click", reveal);
+    link.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      reveal();
+    });
+  }
+}
 
 function renderMarkdown(text: string, content: HTMLDivElement): Fence[] {
   const sources = new Map<string, string>();
   const marker = crypto.randomUUID();
   const renderer = new Renderer();
+  const headingSlugs = new Map<string, string>();
+  const linkFragments = new Map<string, string>();
+  const nextHeadingSlug = headingSlugger();
+  const renderHeading = renderer.heading.bind(renderer);
+  renderer.heading = (token) => {
+    const id = `${marker}-${headingSlugs.size}`;
+    headingSlugs.set(id, nextHeadingSlug(headingText(token)));
+    return renderHeading(token).replace(
+      /^<h[1-6](?=>)/,
+      `$& data-markdown-heading="${id}"`,
+    );
+  };
+  const renderLink = renderer.link.bind(renderer);
+  renderer.link = (token) => {
+    const html = renderLink(token);
+    const fragment = localFragment(token.href);
+    if (fragment === undefined) return html;
+    const id = `${marker}-${linkFragments.size}`;
+    linkFragments.set(id, fragment);
+    return html.replace(/^<a /, `<a data-markdown-link="${id}" `);
+  };
   const renderCode = renderer.code.bind(renderer);
   renderer.code = (token) => {
     const code = renderCode(token);
@@ -57,6 +138,7 @@ function renderMarkdown(text: string, content: HTMLDivElement): Fence[] {
       ],
     }) ?? "",
   );
+  attachHeadingLinks(content, headingSlugs, linkFragments);
   // A document can contain raw HTML. Only slots created during this render get controls.
   return Array.from(
     content.querySelectorAll<HTMLElement>("[data-mermaid-fence]"),
