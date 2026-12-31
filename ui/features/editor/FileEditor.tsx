@@ -1947,7 +1947,7 @@ export function FileEditor(props: FileEditorProps) {
                   <FileAction terms="Markdown 画像を挿入 図 Insert Markdown image picture">
                     {imageInsertion.action}
                   </FileAction>
-                  <FileAction terms="Markdown の書式 太字 斜体 取り消し線 インラインコード Format Markdown bold italic strikethrough inline code">
+                  <FileAction terms="Markdown の書式 見出し 段落 本文 heading paragraph body text 太字 斜体 取り消し線 インラインコード Format Markdown bold italic strikethrough inline code">
                     {markdownFormat.action}
                   </FileAction>
                   <FileAction terms="Markdown リンクを挿入 URL Insert Markdown link">

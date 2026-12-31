@@ -234,8 +234,12 @@ it.each(["空", "複数行", "複数カーソル", "長すぎる原稿"])(
       ]);
     else vi.spyOn(model, "getValueLength").mockReturnValue(524289);
     fireEvent.click(screen.getByRole("button", { name: "Markdown の書式" }));
-    expect(screen.getByRole("alert").textContent).toContain(
-      kind === "長すぎる原稿" ? "大きさ" : "選択",
+    const canFormatBlock = kind === "空" || kind === "複数行";
+    expect(!!screen.queryByRole("combobox", { name: "段落の書式" })).toBe(
+      canFormatBlock,
+    );
+    expect(screen.queryByRole("alert")?.textContent ?? "").toContain(
+      canFormatBlock ? "" : kind === "長すぎる原稿" ? "大きさ" : "選択",
     );
     expect(screen.queryByRole("button", { name: "太字" })).toBeNull();
     expect(port.start).not.toHaveBeenCalled();
@@ -258,6 +262,190 @@ it("日本語の変換中はパネルにフォーカスを移さない", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+const headingPort = vi.hoisted(() => ({
+  send: vi.fn(),
+  stop: vi.fn(),
+  receive: undefined as
+    | ((event: {
+        data: import("./markdownHeadingLevel.worker.ts").HeadingReply;
+      }) => void)
+    | undefined,
+}));
+vi.mock("./markdownHeadingLevel.worker.ts?worker", () => ({
+  default: class {
+    postMessage = headingPort.send;
+    terminate = headingPort.stop;
+    set onmessage(handler: typeof headingPort.receive) {
+      headingPort.receive = handler;
+    }
+  },
+}));
+function headingChoice(level = 2) {
+  fireEvent.change(screen.getByRole("combobox", { name: "段落の書式" }), {
+    target: { value: String(level) },
+  });
+}
+function headingReply() {
+  act(() =>
+    headingPort.receive?.({
+      data: {
+        plan: {
+          first: 2,
+          last: 2,
+          before: "本文",
+          after: "## 本文",
+          previousLevel: 0,
+        },
+      },
+    }),
+  );
+}
+const applyHeading = () => screen.getByRole("button", { name: "反映" });
+it("文字を選択せずに見出しを確認し、反映後に一度の Undo で改行も戻す", async () => {
+  const { model } = open(new Selection(2, 1, 2, 1));
+  headingChoice();
+  expect(headingPort.send).toHaveBeenCalledWith({
+    text: "A\n本文",
+    first: 2,
+    last: 2,
+    level: 2,
+  });
+  headingReply();
+  expect(model.getValue()).toBe("A\r\n本文");
+  expect(screen.getByText(/同名/)).toBeTruthy();
+  fireEvent.click(applyHeading());
+  expect(model.getValue()).toBe("A\r\n## 本文");
+  await model.undo();
+  expect(model.getValue()).toBe("A\r\n本文");
+});
+it("段落のプレビュー後に本文が変わったら反映しない", () => {
+  const { model } = open();
+  headingChoice();
+  headingReply();
+  model.setValue("別の原稿");
+  fireEvent.click(applyHeading());
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(model.getValue()).toBe("別の原稿");
+});
+
+it("選び直したら前の見出しの解析を打ち切る", () => {
+  open();
+  headingChoice();
+  headingChoice(3);
+  expect(headingPort.stop).toHaveBeenCalledTimes(1);
+  expect(headingPort.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ level: 3 }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it.each(["タイムアウト", "送信失敗"])(
+  "見出しの%sで原稿を保ち、もう一度選べる",
+  (kind) => {
+    const { model } = open();
+    vi.useFakeTimers();
+    if (kind === "送信失敗")
+      headingPort.send.mockImplementationOnce(() => {
+        throw Error("send");
+      });
+    headingChoice();
+
+    if (kind === "タイムアウト") act(() => vi.advanceTimersByTime(3000));
+    expect(headingPort.stop).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("alert").textContent).toContain("解析");
+    expect(screen.getByRole("combobox", { name: "段落の書式" })).toHaveProperty(
+      "value",
+      "",
+    );
+    headingChoice(2);
+    expect(model.getValue()).toBe("A\r\n本文");
+    expect(headingPort.send).toHaveBeenCalledTimes(2);
+  },
+);
+it.each(["table", "structure"])(
+  "見出しを適用できない理由を示す（%s）",
+  (issue) => {
+    open();
+    headingChoice();
+    act(() => headingPort.receive?.({ data: { issue } }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      issue === "table" ? "表" : "段落",
+    );
+    expect(screen.queryByRole("button", { name: "反映" })).toBeNull();
+  },
+);
+it("反映前に変換中になったら選択と原稿を保つ", () => {
+  const { pane, model } = open();
+  headingChoice();
+  headingReply();
+  Object.defineProperty(pane, "inComposition", {
+    value: true,
+    configurable: true,
+  });
+  fireEvent.click(applyHeading());
+  expect(model.getValue()).toBe("A\r\n本文");
+  expect(screen.getByRole("alert").textContent).toContain("開き直し");
+});
+it("文書を移動したら見出しの解析を停止する", () => {
+  const { pane, view } = open();
+  headingChoice();
+  view.rerender(<Controls pane={pane} path="other.md" />);
+  expect(headingPort.stop).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+it("隣の段落から切り離す空行を選択に含めずに、逆向きの選択を保つ", () => {
+  const { pane, model } = open();
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  model.setValue("前\r\n# 本文\r\n後");
+  pane.setSelection(new Selection(2, 5, 2, 1));
+  fireEvent.click(screen.getByRole("button", { name: "Markdown の書式" }));
+  headingChoice(0);
+  act(() =>
+    headingPort.receive?.({
+      data: {
+        plan: {
+          first: 2,
+          last: 2,
+          before: "# 本文",
+          after: "\n本文\n",
+          previousLevel: 1,
+        },
+      },
+    }),
+  );
+  fireEvent.click(applyHeading());
+  expect(model.getValue()).toBe("前\r\n\r\n本文\r\n\r\n後");
+  expect(pane.getSelection()).toEqual(new Selection(3, 3, 3, 1));
+  expect(pane.getPosition()).toMatchObject({ lineNumber: 3, column: 1 });
+});
+it.each([
+  { first: 0 },
+  { last: 3 },
+  { first: 2.5 },
+  { before: "別" },
+  { after: "x\ry" },
+  { after: "" },
+])("対象外の置換を拒否する（%#）", (change) => {
+  const { model } = open();
+  headingChoice();
+  act(() =>
+    headingPort.receive?.({
+      data: {
+        plan: {
+          first: 2,
+          last: 2,
+          before: "本文",
+          after: "## 本文",
+          previousLevel: 0,
+          ...change,
+        },
+      },
+    }),
+  );
+  fireEvent.click(applyHeading());
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(model.getValue()).toBe("A\r\n本文");
+});
 it("選択をラベルにしてリンク先へフォーカスし、反映後はリンクの直後へ戻る", () => {
   const { model, pane } = open();
   fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
@@ -360,4 +548,44 @@ it("空白だけを選択したときは入力を求めず、選択解除を案�
   );
   expect(screen.getByRole("alert").textContent).toContain("選択を解除");
   expect(screen.queryByRole("textbox", { name: /リンク先/ })).toBeNull();
+});
+it("次行の先頭までの順方向選択では最初の行だけを変えて末尾へ戻る", () => {
+  const { pane, model } = open(new Selection(1, 1, 2, 1));
+  headingChoice(2);
+  expect(headingPort.send).toHaveBeenCalledWith({
+    text: "A\n本文",
+    first: 1,
+    last: 1,
+    level: 2,
+  });
+  act(() =>
+    headingPort.receive?.({
+      data: {
+        plan: {
+          first: 1,
+          last: 1,
+          before: "A",
+          after: "## A",
+          previousLevel: 0,
+        },
+      },
+    }),
+  );
+  fireEvent.click(applyHeading());
+  expect(model.getValue()).toBe("## A\r\n本文");
+  expect(pane.getPosition()).toMatchObject({ lineNumber: 1, column: 5 });
+});
+it.each([0, 1.5])("先頭行を選択中の範囲外の行番号を拒否する（%s）", (first) => {
+  const { model } = open(new Selection(1, 1, 1, 1));
+  headingChoice();
+  act(() =>
+    headingPort.receive?.({
+      data: {
+        plan: { first, last: 1, before: "A", after: "## A", previousLevel: 0 },
+      },
+    }),
+  );
+  fireEvent.click(applyHeading());
+  expect(model.getValue()).toBe("A\r\n本文");
+  expect(screen.getByRole("alert")).toBeTruthy();
 });
