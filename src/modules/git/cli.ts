@@ -35,6 +35,7 @@ export async function git(
   signal?: AbortSignal,
   localOnly = false,
   launcher?: string,
+  ignoreGrafts = false,
 ) {
   signal?.throwIfAborted();
   const gitArguments = ["--literal-pathspecs", ...args];
@@ -47,9 +48,11 @@ export async function git(
       input,
       GIT_TIMEOUT_MS,
     );
+  const env = gitEnvironment(index, localOnly);
+  if (ignoreGrafts) env.GIT_GRAFT_FILE = devNull;
   const request = exec("git", gitArguments, {
     cwd,
-    env: gitEnvironment(index, localOnly),
+    env,
     encoding: "buffer",
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_TIMEOUT_MS,
@@ -99,12 +102,16 @@ function outputText(stdout: Buffer) {
   return utf8(stdout).replace(/\n$/, "");
 }
 
-type LocalGitRead = { input?: string; signal?: AbortSignal };
+type LocalGitRead = {
+  input?: string;
+  signal?: AbortSignal;
+  ignoreGrafts?: boolean;
+};
 
 export function gitReadLocal(
   cwd: string,
   args: string[],
-  { input, signal }: LocalGitRead = {},
+  { input, signal, ignoreGrafts }: LocalGitRead = {},
 ) {
   return git(
     cwd,
@@ -113,6 +120,8 @@ export function gitReadLocal(
     input,
     signal,
     true,
+    undefined,
+    ignoreGrafts,
   );
 }
 

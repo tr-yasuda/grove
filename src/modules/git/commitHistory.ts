@@ -289,11 +289,16 @@ export async function commitHistoryChanges(
   cwd: string,
   commit: string,
   signal: AbortSignal,
-  code?: CommitHistorySearch["code"],
+  choice?: CommitHistorySearch["code"] | { lineParent: string },
 ) {
+  const lineParent =
+    choice && "lineParent" in choice ? choice.lineParent : undefined;
+  const code = choice && "mode" in choice ? choice : undefined;
   const id = revision(commit);
   const parents = await readCommitParents(cwd, id, signal);
-  const [parent] = parents;
+  if (lineParent !== undefined && !parents.includes(revision(lineParent)))
+    throw Error("行の変更前の親コミットが一致しません。");
+  const parent = lineParent ?? parents[0];
   if (parent) {
     const type = await gitReadLocalText(cwd, ["cat-file", "-t", parent], {
       signal,

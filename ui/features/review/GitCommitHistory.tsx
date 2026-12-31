@@ -785,6 +785,8 @@ function codeMatchingFiles(
 }
 
 export function SelectedCommit({
+  lineParent,
+  backLabel,
   session,
   commit,
   code,
@@ -793,7 +795,9 @@ export function SelectedCommit({
   back,
 }: {
   session: string;
-  commit: Commit;
+  commit: Pick<Commit, "id" | "subject">;
+  lineParent?: string;
+  backLabel?: string;
   code?: CodeSearch;
   path: string | null;
   compareForCherryPick?: (commit: string) => void;
@@ -810,9 +814,11 @@ export function SelectedCommit({
   useEffect(() => {
     let active = true;
     const request = crypto.randomUUID();
-    const changes = code
-      ? call("gitCommitHistoryChanges", session, commit.id, request, code)
-      : call("gitCommitHistoryChanges", session, commit.id, request);
+    const changes = lineParent
+      ? call("gitLineAuthorChanges", session, commit.id, lineParent, request)
+      : code
+        ? call("gitCommitHistoryChanges", session, commit.id, request, code)
+        : call("gitCommitHistoryChanges", session, commit.id, request);
     void changes.then(
       (comparison) => {
         if (active) setResult(comparison);
@@ -825,7 +831,7 @@ export function SelectedCommit({
       active = false;
       void call("gitCommitHistoryCancel", session, request).catch(() => {});
     };
-  }, [session, commit.id, code, attempt]);
+  }, [session, commit.id, code, lineParent, attempt]);
   const matchingFiles =
     code && result && result !== "error" && result.kind === "comparison"
       ? codeMatchingFiles(result)
@@ -835,7 +841,7 @@ export function SelectedCommit({
     <>
       <div className="flex items-start gap-2">
         <button type="button" className="shrink-0" onClick={back}>
-          {tr("履歴に戻る", "Back to history")}
+          {backLabel ?? tr("履歴に戻る", "Back to history")}
         </button>
         <h3
           ref={heading}
@@ -852,10 +858,15 @@ export function SelectedCommit({
           <code className="block wrap-anywhere">{commit.id}</code>
           {result !== "error" ? (
             <>
-              {tr(
-                "第一親をローカルで読めないため、差分を表示できません。",
-                "The first parent is unavailable locally, so its changes can’t be shown.",
-              )}
+              {lineParent
+                ? tr(
+                    "行の変更前の親コミットをローカルで読めません。",
+                    "The parent for this line is unavailable locally.",
+                  )
+                : tr(
+                    "第一親をローカルで読めないため、差分を表示できません。",
+                    "The first parent is unavailable locally, so its changes can’t be shown.",
+                  )}
               <code className="block wrap-anywhere">{result.parent}</code>
             </>
           ) : code ? (
@@ -925,7 +936,12 @@ export function SelectedCommit({
               }
               filter={filter}
               setFilter={setFilter}
-              history={{ root: result.root }}
+              baseLabel={
+                lineParent
+                  ? tr("行の変更前の親", "Parent before this change")
+                  : undefined
+              }
+              history={lineParent ? undefined : { root: result.root }}
             />
           )}
         </>
