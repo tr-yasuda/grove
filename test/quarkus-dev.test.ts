@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, fork } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
 import {
@@ -15,7 +15,8 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { promisify } from "node:util";
+import { aroundEach, beforeAll, describe, expect, test, vi } from "vitest";
 import * as quarkusHome from "../src/modules/quarkusDev/home.ts";
 import { quarkusDevTarget } from "../src/modules/quarkusDev/target.ts";
 import { quintLines } from "../specs/quintCli.ts";
@@ -39,6 +40,25 @@ type Fixture = {
   ) => ReturnType<typeof dispatchDesktopRequest>;
 };
 
+async function waitForHome<T>(
+  notification: Promise<T>,
+  signal: AbortSignal,
+  release: () => void,
+) {
+  try {
+    signal.throwIfAborted();
+    return await Promise.race([
+      notification,
+      once(signal, "abort").then((): never => {
+        throw signal.reason;
+      }),
+    ]);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 async function expectPortReleased(port: number) {
   await vi.waitFor(
     async () => {
@@ -57,11 +77,40 @@ async function expectPortReleased(port: number) {
   );
 }
 
-async function withQuarkusFixture(check: (fixture: Fixture) => Promise<void>) {
+// 起動の検査と同じ5秒を、実 Git と SQLite の準備・後片付けにそれぞれ適用する。
+const fixturePhaseTimeoutMs = 5000;
+let active: { project: Fixture; operation?: Promise<void> } | undefined;
+
+function withQuarkusFixture(check: (fixture: Fixture) => Promise<void>) {
+  if (!active) throw Error("Quarkus の試験環境が準備されていません。");
+  active.operation = check(active.project);
+  return active.operation;
+}
+
+let cleanupFinished = Promise.resolve();
+aroundEach(async (runTest, { signal }) => {
+  // フックの時間切れでも実行中の Promise は中断されない。環境変数を戻すまで次の準備を始めない。
+  const previous = cleanupFinished;
+  const cleanup = deferred<void>();
+  cleanupFinished = cleanup.promise;
+  try {
+    await previous;
+    signal.throwIfAborted();
+    await withQuarkusProject(runTest, signal);
+  } finally {
+    cleanup.resolve();
+  }
+}, fixturePhaseTimeoutMs);
+
+async function withQuarkusProject(
+  runTest: () => Promise<void>,
+  signal: AbortSignal,
+) {
   const scratch = await mkdtemp(join(tmpdir(), "grove-quarkus-test-"));
   vi.stubEnv("ADE_WORKTREES", join(scratch, "trees"));
-  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  let service: Service | undefined;
   try {
+    service = new Service(join(scratch, "sessions.sqlite"), () => {});
     const repository = join(scratch, "repo");
     await mkdir(join(repository, ".mvn/wrapper"), { recursive: true });
     await writeFile(join(repository, "pom.xml"), quarkusPom());
@@ -81,11 +130,13 @@ async function withQuarkusFixture(check: (fixture: Fixture) => Promise<void>) {
       { mode: 0o755 },
     );
     const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: repository });
-    git("init", "-q");
-    git("add", ".");
-    git(...testGitIdentity, "commit", "-qm", "base");
+      promisify(execFile)("git", args, { cwd: repository, signal });
+    await git("init", "-q");
+    await git("add", ".");
+    await git(...testGitIdentity, "commit", "-qm", "base");
+    signal.throwIfAborted();
     const session = await service.api.create(repository, "Quarkus");
+    signal.throwIfAborted();
     const handlers: Parameters<typeof dispatchDesktopRequest>[0] = {
       ...service.api,
       choose: async () => undefined,
@@ -97,19 +148,33 @@ async function withQuarkusFixture(check: (fixture: Fixture) => Promise<void>) {
       setDialogLanguage: () => {},
       pluginCatalog: async () => "",
     };
-    await check({
+    const project: Fixture = {
       service,
       scratch,
       cwd: session.cwd,
       request: (method, ...args) =>
         dispatchDesktopRequest(handlers, method, [session.id, ...args]),
-    });
+    };
+    active = { project };
+    try {
+      await runTest();
+    } finally {
+      // 本体が時間切れでも、進行中のセッション作成が終わるまでは作業先と DB を維持する。
+      if (active.operation) await Promise.allSettled([active.operation]);
+      active = undefined;
+    }
   } finally {
-    await service.shutdown();
-    service.store.db.close();
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
-    await rm(scratch, { recursive: true, force: true });
+    try {
+      await service?.shutdown();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      try {
+        service?.store.db.close();
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    }
   }
 }
 
@@ -291,15 +356,18 @@ test.skipIf(nonLinux)(
         ].join("\n"),
       );
       const approval = await request("prepareQuarkusDev");
-      request("startQuarkusDev", approval.token);
+      expect(approval.kind).toBe("ready");
+      const start = request("startQuarkusDev", approval.token);
+      expect(start.kind).toBe("started");
       await vi.waitFor(
         () =>
           expect(request("quarkusDevStatus")).toMatchObject({
+            id: start.id,
             phase: "stopped",
-            exit: { code: 0 },
           }),
         { timeout: 2_500 },
       );
+      expect(request("quarkusDevStatus").exit).toMatchObject({ code: 0 });
       await access(resultFile, constants.F_OK);
     }),
 );
@@ -579,22 +647,23 @@ test.skipIf(nonLinux)(
 
 test.skipIf(nonLinux)(
   "一時ホーム作成中の停止と Grove 終了は片付けを待つ",
-  async () =>
+  async ({ signal }) =>
     withQuarkusFixture(async ({ request, service }) => {
-      const created = deferred<quarkusHome.QuarkusHome>();
+      const created = deferred<Promise<quarkusHome.QuarkusHome>>();
       const release = deferred<void>();
       const createHome = quarkusHome.createQuarkusHome;
       vi.spyOn(quarkusHome, "createQuarkusHome").mockImplementation(
         async () => {
-          const home = await createHome();
-          created.resolve(home);
+          const creating = createHome();
+          created.resolve(creating);
+          const home = await creating;
           await release.promise;
           return home;
         },
       );
       const approval = await request("prepareQuarkusDev");
       const run = request("startQuarkusDev", approval.token);
-      const home = await created.promise;
+      const home = await waitForHome(created.promise, signal, release.resolve);
       const stopped = request("stopQuarkusDev", run.id);
       const closed = service.shutdown();
       try {
@@ -845,7 +914,9 @@ describe.skipIf(nonLinux)("Quarkus の画面リセット", () => {
     );
   });
 
-  test("画面リセット中の承認消費と片付けを Quint の操作順に照合する", async () =>
+  test("画面リセット中の承認消費と片付けを Quint の操作順に照合する", async ({
+    signal,
+  }) =>
     withQuarkusFixture(async ({ request, service }) => {
       const phase = () => request("quarkusDevStatus")?.phase ?? "stopped";
       const observed = [phase()];
@@ -861,11 +932,11 @@ describe.skipIf(nonLinux)("Quarkus の画面リセット", () => {
         },
       );
       const approval = await request("prepareQuarkusDev");
-      expect(request("startQuarkusDev", approval.token)).toMatchObject({
-        kind: "started",
-      });
-      await creating.promise;
       try {
+        expect(request("startQuarkusDev", approval.token)).toMatchObject({
+          kind: "started",
+        });
+        await waitForHome(creating.promise, signal, release.resolve);
         observed.push(phase());
         expect(request("startQuarkusDev", approval.token)).toEqual({
           kind: "changed",
