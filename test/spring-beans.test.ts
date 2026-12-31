@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { beforeAll, expect, onTestFinished, test, vi } from "vitest";
 import { dispatchDesktopRequest } from "../src/platform/desktopRequests.ts";
 import { fileTextVersion } from "../src/modules/editor/location.ts";
 import { javaSourceSnapshotVersion } from "../src/modules/java/jpaSources.ts";
@@ -24,6 +25,18 @@ const store = `import org.springframework.stereotype.Component;
 @Component class Store {}
 `;
 
+const activeFixtures = new Set<Promise<void>>();
+beforeAll(() => {
+  // A timed-out request may still be shutting down when the next test starts.
+  const trees = mkdtempSync(join(tmpdir(), "grove-spring-bean-trees-"));
+  vi.stubEnv("ADE_WORKTREES", trees);
+  return async () => {
+    await Promise.all(activeFixtures);
+    vi.unstubAllEnvs();
+    await rm(trees, { recursive: true, force: true });
+  };
+});
+
 async function withRepository(
   files: Record<string, string>,
   operation: (
@@ -32,11 +45,22 @@ async function withRepository(
     repository: string,
   ) => Promise<void>,
 ) {
-  const scratch = await mkdtemp(join(tmpdir(), "grove-spring-beans-"));
+  const scratch = mkdtempSync(join(tmpdir(), "grove-spring-beans-"));
   const repository = join(scratch, "repo");
-  vi.stubEnv("ADE_WORKTREES", join(scratch, "trees"));
-  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  const finished = deferred<void>();
+  activeFixtures.add(finished.promise);
+  let service: Service | undefined;
+  onTestFinished(async () => {
+    try {
+      await service?.shutdown();
+    } finally {
+      await finished.promise;
+      service?.store.db.close();
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
   try {
+    service = new Service(join(scratch, "sessions.sqlite"), () => {});
     for (const [path, content] of Object.entries(files)) {
       await mkdir(dirname(join(repository, path)), { recursive: true });
       await writeFile(join(repository, path), content);
@@ -49,9 +73,8 @@ async function withRepository(
     const session = await service.create(repository, "Beans");
     await operation(service, session, repository);
   } finally {
-    await service.shutdown();
-    vi.unstubAllEnvs();
-    await rm(scratch, { recursive: true, force: true });
+    finished.resolve();
+    activeFixtures.delete(finished.promise);
   }
 }
 
