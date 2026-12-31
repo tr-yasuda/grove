@@ -1,14 +1,7 @@
 import { markdownBlocks } from "./markdownBlocks.ts";
 import { isMarkdownMath } from "./markdownMathTokens.ts";
-import { decodeHTMLStrict } from "entities";
-import {
-  marked,
-  Parser,
-  TextRenderer,
-  type Tokenizer,
-  type Token,
-  type Tokens,
-} from "marked";
+import { markdownInlineText } from "./markdownInlineText.ts";
+import { marked, type Tokenizer, type Token, type Tokens } from "marked";
 
 type MarkdownHeading = {
   line: number;
@@ -18,27 +11,8 @@ type MarkdownHeading = {
   omitted: boolean;
 };
 
-class HeadingTextRenderer extends TextRenderer {
-  override html(): string {
-    return "";
-  }
-
-  override text(token: Tokens.Text | Tokens.Escape | Tokens.Tag): string {
-    return token.type === "escape" ? token.text : decodeHTMLStrict(token.text);
-  }
-
-  override link(token: Tokens.Link): string {
-    return token.autolink ? token.text : super.link(token);
-  }
-}
-
-const headingParser = new Parser();
-const headingTextRenderer = new HeadingTextRenderer();
-headingTextRenderer.parser = headingParser;
-
 export function headingText(token: Tokens.Heading): string {
-  return headingParser
-    .parseInline(token.tokens, headingTextRenderer)
+  return markdownInlineText(token.tokens)
     .split(/[\r\n]+/)
     .map((line) => line.trim())
     .filter(Boolean)

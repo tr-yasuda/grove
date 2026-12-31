@@ -36,6 +36,7 @@ export type OpenMarkdownLink = (
 ) => Promise<boolean>;
 
 export function LiveMarkdown({
+  session,
   path,
   openMarkdownLink,
   pane,
@@ -45,6 +46,7 @@ export function LiveMarkdown({
   toggleLayout,
 }: {
   path: string;
+  session?: string;
   openMarkdownLink?: OpenMarkdownLink;
   pane: editor.IStandaloneCodeEditor;
   model: editor.ITextModel;
@@ -52,6 +54,10 @@ export function LiveMarkdown({
   canPlaceSideBySide: boolean;
   toggleLayout: () => void;
 }) {
+  const imageSource = useMemo(
+    () => (session ? { session, path } : undefined),
+    [session, path],
+  );
   const [snapshot, setSnapshot] = useState(() => ({
     text: model.getValue(),
     version: model.getAlternativeVersionId(),
@@ -268,6 +274,7 @@ export function LiveMarkdown({
               textSize={textSize}
               onBlocks={onBlocks}
               fileLinks={fileLinks}
+              imageSource={imageSource}
               stale={!!pending}
             />
           </Suspense>

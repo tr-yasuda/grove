@@ -2303,6 +2303,7 @@ export function FileEditor(props: FileEditorProps) {
             preview={
               tools.liveMarkdown && {
                 ...tools.liveMarkdown,
+                session: props.session,
                 path,
                 openMarkdownLink: props.openMarkdownLink,
               }

@@ -16,11 +16,15 @@ import {
   headingText,
 } from "./markdownHeadings.ts";
 import { displayFormulas, formulaSlots } from "./markdownFormulas.ts";
+import { MarkdownImageDialog } from "./MarkdownImageDialog.tsx";
+import { markdownImageSlots } from "./markdownImageSlots.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 import { DEFAULT_MARKDOWN_TEXT_SIZE } from "./MarkdownTextSize.tsx";
 
 export type { MarkdownBlock } from "./markdownRenderedBlocks.ts";
 
+type ImageSource = { path: string; session: string };
+type PreviewImage = ReturnType<typeof renderMarkdown>["images"][number];
 type Fence = { source: string; placeholder: HTMLElement };
 
 type FileLinks = {
@@ -121,10 +125,13 @@ function renderMarkdown(
   text: string,
   content: HTMLDivElement,
   fileLinks?: FileLinks,
+  imageSource?: ImageSource,
 ) {
   const sources = new Map<string, string>();
   const marker = crypto.randomUUID();
   const renderer = new Renderer();
+  const imageSlots =
+    imageSource && markdownImageSlots(imageSource.path, marker, renderer);
   renderer.checkbox = ({ checked }) => {
     const state = checked
       ? tr("完了", "Completed")
@@ -172,6 +179,7 @@ function renderMarkdown(
       USE_PROFILES: { html: true },
       FORBID_TAGS: [
         "dialog",
+        "label",
         "details",
         "select",
         "textarea",
@@ -212,10 +220,12 @@ function renderMarkdown(
     placeholder.replaceChildren();
     return [{ source, placeholder }];
   });
+  const images = imageSlots?.collect(content) ?? [];
   attachLinks(content, headingSlugs, linkTargets, fileLinks);
   const blocks = positions.collect(content);
   return {
     fences,
+    images,
     blocks,
     formulas: formulas.collect(content),
   };
@@ -226,38 +236,47 @@ export function MarkdownPreview({
   textSize = DEFAULT_MARKDOWN_TEXT_SIZE,
   stale = false,
   fileLinks,
+  imageSource,
   onBlocks,
 }: {
   text: string;
   textSize?: number;
   stale?: boolean;
   fileLinks?: FileLinks;
+  imageSource?: ImageSource;
   onBlocks?: (blocks: MarkdownBlock[]) => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
   const formulas = useRef<ReturnType<typeof renderMarkdown>["formulas"]>([]);
   const [fences, setFences] = useState<Fence[]>([]);
+  const [images, setImages] = useState<PreviewImage[]>([]);
+  const [selected, setSelected] = useState<
+    PreviewImage & { source: ImageSource }
+  >();
+  if (stale && selected) setSelected(undefined);
   const [openFence, setOpenFence] = useState<number>();
   if (stale && openFence !== undefined) setOpenFence(undefined);
   useLayoutEffect(() => {
     const container = content.current!;
     let rendered: ReturnType<typeof renderMarkdown>;
     try {
-      rendered = renderMarkdown(text, container, fileLinks);
+      rendered = renderMarkdown(text, container, fileLinks, imageSource);
     } catch {
       container.textContent = tr(
         "Markdown を表示できませんでした。",
         "Could not render Markdown.",
       );
-      rendered = { fences: [], blocks: [], formulas: [] };
+      rendered = { images: [], fences: [], blocks: [], formulas: [] };
     }
     formulas.current = rendered.formulas;
+    setImages(rendered.images);
+    setSelected(undefined);
     setFences(rendered.fences);
     onBlocks?.(rendered.blocks);
-  }, [text, onBlocks, fileLinks]);
+  }, [text, onBlocks, fileLinks, imageSource]);
   useLayoutEffect(() => {
     if (!stale) return displayFormulas(formulas.current);
-  }, [text, onBlocks, stale]);
+  }, [text, onBlocks, stale, fileLinks, imageSource]);
   useLayoutEffect(() => {
     if (openFence === undefined || !onBlocks) return;
     const target = fences[openFence]?.placeholder;
@@ -276,6 +295,44 @@ export function MarkdownPreview({
         className="markdown-preview-content"
         style={{ fontSize: textSize }}
       />
+      {images.map((image) =>
+        createPortal(
+          <button
+            type="button"
+            className="inline-flex max-w-full flex-wrap items-center gap-1 border! border-grove-line! bg-white/5! px-2! py-1! text-left! whitespace-normal wrap-anywhere hover:bg-grove-sel!"
+            aria-haspopup="dialog"
+            disabled={stale}
+            onClick={() => {
+              if (
+                !imageSource ||
+                !content.current?.contains(image.placeholder) ||
+                image.placeholder.closest("[inert]")
+              )
+                return;
+              fileLinks?.cancel();
+              setSelected({ ...image, source: imageSource });
+            }}
+          >
+            <span className="text-[#a7d5b7]">
+              {image.linked
+                ? tr("リンク先の画像を表示", "Show linked image")
+                : tr("画像を表示", "Show image")}
+            </span>
+            {image.alt && <span>{image.alt}</span>}
+            <span className="text-xs text-[#bac8c1]">{image.path}</span>
+          </button>,
+          image.placeholder,
+        ),
+      )}
+      {selected && selected.source === imageSource && (
+        <MarkdownImageDialog
+          session={selected.source.session}
+          path={selected.path}
+          alt={selected.alt}
+          title={selected.title}
+          close={() => setSelected(undefined)}
+        />
+      )}
       {fences.map(({ source, placeholder }, index) =>
         createPortal(
           <MermaidFence
