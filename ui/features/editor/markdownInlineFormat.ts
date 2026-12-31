@@ -350,7 +350,7 @@ function changesOneDecoration(
   );
 }
 
-function parse(source: string) {
+export function parseInlineDocument(source: string) {
   if (source.length > maxSourceCodeUnits) throw Error("limit");
   try {
     return markdownBlocks(
@@ -364,7 +364,7 @@ function parse(source: string) {
   }
 }
 
-function splitsSurrogatePair(source: string, offset: number) {
+export function splitsSurrogatePair(source: string, offset: number) {
   const previous = source.charCodeAt(offset - 1);
   const next = source.charCodeAt(offset);
   return (
@@ -519,10 +519,12 @@ export function markdownInlineFormat(
   )
     throw Error("structure");
 
-  const before = parse(source);
+  const before = parseInlineDocument(source);
   for (const removal of removalEdits(source, start, end, format)) {
     const { from, to, body, selectionInset = 0 } = removal;
-    const after = parse(source.slice(0, from) + body + source.slice(to));
+    const after = parseInlineDocument(
+      source.slice(0, from) + body + source.slice(to),
+    );
     const decorated = source.slice(from, to);
     if (changesOneDecoration(before, after, { decorated, body }, format))
       return {
@@ -541,7 +543,9 @@ export function markdownInlineFormat(
         ? " "
         : "";
     const decorated = marker + pad + body + pad + marker;
-    const after = parse(source.slice(0, start) + decorated + source.slice(end));
+    const after = parseInlineDocument(
+      source.slice(0, start) + decorated + source.slice(end),
+    );
     if (changesOneDecoration(after, before, { decorated, body }, format)) {
       const bodyStart = start + marker.length + pad.length;
       return {
