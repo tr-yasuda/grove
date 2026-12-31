@@ -1,3 +1,4 @@
+import { statIfPresent } from "../../platform/statIfPresent.ts";
 import { createHash } from "node:crypto";
 import { accessSync, constants, realpathSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -15,7 +16,6 @@ import {
   buildModuleVersion,
   isUnavailableBuildPath,
   parentDirectories,
-  statIfPresent,
 } from "./moduleTarget.ts";
 
 const settingsFiles = ["settings.gradle", "settings.gradle.kts"];
