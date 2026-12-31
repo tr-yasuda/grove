@@ -98,7 +98,7 @@ export class GitHistoryReads {
       request: string,
     ) =>
       this.read(session, request, (cwd, signal) =>
-        commitHistoryChanges(cwd, commit, signal, parent),
+        commitHistoryChanges(cwd, commit, signal, { lineParent: parent }),
       ),
     gitLineAuthors: (
       session: string,
@@ -157,9 +157,10 @@ export class GitHistoryReads {
       session: string,
       commit: string,
       request: string,
+      code?: CommitHistorySearch["code"],
     ) =>
       this.read(session, request, (cwd, signal) =>
-        commitHistoryChanges(cwd, commit, signal),
+        commitHistoryChanges(cwd, commit, signal, code),
       ),
     gitCommitHistoryFile: (
       session: string,

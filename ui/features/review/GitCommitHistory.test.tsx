@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
@@ -74,6 +81,16 @@ afterEach(() => {
 async function openHistory(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "コミット履歴" }));
   return screen.getByRole("dialog", { name: "コミット履歴" });
+}
+
+async function openCodeSearch(
+  view: ReturnType<typeof within>,
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(
+    await view.findByRole("button", { name: "コードの変更を検索" }),
+  );
+  return view.getByRole("textbox", { name: "コードの文字列" });
 }
 
 function compareCommits() {
@@ -276,6 +293,300 @@ it("表示外のコミットを著者のメールで探し、絞り込みを保�
   );
 });
 
+it("空白を含むコードを他の条件と組み合わせて探し、一致したファイルの差分を開く", async () => {
+  const path = "src/prices.ts";
+  const invoke = vi.fn(async (method: string, ..._args: unknown[]) => {
+    if (method === "gitRevisionRefs" || method === "gitCommitHistoryRefs")
+      return [];
+    if (method === "gitCommitHistory") return history;
+    if (method === "gitCommitHistorySearch")
+      return { commits: [older], shallow: false, next: null };
+    if (method === "gitCommitHistoryChanges")
+      return {
+        kind: "comparison",
+        root: false,
+        parentCount: 1,
+        before: rootTree,
+        after: parent,
+        files: [
+          { path: "README.md", oldPath: "README.md", status: "M" },
+          { path, oldPath: path, status: "M" },
+        ],
+        matchingPaths: [path],
+      } satisfies Changes;
+    if (method === "gitCommitHistoryFile")
+      return { before: "cost = 0\n", after: "  cost = 1 \n" };
+    if (method === "gitCommitHistoryCancel") return;
+    throw Error(method);
+  });
+  vi.stubGlobal("grove", { invoke });
+  const user = userEvent.setup();
+  render(compareCommits());
+  const view = within(await openHistory(user));
+  const text = "  cost = 1 ";
+  const code = { text, mode: "lines" };
+  expect(view.queryByRole("textbox", { name: "コードの文字列" })).toBeNull();
+  const codeField = await openCodeSearch(view, user);
+  await user.type(codeField, text);
+  await user.type(
+    view.getByRole("textbox", { name: "表示中のコミットを検索" }),
+    "設定",
+  );
+  await user.type(
+    view.getByRole("textbox", { name: "著者名またはメールで絞り込む" }),
+    "mika@",
+  );
+  expect(
+    invoke.mock.calls.some(([name]) => name === "gitCommitHistorySearch"),
+  ).toBe(false);
+  await user.click(view.getByRole("button", { name: "履歴全体を検索" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistorySearch",
+    "review",
+    { tip: head, path: null, query: "設定", author: "mika@", code },
+    null,
+    expect.any(String),
+  );
+  expect(view.queryByRole("textbox", { name: "コードの文字列" })).toBeNull();
+  const draft = await openCodeSearch(view, user);
+  await user.clear(draft);
+  await user.type(draft, "別の文字列");
+  await user.click(view.getByRole("button", { name: "コードの変更を検索" }));
+  expect(
+    view.getByText("入力したコード条件は次の検索に適用します。"),
+  ).toBeDefined();
+  await user.click(await view.findByRole("button", { name: /初期設定/ }));
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistoryChanges",
+    "review",
+    parent,
+    expect.any(String),
+    code,
+  );
+  expect((await view.findByLabelText("変更後の本文")).textContent).toBe(
+    "  cost = 1 \n",
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistoryFile",
+    "review",
+    rootTree,
+    parent,
+    path,
+    path,
+    expect.any(String),
+  );
+  const changedFile = within(
+    view.getByRole("combobox", { name: "変更ファイル" }),
+  );
+  expect(changedFile.queryByRole("option", { name: /README/ })).toBeNull();
+  await user.click(
+    view.getByRole("checkbox", { name: "コード検索に一致したファイルのみ" }),
+  );
+  expect(changedFile.getByRole("option", { name: /README/ })).toBeDefined();
+});
+
+it.each([
+  {
+    caseName: "一致ファイルを確認できないとき",
+    matchingUnsupportedLabels: [],
+    expectedMessage: /一致したファイルを再確認できませんでした/,
+  },
+  {
+    caseName: "UTF-8で読めないパスだけが一致するとき",
+    matchingUnsupportedLabels: ["src/bad-\\xff"],
+    expectedMessage: /UTF-8 で読めないパスは操作できません/,
+  },
+])(
+  "$caseName、無関係な変更を自動で開かない",
+  async ({ matchingUnsupportedLabels, expectedMessage }) => {
+    const invoke = vi.fn(async (method: string, ..._args: unknown[]) => {
+      if (method === "gitRevisionRefs" || method === "gitCommitHistoryRefs")
+        return [];
+      if (method === "gitCommitHistory") return history;
+      if (method === "gitCommitHistorySearch")
+        return { commits: [older], shallow: false, next: null };
+      if (method === "gitCommitHistoryChanges")
+        return {
+          kind: "comparison",
+          root: false,
+          parentCount: 1,
+          before: rootTree,
+          after: parent,
+          files: [
+            { path: "README.md", oldPath: "README.md", status: "M" },
+            {
+              path: "",
+              oldPath: "",
+              status: "M",
+              unsupportedLabel: "src/bad-\\xff",
+            },
+          ],
+          matchingPaths: [],
+          matchingUnsupportedLabels,
+        } satisfies Changes;
+      if (method === "gitCommitHistoryFile")
+        return { before: "", after: "README" };
+      if (method === "gitCommitHistoryCancel") return;
+      throw Error(method);
+    });
+    vi.stubGlobal("grove", { invoke });
+    const user = userEvent.setup();
+    render(compareCommits());
+    const view = within(await openHistory(user));
+    await user.type(await openCodeSearch(view, user), "cost");
+    await user.click(view.getByRole("button", { name: "履歴全体を検索" }));
+    await user.click(await view.findByRole("button", { name: /初期設定/ }));
+    expect(await view.findByText(expectedMessage)).toBeDefined();
+    expect(view.queryAllByText("src/bad-\\xff")).toHaveLength(
+      matchingUnsupportedLabels.length,
+    );
+    expect(view.queryByRole("combobox", { name: "変更ファイル" })).toBeNull();
+    expect(
+      invoke.mock.calls.some(([name]) => name === "gitCommitHistoryFile"),
+    ).toBe(false);
+    await user.click(
+      view.getByRole("checkbox", { name: "コード検索に一致したファイルのみ" }),
+    );
+    expect((await view.findByLabelText("変更後の本文")).textContent).toBe(
+      "README",
+    );
+  },
+);
+
+it("出現数で検索し、浅い履歴の境界と、中止・失敗後に再開できる条件を表示する", async () => {
+  const next = { position: 151, boundary: other, prefix: "e".repeat(64) };
+  type Page = Awaited<ReturnType<Api["gitCommitHistorySearch"]>>;
+  const abandoned = deferred<Page>();
+  let trailingReads = 0;
+  const invoke = vi.fn(async (method: string, ...args: unknown[]) => {
+    if (method === "gitRevisionRefs" || method === "gitCommitHistoryRefs")
+      return [];
+    if (method === "gitCommitHistory") return { ...history, shallow: true };
+    if (method === "gitCommitHistorySearch") {
+      if (args[2] === null)
+        return { commits: [newest], next, shallow: true } satisfies Page;
+      trailingReads++;
+      if (trailingReads === 1) return abandoned.promise;
+      if (trailingReads === 2) throw Error("read failed");
+      return { commits: [older], next: null, shallow: true } satisfies Page;
+    }
+    if (method === "gitCommitHistoryCancel") return;
+    throw Error(method);
+  });
+  vi.stubGlobal("grove", { invoke });
+  const user = userEvent.setup();
+  render(compareCommits());
+  const view = within(await openHistory(user));
+  const codeField = await openCodeSearch(view, user);
+  const codeMode = view.getByRole("combobox", { name: "一致条件" });
+  await user.selectOptions(codeMode, "count");
+  await user.type(codeField, "check() ");
+  await user.type(view.getByLabelText("開始日"), "2026-10-01");
+  await user.click(view.getByRole("button", { name: "履歴全体を検索" }));
+  expect(await view.findByText(/浅い履歴の境界にあるコミット/)).toBeDefined();
+  expect(view.queryByRole("button", { name: /初期設定/ })).toBeNull();
+  const draft = await openCodeSearch(view, user);
+  await user.clear(draft);
+  await user.type(draft, "retry()");
+  await user.selectOptions(
+    view.getByRole("combobox", { name: "一致条件" }),
+    "lines",
+  );
+  expect(view.getByText(/^適用したコード検索/).textContent).toContain(
+    "ファイルごとの出現数が変わる check() ",
+  );
+  const showMore = view.getByRole("button", { name: "次の150件を表示" });
+  await user.click(showMore);
+  const read = invoke.mock.calls.at(-1);
+  expect(read).toEqual([
+    "gitCommitHistorySearch",
+    "review",
+    {
+      tip: head,
+      path: null,
+      query: "",
+      author: "",
+      code: { text: "check() ", mode: "count" },
+      dates: {
+        from: "2026-10-01",
+        through: "",
+        timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    },
+    next,
+    expect.any(String),
+  ]);
+  await user.click(view.getByRole("button", { name: "検索を中止" }));
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistoryCancel",
+    "review",
+    read?.at(-1),
+  );
+  await act(() =>
+    abandoned.resolve({ commits: [older], next: null, shallow: true }),
+  );
+  expect(view.queryByRole("button", { name: /初期設定/ })).toBeNull();
+  await user.click(showMore);
+  const issue = await view.findByRole("alert");
+  expect(issue.textContent).toContain("時間の上限");
+  expect(issue.textContent).toContain("ローカル");
+  expect(view.getByRole("button", { name: /更新した設定/ })).toBeDefined();
+  await user.click(showMore);
+  expect(document.activeElement).toBe(
+    await view.findByRole("button", { name: /初期設定/ }),
+  );
+  expect(view.queryByRole("alert")).toBeNull();
+});
+
+it("複数行と256 UTF-16単位を超える入力を送らず、上限ちょうどならEnterで検索する", async () => {
+  const invoke = vi.fn(async (method: string, ..._args: unknown[]) => {
+    if (method === "gitRevisionRefs" || method === "gitCommitHistoryRefs")
+      return [];
+    if (method === "gitCommitHistory") return history;
+    if (method === "gitCommitHistorySearch")
+      return { commits: [], shallow: false, next: null };
+    if (method === "gitCommitHistoryCancel") return;
+    throw Error(method);
+  });
+  vi.stubGlobal("grove", { invoke });
+  const user = userEvent.setup();
+  render(compareCommits());
+  const view = within(await openHistory(user));
+  const code = await openCodeSearch(view, user);
+  const submit = view.getByRole("button", { name: "履歴全体を検索" });
+  await user.click(code);
+  await user.paste("return\nvalue");
+  expect(view.getByRole("alert").textContent).toContain("1行");
+  await user.click(submit);
+  expect(
+    invoke.mock.calls.some(([name]) => name === "gitCommitHistorySearch"),
+  ).toBe(false);
+  const limit = "🙂".repeat(128);
+  await user.clear(code);
+  await user.paste(limit + "x");
+  expect(view.getByRole("alert").textContent).toContain("256");
+  await user.click(submit);
+  expect(
+    invoke.mock.calls.some(([name]) => name === "gitCommitHistorySearch"),
+  ).toBe(false);
+  await user.clear(code);
+  await user.paste(limit);
+  fireEvent.keyDown(code, { key: "Enter", isComposing: true });
+  expect(
+    invoke.mock.calls.some(([name]) => name === "gitCommitHistorySearch"),
+  ).toBe(false);
+  await user.keyboard("{Enter}");
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(submit);
+  expect(invoke).toHaveBeenCalledWith(
+    "gitCommitHistorySearch",
+    "review",
+    expect.objectContaining({ code: { text: limit, mode: "lines" } }),
+    null,
+    expect.any(String),
+  );
+});
+
 it("ページ取得の中止と失敗で結果を保ち、確定した条件の続きから取得する", async () => {
   const next = { position: 151, boundary: other, prefix: "e".repeat(64) };
   const replacement = { ...older, id: other, subject: "最初の結果" };
@@ -470,6 +781,9 @@ it("ファイル履歴のパスを引き継ぎ、初回コミットの追加差�
     historyView.getByText(/改名前のパスは別に確認してください/),
   ).toBeDefined();
   expect(historyView.getByText(path)).toBeDefined();
+  expect(
+    historyView.queryByRole("button", { name: "コードの変更を検索" }),
+  ).toBeNull();
   expect(invoke).toHaveBeenCalledWith(
     "gitCommitHistory",
     "review",
@@ -779,6 +1093,23 @@ it.each([false, true])(
     expect(
       secondHistory.getByRole("button", { name: /更新した設定/ }).textContent,
     ).toContain("Haru");
+    expect(
+      secondHistory.queryByRole("textbox", { name: "Code text" }),
+    ).toBeNull();
+    await user.click(
+      secondHistory.getByRole("button", { name: "Search code changes" }),
+    );
+    expect(
+      secondHistory.getByRole("textbox", { name: "Code text" }),
+    ).toBeDefined();
+    expect(
+      within(secondHistory.getByRole("combobox", { name: "Match condition" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "Appears in added or removed lines",
+      "Occurrence count changes in a file",
+    ]);
   },
 );
 
