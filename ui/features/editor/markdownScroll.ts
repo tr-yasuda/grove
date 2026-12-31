@@ -145,7 +145,10 @@ export function synchronizeMarkdownScroll(
         schedule();
       },
     ),
-    pane.onDidLayoutChange(resize),
+    pane.onDidLayoutChange(() => {
+      geometry = undefined;
+      schedule();
+    }),
     pane.onDidContentSizeChange(resize),
   ];
   panel.addEventListener("scroll", previewScrolled, { passive: true });

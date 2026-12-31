@@ -54,6 +54,7 @@ import {
   restoreFileActionFocus,
 } from "./FileActionBar.tsx";
 import { useInspection } from "./Inspection.tsx";
+import { MarkdownEditorLayout } from "./MarkdownEditorLayout.tsx";
 import HelmChartReview, { helmReviewTitle } from "../helm/HelmChartReview.tsx";
 import {
   AccountTree,
@@ -2241,13 +2242,15 @@ export function FileEditor(props: FileEditorProps) {
               close={closeStructure}
             />
           )}
-          <div
-            className={`${editorHost} gc-file-host`}
-            ref={host}
-            aria-busy={checkingDraft || checkingBookmarks}
-            onWheelCapture={markViewed}
-            onPointerDownCapture={markViewed}
-          />
+          <MarkdownEditorLayout preview={tools.liveMarkdown}>
+            <div
+              className={`${editorHost} gc-file-host`}
+              ref={host}
+              aria-busy={checkingDraft || checkingBookmarks}
+              onWheelCapture={markViewed}
+              onPointerDownCapture={markViewed}
+            />
+          </MarkdownEditorLayout>
         </div>
       </div>
       {formatting.panel}

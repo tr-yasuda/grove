@@ -248,6 +248,8 @@ void test("縦に長い図を挟む原稿とプレビューの表示位置を両
       await page
         .context()
         .grantPermissions(["clipboard-read", "clipboard-write"]);
+      await host.locator(".editor-scrollable").click();
+      await page.keyboard.press("Control+Home");
       await host
         .locator(".view-line")
         .filter({ hasText: selectedText })
@@ -332,6 +334,143 @@ void test("縦に長い図を挟む原稿とプレビューの表示位置を両
       );
       if (screenshots)
         await page.screenshot({ path: `${screenshots}-${locale}-second.png` });
+      const side = page.getByRole("button", {
+        name: locale === "ja" ? "左右に並べる" : "Side by side",
+        exact: true,
+      });
+      const stack = page.getByRole("button", {
+        name: locale === "ja" ? "上下に並べる" : "Stack vertically",
+        exact: true,
+      });
+      async function verifyLayout(horizontal: boolean) {
+        await afterScroll(page);
+        const source = await host.boundingBox();
+        const result = await preview.boundingBox();
+        assert(source && result);
+        if (horizontal) {
+          assert(source.x + source.width <= result.x + 1);
+          assert(source.width >= 300 && result.width >= 300);
+          assert(result.height > source.height * 0.7);
+        } else {
+          assert(source.y + source.height <= result.y + 1);
+          assert(result.height > 90);
+        }
+      }
+      await sync.uncheck();
+      await page.setViewportSize({ width: 1600, height: 860 });
+      await side.and(page.locator(":not([aria-disabled=true])")).waitFor();
+      await side.press("Enter");
+      await stack.waitFor();
+      await verifyLayout(true);
+      assert.equal(await image.count(), 1);
+      assert.equal(await sync.isChecked(), false);
+      assert(
+        await stack.evaluate((button) => button === document.activeElement),
+      );
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-" + locale + "-side.png",
+        });
+      await page.setViewportSize({ width: 860, height: 820 });
+      await side.waitFor();
+      await verifyLayout(false);
+      assert(await side.isDisabled());
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-" + locale + "-narrow.png",
+        });
+      await page.setViewportSize({ width: 1600, height: 860 });
+      await stack.waitFor();
+      await verifyLayout(true);
+      assert.equal(await image.count(), 1);
+      assert.equal(await sync.isChecked(), false);
+      await sync.check();
+      await scrollSourceTo(page, editor, review);
+      await headingNearTop(page, preview, "h2", review);
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-" + locale + "-review.png",
+        });
+      await stack.press("Enter");
+      await side.waitFor();
+      await verifyLayout(false);
+      assert(await sync.isChecked());
+      await side.press("Enter");
+      await stack.waitFor();
+      await page.reload();
+      await page
+        .getByRole("button", {
+          name: locale === "ja" ? "プレビュー" : "Preview",
+          exact: true,
+        })
+        .press("Enter");
+      await stack.waitFor();
+      await reviewHeading.waitFor();
+      await verifyLayout(true);
+      await stack.press("Enter");
+      await side.waitFor();
+      await host.locator(".editor-scrollable").click();
+      await page.keyboard.press("Control+a");
+      const html = Array.from(
+        { length: 100 },
+        (_, i) => `<div>項目${i}</div>`,
+      ).join("\n");
+      await page.keyboard.insertText(html);
+      await preview.getByText("項目99", { exact: true }).waitFor();
+      await afterScroll(page);
+      const midpoint = await preview.evaluate(
+        (element) =>
+          (element.scrollHeight - element.clientHeight) / 2 - element.scrollTop,
+      );
+      await wheel(page, preview, midpoint);
+      async function verifyRatio() {
+        await afterScroll(page);
+        const ratio = await preview.evaluate(
+          (element) =>
+            element.scrollTop / (element.scrollHeight - element.clientHeight),
+        );
+        const scrollbar = editor.locator(".scrollbar.vertical");
+        await editor.hover();
+        const track = await scrollbar.boundingBox();
+        const thumb = await scrollbar.locator(".slider").boundingBox();
+        assert(track && thumb);
+        const sourceRatio = (thumb.y - track.y) / (track.height - thumb.height);
+        assert(ratio > 0.3 && ratio < 0.7);
+        assert(
+          Math.abs(ratio - sourceRatio) < 0.01,
+          `原稿と HTML の表示位置が一致しません (${sourceRatio}, ${ratio})`,
+        );
+      }
+      await verifyRatio();
+      await side.press("Enter");
+      await stack.waitFor();
+      await verifyRatio();
+      await editor.click();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.insertText(
+        [
+          "```mermaid",
+          "flowchart TD",
+          Array.from({ length: 24 }, (_, index) => "S" + index).join(" --> "),
+          "```",
+        ].join("\n"),
+      );
+      await showDiagram.press("Enter");
+      await image.evaluate((element: HTMLImageElement) => element.decode());
+      await afterScroll(page);
+      await wheel(page, preview, 600);
+      await afterScroll(page);
+      const beforeStack = await preview.evaluate(
+        (element) => element.scrollTop,
+      );
+      assert(beforeStack > 400);
+      await stack.press("Enter");
+      await side.waitFor();
+      await afterScroll(page);
+      assert.equal(
+        await preview.evaluate((element) => element.scrollTop),
+        beforeStack,
+      );
       assert.deepEqual(errors, []);
       assert.equal(await readFile(join(session.cwd, file), "utf8"), markdown);
       await page.close();

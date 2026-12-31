@@ -70,6 +70,7 @@ function scrollbarFixture() {
     panel.dispatchEvent(new Event("scroll"));
   }
   let resize: () => void;
+  let layoutChanged: () => void;
   const editorPositions = [100, 500];
   const pane = {
     getScrollTop: () => editorTop,
@@ -85,7 +86,10 @@ function scrollbarFixture() {
         },
       };
     },
-    onDidLayoutChange: () => ({ dispose() {} }),
+    onDidLayoutChange: (callback: () => void) => {
+      layoutChanged = callback;
+      return { dispose() {} };
+    },
     onDidContentSizeChange: () => ({ dispose() {} }),
   } satisfies Partial<Record<keyof editor.IStandaloneCodeEditor, unknown>>;
   vi.stubGlobal(
@@ -105,6 +109,7 @@ function scrollbarFixture() {
     nextPaint,
     previewPositions,
     resize: () => resize(),
+    changeLayout: () => layoutChanged(),
     scrollEditor,
     scrollPreview,
     setPreviewViewport: (height: number) => {
@@ -310,5 +315,27 @@ test("スクロール不要のプレビューが原稿の先頭へ引き戻す�
   scrollPreview(0);
   nextPaint();
   expect(pane.getScrollTop()).toBe(300);
+  stop();
+});
+
+test("配置を変えたときは読んでいるプレビューの位置から原稿を合わせる", () => {
+  const {
+    pane,
+    panel,
+    scrollPreview,
+    setPreviewViewport,
+    changeLayout,
+    nextPaint,
+  } = scrollbarFixture();
+  const stop = synchronizeMarkdownScroll(pane, panel, [], () => true);
+  nextPaint();
+  scrollPreview(300);
+  nextPaint();
+  expect(pane.getScrollTop()).toBe(400);
+  setPreviewViewport(400);
+  changeLayout();
+  nextPaint();
+  expect(panel.scrollTop).toBe(300);
+  expect(pane.getScrollTop()).toBe(600);
   stop();
 });

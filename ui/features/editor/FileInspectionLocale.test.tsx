@@ -57,3 +57,41 @@ it("英語で Java の型検査を開くと英語の診断を要求し、検査�
     await problems.findByRole("button", { name: /1:16.*cannot find symbol/ }),
   ).toBeTruthy();
 });
+
+it("英語で Markdown の配置を切り替え、狭いときの案内を読める", async () => {
+  stubMonacoEnvironment();
+  vi.mocked(getDraft).mockResolvedValue(undefined);
+  vi.stubGlobal("grove", { invoke: async () => ({}), on: () => () => {} });
+  const { container } = render(
+    <SnippetLibrary>
+      <FileEditor
+        session="workspace"
+        path="notes.md"
+        after="# Notes"
+        onSave={async () => {}}
+        openLocation={async () => false}
+        structureTreeOpen={false}
+        setStructureTreeOpen={() => {}}
+      />
+    </SnippetLibrary>,
+  );
+  await screen.findByText("Saved");
+  const layout = container.querySelector(".gc-markdown-editor-layout");
+  if (!layout) throw Error("原稿を表示できませんでした。");
+  const measureWidth = vi
+    .spyOn(layout, "clientWidth", "get")
+    .mockReturnValue(900);
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Side by side" }));
+  expect(screen.getByRole("button", { name: "Stack vertically" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  measureWidth.mockReturnValue(420);
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Notes" });
+  const toggle = screen.getByRole("button", {
+    name: "Side by side",
+    description: "Widen the editor.",
+  });
+  expect(toggle.getAttribute("aria-disabled")).toBe("true");
+});

@@ -1,4 +1,3 @@
-import { LiveMarkdown } from "./LiveMarkdown.tsx";
 import { FileAction } from "./FileActionBar.tsx";
 import { useEslintCheck } from "./EslintCheck.tsx";
 import { useManualLintCheck } from "./ManualLintCheck.tsx";
@@ -431,9 +430,8 @@ export function useInspection(
         </section>
       )}
       {visiblePreview &&
-        ("live" in visiblePreview ? (
-          <LiveMarkdown {...visiblePreview.live} />
-        ) : visiblePreview.provider === "sql" ? (
+        "text" in visiblePreview &&
+        (visiblePreview.provider === "sql" ? (
           <Suspense>
             <DocumentPreview text={visiblePreview.text} sql />
           </Suspense>
@@ -459,6 +457,10 @@ export function useInspection(
     toolbar,
     panel,
     report,
+    liveMarkdown:
+      visiblePreview && "live" in visiblePreview
+        ? visiblePreview.live
+        : undefined,
     clearEslint: eslint.clear,
     closeSnapshot: () =>
       setPreview((current) =>

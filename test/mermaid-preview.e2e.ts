@@ -182,7 +182,7 @@ void test("Markdown の編集中もプレビューを開いたまま、明示し
         .replace(originalHeading, updatedHeading)
         .replace(validDiagram, updatedDiagram),
     );
-    await fileEditor.locator(".view-line").first().click();
+    await fileEditor.locator(".editor-scrollable").click();
     await page.keyboard.press("Control+a");
     await page.keyboard.press("Control+v");
     const updatedPreviewHeading = preview.getByRole("heading", {
@@ -224,7 +224,7 @@ void test("Markdown の編集中もプレビューを開いたまま、明示し
     if (liveScreenshots)
       await page.screenshot({ path: `${liveScreenshots}-diagram.png` });
 
-    await fileEditor.locator(".view-line").first().click();
+    await fileEditor.locator(".editor-scrollable").click();
     await page.keyboard.press("Control+z");
     await preview.getByRole("heading", { name: originalHeading }).waitFor();
     assert.equal(await fileEditor.locator(":focus").count(), 1);
@@ -265,7 +265,7 @@ void test("Markdown の編集中もプレビューを開いたまま、明示し
       .getByText("Mermaid の図を描画できませんでした。")
       .waitFor();
     const editor = draft.locator('.gc-file-host[aria-busy="false"]');
-    await editor.locator(".view-line").first().click();
+    await editor.locator(".editor-scrollable").click();
     await draft.keyboard.press("Control+End");
     await draft.keyboard.press("Control+a");
     await draft.keyboard.insertText(
