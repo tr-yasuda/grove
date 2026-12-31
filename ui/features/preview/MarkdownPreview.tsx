@@ -1,6 +1,6 @@
 import { decodeHTMLStrict } from "entities";
 import DOMPurify from "dompurify";
-import { marked, Renderer } from "marked";
+import { Renderer } from "marked";
 import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
@@ -9,6 +9,7 @@ import {
   type MarkdownBlock,
 } from "./markdownRenderedBlocks.ts";
 import { headingSlugger, headingText } from "./markdownHeadings.ts";
+import { displayFormulas, formulaSlots } from "./markdownFormulas.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 
 export type { MarkdownBlock } from "./markdownRenderedBlocks.ts";
@@ -63,11 +64,7 @@ function attachHeadingLinks(
   }
 }
 
-function renderMarkdown(
-  text: string,
-  content: HTMLDivElement,
-  trackBlocks: boolean,
-): { fences: Fence[]; blocks: MarkdownBlock[] } {
+function renderMarkdown(text: string, content: HTMLDivElement) {
   const sources = new Map<string, string>();
   const marker = crypto.randomUUID();
   const renderer = new Renderer();
@@ -101,13 +98,15 @@ function renderMarkdown(
     sources.set(id, token.text);
     return `<div data-mermaid-fence="${id}">${code}</div>\n`;
   };
-  const positions = trackBlocks
-    ? renderMarkdownBlocks(text, renderer, marker)
-    : undefined;
-  const html =
-    positions?.html ?? marked.parse(text, { async: false, renderer });
+  const formulas = formulaSlots(marker);
+  const positions = renderMarkdownBlocks(
+    text,
+    renderer,
+    marker,
+    formulas.placeholder,
+  );
   content.replaceChildren(
-    DOMPurify.sanitize(html, {
+    DOMPurify.sanitize(positions.html, {
       RETURN_DOM_FRAGMENT: true,
       USE_PROFILES: { html: true },
       FORBID_TAGS: [
@@ -153,7 +152,12 @@ function renderMarkdown(
     return [{ source, placeholder }];
   });
   attachHeadingLinks(content, headingSlugs, linkFragments);
-  return { fences, blocks: positions?.collect(content) ?? [] };
+  const blocks = positions.collect(content);
+  return {
+    fences,
+    blocks,
+    formulas: formulas.collect(content),
+  };
 }
 
 export function MarkdownPreview({
@@ -166,6 +170,7 @@ export function MarkdownPreview({
   onBlocks?: (blocks: MarkdownBlock[]) => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const formulas = useRef<ReturnType<typeof renderMarkdown>["formulas"]>([]);
   const [fences, setFences] = useState<Fence[]>([]);
   const [openFence, setOpenFence] = useState<number>();
   if (stale && openFence !== undefined) setOpenFence(undefined);
@@ -173,17 +178,21 @@ export function MarkdownPreview({
     const container = content.current!;
     let rendered: ReturnType<typeof renderMarkdown>;
     try {
-      rendered = renderMarkdown(text, container, !!onBlocks);
+      rendered = renderMarkdown(text, container);
     } catch {
       container.textContent = tr(
         "Markdown を表示できませんでした。",
         "Could not render Markdown.",
       );
-      rendered = { fences: [], blocks: [] };
+      rendered = { fences: [], blocks: [], formulas: [] };
     }
+    formulas.current = rendered.formulas;
     setFences(rendered.fences);
     onBlocks?.(rendered.blocks);
   }, [text, onBlocks]);
+  useLayoutEffect(() => {
+    if (!stale) return displayFormulas(formulas.current);
+  }, [text, onBlocks, stale]);
   useLayoutEffect(() => {
     if (openFence === undefined || !onBlocks) return;
     const target = fences[openFence]?.placeholder;

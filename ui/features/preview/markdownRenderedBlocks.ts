@@ -1,5 +1,6 @@
 import { Parser, type Renderer, type Token } from "marked";
 import { markdownBlocks } from "./markdownBlocks.ts";
+import { isMarkdownMath, mathTokenSource } from "./markdownMathTokens.ts";
 
 export type MarkdownBlock = { line: number; element: HTMLElement };
 
@@ -7,9 +8,10 @@ export function renderMarkdownBlocks(
   text: string,
   renderer: Renderer,
   marker: string,
+  renderMath?: (tex: string, display: boolean, raw: string) => string,
 ) {
   const source = text.replace(/\r\n?/g, "\n");
-  const { tokens, offsets } = markdownBlocks(source);
+  const { tokens, offsets } = markdownBlocks(source, renderMath !== undefined);
   const lines = new Map<Token, number>();
   let line = 1;
   let nextNewline = source.indexOf("\n");
@@ -32,6 +34,17 @@ export function renderMarkdownBlocks(
       markedLines.set(id, line);
       return html.replace(/^<[a-z][a-z\d]*/i, `$& data-markdown-block="${id}"`);
     };
+  if (renderMath) {
+    const renderCodeOrMath =
+      <T extends Token>(render: (token: T) => string) =>
+      (token: T) => {
+        if (!isMarkdownMath(token)) return render(token);
+        const { tex, display, raw } = mathTokenSource(token);
+        return renderMath(tex, display, raw);
+      };
+    renderer.code = renderCodeOrMath(renderer.code.bind(renderer));
+    renderer.codespan = renderCodeOrMath(renderer.codespan.bind(renderer));
+  }
   renderer.blockquote = track(renderer.blockquote.bind(renderer));
   renderer.code = track(renderer.code.bind(renderer));
   renderer.heading = track(renderer.heading.bind(renderer));

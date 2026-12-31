@@ -1,4 +1,5 @@
 import { markdownBlocks } from "./markdownBlocks.ts";
+import { isMarkdownMath } from "./markdownMathTokens.ts";
 import { decodeHTMLStrict } from "entities";
 import { marked, Parser, TextRenderer, type Token, type Tokens } from "marked";
 
@@ -78,7 +79,9 @@ export function markdownHeadings(text: string): {
   const incompleteLastBlock =
     blankLine.test(lines.at(-1) ?? "") &&
     (lastBlock?.type === "html" ||
-      (lastBlock?.type === "code" && !lastBlock.codeBlockStyle)) &&
+      (lastBlock?.type === "code" &&
+        !lastBlock.codeBlockStyle &&
+        !isMarkdownMath(lastBlock))) &&
     marked.lexer(source.slice(offsets[lastBlockIndex]) + "\n\n# Heading").at(-1)
       ?.type !== "heading";
   const headingPositions = new Map<
