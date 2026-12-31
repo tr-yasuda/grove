@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { inJavaScratchDirectory, runJavaAnalysis } from "../java.ts";
+import { inJavaScratchDirectory, runSingleScanJavaAnalysis } from "../java.ts";
 import type { JpaSource } from "../jpaSources.ts";
 import { springBeanScanner } from "./scanner.ts";
 
@@ -55,7 +55,7 @@ export async function scanSpringBeans(
     }
     await writeFile(join(directory, "Sources.txt"), manifest.join("\n"));
     signal.throwIfAborted();
-    const output = await runJavaAnalysis(
+    const output = await runSingleScanJavaAnalysis(
       directory,
       ["--source", "17", "SpringBeanScan.java", String(active), String(offset)],
       signal,
