@@ -74,6 +74,14 @@ test(
       const root = commit("Base rates", path, "Old rate");
       const release = commit("Reduce shipping rate", path, "Reduced rate");
       git(repository, "branch", "incoming");
+      execFileSync("git", ["update-ref", "--stdin"], {
+        cwd: repository,
+        input: Array.from(
+          { length: 24 },
+          (_, i) => `create refs/heads/versions/v${100 + i} ${release}\n`,
+        ).join(""),
+      });
+      git(repository, "update-ref", "refs/remotes/origin/shipping", release);
       git(repository, "switch", "-qc", "topic");
       commit("Topic rate", path, "Topic rate");
       commit("Record topic note", "topic-note.txt", "Saved topic note");
@@ -301,6 +309,51 @@ test(
             await page.screenshot({
               path: join(screenshots, `git-log-diff-${locale}.png`),
             });
+          await history
+            .getByRole("button", {
+              name: label("含むブランチを調べる", "Find containing branches"),
+            })
+            .press("Enter");
+          await history.getByText("main", { exact: true }).waitFor();
+          assert.equal(
+            await history.getByText("incoming", { exact: true }).count(),
+            japanese ? 1 : 0,
+          );
+          await history.getByText("origin/shipping", { exact: true }).waitFor();
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, `containing-branches-${locale}.png`),
+            });
+          await history
+            .getByRole("button", {
+              name: label(
+                "次のページ（ローカルブランチ）",
+                "Next page (Local branches)",
+              ),
+            })
+            .press("Enter");
+          await history.getByText("versions/v123", { exact: true }).waitFor();
+          const branchFilter = history.getByRole("searchbox", {
+            name: label("ブランチ名で絞り込む", "Filter by branch name"),
+          });
+          await branchFilter.fill("versions/v100");
+          await history.getByText("versions/v100", { exact: true }).waitFor();
+          await history
+            .getByRole("button", {
+              name: label("ブランチを再検索", "Search branches again"),
+            })
+            .click();
+          await history.getByText("main", { exact: true }).waitFor();
+          assert.equal(await branchFilter.inputValue(), "");
+          await history
+            .getByRole("button", {
+              name: label("ブランチの結果を閉じる", "Close branch results"),
+            })
+            .click();
+          await history
+            .locator(".modified .view-line")
+            .getByText("Reduced rate")
+            .waitFor();
           await history
             .getByRole("button", {
               name: label("履歴に戻る", "Back to history"),
