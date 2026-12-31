@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { editor } from "monaco-editor/editor/editor.api.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
+import MarkdownListDialog from "./MarkdownListDialog.tsx";
+import type { ListRequest, ListReply } from "./markdownList.worker.ts";
+import { markdownListPlan } from "./markdownListPlan.ts";
+beforeEach(() => {
+  stubMonacoEnvironment();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+});
+afterEach(() => {
+  cleanup();
+  for (const pane of editor.getEditors()) pane.dispose();
+  for (const model of editor.getModels()) model.dispose();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+function open(text = "9. A\r\n9. B\r\n   - C", line = 1) {
+  const model = editor.createModel(text, "markdown");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const pane = editor.create(host, { model, minimap: { enabled: false } });
+  const close = vi.fn();
+  render(
+    <MarkdownListDialog
+      title="Markdown のリスト番号"
+      available
+      close={close}
+      editing={{ current: pane }}
+      source={{
+        model,
+        version: model.getVersionId(),
+        session: "test",
+        path: "guide.md",
+        line,
+        text,
+      }}
+    />,
+  );
+  return { model, pane, close };
+}
+const parser = vi.hoisted(() => ({
+  failure: "",
+  tasks: [] as {
+    request: ListRequest;
+    reply: (data: ListReply) => void;
+    stop: ReturnType<typeof vi.fn>;
+  }[],
+}));
+vi.mock("./markdownList.worker.ts?worker", () => ({
+  default: class {
+    constructor() {
+      if (parser.failure === "起動") throw Error("startup");
+    }
+    onmessage?: (event: { data: ListReply }) => void;
+    terminate = vi.fn();
+    postMessage(request: ListRequest) {
+      if (parser.failure === "送信") throw Error("send");
+      parser.tasks.push({
+        request,
+        reply: (data) => this.onmessage?.({ data }),
+        stop: this.terminate,
+      });
+    }
+  },
+}));
+afterEach(() => {
+  parser.tasks.length = 0;
+  parser.failure = "";
+});
+const apply = () => screen.getByRole("button", { name: "反映" });
+function finish() {
+  const task = parser.tasks.at(-1)!;
+  const { text, line, style, start } = task.request;
+  act(() => task.reply({ plan: markdownListPlan(text, line, style, start) }));
+}
+it("桁が増えると子項目も字下げし、改行と行末の空白を保って一度で戻せる", async () => {
+  const original = "9. A  \r\n9. B\r\n   - C";
+  const { model, close } = open(original);
+  finish();
+  fireEvent.click(apply());
+  expect(model.getValue()).toBe("9. A  \r\n10. B\r\n    - C");
+  expect(close).toHaveBeenCalledOnce();
+  await model.undo();
+  expect(model.getValue()).toBe(original);
+});
+it.each(["本文", "版", "カーソル", "モデル"])(
+  "%s が変わった後はプレビューを適用しない",
+  (kind) => {
+    const { pane, model, close } = open();
+    finish();
+    const original = model.getValue();
+    if (kind === "カーソル") pane.setPosition({ lineNumber: 2, column: 1 });
+    else if (kind === "モデル")
+      pane.setModel(editor.createModel(original, "markdown"));
+    else {
+      model.setValue("変更");
+      if (kind === "版") model.setValue(original);
+    }
+    const current = pane.getValue();
+    fireEvent.click(apply());
+    expect(screen.getByRole("alert").textContent).toContain("開き直");
+    expect(pane.getValue()).toBe(current);
+    expect(close).not.toHaveBeenCalled();
+  },
+);
+it("開始番号や方式を変えたら前の解析を破棄し、範囲外なら解析しない", () => {
+  const { model } = open();
+  const old = parser.tasks[0];
+  const input = screen.getByRole("textbox", { name: "開始番号" });
+  fireEvent.change(input, { target: { value: "-1" } });
+  expect(old.stop).toHaveBeenCalled();
+  expect(parser.tasks).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain("999999999");
+  fireEvent.change(input, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("radio", { name: "同じ番号" }));
+  finish();
+  act(() => old.reply({ issue: "position" }));
+  fireEvent.click(apply());
+  expect(model.getValue()).toBe("1. A\r\n1. B\r\n   - C");
+});
+it.each([
+  ["structure", "字下げ"],
+  ["range", "999999999"],
+  ["position", "カーソル"],
+])("解析失敗 %s の理由を示し反映を防ぐ", (issue, message) => {
+  open();
+  act(() => parser.tasks[0].reply({ issue }));
+  expect(screen.getByRole("alert").textContent).toContain(message);
+  expect(apply().hasAttribute("disabled")).toBe(true);
+});
+it("解析が終わらない場合は停止し、適用を防ぐ", () => {
+  vi.useFakeTimers();
+  open();
+  act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  expect(parser.tasks[0].stop).toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("解析");
+  expect(apply().hasAttribute("disabled")).toBe(true);
+});
+it("長すぎる原稿を解析せずに閉じられる", () => {
+  const { close } = open("字".repeat(524289));
+  expect(parser.tasks).toHaveLength(0);
+  expect(screen.getByRole("alert").textContent).toContain("524,288");
+  fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+  expect(close).toHaveBeenCalledOnce();
+});
+it("開始番号を変えずに方式だけ変え、変更がなければ反映を止める", () => {
+  open("5. A\n5. B");
+  finish();
+  fireEvent.click(screen.getByRole("radio", { name: "同じ番号" }));
+  finish();
+  expect(screen.getByRole("textbox", { name: "開始番号" })).toHaveProperty(
+    "value",
+    "5",
+  );
+  expect(apply().hasAttribute("disabled")).toBe(true);
+});
+it("編集を拒否された場合は閉じずに理由を示す", () => {
+  const { pane, close } = open();
+  finish();
+  vi.spyOn(pane, "executeEdits").mockReturnValue(false);
+  fireEvent.click(apply());
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("反映できません");
+});
+it.each(["起動", "送信"])(
+  "ワーカーの%sが失敗しても下書きを失わずに閉じられる",
+  (failure) => {
+    parser.failure = failure;
+    const { model, close } = open("3. テスト");
+    expect(screen.getByRole("alert").textContent).toContain("開き直");
+    expect(model.getValue()).toBe("3. テスト");
+    expect(apply().hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+    expect(close).toHaveBeenCalledOnce();
+  },
+);
+it("初期値の読み込み中は番号を入力できず、初期値が届くと変更できる", () => {
+  open();
+  const start = screen.getByRole("textbox", { name: "開始番号" });
+  expect(start).toHaveProperty("readOnly", true);
+  finish();
+  expect(start).toHaveProperty("readOnly", false);
+  expect(start).toHaveProperty("value", "9");
+});
