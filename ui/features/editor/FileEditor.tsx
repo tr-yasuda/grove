@@ -59,6 +59,7 @@ import {
   Pencil,
   Save,
   Search,
+  SquareStack,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
@@ -129,6 +130,11 @@ import {
   checkpointAttributesUnavailable,
   type ApplyCheckpoint,
 } from "./FileHistory.tsx";
+import {
+  EditorFileComparison,
+  compareEditorFileTitle,
+  type EditorComparisonSource,
+} from "./EditorFileComparison.tsx";
 import { checkpointTextFormat } from "./checkpointTextFormat.ts";
 import {
   editorAction,
@@ -256,6 +262,8 @@ export function FileEditor(props: FileEditorProps) {
     points: readonly Point[];
     apply?: ApplyCheckpoint;
   }>();
+  const [comparisonSource, setComparisonSource] =
+    useState<EditorComparisonSource>();
   const [backup, recover] = useState<Draft>();
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
@@ -1520,6 +1528,36 @@ export function FileEditor(props: FileEditorProps) {
               {customMedia.toolbar}
             </>
           )}
+          <FileAction terms="別のファイルと比較 Compare with another file">
+            {props.projectFiles && (
+              <button
+                className={editorAction}
+                type="button"
+                aria-label={compareEditorFileTitle}
+                aria-haspopup="dialog"
+                title={compareEditorFileTitle}
+                disabled={waitingForDraft || !!checkingBookmarks}
+                onClick={() => {
+                  const pane = editing.current;
+                  const model = pane?.getModel();
+                  if (!pane || !model) return;
+                  setComparisonSource({
+                    pane,
+                    model,
+                    version: model.getVersionId(),
+                    text: bufferDirty.current
+                      ? model.getValue(undefined, true)
+                      : savedText.current,
+                  });
+                }}
+              >
+                <SquareStack size={14} aria-hidden="true" />
+                <span data-file-action-label className="@max-[540px]:sr-only">
+                  {compareEditorFileTitle}
+                </span>
+              </button>
+            )}
+          </FileAction>
         </FileActionGroup>
         <FileActionGroup label={tr("編集", "Edit")}>
           {tableFormat && (
@@ -2065,6 +2103,18 @@ export function FileEditor(props: FileEditorProps) {
         </div>
       </div>
       {formatting.panel}
+      {comparisonSource && (
+        <EditorFileComparison
+          session={props.session}
+          path={path}
+          source={comparisonSource}
+          files={props.projectFiles}
+          close={() => {
+            flushSync(() => setComparisonSource(undefined));
+            editing.current?.focus();
+          }}
+        />
+      )}
       {history && (
         <FileHistory
           session={props.session}

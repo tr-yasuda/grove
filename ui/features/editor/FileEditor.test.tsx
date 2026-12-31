@@ -23,6 +23,10 @@ import {
 import { getDraft, putDraft } from "./drafts.ts";
 import { postfixEdit } from "./postfixTemplate.ts";
 import type { PostfixRequest } from "./postfixTemplate.worker.ts";
+import {
+  createSearchIndex,
+  type SearchRequest,
+} from "../search/searchIndex.ts";
 import { saveBuffer } from "./saveBuffer.ts";
 import { SnippetLibrary } from "./SnippetLibrary.tsx";
 import type { EditorLineBookmarkActions } from "./useEditorLineBookmarks.ts";
@@ -71,6 +75,20 @@ vi.mock("./postfixTemplate.worker.ts?worker", () => ({
         this.onmessage?.(new MessageEvent("message", { data: data ?? null })),
       );
     }
+  },
+}));
+
+vi.mock("../search/search.worker.ts?worker", () => ({
+  default: class {
+    private search = createSearchIndex();
+    onmessage?: (reply: {
+      data: ReturnType<ReturnType<typeof createSearchIndex>>;
+    }) => void;
+    postMessage(request: SearchRequest) {
+      const data = this.search(request);
+      queueMicrotask(() => this.onmessage?.({ data }));
+    }
+    terminate() {}
   },
 }));
 
@@ -149,6 +167,194 @@ function type(text: string) {
 function clickSave() {
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
 }
+
+function openFileComparison() {
+  fireEvent.click(screen.getByRole("button", { name: "このファイルの操作" }));
+  fireEvent.click(screen.getByRole("button", { name: "別のファイルと比較" }));
+  return within(screen.getByRole("dialog", { name: "別のファイルと比較" }));
+}
+
+it("比較先を読み込んでいる間に本文が変わった場合は古い本文の差分を表示しない", async () => {
+  const selected = "reference.txt";
+  const pending = deferred<string>();
+  const invoke = vi.mocked(window.grove.invoke);
+  invoke.mockImplementation(async (operation) =>
+    operation === "readEditorText" ? pending.promise : {},
+  );
+  renderEditor({ projectFiles: [path, selected] });
+  await screen.findByText("保存済み");
+  const comparison = openFileComparison();
+  fireEvent.click(await comparison.findByRole("option", { name: selected }));
+  expect(invoke).toHaveBeenCalledWith("readEditorText", session, selected);
+
+  type("編集中に追記");
+  await act(() => pending.resolve("reference content"));
+  expect(comparison.getByRole("alert").textContent).toContain(
+    "エディターの本文が変わりました",
+  );
+  expect(
+    comparison.queryByText("保存済み · reference.txt", { exact: false }),
+  ).toBeNull();
+  expect(pane().getModel()?.getValue()).toBe("編集中に追記" + initial);
+});
+
+it("比較先を連続して選んでも、実行中の読み込みに続けて最後の候補だけを読み込む", async () => {
+  const currentRead = deferred<string>();
+  const latestRead = deferred<string>();
+  const readTarget = vi.fn((target: unknown) =>
+    target === "slow.txt" ? currentRead.promise : latestRead.promise,
+  );
+  vi.mocked(window.grove.invoke).mockImplementation(
+    async (operation, _session, target) =>
+      operation === "readEditorText" ? readTarget(target) : {},
+  );
+  renderEditor({
+    projectFiles: [path, "slow.txt", "skipped.txt", "chosen.txt"],
+  });
+  await screen.findByText("保存済み");
+  const comparison = openFileComparison();
+  const slow = await comparison.findByRole("option", { name: "slow.txt" });
+  fireEvent.click(slow);
+  fireEvent.click(slow);
+  fireEvent.click(comparison.getByRole("option", { name: "skipped.txt" }));
+  const chosen = comparison.getByRole("option", { name: "chosen.txt" });
+  fireEvent.click(chosen);
+  fireEvent.click(chosen);
+  expect(readTarget.mock.calls).toEqual([["slow.txt"]]);
+  expect(comparison.getByRole("status").textContent).toContain("chosen.txt");
+
+  await act(() => currentRead.resolve("old comparison"));
+  expect(readTarget.mock.calls).toEqual([["slow.txt"], ["chosen.txt"]]);
+  expect(comparison.queryByText(/保存済み · slow.txt/)).toBeNull();
+  await act(() => latestRead.resolve("latest comparison"));
+  expect(comparison.getByText(/保存済み · chosen.txt/)).toBeDefined();
+});
+
+it("別の候補を挟んで同じ比較先を選び直したら、最後に選んだときの本文を読み込む", async () => {
+  const firstRead = deferred<string>();
+  const secondRead = deferred<string>();
+  const readTarget = vi
+    .fn()
+    .mockReturnValueOnce(firstRead.promise)
+    .mockReturnValueOnce(secondRead.promise);
+  vi.mocked(window.grove.invoke).mockImplementation(
+    async (operation, _session, target) =>
+      operation === "readEditorText" ? readTarget(target) : {},
+  );
+  renderEditor({ projectFiles: [path, "reference.txt", "other.txt"] });
+  await screen.findByText("保存済み");
+  const comparison = openFileComparison();
+  const reference = await comparison.findByRole("option", {
+    name: "reference.txt",
+  });
+  fireEvent.click(reference);
+  fireEvent.click(comparison.getByRole("option", { name: "other.txt" }));
+  fireEvent.click(reference);
+  expect(readTarget.mock.calls).toEqual([["reference.txt"]]);
+
+  await act(() => firstRead.resolve("before external save"));
+  expect(readTarget.mock.calls).toEqual([["reference.txt"], ["reference.txt"]]);
+  expect(comparison.queryByText(/保存済み · reference.txt/)).toBeNull();
+  await act(() => secondRead.resolve("after external save"));
+  expect(comparison.getByText(/保存済み · reference.txt/)).toBeDefined();
+  expect(editor.getDiffEditors()[0]?.getModel()?.original.getValue()).toBe(
+    "after external save",
+  );
+});
+
+it("比較を閉じると保留した読み込みを破棄し、開き直しても同時に読み込まない", async () => {
+  const currentRead = deferred<void>();
+  const failedRead = currentRead.promise.then(() => {
+    throw Error("前の比較で読み込みに失敗した");
+  });
+  const readTarget = vi.fn((target: unknown) =>
+    target === "slow.txt" ? failedRead : Promise.resolve("reference"),
+  );
+  vi.mocked(window.grove.invoke).mockImplementation(
+    async (operation, _session, target) =>
+      operation === "readEditorText" ? readTarget(target) : {},
+  );
+  renderEditor({
+    projectFiles: [path, "slow.txt", "cancelled.txt", "chosen.txt"],
+  });
+  await screen.findByText("保存済み");
+  const comparison = openFileComparison();
+  fireEvent.click(await comparison.findByRole("option", { name: "slow.txt" }));
+  fireEvent.click(comparison.getByRole("option", { name: "cancelled.txt" }));
+  const close = comparison.getAllByRole("button", { name: "閉じる" }).at(-1)!;
+  fireEvent.click(close);
+  fireEvent.click(screen.getByRole("button", { name: "別のファイルと比較" }));
+  const reopened = within(
+    screen.getByRole("dialog", { name: "別のファイルと比較" }),
+  );
+  fireEvent.click(await reopened.findByRole("option", { name: "chosen.txt" }));
+  expect(readTarget.mock.calls).toEqual([["slow.txt"]]);
+
+  await act(() => currentRead.resolve());
+  expect(readTarget.mock.calls).toEqual([["slow.txt"], ["chosen.txt"]]);
+  expect(reopened.getByText(/保存済み · chosen.txt/)).toBeDefined();
+});
+
+it("別のセッションで同じファイルを開くと、前のセッションの比較結果を表示しない", async () => {
+  const pending = deferred<string>();
+  const targetPath = "reference.txt";
+  const invoke = vi.mocked(window.grove.invoke);
+  invoke.mockImplementation(async (operation, sessionId) =>
+    operation === "readEditorText"
+      ? sessionId === session
+        ? pending.promise
+        : "second reference"
+      : {},
+  );
+  const view = renderEditor({ projectFiles: [path, targetPath] });
+  await screen.findByText("保存済み");
+  const first = openFileComparison();
+  fireEvent.click(await first.findByRole("option", { name: targetPath }));
+  expect(invoke).toHaveBeenCalledWith("readEditorText", session, targetPath);
+  view.update({ session: "second" });
+  await screen.findByText("保存済み");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  const second = openFileComparison();
+  await act(() => pending.resolve("first reference"));
+  expect(second.queryByText(/保存済み · reference.txt/)).toBeNull();
+  fireEvent.click(await second.findByRole("option", { name: targetPath }));
+  expect(invoke).toHaveBeenCalledWith("readEditorText", "second", targetPath);
+  await second.findByText(/保存済み · reference.txt/);
+});
+
+it("読み込めなかった比較先を検索欄から選び直し、空のファイルも比較できる", async () => {
+  const target = "reference.txt";
+  const reads = vi
+    .fn()
+    .mockRejectedValueOnce(Error("READ_FAILED"))
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("");
+  vi.mocked(window.grove.invoke).mockImplementation(async (operation) =>
+    operation === "readEditorText" ? reads() : {},
+  );
+  renderEditor({ projectFiles: [path, target] });
+  await screen.findByText("保存済み");
+  const comparison = openFileComparison();
+  const search = comparison.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(search, { target: { value: "reference" } });
+  const option = await comparison.findByRole("option", { name: target });
+
+  fireEvent.click(option);
+  expect((await comparison.findByRole("alert")).textContent).toContain("8 MiB");
+  expect(search.value).toBe("reference");
+  fireEvent.click(option);
+  expect((await comparison.findByRole("alert")).textContent).toContain(
+    "UTF-8 テキストを読み込めませんでした",
+  );
+  expect(search.value).toBe("reference");
+  fireEvent.click(option);
+  await comparison.findByText(/保存済み · reference.txt/);
+
+  fireEvent.click(comparison.getByRole("button", { name: "比較先を選び直す" }));
+  expect(comparison.getByRole("combobox")).toBe(document.activeElement);
+  expect(comparison.queryByRole("alert")).toBeNull();
+});
 
 it("固定行を切り替えてもエディターと未保存の本文を保ち、次に開くファイルへ引き継ぐ", async () => {
   localStorage.setItem("grove.editor.stickyLines", JSON.stringify("true"));

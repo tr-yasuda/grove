@@ -21,9 +21,12 @@ const OVERSCAN_ROWS = 2;
 export function Palette({
   sessions,
   meta,
+  worktreeFiles = meta?.files,
+  className = "",
   fileListFailed = false,
   select,
   mode,
+  title = ja(mode),
   plugins,
   pluginTitle,
   openWorktreeSearch,
@@ -32,6 +35,9 @@ export function Palette({
 }: {
   sessions: Session[];
   meta?: Meta;
+  worktreeFiles?: string[];
+  title?: string;
+  className?: string;
   fileListFailed?: boolean;
   select: (result: Result) => void;
   mode: PaletteMode;
@@ -51,10 +57,17 @@ export function Palette({
     searchInput,
     isCurrent,
     queryChanged,
-  } = usePaletteSearch({ sessions, meta, mode, plugins, bindings });
+  } = usePaletteSearch({
+    sessions,
+    meta,
+    worktreeFiles,
+    mode,
+    plugins,
+    bindings,
+  });
   const everywhere = mode === "Search everywhere";
   const filesOnly = mode === goToFile;
-  const fileListUnavailable = filesOnly && !meta && fileListFailed;
+  const fileListUnavailable = filesOnly && !worktreeFiles && fileListFailed;
   const selectedPath =
     filesOnly && !pending ? results[selectedIndex]?.label : undefined;
   const failure = fileListUnavailable
@@ -176,7 +189,6 @@ export function Palette({
       visibleCount,
     ],
   );
-  const title = ja(mode);
   // Keep a keyboard selection visible as the filtered list changes. An
   // explicit scroll gesture takes precedence until the next navigation key.
   const lastReveal = useRef({ navigation, scrollKey });
@@ -192,7 +204,7 @@ export function Palette({
   }, [navigation, scrollKey, selectedIndex]);
   return (
     <section
-      className={filesOnly ? "palette flex flex-col" : "palette"}
+      className={`palette ${filesOnly ? "flex flex-col" : ""} ${className}`}
       aria-label={title}
     >
       <div className={everywhere ? "bar max-[540px]:flex-wrap" : "bar"}>
