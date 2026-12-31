@@ -87,6 +87,7 @@ export type CommitHistorySearch = {
   path: string | null;
   query: string;
   author: string;
+  dates?: { from: string; through: string; timeZone: string };
 };
 
 export type CommitHistoryCursor = {
@@ -108,14 +109,30 @@ export async function searchCommitHistory(
   cursor: CommitHistoryCursor | null,
   signal: AbortSignal,
 ): Promise<CommitHistorySearchResult> {
-  const { path, query, author } = criteria;
+  const { path, query, author, dates } = criteria;
   if (path !== null) validatePath(path);
   const tip = await resolveCommit(cwd, revision(criteria.tip), signal);
   const words = query.toLowerCase().trim().split(/\s+/);
   const authorTerm = author.toLowerCase().trim();
+  const dateFormat =
+    dates &&
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone: dates.timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  const fromDate = dates?.from
+    ? Number(dates.from.replaceAll("-", ""))
+    : -Infinity;
+  const throughDate = dates?.through
+    ? Number(dates.through.replaceAll("-", ""))
+    : Infinity;
   const prefix = createHash("sha256").update(
     JSON.stringify([tip, path, query, author]),
   );
+  if (dates)
+    prefix.update(JSON.stringify([dates.from, dates.through, dates.timeZone]));
   const commits: ReturnType<typeof historyEntry>[] = [];
   let position = 0;
   let needsBoundary = cursor !== null;
@@ -151,6 +168,15 @@ export async function searchCommitHistory(
           .join(" ")
           .toLowerCase();
         if (!words.every((word) => searchable.includes(word))) return false;
+        if (dateFormat) {
+          const authoredAt = Date.parse(entry.date);
+          if (Number.isNaN(authoredAt)) return false;
+          const authoredOn = Number(
+            dateFormat.format(authoredAt).replaceAll("-", ""),
+          );
+          if (!(fromDate <= authoredOn && authoredOn <= throughDate))
+            return false;
+        }
         if (commits.length === HISTORY_LIMIT) {
           next = { position, boundary: entry.id, prefix: prefix.digest("hex") };
           return true;

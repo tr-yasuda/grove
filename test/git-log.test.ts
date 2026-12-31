@@ -46,7 +46,12 @@ describe("Git のコミット履歴", () => {
     return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   }
 
-  async function commit(subject: string, text: string, author?: string) {
+  async function commit(
+    subject: string,
+    text: string,
+    author?: string,
+    date?: string,
+  ) {
     await writeFile(join(repo, "rates.txt"), text + "\n");
     git("add", "rates.txt");
     git(
@@ -55,6 +60,7 @@ describe("Git のコミット履歴", () => {
       "-qm",
       subject,
       ...(author ? [`--author=${author}`] : []),
+      ...(date ? [`--date=${date}`] : []),
     );
     return git("rev-parse", "HEAD");
   }
@@ -76,6 +82,209 @@ describe("Git のコミット履歴", () => {
       args,
     );
   }
+
+  it("履歴順と著者日時が前後しても期間とほかの条件のすべてで絞り込む", async () => {
+    const first = await commit(
+      "料金の調査開始",
+      "100",
+      undefined,
+      "2026-12-28T00:00:00+09:00",
+    );
+    const after = await commit(
+      "料金の期間終了",
+      "200",
+      undefined,
+      "2026-12-29T00:00:00+09:00",
+    );
+    const before = await commit(
+      "料金の開始直前",
+      "300",
+      undefined,
+      "2026-12-27T23:59:59+09:00",
+    );
+    await commit(
+      "料金の修正",
+      "400",
+      "別の著者 <other@example.org>",
+      "2026-12-28T10:00:00+09:00",
+    );
+    await commit("社内試算", "500", undefined, "2026-12-28T11:00:00+09:00");
+    await writeFile(join(repo, "notes.txt"), "料金の補足\n");
+    git("add", "notes.txt");
+    git(
+      ...testGitIdentity,
+      "commit",
+      "-qm",
+      "料金の補足",
+      "--date=2026-12-28T12:00:00+09:00",
+    );
+    const tip = await commit(
+      "料金の終了直前",
+      "600",
+      undefined,
+      "2026-12-28T09:59:59-05:00",
+    );
+    const session = await service.api.create(repo, "料金の変更日を調べる");
+    const criteria = {
+      tip,
+      path: "rates.txt",
+      author: "TEST@EXAMPLE.ORG",
+      query: "料金",
+    };
+    const dates = {
+      from: "2026-12-28",
+      through: "2026-12-28",
+      timeZone: "Asia/Tokyo",
+    };
+
+    await expect(
+      call(
+        "gitCommitHistorySearch",
+        session.id,
+        { ...criteria, dates },
+        null,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({
+      commits: [{ id: tip }, { id: first }],
+      next: null,
+    });
+    for (const { range, ids } of [
+      { range: { ...dates, through: "" }, ids: [tip, after, first] },
+      { range: { ...dates, from: "" }, ids: [tip, before, first] },
+    ])
+      await expect(
+        call(
+          "gitCommitHistorySearch",
+          session.id,
+          { ...criteria, dates: range },
+          null,
+          crypto.randomUUID(),
+        ),
+      ).resolves.toMatchObject({
+        commits: ids.map((id) => ({ id })),
+        next: null,
+      });
+  });
+
+  it("タイムゾーンの変更で暦日が戻るときも表示する日付に沿って履歴を絞る", async () => {
+    const first = await commit(
+      "最初の11月1日",
+      "100",
+      undefined,
+      "2009-11-01T03:00:00Z",
+    );
+    await commit("10月31日に戻る", "200", undefined, "2009-11-01T03:05:00Z");
+    const tip = await commit(
+      "再び11月1日",
+      "300",
+      undefined,
+      "2009-11-01T04:00:00Z",
+    );
+    const session = await service.api.create(
+      repo,
+      "日付が戻る地域の履歴を調べる",
+    );
+    await expect(
+      call(
+        "gitCommitHistorySearch",
+        session.id,
+        {
+          tip,
+          path: null,
+          query: "",
+          author: "",
+          dates: {
+            from: "2009-11-01",
+            through: "2009-11-01",
+            timeZone: "America/Goose_Bay",
+          },
+        },
+        null,
+        crypto.randomUUID(),
+      ),
+    ).resolves.toMatchObject({
+      commits: [{ id: tip }, { id: first }],
+      next: null,
+    });
+  });
+
+  it("期間を絞った履歴を続けて読み、期間が変わった場合は追記を止める", async () => {
+    const root = await commit(
+      "最初の料金",
+      "100",
+      undefined,
+      "2026-12-27T00:00:00Z",
+    );
+    const subjects = Array.from({ length: 153 }, (_, index) => `料金 ${index}`);
+    const matching = subjects.filter(
+      (_, index) => index !== 1 && index !== 151,
+    );
+    const commits = subjects.map((subject, index) => {
+      const day = index === 1 || index === 151 ? 30 : 28;
+      const authoredAt = Date.UTC(2026, 11, day) / 1000;
+      return [
+        "commit refs/heads/main",
+        `author Test <test@example.org> ${authoredAt} +0000`,
+        `committer Test <test@example.org> ${authoredAt} +0000`,
+        `data ${Buffer.byteLength(subject)}`,
+        subject,
+        ...(index === 0 ? [`from ${root}`] : []),
+        "",
+      ].join("\n");
+    });
+    execFileSync("git", ["fast-import", "--quiet"], {
+      cwd: repo,
+      input: commits.join("\n") + "\n",
+    });
+    const tip = git("rev-parse", "HEAD");
+    const session = await service.api.create(
+      repo,
+      "料金を確認した日の履歴を調べる",
+    );
+    const criteria = {
+      tip,
+      path: null,
+      query: "",
+      author: "",
+      dates: { from: "2026-12-28", through: "2026-12-28", timeZone: "UTC" },
+    };
+    const first = await service.api.gitCommitHistorySearch(
+      session.id,
+      criteria,
+      null,
+      crypto.randomUUID(),
+    );
+    expect(first.commits).toHaveLength(150);
+    expect(first.next).toMatchObject({
+      position: 153,
+      boundary: git("rev-parse", "HEAD~152"),
+    });
+    const next = await service.api.gitCommitHistorySearch(
+      session.id,
+      criteria,
+      first.next,
+      crypto.randomUUID(),
+    );
+    expect(next.next).toBeNull();
+    expect(
+      [...first.commits, ...next.commits].map(({ subject }) => subject),
+    ).toEqual(matching.toReversed());
+
+    for (const changedDates of [
+      { ...criteria.dates, from: "2026-12-27" },
+      { ...criteria.dates, through: "2026-12-29" },
+      { ...criteria.dates, timeZone: "Europe/London" },
+    ])
+      await expect(
+        service.api.gitCommitHistorySearch(
+          session.id,
+          { ...criteria, dates: changedDates },
+          first.next,
+          crypto.randomUUID(),
+        ),
+      ).resolves.toMatchObject({ changed: true, commits: [], next: null });
+  });
 
   it("指定したタグの版から到達できる履歴を表示し、作業ツリーに触れない", async () => {
     const root = await commit("最初の料金", "100");
