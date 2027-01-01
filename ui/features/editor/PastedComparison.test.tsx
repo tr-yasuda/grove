@@ -259,3 +259,34 @@ it.each([true, false])(
     expect(screen.getAllByText(/BOM なし/)).toHaveLength(bom ? 1 : 2);
   },
 );
+
+it("差分計算の応答がない間は計算中と示し、応答が途絶えたら入力に戻れる", () => {
+  const create = editor.createDiffEditor;
+  vi.spyOn(editor, "createDiffEditor").mockImplementation((...args) => {
+    const diff = create(...args);
+    vi.spyOn(diff, "getLineChanges").mockReturnValue(null);
+    return diff;
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    openComparison();
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(
+      dialog.getByRole("textbox", { name: "貼り付けるテキスト" }),
+      { target: { value: "比較先" } },
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "比較" }));
+    expect(dialog.getByText("差分を計算中…")).toBeDefined();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(dialog.getByRole("alert").textContent).toContain(
+      "最後まで計算できません",
+    );
+    expect(editor.getDiffEditors()).toHaveLength(0);
+    fireEvent.click(dialog.getByRole("button", { name: "入力に戻る" }));
+    expect(
+      dialog.getByRole("textbox", { name: "貼り付けるテキスト" }),
+    ).toHaveProperty("value", "比較先");
+  } finally {
+    vi.useRealTimers();
+  }
+});

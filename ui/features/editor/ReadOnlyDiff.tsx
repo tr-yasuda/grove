@@ -1,11 +1,14 @@
 import { editor } from "monaco-editor/editor/editor.api.js";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { tr } from "../../shared/ja.ts";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { reviewLanguage } from "./languages.ts";
 import { diffStatus } from "./diffStatus.ts";
 import { options } from "./monaco.ts";
 import { checkpointTextFormat } from "./checkpointTextFormat.ts";
+
+// Monaco の既定の計算上限5秒に、Worker の起動と応答のための同じ時間を加える。
+const diffResponseTimeoutMs = 10_000;
 
 const captionClass =
   "max-h-[3lh] min-w-0 overflow-auto wrap-anywhere focus-visible:outline focus-visible:outline-grove-green";
@@ -36,6 +39,7 @@ export function ReadOnlyDiff({
   onIncomplete?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState(false);
   const originalFormat = useMemo(
     () => formatDescription(before, beforeHasBom),
     [before, beforeHasBom],
@@ -65,10 +69,17 @@ export function ReadOnlyDiff({
       reviewLanguage(language),
     );
     const comparison = diff.createViewModel({ original, modified });
+    setPending(!!onIncomplete);
+    const deadline =
+      onIncomplete && setTimeout(onIncomplete, diffResponseTimeoutMs);
     const changes =
       onIncomplete &&
       diff.onDidUpdateDiff(() => {
-        if (diffStatus(diff) === "incomplete") onIncomplete();
+        const status = diffStatus(diff);
+        if (status === "pending") return;
+        clearTimeout(deadline);
+        if (status === "incomplete") onIncomplete();
+        else setPending(false);
       });
     diff.setModel(comparison);
     const originalPath = oldPath ?? path;
@@ -78,6 +89,7 @@ export function ReadOnlyDiff({
     const modifiedHighlight =
       path && attachTextMateHighlighting(diff.getModifiedEditor(), path);
     return () => {
+      clearTimeout(deadline);
       changes?.dispose();
       if (originalHighlight) originalHighlight();
       if (modifiedHighlight) modifiedHighlight();
@@ -114,6 +126,11 @@ export function ReadOnlyDiff({
           {modifiedLabel} · {modifiedFormat}
         </span>
       </div>
+      {pending && (
+        <output className="px-2 text-grove-dim">
+          {tr("差分を計算中…", "Computing diff…")}
+        </output>
+      )}
       <div ref={host} className="min-h-0 flex-1" />
     </div>
   );
