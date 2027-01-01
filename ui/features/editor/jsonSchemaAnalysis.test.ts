@@ -419,7 +419,10 @@ it.each([
             properties: { other: {} },
             patternProperties: {
               "^unused$": {},
-              "^color": { properties: { value: { enum: ["east"] } } },
+              "^color": {
+                properties: { value: { enum: ["east"] } },
+                patternProperties: { "^fallback": true },
+              },
             },
           },
         },
@@ -460,51 +463,112 @@ it("宣言済みのキーと別のパターンにだけ一致した場合、一�
   });
   expect(result.diagnostics).toHaveLength(1);
 });
+async function analyzeWithPatternCount(text: string, schema: object) {
+  const testPattern = vi.spyOn(RegExp.prototype, "test");
+  try {
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema: JSON.stringify(schema),
+    });
+    const matches = testPattern.mock.contexts.filter(
+      (regex, index) =>
+        regex instanceof RegExp &&
+        regex.source === "^east$" &&
+        testPattern.mock.calls[index]?.[0] === "east",
+    ).length;
+    return { result, matches };
+  } finally {
+    testPattern.mockRestore();
+  }
+}
 it.each([
   ["deployment-east", "other"],
   ["deployment-east", "deployment-east"],
   ["deployment-east\n", "deployment-east"],
   ["deployment+.east", "deployment+.east"],
 ])(
-  "複数のパターンを併用しても、同じ子に同じ制約を一度だけ適用する（%#）",
+  "入れ子のパターンに参照で到達しても、同じ子に同じ制約を一度だけ適用する（%#）",
   async (name, declaredName) => {
-    const testPattern = vi.spyOn(RegExp.prototype, "test");
-    try {
-      const result = await analyzeJsonSchema({
-        ...base,
-        text: JSON.stringify({ [name]: { target: { region: "east" } } }),
-        schema: JSON.stringify({
-          definitions: {
-            destination: {
-              allOf: [{ properties: { region: { pattern: "^east$" } } }],
-            },
+    const text = JSON.stringify({
+      [name]: { release: { target: { region: "east" } } },
+    });
+    const schema = {
+      definitions: {
+        deployment: {
+          properties: {
+            release: { allOf: [{ $ref: "#/definitions/release" }] },
           },
-          properties: { [declaredName]: {} },
+        },
+        release: {
+          properties: { target: true },
           patternProperties: {
-            "^deployment": {
-              properties: { other: {} },
-              patternProperties: {
-                "^target$": { $ref: "#/definitions/destination" },
-              },
-            },
-            east$: { type: "object" },
+            "^target$": { $ref: "#/definitions/destination" },
           },
-        }),
-      });
-      expect(result).toEqual({ diagnostics: [], completions: [] });
-      expect(
-        testPattern.mock.contexts.filter(
-          (regex, index) =>
-            regex instanceof RegExp &&
-            regex.source === "^east$" &&
-            testPattern.mock.calls[index]?.[0] === "east",
-        ),
-      ).toHaveLength(1);
-    } finally {
-      testPattern.mockRestore();
-    }
+        },
+        destination: { properties: { region: { pattern: "^east$" } } },
+      },
+      properties: { [declaredName]: {} },
+      patternProperties: {
+        "^deployment": { $ref: "#/definitions/deployment" },
+        east$: { type: "object" },
+      },
+    };
+    expect(await analyzeWithPatternCount(text, schema)).toEqual({
+      result: { diagnostics: [], completions: [] },
+      matches: 1,
+    });
   },
 );
+it("循環する参照のパターンでも同じ子に同じ制約を一度だけ適用する", async () => {
+  const schema = {
+    oneOf: [{ $ref: "#/definitions/section" }],
+    definitions: {
+      section: {
+        properties: { region: { pattern: "^east$" } },
+        patternProperties: { "^next$": { $ref: "#/definitions/section" } },
+      },
+    },
+  };
+  expect(
+    await analyzeWithPatternCount(
+      '{"next":{"next":{"region":"east"}}}',
+      schema,
+    ),
+  ).toEqual({
+    result: { diagnostics: [], completions: [] },
+    matches: 1,
+  });
+});
+it("入れ子の oneOf で両方のパターンが一致しても一つの経路で二重評価を重ねない", async () => {
+  const text =
+    '{"workspace":{"kind":"project","config-local":{"region":"east"}}}';
+  const schema = {
+    oneOf: [
+      {
+        properties: { title: {} },
+        patternProperties: {
+          "^workspace$": {
+            oneOf: [
+              {
+                properties: { kind: { const: "project" } },
+                patternProperties: {
+                  "^config-": { properties: { region: { pattern: "^east$" } } },
+                },
+              },
+              { const: "disabled" },
+            ],
+          },
+        },
+      },
+      { const: "disabled" },
+    ],
+  };
+  expect(await analyzeWithPatternCount(text, schema)).toEqual({
+    result: { diagnostics: [], completions: [] },
+    matches: 2,
+  });
+});
 it("注釈が oneOf の一致数を変えない", async () => {
   const result = await analyzeJsonSchema({
     ...base,
@@ -579,6 +643,15 @@ it.each([
     undefined,
     '{"code":"east"}',
   ],
+  [
+    "一致しないパターンのある子プロパティの列挙値",
+    {
+      properties: { code: { enum: ["east", "south"] } },
+      patternProperties: { "^custom-": { type: "string" } },
+    },
+    undefined,
+    '{"code":"east"}',
+  ],
 ])(
   "別分岐にも一致するキーがあるときは %s と両立する oneOf の値を補完する",
   async (_, region, definitions, regionJson = '"east"') => {
@@ -633,29 +706,127 @@ it("同じキーにパターンを適用してもキーの候補には propertie
   const port = result.completions.find(({ label }) => label === "port");
   expect(port?.insertText).toContain("80");
 });
-it("未完のキーを補完するときも既存の列挙値に合う oneOf 分岐を選ぶ", async () => {
-  const text = '{"region":"east","other":true,"mo"}';
+it.each([
+  ['"east"', { enum: ["east", "south"] }],
+  ['{"code":"east"}', { properties: { code: { enum: ["east", "south"] } } }],
+  [
+    '{"code":"east"}',
+    {
+      properties: { code: { enum: ["east", "south"] } },
+      patternProperties: { "^custom-": { type: "string" } },
+    },
+  ],
+])(
+  "未完のキーを補完するときも既存の列挙値に合う oneOf 分岐を選ぶ（%#）",
+  async (region, condition) => {
+    const text = `{"region":${region},"other":true,"mo"}`;
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      offset: text.lastIndexOf('"'),
+      schema: JSON.stringify({
+        oneOf: [
+          {
+            required: ["mode-east"],
+            properties: { "mode-east": {} },
+            patternProperties: { "^region$": condition },
+          },
+          {
+            required: ["mode-west"],
+            properties: {
+              "mode-west": {},
+              region: { type: "integer" },
+              other: true,
+            },
+          },
+        ],
+      }),
+    });
+    expect(result.completions.map(({ label }) => label)).toEqual(["mode-east"]);
+  },
+);
+it("空欄の値を補完するときに null を条件式に渡さない", async () => {
+  const text = '{"mode": }';
+  const schema =
+    '{"if":{"const":{"mode":null}},"then":{"properties":{"mode":{"enum":["wrong"]}}},"else":{"properties":{"mode":{"enum":["right"]}}}}';
+  const result = await analyzeJsonSchema({
+    ...base,
+    text,
+    schema,
+    offset: text.indexOf("}"),
+  });
+  expect(result.issue).toBe("syntax");
+  expect(result.completions.map(({ label }) => label)).toEqual(['"right"']);
+  const [{ start, end, insertText }] = result.completions;
+  expect(
+    await analyzeJsonSchema({
+      ...base,
+      text: text.slice(0, start) + insertText + text.slice(end),
+      schema,
+    }),
+  ).toEqual({ diagnostics: [], completions: [] });
+});
+function workspaceModeSchema(eastKey: string, westKey: string) {
+  return JSON.stringify({
+    oneOf: [
+      {
+        properties: { title: {} },
+        patternProperties: {
+          "^workspace$": {
+            oneOf: [
+              {
+                required: [eastKey],
+                properties: { [eastKey]: { enum: ["east mode"] } },
+                patternProperties: {
+                  "^region$": {
+                    properties: { code: { enum: ["east", "south"] } },
+                    patternProperties: { "^custom-": { type: "string" } },
+                  },
+                },
+              },
+              {
+                required: [westKey],
+                properties: {
+                  [westKey]: { enum: ["west mode"] },
+                  region: { type: "integer" },
+                  other: true,
+                },
+              },
+            ],
+          },
+        },
+      },
+      { const: "disabled" },
+    ],
+  });
+}
+it("入れ子の oneOf では補完位置の分岐で既存の値に合う候補を選ぶ", async () => {
+  const text = '{"workspace":{"region":{"code":"east"},"other":true,"mode": }}';
+  const schema = workspaceModeSchema("mode", "mode");
+  const result = await analyzeJsonSchema({
+    ...base,
+    text,
+    schema,
+    offset: text.indexOf(" }}") + 1,
+  });
+  expect(result.issue).toBe("syntax");
+  expect(result.completions.map(({ label }) => label)).toEqual(['"east mode"']);
+  const [{ start, end, insertText }] = result.completions;
+  expect(
+    await analyzeJsonSchema({
+      ...base,
+      text: text.slice(0, start) + insertText + text.slice(end),
+      schema,
+    }),
+  ).toEqual({ diagnostics: [], completions: [] });
+});
+it("入れ子の oneOf では補完位置の分岐で既存の値に合うキーを選ぶ", async () => {
+  const text = '{"workspace":{"region":{"code":"east"},"other":true,"mo"}}';
   const result = await analyzeJsonSchema({
     ...base,
     text,
     offset: text.lastIndexOf('"'),
-    schema: JSON.stringify({
-      oneOf: [
-        {
-          required: ["mode-east"],
-          properties: { "mode-east": {} },
-          patternProperties: { "^region$": { enum: ["east", "south"] } },
-        },
-        {
-          required: ["mode-west"],
-          properties: {
-            "mode-west": {},
-            region: { type: "integer" },
-            other: true,
-          },
-        },
-      ],
-    }),
+    schema: workspaceModeSchema("mode-east", "mode-west"),
   });
   expect(result.completions.map(({ label }) => label)).toEqual(["mode-east"]);
 });

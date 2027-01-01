@@ -21,15 +21,18 @@ const UNSUPPORTED_SCHEMA_KEYWORDS = [
   "unevaluatedItems",
   "unevaluatedProperties",
 ];
-const CHILD_SCHEMA_MAPS = ["properties", "patternProperties"];
-const CHILD_SCHEMAS = [
+const APPLICATOR_MAPS = ["properties", "patternProperties", "dependencies"];
+const APPLICATOR_LISTS = ["allOf", "anyOf", "oneOf", "items"];
+const APPLICATOR_SCHEMAS = [
   "additionalItems",
   "additionalProperties",
   "contains",
+  "if",
+  "then",
+  "else",
+  "not",
   "propertyNames",
 ];
-const SAME_VALUE_SCHEMA_LISTS = ["allOf", "anyOf", "oneOf"];
-const SAME_VALUE_SCHEMAS = ["if", "then", "else", "not"];
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -52,6 +55,10 @@ type PatternOwner = {
   schema: Record<string, unknown>;
   path: string;
   patterns: Record<string, unknown>;
+};
+type Applicator = {
+  schema: Record<string, unknown>;
+  kind: "child" | "sameValue" | "alternative";
 };
 
 function pointerSegment(key: string) {
@@ -109,10 +116,11 @@ function runtimeSchemaIssue(
   }
 }
 
-function schemasWithChildValidation(
+function schemasPreservingPatternMatches(
   root: Record<string, unknown>,
   nodes: readonly Record<string, unknown>[],
   pointers: ReadonlyMap<string, SchemaPointer>,
+  patternOwners: readonly PatternOwner[],
 ) {
   const anchors = new Map<string, Record<string, unknown>>();
   for (const node of nodes) {
@@ -121,65 +129,98 @@ function schemasWithChildValidation(
       anchors.set(id.slice(1), node);
   }
 
-  const sameValueParents = new Map<
-    Record<string, unknown>,
-    Record<string, unknown>[]
-  >();
-  const validatesChildren = new Set<Record<string, unknown>>();
+  const applicators = new Map<Record<string, unknown>, Applicator[]>();
+  const parents = new Map<Record<string, unknown>, Record<string, unknown>[]>();
   for (const node of nodes) {
-    if (
-      CHILD_SCHEMA_MAPS.some((key) => {
-        const group = node[key];
-        return isObject(group) && Object.values(group).some(isObject);
-      }) ||
-      CHILD_SCHEMAS.some((key) => isObject(node[key])) ||
-      isObject(node.items) ||
-      (Array.isArray(node.items) && node.items.some(isObject))
-    )
-      validatesChildren.add(node);
-
-    function addSameValueCondition(schema: unknown) {
+    const conditions: Applicator[] = [];
+    applicators.set(node, conditions);
+    function addApplicator(schema: unknown, kind: Applicator["kind"]) {
       if (!isObject(schema)) return;
-      const parents = sameValueParents.get(schema);
-      if (parents) parents.push(node);
-      else sameValueParents.set(schema, [node]);
+      conditions.push({ schema, kind });
+      const owners = parents.get(schema);
+      if (owners) owners.push(node);
+      else parents.set(schema, [node]);
     }
     if (typeof node.$ref === "string") {
       const reference = node.$ref.slice(1);
-      const target = !reference
+      const fragment = decodeURIComponent(reference);
+      const target = !fragment
         ? root
-        : reference.startsWith("/")
-          ? pointers.get(decodeURIComponent(reference))?.schema
+        : fragment.startsWith("/")
+          ? pointers.get(fragment)?.schema
           : anchors.get(reference);
-      if (target === undefined) validatesChildren.add(node);
-      else addSameValueCondition(target);
+      addApplicator(target, "sameValue");
     }
-    for (const key of SAME_VALUE_SCHEMA_LISTS) {
+    for (const key of APPLICATOR_MAPS) {
+      const group = node[key];
+      if (isObject(group))
+        for (const child of Object.values(group))
+          addApplicator(child, key === "dependencies" ? "sameValue" : "child");
+    }
+    for (const key of APPLICATOR_LISTS) {
       const clauses = node[key];
-      if (Array.isArray(clauses)) clauses.forEach(addSameValueCondition);
+      if (Array.isArray(clauses)) {
+        const kind =
+          key === "items"
+            ? "child"
+            : key === "allOf"
+              ? "sameValue"
+              : "alternative";
+        for (const clause of clauses) addApplicator(clause, kind);
+      } else if (key === "items") addApplicator(clauses, "child");
     }
-    for (const key of SAME_VALUE_SCHEMAS) addSameValueCondition(node[key]);
-    if (isObject(node.dependencies))
-      Object.values(node.dependencies).forEach(addSameValueCondition);
+    for (const key of APPLICATOR_SCHEMAS)
+      addApplicator(
+        node[key],
+        key === "if" || key === "then" || key === "else" || key === "not"
+          ? "sameValue"
+          : "child",
+      );
   }
-  // 同じ値に適用される条件を逆にたどり、参照の循環に再帰呼び出しせずに対応する。
-  for (const node of validatesChildren)
-    for (const parent of sameValueParents.get(node) ?? [])
-      validatesChildren.add(parent);
-  return validatesChildren;
+
+  const evaluated = new Set([root]);
+  const ranked = new Set<Record<string, unknown>>();
+  for (const node of evaluated)
+    for (const { schema, kind } of applicators.get(node) ?? []) {
+      evaluated.add(schema);
+      if (kind === "alternative") ranked.add(schema);
+    }
+  // 分岐の順位に影響するのは、同じ値に適用される条件の一致数。
+  for (const node of ranked)
+    for (const { schema, kind } of applicators.get(node) ?? [])
+      if (kind !== "child") ranked.add(schema);
+
+  const rankedOwners = patternOwners.filter(({ schema }) => ranked.has(schema));
+  const reachesRankedPattern = new Set(
+    rankedOwners.map(({ schema }) => schema),
+  );
+  for (const node of reachesRankedPattern)
+    for (const parent of parents.get(node) ?? [])
+      reachesRankedPattern.add(parent);
+
+  // 内側の分岐に使う一致数を優先する。自身に戻るパターンでも重複は残さない。
+  return new Set(
+    rankedOwners
+      .filter(
+        ({ patterns }) =>
+          !Object.values(patterns).some(
+            (schema) => isObject(schema) && reachesRankedPattern.has(schema),
+          ),
+      )
+      .map(({ schema }) => schema),
+  );
 }
 
 function separatePatterns(
   { schema, path, patterns }: PatternOwner,
-  validatesChildren: ReadonlySet<Record<string, unknown>>,
+  preserveMatches: boolean,
   movedPatterns: Map<string, number>,
 ) {
   const originalConditions = Array.isArray(schema.allOf) ? schema.allOf : [];
   const { additionalProperties, errorMessage } = schema;
   // 5.3.11 は properties または最初のパターンに一致したキーを後の検査から除く。
-  // 子を検査しない条件は元の位置にも残し、補完の分岐選択に使う一致数を保つ。
   const conditions = Object.entries(patterns).map(([key, value], index) => {
-    if (isObject(value) && validatesChildren.has(value)) {
+    if (!preserveMatches) {
       movedPatterns.set(
         `${path}/patternProperties/${pointerSegment(key)}`,
         originalConditions.length + index,
@@ -287,20 +328,20 @@ export function prepareRuntimeSchema(
         });
       }
     }
-    for (const key of ["definitions", ...CHILD_SCHEMA_MAPS, "dependencies"]) {
+    for (const key of ["definitions", ...APPLICATOR_MAPS]) {
       const group = node[key];
       if (isObject(group))
         for (const name of Object.keys(group))
           child(group, name, `${path}/${key}/${pointerSegment(name)}`);
     }
-    for (const key of [...SAME_VALUE_SCHEMA_LISTS, "items"]) {
+    for (const key of APPLICATOR_LISTS) {
       const group = node[key];
       if (Array.isArray(group))
         group.forEach((_, i) => child(group, String(i), `${path}/${key}/${i}`));
       else if (key === "items" && Object.hasOwn(node, key))
         child(node, key, `${path}/${key}`);
     }
-    for (const key of [...CHILD_SCHEMAS, ...SAME_VALUE_SCHEMAS]) {
+    for (const key of APPLICATOR_SCHEMAS) {
       if (Object.hasOwn(node, key)) child(node, key, `${path}/${key}`);
     }
   }
@@ -319,9 +360,14 @@ export function prepareRuntimeSchema(
   // 元の参照先を確認してから、言語サービスの判定に影響する表現を変換する。
   const movedPatterns = new Map<string, number>();
   if (patternOwners.length) {
-    const validatesChildren = schemasWithChildValidation(root, nodes, pointers);
+    const preserveMatches = schemasPreservingPatternMatches(
+      root,
+      nodes,
+      pointers,
+      patternOwners,
+    );
     for (const owner of patternOwners)
-      separatePatterns(owner, validatesChildren, movedPatterns);
+      separatePatterns(owner, preserveMatches.has(owner.schema), movedPatterns);
   }
   for (const schema of nodes) {
     if (movedPatterns.size) rewritePatternReference(schema, movedPatterns);
