@@ -79,6 +79,7 @@ import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
+import { useYamlRename } from "./useYamlRename.tsx";
 import { YamlAnchorAction } from "./YamlAnchorAction.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
@@ -1369,6 +1370,18 @@ export function FileEditor(props: FileEditorProps) {
     canEditMarkdown,
     editing,
   );
+  const yamlRename = useYamlRename({
+    session: props.session,
+    path,
+    available:
+      editable &&
+      !busy &&
+      !mixedOrCr &&
+      !waitingForDraft &&
+      !editMacros.indicator,
+    diskText: after,
+    editorRef: editing,
+  });
   const codeBlock = useMarkdownCodeBlock(
     props.session,
     path,
@@ -2086,6 +2099,11 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     </FileAction>
                   )}
+                  {yamlRename.action && (
+                    <FileAction terms="YAML アンカー名を変更 エイリアス Rename YAML anchor alias F2">
+                      {yamlRename.action}
+                    </FileAction>
+                  )}
                   {lang === "xml" &&
                     xmlFileActions.map(({ mode, terms }) => (
                       <FileAction key={mode} terms={terms}>
@@ -2336,6 +2354,7 @@ export function FileEditor(props: FileEditorProps) {
         )}
       {editMacros.panel}
       {fill.panel}
+      {yamlRename.panel}
       {codeBlock.panel}
       {snippet.panel}
       {props.encodingError && (
