@@ -33,6 +33,17 @@ try {
     enableForeignKeyConstraints: false,
   });
   fixture.exec(`
+    CREATE TABLE shadowed (rowid, oid, _rowid_);
+    INSERT INTO shadowed VALUES (NULL, 'NULL', x'41');
+    CREATE TABLE record_data (
+      batch TEXT, item TEXT, amount INTEGER, payload BLOB, note TEXT,
+      ${Array.from({ length: 19 }, (_, index) => "metric" + index + " INTEGER").join(", ")},
+      origin TEXT
+    );
+    INSERT INTO record_data(batch,item,amount,payload,note,origin) VALUES
+      ('new','first',1,x'1100',printf('%0520d',0)||'first-end','source A'),
+      ('old','skipped',2,x'2200','hidden','source B'),
+      ('new','third',9223372036854775807,x'3300',printf('%0520d',0)||'third-end','source C');
     CREATE TABLE "取引先" (name TEXT, city TEXT, region TEXT, code TEXT, PRIMARY KEY(code, region));
     INSERT INTO "取引先" VALUES ('Grove商事', '東京', 'JP', 'grove-jp');
     CREATE TABLE "明細""2026" (
@@ -117,11 +128,102 @@ try {
     await page.getByTitle("snapshot.sqlite", { exact: true }).click();
   }
 
+  async function inspectRecord(page: Page, locale: "ja" | "en") {
+    const label = (ja: string, en: string) => (locale === "ja" ? ja : en);
+    const preview = page.getByRole("region", {
+      name: label("SQLite スナップショット", "SQLite snapshot"),
+    });
+    await preview
+      .getByRole("combobox", { name: label("テーブル", "Table"), exact: true })
+      .selectOption({ label: "record_data" });
+    await preview.getByRole("cell", { name: "skipped", exact: true }).waitFor();
+    await preview
+      .getByText(label("行を絞り込む", "Filter rows"), { exact: true })
+      .press("Enter");
+    const value = preview.getByRole("textbox", {
+      name: label("値", "Value"),
+      exact: true,
+    });
+    await value.fill("new");
+    await preview
+      .getByRole("button", {
+        name: label("絞り込む", "Apply filter"),
+        exact: true,
+      })
+      .press("Enter");
+    await preview
+      .getByRole("button", { name: label("解除", "Clear filter") })
+      .waitFor();
+    await preview.getByRole("cell", { name: "third", exact: true }).waitFor();
+    assert.equal(
+      await preview.getByRole("cell", { name: "skipped", exact: true }).count(),
+      0,
+    );
+    const name = label("行の詳細", "Row details");
+    const button = preview.getByRole("button", { name, exact: true });
+    const reads = snapshotReads;
+    await button.press("Enter");
+    const dialog = page.getByRole("dialog", { name });
+    await dialog.getByText(/first-end/).waitFor();
+    await dialog
+      .getByRole("button", { name: label("次の行", "Next row"), exact: true })
+      .press("Enter");
+    await dialog.getByText(/third-end/).waitFor();
+    await dialog.getByText("9223372036854775807", { exact: true }).waitFor();
+    await dialog.getByText(/3300/).waitFor();
+    assert.equal(await dialog.getByText(/first-end/).count(), 0);
+    if (screenshots)
+      await page.screenshot({
+        path: screenshots + "-record-" + locale + ".png",
+      });
+    await dialog
+      .getByRole("button", { name: label("次の列ページ", "Next column page") })
+      .press("Enter");
+    await dialog.getByText("source C", { exact: true }).waitFor();
+    if (screenshots)
+      await page.screenshot({ path: screenshots + "-last-" + locale + ".png" });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(await button.evaluate((el) => el === document.activeElement));
+    assert.equal(await value.inputValue(), "new");
+    assert.equal(snapshotReads, reads);
+
+    await preview
+      .getByRole("combobox", { name: label("テーブル", "Table"), exact: true })
+      .selectOption({ label: "shadowed" });
+    await preview
+      .getByRole("columnheader", { name: "_rowid_", exact: true })
+      .waitFor();
+    await button.press("Enter");
+    await dialog
+      .getByText(/同じ行を照合できない|could not be identified reliably/)
+      .waitFor();
+    const row = (name: string) =>
+      dialog
+        .getByRole("row")
+        .filter({ has: page.getByRole("rowheader", { name, exact: true }) });
+    assert.deepEqual(await row("rowid").getByRole("cell").allTextContents(), [
+      "NULL",
+      "NULL",
+    ]);
+    assert.deepEqual(await row("oid").getByRole("cell").allTextContents(), [
+      "—",
+      "NULL",
+    ]);
+    if (screenshots)
+      await page.screenshot({
+        path: screenshots + "-fallback-" + locale + ".png",
+      });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  }
+
   try {
     const japanese = await browser.newPage({
       viewport: { width: 1440, height: 880 },
     });
     await open(japanese, "ja");
+    await inspectRecord(japanese, "ja");
     const preview = japanese.getByRole("region", {
       name: "SQLite スナップショット",
     });
@@ -247,6 +349,7 @@ try {
       viewport: { width: 900, height: 720 },
     });
     await open(english, "en");
+    await inspectRecord(english, "en");
     const englishPreview = english.getByRole("region", {
       name: "SQLite snapshot",
     });

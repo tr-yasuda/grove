@@ -1564,3 +1564,36 @@ it("比較用の読み取りが失敗しても閲覧中のコピーを保ち、�
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("cell", { name: "注文" })).toBeTruthy();
 });
+
+it("行の詳細を表示中に静止コピーを取り直すと以前の行を閉じ、同じ位置の別行を開かない", async () => {
+  const user = userEvent.setup();
+  const bytes = new ArrayBuffer(8);
+  const rendered = render(snapshot({ bytes }));
+  opened(workers[0], preview(["前の注文"]));
+  const details = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "行の詳細" });
+  await user.click(details());
+  expect(screen.getByRole("dialog", { name: "行の詳細" })).toBeTruthy();
+  expect(workers[1].postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ tableIndex: 0, rowIndex: 0 }),
+    [expect.any(ArrayBuffer)],
+  );
+  rendered.rerender(snapshot({ bytes, readingSource: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(workers[1].terminate).toHaveBeenCalled();
+  expect(details().disabled).toBe(true);
+  rendered.rerender(snapshot());
+  opened(workers[2], preview(["次の注文"]));
+  expect(screen.getByText("次の注文")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(details().disabled).toBe(false);
+});
+
+it("表示行がないときは詳細を開けない", () => {
+  render(snapshot());
+  opened(workers[0], preview());
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "行の詳細" })
+      .disabled,
+  ).toBe(true);
+});

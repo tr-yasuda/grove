@@ -15,6 +15,7 @@ import type { SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
 import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
 import { SqliteRowCompare } from "./SqliteRowCompare.tsx";
+import { SqliteRecord } from "./SqliteRecord.tsx";
 import { SqliteParentRow } from "./SqliteParentRow.tsx";
 import { SqliteTableRows } from "./SqliteTableRows.tsx";
 
@@ -78,6 +79,7 @@ export default function SqliteSnapshot({
   const [comparingRows, setComparingRows] =
     useState<TableCatalog["names"][number]>();
   const [groupingTable, setGroupingTable] = useState<string>();
+  const [recordRows, setRecordRows] = useState<SnapshotTablePreview>();
   const [parentRowSource, setParentRowSource] = useState<number>();
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
@@ -291,6 +293,15 @@ export default function SqliteSnapshot({
     (loading || renewing || groupingTable !== selectedTable?.id)
   )
     setGroupingTable(undefined);
+  const availableRows =
+    view.kind === "ready" &&
+    !loading &&
+    !renewing &&
+    view.filterStatus === "idle" &&
+    view.table?.rows.length
+      ? view.table
+      : undefined;
+  if (recordRows && recordRows !== availableRows) setRecordRows(undefined);
   if (parentRowSource !== undefined && (loading || renewing))
     setParentRowSource(undefined);
   return (
@@ -326,6 +337,13 @@ export default function SqliteSnapshot({
           onClick={() => setGroupingTable(selectedTable?.id)}
         >
           {sqliteGroupsTitle()}
+        </button>
+        <button
+          type="button"
+          disabled={!availableRows}
+          onClick={() => setRecordRows(availableRows)}
+        >
+          {tr("行の詳細", "Row details")}
         </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
@@ -504,6 +522,15 @@ export default function SqliteSnapshot({
               )}
           </>
         ))}
+      {recordRows && recordRows === availableRows && view.kind === "ready" && (
+        <SqliteRecord
+          bytes={bytes}
+          tableIndex={view.selected}
+          filter={view.filter}
+          rows={recordRows}
+          onClose={() => setRecordRows(undefined)}
+        />
+      )}
       {parentRowSource !== undefined &&
         !loading &&
         !renewing &&
