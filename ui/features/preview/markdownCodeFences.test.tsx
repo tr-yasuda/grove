@@ -97,6 +97,32 @@ it("長すぎる行を飛ばして、次の例の色範囲だけを作る", asyn
     spans,
   );
 });
+it("複数の例で合計32,768 UTF-16コード単位まで解析し、超過した例の本文も残す", async () => {
+  color.parse.mockResolvedValue(spans);
+  color.apply.mockReturnValue(color.clear);
+  const first = ("🟢".repeat(511) + "x\n").repeat(16);
+  const second = ("y".repeat(1023) + "\n").repeat(16);
+  const third = "const a = 1;\n";
+  const { container } = render(
+    <MarkdownPreview
+      text={[first, second, third]
+        .map((block) => "~~~js\n" + block + "~~~")
+        .join("\n\n")}
+    />,
+  );
+  const blocks = [...container.querySelectorAll("pre > code")];
+  expect(blocks.map((block) => block.textContent)).toEqual([
+    first,
+    second,
+    third,
+  ]);
+  await waitFor(() =>
+    expect(color.apply).toHaveBeenCalledWith(blocks[1].firstChild, spans),
+  );
+  expect(color.apply).toHaveBeenCalledWith(blocks[0].firstChild, spans);
+  expect(color.apply).toHaveBeenCalledTimes(2);
+  expect(color.parse).toHaveBeenCalledTimes(2);
+});
 it("未対応環境では解析を始めない", () => {
   vi.stubGlobal("Highlight", undefined);
   const { container } = render(
