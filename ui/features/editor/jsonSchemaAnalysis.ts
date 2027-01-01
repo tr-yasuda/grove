@@ -1,0 +1,254 @@
+import {
+  ErrorCode,
+  getLanguageService,
+  InsertTextFormat,
+  SchemaDraft,
+  TextDocument,
+  type JSONSchema,
+} from "vscode-json-languageservice";
+
+import { getLocation } from "jsonc-parser";
+import { isObject, prepareRuntimeSchema } from "./jsonSchemaDraft7.ts";
+import { readJsonDocument } from "./jsonPathDocument.ts";
+
+export type SchemaInput = {
+  text: string;
+  schema: string;
+  path: string;
+  schemaPath: string;
+  offset?: number;
+};
+
+export type SchemaResult = {
+  issue?:
+    | "number"
+    | "schema"
+    | "conflict"
+    | "reference"
+    | "unsupported"
+    | "limit"
+    | "syntax";
+  diagnostics: { start: number; end: number; message: string }[];
+  completions: {
+    label: string;
+    start: number;
+    end: number;
+    insertText: string;
+    snippet: boolean;
+  }[];
+};
+
+const MAX_JSON_CODE_UNITS = 512 * 1024;
+const MAX_COMPLETION_COUNT = 100;
+// すべての警告をエディターで追跡し、件数を押すたびに本文順に並べるため、一覧操作と同じ規模に抑える。
+const MAX_SCHEMA_WARNINGS = 100;
+const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
+const JSON_SETTINGS = {
+  comments: "error",
+  trailingCommas: "error",
+  schemaDraft: SchemaDraft.v7,
+} as const;
+function noSchemaResults(
+  issue: NonNullable<SchemaResult["issue"]>,
+): SchemaResult {
+  return { issue, diagnostics: [], completions: [] };
+}
+
+function workspaceUri(path: string) {
+  return `grove-schema:///workspace/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function resolvedUri(relativePath: string, resource: string) {
+  try {
+    const url = new URL(relativePath, resource);
+    if (url.protocol === "grove-schema:") {
+      url.pathname = url.pathname
+        .split("/")
+        .map((part) => encodeURIComponent(decodeURIComponent(part)))
+        .join("/");
+    }
+    return url.href.replace(/#$/u, "");
+  } catch {
+    return undefined;
+  }
+}
+
+function hasUnsafeSnippetVariable(insertText: string) {
+  // Monaco は変数をクリップボードやファイルパスに展開する。
+  for (const [token] of insertText.matchAll(
+    /\\[\\$}]|\$(?:\d+|\{\d+(?=[:}]))|\$/gu,
+  )) {
+    if (token === "$") return true;
+  }
+  return false;
+}
+
+export async function analyzeJsonSchema(
+  input: SchemaInput,
+): Promise<SchemaResult> {
+  if (
+    input.text.length > MAX_JSON_CODE_UNITS ||
+    input.schema.length > MAX_JSON_CODE_UNITS
+  )
+    return noSchemaResults("limit");
+
+  const selected = readJsonDocument(input.schema.replace(/^\uFEFF/u, ""));
+  if ("error" in selected) {
+    if (selected.error === "document-number") return noSchemaResults("number");
+    return noSchemaResults(
+      selected.error === "document-depth" ? "limit" : "schema",
+    );
+  }
+  let schema: unknown = selected.value;
+  const source = readJsonDocument(input.text);
+  if ("error" in source) {
+    if (source.error === "document-number") return noSchemaResults("number");
+    if (source.error === "document-depth") return noSchemaResults("limit");
+  }
+  if (typeof schema === "boolean") schema = schema ? {} : { not: {} };
+  if (!isObject(schema)) return noSchemaResults("schema");
+  const draft = schema.$schema;
+  if (draft !== undefined && typeof draft !== "string")
+    return noSchemaResults("schema");
+  if (
+    typeof draft === "string" &&
+    !/^https?:\/\/json-schema\.org\/draft-07\/schema#?$/u.test(draft)
+  )
+    return noSchemaResults("unsupported");
+
+  const service = getLanguageService({
+    workspaceContext: {
+      resolveRelativePath: (relative, resource) =>
+        resolvedUri(relative, resource) ?? relative,
+    },
+  });
+  service.configure({ allowComments: false });
+  const metaDocument = TextDocument.create(
+    "grove-schema:///schema.json",
+    "json",
+    1,
+    JSON.stringify({ ...schema, $schema: DRAFT_07 }),
+  );
+  if (
+    (
+      await service.doValidation(
+        metaDocument,
+        service.parseJSONDocument(metaDocument),
+        JSON_SETTINGS,
+      )
+    ).length
+  )
+    return noSchemaResults("schema");
+
+  const runtimeIssue = prepareRuntimeSchema(
+    schema,
+    "value" in source ? source.value : undefined,
+  );
+  if (runtimeIssue) return noSchemaResults(runtimeIssue);
+
+  const schemaUri = workspaceUri(input.schemaPath);
+  const document = TextDocument.create(
+    workspaceUri(input.path),
+    "json",
+    1,
+    input.text,
+  );
+  const parsed = service.parseJSONDocument(document);
+  const schemaDeclarations =
+    parsed.root?.type === "object"
+      ? parsed.root.properties.filter(
+          ({ keyNode }) => keyNode.value === "$schema",
+        )
+      : [];
+  const declaration = schemaDeclarations.at(0)?.valueNode;
+  let selectedUri = schemaUri;
+  if (declaration) {
+    if (schemaDeclarations.length !== 1 || declaration.type !== "string")
+      return noSchemaResults("conflict");
+    const declaredUri = resolvedUri(declaration.value, document.uri);
+    const declaredId =
+      typeof schema.$id === "string"
+        ? resolvedUri(schema.$id, schemaUri)
+        : undefined;
+    if (
+      !declaredUri ||
+      (declaredUri !== schemaUri && declaredUri !== declaredId)
+    )
+      return noSchemaResults("conflict");
+    selectedUri = /^[a-z][a-z\d+.-]*:/iu.test(declaration.value)
+      ? declaration.value
+      : declaredUri;
+  }
+  service.configure({
+    allowComments: false,
+    schemas: [
+      { fileMatch: ["**"], uri: selectedUri, schema: schema as JSONSchema },
+    ],
+  });
+
+  // 未完の本文では架空の必須項目違反を出さず、参照を解決できた場合だけ補完する。
+  const syntaxIssue = "error" in source;
+  const target = syntaxIssue
+    ? TextDocument.create(document.uri, "json", 1, "{}")
+    : document;
+  const diagnostics = await service.doValidation(
+    target,
+    syntaxIssue ? service.parseJSONDocument(target) : parsed,
+    JSON_SETTINGS,
+  );
+  if (diagnostics.some(({ code }) => code === ErrorCode.SchemaResolveError))
+    return noSchemaResults("reference");
+  if (
+    diagnostics.some(({ code }) => code === ErrorCode.SchemaUnsupportedFeature)
+  )
+    return noSchemaResults("unsupported");
+  if (!syntaxIssue && diagnostics.length > MAX_SCHEMA_WARNINGS)
+    return noSchemaResults("limit");
+  const location =
+    input.offset === undefined
+      ? undefined
+      : getLocation(input.text, input.offset);
+  const candidates =
+    input.offset === undefined ||
+    (location?.path.length === 1 && location.path[0] === "$schema")
+      ? undefined
+      : await service.doComplete(
+          document,
+          document.positionAt(input.offset),
+          parsed,
+        );
+
+  const completions: SchemaResult["completions"] = [];
+  for (const candidate of candidates?.items ?? []) {
+    const edit = candidate.textEdit;
+    const snippet = candidate.insertTextFormat === InsertTextFormat.Snippet;
+    if (
+      !edit ||
+      candidate.additionalTextEdits?.length ||
+      (snippet && hasUnsafeSnippetVariable(edit.newText))
+    )
+      continue;
+
+    const range = "range" in edit ? edit.range : edit.replace;
+    completions.push({
+      label: candidate.label,
+      start: document.offsetAt(range.start),
+      end: document.offsetAt(range.end),
+      insertText: edit.newText,
+      snippet,
+    });
+    if (completions.length === MAX_COMPLETION_COUNT) break;
+  }
+
+  return {
+    ...(syntaxIssue ? { issue: "syntax" as const } : {}),
+    diagnostics: syntaxIssue
+      ? []
+      : diagnostics.map(({ range, message }) => ({
+          start: document.offsetAt(range.start),
+          end: document.offsetAt(range.end),
+          message: typeof message === "string" ? message : message.value,
+        })),
+    completions,
+  };
+}

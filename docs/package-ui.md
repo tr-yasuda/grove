@@ -1,6 +1,6 @@
 # 本番パッケージの使い方と例外
 
-2026年12月25日に [package.json](../package.json) の本番依存16件を確認した。その後、TODO・FIXME のために Babel Parser を、Markdown の図のために Mermaid を、数式のために KaTeX を、Word 文書の取り込みのために Mammoth と JSZip を、Word への書き出しのために docx を追加した。リンクは各プロジェクトの資料。更新時は固定版の型定義・配布物と照合する。ここで扱うのはAPIの選択と境界条件で、実機試験の結果は[シナリオ記録](scenarios/README.md)に分けている。
+2026年12月25日に [package.json](../package.json) の本番依存16件を確認した。その後、TODO・FIXME のために Babel Parser を、Markdown の図のために Mermaid を、数式のために KaTeX を、Word 文書の取り込みのために Mammoth と JSZip を、Word への書き出しのために docx を追加した。JSON の検査と補完には vscode-json-languageservice を追加した。リンクは各プロジェクトの資料。更新時は固定版の型定義・配布物と照合する。ここで扱うのはAPIの選択と境界条件で、実機試験の結果は[シナリオ記録](scenarios/README.md)に分けている。
 
 | 公式資料                                                                                                                                                                                         | Groveでの使い方と確認箇所                                                                                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -26,6 +26,7 @@
 - 登録先を探す Electron の Worker は `parse5` と `entities` で HTML のタグ位置と AngularJS の属性値を読み、Monaco に同梱された TypeScript で JavaScript と TypeScript の登録を調べる。Linux と macOS の配布版に両方のパッケージと推移依存を収録し、[配布試験](../test/staged-custom-elements.mjs)で Worker が候補を返すことを確認する。
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
 
+- [vscode-json-languageservice](https://github.com/microsoft/vscode-json-languageservice) は Monaco 0.58 と同じ 5.3.11 に固定する。文書ごとの Worker で公開 API の `getLanguageService`、`TextDocument`、`doValidation`、`doComplete` を使う。選択したファイルの内容を渡し、外部スキーマを取得するローダーは登録しない。
 - [JSON P3](https://jg-rp.github.io/json-p3/) と [jsonc-parser](https://github.com/microsoft/node-jsonc-parser) を JSONPath の Worker に同梱する。JSON P3 の `findIter` から結果を必要な件数まで読み、`location` と `findNodeAtLocation` から編集中の JSON の値の位置を求める。既存の JSON 診断 API はその位置を返さないため、`parseTree` で位置を持つ構文木を作る。更新時は JSONPath Compliance Test Suite と、未保存の JSON への移動、重複キー・数値精度・時間切れの回帰を確認する。
 
 [tar](https://github.com/isaacs/node-tar) の公開 `entries()` API で Spring Initializr のアーカイブをメインプロセスで読み取ります。すでに開発用依存に含まれる 8.1.9 を配布版にも同梱します。更新時は [生成と展開の試験](../test/spring-initializr.test.ts) と [実ブラウザーの操作](../test/spring-initializr.e2e.ts) を確認します。

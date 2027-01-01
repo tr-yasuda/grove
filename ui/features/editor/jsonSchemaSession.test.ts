@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { editor, languages } from "monaco-editor/editor/editor.api.js";
+import { attachJsonSchema } from "./jsonSchemaSession.ts";
+const workers = vi.hoisted(
+  () =>
+    [] as {
+      postMessage: ReturnType<typeof vi.fn>;
+      terminate: ReturnType<typeof vi.fn>;
+      onmessage?: (event: { data: unknown }) => void;
+      onerror?: () => void;
+    }[],
+);
+vi.mock("./jsonSchema.worker.ts?worker", () => ({
+  default: class {
+    terminate = vi.fn();
+    postMessage = vi.fn();
+    constructor() {
+      workers.push(this);
+    }
+  },
+}));
+afterEach(() => {
+  workers.length = 0;
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  for (const model of editor.getModels()) model.dispose();
+});
+function start() {
+  vi.useFakeTimers();
+  const model = editor.createModel("{}", "json");
+  const register = vi.spyOn(languages, "registerCompletionItemProvider");
+  const update = vi.fn();
+  const detach = attachJsonSchema(
+    model,
+    "a.json",
+    { path: "s.json", text: "{}" },
+    update,
+  );
+  return { model, update, detach, provider: register.mock.calls.at(-1)![1] };
+}
+const reply = {
+  diagnostics: [{ start: 0, end: 1, message: "missing" }],
+  completions: [],
+};
+it("本文変更時に旧版の診断を破棄し、解除時にはこのスキーマの警告だけを消す", () => {
+  const { model, detach } = start();
+  const first = workers[0];
+  model.setValue('{"n":1}');
+  expect(first.terminate).toHaveBeenCalled();
+  first.onmessage?.({ data: reply });
+  const markers = () => editor.getModelMarkers({ resource: model.uri });
+  expect(markers()).toHaveLength(0);
+  vi.advanceTimersByTime(350);
+  expect(workers[1].postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ text: '{"n":1}' }),
+  );
+  workers[1].onmessage?.({ data: reply });
+  expect(markers().map((item) => item.message)).toEqual(["missing"]);
+  editor.setModelMarkers(model, "existing", markers());
+  detach();
+  expect(markers().map((item) => item.owner)).toEqual(["existing"]);
+});
+it("ワーカーが応答しない場合は診断済みにしない", () => {
+  const { update, detach } = start();
+  vi.advanceTimersByTime(3000);
+  expect(workers[0].terminate).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenLastCalledWith("timeout");
+  detach();
+});
+
+function complete(
+  { model, provider }: ReturnType<typeof start>,
+  token = { isCancellationRequested: false, onCancellationRequested: vi.fn() },
+) {
+  return provider.provideCompletionItems(
+    model,
+    model.getPositionAt(1),
+    { triggerKind: languages.CompletionTriggerKind.Invoke },
+    token,
+  );
+}
+const response = {
+  diagnostics: [],
+  completions: [
+    {
+      label: "region",
+      insertText: '"region": "east"',
+      start: 1,
+      end: 1,
+      snippet: false,
+    },
+  ],
+};
+it("同じファイル名でも別の作業先のモデルには候補を出さない", async () => {
+  const active = start();
+  const other = editor.createModel("{}", "json");
+  expect(await complete({ ...active, model: other })).toBeUndefined();
+  expect(workers).toHaveLength(1);
+  const pending = complete(active);
+  expect(workers[1].postMessage).toHaveBeenCalledWith({
+    path: "a.json",
+    schemaPath: "s.json",
+    schema: "{}",
+    text: "{}",
+    offset: 1,
+  });
+  workers[1].onmessage?.({ data: response });
+  expect((await pending)?.suggestions).toMatchObject([
+    {
+      label: "region",
+      insertText: '"region": "east"',
+      range: { startColumn: 2, endColumn: 2 },
+    },
+  ]);
+  active.detach();
+});
+it.each(["更新", "取消", "解除", "破棄"])(
+  "補完中の%sでは候補を破棄する",
+  async (kind) => {
+    const active = start();
+    const token = {
+      isCancellationRequested: false,
+      onCancellationRequested: vi.fn(),
+    };
+    const pending = complete(active, token);
+    if (kind === "更新") active.model.setValue("[]");
+    if (kind === "取消") token.isCancellationRequested = true;
+    if (kind === "解除") active.detach();
+    if (kind === "破棄") active.model.dispose();
+    workers[1].onmessage?.({ data: response });
+    expect(await pending).toBeUndefined();
+    active.detach();
+  },
+);
+it("起動失敗時に警告数を成功扱いせず、次の変更で再検査する", () => {
+  const { model, update, detach } = start();
+  workers[0].onerror?.();
+  expect(update).toHaveBeenLastCalledWith("unavailable");
+  model.setValue(" ".repeat(512 * 1024 + 1));
+  vi.advanceTimersByTime(300);
+  expect(update).toHaveBeenLastCalledWith("limit");
+  expect(workers).toHaveLength(1);
+  model.setValue("{}");
+  vi.advanceTimersByTime(300);
+  workers[1].onmessage?.({ data: response });
+  expect(update).toHaveBeenLastCalledWith(0);
+  detach();
+});

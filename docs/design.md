@@ -1097,3 +1097,9 @@ Electron のフォルダー選択で承認された `.tmbundle` の `Syntaxes` �
 Grove と同梱した専用 Web Worker で文法の検査と色付けを行う。登録時は文法を読み、参照元で有効な `repository` を使って参照をたどる。開始パターンを通らず同じルールに戻る場合は、文法を登録しない。各 Worker に与えるのは選択済みの文法と対象の本文だけで、メインプロセスへの橋渡しを公開しない。Oniguruma の WebAssembly は Worker に埋め込むため、レンダラーの CSP を変更しない。正規表現の評価に時間がかかると、レンダラーが2秒で Worker を停止する。期限超過の Worker から部分的な色付けは受け取らない。
 
 Monaco の公開 API で現在のモデルに装飾を付ける。モデルの作り直しや言語 ID の書き換えが不要なので、設定変更直前の Undo と下書きも使える。本文の変更、設定変更、ペインの切り替えで解析を取り消す。応答の適用時にもモデルと本文の版を確認する。戻す場合は以前の Grove からこのプロファイル設定を参照しないため、データ移行は不要。[TextMate 文法](https://macromates.com/manual/en/language_grammars) · [Monaco の装飾 API](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.ICodeEditor.html#createDecorationsCollection)
+
+## 編集中の JSON と選択したスキーマの対応
+
+Monaco の JSON 設定は全モデルに共有される。ファイル名をパターンに指定すると、たとえば `config[1].json` の設定が `config1.json` に適用される。別の作業先に同じパスがある場合も区別が必要になる。
+
+選択は開いているセッションとファイルだけに保持する。診断や補完の要求ごとに専用 Worker で未保存の本文と選択時のスキーマを照合する。配布サイズと起動コストは増えるが、別の文書の設定やキャッシュに依存せず、解析が戻らない場合もその Worker だけを終了できる。編集時は旧版の警告を消し、待機中の要求を取り消す。解除時はこの機能の警告と補完だけを取り除く。原稿、プロジェクト設定、保存形式の変更は不要。

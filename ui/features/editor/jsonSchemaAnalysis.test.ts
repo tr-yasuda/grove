@@ -1,0 +1,489 @@
+import { describe, expect, it } from "vitest";
+import { analyzeJsonSchema } from "./jsonSchemaAnalysis.ts";
+
+describe("JSON Schema の解析", () => {
+  it("未保存の JSON で型の異なる値の範囲を返す", async () => {
+    const text = '{"🌱": 0, "count": "two"}';
+    const result = await analyzeJsonSchema({
+      path: "configs/project.json",
+      schemaPath: "schemas/rules.json",
+      text,
+      schema: '{"properties":{"count":{"type":"integer"}}}',
+    });
+
+    expect(result.issue).toBeUndefined();
+    expect(
+      result.diagnostics.map(({ start, end }) => text.slice(start, end)),
+    ).toEqual(['"two"']);
+  });
+
+  it("値の入力途中はスキーマ診断を保留して列挙値を補完する", async () => {
+    const text = '{"color": }';
+    const result = await analyzeJsonSchema({
+      path: "configs/project.json",
+      schemaPath: "schemas/rules.json",
+      text,
+      offset: text.indexOf("}"),
+      schema:
+        '{"required":["name"],"properties":{"color":{"enum":["red","blue"]}}}',
+    });
+
+    expect(result.issue).toBe("syntax");
+    expect(result.diagnostics).toEqual([]);
+    const completion = result.completions.find(
+      ({ label }) => label === '"red"',
+    );
+    expect(completion).toBeDefined();
+    if (!completion) throw new Error("列挙値の候補がありません。");
+    expect(
+      text.slice(0, completion.start) +
+        completion.insertText +
+        text.slice(completion.end),
+    ).toBe('{"color": "red"}');
+  });
+
+  it("作業先内の相対 $schema が選択と一致すると内部参照を使う", async () => {
+    const text = '{"$schema":"../schemas/rules.json", "value":false}';
+    const result = await analyzeJsonSchema({
+      path: "configs/project.json",
+      schemaPath: "schemas/rules.json",
+      text,
+      schema:
+        '{"definitions":{"value":{"enum":[42]}},"properties":{"value":{"$ref":"#/definitions/value"}}}',
+    });
+    expect(result.issue).toBeUndefined();
+    expect(
+      result.diagnostics.map(({ start, end }) => text.slice(start, end)),
+    ).toEqual(["false"]);
+  });
+
+  it.each([
+    ["壊れた定義", '{"properties":{"color":{"type":"colour"}}}', "schema"],
+    ["不正なパターン", '{"pattern":"["}', "schema"],
+    [
+      "別ファイル参照",
+      '{"properties":{"color":{"enum":["red"]},"other":{"$ref":"other.json"}}}',
+      "reference",
+    ],
+    [
+      "外部参照",
+      '{"properties":{"color":{"enum":["red"]},"other":{"$ref":"https://example.invalid/schema.json"}}}',
+      "reference",
+    ],
+    [
+      "無効なポインター",
+      '{"properties":{"color":{"enum":["red"]},"other":{"$ref":"#/missing/child"}}}',
+      "reference",
+    ],
+    [
+      "継承された名前への参照",
+      '{"properties":{"color":{"enum":["red"]},"other":{"$ref":"#/constructor"}}}',
+      "reference",
+    ],
+    [
+      "未対応の版",
+      '{"$schema":"https://json-schema.org/draft/2020-12/schema"}',
+      "unsupported",
+    ],
+  ] as const)(
+    "%s のスキーマでは部分結果を返さない",
+    async (_name, schema, issue) => {
+      const text = '{"color": }';
+      await expect(
+        analyzeJsonSchema({
+          path: "configs/project.json",
+          schemaPath: "schemas/rules.json",
+          text,
+          schema,
+          offset: text.indexOf("}"),
+        }),
+      ).resolves.toEqual({ issue, diagnostics: [], completions: [] });
+    },
+  );
+
+  it("選択と異なる本文のスキーマ宣言は競合として扱う", async () => {
+    const text = '{"$schema":"../different.json", "color": }';
+    await expect(
+      analyzeJsonSchema({
+        path: "configs/project.json",
+        schemaPath: "schemas/rules.json",
+        text,
+        schema: '{"properties":{"color":{"enum":["red"]}}}',
+        offset: text.indexOf("}"),
+      }),
+    ).resolves.toEqual({ issue: "conflict", diagnostics: [], completions: [] });
+  });
+
+  it("スキーマ由来の候補に Monaco が展開する変数を含めない", async () => {
+    const text = '{"color": }';
+    const result = await analyzeJsonSchema({
+      path: "configs/project.json",
+      schemaPath: "schemas/rules.json",
+      text,
+      schema: JSON.stringify({
+        properties: {
+          color: {
+            enum: ["$CLIPBOARD"],
+            defaultSnippets: [{ label: "変数", bodyText: '"${CLIPBOARD}"' }],
+          },
+        },
+      }),
+      offset: text.indexOf("}"),
+    });
+    expect(
+      result.completions.map(({ label, insertText }) => [label, insertText]),
+    ).toEqual([['"$CLIPBOARD"', '"\\$CLIPBOARD"']]);
+  });
+
+  it("Draft-07 の参照と同じ位置にある検証キーワードの部分適用を避ける", async () => {
+    await expect(
+      analyzeJsonSchema({
+        path: "config.json",
+        schemaPath: "schema.json",
+        text: '{"number": 1}',
+        schema:
+          '{"definitions":{"number":{"type":"number"}},"properties":{"number":{"$ref":"#/definitions/number","minimum":5}}}',
+      }),
+    ).resolves.toEqual({
+      issue: "unsupported",
+      diagnostics: [],
+      completions: [],
+    });
+  });
+
+  it("内部参照が指す偽のスキーマでは値を許可しない", async () => {
+    const text = '{"number": 10}';
+    const result = await analyzeJsonSchema({
+      path: "config.json",
+      schemaPath: "schema.json",
+      text,
+      schema:
+        '{"definitions":{"never":false},"properties":{"number":{"$ref":"#/definitions/never"}}}',
+    });
+    expect(result.issue).toBeUndefined();
+    expect(
+      result.diagnostics.map(({ start, end }) => text.slice(start, end)),
+    ).toEqual(["10"]);
+  });
+});
+
+const base = {
+  path: "settings.json",
+  schemaPath: "rules.json",
+  text: "{}",
+  schema: "{}",
+};
+it.each([
+  ["{", "schema"],
+  ["null", "schema"],
+  ['{"$schema":false}', "schema"],
+  ['{"$dynamicRef":"#"}', "unsupported"],
+  ['{"properties":{"id":{"$id":"elsewhere"}}}', "unsupported"],
+  ['{"$ref":"#/definitions/~9"}', "reference"],
+  ['{"$ref":"#/definitions/%XX"}', "reference"],
+  [
+    '{"$ref":"#/definitions/a/type","definitions":{"a":{"type":"number"}}}',
+    "reference",
+  ],
+  [
+    '{"$ref":"#/definitions/a/type/x","definitions":{"a":{"type":"string"}}}',
+    "reference",
+  ],
+  ['{"hasOwnProperty":true}', "schema"],
+  ['{"patternProperties":{"[":true}}', "schema"],
+])(
+  "使えないスキーマで診断や補完の一部だけを返さない（%#）",
+  async (schema, issue) => {
+    expect(await analyzeJsonSchema({ ...base, schema, offset: 1 })).toEqual({
+      issue,
+      diagnostics: [],
+      completions: [],
+    });
+  },
+);
+it.each(["schema", "text"])(
+  "%s の解析上限を超える入力を解析しない",
+  async (key) => {
+    expect(
+      (await analyzeJsonSchema({ ...base, [key]: " ".repeat(524289) })).issue,
+    ).toBe("limit");
+  },
+);
+it("真偽値スキーマと組み合わせ条件を区別する", async () => {
+  for (const schema of [
+    "true",
+    '{"$ref":"#/definitions/ok","definitions":{"ok":true}}',
+  ]) {
+    expect(await analyzeJsonSchema({ ...base, schema })).toEqual({
+      diagnostics: [],
+      completions: [],
+    });
+  }
+  for (const schema of [
+    "false",
+    '{"allOf":[{"type":"object"},{"required":["name"]}]}',
+    '{"patternProperties":{"^addr":{"type":"string"}}}',
+  ]) {
+    const result = await analyzeJsonSchema({
+      ...base,
+      schema,
+      text: '{"addr":false}',
+    });
+    expect(result.issue).toBeUndefined();
+    expect(result.diagnostics.length).toBeGreaterThan(0);
+  }
+});
+it.each([
+  '{"$schema":5}',
+  '{"$schema":"http://["}',
+  '{"$schema":"rules.json","$schema":"rules.json"}',
+])("選択先と照合できない宣言を拒否する（%#）", async (text) => {
+  expect((await analyzeJsonSchema({ ...base, text })).issue).toBe("conflict");
+});
+it("本文の重複したキーを検査成功にしない", async () => {
+  expect(
+    (await analyzeJsonSchema({ ...base, text: '{"a":1,"a":2}' })).issue,
+  ).toBe("syntax");
+});
+it("外部の識別子と一致したら選択中のローカルファイルだけで検査する", async () => {
+  const id = "https://example.invalid/contract.json";
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: JSON.stringify({ $schema: id }),
+    schema: JSON.stringify({ $id: id, required: ["user"] }),
+  });
+  expect(result.issue).toBeUndefined();
+  expect(result.diagnostics).toHaveLength(1);
+});
+it("キー補完は100件で止め、カーソル位置で挿入できる", async () => {
+  const properties = Object.fromEntries(
+    Array.from({ length: 105 }, (_, i) => ["property" + i, { type: "string" }]),
+  );
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema: JSON.stringify({ properties }),
+    offset: 1,
+  });
+  expect(result.completions).toHaveLength(100);
+  expect(result.completions[0]).toMatchObject({
+    start: 1,
+    end: 1,
+    label: "property0",
+  });
+});
+
+it.each([
+  [
+    '{"port":"oops"}',
+    '{"properties":{"port":{}},"patternProperties":{"^port$":{"type":"integer"}}}',
+  ],
+  [
+    '{"port":"oops"}',
+    '{"patternProperties":{"^p":{},"^port$":{"type":"integer"}}}',
+  ],
+])(
+  "同じキーに適用されるパターンを一つも無視しない（%#）",
+  async (text, schema) => {
+    const result = await analyzeJsonSchema({ ...base, text, schema });
+    expect(result.diagnostics.map((d) => text.slice(d.start, d.end))).toContain(
+      '"oops"',
+    );
+  },
+);
+it.each([
+  ["9007199254740992", '{"const":9007199254740993}', "number"],
+  ["9007199254740993", '{"const":9007199254740992}', "number"],
+  ["{}", '{"type":"number","type":"object"}', "schema"],
+])(
+  "数値の丸めやキー重複で制約が変わる入力は検査しない（%#）",
+  async (text, schema, issue) => {
+    expect(
+      await analyzeJsonSchema({ ...base, text, schema, offset: 0 }),
+    ).toEqual({ issue, diagnostics: [], completions: [] });
+  },
+);
+it("パターンを併用しても、内部参照の制約と追加プロパティの禁止を維持する", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: '{"port":"oops","copy":"oops","unused":1}',
+    schema: JSON.stringify({
+      properties: { port: {}, copy: { $ref: "#/patternProperties/port" } },
+      patternProperties: { port: { type: "integer" } },
+      additionalProperties: false,
+    }),
+  });
+  expect(result.diagnostics.map((d) => d.start).sort((a, b) => a - b)).toEqual([
+    8, 22, 29,
+  ]);
+});
+it("宣言済みのキーと別のパターンにだけ一致した場合、一つの違反を二重に数えない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: '{"port":"oops"}',
+    schema:
+      '{"properties":{"other":{}},"patternProperties":{"^p":{"type":"integer"}}}',
+  });
+  expect(result.diagnostics).toHaveLength(1);
+});
+it("注釈が oneOf の一致数を変えない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema: '{"oneOf":[{"type":"object"},{"type":"object","deprecated":true}]}',
+  });
+  expect(result.diagnostics).toHaveLength(1);
+});
+it("原稿の $schema に選択と競合するメタスキーマを補完しない", async () => {
+  const text = '{"$schema": }';
+  const result = await analyzeJsonSchema({
+    ...base,
+    text,
+    offset: text.indexOf("}"),
+  });
+  expect(result.completions).toEqual([]);
+});
+it("解析用に作った条件に元のファイルから参照を解決しない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema:
+      '{"properties":{"p":{"$ref":"#/allOf/0/patternProperties/^x"}},"patternProperties":{"^x":{"type":"integer"},"^y":{}}}',
+  });
+  expect(result.issue).toBe("reference");
+});
+it("大量の警告をまとめて描画しない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: JSON.stringify(Array(12000).fill("x")),
+    schema: '{"items":{"type":"integer"}}',
+  });
+  expect(result).toEqual({ issue: "limit", diagnostics: [], completions: [] });
+});
+it.each([
+  ["0.003", "100000000000001"],
+  ["0.007", "1000000000000001"],
+])(
+  "小数の倍数検査で正規化後の整数の精度が足りない場合を区別する（%#）",
+  async (divisor, text) => {
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema: `{"multipleOf":${divisor}}`,
+    });
+    expect(result.issue).toBe("number");
+  },
+);
+it("小数の倍数を正確に比較できる範囲では判定を返す", async () => {
+  for (const [text, count] of [
+    ["0.12", 0],
+    ["0.01", 1],
+  ] as const) {
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema: '{"multipleOf":0.03}',
+    });
+    expect(result.issue).toBeUndefined();
+    expect(result.diagnostics).toHaveLength(count);
+  }
+});
+it("偽の条件を正規化する前に全参照を照合する", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: '{"first":1,"second":1}',
+    schema:
+      '{"properties":{"first":{"$ref":"#/definitions/a/not"},"second":{"$ref":"#/definitions/a"}},"definitions":{"a":false}}',
+  });
+  expect(result.issue).toBe("reference");
+});
+it.each([
+  ["@schemas/b.json", "./@schemas/b.json"],
+  ["é.json", "./%c3%a9.json"],
+  ["two words.json", "./two%20words.json"],
+])("同じスキーマを指す相対 URI %s を認識する", async (schemaPath, uri) => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    schemaPath,
+    text: JSON.stringify({ $schema: uri }),
+    schema: '{"required":["value"]}',
+  });
+  expect(result.issue).toBeUndefined();
+  expect(result.diagnostics).toHaveLength(1);
+});
+
+it("指数表記がゼロに丸まる原稿を誤診断しない", async () => {
+  expect(
+    await analyzeJsonSchema({
+      ...base,
+      text: "1e-500",
+      schema: '{"exclusiveMinimum":0}',
+    }),
+  ).toEqual({ issue: "number", diagnostics: [], completions: [] });
+});
+it.each(["#/__proto__", "http://json-schema.org/draft-07/schema#"])(
+  "組み込みのオブジェクトに解決できても同じスキーマの参照ではない %s を使わない",
+  async (ref) => {
+    const result = await analyzeJsonSchema({
+      ...base,
+      schema: JSON.stringify({ properties: { other: { $ref: ref } } }),
+    });
+    expect(result.issue).toBe("reference");
+  },
+);
+it.each([
+  ["1.0", 0],
+  ["1.0e2", 0],
+  ["1e-1", 1],
+  ["null", 0],
+  ['"3"', 1],
+] as const)("整数の判定を数値表記に依存させない %s", async (text, count) => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text,
+    schema: '{"type":["integer","null"]}',
+  });
+  expect(result.issue).toBeUndefined();
+  expect(result.diagnostics).toHaveLength(count);
+});
+it("非推奨メッセージも分岐の一致数に含めない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema:
+      '{"oneOf":[{"type":"object"},{"type":"object","deprecationMessage":"old"}]}',
+  });
+  expect(result.diagnostics).toHaveLength(1);
+});
+it("例示用のオブジェクトを検証済みの条件として参照しない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: '{"x":"a"}',
+    schema:
+      '{"examples":[{"minLength":"4"}],"properties":{"x":{"$ref":"#/examples/0"}}}',
+  });
+  expect(result.issue).toBe("reference");
+});
+it("指数表記の長さ制約も整数に限る", async () => {
+  expect(
+    (
+      await analyzeJsonSchema({
+        ...base,
+        text: "[0]",
+        schema: '{"minItems":1e-7}',
+      })
+    ).issue,
+  ).toBe("schema");
+});
+it("BOM 付きのスキーマを検査に使える", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema: '\uFEFF{"required":["host"]}',
+  });
+  expect(result.diagnostics).toHaveLength(1);
+});
+it("制約の真偽値を別のスキーマとして書き換えない", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    text: '{"items":[1,1],"anything":0}',
+    schema:
+      '{"definitions":{"group":{"type":"array","uniqueItems":true}},"properties":{"items":{"$ref":"#/definitions/group"},"anything":{"$ref":"#/definitions/group/uniqueItems"}}}',
+  });
+  expect(result.issue).toBe("reference");
+});

@@ -127,6 +127,7 @@ import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
 import { useMarkdownSnippet } from "./useMarkdownSnippet.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
+import { useJsonSchema } from "./useJsonSchema.tsx";
 import {
   KotlinCodePatternPanel,
   kotlinCodePatternLabel,
@@ -1287,6 +1288,13 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const jsonSchema = useJsonSchema(
+    props.session,
+    path,
+    props.projectFiles,
+    editing,
+    isJsonFile && !waitingForDraft,
+  );
   const canEditMarkdown =
     editable &&
     !busy &&
@@ -1562,6 +1570,9 @@ export function FileEditor(props: FileEditorProps) {
                 openLocation={props.openLocation}
               />
             )}
+          </FileAction>
+          <FileAction terms="JSON スキーマ JSON Schema">
+            {isJsonFile && jsonSchema.action}
           </FileAction>
           <FileAction terms="JSONPath">
             {isJsonFile && (
@@ -2568,6 +2579,7 @@ export function FileEditor(props: FileEditorProps) {
           close={closeCodePattern}
         />
       )}
+      {jsonSchema.panel}
       {isJsonFile && jsonPathOpen && !waitingForDraft && (
         <JsonPathPanel
           editorRef={editing}
