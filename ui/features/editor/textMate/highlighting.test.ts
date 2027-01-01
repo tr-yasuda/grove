@@ -3,6 +3,7 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { textMateBundle } from "../../../../test/fixtures/textMate.ts";
 import { stubMonacoEnvironment } from "../../../../test/monacoEnvironment.ts";
+import { language } from "../monaco.ts";
 import { attachTextMateHighlighting } from "./highlighting.ts";
 import { saveTextMateSettings } from "./settingsStorage.ts";
 import { requestTextMate } from "./workerClient.ts";
@@ -191,6 +192,39 @@ test("複合拡張子では最長の定義を選び、対象外の本文を Work
   } finally {
     ignored();
     attached();
+    pane.dispose();
+    model.dispose();
+  }
+});
+
+test("専用言語で開く JSON5 に登録済みの TextMate の色を重ねる", async () => {
+  const path = "config/example.JSON5";
+  const source = "{key: 1}";
+  saveTextMateSettings({
+    ...settings,
+    bindings: [{ suffix: ".json5", scope: binding.scope }],
+  });
+  vi.mocked(requestTextMate).mockResolvedValue(firstWord);
+  const model = editor.createModel(source, language(path));
+  const pane = editor.create(document.createElement("div"), { model });
+  const dispose = attachTextMateHighlighting(pane, path);
+  try {
+    expect(model.getLanguageId()).toBe("json5");
+    assertAttached(dispose);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(requestTextMate).toHaveBeenCalledWith(
+      { kind: "color", bundle: textMateBundle, scope: binding.scope, source },
+      expect.any(AbortSignal),
+    );
+    expect(
+      model
+        .getAllDecorations()
+        .some(
+          ({ options }) => options.inlineClassName === "gc-textmate-keyword",
+        ),
+    ).toBe(true);
+  } finally {
+    dispose?.();
     pane.dispose();
     model.dispose();
   }

@@ -15,6 +15,7 @@ import type { SnapshotTable } from "./snapshotData.ts";
 import { SqliteRelations } from "./SqliteRelations.tsx";
 import { SqliteSchemaCompare } from "./SqliteSchemaCompare.tsx";
 import { SqliteRowCompare } from "./SqliteRowCompare.tsx";
+import { SqliteRecord } from "./SqliteRecord.tsx";
 import { SqliteParentRow } from "./SqliteParentRow.tsx";
 import { SqliteTableRows } from "./SqliteTableRows.tsx";
 
@@ -32,6 +33,7 @@ type View =
       selected: number;
       table: SnapshotTablePreview | null | undefined;
       reloadingCatalog: boolean;
+      transposed: boolean;
       filter?: SnapshotFilter;
       filterStatus: "idle" | "loading" | "failed";
     };
@@ -77,6 +79,7 @@ export default function SqliteSnapshot({
   const [comparingRows, setComparingRows] =
     useState<TableCatalog["names"][number]>();
   const [groupingTable, setGroupingTable] = useState<string>();
+  const [recordRows, setRecordRows] = useState<SnapshotTablePreview>();
   const [parentRowSource, setParentRowSource] = useState<number>();
   const [view, setView] = useState<View>({ kind: "opening" });
   const [displayedBytes, setDisplayedBytes] = useState(bytes);
@@ -89,6 +92,7 @@ export default function SqliteSnapshot({
             ...view,
             table: undefined,
             reloadingCatalog: true,
+            transposed: false,
             filter: undefined,
             filterStatus: "idle",
           }
@@ -176,6 +180,7 @@ export default function SqliteSnapshot({
               selected: data.selected,
               table: data.table,
               reloadingCatalog: false,
+              transposed: false,
               filterStatus: "idle",
             });
             opened();
@@ -216,6 +221,7 @@ export default function SqliteSnapshot({
                   selected: index,
                   table: undefined,
                   reloadingCatalog: restartWorker,
+                  transposed: current.selected === index && current.transposed,
                   filter: undefined,
                   filterStatus: "idle",
                 }
@@ -287,6 +293,15 @@ export default function SqliteSnapshot({
     (loading || renewing || groupingTable !== selectedTable?.id)
   )
     setGroupingTable(undefined);
+  const availableRows =
+    view.kind === "ready" &&
+    !loading &&
+    !renewing &&
+    view.filterStatus === "idle" &&
+    view.table?.rows.length
+      ? view.table
+      : undefined;
+  if (recordRows && recordRows !== availableRows) setRecordRows(undefined);
   if (parentRowSource !== undefined && (loading || renewing))
     setParentRowSource(undefined);
   return (
@@ -322,6 +337,13 @@ export default function SqliteSnapshot({
           onClick={() => setGroupingTable(selectedTable?.id)}
         >
           {sqliteGroupsTitle()}
+        </button>
+        <button
+          type="button"
+          disabled={!availableRows}
+          onClick={() => setRecordRows(availableRows)}
+        >
+          {tr("行の詳細", "Row details")}
         </button>
         {loading ? (
           <button type="button" onClick={() => connection.current?.stop()}>
@@ -455,6 +477,23 @@ export default function SqliteSnapshot({
                 {!loading && !renewing && view.filterStatus === "idle" && (
                   <SqliteQueryPlan plan={view.table.plan} />
                 )}
+                <button
+                  type="button"
+                  className="self-start aria-pressed:border-[#538969] aria-pressed:bg-[#273c30]"
+                  aria-pressed={view.transposed}
+                  disabled={
+                    loading || renewing || view.filterStatus === "failed"
+                  }
+                  onClick={() =>
+                    setView((current) =>
+                      current.kind === "ready"
+                        ? { ...current, transposed: !current.transposed }
+                        : current,
+                    )
+                  }
+                >
+                  {tr("行と列を入れ替える", "Transpose rows and columns")}
+                </button>
               </>
             )}
             {view.filterStatus === "failed" && (
@@ -470,8 +509,10 @@ export default function SqliteSnapshot({
               view.filterStatus !== "failed" &&
               (!readingSource || view.filter === undefined) && (
                 <SqliteTableRows
+                  key={view.transposed ? "transposed" : "standard"}
                   table={view.table}
                   filtered={view.filter !== undefined}
+                  transposed={view.transposed}
                   onOpenParent={
                     !renewing && view.table.foreignKeys?.outgoing.keys.length
                       ? setParentRowSource
@@ -481,6 +522,15 @@ export default function SqliteSnapshot({
               )}
           </>
         ))}
+      {recordRows && recordRows === availableRows && view.kind === "ready" && (
+        <SqliteRecord
+          bytes={bytes}
+          tableIndex={view.selected}
+          filter={view.filter}
+          rows={recordRows}
+          onClose={() => setRecordRows(undefined)}
+        />
+      )}
       {parentRowSource !== undefined &&
         !loading &&
         !renewing &&

@@ -23,6 +23,7 @@
 メインプロセスの [prettierTarget.ts](../src/modules/editor/prettierTarget.ts) で `package.yaml` の `prettier` キーを調べるため、配布版に `yaml` を同梱する。 同じく [Kotlin の診断](../src/modules/kotlin/compiler.ts) ではコンパイラが出力する XML を `parseXmlDocument` で解析するため、`slimdom` を同梱する。
 
 - [parse5](https://parse5.js.org/)、[entities](https://github.com/fb55/entities)、[CSS Tree](https://github.com/csstree/csstree) は、HTML のクラスから CSS セレクターへ移動するときに読み込む。HTML の属性位置、文字参照の位置と値、CSS セレクターの位置とエスケープを公開 API から取得する。更新時は `ui/features/editor/htmlStyleMatches.test.ts` と `test/html-style.e2e.ts` を実行する。
+- [json5](https://json5.org/) 2.2.3 の `JSON5.parse` を検査用 Worker で使う。検査は作業先のパッケージや設定を実行しない。構文エラーの位置は固定版で確認し、更新時には未完の入力と改行、補助平面の文字を含む位置の回帰試験を行う。
 - 登録先を探す Electron の Worker は `parse5` と `entities` で HTML のタグ位置と AngularJS の属性値を読み、Monaco に同梱された TypeScript で JavaScript と TypeScript の登録を調べる。Linux と macOS の配布版に両方のパッケージと推移依存を収録し、[配布試験](../test/staged-custom-elements.mjs)で Worker が候補を返すことを確認する。
 - [FontoXPath](https://github.com/FontoXML/fontoxpath) と [slimdom](https://github.com/bwrrp/slimdom.js) を XPath 3.1 の Worker に同梱する。slimdom の `parseXmlDocument` で現在の本文を解析し、FontoXPath の `evaluateXPath` で式を評価する。結果の全件展開を避けるため、4,096文字の式から先頭100件だけを読み取れる `ASYNC_ITERATOR_TYPE` を使う。非推奨のこの API は、必要な結果数まで評価を進める公開 API に置き換えられるときに移行する。更新時は名前空間・属性・文字列値、大きい結果の打ち切り、外部参照の拒否を XPath の回帰試験で確認する。
 

@@ -1,8 +1,15 @@
 import { parseAllDocuments } from "yaml";
 import { parse, TomlError } from "smol-toml";
 import { XMLValidator } from "fast-xml-parser";
-export type Issue = { line: number; column: number; message: string };
+import { checkJson5 } from "./json5Validation.ts";
+export type Issue = {
+  line: number;
+  column: number;
+  endColumn?: number;
+  message: string;
+};
 export function checkDocument(path: string, text: string): Issue[] {
+  if (/\.json5$/i.test(path)) return checkJson5(text);
   if (/\.ya?ml$/i.test(path))
     return parseAllDocuments(text, { prettyErrors: true }).flatMap((doc) =>
       [...doc.errors, ...doc.warnings].map((e) => ({

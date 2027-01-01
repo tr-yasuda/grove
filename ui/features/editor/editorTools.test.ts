@@ -8,12 +8,14 @@ import type { ValidationRequest, ValidationResult } from "./validate.worker.ts";
 const { workers, ValidationWorker } = vi.hoisted(() => {
   const workers: ValidationWorker[] = [];
   class ValidationWorker {
+    static failStart = false;
     onmessage?: (event: MessageEvent<ValidationResult>) => void;
     onerror?: () => void;
     postMessage = vi.fn<(request: ValidationRequest) => void>();
     terminate = vi.fn();
 
     constructor() {
+      if (ValidationWorker.failStart) throw Error("worker unavailable");
       workers.push(this);
     }
 
@@ -128,6 +130,87 @@ it.each(["時間切れ", "Worker のエラー"])(
   },
 );
 
+it("JSON5 の診断は当時の本文だけに表示し、別の検査の診断を保持する", async () => {
+  const path = "設定.JSON5";
+  const text = "{count: 🦄}";
+  const { model } = openFile(path, text);
+  showIssues(model, [{ line: 1, column: 1, message: "外部の検査" }]);
+  await vi.advanceTimersByTimeAsync(250);
+  const obsolete = currentWorker();
+  const initialVersion = model.getVersionId();
+  expect(obsolete.postMessage).toHaveBeenCalledWith({
+    path,
+    text,
+    version: initialVersion,
+  });
+  obsolete.reply(initialVersion, [
+    { line: 1, column: 9, endColumn: 11, message: "JSON5 の構文エラー" },
+  ]);
+  const syntaxMarkers = () =>
+    editor.getModelMarkers({ owner: "grove-json5", resource: model.uri });
+  expect(syntaxMarkers()).toMatchObject([
+    { startLineNumber: 1, startColumn: 9, endColumn: 11 },
+  ]);
+
+  model.setValue("{count: @}");
+  expect(syntaxMarkers()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(250);
+  const oldVersion = model.getVersionId();
+  model.setValue("{count: 1}");
+  expect(obsolete.terminate).toHaveBeenCalledOnce();
+  obsolete.reply(oldVersion, [
+    { line: 1, column: 9, message: "編集前の構文エラー" },
+  ]);
+  expect(syntaxMarkers()).toEqual([]);
+  expect(editor.getModelMarkers({ resource: model.uri })).toMatchObject([
+    { message: "外部の検査" },
+  ]);
+});
+
+it("JSON5 の上限を超えた本文は検査へ送らず、短くすると検査を再開する", async () => {
+  const atLimit = " ".repeat(524_286) + "{}";
+  const { model } = openFile("settings.json5", atLimit);
+  await vi.advanceTimersByTimeAsync(250);
+  const previous = currentWorker();
+  expect(previous.postMessage.mock.calls[0]?.[0].text).toHaveLength(524_288);
+
+  model.setValue(atLimit + " ");
+  const readSource = vi.spyOn(model, "getValue");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(readSource).not.toHaveBeenCalled();
+  expect(workers).toHaveLength(1);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toMatchObject([
+    {
+      severity: MarkerSeverity.Warning,
+      message: expect.stringContaining("上限"),
+    },
+  ]);
+  readSource.mockRestore();
+
+  model.setValue("{}");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(currentWorker()).not.toBe(previous);
+  currentWorker().reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toEqual([]);
+});
+
+it("JSON5 の検査が時間切れになったら知らせ、次の本文で検査をやり直す", async () => {
+  const { model } = openFile("settings.json5", "{value: @}");
+  await vi.advanceTimersByTimeAsync(250);
+  const expired = currentWorker();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(expired.terminate).toHaveBeenCalledOnce();
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toMatchObject([
+    { message: expect.stringContaining("時間切れ") },
+  ]);
+
+  model.setValue("{value: 1}");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(currentWorker()).not.toBe(expired);
+  currentWorker().reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toEqual([]);
+});
+
 it("Java の本文を変更すると実行結果由来の指摘だけを消す", async () => {
   const { model, report } = openFile("Invoice.java", "// old\n");
   const other = editor.createModel("// other\n");
@@ -189,3 +272,72 @@ it.each([false, true])(
     ).toEqual(closed ? [] : ["Error: インデント設定を読み込めません"]);
   },
 );
+it.each([
+  ["JSON5: invalid end of input", "末尾"],
+  ["JSON5: invalid identifier character", "識別子"],
+  ["JSON5: invalid character '@'", "「@」"],
+])("JSON5 の %s を画面の言語で表示する", async (message, fragment) => {
+  const { model } = openFile("config.json5", "{");
+  await vi.advanceTimersByTimeAsync(250);
+  currentWorker().reply(model.getVersionId(), [
+    { line: 1, column: 1, message },
+  ]);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })[0].message).toContain(
+    fragment,
+  );
+});
+
+it("JSON5 の検査を起動できなかったら知らせ、次の編集で再試行する", async () => {
+  const { model } = openFile("config.json5", "{");
+  ValidationWorker.failStart = true;
+  try {
+    await vi.advanceTimersByTimeAsync(250);
+    expect(
+      editor.getModelMarkers({ owner: "grove-json5" })[0].message,
+    ).toContain("検査に失敗");
+  } finally {
+    ValidationWorker.failStart = false;
+  }
+  model.setValue("{}");
+  await vi.advanceTimersByTimeAsync(250);
+  currentWorker().reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toEqual([]);
+});
+
+it("時間切れ後に届いた同じ版の結果や失敗で現在の診断を消さない", async () => {
+  const { model } = openFile("config.json5", "{");
+  await vi.advanceTimersByTimeAsync(250);
+  const previous = currentWorker();
+  await vi.advanceTimersByTimeAsync(5000);
+  previous.reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })[0].message).toContain(
+    "時間切れ",
+  );
+  model.setValue("{}");
+  await vi.advanceTimersByTimeAsync(250);
+  const active = currentWorker();
+  previous.onerror?.();
+  active.reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toEqual([]);
+});
+
+it("JSON5 の検査へ原稿を送れなければ、次の編集で検査を起動し直す", async () => {
+  const { model } = openFile("settings.json5", "{}");
+  await vi.advanceTimersByTimeAsync(250);
+  const worker = currentWorker();
+  worker.reply(model.getVersionId(), []);
+  worker.postMessage.mockImplementationOnce(() => {
+    throw new Error("send failed");
+  });
+  model.setValue("{name: 1}");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(editor.getModelMarkers({ owner: "grove-json5" })[0].message).toContain(
+    "検査に失敗",
+  );
+  model.setValue("{name: 2}");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(currentWorker()).not.toBe(worker);
+  currentWorker().reply(model.getVersionId(), []);
+  expect(editor.getModelMarkers({ owner: "grove-json5" })).toEqual([]);
+});

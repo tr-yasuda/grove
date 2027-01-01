@@ -79,6 +79,7 @@ import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
+import { YamlAnchorAction } from "./YamlAnchorAction.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
 import { useServletMappings } from "./ServletMappings.tsx";
@@ -125,6 +126,8 @@ import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
+import { useMarkdownCodeBlock } from "./useMarkdownCodeBlock.tsx";
+import { useMarkdownFill } from "./useMarkdownFill.tsx";
 import { useMarkdownSnippet } from "./useMarkdownSnippet.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import { useJsonSchema } from "./useJsonSchema.tsx";
@@ -135,7 +138,7 @@ import {
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
 import { GitLineAuthors, gitLineAuthorsTitle } from "./GitLineAuthors.tsx";
-import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
+import { XmlRefactoring } from "./XmlRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -1160,7 +1163,10 @@ export function FileEditor(props: FileEditorProps) {
     languageServer.providesCompletion,
   ]);
   const jumpToLocation = useCallback(
-    (destination: EditorLocation, definitionNameLength?: number) => {
+    (
+      destination: EditorLocation & { selectionLength?: number },
+      definitionNameLength?: number,
+    ) => {
       const pane = editing.current;
       const model = pane?.getModel();
       if (!pane || !model) return;
@@ -1174,7 +1180,10 @@ export function FileEditor(props: FileEditorProps) {
         editor.EditorOption.stopRenderingLineAfter,
       );
       const matchLength =
-        destination.excerpt?.match.length ?? definitionNameLength ?? 1;
+        destination.selectionLength ??
+        destination.excerpt?.match.length ??
+        definitionNameLength ??
+        1;
       const hidden =
         renderLimit >= 0 && offset + Math.max(1, matchLength) > renderLimit;
       if (hidden) {
@@ -1186,7 +1195,9 @@ export function FileEditor(props: FileEditorProps) {
           text = matchExcerpt(
             line,
             offset,
-            definitionNameLength || characterLength,
+            destination.selectionLength ||
+              definitionNameLength ||
+              characterLength,
           );
         }
         const isDefinition = definitionNameLength !== undefined;
@@ -1195,7 +1206,7 @@ export function FileEditor(props: FileEditorProps) {
               "エディターの表示範囲外の定義",
               "Definition beyond the editor’s rendered text",
             )
-          : destination.excerpt
+          : destination.excerpt || destination.selectionLength
             ? tr(
                 "エディターの表示範囲外の一致",
                 "Match beyond the editor’s rendered text",
@@ -1221,11 +1232,11 @@ export function FileEditor(props: FileEditorProps) {
         model
           .getLineContent(position.lineNumber)
           .startsWith(excerpt.match, offset);
-      if (selectedName)
+      if (selectedName || (!hidden && destination.selectionLength))
         pane.setSelection(
           new Selection(
             position.lineNumber,
-            position.column + excerpt.match.length,
+            position.column + matchLength,
             position.lineNumber,
             position.column,
           ),
@@ -1353,6 +1364,13 @@ export function FileEditor(props: FileEditorProps) {
     canEditMarkdown,
     editing,
   );
+  const codeBlock = useMarkdownCodeBlock(
+    props.session,
+    path,
+    canEditMarkdown,
+    editing,
+  );
+  const fill = useMarkdownFill(props.session, path, canEditMarkdown, editing);
   const javaValueFlow = useJavaValueFlow(
     props.session,
     path,
@@ -1458,6 +1476,17 @@ export function FileEditor(props: FileEditorProps) {
           <FileAction terms="ファイル構造 File structure outline">
             {outline.toolbar}
           </FileAction>
+          {editable && /\.ya?ml$/i.test(path) && (
+            <FileAction terms="YAML アンカー エイリアス 参照 未使用 YAML anchors aliases references unused">
+              <YamlAnchorAction
+                jump={(line, column, length) =>
+                  jumpToLocation({ line, column, selectionLength: length })
+                }
+                editing={editing}
+                waiting={checkingDraft || busy}
+              />
+            </FileAction>
+          )}
           <FileAction terms="構造ツリー Structure tree">
             {hasStructureTree && (
               <button
@@ -2027,6 +2056,9 @@ export function FileEditor(props: FileEditorProps) {
                   <FileAction terms="Markdown リンクを挿入 URL Insert Markdown link">
                     {markdownFormat.linkAction}
                   </FileAction>
+                  <FileAction terms="Markdown の段落を折り返す 幅 Fill Paragraph wrap">
+                    {fill.action}
+                  </FileAction>
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
@@ -2053,15 +2085,27 @@ export function FileEditor(props: FileEditorProps) {
                     </FileAction>
                   )}
                   {lang === "xml" && (
-                    <FileAction terms="XML 属性を編集 Edit XML attributes">
-                      <XmlAttributeRefactoring
-                        key={JSON.stringify([props.session, path])}
-                        path={path}
-                        available={!busy && !mixedOrCr && !waitingForDraft}
-                        diskText={after}
-                        editorRef={editing}
-                      />
-                    </FileAction>
+                    <>
+                      {(["attributes", "child"] as const).map((mode) => (
+                        <FileAction
+                          key={mode}
+                          terms={
+                            mode === "attributes"
+                              ? "XML 属性を編集 Edit XML attributes"
+                              : "XML の子要素を追加 タグ Add XML child element subtag"
+                          }
+                        >
+                          <XmlRefactoring
+                            key={JSON.stringify([props.session, path])}
+                            mode={mode}
+                            path={path}
+                            available={!busy && !mixedOrCr && !waitingForDraft}
+                            diskText={after}
+                            editorRef={editing}
+                          />
+                        </FileAction>
+                      ))}
+                    </>
                   )}
                   <FileAction terms="スクラッチで計算 Calculate with scratch">
                     <FileScratchCalculation
@@ -2086,6 +2130,11 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     )}
                   </FileAction>
+                  {codeBlock.action && (
+                    <FileAction terms="Markdown コードブロックを作成 選択行 Create code block fence">
+                      {codeBlock.action}
+                    </FileAction>
+                  )}
                   {snippet.action && (
                     <FileAction terms="Markdown のコード例 構文 補完 Check Markdown snippet syntax completion JavaScript TypeScript">
                       {snippet.action}
@@ -2294,6 +2343,8 @@ export function FileEditor(props: FileEditorProps) {
           />
         )}
       {editMacros.panel}
+      {fill.panel}
+      {codeBlock.panel}
       {snippet.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>

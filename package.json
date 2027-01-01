@@ -52,6 +52,7 @@
     "fast-xml-parser": "5.12.1",
     "fontoxpath": "3.34.0",
     "json-p3": "3.1.0",
+    "json5": "2.2.3",
     "jsonc-parser": "3.3.1",
     "jszip": "3.10.2",
     "katex": "0.19.1",

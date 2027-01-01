@@ -2316,3 +2316,143 @@ it.each([
     expect(openLocation.mock.calls[0][0]).toEqual(location);
   },
 );
+
+it("YAML のファイル操作からアンカーの一覧を開き、閉じても本文が残る", async () => {
+  renderEditor({ path: "settings.yml" });
+  await screen.findByText("保存済み");
+  const action = screen.getByRole("button", { name: "YAML アンカー" });
+  fireEvent.click(action);
+  const dialog = screen.getByRole("dialog", { name: "YAML アンカー" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "本文に戻る" }));
+  expect(screen.queryByRole("dialog", { name: "YAML アンカー" })).toBeNull();
+  expect(pane().getValue()).toBe(initial);
+});
+
+class AnchorWorker {
+  onmessage?: (event: MessageEvent) => void;
+  onerror?: () => void;
+  onmessageerror?: () => void;
+  terminate = vi.fn();
+  postMessage = vi.fn();
+}
+
+it("YAML のアンカー解析をやり直し、本文が変われば古い候補を破棄する", async () => {
+  renderEditor({ path: "settings.yaml", after: "a: &a red\nb: 42\n" });
+  await screen.findByText("保存済み");
+  const workers: AnchorWorker[] = [];
+  vi.stubGlobal(
+    "Worker",
+    class extends AnchorWorker {
+      constructor() {
+        super();
+        workers.push(this);
+      }
+    },
+  );
+  const action = screen.getByRole("button", { name: "YAML アンカー" });
+  fireEvent.click(action);
+  expect(workers[0].postMessage).toHaveBeenCalledWith("a: &a red\nb: 42\n");
+  act(() => workers[0].onerror?.());
+  expect(
+    within(screen.getByRole("dialog", { name: "YAML アンカー" })).getByRole(
+      "alert",
+    ).textContent,
+  ).toContain("解析できません");
+  fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+  expect(workers[0].terminate).toHaveBeenCalledOnce();
+  const stale = workers[1].onmessage;
+  type("xy");
+  expect(workers[1].terminate).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog", { name: "YAML アンカー" })).toBeNull();
+  fireEvent.click(action);
+  act(() => stale?.(new MessageEvent("message", { data: { kind: "limit" } })));
+  expect(screen.queryByText(/10,000/)).toBeNull();
+  act(() =>
+    workers[2].onmessage?.(
+      new MessageEvent("message", {
+        data: {
+          kind: "ready",
+          anchors: [
+            { name: "a", start: 5, end: 7, document: 1, references: [] },
+          ],
+          invalidDocuments: [],
+          unresolved: [],
+        },
+      }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /未使用 &a/ }));
+  expect(pane().getSelection()?.startColumn).toBe(6);
+  expect(pane().getSelection()?.endColumn).toBe(8);
+});
+
+it("YAML の解析が上限を超えたときは部分的な一覧を出さず、Escape で本文に戻る", async () => {
+  renderEditor({ path: "values.yml" });
+  await screen.findByText("保存済み");
+  const action = screen.getByRole("button", { name: "YAML アンカー" });
+  const worker = new AnchorWorker();
+  vi.stubGlobal(
+    "Worker",
+    class {
+      constructor() {
+        return worker;
+      }
+    },
+  );
+  const length = vi
+    .spyOn(pane().getModel()!, "getValueLength")
+    .mockReturnValue(524289);
+  fireEvent.click(action);
+  const dialog = () => screen.getByRole("dialog", { name: "YAML アンカー" });
+  expect(within(dialog()).getByRole("alert").textContent).toContain("524,288");
+  expect(worker.postMessage).not.toHaveBeenCalled();
+  length.mockRestore();
+  fireEvent(dialog(), new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(pane().hasTextFocus()).toBe(true));
+  fireEvent.click(action);
+  act(() =>
+    worker.onmessage?.(
+      new MessageEvent("message", { data: { kind: "limit" } }),
+    ),
+  );
+  expect(within(dialog()).getByRole("alert").textContent).toContain("10,000");
+  expect(within(dialog()).queryByRole("list")).toBeNull();
+});
+
+it("YAML の長い行で描画されない参照を選ぶと本文に抜粋を表示する", async () => {
+  const prefix = "items: [" + " ".repeat(10100);
+  renderEditor({ path: "long.yml", after: prefix + "*shared]" });
+  await screen.findByText("保存済み");
+  const worker = new AnchorWorker();
+  vi.stubGlobal(
+    "Worker",
+    class {
+      constructor() {
+        return worker;
+      }
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "YAML アンカー" }));
+  act(() =>
+    worker.onmessage?.(
+      new MessageEvent("message", {
+        data: {
+          kind: "ready",
+          anchors: [],
+          invalidDocuments: [],
+          unresolved: [
+            {
+              name: "shared",
+              start: prefix.length,
+              end: prefix.length + 7,
+              document: 1,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /未解決 \*shared/ }));
+  expect(screen.getByText(/エディターの表示範囲外の一致/)).toBeTruthy();
+  expect(screen.getByText("*shared", { selector: "mark" })).toBeTruthy();
+});

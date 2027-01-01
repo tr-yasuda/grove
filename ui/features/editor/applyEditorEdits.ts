@@ -4,6 +4,10 @@ import {
   type Selection,
 } from "monaco-editor/editor/editor.api.js";
 
+// Monaco 0.58 merges 1,000 or more edits into a single replacement during
+// application or undo. That replacement can remove unchanged line bookmarks.
+export const MAX_TRACKED_EDITS = 999;
+
 export function applyEditorEdits(
   pane: editor.ICodeEditor,
   model: editor.ITextModel,

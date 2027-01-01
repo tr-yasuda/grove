@@ -1,5 +1,5 @@
 export const MAX_XML_EDIT_SOURCE_CHARS = 262_144;
-export const MAX_XML_ATTRIBUTE_VALUE_CHARS = 4_096;
+export const MAX_XML_EDIT_VALUE_CHARS = 4_096;
 
 export type XmlAttributeEdit = {
   operation: "change" | "add" | "remove";
@@ -8,13 +8,21 @@ export type XmlAttributeEdit = {
   siblings: boolean;
 };
 
-export type XmlAttributeRequest = {
-  source: string;
-  cursor: number;
-  edit?: XmlAttributeEdit;
+export type XmlChildEdit = {
+  operation: "child";
+  name: string;
+  value: string;
+  siblings: boolean;
+  skipExisting: boolean;
 };
 
-export type XmlAttributeTarget = {
+export type XmlEditRequest = {
+  source: string;
+  cursor: number;
+  edit?: XmlAttributeEdit | XmlChildEdit;
+};
+
+export type XmlEditTarget = {
   kind: "target";
   element: string;
   attributes: { name: string; value: string }[];
@@ -22,13 +30,14 @@ export type XmlAttributeTarget = {
 };
 
 export type TextEdit = { from: number; to: number; text: string };
-export type XmlAttributePreview = {
+export type XmlEditPreview = {
   kind: "preview";
   replacement: string;
   edits: TextEdit[];
+  skippedExisting?: number;
 };
 
-export type XmlAttributeFailure =
+export type XmlEditFailure =
   | "syntax"
   | "version"
   | "doctype"
@@ -38,9 +47,11 @@ export type XmlAttributeFailure =
   | "editLimit"
   | "name"
   | "output"
+  | "childName"
+  | "childExists"
   | "noChange";
 
-export type XmlAttributeResult =
-  | XmlAttributeTarget
-  | XmlAttributePreview
-  | { kind: XmlAttributeFailure };
+export type XmlEditResult =
+  | XmlEditTarget
+  | XmlEditPreview
+  | { kind: XmlEditFailure };
