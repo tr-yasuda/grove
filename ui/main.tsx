@@ -31,6 +31,7 @@ import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.
 import { KubernetesPodsPanel } from "./features/kubernetes/KubernetesPodsPanel.tsx";
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
+import { BinaryComparison } from "./features/editor/BinaryComparison.tsx";
 import { TextComparison } from "./features/editor/TextComparison.tsx";
 import {
   activityPane,
@@ -88,6 +89,7 @@ import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   compareGitCommits,
+  compareBinaryCommand,
   compareTextsCommand,
   createFlywaySql,
   reviewPractice,
@@ -151,7 +153,9 @@ const STATUS_HASH_LENGTH = 8;
 function App() {
   const [gradleRevision, refreshGradleDebug] = useState(0);
   const [tool, setTool] = useState<
-    typeof scratchNotes | typeof compareTextsCommand
+    | typeof scratchNotes
+    | typeof compareBinaryCommand
+    | typeof compareTextsCommand
   >();
   const {
     sessions,
@@ -320,6 +324,7 @@ function App() {
     showModal("");
     switch (command) {
       case scratchNotes:
+      case compareBinaryCommand:
       case compareTextsCommand:
         setTool(command);
         break;
@@ -364,6 +369,7 @@ function App() {
     if (
       modal === "Kubernetes Pod" ||
       modal === importWordCommand ||
+      tool === compareBinaryCommand ||
       tool === compareTextsCommand
     )
       requestAnimationFrame(() => {
@@ -920,6 +926,14 @@ function App() {
         >
           <ScratchNotes close={() => setTool(undefined)} />
         </Suspense>
+      )}
+      {tool === compareBinaryCommand && (
+        <BinaryComparison
+          onClose={() => {
+            setTool(undefined);
+            closeModal();
+          }}
+        />
       )}
       {tool === compareTextsCommand && (
         <TextComparison

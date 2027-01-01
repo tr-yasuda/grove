@@ -1,6 +1,16 @@
 import * as electron from "electron";
 const { contextBridge, ipcRenderer } = electron;
 contextBridge.exposeInMainWorld("grove", {
+  selectedBinaryVersion: async (file: File) => {
+    const path = electron.webUtils.getPathForFile(file);
+    if (!path) return;
+    const version: unknown = await ipcRenderer.invoke(
+      "verify-selected-binary",
+      path,
+      file.size,
+    );
+    return typeof version === "string" ? version : undefined;
+  },
   flushDraftStorage: () => ipcRenderer.invoke("grove", "flushDraftStorage"),
   reloadRenderer: () => ipcRenderer.invoke("grove", "reloadRenderer"),
   invoke: (key: string, ...args: unknown[]) =>

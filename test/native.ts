@@ -24,6 +24,7 @@ for (const journey of [
   "http-request-native.ts",
   "markdown-pdf-native.ts",
   "sqlite-snapshot-native.ts",
+  "binary-comparison-native.ts",
   "java-run-native.ts",
   "cli-open-native.ts",
   "flyway-migrations-native.ts",
