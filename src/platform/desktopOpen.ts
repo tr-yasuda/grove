@@ -5,20 +5,30 @@ import { z } from "zod";
 import type { WorktreeLocation } from "../modules/editor/location.ts";
 import { validatePath } from "../modules/git/validation.ts";
 import type { Session } from "../modules/sessions/session.ts";
+import {
+  absoluteDesktopPath,
+  desktopAbsolutePath,
+  desktopComparisonRequest,
+  desktopComparisonUsage,
+  MAX_DESKTOP_PATH_BYTES,
+  parseDesktopComparison,
+  resolveDesktopComparison,
+  type DesktopComparisonRequest,
+  type DesktopComparisonTarget,
+} from "./desktopComparison.ts";
 
-const MAX_OPEN_PATH_BYTES = 4096;
-// Keep at most 64 KiB of pathname payload queued while the renderer is unavailable.
 const MAX_PENDING_OPEN_REQUESTS = 16;
+// A comparison can queue three paths without increasing the 64 KiB limit.
+const MAX_PENDING_PATH_BYTES =
+  MAX_PENDING_OPEN_REQUESTS * MAX_DESKTOP_PATH_BYTES;
+
+type PendingDesktopRequest = {
+  request: DesktopOpenRequest | DesktopComparisonRequest;
+  pathBytes: number;
+};
 
 const desktopOpenRequest = z.strictObject({
-  file: z
-    .string()
-    .refine(
-      (file) =>
-        isAbsolute(file) &&
-        !file.includes("\0") &&
-        Buffer.byteLength(file) <= MAX_OPEN_PATH_BYTES,
-    ),
+  file: desktopAbsolutePath,
   line: z.int().positive(),
   column: z.int().positive(),
 });
@@ -26,12 +36,13 @@ const desktopOpenRequest = z.strictObject({
 export type DesktopOpenRequest = z.infer<typeof desktopOpenRequest>;
 export type DesktopOpenTarget =
   | { kind: "location"; location: WorktreeLocation }
-  | { kind: "unavailable" | "queue-full" };
+  | { kind: "unavailable" | "queue-full" }
+  | DesktopComparisonTarget;
 
-export const desktopOpenUsage =
+const desktopOpenUsage =
   "Usage: grove open [--line <number>] [--column <number>] [--] <file>";
 
-export function parseDesktopOpen(
+export function parseDesktopCommand(
   argv: readonly string[],
   defaultApp: boolean,
   cwd: string,
@@ -43,9 +54,23 @@ export function parseDesktopOpen(
   const commandIndex = args.findIndex(
     (argument, index) => index > appIndex && !argument.startsWith("-"),
   );
-  if (args[commandIndex] !== "open") return undefined;
+  const command = args[commandIndex];
+  if (command !== "open" && command !== "compare") return undefined;
+  const commandArgs = args.slice(commandIndex + 1);
+  try {
+    return command === "open"
+      ? { open: parseOpenArguments(commandArgs, cwd) }
+      : { compare: parseDesktopComparison(commandArgs, cwd) };
+  } catch {
+    return {
+      usage: command === "open" ? desktopOpenUsage : desktopComparisonUsage,
+    };
+  }
+}
+
+function parseOpenArguments(args: string[], cwd: string) {
   const { positionals, values } = parseArgs({
-    args: args.slice(commandIndex + 1),
+    args,
     options: { line: { type: "string" }, column: { type: "string" } },
     allowPositionals: true,
   });
@@ -58,7 +83,7 @@ export function parseDesktopOpen(
   )
     throw Error(desktopOpenUsage);
   const parsed = desktopOpenRequest.safeParse({
-    file: isAbsolute(file) ? file : `${cwd}${sep}${file}`,
+    file: absoluteDesktopPath(file, cwd),
     line: Number(values.line ?? "1"),
     column: Number(values.column ?? "1"),
   });
@@ -97,28 +122,55 @@ export async function resolveDesktopOpen(
 }
 
 export class DesktopOpenQueue {
-  private readonly requests: DesktopOpenRequest[] = [];
+  private readonly requests: PendingDesktopRequest[] = [];
+  private pendingPathBytes = 0;
   private overflow = false;
 
   accept(data: unknown) {
     const request = desktopOpenRequest.safeParse(data);
-    if (!request.success) return false;
-    if (this.requests.length < MAX_PENDING_OPEN_REQUESTS)
-      this.requests.push(request.data);
-    else this.overflow = true;
+    return request.success && this.enqueue(request.data);
+  }
+
+  acceptComparison(data: unknown) {
+    const request = desktopComparisonRequest.safeParse(data);
+    return request.success && this.enqueue(request.data);
+  }
+
+  private enqueue(request: DesktopOpenRequest | DesktopComparisonRequest) {
+    const paths = "paths" in request ? request.paths : [request.file];
+    const pathBytes = paths.reduce(
+      (total, path) => total + Buffer.byteLength(path),
+      0,
+    );
+    if (
+      this.requests.length >= MAX_PENDING_OPEN_REQUESTS ||
+      this.pendingPathBytes + pathBytes > MAX_PENDING_PATH_BYTES
+    ) {
+      this.overflow = true;
+    } else {
+      this.requests.push({ request, pathBytes });
+      this.pendingPathBytes += pathBytes;
+    }
     return true;
   }
 
   discardPending() {
     this.requests.length = 0;
+    this.pendingPathBytes = 0;
     this.overflow = false;
   }
 
   async take(
     sessions: () => readonly Pick<Session, "id" | "cwd">[],
   ): Promise<DesktopOpenTarget | undefined> {
-    const request = this.requests.shift();
-    if (request) return resolveDesktopOpen(request, sessions());
+    const pending = this.requests.shift();
+    if (pending) {
+      const { request, pathBytes } = pending;
+      this.pendingPathBytes -= pathBytes;
+      return "paths" in request
+        ? resolveDesktopComparison(request)
+        : resolveDesktopOpen(request, sessions());
+    }
     if (!this.overflow) return undefined;
     this.overflow = false;
     return { kind: "queue-full" };
