@@ -341,3 +341,44 @@ it("破棄を確認中に差分の計算が失敗しても確認を取り消す�
   fireEvent.click(button("比較へ戻る"));
   expect(document.activeElement).toBe(button("入力に戻る"));
 });
+
+it("3件目を隠して左右を交換しても入力を残し、閉じる前に確認する", () => {
+  render(<TextComparison onClose={vi.fn()} />);
+  fireEvent.click(button("3件目を追加"));
+  const third = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "3件目のテキスト",
+  });
+  expect(document.activeElement).toBe(third);
+  fireEvent.change(third, { target: { value: "第三の案" } });
+  fireEvent.click(button("2件に戻す"));
+  expect(screen.queryByRole("textbox", { name: "3件目のテキスト" })).toBeNull();
+  fireEvent.click(button("左右を入れ替え"));
+  fireEvent.click(button("比較を閉じる"));
+  fireEvent.click(button("比較へ戻る"));
+  fireEvent.click(button("3件目を再表示"));
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "3件目のテキスト",
+    }).value,
+  ).toBe("第三の案");
+});
+
+it("選択したファイルの読込中は3件目を隠せず、完了するとその欄だけを置き換える", async () => {
+  render(<TextComparison onClose={vi.fn()} />);
+  fireEvent.click(button("3件目を追加"));
+  const pending = deferred<ArrayBuffer>();
+  const file = new File([""], "note.txt");
+  Object.defineProperty(file, "arrayBuffer", { value: () => pending.promise });
+  fireEvent.change(screen.getByLabelText("3件目のファイルを選択"), {
+    target: { files: [file] },
+  });
+  expect(button("2件に戻す").disabled).toBe(true);
+  await act(async () => pending.resolve(buffer("第三の案\r\n")));
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "3件目のテキスト",
+    }).value,
+  ).toBe("第三の案\n");
+  expect(inputs().left.value).toBe("");
+  expect(inputs().right.value).toBe("");
+});

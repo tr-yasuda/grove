@@ -61,8 +61,14 @@ try {
     await commands.press("Enter");
 
     const dialog = page.getByRole("dialog", { name: title, exact: true });
-    const left = dialog.getByLabel(labels("左のテキスト", "Left text"));
-    const right = dialog.getByLabel(labels("右のテキスト", "Right text"));
+    const left = dialog.getByRole("textbox", {
+      name: labels("左のテキスト", "Left text"),
+      exact: true,
+    });
+    const right = dialog.getByRole("textbox", {
+      name: labels("右のテキスト", "Right text"),
+      exact: true,
+    });
     await left.waitFor();
     assert(await left.evaluate((field) => field === document.activeElement));
     const initial = "価格: 900 円\n在庫あり";
@@ -146,6 +152,103 @@ try {
     await page.keyboard.press("Escape");
     await confirm.waitFor({ state: "hidden" });
     assert.equal(await right.inputValue(), initial);
+    await dialog
+      .getByRole("button", { name: labels("3件目を追加", "Add third text") })
+      .click();
+    const third = dialog.getByRole("textbox", {
+      name: labels("3件目のテキスト", "Third text"),
+      exact: true,
+    });
+    assert(await third.evaluate((field) => field === document.activeElement));
+    await dialog
+      .getByLabel(labels("3件目のファイルを選択", "Choose third file"))
+      .setInputFiles(source);
+    await page.waitForFunction(
+      (field) =>
+        field instanceof HTMLTextAreaElement &&
+        field.value === "価格: 850 円\n在庫あり",
+      await third.elementHandle(),
+    );
+    await left.fill("価格: 800 円\n在庫あり\n翌日発送");
+    await right.fill("価格: 830 円\n在庫あり\n当日発送");
+    await third.fill("価格: 850 円\n在庫あり\n当日発送");
+    if (screenshots)
+      await page.screenshot({
+        path: screenshots + "-" + locale + "-three-input.png",
+      });
+    await dialog
+      .getByRole("button", { name: labels("比較", "Compare"), exact: true })
+      .click();
+    for (const price of ["800", "830", "850"])
+      await dialog
+        .getByText("価格: " + price + " 円", { exact: true })
+        .waitFor();
+    if (screenshots)
+      await page.screenshot({
+        path: screenshots + "-" + locale + "-three-changes.png",
+      });
+    await dialog
+      .getByRole("button", { name: labels("次の変更", "Next change") })
+      .click();
+    await dialog
+      .getByText(
+        labels(
+          "この区間では候補2件が同じです。",
+          "The two candidates match in this change.",
+        ),
+      )
+      .waitFor();
+    const jump = dialog.getByRole("spinbutton", {
+      name: labels("変更番号", "Change number"),
+    });
+    await jump.fill("1");
+    await jump.press("Enter");
+    assert(await jump.evaluate((input) => input === document.activeElement));
+    await dialog.getByText("価格: 800 円", { exact: true }).waitFor();
+    const baseline = dialog.getByRole("combobox", {
+      name: labels("基準にする入力", "Compare against"),
+    });
+    await baseline.selectOption("2");
+    await dialog.getByText("価格: 850 円", { exact: true }).waitFor();
+    await dialog
+      .getByRole("button", { name: labels("入力に戻る", "Back to input") })
+      .click();
+    assert.equal(await third.inputValue(), "価格: 850 円\n在庫あり\n当日発送");
+    const compareThree = dialog.getByRole("button", {
+      name: labels("比較", "Compare"),
+      exact: true,
+    });
+    const back = dialog.getByRole("button", {
+      name: labels("入力に戻る", "Back to input"),
+    });
+    if (locale === "ja") {
+      await left.fill("\uFEFFconst\ta = 1;");
+      await right.fill("const a = 1;");
+      await third.fill("const\ta = 1;");
+      await compareThree.click();
+      await dialog.getByText("BOM", { exact: true }).waitFor();
+      await dialog.getByRole("checkbox", { name: "空白を表示" }).check();
+      await dialog.getByText("const·a·=·1;").waitFor();
+      if (screenshots)
+        await page.screenshot({ path: screenshots + "-bom.png" });
+      await back.click();
+    } else {
+      const prefix = "a".repeat(8193);
+      await left.fill(prefix + "X");
+      await right.fill(prefix + "Y");
+      await third.fill(prefix + "Z");
+      await compareThree.click();
+      await dialog
+        .getByRole("button", { name: "Go to first differing character" })
+        .click();
+      for (const last of ["X", "Y", "Z"])
+        await dialog
+          .getByText("a".repeat(24) + last, { exact: true })
+          .waitFor();
+      if (screenshots)
+        await page.screenshot({ path: screenshots + "-long.png" });
+      await back.click();
+    }
     await dialog
       .getByRole("button", { name: labels("比較を閉じる", "Close comparison") })
       .click();
