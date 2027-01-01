@@ -274,7 +274,7 @@ export function snapshotRowSource(
   table: string,
   filter?: SnapshotFilter,
   tableColumns = readSnapshotColumns(database, table),
-): RowSource {
+): RowSource & { hasStableOrder: boolean } {
   const columns = displayedColumns(tableColumns);
   let condition = "";
   const parameters: SqlValue[] = [];
@@ -301,6 +301,7 @@ export function snapshotRowSource(
   const where = condition ? ` ${condition}` : "";
   return {
     alias: "snapshot_row",
+    hasStableOrder: order !== undefined,
     sql: order
       ? `${from}${where} ORDER BY ${order}`
       : `${from} NOT INDEXED${where}`,
