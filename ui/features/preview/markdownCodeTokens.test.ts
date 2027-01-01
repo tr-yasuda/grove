@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { deferred } from "../../../test/deferred.ts";
+import { expect, test, vi } from "vitest";
+import { codeLanguage, codeSpans } from "./markdownCodeTokens.ts";
+
+test("初めて開いた JavaScript の未完成なコード例を色分けする", async () => {
+  const text = '// 😀説明\nconst name = "Grove";\ndocument.wr';
+  const language = codeLanguage("javascript");
+  expect(language).toBeDefined();
+  const spans = await codeSpans(
+    text,
+    language!,
+    100,
+    new AbortController().signal,
+  );
+
+  expect(
+    spans.map(({ from, to, color }) => [text.slice(from, to), color]),
+  ).toEqual([
+    ["// 😀説明", "comment"],
+    ["const", "keyword"],
+    ['"Grove"', "string"],
+  ]);
+});
+
+test("言語指定の最初の語だけから同梱の字句解析を選ぶ", () => {
+  expect(
+    [" JS example.js", "TS", "json", "JSONC", "Py", "bash", "C++", "yml"].map(
+      codeLanguage,
+    ),
+  ).toEqual([
+    "grove-js",
+    "grove-ts",
+    "grove-js",
+    "grove-js",
+    "python",
+    "shell",
+    "cpp",
+    "yaml",
+  ]);
+  expect(
+    ["", "plain", "unknown", "constructor", "grove-js"].map(codeLanguage),
+  ).toEqual([undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("JSON の文字列、数値、真偽値に対応する範囲を返す", async () => {
+  const text = '{"message": "😀", "count": 42, "visible": true}';
+  const language = codeLanguage("json");
+  expect(language).toBeDefined();
+  const spans = await codeSpans(
+    text,
+    language!,
+    100,
+    new AbortController().signal,
+  );
+
+  expect(
+    spans.map(({ from, to, color }) => [text.slice(from, to), color]),
+  ).toEqual([
+    ['"message"', "string"],
+    ['"😀"', "string"],
+    ['"count"', "string"],
+    ["42", "number"],
+    ['"visible"', "string"],
+    ["true", "keyword"],
+  ]);
+});
+
+test("色付けの範囲数が上限を超えたらブロックを単色で表示する", async () => {
+  const text = 'const name = "Grove";';
+  const signal = new AbortController().signal;
+
+  expect(await codeSpans(text, "grove-js", 2, signal)).toHaveLength(2);
+  expect(await codeSpans(text, "grove-js", 1, signal)).toEqual([]);
+});
+
+test("字句解析器の準備中に中止したブロックを色付けしない", async () => {
+  const { editor } = await import("monaco-editor/editor/editor.api.js");
+  const ready = deferred<string>();
+  const colorize = vi
+    .spyOn(editor, "colorize")
+    .mockReturnValueOnce(ready.promise);
+  const tokenize = vi.spyOn(editor, "tokenize");
+  const controller = new AbortController();
+  try {
+    const result = codeSpans(
+      "const value: number = 42;",
+      "grove-ts",
+      100,
+      controller.signal,
+    );
+    await vi.waitFor(() =>
+      expect(colorize).toHaveBeenCalledWith("", "grove-ts", {}),
+    );
+    controller.abort();
+    ready.resolve("");
+    expect(await result).toEqual([]);
+    expect(tokenize).not.toHaveBeenCalled();
+  } finally {
+    colorize.mockRestore();
+    tokenize.mockRestore();
+  }
+});
+
+test.each(["php", "html"])(
+  "初回の %s フェンスでタグと埋め込み言語を色分けする",
+  async (name) => {
+    const text =
+      '<style>body { color: green }</style>\n<script>const x = "ok";</script>';
+    const language = codeLanguage(name);
+    expect(language).toBeDefined();
+    const spans = await codeSpans(
+      text,
+      language!,
+      100,
+      new AbortController().signal,
+    );
+
+    const coloredText = spans.map(({ from, to, color }) => [
+      text.slice(from, to),
+      color,
+    ]);
+    expect(coloredText).toEqual(
+      expect.arrayContaining([
+        ["style", "type"],
+        ["body", "type"],
+        ["const", "keyword"],
+      ]),
+    );
+  },
+);
+
+test("文法の準備が失敗しても他の言語の色分けは使える", async () => {
+  const { editor } = await import("monaco-editor/editor/editor.api.js");
+  const load = vi
+    .spyOn(editor, "colorize")
+    .mockRejectedValueOnce(Error("grammar"));
+  const signal = new AbortController().signal;
+  try {
+    await expect(codeSpans("return 42", "python", 5, signal)).rejects.toThrow(
+      "grammar",
+    );
+    expect(await codeSpans("return 42", "grove-js", 5, signal)).toContainEqual({
+      from: 7,
+      to: 9,
+      color: "number",
+    });
+  } finally {
+    load.mockRestore();
+  }
+});
+test("JavaScript の正規表現は文字列として着色する", async () => {
+  const text = "const rx = /ab/i;";
+  const spans = await codeSpans(
+    text,
+    "grove-js",
+    20,
+    new AbortController().signal,
+  );
+  expect(
+    spans
+      .filter((s) => s.color === "string")
+      .map((s) => text.slice(s.from, s.to))
+      .join(""),
+  ).toContain("ab");
+});
+test("JSON ファイルを開く前でも HTML に埋め込んだ JSON の値に色が付く", async () => {
+  const text = '<script type="application/json">{"x":42}</script>';
+  const spans = await codeSpans(
+    text,
+    "html",
+    100,
+    new AbortController().signal,
+  );
+  expect(spans.map((s) => [text.slice(s.from, s.to), s.color])).toContainEqual([
+    "42",
+    "number",
+  ]);
+});
+test("開始タグのない PHP の例でも原稿どおりの位置で色分けする", async () => {
+  const text = 'echo "probe";\n$count = 123;';
+  const spans = await codeSpans(text, "php", 100, new AbortController().signal);
+  expect(spans.map((s) => text.slice(s.from, s.to))).toEqual(
+    expect.arrayContaining(["echo", '"probe"', "123"]),
+  );
+});
+test("HTML に埋め込んだ JSON-LD の値を色分けする", async () => {
+  const text = '<script type="application/ld+json">{"count":567}</script>';
+  const spans = await codeSpans(
+    text,
+    "html",
+    100,
+    new AbortController().signal,
+  );
+  expect(spans.map((s) => [text.slice(s.from, s.to), s.color])).toContainEqual([
+    "567",
+    "number",
+  ]);
+});
+test("埋め込み JSON の先頭にある数値も欠けない", async () => {
+  const text = '<script type="application/json">123</script>';
+  const spans = await codeSpans(
+    text,
+    "html",
+    100,
+    new AbortController().signal,
+  );
+  expect(spans.map((s) => [text.slice(s.from, s.to), s.color])).toContainEqual([
+    "123",
+    "number",
+  ]);
+});
