@@ -1,3 +1,4 @@
+import { previewMarkdownEdit } from "./previewMarkdownEdit.ts";
 import { editor, Range, Selection } from "monaco-editor/editor/editor.api.js";
 import { useState, useLayoutEffect } from "react";
 import { Modal } from "../../shared/Modal.tsx";
@@ -19,9 +20,6 @@ const stale = tr(
   "原稿かカーソル位置が変わりました。ダイアログを開き直してください。",
   "The document or cursor changed. Reopen the dialog.",
 );
-// 他の書式操作と同じ時間で解析を止め、大きな原稿でも編集に戻れるようにする。
-const previewTimeoutMs = 3000;
-
 export function useMarkdownFill(
   session: string,
   path: string,
@@ -34,36 +32,6 @@ export function useMarkdownFill(
     outside,
     Dialog: FillDialog,
   });
-}
-
-function preview(request: FillRequest, receive: (reply: FillReply) => void) {
-  let worker: Worker | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  function stop() {
-    clearTimeout(timer);
-    if (!worker) return;
-    worker.onmessage = null;
-    worker.onerror = worker.onmessageerror = null;
-    worker.terminate();
-    worker = undefined;
-  }
-  function fail() {
-    stop();
-    receive({ issue: "limit" });
-  }
-  try {
-    worker = new FillWorker();
-    worker.onmessage = ({ data }: MessageEvent<FillReply>) => {
-      stop();
-      receive(data);
-    };
-    worker.onerror = worker.onmessageerror = fail;
-    timer = setTimeout(fail, previewTimeoutMs);
-    worker.postMessage(request);
-  } catch {
-    fail();
-  }
-  return stop;
 }
 
 function FillDialog({ editing, target, close }: CursorDialogProps) {
@@ -82,7 +50,12 @@ function FillDialog({ editing, target, close }: CursorDialogProps) {
     /^\d{2,3}$/.test(width) && Number(width) >= 10 && Number(width) <= 240;
   useLayoutEffect(() => {
     if (target.issue || !valid) return;
-    return preview({ text, line, width: Number(width), tabSize }, setReply);
+    return previewMarkdownEdit<FillRequest, FillReply>(
+      FillWorker,
+      { text, line, width: Number(width), tabSize },
+      setReply,
+      { issue: "limit" },
+    );
   }, [text, line, width, valid, target.issue, tabSize]);
   const plan = reply && "plan" in reply ? reply.plan : undefined;
   const message =

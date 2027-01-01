@@ -33,11 +33,13 @@ export function useMarkdownCursorAction(
     id,
     title,
     outside,
+    allowSelection = false,
     Dialog,
   }: {
     id: string;
     title: string;
     outside: string;
+    allowSelection?: boolean;
     Dialog: ComponentType<CursorDialogProps>;
   },
 ) {
@@ -58,7 +60,7 @@ export function useMarkdownCursorAction(
       return;
     const selection = selections[0];
     const issue =
-      selections.length !== 1 || !selection.isEmpty()
+      selections.length !== 1 || (!allowSelection && !selection.isEmpty())
         ? outside
         : model.getValueLength() > maxDocumentLength
           ? tr(
@@ -67,7 +69,7 @@ export function useMarkdownCursorAction(
             )
           : "";
     setTarget({ model, version: model.getVersionId(), selection, issue });
-  }, [enabled, editing, outside]);
+  }, [enabled, editing, outside, allowSelection]);
   useLayoutEffect(() => {
     const pane = editing.current;
     if (!pane || !enabled) return;
@@ -91,8 +93,22 @@ export function useMarkdownCursorAction(
         target={target}
         close={() => {
           flushSync(() => setTarget(undefined));
-          if (editing.current?.getModel() === target.model)
-            editing.current.focus();
+          const pane = editing.current;
+          if (pane?.getModel() !== target.model) return;
+          pane.focus();
+          // Chromium は EditContext に入力できても、DOM の選択がツールバーに
+          // 残るとコピーを本文に送らない。
+          const active = document.activeElement;
+          const selection = document.getSelection();
+          if (
+            active &&
+            "editContext" in active &&
+            active.editContext &&
+            pane.getDomNode()?.contains(active) &&
+            selection?.isCollapsed &&
+            !active.contains(selection.anchorNode)
+          )
+            selection.collapse(active, 0);
         }}
       />
     ),
