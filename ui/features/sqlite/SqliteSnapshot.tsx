@@ -32,6 +32,7 @@ type View =
       selected: number;
       table: SnapshotTablePreview | null | undefined;
       reloadingCatalog: boolean;
+      transposed: boolean;
       filter?: SnapshotFilter;
       filterStatus: "idle" | "loading" | "failed";
     };
@@ -89,6 +90,7 @@ export default function SqliteSnapshot({
             ...view,
             table: undefined,
             reloadingCatalog: true,
+            transposed: false,
             filter: undefined,
             filterStatus: "idle",
           }
@@ -176,6 +178,7 @@ export default function SqliteSnapshot({
               selected: data.selected,
               table: data.table,
               reloadingCatalog: false,
+              transposed: false,
               filterStatus: "idle",
             });
             opened();
@@ -216,6 +219,7 @@ export default function SqliteSnapshot({
                   selected: index,
                   table: undefined,
                   reloadingCatalog: restartWorker,
+                  transposed: current.selected === index && current.transposed,
                   filter: undefined,
                   filterStatus: "idle",
                 }
@@ -455,6 +459,23 @@ export default function SqliteSnapshot({
                 {!loading && !renewing && view.filterStatus === "idle" && (
                   <SqliteQueryPlan plan={view.table.plan} />
                 )}
+                <button
+                  type="button"
+                  className="self-start aria-pressed:border-[#538969] aria-pressed:bg-[#273c30]"
+                  aria-pressed={view.transposed}
+                  disabled={
+                    loading || renewing || view.filterStatus === "failed"
+                  }
+                  onClick={() =>
+                    setView((current) =>
+                      current.kind === "ready"
+                        ? { ...current, transposed: !current.transposed }
+                        : current,
+                    )
+                  }
+                >
+                  {tr("行と列を入れ替える", "Transpose rows and columns")}
+                </button>
               </>
             )}
             {view.filterStatus === "failed" && (
@@ -470,8 +491,10 @@ export default function SqliteSnapshot({
               view.filterStatus !== "failed" &&
               (!readingSource || view.filter === undefined) && (
                 <SqliteTableRows
+                  key={view.transposed ? "transposed" : "standard"}
                   table={view.table}
                   filtered={view.filter !== undefined}
+                  transposed={view.transposed}
                   onOpenParent={
                     !renewing && view.table.foreignKeys?.outgoing.keys.length
                       ? setParentRowSource

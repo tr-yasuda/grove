@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { Service } from "../src/service.ts";
 import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
@@ -69,6 +69,129 @@ async function openSnapshot(
   );
   await page.goto(new URL("../dist/index.html", import.meta.url).href);
   await page.getByTitle(snapshotPath, { exact: true }).click();
+}
+
+async function checkTransposedRows(
+  page: Page,
+  preview: Locator,
+  label: (ja: string, en: string) => string,
+) {
+  const tables = preview.getByRole("combobox", {
+    name: label("テーブル", "Table"),
+    exact: true,
+  });
+  const rows = preview.getByRole("region", {
+    name: label("テーブルの行", "Table rows"),
+  });
+  const columns = preview.getByRole("combobox", {
+    name: label("列", "Column"),
+    exact: true,
+  });
+  const value = preview.getByRole("textbox", {
+    name: label("値", "Value"),
+    exact: true,
+  });
+  const apply = preview.getByRole("button", {
+    name: label("絞り込む", "Apply filter"),
+    exact: true,
+  });
+  await tables.selectOption({ label: "settings" });
+  await rows.getByRole("columnheader", { name: "retries" }).waitFor();
+  const transpose = preview.getByRole("button", {
+    name: label("行と列を入れ替える", "Transpose rows and columns"),
+  });
+  await rows.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+  assert(await rows.evaluate((el) => el.scrollLeft > 0 && el.scrollTop > 0));
+  await transpose.press("Space");
+  const originalColumn = rows.getByRole("columnheader", {
+    name: label("元の列", "Original column"),
+  });
+  await originalColumn.waitFor();
+  assert(
+    await rows.evaluate((el) => el.scrollLeft === 0 && el.scrollTop === 0),
+  );
+  await page.keyboard.press("Tab");
+  assert(await rows.evaluate((el) => el === document.activeElement));
+  for (let step = 0; step < 23; step++) {
+    const forward = step < 12;
+    const index = forward ? step : 22 - step;
+    await page.keyboard.press(forward ? "Tab" : "Shift+Tab");
+    assert(
+      await rows
+        .getByRole("button")
+        .nth(index)
+        .evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          return (
+            button === document.activeElement &&
+            button.contains(
+              document.elementFromPoint(
+                bounds.x + bounds.width / 2,
+                bounds.y + bounds.height / 2,
+              ),
+            )
+          );
+        }),
+      "移動先の参照先ボタンが見えません",
+    );
+  }
+  const corner = await originalColumn.boundingBox();
+  assert(corner);
+  await rows.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+  const scrolled = await originalColumn.boundingBox();
+  assert(
+    scrolled &&
+      Math.abs(scrolled.x - corner.x) < 2 &&
+      Math.abs(scrolled.y - corner.y) < 2,
+  );
+  assert(await rows.evaluate((el) => el.scrollLeft > 0 && el.scrollTop > 0));
+  const shots = process.env.GROVE_TRANSPOSE_SCREENSHOTS;
+  if (shots)
+    await page.screenshot({
+      path: shots + "-scroll-" + label("ja", "en") + ".png",
+    });
+  if (!(await columns.isVisible()))
+    await preview
+      .getByText(label("行を絞り込む", "Filter rows"), { exact: true })
+      .press("Enter");
+  await columns.selectOption({ label: "batch" });
+  await value.fill("live");
+  await apply.press("Enter");
+  const retries = rows
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "retries" }) });
+  await retries.getByRole("cell", { name: "324", exact: true }).waitFor();
+  assert.deepEqual(await retries.getByRole("cell").allTextContents(), [
+    "6",
+    "15",
+    "324",
+  ]);
+  await retries.scrollIntoViewIfNeeded();
+  if (shots)
+    await page.screenshot({
+      path: shots + "-live-" + label("ja", "en") + ".png",
+    });
+  const parent = label("参照先の行", "Referenced row");
+  const second = rows.getByRole("button", { name: parent }).nth(1);
+  await second.press("Enter");
+  const dialog = page.getByRole("dialog", { name: parent });
+  await dialog.getByRole("cell", { name: "pending" }).waitFor();
+  await dialog
+    .getByRole("button", {
+      name: label("子行に戻る", "Back to child row"),
+    })
+    .click();
+  await dialog.waitFor({ state: "hidden" });
+  assert(await second.evaluate((el) => el === document.activeElement));
+  await transpose.press("Enter");
+  await rows.getByRole("columnheader", { name: "retries" }).waitFor();
+  assert.equal(await value.inputValue(), "live");
+  await tables.selectOption({ label: tableName });
+  await rows.getByRole("cell", { name: "100", exact: true }).waitFor();
+  const filter = preview.getByText(label("行を絞り込む", "Filter rows"), {
+    exact: true,
+  });
+  if (!(await columns.isVisible())) await filter.press("Enter");
 }
 
 async function checkPendingFilter(
@@ -247,6 +370,17 @@ test("SQLite の静止コピーで先頭100行より後も列値で絞り込み�
           id INTEGER PRIMARY KEY, "品""名" TEXT COLLATE NOCASE, state REFERENCES states
         );
         CREATE INDEX "orders\nby_product" ON "注文""履歴"(+"品""名" COLLATE BINARY);
+        CREATE TABLE settings (
+          id INTEGER PRIMARY KEY, batch TEXT, state REFERENCES states,
+          ${Array.from({ length: 20 }, (_, i) => "option" + i + " INTEGER DEFAULT 0").join(", ")},
+          retries INTEGER
+        );
+        WITH RECURSIVE nums(n) AS (
+          VALUES(1) UNION ALL SELECT n + 1 FROM nums WHERE n < 110
+        )
+        INSERT INTO settings(id, batch, state, retries)
+          SELECT n, CASE WHEN n IN (2, 5, 108) THEN 'live' ELSE 'archive' END,
+            CASE WHEN n = 5 THEN 'pending' ELSE 'done' END, n * 3 FROM nums;
         CREATE TABLE "型の照合" (id INTEGER PRIMARY KEY, value);
         INSERT INTO "型の照合" VALUES
           (1, 9223372036854775807), (2, 9223372036854775806),
@@ -319,6 +453,7 @@ test("SQLite の静止コピーで先頭100行より後も列値で絞り込み�
           name: label("絞り込む", "Apply filter"),
           exact: true,
         });
+        await checkTransposedRows(page, preview, label);
         await columns.selectOption({ label: columnName });
         await value.fill(wanted);
         await apply.press("Enter");
