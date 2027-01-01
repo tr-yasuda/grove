@@ -80,6 +80,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useYamlRename } from "./useYamlRename.tsx";
+import { registerYamlAliasCompletion } from "./yamlAliasProvider.ts";
 import { YamlAnchorAction } from "./YamlAnchorAction.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
@@ -177,6 +178,19 @@ import {
   type EditorLineBookmarkActions,
 } from "./useEditorLineBookmarks.ts";
 import "./fileEditor.css";
+
+const xmlFileActions = [
+  { mode: "attributes", terms: "XML 属性を編集 Edit XML attributes" },
+  {
+    mode: "child",
+    terms: "XML の子要素を追加 タグ Add XML child element subtag",
+  },
+  {
+    mode: "wrap",
+    terms: "XML 要素を囲む 親 タグ 内容 Wrap XML element contents",
+  },
+  { mode: "unwrap", terms: "XML タグを外す 内容を残す Unwrap XML tag" },
+] as const;
 
 const DRAFT_DEBOUNCE_MS = 180;
 const MAX_EDITOR_CURSORS = 10_000;
@@ -1301,6 +1315,20 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    if (
+      !pane ||
+      !model ||
+      !editable ||
+      waitingForDraft ||
+      busy ||
+      !/\.ya?ml$/i.test(path)
+    )
+      return;
+    return registerYamlAliasCompletion(pane, model);
+  }, [path, props.session, editable, waitingForDraft, busy]);
   const generatedXPath = useGeneratedXPath(
     props.session,
     path,
@@ -2112,35 +2140,19 @@ export function FileEditor(props: FileEditorProps) {
                       {yamlRename.action}
                     </FileAction>
                   )}
-                  {lang === "xml" && (
-                    <>
-                      {(["attributes", "child", "wrap"] as const).map(
-                        (mode) => (
-                          <FileAction
-                            key={mode}
-                            terms={
-                              mode === "attributes"
-                                ? "XML 属性を編集 Edit XML attributes"
-                                : mode === "wrap"
-                                  ? "XML 要素を囲む 親 タグ 内容 Wrap XML element contents"
-                                  : "XML の子要素を追加 タグ Add XML child element subtag"
-                            }
-                          >
-                            <XmlRefactoring
-                              key={JSON.stringify([props.session, path])}
-                              mode={mode}
-                              path={path}
-                              available={
-                                !busy && !mixedOrCr && !waitingForDraft
-                              }
-                              diskText={after}
-                              editorRef={editing}
-                            />
-                          </FileAction>
-                        ),
-                      )}
-                    </>
-                  )}
+                  {lang === "xml" &&
+                    xmlFileActions.map(({ mode, terms }) => (
+                      <FileAction key={mode} terms={terms}>
+                        <XmlRefactoring
+                          key={JSON.stringify([props.session, path])}
+                          mode={mode}
+                          path={path}
+                          available={!busy && !mixedOrCr && !waitingForDraft}
+                          diskText={after}
+                          editorRef={editing}
+                        />
+                      </FileAction>
+                    ))}
                   <FileAction terms="スクラッチで計算 Calculate with scratch">
                     <FileScratchCalculation
                       key={JSON.stringify([props.session, path])}

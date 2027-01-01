@@ -8,14 +8,12 @@ import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { applyEditorEdits, editsProduceText } from "./applyEditorEdits.ts";
 import { EditPreview } from "./EditPreview.tsx";
+import { XmlUnwrapForm, XmlUnwrapSummary } from "./XmlUnwrapForm.tsx";
 import { XmlElementForm } from "./XmlElementForm.tsx";
 import { XmlAttributeForm } from "./XmlAttributeForm.tsx";
 import { editorAction, editorError } from "./editorStyles.ts";
 import {
   MAX_XML_EDIT_SOURCE_CHARS,
-  type XmlAttributeEdit,
-  type XmlChildEdit,
-  type XmlWrapEdit,
   type XmlEditFailure,
   type XmlEditRequest,
   type XmlEditResult,
@@ -43,7 +41,7 @@ type Form = {
   target: SelectionTarget;
   options: XmlEditTarget;
   pending?: boolean;
-  error?: XmlEditFailure;
+  error?: string;
 };
 type View =
   | { kind: "loading" }
@@ -80,6 +78,14 @@ function errorMessage(error: ViewError) {
     editLimit: tr(
       "一度に変更できる箇所は 512 件までです。対象を絞ってください。",
       "Up to 512 edits can be applied at once. Narrow the scope.",
+    ),
+    unwrapRoot: tr(
+      "ルート要素は外せません。内側のタグにカーソルを置いてください。",
+      "The root element must stay. Place the caret on a tag inside it.",
+    ),
+    unwrapContext: tr(
+      "名前空間や xml:lang・xml:space・xml:base が内容に影響するため外せません。対象を絞るか、宣言を残して手動で編集してください。",
+      "Removing the tag could change a namespace, xml:lang, xml:space or xml:base. Narrow the scope or edit manually and preserve the declarations.",
     ),
     wrapName: tr(
       "囲む要素名を確認してください。接頭辞は挿入先で宣言済みのものを使います。",
@@ -139,6 +145,11 @@ const xmlActions = {
     previewTitle: tr("子要素の追加を確認", "Preview child elements"),
     sourceId: "grove.xmlChild",
   },
+  unwrap: {
+    title: tr("XML タグを外す", "Unwrap XML tag"),
+    previewTitle: tr("タグを外した結果を確認", "Preview unwrapped XML"),
+    sourceId: "grove.xmlUnwrap",
+  },
   wrap: {
     title: tr("XML 要素を囲む", "Wrap XML element"),
     previewTitle: tr("XML の囲みを確認", "Preview XML wrapping"),
@@ -153,7 +164,7 @@ export function XmlRefactoring({
   diskText,
   editorRef,
 }: {
-  mode: "attributes" | "child" | "wrap";
+  mode: keyof typeof xmlActions;
   path: string;
   available: boolean;
   diskText: string;
@@ -205,7 +216,7 @@ export function XmlRefactoring({
     target: SelectionTarget,
     proposal?: {
       form: Form;
-      edit: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit;
+      edit: NonNullable<XmlEditRequest["edit"]>;
     },
   ) {
     const form = proposal?.form;
@@ -244,7 +255,21 @@ export function XmlRefactoring({
         result.kind !== "timeout" &&
         result.kind !== "unavailable"
       ) {
-        setView({ ...form, pending: false, error: result.kind });
+        const reason =
+          result.kind === "output" && mode === "unwrap"
+            ? tr(
+                "タグを外すと正しい XML になりません。対象を絞るか、前後の文字を確認してください。",
+                "Removing these tags would make the XML invalid. Narrow the scope or check the surrounding text.",
+              )
+            : errorMessage(result.kind);
+        const error =
+          "line" in result
+            ? tr(
+                `${result.line} 行目　${reason}`,
+                `Line ${result.line}: ${reason}`,
+              )
+            : reason;
+        setView({ ...form, pending: false, error });
       } else {
         setView({ kind: "error", error: result.kind });
       }
@@ -260,6 +285,7 @@ export function XmlRefactoring({
       const request: XmlEditRequest = {
         source: target.source,
         cursor: target.cursor,
+        ...(mode === "unwrap" && !proposal ? { inspectUnwrap: true } : {}),
         edit: proposal?.edit,
       };
       worker.postMessage(request);
@@ -335,14 +361,21 @@ export function XmlRefactoring({
     const props = {
       options: form.options,
       pending: form.pending,
-      error: form.error && errorMessage(form.error),
+      error: form.error,
       clearError: () => setView({ ...form, error: undefined }),
-      preview: (edit: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit) => {
+      preview: (edit: NonNullable<XmlEditRequest["edit"]>) => {
         if (stillCurrent(form.target)) run(form.target, { form, edit });
         else setView({ kind: "error", error: "changed" });
       },
       close,
     };
+    if (mode === "unwrap")
+      return (
+        <XmlUnwrapForm
+          {...props}
+          line={form.target.selection.positionLineNumber}
+        />
+      );
     return mode === "attributes" ? (
       <XmlAttributeForm {...props} />
     ) : (
@@ -351,7 +384,9 @@ export function XmlRefactoring({
   }
   const count =
     view?.kind === "preview"
-      ? (view.preview.wrappedCount ?? view.preview.edits.length)
+      ? (view.preview.unwrap?.count ??
+        view.preview.wrappedCount ??
+        view.preview.edits.length)
       : 0;
   return (
     <>
@@ -386,6 +421,9 @@ export function XmlRefactoring({
               `${count} ${count === 1 ? "element" : "elements"} to edit`,
             )}
           </p>
+          {view.preview.unwrap && (
+            <XmlUnwrapSummary summary={view.preview.unwrap} />
+          )}
           {mode === "child" && !!view.preview.skippedExisting && (
             <p className="mt-1 text-xs">
               {tr(

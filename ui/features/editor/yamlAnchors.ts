@@ -1,4 +1,8 @@
-import { Composer, CST, Parser } from "yaml";
+import { Composer, Parser } from "yaml";
+import {
+  MAX_YAML_ANCHOR_AND_ALIAS_TOKENS,
+  readYamlSymbols,
+} from "./yamlSymbols.ts";
 
 export type YamlOccurrence = {
   name: string;
@@ -16,10 +20,6 @@ export type YamlAnchorIndex =
     }
   | { kind: "limit" };
 
-// Cap the worker response. A partial index could mark an anchor unused
-// even though its aliases occur after the cutoff.
-const MAX_YAML_ANCHOR_AND_ALIAS_TOKENS = 10_000;
-
 export function readYamlAnchors(text: string): YamlAnchorIndex {
   const tokens = [...new Parser().parse(text)];
   const documentTokens = tokens.filter((token) => token.type === "document");
@@ -27,7 +27,7 @@ export function readYamlAnchors(text: string): YamlAnchorIndex {
   const unresolved: YamlOccurrence[] = [];
   const invalidDocuments: number[] = [];
   let document = 0;
-  let symbolCount = 0;
+  let remainingSymbols = MAX_YAML_ANCHOR_AND_ALIAS_TOKENS;
   // 重複キーは既存の構文診断で報告する。ここでも検査すると大きなマップの全キーを二重ループで比較してしまう。
   const documents = new Composer({
     prettyErrors: false,
@@ -41,24 +41,13 @@ export function readYamlAnchors(text: string): YamlAnchorIndex {
     }
     const cstDocument = documentTokens[document - 1];
     if (!cstDocument) continue;
-    const symbols: (CST.SourceToken | CST.FlowScalar)[] = [];
-    CST.visit(cstDocument, ({ start, key, sep, value }) => {
-      for (const token of [...start, key, ...(sep ?? []), value]) {
-        if (token?.type !== "anchor" && token?.type !== "alias") continue;
-        if (++symbolCount > MAX_YAML_ANCHOR_AND_ALIAS_TOKENS)
-          return CST.visit.BREAK;
-        symbols.push(token);
-      }
-    });
-    if (symbolCount > MAX_YAML_ANCHOR_AND_ALIAS_TOKENS)
-      return { kind: "limit" };
+    // A partial index could mark an anchor unused even though its aliases occur after the cutoff.
+    const symbols = readYamlSymbols(cstDocument, remainingSymbols);
+    if (!symbols) return { kind: "limit" };
+    remainingSymbols -= symbols.length;
 
-    // A mapping item's value properties may be visited before its nested key.
-    // Resolve in source order so a later definition cannot capture that key's aliases.
     const precedingAnchors = new Map<string, YamlAnchor>();
-    for (const token of symbols.sort(
-      (left, right) => left.offset - right.offset,
-    )) {
+    for (const token of symbols) {
       const name = token.source.slice(1);
       const occurrence = {
         name,

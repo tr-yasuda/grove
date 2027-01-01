@@ -81,7 +81,7 @@ afterEach(() => {
 
 function open(
   sourceText = source,
-  mode: "attributes" | "child" | "wrap" = "attributes",
+  mode: "attributes" | "child" | "wrap" | "unwrap" = "attributes",
 ) {
   const model = editor.createModel(sourceText, "xml");
   const host = document.createElement("div");
@@ -424,4 +424,74 @@ it("隣接する同名要素を個別に囲むときは挿入箇所ではなく�
   );
   await model.undo();
   expect(model.getValue()).toBe(text);
+});
+
+it("タグを外す範囲を初期の1件からファイル全体に広げ、消える属性と空要素を適用前に確認できる", async () => {
+  const original = "<i>\n  <i id='a'>x<i/></i><i>y</i></i>";
+  const { model } = open(original, "unwrap");
+  fireEvent.click(screen.getByRole("button", { name: "XML タグを外す" }));
+  worker().respond();
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", { name: /この要素/ }).checked,
+  ).toBe(true);
+  expect(screen.getByRole("radio", { name: /同名の兄弟.*2/ })).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("radio", { name: /ファイル内の同名要素.*3/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "プレビュー" }));
+  worker().respond();
+  const apply = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  expect(screen.getByText(/変更する要素 3 件/)).toBeTruthy();
+  expect(screen.getByText(/削除する属性・名前空間宣言 1 件/)).toBeTruthy();
+  expect(screen.getByText(/空の要素 1 件/)).toBeTruthy();
+  expect(screen.getByText(/ルート要素は残します/)).toBeTruthy();
+  expect(model.getValue()).toBe(original);
+  fireEvent.click(apply);
+  expect(model.getValue()).toBe("<i>\n  xy</i>");
+  await model.undo();
+  expect(model.getValue()).toBe(original);
+});
+
+it("継承される設定が消える行を示し、範囲を狭めると安全なタグだけを外せる", async () => {
+  const source = "<r>\n  <i>a</i>\n  <i xml:lang='ja'>b</i>\n</r>";
+  const { model } = open(source, "unwrap");
+  fireEvent.click(screen.getByRole("button", { name: "XML タグを外す" }));
+  worker().respond();
+  expect(screen.queryByRole("radio", { name: /ファイル内/ })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: /同名の兄弟/ }));
+  const submit = screen.getByRole("button", { name: "プレビュー" });
+  fireEvent.click(submit);
+  worker().respond();
+  expect(
+    within(screen.getByRole("dialog")).getByRole("alert").textContent,
+  ).toContain("3 行目");
+  expect(model.getValue()).toBe(source);
+  fireEvent.click(screen.getByRole("radio", { name: /この要素/ }));
+  expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
+  fireEvent.click(submit);
+  worker().respond();
+  const apply = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  expect(screen.queryByText(/削除する属性/)).toBeNull();
+  fireEvent.click(apply);
+  expect(model.getValue()).toBe("<r>\n  a\n  <i xml:lang='ja'>b</i>\n</r>");
+});
+
+it("タグをまとめて外すと禁則文字列になる場合は、変更せず範囲を狭めるよう案内する", () => {
+  const before = "<r>\n  ]<w/>]<w/>></r>";
+  const { model } = open(before, "unwrap");
+  fireEvent.click(screen.getByRole("button", { name: "XML タグを外す" }));
+  worker().respond();
+  fireEvent.click(screen.getByRole("radio", { name: /同名の兄弟/ }));
+  fireEvent.click(screen.getByRole("button", { name: "プレビュー" }));
+  worker().respond();
+  expect(
+    within(screen.getByRole("dialog")).getByRole("alert").textContent,
+  ).toContain("対象を絞る");
+  expect(model.getValue()).toBe(before);
 });

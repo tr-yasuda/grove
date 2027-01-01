@@ -23,10 +23,16 @@ export type XmlWrapEdit = {
   contents: boolean;
 };
 
+export type XmlUnwrapEdit = {
+  operation: "unwrap";
+  scope: "single" | "siblings" | "file";
+};
+
 export type XmlEditRequest = {
   source: string;
   cursor: number;
-  edit?: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit;
+  inspectUnwrap?: boolean;
+  edit?: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit | XmlUnwrapEdit;
 };
 
 export type XmlEditTarget = {
@@ -35,6 +41,7 @@ export type XmlEditTarget = {
   attributes: { name: string; value: string }[];
   hasSiblings: boolean;
   isRoot?: boolean;
+  unwrap?: { siblings: number; file: number; rootExcluded: boolean };
 };
 
 export type TextEdit = { from: number; to: number; text: string };
@@ -44,6 +51,12 @@ export type XmlEditPreview = {
   edits: TextEdit[];
   skippedExisting?: number;
   wrappedCount?: number;
+  unwrap?: {
+    count: number;
+    attributes: number;
+    empty: number;
+    rootExcluded: boolean;
+  };
 };
 
 export type XmlEditFailure =
@@ -59,6 +72,8 @@ export type XmlEditFailure =
   | "childName"
   | "wrapName"
   | "wrapNamespace"
+  | "unwrapRoot"
+  | "unwrapContext"
   | "emptyContents"
   | "childExists"
   | "noChange";
@@ -66,4 +81,5 @@ export type XmlEditFailure =
 export type XmlEditResult =
   | XmlEditTarget
   | XmlEditPreview
-  | { kind: XmlEditFailure };
+  | { kind: "unwrapContext"; line: number }
+  | { kind: Exclude<XmlEditFailure, "unwrapContext"> };
