@@ -3,10 +3,10 @@ import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { editorError } from "./editorStyles.ts";
 import {
-  MAX_XML_ATTRIBUTE_VALUE_CHARS,
+  MAX_XML_EDIT_VALUE_CHARS,
   type XmlAttributeEdit,
-  type XmlAttributeTarget,
-} from "./xmlAttributeRequest.ts";
+  type XmlEditTarget,
+} from "./xmlEditRequest.ts";
 
 const fieldClass =
   "min-w-0 w-full rounded border border-grove-line bg-[#121514] px-2 py-1 font-mono text-[#d7dfdb]";
@@ -31,7 +31,7 @@ export function XmlAttributeForm({
   preview,
   close,
 }: {
-  options: XmlAttributeTarget;
+  options: XmlEditTarget;
   pending?: boolean;
   error?: string;
   clearError: () => void;
@@ -173,8 +173,8 @@ export function XmlAttributeForm({
               onKeyDown={preventCompositionSubmit}
               maxLength={
                 escapedValue
-                  ? 2 * MAX_XML_ATTRIBUTE_VALUE_CHARS
-                  : MAX_XML_ATTRIBUTE_VALUE_CHARS
+                  ? 2 * MAX_XML_EDIT_VALUE_CHARS
+                  : MAX_XML_EDIT_VALUE_CHARS
               }
               value={edit.value}
               onChange={(event) =>

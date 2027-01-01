@@ -135,7 +135,7 @@ import {
 import { XPathPanel } from "./XPathPanel.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
 import { GitLineAuthors, gitLineAuthorsTitle } from "./GitLineAuthors.tsx";
-import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
+import { XmlRefactoring } from "./XmlRefactoring.tsx";
 import { SurroundStatements } from "./SurroundStatements.tsx";
 import { supportsShfmt, useFileFormatting } from "./FileFormatting.tsx";
 import { NodeRunLaunch } from "../nodeRun/NodeRunLaunch.tsx";
@@ -2047,15 +2047,27 @@ export function FileEditor(props: FileEditorProps) {
                     </FileAction>
                   )}
                   {lang === "xml" && (
-                    <FileAction terms="XML 属性を編集 Edit XML attributes">
-                      <XmlAttributeRefactoring
-                        key={JSON.stringify([props.session, path])}
-                        path={path}
-                        available={!busy && !mixedOrCr && !waitingForDraft}
-                        diskText={after}
-                        editorRef={editing}
-                      />
-                    </FileAction>
+                    <>
+                      {(["attributes", "child"] as const).map((mode) => (
+                        <FileAction
+                          key={mode}
+                          terms={
+                            mode === "attributes"
+                              ? "XML 属性を編集 Edit XML attributes"
+                              : "XML の子要素を追加 タグ Add XML child element subtag"
+                          }
+                        >
+                          <XmlRefactoring
+                            key={JSON.stringify([props.session, path])}
+                            mode={mode}
+                            path={path}
+                            available={!busy && !mixedOrCr && !waitingForDraft}
+                            diskText={after}
+                            editorRef={editing}
+                          />
+                        </FileAction>
+                      ))}
+                    </>
                   )}
                   <FileAction terms="スクラッチで計算 Calculate with scratch">
                     <FileScratchCalculation

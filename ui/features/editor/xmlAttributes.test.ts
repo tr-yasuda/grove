@@ -1,17 +1,17 @@
 import { expect, it } from "vitest";
-import { analyzeXmlAttributes } from "./xmlAttributes.ts";
+import { analyzeXmlEdit } from "./xmlEditPlan.ts";
 
 it("カーソルの要素だけを開き、既存の引用符と UTF-16 の位置を保って値を変える", () => {
   const source =
     "\uFEFF<r>\r\n  🐿<item value = 'old'/><item value=\"old\"/>\r\n</r>";
-  expect(analyzeXmlAttributes({ source, cursor: 15 })).toEqual({
+  expect(analyzeXmlEdit({ source, cursor: 15 })).toEqual({
     kind: "target",
     element: "item",
     attributes: [{ name: "value", value: "old" }],
     hasSiblings: true,
   });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 15,
       edit: {
@@ -41,7 +41,7 @@ it("兄弟の要素と属性を名前空間 URI で照合し、実体参照を�
 </root>`;
   const cursor = source.indexOf("<item");
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor,
       edit: {
@@ -73,7 +73,7 @@ it("同名の兄弟で属性が欠ける箇所だけに追加し、別 URI に�
   <item />
 </r>`;
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "add", name: "p:state", value: '"&', siblings: true },
@@ -94,7 +94,7 @@ it("既定名前空間の要素でも無修飾属性は名前空間なしで追�
     '<section xmlns="urn:doc"><item p:key="old" xmlns:p="urn:keys"/></section>';
   const cursor = source.indexOf("<item") + 3;
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor,
       edit: { operation: "add", name: "key", value: "new", siblings: false },
@@ -105,7 +105,7 @@ it("既定名前空間の要素でも無修飾属性は名前空間なしで追�
       '<section xmlns="urn:doc"><item p:key="old" xmlns:p="urn:keys" key="new"/></section>',
   });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor,
       edit: {
@@ -129,7 +129,7 @@ it("内容のカーソルから属性を削除し、コメント・CDATA・処�
 <item value="new"/>
 </r>`;
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("here"),
       edit: { operation: "remove", name: "value", value: "", siblings: true },
@@ -147,33 +147,33 @@ it("内容のカーソルから属性を削除し、コメント・CDATA・処�
     source.indexOf("<!--") + 6,
     source.indexOf("<![CDATA[") + 10,
   ])
-    expect(analyzeXmlAttributes({ source, cursor })).toEqual({
+    expect(analyzeXmlEdit({ source, cursor })).toEqual({
       kind: "cursor",
     });
 });
 
 it("DTD は実体を展開する前に拒否し、コメントに現れる同じ文字列は許す", () => {
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source: '<!-- <!DOCTYPE r> --><r a="1"/>',
       cursor: 23,
     }),
   ).toMatchObject({ kind: "target" });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source:
         '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e "secret">]><r a="&e;"/>',
       cursor: 54,
     }),
   ).toEqual({ kind: "doctype" });
-  expect(
-    analyzeXmlAttributes({ source: '<r a="1"><x></r>', cursor: 4 }),
-  ).toEqual({ kind: "syntax" });
+  expect(analyzeXmlEdit({ source: '<r a="1"><x></r>', cursor: 4 })).toEqual({
+    kind: "syntax",
+  });
 });
 
 it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集しない", () => {
   const source = '<r xmlns:p="urn:attr" empty=""/>';
-  expect(analyzeXmlAttributes({ source, cursor: 1 })).toEqual({
+  expect(analyzeXmlEdit({ source, cursor: 1 })).toEqual({
     kind: "target",
     element: "r",
     attributes: [{ name: "empty", value: "" }],
@@ -181,7 +181,7 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
   });
   for (const name of ["xmlns", "xmlns:p", "unknown:new", "bad name", "a:b:c"]) {
     expect(
-      analyzeXmlAttributes({
+      analyzeXmlEdit({
         source,
         cursor: 1,
         edit: { operation: "add", name, value: "", siblings: false },
@@ -189,7 +189,7 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
     ).toEqual({ kind: "name" });
   }
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 1,
       edit: {
@@ -201,14 +201,14 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
     }),
   ).toEqual({ kind: "output" });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 1,
       edit: { operation: "change", name: "empty", value: "", siblings: false },
     }),
   ).toEqual({ kind: "noChange" });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 1,
       edit: {
@@ -220,7 +220,7 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
     }),
   ).toEqual({ kind: "name" });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 1,
       edit: {
@@ -234,12 +234,12 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
 });
 
 it("一括変更の件数、入力する値と本文の長さを制限する", () => {
-  expect(
-    analyzeXmlAttributes({ source: " ".repeat(262_145), cursor: 0 }),
-  ).toEqual({ kind: "sourceLimit" });
+  expect(analyzeXmlEdit({ source: " ".repeat(262_145), cursor: 0 })).toEqual({
+    kind: "sourceLimit",
+  });
   const source = `<r>${'<item state="open"/>'.repeat(513)}</r>`;
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 4,
       edit: {
@@ -251,7 +251,7 @@ it("一括変更の件数、入力する値と本文の長さを制限する", (
     }),
   ).toEqual({ kind: "editLimit" });
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source: "<r/>",
       cursor: 1,
       edit: {
@@ -264,7 +264,7 @@ it("一括変更の件数、入力する値と本文の長さを制限する", (
   ).toEqual({ kind: "valueLimit" });
   const long = `<r>${'<item a=""/>'.repeat(50)}</r>`;
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source: long,
       cursor: 4,
       edit: {
@@ -281,7 +281,7 @@ it("兄弟で接頭辞が上書きされても同じ URI を指す別の有効�
   const source =
     '<r xmlns:p="urn:x" xmlns:q="urn:x"><item/><item xmlns:p="urn:y"/></r>';
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "add", name: "p:k", value: "next", siblings: true },
@@ -305,7 +305,7 @@ it.each([
   '<r a="1" a="2"/>',
   '<r a="&unknown;"/>',
 ])("無効な入力 %s では対象を作らない", (source) => {
-  expect(analyzeXmlAttributes({ source, cursor: 1 })).toEqual({
+  expect(analyzeXmlEdit({ source, cursor: 1 })).toEqual({
     kind: "syntax",
   });
 });
@@ -314,7 +314,7 @@ it("別 URI に上書きされた接頭辞を飛ばし、必要な宣言がな�
   const source =
     '<r xmlns:q="urn:x"><item xmlns:p="urn:x"/><item xmlns:p="urn:y" xmlns:q="urn:y"/></r>';
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "add", name: "p:k", value: "", siblings: true },
@@ -330,7 +330,7 @@ it("XML 1.1 で正規化後の旧値が異なる兄弟の編集を止める", ()
   const source =
     '<?xml version="1.1"?><r><item a="x&#133;y"/><item a="x\u0085y"/></r>';
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "remove", name: "a", value: "", siblings: true },
@@ -341,7 +341,7 @@ it("XML 1.1 で正規化後の旧値が異なる兄弟の編集を止める", ()
 it("先頭以外の U+FEFF を属性値の一部として扱い、空白が複数ある属性を変える", () => {
   const source = '<r><item\n   a="data\uFEFF"/><item a="data"/></r>';
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "change", name: "a", value: "", siblings: true },
@@ -354,48 +354,49 @@ it("先頭以外の U+FEFF を属性値の一部として扱い、空白が複�
 
 it("コメントの開始では対象を選ばず、コメントの直後と閉じタグではその要素を選ぶ", () => {
   const source = "<root><item><!-- note --></item></root>";
+  expect(analyzeXmlEdit({ source, cursor: source.indexOf("<!--") })).toEqual({
+    kind: "cursor",
+  });
   expect(
-    analyzeXmlAttributes({ source, cursor: source.indexOf("<!--") }),
-  ).toEqual({ kind: "cursor" });
-  expect(
-    analyzeXmlAttributes({ source, cursor: source.indexOf("</item") }),
+    analyzeXmlEdit({ source, cursor: source.indexOf("</item") }),
   ).toMatchObject({ kind: "target", element: "item" });
   expect(
-    analyzeXmlAttributes({ source, cursor: source.indexOf("</root") }),
+    analyzeXmlEdit({ source, cursor: source.indexOf("</root") }),
   ).toMatchObject({ kind: "target", element: "root" });
-  expect(analyzeXmlAttributes({ source, cursor: source.length })).toEqual({
+  expect(analyzeXmlEdit({ source, cursor: source.length })).toEqual({
     kind: "cursor",
   });
 });
 
 it("BOM と XML 空白がある 1.1 宣言を拒否し、CDATA に書いた宣言の例は許す", () => {
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source: "\uFEFF<?xml  version \t= \t'1.1'?>\n<r/>",
       cursor: 30,
     }),
   ).toEqual({ kind: "version" });
   const source = '<r><note><![CDATA[<?xml version="1.1"?>]]></note><item/></r>';
   expect(
-    analyzeXmlAttributes({ source, cursor: source.indexOf("<item") }),
+    analyzeXmlEdit({ source, cursor: source.indexOf("<item") }),
   ).toMatchObject({ kind: "target", element: "item" });
 });
 
 it("元の入力と変更後の本文、変更対象数が上限に一致する場合も処理する", () => {
   const source = '<r a="x">' + "a".repeat(262_144 - 14) + "</r>";
   expect(source.length).toBe(262_143);
+  expect(analyzeXmlEdit({ source: source + "\n", cursor: 1 })).toMatchObject({
+    kind: "target",
+    element: "r",
+  });
   expect(
-    analyzeXmlAttributes({ source: source + "\n", cursor: 1 }),
-  ).toMatchObject({ kind: "target", element: "r" });
-  expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: 1,
       edit: { operation: "change", name: "a", value: "xy", siblings: false },
     }),
   ).toMatchObject({ kind: "preview", edits: [{ from: 6, to: 7, text: "xy" }] });
   const siblings = `<r>${'<item state="open"/>'.repeat(512)}</r>`;
-  const result = analyzeXmlAttributes({
+  const result = analyzeXmlEdit({
     source: siblings,
     cursor: 4,
     edit: { operation: "remove", name: "state", value: "", siblings: true },
@@ -411,7 +412,7 @@ it("一つ目の編集で一時的に上限を超えても、全変更後の本�
   const source = opening + content + "</r>";
   const expected =
     '<r><item a="&amp;&amp;"/><item a="&amp;&amp;"/>' + content + "</r>";
-  const result = analyzeXmlAttributes({
+  const result = analyzeXmlEdit({
     source,
     cursor: 4,
     edit: { operation: "change", name: "a", value: "&&", siblings: true },
@@ -423,7 +424,7 @@ it("先頭に BOM が2個ある不正な文書を XML 1.1 の検査から漏ら�
   const source =
     '\uFEFF\uFEFF<?xml version="1.1"?><r><item a="x&#133;y"/><item a="x\u0085y"/></r>';
   expect(
-    analyzeXmlAttributes({
+    analyzeXmlEdit({
       source,
       cursor: source.indexOf("<item"),
       edit: { operation: "remove", name: "a", value: "", siblings: true },

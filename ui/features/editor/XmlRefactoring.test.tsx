@@ -11,20 +11,17 @@ import {
 import { editor, Selection } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
-import { XmlAttributeRefactoring } from "./XmlAttributeRefactoring.tsx";
-import type {
-  XmlAttributeRequest,
-  XmlAttributeResult,
-} from "./xmlAttributeRequest.ts";
-import { analyzeXmlAttributes } from "./xmlAttributes.ts";
+import { XmlRefactoring } from "./XmlRefactoring.tsx";
+import type { XmlEditRequest, XmlEditResult } from "./xmlEditRequest.ts";
+import { analyzeXmlEdit } from "./xmlEditPlan.ts";
 
 const workers: MockWorker[] = [];
 
 class MockWorker {
-  onmessage?: (event: MessageEvent<XmlAttributeResult>) => void;
+  onmessage?: (event: MessageEvent<XmlEditResult>) => void;
   onerror?: () => void;
   onmessageerror?: () => void;
-  postMessage = vi.fn<(request: XmlAttributeRequest) => void>();
+  postMessage = vi.fn<(request: XmlEditRequest) => void>();
   terminate = vi.fn();
 
   constructor() {
@@ -36,13 +33,13 @@ class MockWorker {
     if (!request) throw Error("XML の解析要求がありません。");
     act(() =>
       this.onmessage?.(
-        new MessageEvent("message", { data: analyzeXmlAttributes(request) }),
+        new MessageEvent("message", { data: analyzeXmlEdit(request) }),
       ),
     );
   }
 }
 
-vi.mock("./xmlAttributes.worker.ts?worker", () => ({
+vi.mock("./xmlEdit.worker.ts?worker", () => ({
   default: class {
     constructor() {
       return new MockWorker();
@@ -82,7 +79,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(sourceText = source) {
+function open(
+  sourceText = source,
+  mode: "attributes" | "child" = "attributes",
+) {
   const model = editor.createModel(sourceText, "xml");
   const host = document.createElement("div");
   document.body.append(host);
@@ -90,7 +90,8 @@ function open(sourceText = source) {
   const editorRef = { current: pane };
   pane.setSelection(new Selection(2, 4, 2, 4));
   const renderView = (diskText = sourceText, available = true) => (
-    <XmlAttributeRefactoring
+    <XmlRefactoring
+      mode={mode}
       path="catalog.xml"
       available={available}
       diskText={diskText}
@@ -331,4 +332,67 @@ it("ファイルを開いた時点で BOM が2個あると、本文の解析を�
     "XML として解析できません",
   );
   expect(workers).toHaveLength(0);
+});
+
+it("子要素を追加する前に対象を確認し、適用するまで本文を変えない", async () => {
+  const { model } = open(source, "child");
+  const title = "XML の子要素を追加";
+  fireEvent.click(screen.getByRole("button", { name: title }));
+  worker().respond();
+  const form = within(screen.getByRole("dialog", { name: title }));
+  fireEvent.change(form.getByRole("textbox", { name: "子要素名" }), {
+    target: { value: "price" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "プレビュー" }));
+  worker().respond();
+  const changes = await screen.findByRole("dialog", {
+    name: "子要素の追加を確認",
+  });
+  expect(model.getValue()).toBe(source);
+  const apply = within(changes).getByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  fireEvent.click(apply);
+  expect(model.getValue()).toBe(source.replace("/>", "><price/></item>"));
+});
+
+it("同名の子を除外した数を示し、プレビュー後に本文が変わると追加しない", async () => {
+  const draft = "<root>\n  <item><price/></item>\n  <item/>\n</root>";
+  const { model } = open(draft, "child");
+  const title = "XML の子要素を追加";
+  fireEvent.click(screen.getByRole("button", { name: title }));
+  worker().respond();
+  const form = within(screen.getByRole("dialog", { name: title }));
+  const name = form.getByRole("textbox", { name: "子要素名" });
+  const submit = form.getByRole("button", { name: "プレビュー" });
+  fireEvent.change(name, { target: { value: "unbound:price" } });
+  fireEvent.click(submit);
+  worker().respond();
+  expect(form.getByRole("alert").textContent).toContain("接頭辞");
+  fireEvent.change(name, { target: { value: "price" } });
+  fireEvent.click(submit);
+  worker().respond();
+  expect(form.getByRole("alert").textContent).toContain("同名の子要素");
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "同じ親の同名要素にも適用" }),
+  );
+  fireEvent.click(submit);
+  worker().respond();
+  const preview = within(
+    await screen.findByRole("dialog", { name: "子要素の追加を確認" }),
+  );
+  expect(
+    preview.getByText("同名の子要素があるため除外した要素 1 件"),
+  ).toBeTruthy();
+  const apply = preview.getByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  model.setValue(draft + "\n");
+  fireEvent.click(apply);
+  expect(screen.getByRole("dialog", { name: title }).textContent).toContain(
+    "閉じてからやり直",
+  );
+  expect(model.getValue()).toBe(draft + "\n");
 });
