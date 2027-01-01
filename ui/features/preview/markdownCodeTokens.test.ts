@@ -279,7 +279,12 @@ test("本文に続いて PHP の開始タグがあれば本文を PHP として�
     spans.filter((s) => text.slice(s.from, s.to) === "echo").map((s) => s.from),
   ).toEqual([text.lastIndexOf("echo")]);
 });
-test.each(["It's", "https://example.com"])(
+test.each([
+  "It's",
+  "https://example.com",
+  "It's ready.\n",
+  "We're ready.\n\nHere:",
+])(
   "開始タグの前に引用符や URL を含む本文があっても PHP に切り替える %s",
   async (prefix) => {
     const text = `${prefix} <?php echo 123; ?>`;
@@ -300,6 +305,8 @@ test.each(["It's", "https://example.com"])(
 test.each([
   ['echo "It\'s <?php echo 123; ?>";', "string"],
   ["b'before <?php echo 123; ?>';", "string"],
+  ["echo 'before\n<?php echo 123; ?>';", "string"],
+  ['echo "before\n<?php echo 123; ?>";', "string"],
   ["echo'before <?php echo 123; ?>';", "string"],
   ["yield from'before <?php echo 123; ?>';", "string"],
   ["// https://example.com <?php echo 123; ?>\necho 42;", "comment"],

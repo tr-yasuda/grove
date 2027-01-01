@@ -13,7 +13,7 @@ const sample =
   '// 入力を確認\nconst title = "<b>例😀</b>";  \nconst count = 42;\n';
 const htmlJson =
   '<script type="application/json">{/* 注記\n  "hidden": 31\n*/ "visible": 56}</script>\n';
-const phpProse = "It's <?php echo 96; ?>\n";
+const phpProse = "It's ready.\n<?php echo 96; ?>\n";
 const phpAttribute =
   'Hello <a href="<?php echo "value"; echo 87; ?>">link</a>\n';
 const original =

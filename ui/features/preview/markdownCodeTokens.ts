@@ -241,9 +241,27 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
   if (!text.includes("<?")) return fragment;
 
   const mixed = editor.tokenize(text, previewPhp);
+  let proseContinues = false;
   for (const [line, html] of mixed.entries()) {
     const php = fragment[line];
     const source = lines[line];
+    if (!source) continue;
+    const proseFromPriorLine = proseContinues;
+    function proseQuote(index: number): boolean {
+      if (!index) return proseFromPriorLine;
+      const preceding = php[index - 1];
+      const offset = php[index].offset;
+      // PHP では b'...' も文字列になる。
+      return (
+        preceding.type === "identifier.php" &&
+        /^'\p{L}/u.test(source.slice(offset)) &&
+        !/^b$/i.test(source.slice(preceding.offset, offset)) &&
+        !php.slice(0, index).some(({ type }) => type === "keyword.php")
+      );
+    }
+    // Monaco は行をまたぐ文字列を次の行ではオフセット 0 から返す。
+    const last = php.at(-1);
+    proseContinues = last?.type === "string.php" && proseQuote(php.length - 1);
     let index = 0;
     for (const [tag, token] of html.entries()) {
       if (
@@ -272,14 +290,7 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
         )
           return mixed;
 
-        const preceding = php[index - 1];
-        // PHP では b'...' も文字列になる。
-        const apostropheInWord =
-          preceding?.type === "identifier.php" &&
-          /^'\p{L}/u.test(source.slice(offset)) &&
-          !/^b$/i.test(source.slice(preceding.offset, offset)) &&
-          !php.slice(0, index).some(({ type }) => type === "keyword.php");
-        if (!apostropheInWord) continue;
+        if (!proseQuote(index)) continue;
       }
       return mixed;
     }
