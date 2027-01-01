@@ -1,3 +1,4 @@
+import { symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import {
@@ -359,31 +360,35 @@ test("本文の上限を超えてもバイト列の長さの差を確認でき�
 });
 
 test.for([
-  { limit: "件数", entryCount: 4098, prefix: "" },
-  { limit: "パス総量", entryCount: 2200, prefix: "a".repeat(240) },
+  { limit: "件数", entries: 4096, prefix: "", remainder: 0 },
+  { limit: "パス総量", entries: 2148, prefix: "a".repeat(240), remainder: 176 },
 ])(
-  "走査の$limit上限で未確認のファイルを片側のみと判定しない",
-  async ({ entryCount, prefix }, { onTestFinished }) => {
+  "走査の上限（$limit）ちょうどを受理し、1超えると未確認のファイルを片側のみと判定しない",
+  async ({ entries, prefix, remainder }, { onTestFinished }) => {
     const { left, right } = await fixture(onTestFinished);
-    for (let offset = 0; offset < entryCount; offset += 64) {
-      await Promise.all(
-        Array.from({ length: Math.min(64, entryCount - offset) }, (_, index) =>
-          writeFile(
-            join(left, prefix + (offset + index).toString().padStart(4, "0")),
-            "",
-          ),
-        ),
-      );
+    function entry(index: number) {
+      return join(left, prefix + index.toString().padStart(4, "0"));
     }
+    await writeFile(entry(0), "");
+    await writeFile(entry(1), "");
+    for (let index = 2; index < entries; index++)
+      symlinkSync("missing", entry(index));
+    // 244 バイト × 2,148 件と残りの 176 バイトで 512 KiB になる。
+    if (remainder) symlinkSync("missing", join(left, "z".repeat(remainder)));
     await writeFile(join(right, "unmatched"), "右側のファイル");
-    const { result } = await scanFolders(
-      left,
-      right,
-      "size",
-      new AbortController().signal,
+    const accepted = entries + (remainder ? 1 : 0);
+    const scan = () =>
+      scanFolders(left, right, "size", new AbortController().signal);
+    const full = await scan();
+    expect(full.result.rows.some((row) => row.reason === "limit")).toBe(false);
+    expect(full.result.rows).toHaveLength(accepted + 1);
+    expect(full.result.rows).toContainEqual(
+      expect.objectContaining({ path: "unmatched", status: "right" }),
     );
+    symlinkSync("missing", join(left, "x"));
+    const { result } = await scan();
     expect(result.incomplete).toBe(true);
-    expect(result.rows.length).toBeLessThan(entryCount + 1);
+    expect(result.rows).toHaveLength(accepted + 1);
     expect(result.rows).toContainEqual(
       expect.objectContaining({
         path: "unmatched",
