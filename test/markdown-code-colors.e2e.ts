@@ -13,6 +13,7 @@ const sample =
   '// 入力を確認\nconst title = "<b>例😀</b>";  \nconst count = 42;\n';
 const htmlJson =
   '<script type="application/json">{/* 注記\n  "hidden": 31\n*/ "visible": 56}</script>\n';
+const css = ".box { margin: 12px; color: #fff; }\n";
 const phpProse = "It's ready.\n<?php echo 96; ?>\n";
 const phpAttribute =
   'Hello <a href="<?php echo "value"; echo 87; ?>">link</a>\n';
@@ -25,6 +26,8 @@ const original =
   phpProse +
   "~~~\n\n~~~php\n" +
   phpAttribute +
+  "~~~\n\n~~~css\n" +
+  css +
   "~~~\n";
 const screenshots = process.env.GROVE_CODE_COLOR_SCREENSHOTS;
 
@@ -127,6 +130,11 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
               (range) => range.startContainer.textContent?.includes("echo 87"),
             ),
           );
+          await page.waitForFunction(() =>
+            [...(CSS.highlights.get("grove-code-number") ?? [])].some((range) =>
+              range.startContainer.textContent?.includes("margin: 12px"),
+            ),
+          );
           assert.deepEqual(await code.allTextContents(), [
             sample,
             "print(123)\n",
@@ -135,6 +143,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
             'echo "<?php";\n',
             phpProse,
             phpAttribute,
+            css,
           ]);
           const ranges = await page.evaluate(() => {
             const result: string[] = [];
@@ -158,6 +167,9 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
             'string "value"',
             "number 87",
             "number 96",
+            "number 12",
+            "number px",
+            "number #fff",
             "number 42",
             'comment   "hidden": 31',
             "number 56",

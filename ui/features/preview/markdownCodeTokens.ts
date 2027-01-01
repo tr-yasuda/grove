@@ -76,6 +76,8 @@ export function codeLanguage(info: string): string | undefined {
 }
 
 function codeColor(type: string): CodeColor | undefined {
+  if (/^attribute\.value\.(number|unit|hex)(?:\.|$)/.test(type))
+    return "number";
   const category = type.split(".", 1)[0];
   switch (category) {
     case "comment":

@@ -381,3 +381,23 @@ test.each(['"', "'"])(
     ]);
   },
 );
+
+test.each(["css", "less", "scss", "postcss"])(
+  "%s の宣言で数値を属性名から区別する",
+  async (language) => {
+    const text = ".box { margin: 12px; opacity: 0.75; color: #fff; }";
+    const spans = await codeSpans(
+      text,
+      language,
+      100,
+      new AbortController().signal,
+    );
+    const colorAt = (offset: number) =>
+      spans.find((span) => span.from <= offset && offset < span.to)?.color;
+    for (const value of ["12px", "0.75", "#fff"]) {
+      for (let i = 0; i < value.length; i++)
+        expect(colorAt(text.indexOf(value) + i)).toBe("number");
+    }
+    expect(colorAt(text.indexOf("margin"))).not.toBe("number");
+  },
+);
