@@ -123,10 +123,10 @@ export async function readBytes(cwd: string, path: string, maxBytes?: number) {
   return readCheckedBytes(target);
 }
 
-export async function readCheckedBytes({
-  file,
-  stat,
-}: Awaited<ReturnType<typeof checked>>) {
+export async function readCheckedBytes(
+  { file, stat }: Awaited<ReturnType<typeof checked>>,
+  options?: { verifyEnd: boolean },
+) {
   const fd = await openForRead(file);
   const changed = () =>
     Error("ファイルが読み込み中に変更されました。開き直してください。");
@@ -136,6 +136,12 @@ export async function readCheckedBytes({
   try {
     await verify();
     const bytes = await readExactBytes(fd, stat.size, changed);
+    // 作業ツリー外の仮想ファイルは stat.size がゼロでも内容を返すことがある。
+    if (
+      options?.verifyEnd &&
+      (await fd.read(Buffer.alloc(1), 0, 1, stat.size)).bytesRead !== 0
+    )
+      throw changed();
     await verify();
     return bytes;
   } finally {

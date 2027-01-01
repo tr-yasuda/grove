@@ -27,6 +27,7 @@ for (const journey of [
   "binary-comparison-native.ts",
   "java-run-native.ts",
   "cli-open-native.ts",
+  "cli-compare-native.ts",
   "flyway-migrations-native.ts",
   "prompt-delivery-native.ts",
   "kubernetes-pods-native.ts",

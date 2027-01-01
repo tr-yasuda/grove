@@ -179,6 +179,12 @@ export function useWorkspace(independentDialogOpen = false) {
     useRecentFiles(id);
   const [modal, showModal] = useState(""),
     [error, reportError] = useState("");
+  const [desktopComparison, setDesktopComparison] =
+    useState<readonly { path: string; text: string }[]>();
+  const comparisonOpen = useRef(false);
+  const [awaitingStartupCommand, setAwaitingStartupCommand] = useState(
+    !!window.grove.onDesktopOpen,
+  );
   const [desktopOpenNotice, setDesktopOpenNotice] = useState("");
   const composingTarget = useRef<HTMLElement | undefined>(undefined);
   useEffect(() => {
@@ -352,16 +358,20 @@ export function useWorkspace(independentDialogOpen = false) {
     };
   }, []);
   const promptForSession = useEffectEvent(() => {
-    if (!independentDialogOpen) showModal((open) => open || "New session");
+    if (!independentDialogOpen && !comparisonOpen.current)
+      showModal((open) => open || "New session");
   });
+  useEffect(() => {
+    if (loadedSessions?.length === 0 && !awaitingStartupCommand)
+      promptForSession();
+  }, [loadedSessions, awaitingStartupCommand]);
   // sessionVersion tracks coalesced IPC notifications.
   useEffect(() => {
     let live = true;
     void call("list").then((rows) => {
       if (live) {
         setSessions(rows);
-        if (!rows.length) promptForSession();
-        else if (!rows.some((session) => session.id === id))
+        if (rows.length && !rows.some((session) => session.id === id))
           selectSession(rows[0].id);
       }
     });
@@ -959,17 +969,27 @@ export function useWorkspace(independentDialogOpen = false) {
   async function takeDesktopOpen(signal: AbortSignal) {
     const request = pendingLocation.current;
     const target = await call("takeDesktopOpen");
-    if (!target || signal.aborted) return false;
+    if (signal.aborted) return false;
+    if (!target) {
+      setAwaitingStartupCommand(false);
+      return false;
+    }
     setDesktopOpenNotice("");
     let interrupted: string | undefined;
     if (request !== pendingLocation.current) {
       interrupted = desktopOpenErrors.cancelled;
-    } else if (target.kind === "location") {
+    } else if (target.kind === "location" || target.kind === "comparison") {
       interrupted = desktopOpenPauseReason(
-        !!modal || independentDialogOpen,
+        !!modal || independentDialogOpen || comparisonOpen.current,
         composingTarget.current,
       );
-      if (!interrupted) {
+      if (target.kind === "comparison") {
+        if (!interrupted) {
+          comparisonOpen.current = true;
+          setAwaitingStartupCommand(false);
+          setDesktopComparison(target.files);
+        }
+      } else if (!interrupted) {
         await openWorktreeLocation(
           target.location,
           undefined,
@@ -981,6 +1001,13 @@ export function useWorkspace(independentDialogOpen = false) {
           },
         );
       }
+    } else if (target.kind === "comparison-unavailable") {
+      setDesktopOpenNotice(
+        tr(
+          "比較するファイルを読み込めません。リンクではない 8 MiB 以下の UTF-8 テキストを指定し、もう一度実行してください。",
+          "Cannot read the comparison files. Use regular UTF-8 text files up to 8 MiB each without links and try again.",
+        ),
+      );
     } else {
       setDesktopOpenNotice(
         target.kind === "queue-full"
@@ -1002,9 +1029,10 @@ export function useWorkspace(independentDialogOpen = false) {
     }
     return true;
   }
-  useDesktopOpen(loadedSessions !== undefined, takeDesktopOpen, () =>
-    setDesktopOpenNotice(desktopOpenErrors.unreadable),
-  );
+  useDesktopOpen(loadedSessions !== undefined, takeDesktopOpen, () => {
+    setAwaitingStartupCommand(false);
+    setDesktopOpenNotice(desktopOpenErrors.unreadable);
+  });
   function openMarkdownLink(
     path: string,
     findLine: MarkdownLinkLocation["findMarkdownLine"],
@@ -1220,6 +1248,12 @@ export function useWorkspace(independentDialogOpen = false) {
     showModal,
     error,
     reportError,
+    desktopComparison,
+    closeDesktopComparison: () => {
+      pendingLocation.current++;
+      comparisonOpen.current = false;
+      setDesktopComparison(undefined);
+    },
     desktopOpenNotice,
     clearDesktopOpenNotice: () => setDesktopOpenNotice(""),
     archive,

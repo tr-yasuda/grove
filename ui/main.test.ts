@@ -80,7 +80,9 @@ afterEach(async () => {
 
 async function start(
   invoke: Window["grove"]["invoke"],
-  events: Partial<Pick<Window["grove"], "on" | "reloadRenderer">> = {},
+  events: Partial<
+    Pick<Window["grove"], "on" | "reloadRenderer" | "onDesktopOpen">
+  > = {},
 ) {
   window.grove = { invoke, on: () => () => {}, ...events };
   const user = userEvent.setup();
@@ -382,6 +384,59 @@ it("空のセッション一覧を再取得しても比較中の入力を保持�
     keptDialog.getByRole("textbox", { name: "左のテキスト" }),
   ).toHaveProperty("value", before);
   expect(screen.queryByRole("dialog", { name: "新規セッション" })).toBeNull();
+});
+
+it("端末から空の比較を開くときは新規セッションより優先し、後の要求で入力を上書きしない", async () => {
+  let notify = () => {};
+  const queue: unknown[] = [{ kind: "comparison", files: [] }];
+  const invoke = sessionService([], async (method) => {
+    if (method === "takeDesktopOpen") return queue.shift();
+    if (method === "discardDesktopOpen") return;
+    throw Error(method);
+  });
+  const user = await start(invoke, {
+    onDesktopOpen: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+  });
+  const comparison = await screen.findByRole("dialog", {
+    name: "テキストを比較",
+  });
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const left = within(comparison).getByRole("textbox", {
+    name: "左のテキスト",
+  });
+  await user.type(left, "未確定の草稿");
+  queue.push({ kind: "comparison", files: [] });
+  act(() => notify());
+  await within(comparison).findByText(/端末で同じコマンドを実行/);
+  expect(left).toHaveProperty("value", "未確定の草稿");
+  expect(left.isConnected).toBe(true);
+});
+
+it("端末からの比較がなければ登録前の新規セッション画面を開く", async () => {
+  await start(
+    sessionService([], async () => undefined),
+    { onDesktopOpen: () => () => {} },
+  );
+  expect(
+    await screen.findByRole("dialog", { name: "新規セッション" }),
+  ).toBeDefined();
+});
+
+it("端末の比較要求でファイルを読めないときは入力条件を示す", async () => {
+  const queue = [{ kind: "comparison-unavailable" }];
+  await start(
+    sessionService([], async () => queue.shift()),
+    { onDesktopOpen: () => () => {} },
+  );
+  expect(
+    await within(
+      await screen.findByRole("dialog", { name: "新規セッション" }),
+    ).findByText(/比較.*8 MiB/),
+  ).toBeDefined();
+  expect(screen.queryByRole("dialog", { name: "ファイルを比較" })).toBeNull();
 });
 
 it("作業先が必要なコマンドではセッションを選び直せる案内が出る", async () => {
@@ -1626,4 +1681,41 @@ it("Spring プロジェクトの初期コミットを作ってセッションの
     "value",
     "/projects/demo",
   );
+});
+
+it("起動時に読めない要求の次の比較が届くまで新規セッションを開かない", async () => {
+  const next = deferred<unknown>();
+  const queue: unknown[] = [{ kind: "comparison-unavailable" }, next.promise];
+  await start(
+    sessionService([], async (method) =>
+      method === "takeDesktopOpen" ? queue.shift() : undefined,
+    ),
+    { onDesktopOpen: () => () => {} },
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => next.resolve({ kind: "comparison", files: [] }));
+  expect(screen.getByRole("dialog", { name: "テキストを比較" })).toBeDefined();
+});
+
+it("比較を閉じた後に届いた端末の応答で比較を開き直さない", async () => {
+  const next = deferred<unknown>();
+  const queue: unknown[] = [{ kind: "comparison", files: [] }, next.promise];
+  const user = await start(
+    sessionService([], async (method) =>
+      method === "takeDesktopOpen" ? queue.shift() : undefined,
+    ),
+    { onDesktopOpen: () => () => {} },
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  const dialog = screen.getByRole("dialog", { name: "テキストを比較" });
+  await user.click(
+    within(dialog).getByRole("button", { name: "比較を閉じる" }),
+  );
+  expect(dialog.isConnected).toBe(false);
+  await act(async () => next.resolve({ kind: "comparison", files: [] }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.getAllByText(/画面または編集状態が変わったため/).length,
+  ).toBeGreaterThan(0);
 });

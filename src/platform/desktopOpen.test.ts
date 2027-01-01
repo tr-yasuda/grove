@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   DesktopOpenQueue,
-  parseDesktopOpen,
+  parseDesktopCommand,
   resolveDesktopOpen,
 } from "./desktopOpen.ts";
 
@@ -36,16 +36,16 @@ beforeEach(async () => {
 afterEach(async () => rm(directory, { recursive: true, force: true }));
 
 it("Electron の起動形式を区別し、CLI を呼び出したディレクトリでファイルを指定する", () => {
-  expect(parseDesktopOpen(["grove"], false, firstTree)).toBeUndefined();
+  expect(parseDesktopCommand(["grove"], false, firstTree)).toBeUndefined();
   expect(
-    parseDesktopOpen(
+    parseDesktopCommand(
       ["electron", "--inspect=0", "/opt/app", "--ozone-platform=x11"],
       true,
       firstTree,
     ),
   ).toBeUndefined();
   expect(
-    parseDesktopOpen(
+    parseDesktopCommand(
       [
         "electron",
         "/opt/app",
@@ -59,28 +59,18 @@ it("Electron の起動形式を区別し、CLI を呼び出したディレクト
       true,
       firstTree,
     ),
-  ).toEqual({
-    file: join(firstTree, fileName),
-    line: 7,
-    column: 1,
-  });
+  ).toEqual({ open: { file: join(firstTree, fileName), line: 7, column: 1 } });
   expect(
-    parseDesktopOpen(
+    parseDesktopCommand(
       ["grove", "open", "--column", "8", join(secondTree, fileName)],
       false,
       firstTree,
     ),
-  ).toEqual({
-    file: join(secondTree, fileName),
-    line: 1,
-    column: 8,
-  });
+  ).toEqual({ open: { file: join(secondTree, fileName), line: 1, column: 8 } });
   expect(
-    parseDesktopOpen(["grove", "open", "--", "-file.ts"], false, firstTree),
+    parseDesktopCommand(["grove", "open", "--", "-file.ts"], false, firstTree),
   ).toEqual({
-    file: join(firstTree, "-file.ts"),
-    line: 1,
-    column: 1,
+    open: { file: join(firstTree, "-file.ts"), line: 1, column: 1 },
   });
 });
 
@@ -97,9 +87,9 @@ it.each([
   ["x\0.ts"],
   ["語".repeat(1600)],
 ])("端末の不正な引数を受け付けない %#", (...args) => {
-  expect(() =>
-    parseDesktopOpen(["grove", "open", ...args], false, firstTree),
-  ).toThrow(/Usage: grove open|Unknown option/);
+  expect(
+    parseDesktopCommand(["grove", "open", ...args], false, firstTree),
+  ).toEqual({ usage: expect.stringContaining("Usage: grove open") });
 });
 
 it("同名ファイルの有無にかかわらず一意に一致した作業ツリーを返す", async () => {
@@ -203,6 +193,95 @@ it("棄却は受信済みの要求と上限超過だけを消し、その後に�
   expect(await queue.take(sessions)).toEqual({
     kind: "location",
     location: { session: "first", path: fileName, line: 18, column: 3 },
+  });
+  expect(await queue.take(sessions)).toBeUndefined();
+});
+
+it("3パスの比較でも待機中のパスの合計を64 KiB以下に制限する", async () => {
+  const queue = new DesktopOpenQueue();
+  const file = join(firstTree, "a".repeat(4_000));
+  const paths = [file, file, file];
+  for (let count = 0; count < 6; count++) {
+    expect(queue.acceptComparison({ paths })).toBe(true);
+  }
+  const sessions = () => [];
+  expect(await queue.take(sessions)).toEqual({
+    kind: "comparison-unavailable",
+  });
+  expect(queue.acceptComparison({ paths })).toBe(true);
+  for (let count = 0; count < 5; count++) {
+    expect(await queue.take(sessions)).toEqual({
+      kind: "comparison-unavailable",
+    });
+  }
+  expect(await queue.take(sessions)).toEqual({ kind: "queue-full" });
+  expect(await queue.take(sessions)).toBeUndefined();
+});
+
+it("Electron の開発用起動から3つの比較パスを呼び出した順に受け取る", () => {
+  const third = join(secondTree, fileName);
+  expect(
+    parseDesktopCommand(
+      [
+        "electron",
+        "/opt/app",
+        "--user-data-dir=/tmp/profile",
+        "compare",
+        "--",
+        fileName,
+        "-left.txt",
+        third,
+      ],
+      true,
+      firstTree,
+    ),
+  ).toEqual({
+    compare: {
+      paths: [join(firstTree, fileName), join(firstTree, "-left.txt"), third],
+    },
+  });
+});
+
+it.each([
+  ["a"],
+  ["a", "b", "c", "d"],
+  ["a", ""],
+  ["a", "b\0"],
+  ["a", "語".repeat(1600)],
+  ["a", "--unknown"],
+])("比較の不正な引数を受け付けない %#", (...args) => {
+  expect(
+    parseDesktopCommand(["grove", "compare", ...args], false, firstTree),
+  ).toEqual({
+    usage: expect.stringContaining("Usage: grove compare"),
+  });
+});
+
+it("比較要求は受信時にも検証し、読めないファイルが一つでもあれば部分結果を返さない", async () => {
+  const queue = new DesktopOpenQueue();
+  const a = join(firstTree, fileName);
+  const b = join(secondTree, fileName);
+  const c = join(directory, "3番目.txt");
+  expect(queue.acceptComparison({ paths: [a, "./相対パス"] })).toBe(false);
+  expect(
+    queue.acceptComparison({ paths: [a, b], text: "信頼しない本文" }),
+  ).toBe(false);
+  expect(queue.acceptComparison({ paths: [a] })).toBe(false);
+  expect(queue.acceptComparison({ paths: [a, b, c] })).toBe(true);
+
+  const sessions = () => [];
+  expect(await queue.take(sessions)).toEqual({
+    kind: "comparison-unavailable",
+  });
+  await writeFile(c, "3番目の本文");
+  expect(queue.acceptComparison({ paths: [c, a, b] })).toBe(true);
+  expect(await queue.take(sessions)).toEqual({
+    kind: "comparison",
+    files: [
+      { path: c, text: "3番目の本文" },
+      { path: a, text: "const sample = 1;" },
+      { path: b, text: "const sample = 1;" },
+    ],
   });
   expect(await queue.take(sessions)).toBeUndefined();
 });

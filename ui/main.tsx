@@ -33,6 +33,7 @@ import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import { BinaryComparison } from "./features/editor/BinaryComparison.tsx";
 import { TextComparison } from "./features/editor/TextComparison.tsx";
+import { CommandLineComparison } from "./features/editor/CommandLineComparison.tsx";
 import {
   activityPane,
   columns,
@@ -165,6 +166,8 @@ function App() {
     showModal,
     error,
     reportError,
+    desktopComparison,
+    closeDesktopComparison,
     desktopOpenNotice,
     clearDesktopOpenNotice,
     archive,
@@ -384,13 +387,13 @@ function App() {
   }
 
   useWorkspaceKeys({
-    modal: tool ?? modal,
+    modal: desktopComparison ? compareTextsCommand : (tool ?? modal),
     bindings,
     presetAliases,
     action,
     cycleSession,
     dismiss: () => {
-      if (tool) return;
+      if (tool || desktopComparison) return;
       closeModal();
       if (
         modal !== "Recent locations" &&
@@ -943,7 +946,16 @@ function App() {
           }}
         />
       )}
-      {!tool && modal && (
+      {desktopComparison &&
+        (desktopComparison.length === 0 ? (
+          <TextComparison onClose={closeDesktopComparison} />
+        ) : (
+          <CommandLineComparison
+            files={desktopComparison}
+            onClose={closeDesktopComparison}
+          />
+        ))}
+      {!tool && !desktopComparison && modal && (
         <Modal
           key={modal}
           title={modalTitle}

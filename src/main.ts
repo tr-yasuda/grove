@@ -2,35 +2,36 @@ import { app, dialog } from "electron";
 import { start } from "./desktop.ts";
 import {
   DesktopOpenQueue,
-  desktopOpenUsage,
-  parseDesktopOpen,
+  parseDesktopCommand,
 } from "./platform/desktopOpen.ts";
 
 async function launch() {
-  let request;
-  try {
-    request = parseDesktopOpen(
-      process.argv,
-      !!process.defaultApp,
-      process.cwd(),
-    );
-  } catch {
-    process.stderr.write(desktopOpenUsage + "\n");
+  const command = parseDesktopCommand(
+    process.argv,
+    !!process.defaultApp,
+    process.cwd(),
+  );
+  if (command && "usage" in command) {
+    process.stderr.write(command.usage + "\n");
     app.exit(2);
     return;
   }
 
-  if (!app.requestSingleInstanceLock(request ? { open: request } : undefined)) {
+  if (!app.requestSingleInstanceLock(command)) {
     app.exit(0);
     return;
   }
 
   const desktopOpen = new DesktopOpenQueue();
-  if (request) desktopOpen.accept(request);
+  function acceptCommand(data: unknown) {
+    if (!data || typeof data !== "object") return;
+    if ("open" in data) desktopOpen.accept(data.open);
+    else if ("compare" in data) desktopOpen.acceptComparison(data.compare);
+  }
+  acceptCommand(command);
   const primary: { window?: Awaited<ReturnType<typeof start>> } = {};
   app.on("second-instance", (_event, _argv, _cwd, data) => {
-    if (data && typeof data === "object" && "open" in data)
-      desktopOpen.accept(data.open);
+    acceptCommand(data);
     const { window } = primary;
     if (window && !window.isDestroyed()) {
       if (window.isMinimized()) window.restore();
