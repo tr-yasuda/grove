@@ -11,14 +11,14 @@ import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const path = "catalog.xml";
 const original =
-  "\uFEFF<catalog>\r\n  <item state='open'/>\r\n  <item state=\"open\"/>\r\n  <item state='closed'/>\r\n</catalog>\r\n";
+  "\uFEFF<catalog>\r\n  <item state='open'/>\r\n  <item state=\"open\"/>\r\n  <item state='closed'><price>old</price></item>\r\n</catalog>\r\n";
 const pending = "<!-- draft 🐿 -->\r\n";
 const changed =
   "\uFEFF" +
   pending +
-  "<catalog>\r\n  <item state='ready &amp; waiting'/>\r\n  <item state=\"ready &amp; waiting\"/>\r\n  <item state='closed'/>\r\n</catalog>\r\n";
+  "<catalog>\r\n  <item state='ready &amp; waiting'/>\r\n  <item state=\"ready &amp; waiting\"/>\r\n  <item state='closed'><price>old</price></item>\r\n</catalog>\r\n";
 
-test("未保存の XML で同じ値の兄弟だけに属性変更を適用し、一度の Undo で下書きに戻す", async () => {
+test("未保存の XML で兄弟の属性編集と子要素の追加をプレビューし、各操作を一度で元に戻す", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "grove-xml-attributes-"));
   process.env.ADE_WORKTREES = join(scratch, "trees");
   const repository = join(scratch, "repo");
@@ -67,7 +67,10 @@ test("未保存の XML で同じ値の兄弟だけに属性変更を適用し、
         await page.keyboard.press("ArrowRight");
         await page.keyboard.press("ArrowRight");
 
-        async function start() {
+        async function start(
+          name = label("XML 属性を編集", "Edit XML attributes"),
+          search = label("Edit XML attributes", "XML 属性を編集"),
+        ) {
           const actions = page.getByRole("button", {
             name: label("このファイルの操作", "Actions for this file"),
             exact: true,
@@ -78,10 +81,10 @@ test("未保存の XML で同じ値の兄弟だけに属性変更を適用し、
             .getByRole("searchbox", {
               name: label("ファイルの操作を検索", "Search file actions"),
             })
-            .fill(label("Edit XML attributes", "XML 属性を編集"));
+            .fill(search);
           await page
             .getByRole("button", {
-              name: label("XML 属性を編集", "Edit XML attributes"),
+              name,
               exact: true,
             })
             .press("Enter");
@@ -243,6 +246,85 @@ test("未保存の XML で同じ値の兄弟だけに属性変更を適用し、
         await page.keyboard.press("Control+z");
         await priority.waitFor({ state: "hidden" });
         assert.equal(await readFile(join(session.cwd, path), "utf8"), changed);
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.insertText("<!-- keep -->\r\n");
+        for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Home");
+        await page.keyboard.press("ArrowRight");
+        if (locale === "en")
+          await page.setViewportSize({ width: 390, height: 620 });
+        const childTitle = label("XML の子要素を追加", "Add XML child element");
+        await start(childTitle, label("subtag", "子要素"));
+        const child = page.getByRole("dialog", { name: childTitle });
+        await child
+          .getByRole("textbox", {
+            name: label("子要素名", "Child element name"),
+          })
+          .fill("price");
+        await child
+          .getByRole("textbox", {
+            name: label("子要素のテキスト", "Child element text"),
+          })
+          .fill("A & B");
+        await child
+          .getByRole("checkbox", {
+            name: label(
+              "同じ親の同名要素にも適用",
+              "Include same-name siblings",
+            ),
+          })
+          .check();
+        if (screenshots)
+          await page.screenshot({
+            path: screenshots + "-" + locale + "-child.png",
+          });
+        await child
+          .getByRole("button", { name: label("プレビュー", "Preview") })
+          .click();
+        const additions = page.getByRole("dialog", {
+          name: label("子要素の追加を確認", "Preview child elements"),
+        });
+        await additions
+          .getByText(
+            label(
+              "同名の子要素があるため除外した要素 1 件",
+              "Skipped because the child already exists: 1",
+            ),
+          )
+          .waitFor();
+        await additions.locator('[aria-busy="false"]').waitFor();
+        if (screenshots)
+          await page.screenshot({
+            path: screenshots + "-" + locale + "-additions.png",
+          });
+        await additions
+          .getByRole("button", { name: label("適用", "Apply"), exact: true })
+          .click();
+        const inserted = pane
+          .locator(".view-line")
+          .filter({ hasText: "A &amp; B" });
+        await inserted.first().waitFor();
+        assert.equal(await inserted.count(), 2);
+        await page.waitForFunction(
+          () => !!document.activeElement?.closest(".gc-file-host"),
+        );
+        await page.keyboard.press("Control+z");
+        await inserted.first().waitFor({ state: "hidden" });
+        await pane.locator(".view-line").filter({ hasText: "keep" }).waitFor();
+        assert.equal(await readFile(join(session.cwd, path), "utf8"), changed);
+        await page.keyboard.press("Control+y");
+        await inserted.first().waitFor();
+        await page.keyboard.press("Control+s");
+        await page
+          .getByText(label("保存済み", "Saved"), { exact: true })
+          .waitFor();
+        assert.equal(
+          await readFile(join(session.cwd, path), "utf8"),
+          "\uFEFF<!-- keep -->\r\n" +
+            changed
+              .slice(1)
+              .replaceAll("/>", "><price>A &amp; B</price></item>"),
+        );
         assert.equal(await readFile(join(repository, path), "utf8"), original);
         assert.deepEqual(errors, []);
         await page.close();

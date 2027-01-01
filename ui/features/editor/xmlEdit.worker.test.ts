@@ -1,17 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { XmlAttributeRequest } from "./xmlAttributeRequest.ts";
+import type { XmlEditRequest } from "./xmlEditRequest.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("未保存の XML 本文を受け取り、変更範囲とプレビュー本文を返す", async () => {
   const worker = {
     onmessage: undefined as
-      | ((event: MessageEvent<XmlAttributeRequest>) => void)
+      | ((event: MessageEvent<XmlEditRequest>) => void)
       | undefined,
     postMessage: vi.fn(),
   };
   vi.stubGlobal("self", worker);
-  await import("./xmlAttributes.worker.ts");
+  await import("./xmlEdit.worker.ts");
   worker.onmessage?.(
     new MessageEvent("message", {
       data: {

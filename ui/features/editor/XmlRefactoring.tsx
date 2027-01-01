@@ -8,21 +8,22 @@ import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { applyEditorEdits, editsProduceText } from "./applyEditorEdits.ts";
 import { EditPreview } from "./EditPreview.tsx";
+import { XmlChildForm } from "./XmlChildForm.tsx";
 import { XmlAttributeForm } from "./XmlAttributeForm.tsx";
 import { editorAction, editorError } from "./editorStyles.ts";
 import {
   MAX_XML_EDIT_SOURCE_CHARS,
   type XmlAttributeEdit,
-  type XmlAttributeFailure,
-  type XmlAttributeRequest,
-  type XmlAttributeResult,
-  type XmlAttributeTarget,
-  type XmlAttributePreview,
-} from "./xmlAttributeRequest.ts";
-import XmlAttributeWorker from "./xmlAttributes.worker.ts?worker";
+  type XmlChildEdit,
+  type XmlEditFailure,
+  type XmlEditRequest,
+  type XmlEditResult,
+  type XmlEditTarget,
+  type XmlEditPreview,
+} from "./xmlEditRequest.ts";
+import XmlEditWorker from "./xmlEdit.worker.ts?worker";
 
-const XML_ATTRIBUTE_TIMEOUT_MS = 2_000;
-const title = tr("XML 属性を編集", "Edit XML attributes");
+const XML_EDIT_TIMEOUT_MS = 2_000;
 
 type SelectionTarget = {
   pane: editor.IStandaloneCodeEditor;
@@ -34,20 +35,20 @@ type SelectionTarget = {
   cursor: number;
 };
 
-type ViewError = XmlAttributeFailure | "changed" | "timeout" | "unavailable";
-type WorkerResult = XmlAttributeResult | { kind: ViewError };
+type ViewError = XmlEditFailure | "changed" | "timeout" | "unavailable";
+type WorkerResult = XmlEditResult | { kind: ViewError };
 type Form = {
   kind: "form";
   target: SelectionTarget;
-  options: XmlAttributeTarget;
+  options: XmlEditTarget;
   pending?: boolean;
-  error?: XmlAttributeFailure;
+  error?: XmlEditFailure;
 };
 type View =
   | { kind: "loading" }
   | { kind: "error"; error: ViewError }
   | Form
-  | { kind: "preview"; target: SelectionTarget; preview: XmlAttributePreview };
+  | { kind: "preview"; target: SelectionTarget; preview: XmlEditPreview };
 
 function errorMessage(error: ViewError) {
   return {
@@ -79,6 +80,14 @@ function errorMessage(error: ViewError) {
       "一度に編集できる要素は 512 件までです。対象を絞ってください。",
       "Up to 512 elements can be edited at once. Narrow the scope.",
     ),
+    childName: tr(
+      "子要素名と名前空間の接頭辞を確認してください。",
+      "Check the child element name and namespace prefix.",
+    ),
+    childExists: tr(
+      "対象のすべての要素に同名の子要素があります。",
+      "All target elements already have this child.",
+    ),
     name: tr(
       "属性名と名前空間の接頭辞を確認してください。",
       "Check the attribute name and namespace prefix.",
@@ -106,17 +115,24 @@ function errorMessage(error: ViewError) {
   }[error];
 }
 
-export function XmlAttributeRefactoring({
+export function XmlRefactoring({
+  mode,
   path,
   available,
   diskText,
   editorRef,
 }: {
+  mode: "attributes" | "child";
   path: string;
   available: boolean;
   diskText: string;
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
 }) {
+  const child = mode === "child";
+  const title = child
+    ? tr("XML の子要素を追加", "Add XML child element")
+    : tr("XML 属性を編集", "Edit XML attributes");
+  const EditForm = child ? XmlChildForm : XmlAttributeForm;
   const [view, setView] = useState<View>();
   const cancelRequest = useRef<(() => void) | undefined>(undefined);
   const latest = useRef({ available, diskText });
@@ -160,21 +176,21 @@ export function XmlAttributeRefactoring({
 
   function run(
     target: SelectionTarget,
-    proposal?: { form: Form; edit: XmlAttributeEdit },
+    proposal?: { form: Form; edit: XmlAttributeEdit | XmlChildEdit },
   ) {
     const form = proposal?.form;
     cancelRequest.current?.();
     let worker: Worker;
     try {
-      worker = new XmlAttributeWorker();
+      worker = new XmlEditWorker();
     } catch {
       setView({ kind: "error", error: "unavailable" });
       return;
     }
-    const deadline = performance.now() + XML_ATTRIBUTE_TIMEOUT_MS;
+    const deadline = performance.now() + XML_EDIT_TIMEOUT_MS;
     const timer = setTimeout(
       () => finish({ kind: "timeout" }),
-      XML_ATTRIBUTE_TIMEOUT_MS,
+      XML_EDIT_TIMEOUT_MS,
     );
     function cancel() {
       cancelRequest.current = undefined;
@@ -204,15 +220,14 @@ export function XmlAttributeRefactoring({
       }
     }
     cancelRequest.current = cancel;
-    worker.onmessage = ({ data }: MessageEvent<XmlAttributeResult>) =>
-      finish(data);
+    worker.onmessage = ({ data }: MessageEvent<XmlEditResult>) => finish(data);
     worker.onmessageerror = worker.onerror = () =>
       finish({ kind: "unavailable" });
     setView(
       form ? { ...form, pending: true, error: undefined } : { kind: "loading" },
     );
     try {
-      const request: XmlAttributeRequest = {
+      const request: XmlEditRequest = {
         source: target.source,
         cursor: target.cursor,
         edit: proposal?.edit,
@@ -277,7 +292,12 @@ export function XmlAttributeRefactoring({
       }));
       if (
         editsProduceText(model, edits, preview.replacement) &&
-        applyEditorEdits(pane, model, "grove.xmlAttributes", edits)
+        applyEditorEdits(
+          pane,
+          model,
+          child ? "grove.xmlChild" : "grove.xmlAttributes",
+          edits,
+        )
       ) {
         close();
         return;
@@ -302,7 +322,11 @@ export function XmlAttributeRefactoring({
       </button>
       {view?.kind === "preview" ? (
         <EditPreview
-          title={tr("XML 属性の変更を確認", "Preview XML attribute edits")}
+          title={
+            child
+              ? tr("子要素の追加を確認", "Preview child elements")
+              : tr("XML 属性の変更を確認", "Preview XML attribute edits")
+          }
           beforeLabel={tr("適用前", "Before")}
           afterLabel={tr("適用後", "After")}
           path={path}
@@ -319,6 +343,14 @@ export function XmlAttributeRefactoring({
               `${view.preview.edits.length} ${view.preview.edits.length === 1 ? "element" : "elements"} to edit`,
             )}
           </p>
+          {child && !!view.preview.skippedExisting && (
+            <p className="mt-1 text-xs">
+              {tr(
+                `同名の子要素があるため除外した要素 ${view.preview.skippedExisting} 件`,
+                `Skipped because the child already exists: ${view.preview.skippedExisting}`,
+              )}
+            </p>
+          )}
         </EditPreview>
       ) : (
         view && (
@@ -334,12 +366,12 @@ export function XmlAttributeRefactoring({
                 </p>
               )}
               {view.kind === "form" && (
-                <XmlAttributeForm
+                <EditForm
                   options={view.options}
                   pending={view.pending}
                   error={view.error && errorMessage(view.error)}
                   clearError={() => setView({ ...view, error: undefined })}
-                  preview={(edit) => {
+                  preview={(edit: XmlAttributeEdit | XmlChildEdit) => {
                     if (stillCurrent(view.target))
                       run(view.target, { form: view, edit });
                     else setView({ kind: "error", error: "changed" });

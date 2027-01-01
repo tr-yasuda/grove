@@ -6,18 +6,20 @@ type AttributeRange = {
   quote: "'" | '"';
 };
 
-type StartTag = {
+export type XmlTagRange = {
   name: string;
   from: number;
   to: number;
+  closeFrom: number;
+  empty: boolean;
   insertAt: number;
   attributes: Map<string, AttributeRange>;
 };
 
-export function xmlAttributeRanges(source: string, cursor: number) {
-  const tags: StartTag[] = [];
-  const open: StartTag[] = [];
-  let target: StartTag | undefined;
+export function xmlTagRanges(source: string, cursor: number) {
+  const tags: XmlTagRange[] = [];
+  const open: XmlTagRange[] = [];
+  let target: XmlTagRange | undefined;
   let protectedCursor = false;
   const name = /<([^\t\r\n />=]+)/y;
   const attribute =
@@ -46,6 +48,7 @@ export function xmlAttributeRanges(source: string, cursor: number) {
       const to = source.indexOf(">", from + 2);
       const tag = open.pop();
       if (to === -1 || !tag) return "syntax";
+      tag.closeFrom = from;
       tag.to = offset = to + 1;
       continue;
     }
@@ -74,9 +77,18 @@ export function xmlAttributeRanges(source: string, cursor: number) {
     const close = delimiter.exec(source);
     if (!close) return "syntax";
     offset = delimiter.lastIndex;
-    const tag = { name: match[1], from, to: offset, insertAt, attributes };
+    const empty = close[1] === "/";
+    const tag = {
+      name: match[1],
+      from,
+      to: offset,
+      closeFrom: empty ? offset - 2 : offset,
+      empty,
+      insertAt,
+      attributes,
+    };
     tags.push(tag);
-    if (!close[1]) open.push(tag);
+    if (!empty) open.push(tag);
   }
   if (open.length) return "syntax";
   if (!protectedCursor) {
