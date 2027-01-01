@@ -17,29 +17,45 @@ describe("JSON Schema の解析", () => {
     ).toEqual(['"two"']);
   });
 
-  it("値の入力途中はスキーマ診断を保留して列挙値を補完する", async () => {
-    const text = '{"color": }';
-    const result = await analyzeJsonSchema({
-      path: "configs/project.json",
-      schemaPath: "schemas/rules.json",
-      text,
-      offset: text.indexOf("}"),
-      schema:
-        '{"required":["name"],"properties":{"color":{"enum":["red","blue"]}}}',
-    });
+  it.each(["0.1", "1e", '"0.10000000000000001"'])(
+    "原稿に %s があっても値の入力途中はスキーマ診断を保留して列挙値を補完する",
+    async (kind) => {
+      const text = `{"kind":${kind},"color": }`;
+      const result = await analyzeJsonSchema({
+        path: "configs/project.json",
+        schemaPath: "schemas/rules.json",
+        text,
+        offset: text.indexOf("}"),
+        schema:
+          '{"required":["name"],"properties":{"color":{"enum":["red","blue"]}}}',
+      });
 
-    expect(result.issue).toBe("syntax");
-    expect(result.diagnostics).toEqual([]);
-    const completion = result.completions.find(
-      ({ label }) => label === '"red"',
-    );
-    expect(completion).toBeDefined();
-    if (!completion) throw new Error("列挙値の候補がありません。");
-    expect(
-      text.slice(0, completion.start) +
-        completion.insertText +
-        text.slice(completion.end),
-    ).toBe('{"color": "red"}');
+      expect(result.issue).toBe("syntax");
+      expect(result.diagnostics).toEqual([]);
+      const completion = result.completions.find(
+        ({ label }) => label === '"red"',
+      );
+      expect(completion).toBeDefined();
+      if (!completion) throw new Error("列挙値の候補がありません。");
+      expect(
+        text.slice(0, completion.start) +
+          completion.insertText +
+          text.slice(completion.end),
+      ).toBe(`{"kind":${kind},"color": "red"}`);
+    },
+  );
+
+  it("値の入力途中でも原稿の数値が丸められる場合は補完を止める", async () => {
+    const text = '{"kind":0.10000000000000001,"choice": }';
+    await expect(
+      analyzeJsonSchema({
+        path: "configs/project.json",
+        schemaPath: "schemas/rules.json",
+        text,
+        offset: text.indexOf("}"),
+        schema: '{"properties":{"choice":{"enum":["red"]}}}',
+      }),
+    ).resolves.toEqual({ issue: "number", diagnostics: [], completions: [] });
   });
 
   it("作業先内の相対 $schema が選択と一致すると内部参照を使う", async () => {

@@ -171,6 +171,26 @@ try {
       await page.keyboard.press("Control+Shift+Home");
       await page.keyboard.press("Backspace");
       await page.keyboard.insertText(
+        '{"count":0.10000000000000001,\n"region": }',
+      );
+      await page
+        .getByText(
+          label(
+            "精度を保てない数値があるため検査できません。",
+            "Validation stopped because a number would lose precision.",
+          ),
+          { exact: true },
+        )
+        .waitFor();
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-number-" + locale + ".png",
+        });
+      await focus();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.press("Control+Shift+Home");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.insertText(
         '{"$schema":"deployment.schema.json",\n"re":"west"}',
       );
       await page.keyboard.press("Home");

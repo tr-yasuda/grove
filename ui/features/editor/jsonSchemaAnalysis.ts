@@ -4,12 +4,13 @@ import {
   InsertTextFormat,
   SchemaDraft,
   TextDocument,
+  type ASTNode,
   type JSONSchema,
 } from "vscode-json-languageservice";
 
 import { getLocation } from "jsonc-parser";
 import { isObject, prepareRuntimeSchema } from "./jsonSchemaDraft7.ts";
-import { readJsonDocument } from "./jsonPathDocument.ts";
+import { preservesNumber, readJsonDocument } from "./jsonPathDocument.ts";
 
 export type SchemaInput = {
   text: string;
@@ -95,6 +96,21 @@ function matchesInOrder(typed: string, filterText: string) {
   return true;
 }
 
+function hasUnrepresentableNumber(root: ASTNode, text: string): boolean {
+  const pendingNodes = [root];
+  for (let node = pendingNodes.pop(); node; node = pendingNodes.pop()) {
+    // 言語サービスは未完の数値リテラルを NaN のノードとして残す。
+    if (
+      node.type === "number" &&
+      !Number.isNaN(node.value) &&
+      !preservesNumber(text.slice(node.offset, node.offset + node.length))
+    )
+      return true;
+    for (const child of node.children ?? []) pendingNodes.push(child);
+  }
+  return false;
+}
+
 export async function analyzeJsonSchema(
   input: SchemaInput,
 ): Promise<SchemaResult> {
@@ -166,6 +182,13 @@ export async function analyzeJsonSchema(
     input.text,
   );
   const parsed = service.parseJSONDocument(document);
+  const syntaxIssue = "error" in source;
+  if (
+    syntaxIssue &&
+    parsed.root &&
+    hasUnrepresentableNumber(parsed.root, input.text)
+  )
+    return noSchemaResults("number");
   const schemaDeclarations =
     parsed.root?.type === "object"
       ? parsed.root.properties.filter(
@@ -199,7 +222,6 @@ export async function analyzeJsonSchema(
   });
 
   // 未完の本文では架空の必須項目違反を出さず、参照を解決できた場合だけ補完する。
-  const syntaxIssue = "error" in source;
   const target = syntaxIssue
     ? TextDocument.create(document.uri, "json", 1, "{}")
     : document;
