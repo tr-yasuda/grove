@@ -1714,7 +1714,7 @@ it("比較を閉じた後に届いた端末の応答で比較を開き直さな�
   );
   expect(dialog.isConnected).toBe(false);
   await act(async () => next.resolve({ kind: "comparison", files: [] }));
-  expect(screen.queryByRole("dialog", { name: "テキストを比較" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(
     screen.getAllByText(/画面または編集状態が変わったため/).length,
   ).toBeGreaterThan(0);

@@ -986,6 +986,7 @@ export function useWorkspace(independentDialogOpen = false) {
       if (target.kind === "comparison") {
         if (!interrupted) {
           comparisonOpen.current = true;
+          setAwaitingStartupCommand(false);
           setDesktopComparison(target.files);
         }
       } else if (!interrupted) {
