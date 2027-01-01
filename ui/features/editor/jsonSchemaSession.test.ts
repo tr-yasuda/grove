@@ -85,6 +85,7 @@ const response = {
   completions: [
     {
       label: "region",
+      filterText: '"region"',
       insertText: '"region": "east"',
       start: 1,
       end: 1,
@@ -109,6 +110,7 @@ it("同じファイル名でも別の作業先のモデルには候補を出さ�
   expect((await pending)?.suggestions).toMatchObject([
     {
       label: "region",
+      filterText: '"region"',
       insertText: '"region": "east"',
       range: { startColumn: 2, endColumn: 2 },
     },
@@ -146,4 +148,34 @@ it("起動失敗時に警告数を成功扱いせず、次の変更で再検査�
   workers[1].onmessage?.({ data: response });
   expect(update).toHaveBeenLastCalledWith(0);
   detach();
+});
+
+it("選択先を検査できた本文だけで組み込みの取得失敗を除き、解除で元に戻す", async () => {
+  const { model, detach } = start();
+  const other = editor.createModel("{}", "json");
+  const marker = {
+    startLineNumber: 1,
+    startColumn: 1,
+    endLineNumber: 1,
+    endColumn: 2,
+    severity: 4,
+    message: "unresolved",
+    code: "768",
+  };
+  const syntax = { ...marker, code: "514", message: "syntax" };
+  const codes = (target = model) =>
+    editor
+      .getModelMarkers({ owner: "json", resource: target.uri })
+      .map(({ code }) => code);
+  editor.setModelMarkers(model, "json", [marker, syntax]);
+  editor.setModelMarkers(other, "json", [marker]);
+  expect(codes()).toEqual(["768", "514"]);
+  workers[0].onmessage?.({ data: reply });
+  expect(codes()).toEqual(["514"]);
+  editor.setModelMarkers(model, "json", [marker]);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(codes()).toEqual([]);
+  expect(codes(other)).toEqual(["768"]);
+  detach();
+  expect(codes()).toEqual(["768"]);
 });

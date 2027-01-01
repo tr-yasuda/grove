@@ -31,6 +31,7 @@ export type SchemaResult = {
   diagnostics: { start: number; end: number; message: string }[];
   completions: {
     label: string;
+    filterText?: string;
     start: number;
     end: number;
     insertText: string;
@@ -81,6 +82,16 @@ function hasUnsafeSnippetVariable(insertText: string) {
     if (token === "$") return true;
   }
   return false;
+}
+
+function matchesInOrder(typed: string, filterText: string) {
+  let from = 0;
+  for (const character of typed) {
+    const match = filterText.indexOf(character, from);
+    if (match === -1) return false;
+    from = match + character.length;
+  }
+  return true;
 }
 
 export async function analyzeJsonSchema(
@@ -218,7 +229,10 @@ export async function analyzeJsonSchema(
           parsed,
         );
 
-  const completions: SchemaResult["completions"] = [];
+  const exactMatches: SchemaResult["completions"] = [];
+  const prefixMatches: SchemaResult["completions"] = [];
+  const fuzzyMatches: SchemaResult["completions"] = [];
+  const otherCandidates: SchemaResult["completions"] = [];
   for (const candidate of candidates?.items ?? []) {
     const edit = candidate.textEdit;
     const snippet = candidate.insertTextFormat === InsertTextFormat.Snippet;
@@ -230,14 +244,33 @@ export async function analyzeJsonSchema(
       continue;
 
     const range = "range" in edit ? edit.range : edit.replace;
-    completions.push({
+    const start = document.offsetAt(range.start);
+    // Monaco は置換範囲の先頭からカーソルまでを使うため、開き引用符も照合する。
+    const typed = input.text
+      .slice(start, input.offset)
+      .trimStart()
+      .toLowerCase();
+    const filter = (candidate.filterText ?? candidate.label).toLowerCase();
+    let group = otherCandidates;
+    if (
+      typed &&
+      (filter === typed || (typed.startsWith('"') && filter === typed + '"'))
+    ) {
+      group = exactMatches;
+    } else if (filter.startsWith(typed)) {
+      group = prefixMatches;
+    } else if (matchesInOrder(typed, filter)) {
+      group = fuzzyMatches;
+    }
+    if (group.length === MAX_COMPLETION_COUNT) continue;
+    group.push({
       label: candidate.label,
-      start: document.offsetAt(range.start),
+      filterText: candidate.filterText,
+      start,
       end: document.offsetAt(range.end),
       insertText: edit.newText,
       snippet,
     });
-    if (completions.length === MAX_COMPLETION_COUNT) break;
   }
 
   return {
@@ -249,6 +282,11 @@ export async function analyzeJsonSchema(
           end: document.offsetAt(range.end),
           message: typeof message === "string" ? message : message.value,
         })),
-    completions,
+    completions: [
+      ...exactMatches,
+      ...prefixMatches,
+      ...fuzzyMatches,
+      ...otherCandidates,
+    ].slice(0, MAX_COMPLETION_COUNT),
   };
 }

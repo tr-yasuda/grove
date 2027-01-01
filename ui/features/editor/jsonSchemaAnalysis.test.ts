@@ -255,6 +255,24 @@ it("外部の識別子と一致したら選択中のローカルファイルだ�
   expect(result.issue).toBeUndefined();
   expect(result.diagnostics).toHaveLength(1);
 });
+it("引用符のある入力途中のキーに対応する絞り込み文字列を返す", async () => {
+  const text = '{"re":"east"}';
+  const offset = text.indexOf('":');
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema: '{"properties":{"region":{"enum":["east","west"]}}}',
+    text,
+    offset,
+  });
+  const completion = result.completions.find(({ label }) => label === "region");
+  expect(completion).toMatchObject({
+    start: 1,
+    end: 5,
+    filterText: '"region"',
+  });
+  expect(text.slice(completion?.start, offset)).toBe('"re');
+});
+
 it("キー補完は100件で止め、カーソル位置で挿入できる", async () => {
   const properties = Object.fromEntries(
     Array.from({ length: 105 }, (_, i) => ["property" + i, { type: "string" }]),
@@ -270,6 +288,49 @@ it("キー補完は100件で止め、カーソル位置で挿入できる", asyn
     end: 1,
     label: "property0",
   });
+});
+
+it.each(["property104", "pr104"])(
+  "入力中のキー %s に合う候補を先頭100件より後ろからも拾う",
+  async (partial) => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 105 }, (_, i) => [
+        "property" + i,
+        { type: "string" },
+      ]),
+    );
+    const text = JSON.stringify({ [partial]: "set" });
+    const result = await analyzeJsonSchema({
+      ...base,
+      schema: JSON.stringify({ properties }),
+      text,
+      offset: text.indexOf('":'),
+    });
+    expect(result.completions).toHaveLength(100);
+    expect(result.completions[0]).toMatchObject({
+      label: "property104",
+      filterText: '"property104"',
+    });
+  },
+);
+
+it("同じ接頭辞の候補が100件を超えてもキー全体が一致する候補を返す", async () => {
+  const properties = Object.fromEntries([
+    ...Array.from({ length: 105 }, (_, i) => [
+      "region" + i,
+      { type: "string" },
+    ]),
+    ["region", { type: "string" }],
+  ]);
+  const text = '{"region":"east"}';
+  const result = await analyzeJsonSchema({
+    ...base,
+    schema: JSON.stringify({ properties }),
+    text,
+    offset: text.indexOf('":'),
+  });
+  expect(result.completions).toHaveLength(100);
+  expect(result.completions[0]?.label).toBe("region");
 });
 
 it.each([

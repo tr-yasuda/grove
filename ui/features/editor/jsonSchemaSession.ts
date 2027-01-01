@@ -26,11 +26,50 @@ export function attachJsonSchema(
   update: (status: SchemaStatus) => void,
 ) {
   let disposed = false;
+  // Monaco の JSON Worker はこのモデルで選んだローカルスキーマを参照できない。
+  // vscode-json-languageservice の SchemaResolveError は Monaco では文字列のコードになる。
+  const schemaResolveError = "768";
+  let validatedVersion: number | undefined;
+  let hidden: editor.IMarker[] = [];
+  const builtIn = () =>
+    editor.getModelMarkers({ owner: "json", resource: model.uri });
+  function excludeFetchError() {
+    if (model.isDisposed() || validatedVersion !== model.getVersionId()) return;
+    const markers = builtIn();
+    const errors = markers.filter(
+      (marker) => marker.code === schemaResolveError,
+    );
+    if (!errors.length) return;
+    hidden = errors;
+    editor.setModelMarkers(
+      model,
+      "json",
+      markers.filter((marker) => marker.code !== schemaResolveError),
+    );
+  }
+  const listener = editor.onDidChangeMarkers((uris) => {
+    if (uris.some((uri) => uri.toString() === model.uri.toString()))
+      excludeFetchError();
+  });
+  function restoreFetchError() {
+    const restore =
+      hidden.length &&
+      !model.isDisposed() &&
+      validatedVersion === model.getVersionId();
+    validatedVersion = undefined;
+    if (restore) {
+      const current = builtIn();
+      if (!current.some((marker) => marker.code === schemaResolveError))
+        editor.setModelMarkers(model, "json", [...current, ...hidden]);
+    }
+    hidden = [];
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancel: (() => void) | undefined;
   function clear() {
     clearTimeout(timer);
     cancel?.();
+    restoreFetchError();
     if (!model.isDisposed()) editor.setModelMarkers(model, owner, []);
   }
   function request(offset?: number) {
@@ -59,6 +98,11 @@ export function attachJsonSchema(
         ) {
           resolve(undefined);
           return;
+        }
+        if (error || result?.issue) restoreFetchError();
+        if (result && !result.issue) {
+          validatedVersion = version;
+          excludeFetchError();
         }
         if (error) update(error);
         if (result) {
@@ -129,8 +173,9 @@ export function attachJsonSchema(
           return;
         return {
           suggestions: result.completions.map(
-            ({ start, end, label, insertText, snippet }) => ({
+            ({ start, end, label, filterText, insertText, snippet }) => ({
               label,
+              filterText,
               insertText,
               kind: languages.CompletionItemKind.Value,
               detail: "JSON Schema",
@@ -150,6 +195,7 @@ export function attachJsonSchema(
   function detach() {
     if (disposed) return;
     disposed = true;
+    listener.dispose();
     subscription.dispose();
     provider.dispose();
     disposal.dispose();

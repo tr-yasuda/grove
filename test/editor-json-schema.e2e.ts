@@ -15,12 +15,20 @@ const calls = editorRequests(service.api);
 const browser = await launchChromium();
 const file = "orders.json";
 const screenshots = process.env.GROVE_JSON_SCHEMA_SCREENSHOTS;
-const saved = '{"region":"east"}';
+const saved = '{"$schema":"deployment.schema.json",\n"region":"east"}';
 const schemaName = "deployment.schema.json";
 const schema = JSON.stringify({
   type: "object",
   required: ["region"],
-  properties: { region: { enum: ["east", "west"] } },
+  properties: {
+    ...Object.fromEntries(
+      Array.from({ length: 105 }, (_, index) => [
+        "property" + index,
+        { type: "string" },
+      ]),
+    ),
+    region: { enum: ["east", "west"] },
+  },
 });
 try {
   const repository = join(scratch, "repo");
@@ -67,20 +75,34 @@ try {
       const host = page.locator('.gc-file-host[aria-busy="false"]');
       const focus = () => host.locator(".view-line").first().click();
       await focus();
-      await page.keyboard.press("End");
+      await page.keyboard.press("Control+End");
       await page.keyboard.press("ArrowLeft");
       await page.keyboard.press("ArrowLeft");
       for (const _ of "east") await page.keyboard.press("Shift+ArrowLeft");
       await page.keyboard.insertText("north");
       await host
         .locator(".view-line")
-        .filter({ hasText: '{"region":"north"}' })
+        .filter({ hasText: '"region":"north"}' })
         .waitFor();
       const action = (name: string) =>
         page.getByRole("button", { name, exact: true });
       const toggle = action(
         label("このファイルの操作", "Actions for this file"),
       );
+      const issues = page.getByTestId("issues");
+      async function toggleIssues() {
+        if (!(await issues.isVisible())) await toggle.click();
+        await issues.click();
+        if ((await toggle.getAttribute("aria-expanded")) === "true")
+          await toggle.click();
+      }
+      await toggleIssues();
+      const problem = page
+        .getByRole("region", { name: label("問題", "Problems") })
+        .getByRole("button")
+        .filter({ hasText: "deployment.schema.json" });
+      await problem.waitFor();
+      await toggleIssues();
       await toggle.click();
       const title = label("JSON スキーマ", "JSON Schema");
       await action(title).click();
@@ -113,7 +135,7 @@ try {
       await page.keyboard.press("Backspace");
       await host
         .locator(".view-line")
-        .filter({ hasText: '{"region":}' })
+        .filter({ hasText: '"region":}' })
         .waitFor();
       await page.keyboard.press("Control+Space");
       const west = host
@@ -129,10 +151,11 @@ try {
       await page
         .getByText(label("問題なし", "No issues"), { exact: true })
         .waitFor();
-      assert.match(
-        await host.locator(".view-line").first().innerText(),
-        /west/,
-      );
+      assert.match(await host.locator(".view-line").last().innerText(), /west/);
+      await toggleIssues();
+      await problem.waitFor({ state: "hidden" });
+      await toggleIssues();
+      await focus();
       await page.keyboard.press("Control+z");
       await page
         .getByText(
@@ -143,7 +166,37 @@ try {
           { exact: true },
         )
         .waitFor();
+      await focus();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.press("Control+Shift+Home");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.insertText(
+        '{"$schema":"deployment.schema.json",\n"re":"west"}',
+      );
+      await page.keyboard.press("Home");
+      for (let step = 0; step < 3; step++)
+        await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Control+Space");
+      const region = host
+        .locator(".suggest-widget .monaco-list-row")
+        .filter({ hasText: "region" })
+        .first();
+      await region.waitFor();
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-key-" + locale + ".png",
+        });
+      await region.click();
+      await host
+        .locator(".view-line")
+        .filter({ hasText: '"region":"west"' })
+        .waitFor();
+      await page
+        .getByText(label("問題なし", "No issues"), { exact: true })
+        .waitFor();
       await action(label("解除", "Detach")).click();
+      await toggleIssues();
+      await problem.waitFor();
       assert.equal(
         await page
           .getByRole("button", { name: title + " · " + schemaName })
