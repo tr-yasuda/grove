@@ -183,6 +183,120 @@ it("結果セットで同じ値の二つ目の点を選び、対応する二番�
   expect(document.activeElement).toBe(within(table).getAllByRole("row")[2]);
 });
 
+it("結果を転置してもグラフで選んだ元の行を保ち、対応する列見出しへ移動する", async () => {
+  const user = userEvent.setup();
+  render(<Preview sql text="SELECT day, amount FROM costs;" />);
+  act(() =>
+    workers.instances[0].onmessage?.({
+      data: {
+        tables: [
+          {
+            columns: ["day", "amount"],
+            rows: [
+              [3n, 4n],
+              [3n, null],
+              [3n, 4n],
+            ],
+          },
+          { columns: ["count"], rows: [[3n]] },
+        ],
+      },
+    }),
+  );
+
+  const first = within(screen.getByRole("region", { name: "結果 1" }));
+  const second = within(screen.getByRole("region", { name: "結果 2" }));
+  await user.click(first.getByRole("button", { name: "グラフを表示" }));
+  await user.selectOptions(
+    first.getByRole("combobox", { name: "種類" }),
+    "scatter",
+  );
+  await user.selectOptions(first.getByRole("combobox", { name: "X軸" }), "0");
+  await user.selectOptions(first.getByRole("combobox", { name: "Y軸" }), "1");
+  const plottedRow = first.getByRole<HTMLSelectElement>("combobox", {
+    name: "グラフ上の行",
+  });
+  await user.selectOptions(plottedRow, "2");
+
+  const transposeName = "行と列を入れ替える";
+  const transpose = first.getByRole("button", { name: transposeName });
+  await user.click(transpose);
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    second
+      .getByRole("button", { name: transposeName })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(second.getByRole("columnheader", { name: "count" })).toBeTruthy();
+  expect(plottedRow.value).toBe("2");
+  const table = within(first.getByRole("table"));
+  const amount = table.getByRole("rowheader", { name: "2. amount" });
+  expect(
+    within(amount.closest("tr")!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["4", "NULL", "4"]);
+
+  const go = first.getByRole("button", { name: "結果行へ移動" });
+  await user.click(go);
+  expect(document.activeElement).toBe(
+    table.getByRole("columnheader", { name: "3 行目" }),
+  );
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+
+  await user.click(transpose);
+  await user.click(go);
+  expect(document.activeElement).toBe(
+    first.getByRole("row", { name: "3 行目" }),
+  );
+});
+
+it("転置した表で同名と名前のない列を区別し、元の値の表記を保つ", async () => {
+  const user = userEvent.setup();
+  render(<Preview sql text={'SELECT 1 AS cost, 2 AS cost, 3 AS "";'} />);
+  act(() =>
+    workers.instances[0].onmessage?.({
+      data: {
+        tables: [
+          {
+            columns: ["cost", "cost", ""],
+            rows: [
+              [
+                9007199254740992n,
+                { kind: "blob" },
+                { kind: "truncated", text: "先頭" },
+              ],
+              [9007199254740993n, null, ""],
+            ],
+          },
+          { columns: ["no_match"], rows: [] },
+        ],
+      },
+    }),
+  );
+
+  const transposeName = "行と列を入れ替える";
+  const first = within(screen.getByRole("region", { name: "結果 1" }));
+  await user.click(first.getByRole("button", { name: transposeName }));
+  const table = within(first.getByRole("table"));
+  const cells = (column: string) =>
+    within(table.getByRole("rowheader", { name: column }).closest("tr")!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+  expect(cells("1. cost")).toEqual(["9007199254740992", "9007199254740993"]);
+  expect(cells("2. cost")).toEqual(["[BLOB]", "NULL"]);
+  expect(cells("3. 名前なし")).toEqual(["先頭…", ""]);
+  expect(table.getByTitle("残りの文字を省略")).toBeTruthy();
+
+  const empty = within(screen.getByRole("region", { name: "結果 2" }));
+  const emptyTranspose = empty.getByRole<HTMLButtonElement>("button", {
+    name: transposeName,
+  });
+  expect(emptyTranspose.disabled).toBe(true);
+  expect(empty.getByRole("columnheader", { name: "no_match" })).toBeTruthy();
+  expect(empty.queryByRole("cell")).toBeNull();
+});
+
 it("SQL を変更すると前の表とグラフを消し、古い結果が遅れても復活しない", async () => {
   const user = userEvent.setup();
   const view = render(<Preview sql text="SELECT 91;" />);

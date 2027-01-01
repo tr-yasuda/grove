@@ -19,8 +19,26 @@ const source = `
   UNION ALL SELECT 9007199254740993, 0.5
   UNION ALL SELECT 9007199254740994, 1e308;
   VALUES (-100000), (-1), (0), (1), (100000);
+  SELECT 'short' AS note UNION ALL SELECT printf('%02048d', 1);
+  WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<10)
+  SELECT n, 1.2345678901234567e123 AS amount FROM nums;
 `;
 const screenshots = process.env.GROVE_QUERY_CHART_SCREENSHOTS;
+
+async function assertFullyVisibleCenter(target: Locator) {
+  assert(
+    await target.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      return el.contains(
+        document.elementFromPoint(
+          bounds.x + bounds.width / 2,
+          bounds.y + bounds.height / 2,
+        ),
+      );
+    }),
+    "選択した行番号と列名、対応する値を同時に読める",
+  );
+}
 
 function barBounds(mark: Locator) {
   return mark.evaluate((button) => {
@@ -228,6 +246,42 @@ test("SQL の実行結果をグラフで調べて、重複する点から元の�
         if (screenshots)
           await page.screenshot({ path: `${screenshots}-${locale}-row.png` });
 
+        const transpose = tr(
+          "行と列を入れ替える",
+          "Transpose rows and columns",
+        );
+        const swap = first.getByRole("button", { name: transpose });
+        await swap.press("Space");
+        assert.equal(
+          await second
+            .getByRole("button", { name: transpose })
+            .getAttribute("aria-pressed"),
+          "false",
+        );
+        assert.equal(await kind.inputValue(), "scatter");
+        await go.press("Enter");
+        const fifth = first.getByRole("columnheader", {
+          name: label(5),
+          exact: true,
+        });
+        assert(await fifth.evaluate((el) => el === document.activeElement));
+        await assertFullyVisibleCenter(fifth);
+        const values = first
+          .getByRole("table")
+          .getByRole("row")
+          .filter({ has: page.getByRole("rowheader") });
+        assert.equal(await values.count(), 2);
+        for (const [index, expected] of ["4", "100"].entries()) {
+          const item = values.nth(index);
+          const cell = item.getByRole("cell").nth(4);
+          assert.equal(await cell.innerText(), expected);
+          await assertFullyVisibleCenter(item.getByRole("rowheader"));
+          await assertFullyVisibleCenter(cell);
+        }
+        if (screenshots)
+          await page.screenshot({
+            path: screenshots + "-" + locale + "-transposed.png",
+          });
         await second.getByRole("button", { name: chartToggle }).click();
         await second
           .getByRole("combobox", { name: tr("種類", "Chart type") })
@@ -303,6 +357,64 @@ test("SQL の実行結果をグラフで調べて、重複する点から元の�
             path: screenshots + "-" + locale + "-extremes.png",
           });
 
+        const notes = preview.getByRole("region", {
+          name: tr("結果 4", "Result 4"),
+        });
+        await notes.getByRole("button", { name: transpose }).press("Space");
+        const note = notes.getByRole("cell", { name: "short" });
+        await notes.getByRole("columnheader").first().scrollIntoViewIfNeeded();
+        for (const item of [notes.getByRole("rowheader"), note]) {
+          assert(
+            await item.evaluate((element) => {
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              const first = range.getClientRects()[0];
+              return element.contains(
+                document.elementFromPoint(
+                  first.x + 1,
+                  first.y + first.height / 2,
+                ),
+              );
+            }),
+            "長文と並べても列名と短い値を表の先頭で読める",
+          );
+        }
+        const amounts = preview.getByRole("region", {
+          name: tr("結果 5", "Result 5"),
+        });
+        await amounts.getByRole("button", { name: transpose }).press("Space");
+        const lastAmount = amounts.getByRole("cell").last();
+        await lastAmount.scrollIntoViewIfNeeded();
+        assert.match(await lastAmount.innerText(), /e\+123$/);
+        assert(
+          await lastAmount.evaluate((cell) => {
+            const box = cell.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return [...range.getClientRects()].every(
+              (part) => part.left >= box.left && part.right <= box.right,
+            );
+          }),
+          "長い実数の指数部まで同じセルに収まる",
+        );
+        if (screenshots)
+          await page.screenshot({
+            path: screenshots + "-" + locale + "-real.png",
+          });
+        const amountTable = amounts.getByRole("table");
+        const scrollLeft = () =>
+          amountTable.evaluate((table) => table.parentElement?.scrollLeft);
+        assert(((await scrollLeft()) ?? 0) > 0);
+        await amounts.getByRole("button", { name: transpose }).press("Enter");
+        assert.equal(await scrollLeft(), 0);
+        await page
+          .getByRole("button", { name: tr("閉じる", "Close"), exact: true })
+          .click();
+        await preview.waitFor({ state: "hidden" });
+        await run.press("Enter");
+        await swap.waitFor();
+        assert.equal(await swap.getAttribute("aria-pressed"), "false");
+        await first.getByRole("row", { name: label(5), exact: true }).waitFor();
         await page
           .getByRole("button", { name: tr("閉じる", "Close"), exact: true })
           .click();
