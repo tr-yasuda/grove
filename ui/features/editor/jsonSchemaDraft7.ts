@@ -21,6 +21,15 @@ const UNSUPPORTED_SCHEMA_KEYWORDS = [
   "unevaluatedItems",
   "unevaluatedProperties",
 ];
+const CHILD_SCHEMA_MAPS = ["properties", "patternProperties"];
+const CHILD_SCHEMAS = [
+  "additionalItems",
+  "additionalProperties",
+  "contains",
+  "propertyNames",
+];
+const SAME_VALUE_SCHEMA_LISTS = ["allOf", "anyOf", "oneOf"];
+const SAME_VALUE_SCHEMAS = ["if", "then", "else", "not"];
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -35,10 +44,24 @@ const countKeywords = [
   "minProperties",
 ];
 
+type SchemaPointer = {
+  schema: Record<string, unknown> | boolean;
+  normalizeBoolean?: () => void;
+};
+type PatternOwner = {
+  schema: Record<string, unknown>;
+  path: string;
+  patterns: Record<string, unknown>;
+};
+
+function pointerSegment(key: string) {
+  return key.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
 function runtimeSchemaIssue(
   root: Record<string, unknown>,
   node: Record<string, unknown>,
-  schemaPointers: ReadonlyMap<string, (() => void) | null>,
+  schemaPointers: ReadonlyMap<string, SchemaPointer>,
 ): "reference" | "schema" | "unsupported" | undefined {
   if (
     UNSUPPORTED_SCHEMA_KEYWORDS.some((keyword) =>
@@ -58,9 +81,9 @@ function runtimeSchemaIssue(
     try {
       const fragment = decodeURIComponent(reference.slice(1));
       if (fragment.startsWith("/")) {
-        const normalize = schemaPointers.get(fragment);
-        if (normalize === undefined) return "reference";
-        normalize?.();
+        const pointer = schemaPointers.get(fragment);
+        if (!pointer) return "reference";
+        pointer.normalizeBoolean?.();
       }
     } catch {
       return "reference";
@@ -86,20 +109,112 @@ function runtimeSchemaIssue(
   }
 }
 
-// 5.3.11 は properties または最初のパターンに一致したキーを後の検査から除く。
-// 各条件を独立に検査し、内部参照と additionalProperties のために元の定義も残す。
-function separatePatterns(schema: Record<string, unknown>) {
-  const patterns = schema.patternProperties;
-  if (!isObject(patterns)) return;
-  const entries = Object.entries(patterns);
-  if (entries.length < 2 && !schema.properties) return;
-  const conditions = entries.map(([key, value]) => ({
-    patternProperties: { [key]: value },
-  }));
-  schema.allOf = [
-    ...(Array.isArray(schema.allOf) ? schema.allOf : []),
-    ...conditions,
-  ];
+function schemasWithChildValidation(
+  root: Record<string, unknown>,
+  nodes: readonly Record<string, unknown>[],
+  pointers: ReadonlyMap<string, SchemaPointer>,
+) {
+  const anchors = new Map<string, Record<string, unknown>>();
+  for (const node of nodes) {
+    const id = node.$id || node.id;
+    if (typeof id === "string" && id.startsWith("#"))
+      anchors.set(id.slice(1), node);
+  }
+
+  const sameValueParents = new Map<
+    Record<string, unknown>,
+    Record<string, unknown>[]
+  >();
+  const validatesChildren = new Set<Record<string, unknown>>();
+  for (const node of nodes) {
+    if (
+      CHILD_SCHEMA_MAPS.some((key) => {
+        const group = node[key];
+        return isObject(group) && Object.values(group).some(isObject);
+      }) ||
+      CHILD_SCHEMAS.some((key) => isObject(node[key])) ||
+      isObject(node.items) ||
+      (Array.isArray(node.items) && node.items.some(isObject))
+    )
+      validatesChildren.add(node);
+
+    function addSameValueCondition(schema: unknown) {
+      if (!isObject(schema)) return;
+      const parents = sameValueParents.get(schema);
+      if (parents) parents.push(node);
+      else sameValueParents.set(schema, [node]);
+    }
+    if (typeof node.$ref === "string") {
+      const reference = node.$ref.slice(1);
+      const target = !reference
+        ? root
+        : reference.startsWith("/")
+          ? pointers.get(decodeURIComponent(reference))?.schema
+          : anchors.get(reference);
+      if (target === undefined) validatesChildren.add(node);
+      else addSameValueCondition(target);
+    }
+    for (const key of SAME_VALUE_SCHEMA_LISTS) {
+      const clauses = node[key];
+      if (Array.isArray(clauses)) clauses.forEach(addSameValueCondition);
+    }
+    for (const key of SAME_VALUE_SCHEMAS) addSameValueCondition(node[key]);
+    if (isObject(node.dependencies))
+      Object.values(node.dependencies).forEach(addSameValueCondition);
+  }
+  // 同じ値に適用される条件を逆にたどり、参照の循環に再帰呼び出しせずに対応する。
+  for (const node of validatesChildren)
+    for (const parent of sameValueParents.get(node) ?? [])
+      validatesChildren.add(parent);
+  return validatesChildren;
+}
+
+function separatePatterns(
+  { schema, path, patterns }: PatternOwner,
+  validatesChildren: ReadonlySet<Record<string, unknown>>,
+  movedPatterns: Map<string, number>,
+) {
+  const originalConditions = Array.isArray(schema.allOf) ? schema.allOf : [];
+  const { additionalProperties, errorMessage } = schema;
+  // 5.3.11 は properties または最初のパターンに一致したキーを後の検査から除く。
+  // 子を検査しない条件は元の位置にも残し、補完の分岐選択に使う一致数を保つ。
+  const conditions = Object.entries(patterns).map(([key, value], index) => {
+    if (isObject(value) && validatesChildren.has(value)) {
+      movedPatterns.set(
+        `${path}/patternProperties/${pointerSegment(key)}`,
+        originalConditions.length + index,
+      );
+      // additionalProperties の対象から除外する条件には、値の一致を加算する true を使わない。
+      if (additionalProperties === undefined || additionalProperties === true)
+        delete patterns[key];
+      else patterns[key] = {};
+    }
+    return { patternProperties: { [key]: value }, errorMessage };
+  });
+  schema.allOf = [...originalConditions, ...conditions];
+}
+
+function rewritePatternReference(
+  schema: Record<string, unknown>,
+  movedPatterns: ReadonlyMap<string, number>,
+) {
+  if (typeof schema.$ref !== "string") return;
+  const fragment = decodeURIComponent(schema.$ref.slice(1));
+  if (!fragment.startsWith("/")) return;
+  let originalPath = "";
+  let runtimePath = "";
+  for (const segment of fragment.slice(1).split("/")) {
+    originalPath += `/${segment}`;
+    const index = movedPatterns.get(originalPath);
+    if (index !== undefined)
+      runtimePath =
+        runtimePath.slice(0, -"/patternProperties".length) +
+        `/allOf/${index}/patternProperties`;
+    runtimePath += `/${segment}`;
+  }
+  if (runtimePath !== fragment)
+    schema.$ref =
+      "#" + runtimePath.split("/").map(encodeURIComponent).join("/");
 }
 
 // 5.3.11 は小数点の有無で integer を判定するため、1.0 と 1e-1 を取り違える。
@@ -141,60 +256,52 @@ export function prepareRuntimeSchema(
   root: Record<string, unknown>,
   value: unknown,
 ) {
-  const pointers = new Map<string, (() => void) | null>();
+  const pointers = new Map<string, SchemaPointer>();
   const nodes: Record<string, unknown>[] = [];
+  const patternOwners: PatternOwner[] = [];
   // examples や uniqueItems の値までスキーマと解釈しない。原稿の深さは読み込み時に制限済み。
   function collect(node: Record<string, unknown>, path: string) {
     nodes.push(node);
+    const patterns = node.patternProperties;
+    if (isObject(patterns)) {
+      const count = Object.keys(patterns).length;
+      if (count > 1 || (count === 1 && isObject(node.properties)))
+        patternOwners.push({ schema: node, path, patterns });
+    }
     function child(
       parent: Record<string, unknown> | unknown[],
       key: string,
-      path: string,
+      childPath: string,
     ) {
       const value: unknown = Reflect.get(parent, key);
       if (isObject(value)) {
-        pointers.set(path, null);
-        collect(value, path);
+        pointers.set(childPath, { schema: value });
+        collect(value, childPath);
       } else if (typeof value === "boolean") {
         // 5.3.11 が参照先の false を空の条件に変えないよう同値のオブジェクトにする。
-        pointers.set(path, () => {
-          Reflect.set(parent, key, value ? {} : { not: {} });
+        pointers.set(childPath, {
+          schema: value,
+          normalizeBoolean: () => {
+            Reflect.set(parent, key, value ? {} : { not: {} });
+          },
         });
       }
     }
-    for (const key of [
-      "definitions",
-      "properties",
-      "patternProperties",
-      "dependencies",
-    ]) {
+    for (const key of ["definitions", ...CHILD_SCHEMA_MAPS, "dependencies"]) {
       const group = node[key];
       if (isObject(group))
-        for (const name of Object.keys(group)) {
-          const segment = name.replaceAll("~", "~0").replaceAll("/", "~1");
-          child(group, name, path + "/" + key + "/" + segment);
-        }
+        for (const name of Object.keys(group))
+          child(group, name, `${path}/${key}/${pointerSegment(name)}`);
     }
-    for (const key of ["allOf", "anyOf", "oneOf", "items"]) {
+    for (const key of [...SAME_VALUE_SCHEMA_LISTS, "items"]) {
       const group = node[key];
       if (Array.isArray(group))
-        group.forEach((_, i) =>
-          child(group, String(i), path + "/" + key + "/" + i),
-        );
+        group.forEach((_, i) => child(group, String(i), `${path}/${key}/${i}`));
       else if (key === "items" && Object.hasOwn(node, key))
-        child(node, key, path + "/" + key);
+        child(node, key, `${path}/${key}`);
     }
-    for (const key of [
-      "additionalItems",
-      "additionalProperties",
-      "contains",
-      "if",
-      "then",
-      "else",
-      "not",
-      "propertyNames",
-    ]) {
-      if (Object.hasOwn(node, key)) child(node, key, path + "/" + key);
+    for (const key of [...CHILD_SCHEMAS, ...SAME_VALUE_SCHEMAS]) {
+      if (Object.hasOwn(node, key)) child(node, key, `${path}/${key}`);
     }
   }
   collect(root, "");
@@ -210,11 +317,17 @@ export function prepareRuntimeSchema(
   }
   if (divisors.length && !canScaleDecimals(divisors, value)) return "number";
   // 元の参照先を確認してから、言語サービスの判定に影響する表現を変換する。
+  const movedPatterns = new Map<string, number>();
+  if (patternOwners.length) {
+    const validatesChildren = schemasWithChildValidation(root, nodes, pointers);
+    for (const owner of patternOwners)
+      separatePatterns(owner, validatesChildren, movedPatterns);
+  }
   for (const schema of nodes) {
+    if (movedPatterns.size) rewritePatternReference(schema, movedPatterns);
     // 5.3.11 は非推奨の注釈を oneOf などの不一致として数える。
     delete schema.deprecated;
     delete schema.deprecationMessage;
-    separatePatterns(schema);
     normalizeIntegerType(schema);
   }
 }

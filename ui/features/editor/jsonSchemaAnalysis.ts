@@ -6,6 +6,7 @@ import {
   TextDocument,
   type ASTNode,
   type JSONSchema,
+  type Position,
 } from "vscode-json-languageservice";
 
 import { getLocation } from "jsonc-parser";
@@ -45,6 +46,7 @@ const MAX_JSON_CODE_UNITS = 512 * 1024;
 const MAX_COMPLETION_COUNT = 100;
 // すべての警告をエディターで追跡し、件数を押すたびに本文順に並べるため、一覧操作と同じ規模に抑える。
 const MAX_SCHEMA_WARNINGS = 100;
+const COMPLETION_PLACEHOLDER = "null";
 const DRAFT_07 = "http://json-schema.org/draft-07/schema#";
 const JSON_SETTINGS = {
   comments: "error",
@@ -242,15 +244,57 @@ export async function analyzeJsonSchema(
     input.offset === undefined
       ? undefined
       : getLocation(input.text, input.offset);
+  const completionOffset =
+    location?.path.length === 1 && location.path[0] === "$schema"
+      ? undefined
+      : input.offset;
+  const completionNode =
+    syntaxIssue && completionOffset !== undefined
+      ? parsed.getNodeFromOffset(completionOffset, true)
+      : undefined;
+  // 5.3.11 は候補位置の値を照合から除くが、値ノードがないと required の違反に数える。
+  const placeholderAt =
+    completionOffset !== undefined &&
+    completionNode?.type === "property" &&
+    !completionNode.valueNode &&
+    completionNode.colonOffset !== undefined &&
+    completionOffset > completionNode.colonOffset &&
+    /^[\t\r\n ]*$/u.test(
+      input.text.slice(completionNode.colonOffset + 1, completionOffset),
+    ) &&
+    /^[\t\r\n ]*(?:[,}\]]|$)/u.test(input.text.slice(completionOffset))
+      ? completionOffset
+      : undefined;
+  const completionDocument =
+    placeholderAt === undefined
+      ? document
+      : TextDocument.create(
+          document.uri,
+          document.languageId,
+          document.version,
+          input.text.slice(0, placeholderAt) +
+            COMPLETION_PLACEHOLDER +
+            input.text.slice(placeholderAt),
+        );
   const candidates =
-    input.offset === undefined ||
-    (location?.path.length === 1 && location.path[0] === "$schema")
+    completionOffset === undefined
       ? undefined
       : await service.doComplete(
-          document,
-          document.positionAt(input.offset),
-          parsed,
+          completionDocument,
+          completionDocument.positionAt(
+            placeholderAt === undefined ? completionOffset : placeholderAt + 1,
+          ),
+          placeholderAt === undefined
+            ? parsed
+            : service.parseJSONDocument(completionDocument),
         );
+
+  function sourceOffset(position: Position) {
+    const offset = completionDocument.offsetAt(position);
+    return placeholderAt === undefined || offset <= placeholderAt
+      ? offset
+      : Math.max(placeholderAt, offset - COMPLETION_PLACEHOLDER.length);
+  }
 
   const exactMatches: SchemaResult["completions"] = [];
   const prefixMatches: SchemaResult["completions"] = [];
@@ -268,7 +312,7 @@ export async function analyzeJsonSchema(
       continue;
 
     const range = "range" in edit ? edit.range : edit.replace;
-    const start = document.offsetAt(range.start);
+    const start = sourceOffset(range.start);
     // Monaco は置換範囲の先頭からカーソルまでを使うため、開き引用符も照合する。
     const typed = input.text
       .slice(start, input.offset)
@@ -292,7 +336,7 @@ export async function analyzeJsonSchema(
       label: candidate.label,
       filterText: candidate.filterText,
       start,
-      end: document.offsetAt(range.end),
+      end: sourceOffset(range.end),
       insertText: edit.newText,
       snippet,
     });

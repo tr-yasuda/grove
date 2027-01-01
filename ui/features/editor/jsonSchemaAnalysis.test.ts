@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { analyzeJsonSchema } from "./jsonSchemaAnalysis.ts";
 
 describe("JSON Schema の解析", () => {
@@ -383,7 +383,7 @@ it.each([
 it("パターンを併用しても、内部参照の制約と追加プロパティの禁止を維持する", async () => {
   const result = await analyzeJsonSchema({
     ...base,
-    text: '{"port":"oops","copy":"oops","unused":1}',
+    text: '{"port":"oops","copy":"oops","unused":1,"miniport":2}',
     schema: JSON.stringify({
       properties: { port: {}, copy: { $ref: "#/patternProperties/port" } },
       patternProperties: { port: { type: "integer" } },
@@ -394,6 +394,63 @@ it("パターンを併用しても、内部参照の制約と追加プロパテ�
     8, 22, 29,
   ]);
 });
+it.each([
+  ['{"copy": }', '"east"'],
+  ['{"zone/~%1":{"color":{"value": }}}', '"east"'],
+  ['{"other": }', '"fallback"'],
+])(
+  "入れ子のパターンと追加プロパティから値を補完する %s",
+  async (text, value) => {
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      offset: text.indexOf("}"),
+      schema: JSON.stringify({
+        allOf: [{ title: "Zone settings" }],
+        properties: {
+          copy: {
+            $ref: "#/patternProperties/%5Ezone~1~0%25/patternProperties/%5Ecolor/properties/value",
+          },
+        },
+        patternProperties: {
+          "^unused$": {},
+          "^zone/~%": {
+            allOf: [{ type: "object" }],
+            properties: { other: {} },
+            patternProperties: {
+              "^unused$": {},
+              "^color": { properties: { value: { enum: ["east"] } } },
+            },
+          },
+        },
+        additionalProperties: { enum: ["fallback"] },
+      }),
+    });
+    expect(result.issue).toBe("syntax");
+    expect(result.completions.map(({ label }) => label)).toEqual([value]);
+  },
+);
+it.each([
+  [{ "^blocked$": false }, { blocked: true }],
+  [{ "^unused$": true, "^blocked$": false }, undefined],
+])(
+  "分離したパターンで禁止したプロパティに指定のメッセージを出す（%#）",
+  async (patternProperties, properties) => {
+    const result = await analyzeJsonSchema({
+      ...base,
+      text: '{"blocked":1}',
+      schema: JSON.stringify({
+        properties,
+        patternProperties,
+        errorMessage: "このキーは設定できません。",
+      }),
+    });
+    expect(result.issue).toBeUndefined();
+    expect(result.diagnostics.map(({ message }) => message)).toEqual([
+      "このキーは設定できません。",
+    ]);
+  },
+);
 it("宣言済みのキーと別のパターンにだけ一致した場合、一つの違反を二重に数えない", async () => {
   const result = await analyzeJsonSchema({
     ...base,
@@ -403,6 +460,51 @@ it("宣言済みのキーと別のパターンにだけ一致した場合、一�
   });
   expect(result.diagnostics).toHaveLength(1);
 });
+it.each([
+  ["deployment-east", "other"],
+  ["deployment-east", "deployment-east"],
+  ["deployment-east\n", "deployment-east"],
+  ["deployment+.east", "deployment+.east"],
+])(
+  "複数のパターンを併用しても、同じ子に同じ制約を一度だけ適用する（%#）",
+  async (name, declaredName) => {
+    const testPattern = vi.spyOn(RegExp.prototype, "test");
+    try {
+      const result = await analyzeJsonSchema({
+        ...base,
+        text: JSON.stringify({ [name]: { target: { region: "east" } } }),
+        schema: JSON.stringify({
+          definitions: {
+            destination: {
+              allOf: [{ properties: { region: { pattern: "^east$" } } }],
+            },
+          },
+          properties: { [declaredName]: {} },
+          patternProperties: {
+            "^deployment": {
+              properties: { other: {} },
+              patternProperties: {
+                "^target$": { $ref: "#/definitions/destination" },
+              },
+            },
+            east$: { type: "object" },
+          },
+        }),
+      });
+      expect(result).toEqual({ diagnostics: [], completions: [] });
+      expect(
+        testPattern.mock.contexts.filter(
+          (regex, index) =>
+            regex instanceof RegExp &&
+            regex.source === "^east$" &&
+            testPattern.mock.calls[index]?.[0] === "east",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      testPattern.mockRestore();
+    }
+  },
+);
 it("注釈が oneOf の一致数を変えない", async () => {
   const result = await analyzeJsonSchema({
     ...base,
@@ -410,6 +512,180 @@ it("注釈が oneOf の一致数を変えない", async () => {
   });
   expect(result.diagnostics).toHaveLength(1);
 });
+it.each([
+  [{ "^region$": { enum: ["east"] } }, undefined],
+  [{ "^unused$": {}, "^region$": { enum: ["east"] } }, false],
+])(
+  "編集中の oneOf では既存の値と両立する分岐から値を補完する（%#）",
+  async (patternProperties, additionalProperties) => {
+    const text = '{"region":"west","mode": }';
+    const schema = JSON.stringify({
+      oneOf: [
+        {
+          required: ["mode"],
+          properties: { mode: { enum: ["east mode"] } },
+          patternProperties,
+          additionalProperties,
+        },
+        {
+          required: ["mode"],
+          properties: { mode: { enum: ["west mode"] }, region: true },
+        },
+      ],
+    });
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema,
+      offset: text.indexOf("}"),
+    });
+    expect(result.issue).toBe("syntax");
+    expect(result.completions.map(({ label }) => label)).toEqual([
+      '"west mode"',
+    ]);
+    const [{ start, end, insertText }] = result.completions;
+    expect(
+      await analyzeJsonSchema({
+        ...base,
+        text: text.slice(0, start) + insertText + text.slice(end),
+        schema,
+      }),
+    ).toEqual({ diagnostics: [], completions: [] });
+  },
+);
+it.each([
+  ["列挙値", { enum: ["east", "south"] }, undefined],
+  [
+    "同じ値への型条件",
+    { enum: ["east", "south"], allOf: [{ type: "string" }] },
+    undefined,
+  ],
+  [
+    "内部参照",
+    { $ref: "#/definitions/region" },
+    { region: { enum: ["east", "south"] } },
+  ],
+  [
+    "アンカーを経由する内部参照",
+    { $ref: "#/definitions/region" },
+    {
+      region: { $ref: "#region-options" },
+      options: { $id: "#region-options", enum: ["east", "south"] },
+    },
+  ],
+  [
+    "子プロパティの列挙値",
+    { properties: { code: { enum: ["east", "south"] } } },
+    undefined,
+    '{"code":"east"}',
+  ],
+])(
+  "別分岐にも一致するキーがあるときは %s と両立する oneOf の値を補完する",
+  async (_, region, definitions, regionJson = '"east"') => {
+    const text = `{"region":${regionJson},"other":true,"mode": }`;
+    const schema = JSON.stringify({
+      definitions,
+      oneOf: [
+        {
+          required: ["mode"],
+          properties: { mode: { enum: ["east mode"] } },
+          patternProperties: { "^region$": region },
+        },
+        {
+          required: ["mode"],
+          properties: {
+            mode: { enum: ["west mode"] },
+            region: { type: "integer" },
+            other: true,
+          },
+        },
+      ],
+    });
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema,
+      offset: text.lastIndexOf("}"),
+    });
+    expect(result.issue).toBe("syntax");
+    expect(result.completions.map(({ label }) => label)).toEqual([
+      '"east mode"',
+    ]);
+    const [{ start, end, insertText }] = result.completions;
+    expect(
+      await analyzeJsonSchema({
+        ...base,
+        text: text.slice(0, start) + insertText + text.slice(end),
+        schema,
+      }),
+    ).toEqual({ diagnostics: [], completions: [] });
+  },
+);
+it("同じキーにパターンを適用してもキーの候補には properties の既定値を使う", async () => {
+  const result = await analyzeJsonSchema({
+    ...base,
+    offset: 1,
+    schema: JSON.stringify({
+      properties: { port: { type: "integer", default: 80 } },
+      patternProperties: { "^port$": { type: "integer", default: 443 } },
+    }),
+  });
+  const port = result.completions.find(({ label }) => label === "port");
+  expect(port?.insertText).toContain("80");
+});
+it("未完のキーを補完するときも既存の列挙値に合う oneOf 分岐を選ぶ", async () => {
+  const text = '{"region":"east","other":true,"mo"}';
+  const result = await analyzeJsonSchema({
+    ...base,
+    text,
+    offset: text.lastIndexOf('"'),
+    schema: JSON.stringify({
+      oneOf: [
+        {
+          required: ["mode-east"],
+          properties: { "mode-east": {} },
+          patternProperties: { "^region$": { enum: ["east", "south"] } },
+        },
+        {
+          required: ["mode-west"],
+          properties: {
+            "mode-west": {},
+            region: { type: "integer" },
+            other: true,
+          },
+        },
+      ],
+    }),
+  });
+  expect(result.completions.map(({ label }) => label)).toEqual(["mode-east"]);
+});
+it.each([
+  ['{"region":|}', '{"region":"east"}'],
+  ['{"region": |,"other":true}', '{"region": "east","other":true}'],
+  ['{"region":\n  |}', '{"region":\n  "east"}'],
+  ['{"region": |', '{"region": "east"'],
+  ['{"region":"ea|","other":true}', '{"region":"east","other":true}', 3, 1],
+])(
+  "値の補完を原稿の置換範囲に適用できる（%#）",
+  async (marked, expected, before = 0, after = 0) => {
+    const text = marked.replace("|", "");
+    const offset = marked.indexOf("|");
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      offset,
+      schema:
+        '{"required":["region"],"properties":{"region":{"enum":["east","west"]}}}',
+    });
+    const east = result.completions.find(({ label }) => label === '"east"');
+    expect(east).toBeDefined();
+    if (!east) throw new Error("列挙値の候補がありません。");
+    expect(east).toMatchObject({ start: offset - before, end: offset + after });
+    expect(
+      text.slice(0, east.start) + east.insertText + text.slice(east.end),
+    ).toBe(expected);
+  },
+);
 it("原稿の $schema に選択と競合するメタスキーマを補完しない", async () => {
   const text = '{"$schema": }';
   const result = await analyzeJsonSchema({
