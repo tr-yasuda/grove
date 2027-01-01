@@ -27,9 +27,12 @@ export const textMateScopeName = /^[\w+-]+(?:\.[\w+-]+)+$/;
 export const textMateSuffix = /^\.[\w+-]+(?:\.[\w+-]+)*$/;
 
 export function supportsTextMate(path: string, language: string) {
+  // JSON5 gained built-in colors after user bundles could claim its extension.
   // Monaco registers OCaml's extensions under its F# tokenizer.
   return (
-    language === "plaintext" || (language === "fsharp" && /\.mli?$/i.test(path))
+    language === "plaintext" ||
+    (language === "json5" && /\.json5$/i.test(path)) ||
+    (language === "fsharp" && /\.mli?$/i.test(path))
   );
 }
 
