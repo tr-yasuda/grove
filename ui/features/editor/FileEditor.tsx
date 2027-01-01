@@ -125,6 +125,7 @@ import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
+import { useMarkdownCodeBlock } from "./useMarkdownCodeBlock.tsx";
 import { useMarkdownFill } from "./useMarkdownFill.tsx";
 import { useMarkdownSnippet } from "./useMarkdownSnippet.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
@@ -1346,6 +1347,12 @@ export function FileEditor(props: FileEditorProps) {
     canEditMarkdown,
     editing,
   );
+  const codeBlock = useMarkdownCodeBlock(
+    props.session,
+    path,
+    canEditMarkdown,
+    editing,
+  );
   const fill = useMarkdownFill(props.session, path, canEditMarkdown, editing);
   const javaValueFlow = useJavaValueFlow(
     props.session,
@@ -2080,6 +2087,11 @@ export function FileEditor(props: FileEditorProps) {
                       />
                     )}
                   </FileAction>
+                  {codeBlock.action && (
+                    <FileAction terms="Markdown コードブロックを作成 選択行 Create code block fence">
+                      {codeBlock.action}
+                    </FileAction>
+                  )}
                   {snippet.action && (
                     <FileAction terms="Markdown のコード例 構文 補完 Check Markdown snippet syntax completion JavaScript TypeScript">
                       {snippet.action}
@@ -2289,6 +2301,7 @@ export function FileEditor(props: FileEditorProps) {
         )}
       {editMacros.panel}
       {fill.panel}
+      {codeBlock.panel}
       {snippet.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>

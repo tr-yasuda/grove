@@ -7,6 +7,63 @@ import {
 type Decoration = { id: string; range: Range };
 type DeletedLine = { line: number; previousVersion: number };
 
+type WrappedLines = { before: number; first: number; last: number };
+const wrapping = new WeakMap<editor.ITextModel, WrappedLines>();
+const wrapsByVersion = new WeakMap<
+  editor.ITextModel,
+  Map<number, WrappedLines>
+>();
+
+// Monaco のゼロ幅マーカーは空行の後ろに挿入した閉じ記号まで移動する。
+// 本文の上下に1行ずつ足す編集では、Undo と Redo でも元の本文行を追う。
+export function withLineWrapping(
+  model: editor.ITextModel,
+  first: number,
+  last: number,
+  apply: () => boolean,
+) {
+  wrapping.set(model, { before: model.getAlternativeVersionId(), first, last });
+  try {
+    return apply();
+  } finally {
+    wrapping.delete(model);
+  }
+}
+
+function lineWrapChange(
+  model: editor.ITextModel,
+  event: editor.IModelContentChangedEvent,
+  previousVersion: number,
+  version: number,
+) {
+  if (event.isFlush) wrapsByVersion.delete(model);
+  const recorded = wrapsByVersion.get(model);
+  if (
+    recorded &&
+    !event.isUndoing &&
+    !event.isRedoing &&
+    event.versionId > previousVersion + 1
+  ) {
+    for (const id of recorded.keys())
+      if (id > previousVersion && id !== version) recorded.delete(id);
+  }
+  const pending = wrapping.get(model);
+  if (pending?.before === previousVersion) {
+    const history =
+      wrapsByVersion.get(model) ?? new Map<number, WrappedLines>();
+    history.set(version, pending);
+    wrapsByVersion.set(model, history);
+  }
+  const wrap = wrapsByVersion
+    .get(model)
+    ?.get(event.isUndoing ? previousVersion : version);
+  if (!wrap || wrap.before !== (event.isUndoing ? version : previousVersion))
+    return;
+  return event.isUndoing
+    ? { first: wrap.first + 1, last: wrap.last + 1, shift: -1 }
+    : { first: wrap.first, last: wrap.last, shift: 1 };
+}
+
 function trackRanges(model: editor.ITextModel, visible: boolean) {
   const decorations = new Map<string, Decoration>();
   const deleted = new Map<string, DeletedLine | null>();
@@ -15,7 +72,13 @@ function trackRanges(model: editor.ITextModel, visible: boolean) {
   let previousLength = model.getValueLength();
   const changes = model.onDidChangeContent((event) => {
     const version = model.getAlternativeVersionId();
+    const wrap = lineWrapChange(model, event, previousVersion, version);
     for (const [id, decoration] of decorations) {
+      const line = decoration.range.startLineNumber;
+      if (wrap && line >= wrap.first && line <= wrap.last) {
+        setDecoration(id, line + wrap.shift, [decoration.id]);
+        continue;
+      }
       const removed =
         event.isFlush ||
         event.changes.some(({ range, rangeOffset, rangeLength, text }) => {
@@ -65,20 +128,20 @@ function trackRanges(model: editor.ITextModel, visible: boolean) {
   function attach(id: string, line: number) {
     if (decorations.has(id)) return;
     deleted.delete(id);
+    setDecoration(id, line, []);
+  }
+
+  function setDecoration(id: string, line: number, oldDecorations: string[]) {
     const range = new Range(line, 1, line, model.getLineMaxColumn(line));
-    const [decoration] = model.deltaDecorations(
-      [],
-      [
-        {
-          range,
-          options: {
-            linesDecorationsClassName: visible ? "gc-line-bookmark" : undefined,
-            stickiness:
-              editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-          },
+    const [decoration] = model.deltaDecorations(oldDecorations, [
+      {
+        range,
+        options: {
+          linesDecorationsClassName: visible ? "gc-line-bookmark" : undefined,
+          stickiness: editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
         },
-      ],
-    );
+      },
+    ]);
     decorations.set(id, { id: decoration, range });
   }
 
