@@ -1,3 +1,4 @@
+import { runNativeJourney } from "./fixtures/nativeJourney.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 import assert from "node:assert/strict";
 import {
@@ -30,11 +31,13 @@ for (const journey of [
   "kubernetes-pods-native.ts",
   ...(process.platform === "linux" ? ["vite-preview-native.ts"] : []),
 ]) {
-  execFileSync(
-    process.execPath,
-    [join(import.meta.dirname, journey), ...process.argv.slice(2)],
-    { stdio: "inherit", timeout: 2 * PHASE_TIMEOUT_MS },
+  process.stdout.write(`開始: ${journey}\n`);
+  await runNativeJourney(
+    join(import.meta.dirname, journey),
+    process.argv.slice(2),
+    2 * PHASE_TIMEOUT_MS,
   );
+  process.stdout.write(`完了: ${journey}\n`);
 }
 const scratch = mkdtempSync(join(tmpdir(), "grove-native-"));
 const cwd = join(scratch, "repo");

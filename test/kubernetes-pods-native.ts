@@ -1,3 +1,4 @@
+import { withTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -65,7 +66,7 @@ try {
     },
     timeout: 20_000,
   });
-  try {
+  await withTestApp(app, async () => {
     await app.evaluate(({ dialog }) => {
       // Network and IPC run as shipped. Replace the operator's choice at the OS dialog boundary.
       const messages: string[] = [];
@@ -142,9 +143,7 @@ try {
     );
     assert.match(prompts[2], /コンテナ  api\n直前の終了ログ/);
     await panel.getByRole("button", { name: "Pod パネルを閉じる" }).click();
-  } finally {
-    await app.close();
-  }
+  });
   for (const file of readdirSync(profile, {
     recursive: true,
     withFileTypes: true,

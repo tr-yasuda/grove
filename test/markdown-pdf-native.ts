@@ -1,3 +1,4 @@
+import { withTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -14,6 +15,7 @@ import { join, resolve } from "node:path";
 import type {
   BaseWindow,
   MessageBoxOptions,
+  MessageBoxSyncOptions,
   DownloadItem,
   Event,
 } from "electron";
@@ -67,7 +69,20 @@ try {
     chromiumSandbox: true,
     timeout: 15_000,
   });
-  try {
+  await withTestApp(app, async () => {
+    // 未保存の試験原稿を破棄する。ウィンドウを先に破棄すると Grove と Playwright が二重に終了を要求する。
+    await app.evaluate(({ dialog }) => {
+      const show = dialog.showMessageBoxSync.bind(dialog);
+      dialog.showMessageBoxSync = (
+        windowOrOptions: BaseWindow | MessageBoxSyncOptions,
+        options?: MessageBoxSyncOptions,
+      ) => {
+        if (options?.buttons?.[1] === "保存せずに離れる") return 1;
+        if ("message" in windowOrOptions) return show(windowOrOptions);
+        if (options) return show(windowOrOptions, options);
+        return 0;
+      };
+    });
     const page = await app.firstWindow();
     page.setDefaultTimeout(8_000);
     await page
@@ -221,13 +236,7 @@ try {
     logger.info(
       "Electron で未保存の Markdown を Word と PDF に書き出してダウンロードする",
     );
-  } finally {
-    // 未保存のテスト原稿があるため、終了時に保存確認を開かないようにする。
-    await app.evaluate(({ BrowserWindow }) => {
-      for (const window of BrowserWindow.getAllWindows()) window.destroy();
-    });
-    await app.close();
-  }
+  });
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
