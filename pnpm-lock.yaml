@@ -206,8 +206,8 @@ importers:
         specifier: 3.2.1
         version: 3.2.1
       docx:
-        specifier: 9.20.0
-        version: 9.20.0
+        specifier: 9.21.0
+        version: 9.21.0
       dompurify:
         specifier: 3.5.1
         version: 3.5.1
@@ -2031,8 +2031,8 @@ packages:
   dingbat-to-unicode@1.0.2:
     resolution: {integrity: sha512-R0bRerYzy/EZP6QzD3Hkl6JjUDA1Mnn+pd928w0nWjPzihnbAR6dcjGJGiRyznj5E4S1duEKzWrTqw02DPcdzg==}
 
-  docx@9.20.0:
-    resolution: {integrity: sha512-TQiRiUtE806cqq/T7PiRM7rFJzU51a2VMreI6jK8b5KnBJ3/qUc0wanG323+56QjkChAaSX0tKdlCxJsUzll0A==}
+  docx@9.21.0:
+    resolution: {integrity: sha512-JtueRJHtKQ8PIORSqrcpHvel8slhdkl3SNS2oG9yv7aD2wEVH26HjgmnA3ktDe5EguJwxjSr1YbFNJq9wDDfXQ==}
     engines: {node: '>=16'}
 
   dom-accessibility-api@0.5.16:
@@ -4461,7 +4461,7 @@ snapshots:
 
   dingbat-to-unicode@1.0.2: {}
 
-  docx@9.20.0:
+  docx@9.21.0:
     dependencies:
       '@types/node': 26.6.12
       fflate: 0.8.4
