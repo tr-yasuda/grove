@@ -162,9 +162,16 @@ it.runIf(process.platform === "linux")(
   async () => {
     left = join(base, "�");
     await mkdir(left);
-    await mkdir(Buffer.concat([Buffer.from(base + "/"), Buffer.of(255)]));
-    await expect(setup().api.chooseComparisonFolders("a")).rejects.toThrow(
-      /選び直し/,
-    );
+    const ambiguous = Buffer.concat([Buffer.from(base + "/"), Buffer.of(255)]);
+    await mkdir(ambiguous);
+    const pick = vi.fn(async (side: "left" | "right") => {
+      if (side === "left") return left;
+      await rm(ambiguous, { recursive: true });
+      return right;
+    });
+    await expect(
+      folderComparison(pick).api.chooseComparisonFolders("a"),
+    ).rejects.toThrow(/選び直し/);
+    expect(pick).toHaveBeenCalledOnce();
   },
 );

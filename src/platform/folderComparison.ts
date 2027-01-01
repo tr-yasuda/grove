@@ -10,7 +10,7 @@ import { withWorktreeDirectory } from "../modules/git/worktreeDirectory.ts";
 const unavailable = () => Error("比較するフォルダーを選び直してください。");
 
 // OS の選択画面では不正なバイト列と本物の U+FFFD が同じパス文字列になり得る。
-async function checkFolderNames(path: string) {
+async function checkFolderNames(path: string, signal: AbortSignal) {
   for (
     let current = path;
     current !== dirname(current) && current.includes("\uFFFD");
@@ -21,6 +21,7 @@ async function checkFolderNames(path: string) {
     const exact = Buffer.from(name);
     const directory = await opendir(dirname(current), { encoding: "latin1" });
     for await (const entry of directory) {
+      signal.throwIfAborted();
       const raw = Buffer.from(entry.name, "latin1");
       if (!raw.equals(exact) && raw.toString("utf8") === name)
         throw unavailable();
@@ -28,7 +29,8 @@ async function checkFolderNames(path: string) {
   }
 }
 
-async function root(path: string) {
+async function root(path: string, signal: AbortSignal) {
+  signal.throwIfAborted();
   const absolute = resolve(path);
   const canonical = await realpath(path);
   if (canonical.split("/").some((part) => part.toLowerCase() === ".git"))
@@ -38,7 +40,7 @@ async function root(path: string) {
     /^\/(?:tmp|var|etc)(?:\/|$)/u.test(absolute) &&
     canonical === "/private" + absolute;
   if (canonical !== absolute && !alias) throw unavailable();
-  await checkFolderNames(canonical);
+  await checkFolderNames(canonical, signal);
   const identity = await withWorktreeDirectory(
     canonical,
     ".",
@@ -79,7 +81,10 @@ export function folderComparison(
     const [left, right] = comparison.roots;
     async function verify() {
       for (const dir of [left, right]) {
-        if ((await root(dir.path)).identity !== dir.identity)
+        if (
+          (await root(dir.path, comparison.controller.signal)).identity !==
+          dir.identity
+        )
           throw unavailable();
       }
       comparison.controller.signal.throwIfAborted();
@@ -119,11 +124,11 @@ export function folderComparison(
       try {
         const first = await pick("left");
         if (!first || selecting !== comparison) return;
-        const left = await root(first);
+        const left = await root(first, comparison.controller.signal);
         if (selecting !== comparison) return;
         const second = await pick("right");
         if (!second || selecting !== comparison) return;
-        const right = await root(second);
+        const right = await root(second, comparison.controller.signal);
         if (left.identity === right.identity) throw unavailable();
         comparison.roots = [left, right];
         const result = await scan(comparison, "bytes");
