@@ -29,7 +29,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderPreview(before: string, after: string) {
+function renderPreview(
+  before: string,
+  after: string,
+  plannedEdits?: editor.IIdentifiedSingleEditOperation[],
+) {
   const apply =
     vi.fn<(edits: editor.IIdentifiedSingleEditOperation[]) => void>();
   const close = vi.fn();
@@ -38,6 +42,7 @@ function renderPreview(before: string, after: string) {
       title="整形の差分"
       beforeLabel="整形前"
       afterLabel="整形後"
+      plannedEdits={plannedEdits}
       editableSource={before}
       editableReplacement={after}
       language="plaintext"
@@ -146,6 +151,25 @@ it("ブックマークを維持できない数の整形では適用を止める"
     await screen.findByText(
       "変更箇所が多く、行ブックマークを保ったまま適用できません。",
     ),
+  ).toBeDefined();
+  expect(confirm.disabled).toBe(true);
+  fireEvent.click(confirm);
+  expect(apply).not.toHaveBeenCalled();
+});
+it("指定した編集が表示後の本文を再現しなければ適用できない", async () => {
+  const { confirm, apply } = renderPreview("value: old", "value: new", [
+    {
+      range: {
+        startLineNumber: 1,
+        endLineNumber: 1,
+        startColumn: 8,
+        endColumn: 11,
+      },
+      text: "other",
+    },
+  ]);
+  expect(
+    await screen.findByText("差分全体を表示できませんでした。"),
   ).toBeDefined();
   expect(confirm.disabled).toBe(true);
   fireEvent.click(confirm);

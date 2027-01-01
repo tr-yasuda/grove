@@ -2,6 +2,7 @@ import { parseXmlDocument, type Document, type Element } from "slimdom";
 import { xmlTagRanges } from "./xmlTagRanges.ts";
 import { prepareXmlAttributeEdit, XMLNS_NAMESPACE } from "./xmlAttributes.ts";
 import { prepareXmlChildInsertion } from "./xmlChild.ts";
+import { prepareXmlWrap } from "./xmlWrap.ts";
 import {
   MAX_XML_EDIT_VALUE_CHARS,
   MAX_XML_EDIT_SOURCE_CHARS,
@@ -26,7 +27,11 @@ export function analyzeXmlEdit({
   edit,
 }: XmlEditRequest): XmlEditResult {
   if (source.length > MAX_XML_EDIT_SOURCE_CHARS) return { kind: "sourceLimit" };
-  if (edit && edit.value.length > MAX_XML_EDIT_VALUE_CHARS)
+  if (
+    edit &&
+    edit.operation !== "wrap" &&
+    edit.value.length > MAX_XML_EDIT_VALUE_CHARS
+  )
     return { kind: "valueLimit" };
   // slimdom uses XML 1.0 line-end normalization for 1.1 declarations too.
   const version =
@@ -67,13 +72,16 @@ export function analyzeXmlEdit({
         .filter((attribute) => attribute.namespaceURI !== XMLNS_NAMESPACE)
         .map(({ name, value }) => ({ name, value })),
       hasSiblings: siblings.length > 1,
+      ...(!anchor.parentElement ? { isRoot: true } : {}),
     };
   }
 
   const makePatch =
     edit.operation === "child"
       ? prepareXmlChildInsertion(document, anchor, edit)
-      : prepareXmlAttributeEdit(document, anchor, edit);
+      : edit.operation === "wrap"
+        ? prepareXmlWrap(document, anchor, edit)
+        : prepareXmlAttributeEdit(document, anchor, edit);
   if (typeof makePatch === "string") return { kind: makePatch };
 
   const targets = new Set(edit.siblings ? siblings : [anchor]);
@@ -83,13 +91,19 @@ export function analyzeXmlEdit({
   for (const [index, element] of elements.entries()) {
     if (!targets.has(element)) continue;
     const patch = makePatch(element, ranges.tags[index]);
-    if (patch === "syntax") return { kind: patch };
+    if (typeof patch === "string") return { kind: patch };
     if (!patch) {
       if (edit.operation === "child") skippedExisting++;
       continue;
     }
-    edits.push(patch);
-    outputLength += patch.text.length - (patch.to - patch.from);
+    const patches = Array.isArray(patch) ? patch : [patch];
+    for (const { from, to, text } of patches) {
+      const previous = edits.at(-1);
+      if (from === to && previous?.from === from && previous.to === to)
+        previous.text += text;
+      else edits.push({ from, to, text });
+      outputLength += text.length - (to - from);
+    }
     if (edits.length > MAX_XML_EDITS) return { kind: "editLimit" };
   }
   if (edits.length === 0)
@@ -110,7 +124,9 @@ export function analyzeXmlEdit({
   } catch {
     return { kind: "output" };
   }
-  return edit.operation === "child"
-    ? { kind: "preview", replacement, edits, skippedExisting }
-    : { kind: "preview", replacement, edits };
+  if (edit.operation === "child")
+    return { kind: "preview", replacement, edits, skippedExisting };
+  if (edit.operation === "wrap")
+    return { kind: "preview", replacement, edits, wrappedCount: targets.size };
+  return { kind: "preview", replacement, edits };
 }

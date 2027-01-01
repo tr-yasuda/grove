@@ -8,13 +8,14 @@ import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { applyEditorEdits, editsProduceText } from "./applyEditorEdits.ts";
 import { EditPreview } from "./EditPreview.tsx";
-import { XmlChildForm } from "./XmlChildForm.tsx";
+import { XmlElementForm } from "./XmlElementForm.tsx";
 import { XmlAttributeForm } from "./XmlAttributeForm.tsx";
 import { editorAction, editorError } from "./editorStyles.ts";
 import {
   MAX_XML_EDIT_SOURCE_CHARS,
   type XmlAttributeEdit,
   type XmlChildEdit,
+  type XmlWrapEdit,
   type XmlEditFailure,
   type XmlEditRequest,
   type XmlEditResult,
@@ -65,8 +66,8 @@ function errorMessage(error: ViewError) {
       "This action cannot edit XML containing a DOCTYPE.",
     ),
     cursor: tr(
-      "単一のカーソルを編集する XML 要素に置いてください。",
-      "Place a single caret in the XML element to edit.",
+      "単一のカーソルを対象の開始タグか終了タグに置いてください。",
+      "Place a single caret in the opening or closing tag.",
     ),
     sourceLimit: tr(
       "編集前後の本文は 262,144 UTF-16 コード単位まで扱えます。",
@@ -77,8 +78,20 @@ function errorMessage(error: ViewError) {
       "The new value can contain up to 4,096 UTF-16 code units.",
     ),
     editLimit: tr(
-      "一度に編集できる要素は 512 件までです。対象を絞ってください。",
-      "Up to 512 elements can be edited at once. Narrow the scope.",
+      "一度に変更できる箇所は 512 件までです。対象を絞ってください。",
+      "Up to 512 edits can be applied at once. Narrow the scope.",
+    ),
+    wrapName: tr(
+      "囲む要素名を確認してください。接頭辞は挿入先で宣言済みのものを使います。",
+      "Check the wrapper name. Its prefix must be in scope at the insertion point.",
+    ),
+    wrapNamespace: tr(
+      "各要素で同じ名前空間を使えません。共通の接頭辞を使うか、各要素で宣言済みの名前を指定して個別に囲んでください。",
+      "Use a prefix bound to the same namespace on all elements, or wrap each separately with a name in scope.",
+    ),
+    emptyContents: tr(
+      "内容のない要素が含まれます。空の要素には「XML の子要素を追加」を使ってください。",
+      "An element is empty. Use Add XML child element for empty elements.",
     ),
     childName: tr(
       "子要素名と名前空間の接頭辞を確認してください。",
@@ -115,6 +128,24 @@ function errorMessage(error: ViewError) {
   }[error];
 }
 
+const xmlActions = {
+  attributes: {
+    title: tr("XML 属性を編集", "Edit XML attributes"),
+    previewTitle: tr("XML 属性の変更を確認", "Preview XML attribute edits"),
+    sourceId: "grove.xmlAttributes",
+  },
+  child: {
+    title: tr("XML の子要素を追加", "Add XML child element"),
+    previewTitle: tr("子要素の追加を確認", "Preview child elements"),
+    sourceId: "grove.xmlChild",
+  },
+  wrap: {
+    title: tr("XML 要素を囲む", "Wrap XML element"),
+    previewTitle: tr("XML の囲みを確認", "Preview XML wrapping"),
+    sourceId: "grove.xmlWrap",
+  },
+};
+
 export function XmlRefactoring({
   mode,
   path,
@@ -122,17 +153,13 @@ export function XmlRefactoring({
   diskText,
   editorRef,
 }: {
-  mode: "attributes" | "child";
+  mode: "attributes" | "child" | "wrap";
   path: string;
   available: boolean;
   diskText: string;
   editorRef: RefObject<editor.IStandaloneCodeEditor | null>;
 }) {
-  const child = mode === "child";
-  const title = child
-    ? tr("XML の子要素を追加", "Add XML child element")
-    : tr("XML 属性を編集", "Edit XML attributes");
-  const EditForm = child ? XmlChildForm : XmlAttributeForm;
+  const { title, previewTitle, sourceId } = xmlActions[mode];
   const [view, setView] = useState<View>();
   const cancelRequest = useRef<(() => void) | undefined>(undefined);
   const latest = useRef({ available, diskText });
@@ -176,7 +203,10 @@ export function XmlRefactoring({
 
   function run(
     target: SelectionTarget,
-    proposal?: { form: Form; edit: XmlAttributeEdit | XmlChildEdit },
+    proposal?: {
+      form: Form;
+      edit: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit;
+    },
   ) {
     const form = proposal?.form;
     cancelRequest.current?.();
@@ -292,12 +322,7 @@ export function XmlRefactoring({
       }));
       if (
         editsProduceText(model, edits, preview.replacement) &&
-        applyEditorEdits(
-          pane,
-          model,
-          child ? "grove.xmlChild" : "grove.xmlAttributes",
-          edits,
-        )
+        applyEditorEdits(pane, model, sourceId, edits)
       ) {
         close();
         return;
@@ -306,6 +331,28 @@ export function XmlRefactoring({
     setView({ kind: "error", error: "changed" });
   }
 
+  function renderForm(form: Form) {
+    const props = {
+      options: form.options,
+      pending: form.pending,
+      error: form.error && errorMessage(form.error),
+      clearError: () => setView({ ...form, error: undefined }),
+      preview: (edit: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit) => {
+        if (stillCurrent(form.target)) run(form.target, { form, edit });
+        else setView({ kind: "error", error: "changed" });
+      },
+      close,
+    };
+    return mode === "attributes" ? (
+      <XmlAttributeForm {...props} />
+    ) : (
+      <XmlElementForm mode={mode} {...props} />
+    );
+  }
+  const count =
+    view?.kind === "preview"
+      ? (view.preview.wrappedCount ?? view.preview.edits.length)
+      : 0;
   return (
     <>
       <button
@@ -322,11 +369,7 @@ export function XmlRefactoring({
       </button>
       {view?.kind === "preview" ? (
         <EditPreview
-          title={
-            child
-              ? tr("子要素の追加を確認", "Preview child elements")
-              : tr("XML 属性の変更を確認", "Preview XML attribute edits")
-          }
+          title={previewTitle}
           beforeLabel={tr("適用前", "Before")}
           afterLabel={tr("適用後", "After")}
           path={path}
@@ -339,11 +382,11 @@ export function XmlRefactoring({
         >
           <p className="mt-2 text-xs">
             {tr(
-              `変更する要素 ${view.preview.edits.length} 件`,
-              `${view.preview.edits.length} ${view.preview.edits.length === 1 ? "element" : "elements"} to edit`,
+              `変更する要素 ${count} 件`,
+              `${count} ${count === 1 ? "element" : "elements"} to edit`,
             )}
           </p>
-          {child && !!view.preview.skippedExisting && (
+          {mode === "child" && !!view.preview.skippedExisting && (
             <p className="mt-1 text-xs">
               {tr(
                 `同名の子要素があるため除外した要素 ${view.preview.skippedExisting} 件`,
@@ -365,20 +408,7 @@ export function XmlRefactoring({
                   {errorMessage(view.error)}
                 </p>
               )}
-              {view.kind === "form" && (
-                <EditForm
-                  options={view.options}
-                  pending={view.pending}
-                  error={view.error && errorMessage(view.error)}
-                  clearError={() => setView({ ...view, error: undefined })}
-                  preview={(edit: XmlAttributeEdit | XmlChildEdit) => {
-                    if (stillCurrent(view.target))
-                      run(view.target, { form: view, edit });
-                    else setView({ kind: "error", error: "changed" });
-                  }}
-                  close={close}
-                />
-              )}
+              {view.kind === "form" && renderForm(view)}
               {view.kind !== "form" && (
                 <div className="bar mt-3 justify-end">
                   <button type="button" onClick={close}>

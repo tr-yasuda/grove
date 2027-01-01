@@ -839,8 +839,8 @@ it.each([
 ])(
   "値の補完を原稿の置換範囲に適用できる（%#）",
   async (marked, expected, before = 0, after = 0) => {
-    const text = marked.replace("|", "");
     const offset = marked.indexOf("|");
+    const text = marked.slice(0, offset) + marked.slice(offset + 1);
     const result = await analyzeJsonSchema({
       ...base,
       text,

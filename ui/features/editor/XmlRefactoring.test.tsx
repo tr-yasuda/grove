@@ -81,7 +81,7 @@ afterEach(() => {
 
 function open(
   sourceText = source,
-  mode: "attributes" | "child" = "attributes",
+  mode: "attributes" | "child" | "wrap" = "attributes",
 ) {
   const model = editor.createModel(sourceText, "xml");
   const host = document.createElement("div");
@@ -395,4 +395,33 @@ it("同名の子を除外した数を示し、プレビュー後に本文が変�
     "閉じてからやり直",
   );
   expect(model.getValue()).toBe(draft + "\n");
+});
+it("隣接する同名要素を個別に囲むときは挿入箇所ではなく要素数を示す", async () => {
+  const text = "<root>\n  <item/><item/>\n</root>";
+  const { model } = open(text, "wrap");
+  fireEvent.click(screen.getByRole("button", { name: "XML 要素を囲む" }));
+  worker().respond();
+  const form = within(screen.getByRole("dialog", { name: "XML 要素を囲む" }));
+  fireEvent.change(form.getByRole("textbox", { name: "囲む要素名" }), {
+    target: { value: "group" },
+  });
+  fireEvent.click(
+    form.getByRole("checkbox", { name: "同名の兄弟もそれぞれ囲む" }),
+  );
+  fireEvent.click(form.getByRole("button", { name: "プレビュー" }));
+  worker().respond();
+  const changes = within(
+    await screen.findByRole("dialog", { name: "XML の囲みを確認" }),
+  );
+  expect(changes.getByText("変更する要素 2 件")).toBeDefined();
+  const apply = changes.getByRole<HTMLButtonElement>("button", {
+    name: "適用",
+  });
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  fireEvent.click(apply);
+  expect(model.getValue()).toBe(
+    "<root>\n  <group><item/></group><group><item/></group>\n</root>",
+  );
+  await model.undo();
+  expect(model.getValue()).toBe(text);
 });

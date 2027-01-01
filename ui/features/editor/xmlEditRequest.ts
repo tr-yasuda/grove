@@ -16,10 +16,17 @@ export type XmlChildEdit = {
   skipExisting: boolean;
 };
 
+export type XmlWrapEdit = {
+  operation: "wrap";
+  name: string;
+  siblings: boolean;
+  contents: boolean;
+};
+
 export type XmlEditRequest = {
   source: string;
   cursor: number;
-  edit?: XmlAttributeEdit | XmlChildEdit;
+  edit?: XmlAttributeEdit | XmlChildEdit | XmlWrapEdit;
 };
 
 export type XmlEditTarget = {
@@ -27,6 +34,7 @@ export type XmlEditTarget = {
   element: string;
   attributes: { name: string; value: string }[];
   hasSiblings: boolean;
+  isRoot?: boolean;
 };
 
 export type TextEdit = { from: number; to: number; text: string };
@@ -35,6 +43,7 @@ export type XmlEditPreview = {
   replacement: string;
   edits: TextEdit[];
   skippedExisting?: number;
+  wrappedCount?: number;
 };
 
 export type XmlEditFailure =
@@ -48,6 +57,9 @@ export type XmlEditFailure =
   | "name"
   | "output"
   | "childName"
+  | "wrapName"
+  | "wrapNamespace"
+  | "emptyContents"
   | "childExists"
   | "noChange";
 
