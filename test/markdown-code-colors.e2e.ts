@@ -14,7 +14,7 @@ const sample =
 const original =
   "# 変換の例\n\n~~~js\n" +
   sample +
-  "~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n";
+  '~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n\n~~~php\necho "<?php";\n~~~\n';
 const screenshots = process.env.GROVE_CODE_COLOR_SCREENSHOTS;
 
 void test("コード例を色分けしても原稿とコピー内容を保つ", async (context) => {
@@ -111,10 +111,16 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
               range.startContainer.textContent?.includes("print(123)"),
             ),
           );
+          await page.waitForFunction(() =>
+            [...(CSS.highlights.get("grove-code-keyword") ?? [])].some(
+              (range) => range.startContainer.textContent?.includes("<?php"),
+            ),
+          );
           assert.deepEqual(await code.allTextContents(), [
             sample,
             "print(123)\n",
             "plain\n",
+            'echo "<?php";\n',
           ]);
           const ranges = await page.evaluate(() => {
             const result: string[] = [];
@@ -134,6 +140,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
           });
           for (const expected of [
             "keyword const",
+            "keyword echo",
             "number 42",
             "comment // 入力を確認",
             "number 123",
@@ -142,10 +149,16 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
               ranges.includes("grove-code-" + expected),
               JSON.stringify(ranges),
             );
-          if (screenshots)
+          if (screenshots) {
             await page.screenshot({
               path: screenshots + "-" + locale + ".png",
             });
+            await code.last().scrollIntoViewIfNeeded();
+            await page.screenshot({
+              path: screenshots + "-php-" + locale + ".png",
+            });
+            await code.first().scrollIntoViewIfNeeded();
+          }
           await code.first().evaluate((element) => {
             const text = element.firstChild!;
             getSelection()!.setBaseAndExtent(
@@ -161,7 +174,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
               (await navigator.clipboard.readText()) === expected,
             sample,
           );
-          await editor.locator(".view-line").first().click();
+          await editor.locator(".view-line").nth(2).click();
           await page.keyboard.press("Control+a");
           await page.keyboard.insertText("~~~js\nconst n = 875;\n~~~");
           await page.waitForFunction(() =>

@@ -143,14 +143,10 @@ export async function codeSpans(
     return true;
   }
   let lineStart = 0;
-  // PHP の文法は開始タグまで HTML として扱う。タグを省いた断片には解析時だけ1行補う。
-  const fragmentOnly =
-    language === "php" &&
-    !text.trimStart().startsWith("<") &&
-    !text.includes("<?");
-  const tokenLines = fragmentOnly
-    ? editor.tokenize("<?php\n" + text, language).slice(1)
-    : editor.tokenize(text, language);
+  const tokenLines =
+    language === "php" && !text.trimStart().startsWith("<")
+      ? phpTokens(editor, text, lines)
+      : editor.tokenize(text, language);
   for (const [line, tokens] of tokenLines.entries()) {
     const lineLength = lines[line].length;
     for (let index = 0; index < tokens.length; index++) {
@@ -184,4 +180,19 @@ export async function codeSpans(
     lineStart += lineLength + 1;
   }
   return spans;
+}
+
+// PHP の文法は開始タグまで HTML を読む。断片として解析しても文字列・コメントの外に開始タグがある場合だけ、混在文書として読み直す。
+function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
+  const fragment = editor.tokenize("<?php\n" + text, "php").slice(1);
+  for (const [line, tokens] of fragment.entries()) {
+    let index = 0;
+    for (const tag of lines[line].matchAll(/<\?/g)) {
+      while (tokens[index + 1]?.offset <= tag.index) index++;
+      const color = codeColor(tokens[index]?.type ?? "");
+      if (color !== "string" && color !== "comment")
+        return editor.tokenize(text, "php");
+    }
+  }
+  return fragment;
 }

@@ -210,3 +210,19 @@ test("埋め込み JSON の先頭にある数値も欠けない", async () => {
     "number",
   ]);
 });
+test.each([
+  'echo "<?php";',
+  "/* <?php */ echo 12;",
+  "echo '<?=';",
+  "// <?php\necho 12;",
+])("PHP 断片の文字列やコメントの開始タグを無視する %s", async (text) => {
+  const spans = await codeSpans(text, "php", 100, new AbortController().signal);
+  expect(spans.map((s) => text.slice(s.from, s.to))).toContain("echo");
+});
+test("本文に続いて PHP の開始タグがあれば本文を PHP として色分けしない", async () => {
+  const text = "echo 42 <?php echo 123; ?>";
+  const spans = await codeSpans(text, "php", 100, new AbortController().signal);
+  expect(
+    spans.filter((s) => text.slice(s.from, s.to) === "echo").map((s) => s.from),
+  ).toEqual([text.lastIndexOf("echo")]);
+});
