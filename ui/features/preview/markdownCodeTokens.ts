@@ -144,7 +144,7 @@ export async function codeSpans(
   }
   let lineStart = 0;
   const tokenLines =
-    language === "php" && !text.trimStart().startsWith("<")
+    language === "php"
       ? phpTokens(editor, text, lines)
       : editor.tokenize(text, language);
   for (const [line, tokens] of tokenLines.entries()) {
@@ -182,17 +182,47 @@ export async function codeSpans(
   return spans;
 }
 
-// PHP の文法は開始タグまで HTML を読む。断片として解析しても文字列・コメントの外に開始タグがある場合だけ、混在文書として読み直す。
+// Monaco は PHP 開始タグまでを HTML、引用符で囲まれた属性全体を単一の値として読む。
 function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
-  const fragment = editor.tokenize("<?php\n" + text, "php").slice(1);
-  for (const [line, tokens] of fragment.entries()) {
+  const fragment = text.trimStart().startsWith("<")
+    ? undefined
+    : editor.tokenize("<?php\n" + text, "php").slice(1);
+  if (!text.includes("<?")) return fragment ?? editor.tokenize(text, "php");
+  const mixed = editor.tokenize(text, "php");
+  const masked = lines.slice();
+  let useHtml = !fragment;
+  let changed = false;
+  for (const [line, html] of mixed.entries()) {
+    const php = fragment?.[line] ?? [];
+    const source = lines[line];
     let index = 0;
-    for (const tag of lines[line].matchAll(/<\?/g)) {
-      while (tokens[index + 1]?.offset <= tag.index) index++;
-      const color = codeColor(tokens[index]?.type ?? "");
-      if (color !== "string" && color !== "comment")
-        return editor.tokenize(text, "php");
+    let attribute = 0;
+    let chars: string[] | undefined;
+    for (const tag of source.matchAll(/<\?/g)) {
+      while (php[index + 1]?.offset <= tag.index) index++;
+      while (html[attribute + 1]?.offset <= tag.index) attribute++;
+      const token = html[attribute];
+      const color = codeColor(php[index]?.type ?? "");
+      const quoted = token?.type.startsWith("attribute.value");
+      if (
+        !useHtml &&
+        (color === "comment" ||
+          (color === "string" &&
+            (!quoted || php[index].offset !== token.offset)))
+      )
+        continue;
+      useHtml = true;
+      if (!quoted) continue;
+      // 解析用のコピーだけで属性の引用符を空白に替え、原稿上の位置を保つ。
+      chars ??= source.split("");
+      chars[token.offset] = " ";
+      chars[(html[attribute + 1]?.offset ?? source.length) - 1] = " ";
+    }
+    if (chars) {
+      masked[line] = chars.join("");
+      changed = true;
     }
   }
-  return fragment;
+  if (fragment && !useHtml) return fragment;
+  return changed ? editor.tokenize(masked.join("\n"), "php") : mixed;
 }

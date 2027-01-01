@@ -226,3 +226,35 @@ test("本文に続いて PHP の開始タグがあれば本文を PHP として�
     spans.filter((s) => text.slice(s.from, s.to) === "echo").map((s) => s.from),
   ).toEqual([text.lastIndexOf("echo")]);
 });
+test.each([
+  'Hello <a href="<?php echo 42; ?>">link</a>',
+  "<a href='/article/<?= 42 ?>'>link</a>",
+  '<?php echo 1; ?> <a title="prefix <?php echo 42; ?> suffix">link</a>',
+])(
+  "HTML 属性の中でも PHP の数値を原稿と同じ位置に表示する %s",
+  async (text) => {
+    const spans = await codeSpans(
+      text,
+      "php",
+      100,
+      new AbortController().signal,
+    );
+    const colors = spans.map((s) => [text.slice(s.from, s.to), s.color]);
+    expect(colors).toContainEqual(["42", "number"]);
+    expect(
+      spans
+        .filter(
+          (s) => s.color === "keyword" && text.slice(s.from, s.to) === "echo",
+        )
+        .map((s) => s.from),
+    ).toEqual(Array.from(text.matchAll(/echo/g), (match) => match.index));
+  },
+);
+test("PHP の文字列に含まれる属性の例を HTML として解析しない", async () => {
+  const text = `echo '<a href="<?php echo 42; ?>">';`;
+  const spans = await codeSpans(text, "php", 100, new AbortController().signal);
+  expect(spans.map((s) => text.slice(s.from, s.to))).toEqual([
+    "echo",
+    text.slice(5, -1),
+  ]);
+});

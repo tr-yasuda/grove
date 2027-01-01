@@ -14,7 +14,7 @@ const sample =
 const original =
   "# 変換の例\n\n~~~js\n" +
   sample +
-  '~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n\n~~~php\necho "<?php";\n~~~\n';
+  '~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n\n~~~php\necho "<?php";\n~~~\n\n~~~php\nHello <a href="<?php echo 87; ?>">link</a>\n~~~\n';
 const screenshots = process.env.GROVE_CODE_COLOR_SCREENSHOTS;
 
 void test("コード例を色分けしても原稿とコピー内容を保つ", async (context) => {
@@ -113,7 +113,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
           );
           await page.waitForFunction(() =>
             [...(CSS.highlights.get("grove-code-keyword") ?? [])].some(
-              (range) => range.startContainer.textContent?.includes("<?php"),
+              (range) => range.startContainer.textContent?.includes("echo 87"),
             ),
           );
           assert.deepEqual(await code.allTextContents(), [
@@ -121,6 +121,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
             "print(123)\n",
             "plain\n",
             'echo "<?php";\n',
+            'Hello <a href="<?php echo 87; ?>">link</a>\n',
           ]);
           const ranges = await page.evaluate(() => {
             const result: string[] = [];
@@ -141,6 +142,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
           for (const expected of [
             "keyword const",
             "keyword echo",
+            "number 87",
             "number 42",
             "comment // 入力を確認",
             "number 123",
