@@ -39,7 +39,12 @@ try {
   await writeFile(join(repo, "old/archive.txt"), "Archived rate\n");
   await writeFile(join(repo, "draft.txt"), "Committed draft\n");
   await writeFile(join(repo, "new/endings.txt"), "First\r\nSecond\nThird\n");
-  const before = commit("Base rates");
+  const bytes = new Uint8Array(262);
+  await writeFile(join(repo, "payload.bin"), bytes);
+  const linked = commit("Linked commit");
+  git("update-index", "--add", "--cacheinfo", "160000", linked, "mixed.bin");
+  git(...testGitIdentity, "commit", "-qm", "Base rates");
+  const before = git("rev-parse", "HEAD");
   const reviewPoint = git("rev-parse", "HEAD^{tree}");
   git(...testGitIdentity, "tag", "-a", "release", "-m", "Past release");
   git("mv", oldPath, newPath);
@@ -48,9 +53,16 @@ try {
   await writeFile(join(repo, "older/rates.txt"), "Nearby directory\n");
   await writeFile(join(repo, "new/added.txt"), "New rate\n");
   await writeFile(join(repo, "new/endings.txt"), "First\nSecond\r\nThird\n");
+  bytes[2] = 255;
+  bytes[260] = 127;
+  await writeFile(join(repo, "payload.bin"), bytes);
+  git("rm", "--cached", "mixed.bin");
+  await writeFile(join(repo, "mixed.bin"), Uint8Array.of(0, 255));
   const after = commit("Reduced rates");
   git("branch", "incoming");
   await writeFile(join(repo, newPath), "Later rate\n" + remaining);
+  bytes[127] = 128;
+  await writeFile(join(repo, "payload.bin"), bytes);
   const moved = commit("Later rates");
   const session = await service.api.create(repo, "料金の見直し");
   await writeFile(join(session.cwd, "draft.txt"), "Draft for review\n");
@@ -92,7 +104,7 @@ try {
       );
       if (
         holdDeletedFile &&
-        method === "gitRevisionFile" &&
+        method === "gitRevisionContents" &&
         args[3] === "old/archive.txt"
       ) {
         deletedFileRead.resolve();
@@ -106,7 +118,7 @@ try {
     window.grove = {
       invoke: async (method, ...args) => {
         const reply = await window.invoke(method, ...args);
-        if (method === "gitRevisionFile" && args[3] === "old/archive.txt") {
+        if (method === "gitRevisionContents" && args[3] === "old/archive.txt") {
           const dataset = document.documentElement.dataset;
           dataset.archiveReplies = String(
             Number(dataset.archiveReplies ?? 0) + 1,
@@ -175,6 +187,22 @@ try {
   if (screenshots)
     await page.screenshot({ path: join(screenshots, "git-revisions-ja.png") });
   git("update-ref", "refs/heads/incoming", moved);
+  await filter.fill("mixed.bin");
+  await dialog.getByText(linked, { exact: true }).waitFor();
+  await dialog.getByText("FF", { exact: true }).waitFor();
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "git-mixed-ja.png") });
+  await filter.fill("payload.bin");
+  await dialog.getByText("2 バイトが異なります。").waitFor();
+  await dialog.getByRole("button", { name: "次の差分ページ" }).click();
+  await dialog.getByText("0x100–0x105", { exact: false }).waitFor();
+  await dialog
+    .locator("tr[aria-current=location]")
+    .getByText("7F", { exact: true })
+    .waitFor();
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "git-bytes-ja.png") });
+  await filter.fill("old/");
   await files.selectOption({ label: "削除 · old/archive.txt" });
   await dialog
     .locator(".original .view-line")
@@ -261,7 +289,29 @@ try {
   await baseCommitId.press("Enter");
   await english.getByText(before, { exact: true }).waitFor();
   await english.getByText(moved, { exact: true }).waitFor();
-  await english.getByRole("textbox", { name: "File or folder" }).fill(newPath);
+  const scope = english.getByRole("textbox", { name: "File or folder" });
+  await scope.fill("payload.bin");
+  await english.getByText("3 byte offsets differ.").waitFor();
+  await english
+    .getByRole("region", { name: "Byte comparison table" })
+    .scrollIntoViewIfNeeded();
+  if (screenshots)
+    await page.screenshot({ path: join(screenshots, "git-bytes-en.png") });
+  assert(
+    await english
+      .locator("section.dialog")
+      .evaluate((panel) => panel.scrollWidth <= panel.clientWidth),
+  );
+  await page.setViewportSize({ width: 400, height: 640 });
+  await scope.fill(newPath);
+  const diffEditor = english.locator(".monaco-diff-editor").first();
+  await diffEditor.waitFor();
+  await diffEditor.scrollIntoViewIfNeeded();
+  await page.waitForFunction(
+    (element) => element && element.getBoundingClientRect().height >= 80,
+    await diffEditor.elementHandle(),
+  );
+
   await english
     .locator(".modified .view-line")
     .getByText("Later rate")

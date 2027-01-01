@@ -4,6 +4,7 @@ import { EditorFileTooLargeError } from "../git/validation.ts";
 import { historyFile, HistoryTextError } from "../git/diff.ts";
 import { selectionHistory } from "../git/selectionHistory.ts";
 import { assertOwner } from "../git/worktrees.ts";
+import { readGitRevisionContents } from "../git/revisionContents.ts";
 import {
   gitRevisionFile,
   listGitRevisionRefs,
@@ -172,6 +173,17 @@ export class GitHistoryReads {
     ) =>
       this.read(session, request, (cwd, signal) =>
         gitRevisionFile(cwd, before, after, oldPath, path, signal),
+      ),
+    gitRevisionContents: (
+      session: string,
+      before: string,
+      after: string,
+      oldPath: string | null,
+      path: string | null,
+      request: string,
+    ) =>
+      this.read(session, request, (cwd, signal) =>
+        readGitRevisionContents(cwd, before, after, oldPath, path, signal),
       ),
     gitCommitHistoryCancel: (session: string, request: string) => {
       const read = this.pending.get(request);
