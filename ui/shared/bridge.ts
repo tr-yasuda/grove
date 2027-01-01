@@ -1,9 +1,11 @@
+import type { FolderApi } from "../../src/modules/folderComparison/contract.ts";
 import type { SpringProjectChoice } from "../../src/modules/springInitializr/requests.ts";
 import type { DesktopOpenTarget } from "../../src/platform/desktopOpen.ts";
 import type { TextMateBundleSource } from "../../src/modules/textMate/bundle.ts";
 import type { Api } from "../../src/service.ts";
 import type { VitePreviewApi } from "../../src/modules/vitePreview/contract.ts";
 type Calls = Api &
+  FolderApi &
   VitePreviewApi & {
     takeDesktopOpen: () => Promise<DesktopOpenTarget | undefined>;
     discardDesktopOpen: () => void;

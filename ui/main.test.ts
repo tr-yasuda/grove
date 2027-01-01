@@ -1627,3 +1627,15 @@ it("Spring プロジェクトの初期コミットを作ってセッションの
     "/projects/demo",
   );
 });
+
+it("セッションなしでパレットからフォルダー比較を開き、選択前に閉じられる", async () => {
+  const user = await start(sessionService([]));
+  await screen.findByRole("dialog", { name: "新規セッション" });
+  await user.keyboard("{Escape}");
+  await selectCommand(user, "フォルダーを比較");
+  const dialog = await screen.findByRole("dialog", {
+    name: "フォルダーを比較",
+  });
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog", { name: "フォルダーを比較" })).toBeNull();
+});

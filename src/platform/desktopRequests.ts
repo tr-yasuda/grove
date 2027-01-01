@@ -1,3 +1,4 @@
+import type { FolderApi } from "../modules/folderComparison/contract.ts";
 import { modulePathSchema } from "../modules/build/moduleTarget.ts";
 import { localWorkItemOperation } from "../modules/localWorkItems/contracts.ts";
 import { jspJavaDirectory } from "../modules/java/webappLayout.ts";
@@ -115,21 +116,22 @@ import { kustomizeRequest } from "../modules/kustomize/contract.ts";
 import { worktreeTextEncoding } from "../modules/workspace/textEncoding.ts";
 import { commentSchema } from "../modules/review/comment.ts";
 
-type DesktopHandlers = Api & {
-  takeDesktopOpen?: () => Promise<DesktopOpenTarget | undefined>;
-  discardDesktopOpen?: () => void;
-  flushDraftStorage: () => void;
-  reloadRenderer: () => Promise<void>;
-  setDialogLanguage: (locale: "ja" | "en") => void;
-  pluginCatalog: (location: string) => Promise<string>;
-  choose: () => Promise<string | undefined>;
-  renderMarkdownPdf?: (html: string) => Promise<Uint8Array>;
-  chooseTextMateBundle?: () => Promise<TextMateBundleSource | undefined>;
-  chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
-  terminal: Shells["attach"];
-  input: Shells["input"];
-  terminalDrained: Shells["acknowledge"];
-};
+type DesktopHandlers = Api &
+  Partial<FolderApi> & {
+    takeDesktopOpen?: () => Promise<DesktopOpenTarget | undefined>;
+    discardDesktopOpen?: () => void;
+    flushDraftStorage: () => void;
+    reloadRenderer: () => Promise<void>;
+    setDialogLanguage: (locale: "ja" | "en") => void;
+    pluginCatalog: (location: string) => Promise<string>;
+    choose: () => Promise<string | undefined>;
+    renderMarkdownPdf?: (html: string) => Promise<Uint8Array>;
+    chooseTextMateBundle?: () => Promise<TextMateBundleSource | undefined>;
+    chooseSpringProjectParent?: () => Promise<SpringProjectChoice | undefined>;
+    terminal: Shells["attach"];
+    input: Shells["input"];
+    terminalDrained: Shells["acknowledge"];
+  };
 
 type DesktopOperations = DesktopHandlers & VitePreviewApi;
 
@@ -299,6 +301,13 @@ const requestSchemas = {
   pluginCatalog: z.tuple([z.url({ protocol: /^https$/ })]),
   choose: z.tuple([]),
   renderMarkdownPdf: z.tuple([z.string().min(1).max(maxPrintDocumentLength)]),
+  chooseComparisonFolders: z.tuple([z.uuid()]),
+  refreshComparisonFolders: z.tuple([
+    z.uuid(),
+    z.enum(["bytes", "text", "size", "modified"]),
+  ]),
+  readFolderDifference: z.tuple([z.uuid(), z.uuid(), z.int().nonnegative()]),
+  closeFolderComparison: z.tuple([z.uuid()]),
   chooseTextMateBundle: z.tuple([]),
   chooseSpringProjectParent: z.tuple([]),
   springProjectStatus: z.tuple([]),

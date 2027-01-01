@@ -39,6 +39,7 @@ const labels = new Map(
     "Open nearby files": "周辺のファイルを開く",
     Review: "レビュー",
     "Compare Git commits": "Git のコミットを比較",
+    "Compare folders": "フォルダーを比較",
     "Compare texts": "テキストを比較",
     "Scratch notes": "スクラッチ",
     "Practice reviewing changes": "差分レビューの練習",
