@@ -1,3 +1,4 @@
+import { closeTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -218,7 +219,7 @@ try {
     assert(unlock);
     unlock();
   } finally {
-    if (!exited) await app.close();
+    if (!exited) await closeTestApp(app);
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });

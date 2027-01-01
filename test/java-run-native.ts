@@ -1,3 +1,4 @@
+import { withTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -53,7 +54,7 @@ try {
     chromiumSandbox: true,
     timeout: 15_000,
   });
-  try {
+  await withTestApp(app, async () => {
     const page = await app.firstWindow();
     page.setDefaultTimeout(24_000);
     await page
@@ -107,9 +108,7 @@ try {
     process.stdout.write(
       "Electron で停止中の Java の引数を展開し、停止操作で JVM を終了しました。\n",
     );
-  } finally {
-    await app.close();
-  }
+  });
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

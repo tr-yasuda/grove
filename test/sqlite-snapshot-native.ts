@@ -1,3 +1,4 @@
+import { withTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -55,7 +56,7 @@ try {
     chromiumSandbox: true,
     timeout: 15_000,
   });
-  try {
+  await withTestApp(app, async () => {
     const page = await app.firstWindow();
     page.setDefaultTimeout(8_000);
     await page
@@ -84,9 +85,7 @@ try {
     );
     assert.deepEqual(transferred, [...original]);
     assert.deepEqual(readFileSync(file), original);
-  } finally {
-    await app.close();
-  }
+  });
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

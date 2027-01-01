@@ -1,3 +1,4 @@
+import { withTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
@@ -14,19 +15,13 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DownloadItem, Event } from "electron";
-import {
-  _electron,
-  type ElectronApplication,
-  type Locator,
-  type Page,
-} from "playwright";
+import { _electron, type Locator, type Page } from "playwright";
 import { JAVA_PROCESS_TIMEOUT_MS } from "../src/modules/java/java.ts";
 import { logger } from "../src/platform/logger.ts";
 import { Service } from "../src/service.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const STARTUP_TIMEOUT_MS = 15_000;
-const SHUTDOWN_TIMEOUT_MS = 15_000;
 const PAGE_ACTION_TIMEOUT_MS = 5_000;
 const SOCKET_EVENT_TIMEOUT_MS = 3_000;
 const NAVIGATION_TIMEOUT_MS = 3_000;
@@ -122,26 +117,6 @@ async function searchWorktree(page: Page, text: string) {
   return dialog;
 }
 
-async function closeTestApp(app: ElectronApplication) {
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      app.close(),
-      new Promise<never>((_resolve, reject) => {
-        deadline = setTimeout(
-          () => reject(Error("試験用 Electron の終了を確認できません。")),
-          SHUTDOWN_TIMEOUT_MS,
-        );
-      }),
-    ]);
-  } catch (error) {
-    app.process().kill("SIGKILL");
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
 const executablePath: unknown = createRequire(import.meta.url)("electron");
 assert(typeof executablePath === "string");
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "grove-http-reload-")));
@@ -209,7 +184,7 @@ paths:
     chromiumSandbox: true,
     timeout: STARTUP_TIMEOUT_MS,
   });
-  try {
+  await withTestApp(app, async () => {
     const page = await app.firstWindow();
     page.setDefaultTimeout(PAGE_ACTION_TIMEOUT_MS);
     if (locale === "en") {
@@ -625,18 +600,7 @@ paths:
     logger.info(
       "Electron で置換前の全文を貼り付け、元の BOM と CRLF を含む退避ファイルを保存する",
     );
-  } catch (operationError) {
-    try {
-      await closeTestApp(app);
-    } catch (shutdownError) {
-      throw new AggregateError(
-        [operationError, shutdownError],
-        "Electron の操作と終了が両方失敗しました。",
-      );
-    }
-    throw operationError;
-  }
-  await closeTestApp(app);
+  });
 } finally {
   server.closeAllConnections();
   if (server.listening) await server[Symbol.asyncDispose]();

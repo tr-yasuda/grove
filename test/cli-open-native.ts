@@ -1,3 +1,4 @@
+import { closeTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -383,7 +384,7 @@ try {
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBoxSync = () => 1;
     });
-    await app.close();
+    await closeTestApp(app);
   }
 
   const coldStart = await launch(first.cwd, [...command, filename]);
@@ -395,7 +396,7 @@ try {
       .waitFor({ timeout });
     await capture(page, "cli-open-en-cold.png");
   } finally {
-    await coldStart.close();
+    await closeTestApp(coldStart);
   }
   process.stdout.write(
     "端末から起動中・終了中の Grove を開き、対象行と保護条件を確認しました。\n",

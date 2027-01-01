@@ -1,3 +1,4 @@
+import { closeTestApp } from "./fixtures/closeTestApp.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -164,7 +165,7 @@ export async function checkDailyJourney(electronArgs: string[]) {
         throw error;
       }
     } finally {
-      await app.close();
+      await closeTestApp(app);
     }
   }
 
