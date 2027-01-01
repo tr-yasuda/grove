@@ -177,6 +177,7 @@ it("名前空間宣言と未定義の接頭辞、XML で無効な出力を編集
     kind: "target",
     element: "r",
     attributes: [{ name: "empty", value: "" }],
+    isRoot: true,
     hasSiblings: false,
   });
   for (const name of ["xmlns", "xmlns:p", "unknown:new", "bad name", "a:b:c"]) {
