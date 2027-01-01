@@ -85,6 +85,7 @@ import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
 import { useYamlRename } from "./useYamlRename.tsx";
+import { registerYamlAliasCompletion } from "./yamlAliasProvider.ts";
 import { YamlAnchorAction } from "./YamlAnchorAction.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
@@ -1366,6 +1367,20 @@ export function FileEditor(props: FileEditorProps) {
     return () => action?.dispose();
   }, [path, props.session, comparisonBlocked, openPastedComparison]);
 
+  useLayoutEffect(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    if (
+      !pane ||
+      !model ||
+      !editable ||
+      waitingForDraft ||
+      busy ||
+      !/\.ya?ml$/i.test(path)
+    )
+      return;
+    return registerYamlAliasCompletion(pane, model);
+  }, [path, props.session, editable, waitingForDraft, busy]);
   const jsonSchema = useJsonSchema(
     props.session,
     path,
