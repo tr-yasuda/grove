@@ -242,24 +242,43 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
   const mixed = editor.tokenize(text, previewPhp);
   for (const [line, html] of mixed.entries()) {
     const php = fragment[line];
+    const source = lines[line];
     let index = 0;
     for (const [tag, token] of html.entries()) {
       if (
         token.type !== "metatag.php" ||
-        !lines[line].startsWith("<?", token.offset)
+        !source.startsWith("<?", token.offset)
       )
         continue;
       while (php[index + 1]?.offset <= token.offset) index++;
-      const color = codeColor(php[index].type);
-      if (color === "comment") continue;
+      const { type, offset } = php[index];
+      const color = codeColor(type);
+      if (color === "comment") {
+        const beforeComment = source.slice(0, offset);
+        const comment = source.slice(offset);
+        if (
+          !/\bhttps?:$/i.test(beforeComment) ||
+          !/^\/\/[^/\s<]+/.test(comment)
+        )
+          continue;
+      }
       if (color === "string") {
         // 断片として読むと HTML の属性値も PHP の文字列になる。開始位置で区別する。
         const attribute = html[tag - 1];
         if (
-          attribute?.type !== "attribute.value" ||
-          attribute.offset !== php[index].offset
+          attribute?.type === "attribute.value" &&
+          attribute.offset === offset
         )
-          continue;
+          return mixed;
+
+        const preceding = php[index - 1];
+        // PHP では b'...' も文字列になる。
+        const apostropheInWord =
+          preceding?.type === "identifier.php" &&
+          /^'\p{L}/u.test(source.slice(offset)) &&
+          !/^b$/i.test(source.slice(preceding.offset, offset)) &&
+          !php.slice(0, index).some(({ type }) => type === "keyword.php");
+        if (!apostropheInWord) continue;
       }
       return mixed;
     }
