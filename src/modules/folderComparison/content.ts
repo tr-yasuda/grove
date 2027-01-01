@@ -52,12 +52,12 @@ async function observeFile<T>(
         return;
       }
       if (!before || !sameFile(before, stat)) throw new FileChanged();
-      if (!read) return;
 
       const file = await directory.openRegularFile(name);
       try {
         if (!sameFile(await file.stat({ bigint: true }), stat))
           throw new FileChanged();
+        if (!read) return;
         const value = await read(file, stat.size);
         signal.throwIfAborted();
         const current = await entryStat(path);

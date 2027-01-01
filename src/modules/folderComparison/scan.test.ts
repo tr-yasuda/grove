@@ -540,3 +540,28 @@ test("片側だけ空のフォルダーがあるときも差分として示す",
   ]);
   expect(snapshot.result.incomplete).toBe(false);
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "サイズや更新日時が一致しても開けないファイルを一致と報告しない",
+  async ({ onTestFinished }) => {
+    const { left, right } = await fixture(onTestFinished);
+    for (const side of [left, right]) {
+      const file = join(side, "private");
+      await writeFile(file, "A");
+      await utimes(file, 1000, 1000);
+    }
+    await chmod(join(left, "private"), 0);
+    for (const mode of ["size", "modified"] as const) {
+      const { result } = await scanFolders(
+        left,
+        right,
+        mode,
+        new AbortController().signal,
+      );
+      expect(result.incomplete).toBe(true);
+      expect(result.rows).toMatchObject([
+        { path: "private", status: "unavailable", reason: "unreadable" },
+      ]);
+    }
+  },
+);
