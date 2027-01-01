@@ -180,6 +180,40 @@ it("選択先を検査できた本文だけで組み込みの取得失敗を除�
   expect(codes()).toEqual(["768"]);
 });
 
+it.each([
+  ["失敗した", "unavailable"],
+  ["時間切れになった", "timeout"],
+])(
+  "補完が%sときはスキーマの警告を消し、組み込みの取得失敗を戻す",
+  async (_, status) => {
+    const active = start();
+    const markers = () =>
+      editor.getModelMarkers({ resource: active.model.uri });
+    editor.setModelMarkers(active.model, "json", [
+      {
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 2,
+        severity: 4,
+        message: "unresolved",
+        code: "768",
+      },
+    ]);
+    workers[0].onmessage?.({ data: reply });
+    expect(markers().map(({ message }) => message)).toEqual(["missing"]);
+
+    const completion = complete(active);
+    if (status === "timeout") vi.advanceTimersByTime(3000);
+    else workers[1].onerror?.();
+
+    expect(await completion).toBeUndefined();
+    expect(active.update).toHaveBeenLastCalledWith(status);
+    expect(markers().map(({ message }) => message)).toEqual(["unresolved"]);
+    active.detach();
+  },
+);
+
 it("候補を省略したときは一覧を閉じずに追加入力で絞り直せる", async () => {
   const active = start();
   const first = complete(active);

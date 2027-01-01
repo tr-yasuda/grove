@@ -104,7 +104,10 @@ export function attachJsonSchema(
           validatedVersion = version;
           excludeFetchError();
         }
-        if (error) update(error);
+        if (error) {
+          editor.setModelMarkers(model, owner, []);
+          update(error);
+        }
         if (result) {
           editor.setModelMarkers(
             model,
