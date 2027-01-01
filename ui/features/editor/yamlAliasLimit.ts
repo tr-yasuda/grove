@@ -1,0 +1,1 @@
+export const MAX_YAML_COMPLETION_CODE_UNITS = 512 * 1024;
