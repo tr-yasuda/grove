@@ -177,6 +177,59 @@ test("JSON ファイルを開く前でも HTML に埋め込んだ JSON の値に
     "number",
   ]);
 });
+test.each([
+  ["html", "application/json"],
+  ["php", "application/ld+json"],
+  ["php", "JSON"],
+])(
+  "%s に埋め込んだ %s のコメントを複数行にわたって色分けする",
+  async (language, type) => {
+    const body = `{/* 😀コメント
+  "hidden": 31
+*/ "visible": 42}`;
+    const openingTag = `<script type="${type}">`;
+    const text = `${openingTag}${body}</script>`;
+    const spans = await codeSpans(
+      text,
+      language,
+      100,
+      new AbortController().signal,
+    );
+    expect(
+      spans
+        .filter(
+          ({ from }) =>
+            from >= openingTag.length && from < openingTag.length + body.length,
+        )
+        .map(({ from, to, color }) => [text.slice(from, to), color]),
+    ).toEqual([
+      ["/* 😀コメント", "comment"],
+      ['  "hidden": 31', "comment"],
+      ["*/", "comment"],
+      ['"visible"', "string"],
+      ["42", "number"],
+    ]);
+  },
+);
+
+test("埋め込み JSON のコメントを次の script 要素へ引き継がない", async () => {
+  const text =
+    '<script type="application/json">/* 注記</script>\n<script type="application/json">75</script>';
+  const spans = await codeSpans(
+    text,
+    "html",
+    100,
+    new AbortController().signal,
+  );
+  expect(
+    spans
+      .filter(({ color }) => color === "comment" || color === "number")
+      .map(({ from, to, color }) => [text.slice(from, to), color]),
+  ).toEqual([
+    ["/* 注記", "comment"],
+    ["75", "number"],
+  ]);
+});
 test("開始タグのない PHP の例でも原稿どおりの位置で色分けする", async () => {
   const text = 'echo "probe";\n$count = 123;';
   const spans = await codeSpans(text, "php", 100, new AbortController().signal);

@@ -97,16 +97,38 @@ function codeColor(type: string): CodeColor | undefined {
 
 type MonacoEditor = typeof import("monaco-editor/editor/editor.api.js").editor;
 const preparedLanguages = new Map<string, Promise<string>>();
+const previewHtml = "grove-preview-html";
 const previewPhp = "grove-preview-php";
 
-function registerPreviewPhp(languages: typeof MonacoLanguages) {
-  if (languages.getLanguages().some(({ id }) => id === previewPhp)) return;
-  languages.register({ id: previewPhp });
-  languages.registerTokensProviderFactory(previewPhp, {
+function registerPreviewGrammar(
+  languages: typeof MonacoLanguages,
+  id: typeof previewHtml | typeof previewPhp,
+) {
+  if (languages.getLanguages().some((language) => language.id === id)) return;
+  languages.register({ id });
+  languages.registerTokensProviderFactory(id, {
     async create() {
       const { language } =
-        await import("monaco-editor/languages/definitions/php/php.js");
+        id === previewHtml
+          ? await import("monaco-editor/languages/definitions/html/html.js")
+          : await import("monaco-editor/languages/definitions/php/php.js");
       const tokenizer: typeof language.tokenizer = { ...language.tokenizer };
+      // 行をまたぐコメントは、Monaco に埋め込み文法の状態を保持させる必要がある。
+      for (const tag of ["script", "style"]) {
+        const state = `${tag}AfterTypeEquals`;
+        tokenizer[state] = [
+          [
+            /(["'])(?:application\/(?:ld\+)?json|[Jj][Ss][Oo][Nn])\1/,
+            {
+              token: "attribute.value",
+              switchTo: `@${tag}WithCustomType.grove-js`,
+            },
+          ],
+          ...tokenizer[state],
+        ];
+      }
+      if (id === previewHtml) return { ...language, tokenizer };
+
       // Monaco 0.58.0 は属性値を一括で読むため、値の途中で PHP に切り替わらない。
       tokenizer.quotedAttribute = [
         [/"/, "attribute.value", "@doubleQuotedAttribute"],
@@ -170,10 +192,13 @@ export async function codeSpans(
     await import("monaco-editor/editor/editor.api.js");
   if (signal.aborted) return [];
 
-  if (language === "php") registerPreviewPhp(languages);
+  let grammar = language;
   if (language === "html" || language === "php") {
+    const previewGrammar = language === "php" ? previewPhp : previewHtml;
+    registerPreviewGrammar(languages, previewGrammar);
+    grammar = previewGrammar;
     await Promise.all([
-      prepareLanguage(editor, language === "php" ? previewPhp : language),
+      prepareLanguage(editor, grammar),
       prepareLanguage(editor, "javascript"),
       prepareLanguage(editor, "css"),
       prepareLanguage(editor, "grove-js"),
@@ -185,47 +210,23 @@ export async function codeSpans(
 
   const lines = text.split("\n");
   const spans: CodeSpan[] = [];
-  function append(type: string, from: number, to: number) {
-    const color = codeColor(type);
-    if (!color || from >= to) return true;
-    if (spans.length >= limit) return false;
-    spans.push({ from, to, color });
-    return true;
-  }
   let lineStart = 0;
   const tokenLines =
     language === "php"
       ? phpTokens(editor, text, lines)
-      : editor.tokenize(text, language);
+      : editor.tokenize(text, grammar);
   for (const [line, tokens] of tokenLines.entries()) {
     const lineLength = lines[line].length;
-    for (let index = 0; index < tokens.length; index++) {
-      const token = tokens[index];
-      // JSON の文法は JSON ファイルを開くまで未登録。埋め込み部分も単独の JSON 例と同じ文法にそろえる。
-      if (
-        token.language === "json" ||
-        token.language === "application/ld+json"
-      ) {
-        while (tokens[index + 1]?.language === token.language) index++;
-        const start = token.offset;
-        const fragment = lines[line].slice(start, tokens[index + 1]?.offset);
-        const [embedded] = editor.tokenize(fragment, "grove-js");
-        for (const [i, part] of embedded.entries()) {
-          const end = embedded[i + 1]?.offset ?? fragment.length;
-          if (
-            !append(
-              part.type,
-              lineStart + start + part.offset,
-              lineStart + start + end,
-            )
-          )
-            return [];
-        }
-        continue;
-      }
+    for (const [index, token] of tokens.entries()) {
+      const color = codeColor(token.type);
       const end = tokens[index + 1]?.offset ?? lineLength;
-      if (!append(token.type, lineStart + token.offset, lineStart + end))
-        return [];
+      if (!color || token.offset >= end) continue;
+      if (spans.length >= limit) return [];
+      spans.push({
+        from: lineStart + token.offset,
+        to: lineStart + end,
+        color,
+      });
     }
     lineStart += lineLength + 1;
   }

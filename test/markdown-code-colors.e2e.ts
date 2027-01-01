@@ -11,13 +11,17 @@ import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 const file = "intake.md";
 const sample =
   '// 入力を確認\nconst title = "<b>例😀</b>";  \nconst count = 42;\n';
+const htmlJson =
+  '<script type="application/json">{/* 注記\n  "hidden": 31\n*/ "visible": 56}</script>\n';
 const phpProse = "It's <?php echo 96; ?>\n";
 const phpAttribute =
   'Hello <a href="<?php echo "value"; echo 87; ?>">link</a>\n';
 const original =
   "# 変換の例\n\n~~~js\n" +
   sample +
-  '~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n\n~~~php\necho "<?php";\n~~~\n\n~~~php\n' +
+  "~~~\n\n~~~python\nprint(123)\n~~~\n\n~~~unknown\nplain\n~~~\n\n~~~html\n" +
+  htmlJson +
+  '~~~\n\n~~~php\necho "<?php";\n~~~\n\n~~~php\n' +
   phpProse +
   "~~~\n\n~~~php\n" +
   phpAttribute +
@@ -127,6 +131,7 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
             sample,
             "print(123)\n",
             "plain\n",
+            htmlJson,
             'echo "<?php";\n',
             phpProse,
             phpAttribute,
@@ -154,6 +159,8 @@ void test("コード例を色分けしても原稿とコピー内容を保つ", 
             "number 87",
             "number 96",
             "number 42",
+            'comment   "hidden": 31',
+            "number 56",
             "comment // 入力を確認",
             "number 123",
           ])
