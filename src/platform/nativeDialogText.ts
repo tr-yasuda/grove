@@ -1,4 +1,6 @@
 const englishDialogs = {
+  比較する左のフォルダーを選択: "Choose the left folder to compare",
+  比較する右のフォルダーを選択: "Choose the right folder to compare",
   "Word 文書を保存できませんでした。": "Could not save the Word document.",
   "PDF を保存できませんでした。": "Could not save the PDF.",
   "元の Markdown は変更していません。保存先と空き容量を確認してから、もう一度書き出してください。":

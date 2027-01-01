@@ -1,4 +1,5 @@
 export const compareGitCommits = "Compare Git commits";
+export const compareFoldersCommand = "Compare folders";
 export const compareBinaryCommand = "Compare binary files";
 export const compareTextsCommand = "Compare texts";
 export const reviewPractice = "Practice reviewing changes";
@@ -35,6 +36,7 @@ export const shortcuts = {
   Files: "Ctrl+Alt+F",
   Review: "Ctrl+Alt+D",
   [compareGitCommits]: "",
+  [compareFoldersCommand]: "",
   [compareBinaryCommand]: "",
   [compareTextsCommand]: "",
   [scratchNotes]: "",

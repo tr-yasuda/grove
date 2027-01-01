@@ -1,3 +1,4 @@
+import { folderComparison } from "./platform/folderComparison.ts";
 import { selectedBinaryVersion } from "./platform/selectedBinary.ts";
 import { logger } from "./platform/logger.ts";
 import { createMarkdownPrinter } from "./platform/markdownPdf.ts";
@@ -131,7 +132,20 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   );
   const markdownPrinter = createMarkdownPrinter();
   const vitePreviews = new VitePreviews(service.store, createVitePreviewWindow);
+  const folders = folderComparison(async (side) => {
+    const selection = await dialog.showOpenDialog(win, {
+      title: dialogText(
+        side === "left"
+          ? "比較する左のフォルダーを選択"
+          : "比較する右のフォルダーを選択",
+      ),
+      buttonLabel: dialogText("選択"),
+      properties: ["openDirectory"],
+    });
+    return selection.canceled ? undefined : selection.filePaths[0];
+  });
   function resetRendererRequests() {
+    folders.reset();
     markdownPrinter.cancel();
     vitePreviews.cancelAll();
     service.cancelGitHistoryReads();
@@ -172,6 +186,7 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
     takeDesktopOpen: () => desktopOpen.take(() => service.store.list()),
     discardDesktopOpen: () => desktopOpen.discardPending(),
     ...vitePreviews.api,
+    ...folders.api,
     archive: (id: string, archived: boolean) => {
       if (archived && vitePreviews.busy(id))
         throw Error(dialogText("先に Vite プレビューを停止してください。"));
