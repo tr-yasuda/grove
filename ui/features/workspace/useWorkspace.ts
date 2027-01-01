@@ -170,7 +170,7 @@ const desktopOpenErrors = {
   ),
 };
 
-export function useWorkspace(scratchOpen = false) {
+export function useWorkspace(independentDialogOpen = false) {
   const [loadedSessions, setSessions] = useState<Session[]>(),
     [id, selectSession] = usePref("current", "");
   const sessions = loadedSessions ?? [];
@@ -351,13 +351,16 @@ export function useWorkspace(scratchOpen = false) {
       window.removeEventListener("unhandledrejection", rejection);
     };
   }, []);
+  const promptForSession = useEffectEvent(() => {
+    if (!independentDialogOpen) showModal((open) => open || "New session");
+  });
   // sessionVersion tracks coalesced IPC notifications.
   useEffect(() => {
     let live = true;
     void call("list").then((rows) => {
       if (live) {
         setSessions(rows);
-        if (!rows.length) showModal("New session");
+        if (!rows.length) promptForSession();
         else if (!rows.some((session) => session.id === id))
           selectSession(rows[0].id);
       }
@@ -581,7 +584,7 @@ export function useWorkspace(scratchOpen = false) {
       file,
       editedFileKey,
       modal,
-      scratchOpen,
+      independentDialogOpen,
       baseRevision,
       target,
       historyCursor,
@@ -963,7 +966,7 @@ export function useWorkspace(scratchOpen = false) {
       interrupted = desktopOpenErrors.cancelled;
     } else if (target.kind === "location") {
       interrupted = desktopOpenPauseReason(
-        !!modal || scratchOpen,
+        !!modal || independentDialogOpen,
         composingTarget.current,
       );
       if (!interrupted) {

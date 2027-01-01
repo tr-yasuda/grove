@@ -1,4 +1,5 @@
 export const compareGitCommits = "Compare Git commits";
+export const compareTextsCommand = "Compare texts";
 export const reviewPractice = "Practice reviewing changes";
 export const createSpringProject = "Create with Spring Initializr";
 export const importWordCommand = "Import Word as Markdown";
@@ -33,6 +34,7 @@ export const shortcuts = {
   Files: "Ctrl+Alt+F",
   Review: "Ctrl+Alt+D",
   [compareGitCommits]: "",
+  [compareTextsCommand]: "",
   [scratchNotes]: "",
   [reviewPractice]: "",
   "Focus prompt": "Ctrl+Enter",

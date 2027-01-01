@@ -31,6 +31,7 @@ import { VitePreviewControls } from "./features/vitePreview/VitePreviewControls.
 import { KubernetesPodsPanel } from "./features/kubernetes/KubernetesPodsPanel.tsx";
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
+import { TextComparison } from "./features/editor/TextComparison.tsx";
 import {
   activityPane,
   columns,
@@ -87,6 +88,7 @@ import { WorktreeSearch } from "./features/search/WorktreeSearch.tsx";
 import {
   type Action,
   compareGitCommits,
+  compareTextsCommand,
   createFlywaySql,
   reviewPractice,
   createSpringProject,
@@ -148,7 +150,9 @@ const STATUS_HASH_LENGTH = 8;
 
 function App() {
   const [gradleRevision, refreshGradleDebug] = useState(0);
-  const [scratchOpen, setScratchOpen] = useState(false);
+  const [tool, setTool] = useState<
+    typeof scratchNotes | typeof compareTextsCommand
+  >();
   const {
     sessions,
     id,
@@ -202,9 +206,9 @@ function App() {
     refreshGitStatus,
     canStageConflict,
     canvas,
-  } = useWorkspace(scratchOpen);
+  } = useWorkspace(!!tool);
   const [programToOpen, setProgramToOpen] = useState<RunningProgram>();
-  if (programToOpen && (programToOpen.sessionId !== id || modal || scratchOpen))
+  if (programToOpen && (programToOpen.sessionId !== id || modal || tool))
     setProgramToOpen(undefined);
   const runSelection = useMemo<RunPanelSelection | undefined>(
     () =>
@@ -316,7 +320,8 @@ function App() {
     showModal("");
     switch (command) {
       case scratchNotes:
-        setScratchOpen(true);
+      case compareTextsCommand:
+        setTool(command);
         break;
       case "Find in worktree":
       case "Run tasks":
@@ -356,7 +361,11 @@ function App() {
       return;
     if (modal === "Find in worktree" && replacementInProgress.current) return;
     if (modal !== "Plugins" || !plugins.saving) showModal("");
-    if (modal === "Kubernetes Pod" || modal === importWordCommand)
+    if (
+      modal === "Kubernetes Pod" ||
+      modal === importWordCommand ||
+      tool === compareTextsCommand
+    )
       requestAnimationFrame(() => {
         const active = document.activeElement;
         if (
@@ -369,13 +378,13 @@ function App() {
   }
 
   useWorkspaceKeys({
-    modal: scratchOpen ? scratchNotes : modal,
+    modal: tool ?? modal,
     bindings,
     presetAliases,
     action,
     cycleSession,
     dismiss: () => {
-      if (scratchOpen) return;
+      if (tool) return;
       closeModal();
       if (
         modal !== "Recent locations" &&
@@ -903,16 +912,24 @@ function App() {
         {updating && <output>{tr("更新中…", "Refreshing…")}</output>}
         <span className="push ellipsis">{selectedSession?.cwd}</span>
       </footer>
-      {scratchOpen && (
+      {tool === scratchNotes && (
         <Suspense
           fallback={
-            <ScratchLoadStatus loading close={() => setScratchOpen(false)} />
+            <ScratchLoadStatus loading close={() => setTool(undefined)} />
           }
         >
-          <ScratchNotes close={() => setScratchOpen(false)} />
+          <ScratchNotes close={() => setTool(undefined)} />
         </Suspense>
       )}
-      {!scratchOpen && modal && (
+      {tool === compareTextsCommand && (
+        <TextComparison
+          onClose={() => {
+            setTool(undefined);
+            closeModal();
+          }}
+        />
+      )}
+      {!tool && modal && (
         <Modal
           key={modal}
           title={modalTitle}
