@@ -1,3 +1,4 @@
+import { gitRevisionText } from "../../../test/fixtures/gitRevisionText.ts";
 // @vitest-environment jsdom
 import {
   act,
@@ -154,7 +155,8 @@ it("取得できない本文があっても版とファイルを確認し、別�
         ],
       } satisfies Comparison;
     }
-    if (method === "gitRevisionFile") {
+    if (method === "gitCommitHistoryCancel") return;
+    if (method === "gitRevisionContents") {
       const [session, baseCommit, targetCommit, oldPath, path] = args;
       if (
         session !== "release" ||
@@ -165,9 +167,9 @@ it("取得できない本文があっても版とファイルを確認し、別�
       if (oldPath === "src/missing.txt" && path === "src/missing.txt")
         throw Error("missing object");
       if (oldPath === "src/install.sh" && path === "src/install.sh")
-        return { before: "build --safe\n", after: "build --safe\n" };
+        return gitRevisionText("build --safe\n", "build --safe\n");
       if (oldPath === null && path === "src-other/notes.txt")
-        return { before: "", after: "release notes\n" };
+        return gitRevisionText(null, "release notes\n");
     }
     throw Error(`予期しない要求 ${method} ${args.join(" ")}`);
   });
@@ -297,13 +299,14 @@ it("改名前後のパスを使って改行差を示し、遅れた読み取り�
           { oldPath: "deleted.txt", path: "deleted.txt", status: "D" },
         ],
       } satisfies Comparison;
-    if (method === "gitRevisionFile") {
+    if (method === "gitCommitHistoryCancel") return;
+    if (method === "gitRevisionContents") {
       const [, , , oldPath, path] = args;
       if (oldPath === "old.txt" && path === "renamed.txt")
-        return { before: "rule\r\n", after: "rule\n" };
+        return gitRevisionText("rule\r\n", "rule\n");
       if (oldPath === "stale.txt" && path === "stale.txt") return pendingError;
       if (oldPath === "deleted.txt" && path === null)
-        return { before: "removed\n", after: "" };
+        return gitRevisionText("removed\n", null);
     }
     throw Error("Unexpected call " + method);
   });
@@ -335,11 +338,35 @@ it("改名前後のパスを使って改行差を示し、遅れた読み取り�
     "removed\n",
   );
   expect(
-    invoke.mock.calls.filter(([method]) => method === "gitRevisionFile"),
+    invoke.mock.calls.filter(([method]) => method === "gitRevisionContents"),
   ).toEqual([
-    ["gitRevisionFile", "release", before, after, "old.txt", "renamed.txt"],
-    ["gitRevisionFile", "release", before, after, "stale.txt", "stale.txt"],
-    ["gitRevisionFile", "release", before, after, "deleted.txt", null],
+    [
+      "gitRevisionContents",
+      "release",
+      before,
+      after,
+      "old.txt",
+      "renamed.txt",
+      expect.any(String),
+    ],
+    [
+      "gitRevisionContents",
+      "release",
+      before,
+      after,
+      "stale.txt",
+      "stale.txt",
+      expect.any(String),
+    ],
+    [
+      "gitRevisionContents",
+      "release",
+      before,
+      after,
+      "deleted.txt",
+      null,
+      expect.any(String),
+    ],
   ]);
 });
 

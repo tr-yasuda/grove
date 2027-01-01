@@ -1192,6 +1192,14 @@ const requestSchemas = {
     checkoutPath.nullable(),
     z.uuid(),
   ]),
+  gitRevisionContents: z.tuple([
+    sessionId,
+    gitRevision,
+    gitRevision,
+    checkoutPath.nullable(),
+    checkoutPath.nullable(),
+    z.uuid(),
+  ]),
   gitCommitHistoryCancel: z.tuple([sessionId, z.uuid()]),
   gitRevisionComparison: z.tuple([
     sessionId,

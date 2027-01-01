@@ -2,8 +2,7 @@ import { selectedBinaryVersion } from "../../shared/bridge.ts";
 import { useEffect, useId, useState } from "react";
 import { ja, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
-import { BinaryDiffView } from "./BinaryDiffView.tsx";
-import { indexInWorker, type BinaryIndex } from "./binaryDiff.ts";
+import { BinaryComparisonResult } from "./BinaryComparisonResult.tsx";
 import { editorError } from "./editorStyles.ts";
 
 // 編集用ファイルと同じ上限で、左右のスナップショットと Worker のコピーを保持する。
@@ -152,47 +151,6 @@ function ComparisonInput({
   );
 }
 
-function IndexedPair({
-  left,
-  right,
-  swapped,
-}: {
-  left: Uint8Array;
-  right: Uint8Array;
-  swapped: boolean;
-}) {
-  const [index, setIndex] = useState<BinaryIndex | "failed">();
-  useEffect(() => {
-    const controller = new AbortController();
-    void indexInWorker(left, right, controller.signal).then(
-      (value) => {
-        if (!controller.signal.aborted) setIndex(value);
-      },
-      () => {
-        if (!controller.signal.aborted) setIndex("failed");
-      },
-    );
-    return () => controller.abort();
-  }, [left, right]);
-  if (!index) return <output>{tr("比較中…", "Comparing…")}</output>;
-  if (index === "failed")
-    return (
-      <p role="alert" className={editorError}>
-        {tr(
-          "比較を完了できませんでした。ファイルを選び直してください。",
-          "Could not finish the comparison. Choose the files again.",
-        )}
-      </p>
-    );
-  return (
-    <BinaryDiffView
-      left={swapped ? right : left}
-      right={swapped ? left : right}
-      index={index}
-    />
-  );
-}
-
 export function BinaryComparison({ onClose }: { onClose: () => void }) {
   const title = ja("Compare binary files");
   const left = useFileInput();
@@ -227,7 +185,11 @@ export function BinaryComparison({ onClose }: { onClose: () => void }) {
           <ComparisonInput side="right" source={swapped ? left : right} />
         </div>
         {left.input?.state === "ready" && right.input?.state === "ready" && (
-          <IndexedPair
+          <BinaryComparisonResult
+            errorMessage={tr(
+              "比較を完了できませんでした。ファイルを選び直してください。",
+              "Could not finish the comparison. Choose the files again.",
+            )}
             left={left.input.bytes}
             right={right.input.bytes}
             swapped={swapped}

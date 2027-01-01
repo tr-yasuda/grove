@@ -1,6 +1,7 @@
 import { isAbsolute, sep } from "node:path";
 
 const MAX_EDITOR_MIB = 8;
+export const MAX_EDITOR_BYTES = MAX_EDITOR_MIB * 1024 * 1024;
 export class EditorFileTooLargeError extends Error {
   constructor() {
     super(`${MAX_EDITOR_MIB} MiB を超えるファイルはエディターで開けません。`);
@@ -8,7 +9,7 @@ export class EditorFileTooLargeError extends Error {
 }
 
 export function assertEditorSize(size: number) {
-  if (size > MAX_EDITOR_MIB * 1024 * 1024) throw new EditorFileTooLargeError();
+  if (size > MAX_EDITOR_BYTES) throw new EditorFileTooLargeError();
 }
 
 // Preserve the BOM and reject malformed input rather than corrupting it on save.

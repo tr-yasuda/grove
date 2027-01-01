@@ -117,6 +117,9 @@ export function GitComparisonFiles({
           <Suspense fallback={<output>{tr("読み込み中…", "Loading…")}</output>}>
             <GitRevisionDiff
               key={JSON.stringify([
+                session,
+                selected.oldPath,
+                selected.status,
                 comparison.before,
                 comparison.after,
                 selected.path,
@@ -125,7 +128,6 @@ export function GitComparisonFiles({
               before={comparison.before}
               after={comparison.after}
               file={selected}
-              history={history !== undefined}
             />
           </Suspense>
         </>

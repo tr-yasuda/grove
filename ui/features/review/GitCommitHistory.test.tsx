@@ -1,3 +1,4 @@
+import { gitRevisionText } from "../../../test/fixtures/gitRevisionText.ts";
 // @vitest-environment jsdom
 import {
   act,
@@ -115,8 +116,8 @@ it("コミット比較で選んだ起点から履歴を検索し、第一親と�
       return ["refs/heads/release", "refs/tags/v1"];
     if (method === "gitCommitHistory") return loaded.promise;
     if (method === "gitCommitHistoryChanges") return changes.promise;
-    if (method === "gitCommitHistoryFile")
-      return { before: "default = off\n", after: "default = on\n" };
+    if (method === "gitRevisionContents")
+      return gitRevisionText("default = off\n", "default = on\n");
     if (method === "gitCommitHistoryCancel") return;
     throw Error(method + " " + args.join(" "));
   });
@@ -209,7 +210,7 @@ it("コミット比較で選んだ起点から履歴を検索し、第一親と�
     "default = off\n",
   );
   expect(invoke).toHaveBeenCalledWith(
-    "gitCommitHistoryFile",
+    "gitRevisionContents",
     "review",
     parent,
     head,
@@ -314,8 +315,8 @@ it("空白を含むコードを他の条件と組み合わせて探し、一致�
         ],
         matchingPaths: [path],
       } satisfies Changes;
-    if (method === "gitCommitHistoryFile")
-      return { before: "cost = 0\n", after: "  cost = 1 \n" };
+    if (method === "gitRevisionContents")
+      return gitRevisionText("cost = 0\n", "  cost = 1 \n");
     if (method === "gitCommitHistoryCancel") return;
     throw Error(method);
   });
@@ -367,7 +368,7 @@ it("空白を含むコードを他の条件と組み合わせて探し、一致�
     "  cost = 1 \n",
   );
   expect(invoke).toHaveBeenCalledWith(
-    "gitCommitHistoryFile",
+    "gitRevisionContents",
     "review",
     rootTree,
     parent,
@@ -424,8 +425,8 @@ it.each([
           matchingPaths: [],
           matchingUnsupportedLabels,
         } satisfies Changes;
-      if (method === "gitCommitHistoryFile")
-        return { before: "", after: "README" };
+      if (method === "gitRevisionContents")
+        return gitRevisionText(null, "README");
       if (method === "gitCommitHistoryCancel") return;
       throw Error(method);
     });
@@ -442,7 +443,7 @@ it.each([
     );
     expect(view.queryByRole("combobox", { name: "変更ファイル" })).toBeNull();
     expect(
-      invoke.mock.calls.some(([name]) => name === "gitCommitHistoryFile"),
+      invoke.mock.calls.some(([name]) => name === "gitRevisionContents"),
     ).toBe(false);
     await user.click(
       view.getByRole("checkbox", { name: "コード検索に一致したファイルのみ" }),
@@ -757,8 +758,8 @@ it("ファイル履歴のパスを引き継ぎ、初回コミットの追加差�
           { path: "README.md", oldPath: "README.md", status: "A" },
         ],
       } satisfies Changes;
-    if (method === "gitCommitHistoryFile")
-      return { before: "", after: "initial default\n" };
+    if (method === "gitRevisionContents")
+      return gitRevisionText(null, "initial default\n");
     if (method === "gitCommitHistoryCancel") return;
     throw Error(method);
   });
@@ -807,7 +808,7 @@ it("ファイル履歴のパスを引き継ぎ、初回コミットの追加差�
     "",
   );
   expect(invoke).toHaveBeenCalledWith(
-    "gitCommitHistoryFile",
+    "gitRevisionContents",
     "review",
     rootTree,
     parent,

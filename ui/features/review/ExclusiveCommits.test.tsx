@@ -1,3 +1,4 @@
+import { gitRevisionText } from "../../../test/fixtures/gitRevisionText.ts";
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -201,8 +202,8 @@ it("選んだコミットと第一親の差分を確認して一覧の同じ行�
         after: target,
         files: [{ path, oldPath: path, status: "M" }],
       };
-    if (method === "gitCommitHistoryFile")
-      return { before: "first parent\n", after: "the selected commit\n" };
+    if (method === "gitRevisionContents")
+      return gitRevisionText("first parent\n", "the selected commit\n");
     if (method === "gitCommitHistoryCancel") return;
     throw Error(method);
   });
@@ -220,7 +221,7 @@ it("選んだコミットと第一親の差分を確認して一覧の同じ行�
     "the selected commit\n",
   );
   expect(invoke).toHaveBeenCalledWith(
-    "gitCommitHistoryFile",
+    "gitRevisionContents",
     "review",
     parent,
     target,
