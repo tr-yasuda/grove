@@ -186,7 +186,17 @@ void test("Markdown の選択範囲の書式を切り替え一度の Undo で戻
             assert.equal(await copyEditorText(page), original);
             await page.keyboard.press("Control+Home");
             await open();
-            await dialog.getByRole("alert").waitFor();
+            await dialog
+              .getByRole("combobox", {
+                name: label("段落の書式", "Paragraph style"),
+              })
+              .waitFor();
+            assert.equal(
+              await dialog
+                .getByRole("button", { name: label("太字", "Bold") })
+                .count(),
+              0,
+            );
             await page.keyboard.press("Escape");
             await dialog.waitFor({ state: "hidden" });
             await page.waitForFunction(() =>
@@ -239,6 +249,47 @@ void test("Markdown の選択範囲の書式を切り替え一度の Undo で戻
             assert.equal(
               await copyEditorText(page),
               "**先頭の語を確認**\n次の行\n",
+            );
+            await page.keyboard.press("Control+a");
+            await page.keyboard.insertText("導入\n\n準備\n\n次の行");
+            await page.keyboard.press("Control+Home");
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("Shift+F10");
+            await page.getByRole("menuitem", { name }).click({ delay: 120 });
+            const paragraph = dialog.getByRole("combobox", {
+              name: label("段落の書式", "Paragraph style"),
+            });
+            await paragraph.selectOption("2");
+            await dialog.getByText("## 準備", { exact: true }).waitFor();
+            if (screenshots)
+              await page.screenshot({
+                path: screenshots + "-" + locale + "-level.png",
+              });
+            await apply("反映", "Apply");
+            const heading = page
+              .locator(".document-preview h2")
+              .filter({ hasText: "準備" });
+            await heading.waitFor();
+            if (screenshots)
+              await page.screenshot({
+                path: screenshots + "-" + locale + "-result.png",
+              });
+            await open();
+            await paragraph.selectOption("3");
+            await apply("反映", "Apply");
+            await page
+              .locator(".document-preview h3")
+              .filter({ hasText: "準備" })
+              .waitFor();
+            await open();
+            await paragraph.selectOption("0");
+            await apply("反映", "Apply");
+            assert.equal(await copyEditorText(page), "導入\n\n準備\n\n次の行");
+            await page.keyboard.press("Control+z");
+            assert.equal(
+              await copyEditorText(page),
+              "導入\n\n### 準備\n\n次の行",
             );
             assert.equal(
               await readFile(join(session.cwd, file), "utf8"),

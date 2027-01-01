@@ -13,6 +13,7 @@ import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
 import { editorAction } from "./editorStyles.ts";
 import { applyEditorEdits } from "./applyEditorEdits.ts";
+import { MarkdownHeadingControl } from "./MarkdownHeadingControl.tsx";
 import FormatWorker from "./markdownInline.worker.ts?worker";
 import type {
   FormatRequest,
@@ -79,8 +80,7 @@ export function useMarkdownFormat(
       const selection = selections[0];
       const issue =
         selections.length !== 1 ||
-        (!link && selection.isEmpty()) ||
-        selection.startLineNumber !== selection.endLineNumber
+        (link && selection.startLineNumber !== selection.endLineNumber)
           ? link
             ? tr(
                 "カーソルか1行の選択範囲を1か所だけ指定してください。",
@@ -115,7 +115,7 @@ export function useMarkdownFormat(
       id: "grove.markdown.format",
       label: title,
       contextMenuGroupId: "1_modification",
-      precondition: "editorHasSelection && !editorReadonly",
+      precondition: "!editorReadonly",
       run: () => open(false),
     });
     const insert = pane.addAction({
@@ -190,7 +190,8 @@ function FormatDialog({
   const stop = useRef<() => void>(undefined);
   useLayoutEffect(() => () => stop.current?.(), []);
   const { selection, model, version } = target;
-  function current() {
+  const [level, setLevel] = useState<number>();
+  const current = useCallback(() => {
     const pane = editing.current;
     const selections = pane?.getSelections();
     if (
@@ -199,13 +200,14 @@ function FormatDialog({
       model.isDisposed() ||
       model.getVersionId() !== version ||
       pane.inComposition ||
+      pane.getDomNode()?.closest("[data-editor-composing]") ||
       pane.getOption(editor.EditorOption.readOnly) ||
       selections?.length !== 1 ||
       !selection.equalsSelection(selections[0])
     )
       return;
     return pane;
-  }
+  }, [editing, model, selection, version]);
   function apply(reply: FormatReply) {
     if ("issue" in reply) {
       if (target.link) {
@@ -324,28 +326,52 @@ function FormatDialog({
         )}
         {!target.issue && !target.link && (
           <>
-            <div className="max-h-24 overflow-auto rounded border border-white/15 bg-black/20 p-2 whitespace-pre-wrap wrap-anywhere">
-              {target.label}
-            </div>
-            <p className="m-0">
-              {tr(
-                "同じ書式をもう一度選ぶと解除します。",
-                "Choose the same format again to remove it.",
-              )}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {choices.map(([format, label, style]) => (
-                <button
-                  type="button"
-                  className={`min-h-9 border! border-white/15! bg-white/5! whitespace-normal hover:bg-grove-sel! ${style}`}
-                  key={format}
-                  disabled={busy}
-                  onClick={() => choose(format)}
-                >
-                  {label}
-                </button>
+            {level === undefined &&
+              (selection.isEmpty() ||
+              selection.startLineNumber !== selection.endLineNumber ? (
+                <p className="m-0 text-xs">
+                  {tr(
+                    "文字の装飾は1行内を選択してください。段落の書式はカーソルの位置で変更できます。",
+                    "Select text on one line for inline formatting, or choose a paragraph style at the cursor.",
+                  )}
+                </p>
+              ) : (
+                <>
+                  <div className="max-h-24 overflow-auto rounded border border-white/15 bg-black/20 p-2 whitespace-pre-wrap wrap-anywhere">
+                    {target.label}
+                  </div>
+                  <p className="m-0">
+                    {tr(
+                      "同じ書式をもう一度選ぶと解除します。",
+                      "Choose the same format again to remove it.",
+                    )}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {choices.map(([format, label, style]) => (
+                      <button
+                        type="button"
+                        className={`min-h-9 border! border-white/15! bg-white/5! whitespace-normal hover:bg-grove-sel! ${style}`}
+                        key={format}
+                        disabled={busy}
+                        onClick={() => choose(format)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
               ))}
-            </div>
+            <MarkdownHeadingControl
+              current={current}
+              selection={selection}
+              level={level}
+              choose={(next) => {
+                setError("");
+                setLevel(next);
+              }}
+              close={close}
+              disabled={busy}
+            />
           </>
         )}
         {busy && (
