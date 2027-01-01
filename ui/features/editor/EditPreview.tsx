@@ -6,7 +6,7 @@ import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { options } from "./monaco.ts";
 import { formattingEdits } from "./formattingEdits.ts";
 
-import { MAX_TRACKED_EDITS } from "./applyEditorEdits.ts";
+import { editsProduceText, MAX_TRACKED_EDITS } from "./applyEditorEdits.ts";
 
 type DiffStatus = "pending" | "ready" | "incomplete";
 type DiffState =
@@ -38,6 +38,7 @@ export function EditPreview({
   language,
   editableSource,
   editableReplacement,
+  plannedEdits,
   revealFirstChange = false,
   config,
   children,
@@ -51,6 +52,7 @@ export function EditPreview({
   language: string;
   editableSource: string;
   editableReplacement: string;
+  plannedEdits?: editor.IIdentifiedSingleEditOperation[];
   revealFirstChange?: boolean;
   config?: string;
   children?: ReactNode;
@@ -96,7 +98,13 @@ export function EditPreview({
         return;
       }
       const mappings = diff.getLineChanges();
-      const edits = mappings && formattingEdits(original, modified, mappings);
+      // 表示用の差分は1つの名前を複数の変更に分割することがある。
+      // 件数制限は適用する編集に対して判定し、差分と同じ本文になることも確認する。
+      const edits = plannedEdits
+        ? editsProduceText(original, plannedEdits, editableReplacement)
+          ? plannedEdits
+          : undefined
+        : mappings && formattingEdits(original, modified, mappings);
       if (!edits) setState({ status: "incomplete" });
       else if (edits.length > MAX_TRACKED_EDITS)
         setState({ status: "tooManyEdits" });
@@ -143,6 +151,7 @@ export function EditPreview({
     editableSource,
     language,
     path,
+    plannedEdits,
     revealFirstChange,
   ]);
   return (
