@@ -15,13 +15,23 @@ async function checkCanonicalPath(path: string) {
     throw Error("比較にはリンクではない通常ファイルを指定してください。");
 }
 
-async function comparisonFileStat(path: string) {
+export function comparisonPathPrefixes(
+  path: string,
+  separator: "/" | "\\" = sep,
+) {
   // 末尾の実体パスだけでは link/../file の途中で通ったリンクが消える。
-  const parts = path.split(sep);
+  const prefixes: string[] = [];
+  const parts = path.split(separator === "\\" ? /[\\/]/u : separator);
   for (const [index, part] of parts.entries()) {
     if (part === ".." && index > 1)
-      await checkCanonicalPath(parts.slice(0, index).join(sep) || sep);
+      prefixes.push(parts.slice(0, index).join(separator) || separator);
   }
+  return prefixes;
+}
+
+async function comparisonFileStat(path: string) {
+  for (const prefix of comparisonPathPrefixes(path))
+    await checkCanonicalPath(prefix);
   await checkCanonicalPath(path);
   const stat = await lstat(path);
   if (!stat.isFile() || stat.nlink !== 1)

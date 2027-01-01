@@ -15,7 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as worktreeFiles from "../modules/git/files.ts";
-import { readComparisonFiles } from "./readComparisonFiles.ts";
+import {
+  comparisonPathPrefixes,
+  readComparisonFiles,
+} from "./readComparisonFiles.ts";
 
 let directory: string;
 
@@ -210,3 +213,16 @@ it.runIf(process.platform === "linux")(
     );
   },
 );
+
+it("Windows の両方の区切りで親に戻る直前を調べ、Linux の名前中のバックスラッシュは保つ", () => {
+  expect(comparisonPathPrefixes("C:/work/link/../file.txt", "\\")).toEqual([
+    "C:\\work\\link",
+  ]);
+  expect(comparisonPathPrefixes("C:\\work/link\\../file.txt", "\\")).toEqual([
+    "C:\\work\\link",
+  ]);
+  expect(comparisonPathPrefixes("//host/share/link/../file.txt", "\\")).toEqual(
+    ["\\\\host\\share\\link"],
+  );
+  expect(comparisonPathPrefixes("/work/link\\../file.txt", "/")).toEqual([]);
+});
