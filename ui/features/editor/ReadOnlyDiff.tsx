@@ -13,6 +13,18 @@ const diffResponseTimeoutMs = 10_000;
 const captionClass =
   "max-h-[3lh] min-w-0 overflow-auto wrap-anywhere focus-visible:outline focus-visible:outline-grove-green";
 
+// Monaco 0.58 は横並びと行内の表示切り替えで左右の ariaLabel を空にする。
+function keepPaneLabel(pane: editor.ICodeEditor, label: string) {
+  pane.updateOptions({ ariaLabel: label });
+  return pane.onDidChangeConfiguration((event) => {
+    if (
+      event.hasChanged(editor.EditorOption.ariaLabel) &&
+      !pane.getRawOptions().ariaLabel
+    )
+      pane.updateOptions({ ariaLabel: label });
+  });
+}
+
 export function ReadOnlyDiff({
   before,
   after,
@@ -54,8 +66,6 @@ export function ReadOnlyDiff({
       ...options,
       readOnly: true,
       originalEditable: false,
-      originalAriaLabel: originalLabel,
-      modifiedAriaLabel: modifiedLabel,
       ignoreTrimWhitespace: false,
       renderOverviewRuler: false,
       renderSideBySideInlineBreakpoint: 680,
@@ -82,6 +92,8 @@ export function ReadOnlyDiff({
         else setPending(false);
       });
     diff.setModel(comparison);
+    const leftLabel = keepPaneLabel(diff.getOriginalEditor(), originalLabel);
+    const rightLabel = keepPaneLabel(diff.getModifiedEditor(), modifiedLabel);
     const originalPath = oldPath ?? path;
     const originalHighlight =
       originalPath &&
@@ -91,10 +103,11 @@ export function ReadOnlyDiff({
     return () => {
       clearTimeout(deadline);
       changes?.dispose();
+      leftLabel.dispose();
+      rightLabel.dispose();
       if (originalHighlight) originalHighlight();
       if (modifiedHighlight) modifiedHighlight();
       diff.setModel(null);
-      // Cancel pending worker requests before releasing their text models.
       comparison.dispose();
       diff.dispose();
       original.dispose();

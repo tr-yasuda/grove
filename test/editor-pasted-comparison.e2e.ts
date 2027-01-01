@@ -143,6 +143,12 @@ test("貼り付けたテキストを未保存のエディターと比較する",
           const original = dialog.locator(".original-in-monaco-diff-editor");
           const modified = dialog.locator(".modified-in-monaco-diff-editor");
           await original
+            .getByRole("textbox", { name: "貼り付けたテキスト" })
+            .waitFor({ state: "attached" });
+          await modified
+            .getByRole("textbox", { name: /選択範囲/ })
+            .waitFor({ state: "attached" });
+          await original
             .getByText("archived price: 80", { exact: true })
             .first()
             .waitFor();
@@ -161,6 +167,12 @@ test("貼り付けたテキストを未保存のエディターと比較する",
             .getByRole("button", { name: "左右を入れ替え", exact: true })
             .press("Enter");
           await original.getByText("draft", { exact: true }).first().waitFor();
+          await original
+            .getByRole("textbox", { name: /選択範囲/ })
+            .waitFor({ state: "attached" });
+          await modified
+            .getByRole("textbox", { name: "貼り付けたテキスト" })
+            .waitFor({ state: "attached" });
           await modified
             .getByText("archived price: 80", { exact: true })
             .first()
