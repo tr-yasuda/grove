@@ -1,4 +1,5 @@
 import { folderComparison } from "./platform/folderComparison.ts";
+import { selectedBinaryVersion } from "./platform/selectedBinary.ts";
 import { logger } from "./platform/logger.ts";
 import { createMarkdownPrinter } from "./platform/markdownPdf.ts";
 import { macPath } from "./platform/macPath.ts";
@@ -240,6 +241,14 @@ export async function start(desktopOpen = new DesktopOpenQueue()) {
   };
   const pendingMutations = new Set<Promise<unknown>>();
   const springProjects = new Set<Promise<unknown>>();
+  ipcMain.handle(
+    "verify-selected-binary",
+    (event, path: unknown, size: unknown) => {
+      if (event.senderFrame !== wc.mainFrame || event.senderFrame.url !== url)
+        return false;
+      return selectedBinaryVersion(path, size);
+    },
+  );
   ipcMain.handle("grove", (event, key: unknown, ...args: unknown[]) => {
     if (event.senderFrame !== wc.mainFrame || event.senderFrame.url !== url)
       throw Error("無効なリクエストです。");

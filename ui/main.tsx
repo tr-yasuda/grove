@@ -32,6 +32,7 @@ import { KubernetesPodsPanel } from "./features/kubernetes/KubernetesPodsPanel.t
 import { JfrView } from "./features/jfr/JfrView.tsx";
 import { SnippetLibrary } from "./features/editor/SnippetLibrary.tsx";
 import { FolderComparison } from "./features/editor/FolderComparison.tsx";
+import { BinaryComparison } from "./features/editor/BinaryComparison.tsx";
 import { TextComparison } from "./features/editor/TextComparison.tsx";
 import {
   activityPane,
@@ -90,6 +91,7 @@ import {
   type Action,
   compareGitCommits,
   compareFoldersCommand,
+  compareBinaryCommand,
   compareTextsCommand,
   createFlywaySql,
   reviewPractice,
@@ -154,8 +156,9 @@ function App() {
   const [gradleRevision, refreshGradleDebug] = useState(0);
   const [tool, setTool] = useState<
     | typeof scratchNotes
-    | typeof compareTextsCommand
     | typeof compareFoldersCommand
+    | typeof compareBinaryCommand
+    | typeof compareTextsCommand
   >();
   const {
     sessions,
@@ -325,6 +328,7 @@ function App() {
     switch (command) {
       case scratchNotes:
       case compareFoldersCommand:
+      case compareBinaryCommand:
       case compareTextsCommand:
         setTool(command);
         break;
@@ -370,6 +374,7 @@ function App() {
       modal === "Kubernetes Pod" ||
       modal === importWordCommand ||
       tool === compareFoldersCommand ||
+      tool === compareBinaryCommand ||
       tool === compareTextsCommand
     )
       requestAnimationFrame(() => {
@@ -929,6 +934,14 @@ function App() {
       )}
       {tool === compareFoldersCommand && (
         <FolderComparison
+          onClose={() => {
+            setTool(undefined);
+            closeModal();
+          }}
+        />
+      )}
+      {tool === compareBinaryCommand && (
+        <BinaryComparison
           onClose={() => {
             setTool(undefined);
             closeModal();
