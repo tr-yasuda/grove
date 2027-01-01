@@ -1,3 +1,4 @@
+import type { languages as MonacoLanguages } from "monaco-editor/editor/editor.api.js";
 import type { CodeColor, CodeSpan } from "./markdownCodeHighlights.ts";
 
 const bundledLanguages = new Set([
@@ -96,6 +97,53 @@ function codeColor(type: string): CodeColor | undefined {
 
 type MonacoEditor = typeof import("monaco-editor/editor/editor.api.js").editor;
 const preparedLanguages = new Map<string, Promise<string>>();
+const previewPhp = "grove-preview-php";
+
+function registerPreviewPhp(languages: typeof MonacoLanguages) {
+  if (languages.getLanguages().some(({ id }) => id === previewPhp)) return;
+  languages.register({ id: previewPhp });
+  languages.registerTokensProviderFactory(previewPhp, {
+    async create() {
+      const { language } =
+        await import("monaco-editor/languages/definitions/php/php.js");
+      const tokenizer: typeof language.tokenizer = { ...language.tokenizer };
+      // Monaco 0.58.0 は属性値を一括で読むため、値の途中で PHP に切り替わらない。
+      tokenizer.quotedAttribute = [
+        [/"/, "attribute.value", "@doubleQuotedAttribute"],
+        [/'/, "attribute.value", "@singleQuotedAttribute"],
+      ];
+      for (const [state, quote] of [
+        ["doubleQuotedAttribute", '"'],
+        ["singleQuotedAttribute", "'"],
+      ]) {
+        tokenizer[state] = [
+          [
+            /<\?/,
+            { token: "@rematch", switchTo: `@phpInSimpleState.${state}` },
+          ],
+          [new RegExp(quote), "attribute.value", "@pop"],
+          [new RegExp(`[^${quote}<]+`), "attribute.value"],
+          [/</, "attribute.value"],
+        ];
+      }
+      for (const state of [
+        "otherTag",
+        "script",
+        "style",
+        "scriptWithCustomType",
+        "styleWithCustomType",
+      ]) {
+        tokenizer[state] = [
+          { include: "@quotedAttribute" },
+          ...tokenizer[state].filter(
+            (rule) => !Array.isArray(rule) || rule[1] !== "attribute.value",
+          ),
+        ];
+      }
+      return { ...language, tokenizer };
+    },
+  });
+}
 
 function prepareLanguage(editor: MonacoEditor, language: string) {
   let prepared = preparedLanguages.get(language);
@@ -118,12 +166,14 @@ export async function codeSpans(
 ): Promise<CodeSpan[]> {
   if (signal.aborted || limit <= 0 || !text.length) return [];
   await import("../editor/monaco.ts");
-  const { editor } = await import("monaco-editor/editor/editor.api.js");
+  const { editor, languages } =
+    await import("monaco-editor/editor/editor.api.js");
   if (signal.aborted) return [];
 
+  if (language === "php") registerPreviewPhp(languages);
   if (language === "html" || language === "php") {
     await Promise.all([
-      prepareLanguage(editor, language),
+      prepareLanguage(editor, language === "php" ? previewPhp : language),
       prepareLanguage(editor, "javascript"),
       prepareLanguage(editor, "css"),
       prepareLanguage(editor, "grove-js"),
@@ -182,47 +232,37 @@ export async function codeSpans(
   return spans;
 }
 
-// Monaco は PHP 開始タグまでを HTML、引用符で囲まれた属性全体を単一の値として読む。
+// 開始タグのないコード例は PHP として読み、HTML に埋め込まれた開始タグはその位置から読む。
 function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
-  const fragment = text.trimStart().startsWith("<")
-    ? undefined
-    : editor.tokenize("<?php\n" + text, "php").slice(1);
-  if (!text.includes("<?")) return fragment ?? editor.tokenize(text, "php");
-  const mixed = editor.tokenize(text, "php");
-  const masked = lines.slice();
-  let useHtml = !fragment;
-  let changed = false;
+  if (text.trimStart().startsWith("<"))
+    return editor.tokenize(text, previewPhp);
+  const fragment = editor.tokenize("<?php\n" + text, previewPhp).slice(1);
+  if (!text.includes("<?")) return fragment;
+
+  const mixed = editor.tokenize(text, previewPhp);
   for (const [line, html] of mixed.entries()) {
-    const php = fragment?.[line] ?? [];
-    const source = lines[line];
+    const php = fragment[line];
     let index = 0;
-    let attribute = 0;
-    let chars: string[] | undefined;
-    for (const tag of source.matchAll(/<\?/g)) {
-      while (php[index + 1]?.offset <= tag.index) index++;
-      while (html[attribute + 1]?.offset <= tag.index) attribute++;
-      const token = html[attribute];
-      const color = codeColor(php[index]?.type ?? "");
-      const quoted = token?.type.startsWith("attribute.value");
+    for (const [tag, token] of html.entries()) {
       if (
-        !useHtml &&
-        (color === "comment" ||
-          (color === "string" &&
-            (!quoted || php[index].offset !== token.offset)))
+        token.type !== "metatag.php" ||
+        !lines[line].startsWith("<?", token.offset)
       )
         continue;
-      useHtml = true;
-      if (!quoted) continue;
-      // 解析用のコピーだけで属性の引用符を空白に替え、原稿上の位置を保つ。
-      chars ??= source.split("");
-      chars[token.offset] = " ";
-      chars[(html[attribute + 1]?.offset ?? source.length) - 1] = " ";
-    }
-    if (chars) {
-      masked[line] = chars.join("");
-      changed = true;
+      while (php[index + 1]?.offset <= token.offset) index++;
+      const color = codeColor(php[index].type);
+      if (color === "comment") continue;
+      if (color === "string") {
+        // 断片として読むと HTML の属性値も PHP の文字列になる。開始位置で区別する。
+        const attribute = html[tag - 1];
+        if (
+          attribute?.type !== "attribute.value" ||
+          attribute.offset !== php[index].offset
+        )
+          continue;
+      }
+      return mixed;
     }
   }
-  if (fragment && !useHtml) return fragment;
-  return changed ? editor.tokenize(masked.join("\n"), "php") : mixed;
+  return fragment;
 }

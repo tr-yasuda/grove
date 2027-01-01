@@ -258,3 +258,26 @@ test("PHP の文字列に含まれる属性の例を HTML として解析しな�
     text.slice(5, -1),
   ]);
 });
+
+test.each(['"', "'"])(
+  "HTML 属性と PHP 文字列で同じ引用符を使っても色分けする %s",
+  async (quote) => {
+    const text = `Hello <a href=${quote}<?php echo ${quote}value${quote}; echo 87; ?>${quote}>link</a>`;
+    const spans = await codeSpans(
+      text,
+      "php",
+      100,
+      new AbortController().signal,
+    );
+    expect(
+      spans
+        .filter((span) => span.color !== "type")
+        .map(({ from, to, color }) => [text.slice(from, to), color]),
+    ).toEqual([
+      ["echo", "keyword"],
+      [`${quote}value${quote}`, "string"],
+      ["echo", "keyword"],
+      ["87", "number"],
+    ]);
+  },
+);
