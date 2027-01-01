@@ -96,19 +96,19 @@ function matchesInOrder(typed: string, filterText: string) {
   return true;
 }
 
-function hasUnrepresentableNumber(root: ASTNode, text: string): boolean {
-  const pendingNodes = [root];
+function readPartialNumbers(root: ASTNode | undefined, text: string) {
+  const numbers: number[] = [];
+  const pendingNodes = root ? [root] : [];
   for (let node = pendingNodes.pop(); node; node = pendingNodes.pop()) {
     // 言語サービスは未完の数値リテラルを NaN のノードとして残す。
-    if (
-      node.type === "number" &&
-      !Number.isNaN(node.value) &&
-      !preservesNumber(text.slice(node.offset, node.offset + node.length))
-    )
-      return true;
+    if (node.type === "number" && !Number.isNaN(node.value)) {
+      if (!preservesNumber(text.slice(node.offset, node.offset + node.length)))
+        return undefined;
+      numbers.push(node.value);
+    }
     for (const child of node.children ?? []) pendingNodes.push(child);
   }
-  return false;
+  return numbers;
 }
 
 export async function analyzeJsonSchema(
@@ -168,12 +168,6 @@ export async function analyzeJsonSchema(
   )
     return noSchemaResults("schema");
 
-  const runtimeIssue = prepareRuntimeSchema(
-    schema,
-    "value" in source ? source.value : undefined,
-  );
-  if (runtimeIssue) return noSchemaResults(runtimeIssue);
-
   const schemaUri = workspaceUri(input.schemaPath);
   const document = TextDocument.create(
     workspaceUri(input.path),
@@ -183,23 +177,23 @@ export async function analyzeJsonSchema(
   );
   const parsed = service.parseJSONDocument(document);
   const syntaxIssue = "error" in source;
-  if (
-    syntaxIssue &&
-    parsed.root &&
-    hasUnrepresentableNumber(parsed.root, input.text)
-  )
-    return noSchemaResults("number");
+  const sourceValues = syntaxIssue
+    ? readPartialNumbers(parsed.root, input.text)
+    : source.value;
+  const runtimeIssue = prepareRuntimeSchema(schema, sourceValues);
+  if (runtimeIssue) return noSchemaResults(runtimeIssue);
+  if (sourceValues === undefined) return noSchemaResults("number");
   const schemaDeclarations =
     parsed.root?.type === "object"
       ? parsed.root.properties.filter(
           ({ keyNode }) => keyNode.value === "$schema",
         )
       : [];
+  if (schemaDeclarations.length > 1) return noSchemaResults("conflict");
   const declaration = schemaDeclarations.at(0)?.valueNode;
   let selectedUri = schemaUri;
   if (declaration) {
-    if (schemaDeclarations.length !== 1 || declaration.type !== "string")
-      return noSchemaResults("conflict");
+    if (declaration.type !== "string") return noSchemaResults("conflict");
     const declaredUri = resolvedUri(declaration.value, document.uri);
     const declaredId =
       typeof schema.$id === "string"

@@ -117,17 +117,39 @@ describe("JSON Schema の解析", () => {
     },
   );
 
-  it("選択と異なる本文のスキーマ宣言は競合として扱う", async () => {
-    const text = '{"$schema":"../different.json", "color": }';
-    await expect(
-      analyzeJsonSchema({
-        path: "configs/project.json",
-        schemaPath: "schemas/rules.json",
-        text,
-        schema: '{"properties":{"color":{"enum":["red"]}}}',
-        offset: text.indexOf("}"),
-      }),
-    ).resolves.toEqual({ issue: "conflict", diagnostics: [], completions: [] });
+  it.each([
+    '{"$schema":"../different.json", "color": }',
+    '{"$schema": ,"$schema":"other.json","color": }',
+    '{"$schema": ,"$schema":"../schemas/rules.json","color": }',
+  ])(
+    "選択と両立しないスキーマ宣言は先頭の値が空欄でも競合として扱う（%#）",
+    async (text) => {
+      await expect(
+        analyzeJsonSchema({
+          path: "configs/project.json",
+          schemaPath: "schemas/rules.json",
+          text,
+          schema: '{"properties":{"color":{"enum":["red"]}}}',
+          offset: text.indexOf("}"),
+        }),
+      ).resolves.toEqual({
+        issue: "conflict",
+        diagnostics: [],
+        completions: [],
+      });
+    },
+  );
+  it("空欄のスキーマ宣言が一つなら別のプロパティを補完できる", async () => {
+    const text = '{"$schema": ,"color": }';
+    const result = await analyzeJsonSchema({
+      path: "configs/project.json",
+      schemaPath: "schemas/rules.json",
+      text,
+      schema: '{"properties":{"color":{"enum":["red"]}}}',
+      offset: text.indexOf("}"),
+    });
+    expect(result.issue).toBe("syntax");
+    expect(result.completions.map(({ label }) => label)).toEqual(['"red"']);
   });
 
   it("スキーマ由来の候補に Monaco が展開する変数を含めない", async () => {
@@ -910,6 +932,38 @@ it("小数の倍数を正確に比較できる範囲では判定を返す", asyn
     expect(result.diagnostics).toHaveLength(count);
   }
 });
+const decimalChoiceSchema =
+  '{"if":{"properties":{"n":{"multipleOf":0.003}}},"then":{"properties":{"choice":{"enum":["multiple"]}}},"else":{"properties":{"choice":{"enum":["different"]}}}}';
+it("小数の倍数を判定できない精度の既存値があれば補完を止める", async () => {
+  const text = '{"n":100000000000001,"choice": }';
+  await expect(
+    analyzeJsonSchema({
+      ...base,
+      text,
+      schema: decimalChoiceSchema,
+      offset: text.indexOf("}"),
+    }),
+  ).resolves.toEqual({ issue: "number", diagnostics: [], completions: [] });
+});
+it.each([
+  ["0.006", '"multiple"'],
+  ["0.01", '"different"'],
+])(
+  "未完の本文でも正確に倍数を判定できる %s に対応する分岐から補完する",
+  async (n, label) => {
+    const text = `{"n":${n},"choice": }`;
+    const result = await analyzeJsonSchema({
+      ...base,
+      text,
+      schema: decimalChoiceSchema,
+      offset: text.indexOf("}"),
+    });
+    expect(result.issue).toBe("syntax");
+    expect(result.completions.map((candidate) => candidate.label)).toEqual([
+      label,
+    ]);
+  },
+);
 it("偽の条件を正規化する前に全参照を照合する", async () => {
   const result = await analyzeJsonSchema({
     ...base,
