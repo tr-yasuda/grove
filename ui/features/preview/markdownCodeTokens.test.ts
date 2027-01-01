@@ -280,6 +280,21 @@ test("本文に続いて PHP の開始タグがあれば本文を PHP として�
   ).toEqual([text.lastIndexOf("echo")]);
 });
 test.each([
+  'Search results include "<strong><?= 42 ?></strong>".',
+  "Search for '<strong><?= 42 ?></strong>'.",
+  'Welcome "<strong><?= 42 ?></strong>"!',
+  'Welcome "\n<strong><?= 42 ?></strong>\n"!',
+])("HTML 本文の引用符の内側にある PHP を色分けする %s", async (text) => {
+  const spans = await codeSpans(text, "php", 100, new AbortController().signal);
+  expect(
+    spans.map(({ from, to, color }) => [text.slice(from, to), color]),
+  ).toEqual([
+    ["strong", "type"],
+    ["42", "number"],
+    ["strong", "type"],
+  ]);
+});
+test.each([
   "It's",
   "https://example.com",
   "It's ready.\n",
@@ -309,6 +324,10 @@ test.each([
   ['echo "before\n<?php echo 123; ?>";', "string"],
   ["echo'before <?php echo 123; ?>';", "string"],
   ["yield from'before <?php echo 123; ?>';", "string"],
+  ['yield\nfrom "<?php echo 123; ?>";', "string"],
+  ['$source = "<strong><?php echo 123; ?></strong>";', "string"],
+  ['render("<strong><?php echo 123; ?></strong>");', "string"],
+  ['FEATURE and print "<strong><?php echo 123; ?></strong>";', "string"],
   ["// https://example.com <?php echo 123; ?>\necho 42;", "comment"],
 ])(
   "PHP 断片の文字列やコメントに含まれるタグを開始タグとして扱わない %s",

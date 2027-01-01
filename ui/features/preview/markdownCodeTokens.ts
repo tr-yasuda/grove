@@ -281,10 +281,23 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
     const source = lines[line];
     if (!source) continue;
     const proseFromPriorLine = proseContinues;
+    const firstTextOffset = source.length - source.trimStart().length;
+    const firstTextToken = php.find(({ offset }) => offset >= firstTextOffset);
+    const startsWithIdentifier =
+      firstTextToken?.offset === firstTextOffset &&
+      firstTextToken.type === "identifier.php";
     function proseQuote(index: number): boolean {
       if (!index) return proseFromPriorLine;
       const preceding = php[index - 1];
       const offset = php[index].offset;
+      // PHP の識別子の後ろに続く文字列には演算子が要る。yield と from は改行を挟める。
+      if (
+        startsWithIdentifier &&
+        /^(?!from\b)[a-z_]\w*[ \t]+(?!(?:and|or|xor|instanceof)\b)(?:[a-z_]\w*[ \t]+)*$/i.test(
+          source.slice(firstTextOffset, offset),
+        )
+      )
+        return true;
       // PHP では b'...' も文字列になる。
       return (
         preceding.type === "identifier.php" &&
