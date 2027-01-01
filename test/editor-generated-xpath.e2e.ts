@@ -227,6 +227,33 @@ void test("未保存の XML から XPath を生成し、既存の式を保持し
               assert.equal(await copy.count(), 0);
               await page.keyboard.press("Escape");
               await dialog.waitFor({ state: "hidden" });
+              await first.click();
+              await page.keyboard.press(`${modifier}+a`);
+              await page.evaluate(
+                (text) => navigator.clipboard.writeText(text),
+                '<?xml version="1.1"?>\n' + draft,
+              );
+              await page.keyboard.press(`${modifier}+v`);
+              await lines.filter({ hasText: "1.1" }).waitFor();
+              await first.click({ position: { x: 40, y: 8 } });
+              await page.keyboard.press("Shift+F10");
+              await menuAction.click({ delay: 120 });
+              await dialog
+                .getByText(
+                  label(
+                    "XPath の生成には XML 1.0 の文書を使ってください。",
+                    "XPath generation requires an XML 1.0 document.",
+                  ),
+                )
+                .waitFor();
+              assert.equal(await generated.count(), 0);
+              assert.equal(await copy.count(), 0);
+              if (screenshots)
+                await page.screenshot({
+                  path: screenshots + "-" + locale + "-version.png",
+                });
+              await page.keyboard.press("Escape");
+              await dialog.waitFor({ state: "hidden" });
               assert.equal(
                 await readFile(join(session.cwd, file), "utf8"),
                 saved,

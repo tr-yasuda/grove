@@ -275,3 +275,17 @@ test("連続する改行と引用符を含む長い name でも並べ替え後�
     limited: false,
   });
 });
+
+test.each([
+  '<?xml version="1.1"?>',
+  "\uFEFF<?xml\nversion = '1.1'?>",
+  '<?xml version="1.01"?>',
+])(
+  "XML 1.0 以外では異なる改行正規化を使った XPath を示さない（%s）",
+  (declaration) => {
+    const text = declaration + '<r><x name="a\u0085b"/><x name="a b"/></r>';
+    expect(generateXPath({ text, cursor: text.indexOf("<x") })).toEqual({
+      error: "version",
+    });
+  },
+);

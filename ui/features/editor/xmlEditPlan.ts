@@ -33,12 +33,6 @@ export function analyzeXmlEdit({
     edit.value.length > MAX_XML_EDIT_VALUE_CHARS
   )
     return { kind: "valueLimit" };
-  // slimdom uses XML 1.0 line-end normalization for 1.1 declarations too.
-  const version =
-    /^\uFEFF?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])(1\.[0-9]+)\1/u.exec(
-      source,
-    )?.[2];
-  if (version && version !== "1.0") return { kind: "version" };
   const ranges = xmlTagRanges(source, cursor);
   if (typeof ranges === "string") return { kind: ranges };
   let elements: Element[];

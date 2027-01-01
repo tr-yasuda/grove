@@ -18,6 +18,12 @@ export type XmlTagRange = {
 };
 
 export function xmlTagRanges(source: string, cursor: number) {
+  // slimdom uses XML 1.0 line-end normalization for 1.1 declarations too.
+  const version =
+    /^\uFEFF?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])(1\.[0-9]+)\1/u.exec(
+      source,
+    )?.[2];
+  if (version && version !== "1.0") return "version";
   const tags: XmlTagRange[] = [];
   const open: XmlTagRange[] = [];
   let target: XmlTagRange | undefined;

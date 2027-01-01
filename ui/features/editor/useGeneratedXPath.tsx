@@ -23,6 +23,10 @@ const messages = {
     "Place a single caret on a node such as a tag or attribute.",
   ),
   xml: tr("XML の構文を確認してください。", "Check the XML syntax."),
+  version: tr(
+    "XPath の生成には XML 1.0 の文書を使ってください。",
+    "XPath generation requires an XML 1.0 document.",
+  ),
   doctype: tr(
     "DOCTYPE を含む XML では生成できません。",
     "Generation requires XML without a DOCTYPE.",

@@ -21,6 +21,7 @@ export type GeneratedXPathResult =
   | {
       error:
         | "cursor"
+        | "version"
         | "doctype"
         | "xml"
         | "document-limit"
@@ -39,7 +40,8 @@ export function generateXPath({
   }
   const ranges = xmlTagRanges(text, cursor);
   if (typeof ranges === "string") {
-    return { error: ranges === "doctype" ? "doctype" : "xml" };
+    if (ranges === "version" || ranges === "doctype") return { error: ranges };
+    return { error: "xml" };
   }
 
   let document: Document;
