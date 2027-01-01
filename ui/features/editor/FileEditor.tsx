@@ -125,6 +125,7 @@ import { CodePatternPanel, codePatternLabel } from "./CodePatternPanel.tsx";
 import { CopyrightNotice } from "./CopyrightNotice.tsx";
 import { copyrightCommentPrefix } from "./copyrightNoticeText.ts";
 import { useEditMacros } from "./useEditMacros.tsx";
+import { useMarkdownFill } from "./useMarkdownFill.tsx";
 import { useMarkdownSnippet } from "./useMarkdownSnippet.tsx";
 import { JsonPathPanel } from "./JsonPathPanel.tsx";
 import {
@@ -1345,6 +1346,7 @@ export function FileEditor(props: FileEditorProps) {
     canEditMarkdown,
     editing,
   );
+  const fill = useMarkdownFill(props.session, path, canEditMarkdown, editing);
   const javaValueFlow = useJavaValueFlow(
     props.session,
     path,
@@ -2016,6 +2018,9 @@ export function FileEditor(props: FileEditorProps) {
                   <FileAction terms="Markdown リンクを挿入 URL Insert Markdown link">
                     {markdownFormat.linkAction}
                   </FileAction>
+                  <FileAction terms="Markdown の段落を折り返す 幅 Fill Paragraph wrap">
+                    {fill.action}
+                  </FileAction>
                   {formatting.prettier}
                   {shellFile && formatting.shfmt}
                   <FileAction terms="選択範囲を囲む Wrap selection">
@@ -2283,6 +2288,7 @@ export function FileEditor(props: FileEditorProps) {
           />
         )}
       {editMacros.panel}
+      {fill.panel}
       {snippet.panel}
       {props.encodingError && (
         <div role="alert" className={editorError}>

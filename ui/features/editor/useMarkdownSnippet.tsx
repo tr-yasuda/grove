@@ -1,16 +1,12 @@
 import { editor, Range, Selection } from "monaco-editor/editor/editor.api.js";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
-import { flushSync } from "react-dom";
+  useMarkdownCursorAction,
+  type CursorDialogProps,
+} from "./useMarkdownCursorAction.tsx";
 import { Modal } from "../../shared/Modal.tsx";
 import { tr } from "../../shared/ja.ts";
-import { useDismissFileActions } from "./FileActionBar.tsx";
-import { editorAction } from "./editorStyles.ts";
+
 import { applyEditorEdits } from "./applyEditorEdits.ts";
 import SnippetWorker from "./markdownSnippet.worker.ts?worker";
 import type { SnippetRequest, SnippetReply } from "./markdownSnippet.worker.ts";
@@ -28,96 +24,20 @@ const stale = tr(
   "原稿かカーソル位置が変わりました。もう一度開いてください。",
   "The document or cursor changed. Reopen the dialog.",
 );
-// 長大な原稿の転送と不完全なコードの解析で、編集への復帰を妨げない。
-const maxDocumentLength = 512 * 1024;
 const timeoutMs = 5000;
-type Target = {
-  model: editor.ITextModel;
-  version: number;
-  selection: Selection;
-  issue: string;
-};
-type Editing = RefObject<editor.IStandaloneCodeEditor | null>;
 export function useMarkdownSnippet(
   session: string,
   path: string,
   available: boolean,
-  editing: Editing,
+  editing: CursorDialogProps["editing"],
 ) {
-  const enabled = available && /\.(md|markdown)$/i.test(path);
-  const [target, setTarget] = useState<Target>();
-  const open = useCallback(() => {
-    const pane = editing.current;
-    const model = pane?.getModel();
-    const selections = pane?.getSelections();
-    if (
-      !enabled ||
-      !pane ||
-      !model ||
-      !selections?.length ||
-      pane.inComposition ||
-      pane.getDomNode()?.closest("[data-editor-composing]")
-    )
-      return;
-    const selection = selections[0];
-    const issue =
-      selections.length !== 1 || !selection.isEmpty()
-        ? outside
-        : model.getValueLength() > maxDocumentLength
-          ? tr(
-              "原稿が大きすぎます。文書を分けてください。",
-              "The document is too large. Split it first.",
-            )
-          : "";
-    setTarget({ model, version: model.getVersionId(), selection, issue });
-  }, [enabled, editing]);
-  useLayoutEffect(() => {
-    const pane = editing.current;
-    if (!pane || !enabled) return;
-    const action = pane.addAction({
-      id: "grove.markdown.snippet",
-      label: title,
-      contextMenuGroupId: "1_modification",
-      precondition: "!editorReadonly",
-      run: open,
-    });
-    return () => {
-      action.dispose();
-      setTarget(undefined);
-    };
-  }, [session, path, enabled, editing, open]);
-  return {
-    action: enabled && <SnippetAction open={open} />,
-    panel: enabled && target && (
-      <SnippetDialog
-        editing={editing}
-        target={target}
-        close={() => {
-          flushSync(() => setTarget(undefined));
-          if (editing.current?.getModel() === target.model)
-            editing.current.focus();
-        }}
-      />
-    ),
-  };
+  return useMarkdownCursorAction(session, path, available, editing, {
+    id: "grove.markdown.snippet",
+    title,
+    outside,
+    Dialog: SnippetDialog,
+  });
 }
-function SnippetAction({ open }: { open: () => void }) {
-  const dismiss = useDismissFileActions();
-  return (
-    <button
-      type="button"
-      className={editorAction}
-      aria-haspopup="dialog"
-      onClick={() => {
-        open();
-        dismiss?.();
-      }}
-    >
-      {title}
-    </button>
-  );
-}
-
 type Analysis = Extract<SnippetReply, { start: number }>;
 type AnalysisView = Omit<Analysis, "diagnostics"> & {
   diagnostics: (Analysis["diagnostics"][number] & {
@@ -126,15 +46,7 @@ type AnalysisView = Omit<Analysis, "diagnostics"> & {
   })[];
 };
 
-function SnippetDialog({
-  editing,
-  target,
-  close,
-}: {
-  editing: Editing;
-  target: Target;
-  close: () => void;
-}) {
+function SnippetDialog({ editing, target, close }: CursorDialogProps) {
   const { model, selection, version } = target;
   const [result, setResult] = useState<AnalysisView>();
   const [error, setError] = useState(target.issue);
