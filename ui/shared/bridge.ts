@@ -25,6 +25,7 @@ type Calls = Api &
 declare global {
   interface Window {
     grove: {
+      selectedBinaryVersion?: (file: File) => Promise<string | undefined>;
       flushDraftStorage?: () => Promise<void>;
       reloadRenderer?: () => Promise<void>;
       invoke: (key: string, ...args: unknown[]) => Promise<unknown>;
@@ -45,3 +46,7 @@ export function call<K extends keyof Calls>(
 }
 export type Meta = Awaited<ReturnType<Api["inspect"]>>;
 export type Change = Awaited<ReturnType<Api["changes"]>>[number];
+
+export async function selectedBinaryVersion(file: File) {
+  return window.grove.selectedBinaryVersion?.(file);
+}

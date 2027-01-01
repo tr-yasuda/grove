@@ -4,8 +4,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { call } from "../ui/shared/bridge.ts";
 
 const events = new EventEmitter();
-const receive = vi.fn(async (...request: unknown[]) => request);
+const receive = vi.fn(
+  async (...request: unknown[]): Promise<unknown> => request,
+);
 vi.mock("electron", () => ({
+  webUtils: {
+    getPathForFile: (file: File) =>
+      file.name === "selected.bin" ? "/chosen.bin" : "",
+  },
   contextBridge: {
     exposeInMainWorld: (name: string, api: Window["grove"]) =>
       vi.stubGlobal(name, api),
@@ -74,4 +80,27 @@ it("端末からのファイル要求は引数を渡さず通知し、購読終�
   expect(listener.mock.calls).toEqual([[]]);
   await call("takeDesktopOpen");
   expect(receive.mock.calls).toEqual([["grove", "takeDesktopOpen"]]);
+});
+
+it("選んだファイルのパスは画面へ渡さず、ディスク上にないファイルは検査を要求しない", async () => {
+  await import("../src/preload.cts");
+  await expect(
+    window.grove.selectedBinaryVersion?.(new File(["a"], "virtual")),
+  ).resolves.toBeUndefined();
+  expect(receive).not.toHaveBeenCalled();
+  await expect(
+    window.grove.selectedBinaryVersion?.(new File(["ab"], "selected.bin")),
+  ).resolves.toBeUndefined();
+  expect(receive).toHaveBeenCalledWith(
+    "verify-selected-binary",
+    "/chosen.bin",
+    2,
+  );
+});
+it("ファイルの版の照合にはメイン側が返した識別子だけを使う", async () => {
+  await import("../src/preload.cts");
+  receive.mockResolvedValueOnce("snapshot");
+  await expect(
+    window.grove.selectedBinaryVersion?.(new File(["ab"], "selected.bin")),
+  ).resolves.toBe("snapshot");
 });
