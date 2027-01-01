@@ -281,6 +281,109 @@ async function selectCommand(
   await user.keyboard("{Enter}");
 }
 
+it.each([
+  {
+    locale: "ja",
+    newSession: "新規セッション",
+    palette: "コマンドパレット",
+    comparison: "テキストを比較",
+  },
+  {
+    locale: "en",
+    newSession: "New session",
+    palette: "Command palette",
+    comparison: "Compare texts",
+  },
+])(
+  "セッションなしでコマンドパレットからテキスト比較を開ける ($locale)",
+  async ({ locale, newSession, palette, comparison }) => {
+    localStorage.setItem("grove.locale", locale);
+    const user = await start(sessionService([]));
+    await screen.findByRole("dialog", { name: newSession });
+    await user.keyboard("{Escape}");
+    const paletteButton = screen.getByRole("button", { name: palette });
+    await user.click(paletteButton);
+    const field = await screen.findByRole("combobox", { name: palette });
+    expect(document.activeElement).toBe(field);
+    await user.paste(comparison);
+    await screen.findByRole("option", { name: new RegExp(comparison) });
+    await user.keyboard("{Enter}");
+
+    const dialog = await screen.findByRole("dialog", { name: comparison });
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    expect(document.activeElement).toBe(
+      within(dialog).getAllByRole("textbox")[0],
+    );
+    await user.keyboard("{Escape}");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog", { name: comparison })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(paletteButton));
+  },
+);
+
+it("テキスト比較を Esc で閉じる前に入力の破棄を確認する", async () => {
+  const user = await start(sessionService([]));
+  await screen.findByRole("dialog", { name: "新規セッション" });
+  await user.keyboard("{Escape}");
+  await selectCommand(user, "テキストを比較");
+  const dialog = await screen.findByRole("dialog", { name: "テキストを比較" });
+  const input = within(dialog).getByRole("textbox", { name: "左のテキスト" });
+  await user.click(input);
+  await user.paste("閉じる前に残す本文");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "テキストを比較" })).toBe(dialog);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  const confirm = () =>
+    screen.getByRole("dialog", { name: "比較の入力を破棄しますか？" });
+  await user.click(
+    within(confirm()).getByRole("button", { name: "比較へ戻る" }),
+  );
+  expect(input).toHaveProperty("value", "閉じる前に残す本文");
+
+  await user.keyboard("{Escape}");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  await user.click(
+    within(confirm()).getByRole("button", { name: "入力を破棄" }),
+  );
+  expect(screen.queryByRole("dialog", { name: "テキストを比較" })).toBeNull();
+});
+
+it("空のセッション一覧を再取得しても比較中の入力を保持する", async () => {
+  const invoke = sessionService([]);
+  const listeners = new Set<Parameters<Window["grove"]["on"]>[0]>();
+  const user = await start(invoke, {
+    on: (listen) => {
+      listeners.add(listen);
+      return () => listeners.delete(listen);
+    },
+  });
+  await screen.findByRole("dialog", { name: "新規セッション" });
+  await user.keyboard("{Escape}");
+  await selectCommand(user, "テキストを比較");
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "テキストを比較" }),
+  );
+  const before = "更新の前に貼り付けた本文";
+  await user.click(dialog.getByRole("textbox", { name: "左のテキスト" }));
+  await user.paste(before);
+
+  const listCalls = () =>
+    invoke.mock.calls.filter(([method]) => method === "list").length;
+  const previousCalls = listCalls();
+  act(() => {
+    for (const notify of listeners) notify("sessions");
+  });
+  await waitFor(() => expect(listCalls()).toBeGreaterThan(previousCalls));
+
+  const keptDialog = within(
+    screen.getByRole("dialog", { name: "テキストを比較" }),
+  );
+  expect(
+    keptDialog.getByRole("textbox", { name: "左のテキスト" }),
+  ).toHaveProperty("value", before);
+  expect(screen.queryByRole("dialog", { name: "新規セッション" })).toBeNull();
+});
+
 it("作業先が必要なコマンドではセッションを選び直せる案内が出る", async () => {
   const user = await start(sessionService([]));
   const initial = await screen.findByRole("dialog", { name: "新規セッション" });
