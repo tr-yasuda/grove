@@ -59,3 +59,29 @@ test("解析例外を要求の版の診断に変換し、次の XML を検査で
     issues: [],
   });
 });
+
+test("編集中の JSON5 の最初の構文エラーを返し、修正すると消える", async () => {
+  const send = await startWorker();
+  const path = "設定.JSON5";
+  const invalid = "{\n  // 設定\n  title: '店頭',\n  count: @,\n  ratio: @,\n}";
+  expect(send({ path, text: invalid, version: 21 })).toEqual({
+    version: 21,
+    issues: [
+      {
+        line: 4,
+        column: 10,
+        endColumn: 11,
+        message: expect.stringContaining("JSON5"),
+      },
+    ],
+  });
+  expect(
+    send({
+      path,
+      text: invalid
+        .replace("count: @", "count: 0x10")
+        .replace("ratio: @", "ratio: +.5"),
+      version: 22,
+    }),
+  ).toEqual({ version: 22, issues: [] });
+});

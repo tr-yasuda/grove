@@ -58,6 +58,22 @@ it("対応外のファイルを構文エラーとして報告しない", () => {
   expect(checkDocument("notes.txt", "<root>\nvalue: !\n")).toEqual([]);
 });
 
+it.each([
+  ["絵文字の直後", "{'顔😀': @}", 1, 9, 10],
+  ["不正な絵文字全体", "{'顔😀': 🦄}", 1, 9, 11],
+  ["文字列内の改行", "{value:'abc\nnext'}", 1, 12, 12],
+  ["CRLF と CR の混在", "{\r\nvalue: 1,\rkey: @}", 3, 6, 7],
+  ["末尾の空行", "{value:\n", 2, 1, 1],
+  ["空の本文", "", 1, 1, 1],
+] as const)(
+  "JSON5 の %s にあるエラーを UTF-16 の正しい範囲へ対応づける",
+  (_, text, line, column, endColumn) => {
+    expect(checkDocument("settings.json5", text)).toEqual([
+      { line, column, endColumn, message: expect.stringContaining("JSON5") },
+    ]);
+  },
+);
+
 it("YAML の解析器から行・列のない診断が届いたときもメッセージを返す", () => {
   const text = "value: !unknown text\n";
   const documents = yaml.parseAllDocuments(text, { prettyErrors: false });
@@ -81,4 +97,20 @@ it("TOML の解析器が失敗したら構文エラーの位置を付けずに�
   expect(() => checkDocument("config.toml", "name = 'Grove'\n")).toThrow(
     failure,
   );
+});
+
+it("JSON5 の文字列に含まれる区切り文字ごとに警告を出さず、診断後も警告を表示できる", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const quoted = "'a\u2028\u2029b'";
+    expect(checkDocument("config.json5", quoted)).toEqual([]);
+    expect(checkDocument("config.json5", quoted + "@")).toMatchObject([
+      { column: 7 },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    // oxlint-disable-next-line no-console -- The worker must restore the original warning handler on syntax errors.
+    expect(console.warn).toBe(warn);
+  } finally {
+    warn.mockRestore();
+  }
 });
