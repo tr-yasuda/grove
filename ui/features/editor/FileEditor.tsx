@@ -79,6 +79,7 @@ import { call } from "../../shared/bridge.ts";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
+import { YamlAnchorAction } from "./YamlAnchorAction.tsx";
 import { useOpenApiOperations } from "./OpenApiOperations.tsx";
 import { useCdiNavigation } from "./CdiNavigation.tsx";
 import { useServletMappings } from "./ServletMappings.tsx";
@@ -1160,7 +1161,10 @@ export function FileEditor(props: FileEditorProps) {
     languageServer.providesCompletion,
   ]);
   const jumpToLocation = useCallback(
-    (destination: EditorLocation, definitionNameLength?: number) => {
+    (
+      destination: EditorLocation & { selectionLength?: number },
+      definitionNameLength?: number,
+    ) => {
       const pane = editing.current;
       const model = pane?.getModel();
       if (!pane || !model) return;
@@ -1174,7 +1178,10 @@ export function FileEditor(props: FileEditorProps) {
         editor.EditorOption.stopRenderingLineAfter,
       );
       const matchLength =
-        destination.excerpt?.match.length ?? definitionNameLength ?? 1;
+        destination.selectionLength ??
+        destination.excerpt?.match.length ??
+        definitionNameLength ??
+        1;
       const hidden =
         renderLimit >= 0 && offset + Math.max(1, matchLength) > renderLimit;
       if (hidden) {
@@ -1186,7 +1193,9 @@ export function FileEditor(props: FileEditorProps) {
           text = matchExcerpt(
             line,
             offset,
-            definitionNameLength || characterLength,
+            destination.selectionLength ||
+              definitionNameLength ||
+              characterLength,
           );
         }
         const isDefinition = definitionNameLength !== undefined;
@@ -1195,7 +1204,7 @@ export function FileEditor(props: FileEditorProps) {
               "エディターの表示範囲外の定義",
               "Definition beyond the editor’s rendered text",
             )
-          : destination.excerpt
+          : destination.excerpt || destination.selectionLength
             ? tr(
                 "エディターの表示範囲外の一致",
                 "Match beyond the editor’s rendered text",
@@ -1221,11 +1230,11 @@ export function FileEditor(props: FileEditorProps) {
         model
           .getLineContent(position.lineNumber)
           .startsWith(excerpt.match, offset);
-      if (selectedName)
+      if (selectedName || (!hidden && destination.selectionLength))
         pane.setSelection(
           new Selection(
             position.lineNumber,
-            position.column + excerpt.match.length,
+            position.column + matchLength,
             position.lineNumber,
             position.column,
           ),
@@ -1452,6 +1461,17 @@ export function FileEditor(props: FileEditorProps) {
           <FileAction terms="ファイル構造 File structure outline">
             {outline.toolbar}
           </FileAction>
+          {editable && /\.ya?ml$/i.test(path) && (
+            <FileAction terms="YAML アンカー エイリアス 参照 未使用 YAML anchors aliases references unused">
+              <YamlAnchorAction
+                jump={(line, column, length) =>
+                  jumpToLocation({ line, column, selectionLength: length })
+                }
+                editing={editing}
+                waiting={checkingDraft || busy}
+              />
+            </FileAction>
+          )}
           <FileAction terms="構造ツリー Structure tree">
             {hasStructureTree && (
               <button
