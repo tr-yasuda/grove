@@ -194,6 +194,32 @@ try {
       await page
         .getByText(label("問題なし", "No issues"), { exact: true })
         .waitFor();
+      await focus();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.press("Control+Shift+Home");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.insertText(
+        '{"$schema":"deployment.schema.json",\n"p":"west"}',
+      );
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Control+Space");
+      const options = host.locator(".suggest-widget .monaco-list-row");
+      await options.filter({ hasText: "property0" }).first().waitFor();
+      await page.keyboard.type("roperty104");
+      const lastKey = options.filter({ hasText: "property104" }).first();
+      await lastKey.waitFor();
+      if (screenshots)
+        await page.screenshot({
+          path: screenshots + "-refine-" + locale + ".png",
+        });
+      await lastKey.click();
+      await host
+        .locator(".view-line")
+        .filter({ hasText: '"property104":"west"' })
+        .waitFor();
+      await warnings.waitFor();
       await action(label("解除", "Detach")).click();
       await toggleIssues();
       await problem.waitFor();

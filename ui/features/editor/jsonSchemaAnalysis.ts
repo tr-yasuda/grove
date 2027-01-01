@@ -20,6 +20,7 @@ export type SchemaInput = {
 };
 
 export type SchemaResult = {
+  incomplete?: boolean;
   issue?:
     | "number"
     | "schema"
@@ -233,6 +234,7 @@ export async function analyzeJsonSchema(
   const prefixMatches: SchemaResult["completions"] = [];
   const fuzzyMatches: SchemaResult["completions"] = [];
   const otherCandidates: SchemaResult["completions"] = [];
+  let totalCandidates = 0;
   for (const candidate of candidates?.items ?? []) {
     const edit = candidate.textEdit;
     const snippet = candidate.insertTextFormat === InsertTextFormat.Snippet;
@@ -262,6 +264,7 @@ export async function analyzeJsonSchema(
     } else if (matchesInOrder(typed, filter)) {
       group = fuzzyMatches;
     }
+    totalCandidates++;
     if (group.length === MAX_COMPLETION_COUNT) continue;
     group.push({
       label: candidate.label,
@@ -274,6 +277,7 @@ export async function analyzeJsonSchema(
   }
 
   return {
+    ...(totalCandidates > MAX_COMPLETION_COUNT ? { incomplete: true } : {}),
     ...(syntaxIssue ? { issue: "syntax" as const } : {}),
     diagnostics: syntaxIssue
       ? []

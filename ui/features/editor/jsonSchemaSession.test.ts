@@ -179,3 +179,59 @@ it("選択先を検査できた本文だけで組み込みの取得失敗を除�
   detach();
   expect(codes()).toEqual(["768"]);
 });
+
+it("候補を省略したときは一覧を閉じずに追加入力で絞り直せる", async () => {
+  const active = start();
+  const first = complete(active);
+  workers[1].onmessage?.({ data: { ...response, incomplete: true } });
+  expect((await first)?.incomplete).toBe(true);
+  active.model.setValue('{"reg"}');
+  const next = active.provider.provideCompletionItems(
+    active.model,
+    active.model.getPositionAt(5),
+    {
+      triggerKind:
+        languages.CompletionTriggerKind.TriggerForIncompleteCompletions,
+    },
+    { isCancellationRequested: false, onCancellationRequested: vi.fn() },
+  );
+  expect(workers[2].postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ text: '{"reg"}', offset: 5 }),
+  );
+  active.model.setValue('{"regi"}');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(workers[3].postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ text: '{"regi"}', offset: 6 }),
+  );
+  workers[3].onmessage?.({
+    data: {
+      ...response,
+      completions: [{ ...response.completions[0], start: 1, end: 7 }],
+    },
+  });
+  expect((await next)?.suggestions[0]).toMatchObject({
+    label: "region",
+    range: { startColumn: 2, endColumn: 7 },
+  });
+  active.detach();
+});
+
+it.each(['{"r":1}', '{"sre"}', '{"re"} ', '{"re-"}'])(
+  "候補を絞る途中でキーの続き以外に変更があれば候補を破棄する %s",
+  async (text) => {
+    const active = start();
+    active.model.setValue('{"re"}');
+    const next = active.provider.provideCompletionItems(
+      active.model,
+      active.model.getPositionAt(4),
+      {
+        triggerKind:
+          languages.CompletionTriggerKind.TriggerForIncompleteCompletions,
+      },
+      { isCancellationRequested: false, onCancellationRequested: vi.fn() },
+    );
+    active.model.setValue(text);
+    expect(await next).toBeUndefined();
+    active.detach();
+  },
+);

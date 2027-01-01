@@ -307,6 +307,7 @@ it.each(["property104", "pr104"])(
       offset: text.indexOf('":'),
     });
     expect(result.completions).toHaveLength(100);
+    expect(result.incomplete).toBe(true);
     expect(result.completions[0]).toMatchObject({
       label: "property104",
       filterText: '"property104"',

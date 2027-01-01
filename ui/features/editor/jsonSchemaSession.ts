@@ -155,23 +155,46 @@ export function attachJsonSchema(
     { language: "json", scheme: model.uri.scheme },
     {
       async provideCompletionItems(current, position, context, token) {
+        const refining =
+          context.triggerKind ===
+          languages.CompletionTriggerKind.TriggerForIncompleteCompletions;
         if (
           current !== model ||
           token.isCancellationRequested ||
-          context.triggerKind !== languages.CompletionTriggerKind.Invoke
+          (!refining &&
+            context.triggerKind !== languages.CompletionTriggerKind.Invoke)
         )
           return;
-        const version = model.getVersionId();
-        const result = await request(model.getOffsetAt(position));
-        if (
-          !result ||
-          disposed ||
-          model.isDisposed() ||
-          version !== model.getVersionId() ||
-          token.isCancellationRequested
-        )
-          return;
+        const originalOffset = model.getOffsetAt(position);
+        let offset = originalOffset;
+        let result: SchemaResult | undefined;
+        // Monaco は再絞り込みの応答を待つ間、続けて打った文字を別途要求しない。
+        // カーソル位置に同じ単語を追記した場合だけ最新版で要求し直す。
+        for (;;) {
+          const version = model.getVersionId();
+          const text =
+            refining && model.getValueLength() <= maxDocumentChars
+              ? model.getValue()
+              : "";
+          result = await request(offset);
+          if (disposed || model.isDisposed() || token.isCancellationRequested)
+            return;
+          if (version === model.getVersionId()) break;
+          if (!refining || model.getValueLength() > maxDocumentChars) return;
+          const next = model.getValue();
+          const end = offset + next.length - text.length;
+          if (
+            end <= offset ||
+            !next.startsWith(text.slice(0, offset)) ||
+            !next.endsWith(text.slice(offset)) ||
+            !/^[\p{L}\p{M}\p{N}_$]+$/u.test(next.slice(offset, end))
+          )
+            return;
+          offset = end;
+        }
+        if (!result) return;
         return {
+          incomplete: result.incomplete,
           suggestions: result.completions.map(
             ({ start, end, label, filterText, insertText, snippet }) => ({
               label,
@@ -181,7 +204,7 @@ export function attachJsonSchema(
               detail: "JSON Schema",
               range: Range.fromPositions(
                 model.getPositionAt(start),
-                model.getPositionAt(end),
+                model.getPositionAt(end - (offset - originalOffset)),
               ),
               insertTextRules: snippet
                 ? languages.CompletionItemInsertTextRule.InsertAsSnippet
