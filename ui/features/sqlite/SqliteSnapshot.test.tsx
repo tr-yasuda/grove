@@ -117,6 +117,249 @@ function snapshot(props: Partial<ComponentProps<typeof SqliteSnapshot>> = {}) {
 const tablePicker = () => screen.getByRole("combobox", { name: "テーブル" });
 const tableRows = () => screen.queryByRole("region", { name: "テーブルの行" });
 
+it("静止コピーの表示中の3行を選択せずに転置し、対応する列名と値を読む", async () => {
+  const user = userEvent.setup();
+  render(snapshot());
+  const [browser] = workers;
+  opened(browser, {
+    ...preview(["A", null], ["B", { bytes: 4 }], ["C", "備考"]),
+    columns: ["番号", "説明"],
+    moreRows: true,
+    omittedColumns: true,
+  });
+  const transpose = screen.getByRole("button", { name: "行と列を入れ替える" });
+  expect(screen.getByRole("columnheader", { name: "説明" })).toBeDefined();
+
+  transpose.focus();
+  await user.keyboard("[Space]");
+  expect(document.activeElement).toBe(transpose);
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+  const rows = within(screen.getByRole("region", { name: "テーブルの行" }));
+  expect(rows.getAllByRole("columnheader")).toEqual(
+    ["元の列", "表示行 1", "表示行 2", "表示行 3"].map((name) =>
+      rows.getByRole("columnheader", { name }),
+    ),
+  );
+  expect(
+    within(rows.getByRole("row", { name: "番号 A B C" }))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["A", "B", "C"]);
+  expect(
+    within(rows.getByRole("row", { name: "説明 NULL BLOB (4 B) 備考" }))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["NULL", "BLOB (4 B)", "備考"]);
+  expect(
+    screen.getByText("3 行を表示中。続く行は省略しています。"),
+  ).toBeDefined();
+  expect(screen.getByText("一部の列を省略しています。")).toBeDefined();
+
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "テーブルの行" }),
+  );
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(transpose);
+  await user.keyboard("[Space]");
+  expect(transpose.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("columnheader", { name: "説明" })).toBeDefined();
+  expect(browser.postMessage).toHaveBeenCalledOnce();
+});
+
+it("絞り込みと解除で向きを保ち、別のテーブルを選ぶと通常表示に戻る", async () => {
+  const user = userEvent.setup();
+  render(snapshot());
+  const [browser] = workers;
+  const all = preview(["発送済み"], ["未処理"], ["発送済み"]);
+  opened(browser, all);
+  const transpose = screen.getByRole("button", { name: "行と列を入れ替える" });
+  await user.click(transpose);
+  await user.click(screen.getByText("行を絞り込む"));
+  await user.type(screen.getByRole("textbox", { name: "値" }), "未処理");
+  await user.click(screen.getByRole("button", { name: "絞り込む" }));
+  expect(tableRows()).toBeNull();
+  browser.reply({ kind: "table", table: preview(["未処理"]) });
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("columnheader", { name: "表示行 1" })).toBeDefined();
+  expect(screen.queryByRole("columnheader", { name: "表示行 2" })).toBeNull();
+  expect(screen.getByRole("cell", { name: "未処理" })).toBeDefined();
+  expect(screen.queryByRole("cell", { name: "発送済み" })).toBeNull();
+
+  await user.clear(screen.getByRole("textbox", { name: "値" }));
+  await user.type(screen.getByRole("textbox", { name: "値" }), "返品");
+  await user.click(screen.getByRole("button", { name: "絞り込む" }));
+  browser.reply({ kind: "table", table: preview() });
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("一致する行がありません。")).toBeDefined();
+  expect(screen.queryByRole("columnheader", { name: "表示行 1" })).toBeNull();
+  expect(screen.queryByRole("cell", { name: "未処理" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "解除" }));
+  browser.reply({ kind: "table", table: all });
+  expect(transpose.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("columnheader", { name: "表示行 3" })).toBeDefined();
+
+  await user.selectOptions(tablePicker(), "items");
+  browser.reply({
+    kind: "table",
+    table: { ...preview(["商品"]), columns: ["品名"] },
+  });
+  expect(
+    screen
+      .getByRole("button", { name: "行と列を入れ替える" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(screen.getByRole("columnheader", { name: "品名" })).toBeDefined();
+});
+
+it("同名のテーブルを静止コピーから再読み込みすると通常表示に戻る", async () => {
+  const user = userEvent.setup();
+  const rendered = render(snapshot());
+  opened(workers[0], preview(["前の注文"]));
+  await user.click(screen.getByRole("button", { name: "行と列を入れ替える" }));
+  expect(screen.getByRole("columnheader", { name: "表示行 1" })).toBeDefined();
+
+  rendered.rerender(snapshot({ bytes: new ArrayBuffer(8) }));
+  opened(workers[1], preview(["新しい注文"]));
+  expect(
+    screen
+      .getByRole("button", { name: "行と列を入れ替える" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(screen.getByRole("columnheader", { name: "label" })).toBeDefined();
+  expect(screen.getByRole("cell", { name: "新しい注文" })).toBeDefined();
+});
+
+it.each([
+  ["中止", "絞り込みを中止しました。"],
+  [
+    "送信失敗",
+    "絞り込みを完了できませんでした。コピーを再読み込みしてください。",
+  ],
+  [
+    "読み取り失敗",
+    "絞り込みを完了できませんでした。コピーを再読み込みしてください。",
+  ],
+  [
+    "応答の受信失敗",
+    "絞り込みを完了できませんでした。コピーを再読み込みしてください。",
+  ],
+  [
+    "失敗応答",
+    "絞り込みを完了できませんでした。コピーを再読み込みしてください。",
+  ],
+] as const)(
+  "転置後の絞り込みが%sで終わっても古い行は表示せず、新しいコピーを開ける",
+  async (ending, notice) => {
+    const user = userEvent.setup();
+    const onReload = vi.fn();
+    const rendered = render(snapshot({ onReload }));
+    const [browser] = workers;
+    opened(browser, preview(["古い注文"]));
+    await user.click(
+      screen.getByRole("button", { name: "行と列を入れ替える" }),
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "表示行 1" }),
+    ).toBeDefined();
+
+    await user.click(screen.getByText("行を絞り込む"));
+    await user.type(screen.getByRole("textbox", { name: "値" }), "未処理");
+    if (ending === "送信失敗") {
+      browser.postMessage.mockImplementationOnce(() => {
+        throw Error("Worker is unavailable");
+      });
+    }
+    const lateReply = browser.pendingReply();
+    const lateError = browser.onerror;
+    await user.click(screen.getByRole("button", { name: "絞り込む" }));
+    if (ending === "中止") {
+      await user.click(screen.getByRole("button", { name: "中止" }));
+      act(() => lateError?.());
+    } else if (ending === "読み取り失敗") {
+      act(() => browser.onerror?.());
+    } else if (ending === "応答の受信失敗") {
+      act(() => browser.onmessageerror?.());
+    } else if (ending === "失敗応答") {
+      browser.reply({ kind: "failed" });
+    }
+
+    expect(screen.getByText(notice)).toBeDefined();
+    expect(tableRows()).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "行と列を入れ替える" }),
+    ).toBeNull();
+    lateReply({ kind: "table", table: preview(["失効した注文"]) });
+    expect(tableRows()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "再読み込み" }));
+    expect(onReload).toHaveBeenCalledOnce();
+    rendered.rerender(snapshot({ bytes: new ArrayBuffer(16), onReload }));
+    opened(workers[1], preview(["更新後の注文"]));
+    lateReply({ kind: "table", table: preview(["失効した注文"]) });
+    expect(screen.getByRole("cell", { name: "更新後の注文" })).toBeDefined();
+    expect(screen.queryByRole("cell", { name: "失効した注文" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "行と列を入れ替える" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+  },
+);
+
+it("コピーの読み取りを起動できなかったときは再読み込みしてから転置できる", async () => {
+  const user = userEvent.setup();
+  const onReload = vi.fn();
+  vi.stubGlobal("Worker", function () {
+    throw Error("Worker is unavailable");
+  });
+  const rendered = render(snapshot({ onReload }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "スナップショットを開けませんでした。別のコピーをお試しください。",
+  );
+  expect(tableRows()).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "行と列を入れ替える" }),
+  ).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "再読み込み" }));
+  expect(onReload).toHaveBeenCalledOnce();
+  vi.stubGlobal("Worker", ControlledWorker);
+  rendered.rerender(snapshot({ bytes: new ArrayBuffer(16), onReload }));
+  opened(workers[0], preview(["読み直した注文"]));
+  await user.click(screen.getByRole("button", { name: "行と列を入れ替える" }));
+  expect(screen.getByRole("columnheader", { name: "表示行 1" })).toBeDefined();
+  expect(screen.getByRole("cell", { name: "読み直した注文" })).toBeDefined();
+});
+
+it("転置から開いた列の集計を中止して表に戻り、コピーを開き直したときに古い集計を残さない", async () => {
+  const user = userEvent.setup();
+  const rendered = render(snapshot());
+  opened(workers[0], preview(["注文"]));
+  await user.click(screen.getByRole("button", { name: "行と列を入れ替える" }));
+
+  const opener = screen.getByRole("button", { name: "列を集計" });
+  await user.click(opener);
+  const dialog = within(screen.getByRole("dialog", { name: "列を集計" }));
+  expect(dialog.getByText("orders")).toBeDefined();
+  await user.click(dialog.getByRole("button", { name: "中止" }));
+
+  expect(screen.queryByRole("dialog", { name: "列を集計" })).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(screen.getByRole("columnheader", { name: "表示行 1" })).toBeDefined();
+  expect(screen.getByRole("cell", { name: "注文" })).toBeDefined();
+
+  await user.click(opener);
+  expect(screen.getByRole("dialog", { name: "列を集計" })).toBeDefined();
+  rendered.rerender(snapshot({ bytes: new ArrayBuffer(16) }));
+  expect(screen.queryByRole("dialog", { name: "列を集計" })).toBeNull();
+  opened(workers[3], preview(["更新後の注文"]));
+  expect(screen.queryByRole("dialog", { name: "列を集計" })).toBeNull();
+  expect(screen.getByRole("cell", { name: "更新後の注文" })).toBeDefined();
+});
+
 it("絞り込み中の表を選んでコピー全体を比較し、格納型や欠けた列を見分ける", async () => {
   const user = userEvent.setup();
   const before = Uint8Array.of(1).buffer;
@@ -929,6 +1172,78 @@ it("比較先が読み取り中に一覧から消えたら、以前の結果を�
   expect(dialog.getByRole("alert").textContent).toMatch(
     /^比較元.*静止コピーを選び直してください/,
   );
+});
+
+it("絞り込んで転置した2番目の行の参照先を開き、元のボタンに戻る", async () => {
+  const user = userEvent.setup();
+  const rendered = render(snapshot());
+  const [browser] = workers;
+  const pendingOrders = preview(["未処理", "商品1"], ["未処理", "商品3"]);
+  const table = {
+    ...pendingOrders,
+    columns: ["状態", "商品"],
+    foreignKeys: {
+      outgoing: {
+        keys: [
+          {
+            table: { kind: "listed", index: 2 },
+            columns: [{ from: "商品", to: "id" }],
+            moreColumns: false,
+            referencesPrimaryKey: false,
+          },
+        ],
+        more: false,
+      },
+      incoming: { keys: [], more: false },
+    } satisfies SnapshotTablePreview["foreignKeys"],
+  };
+  opened(browser, { ...table, rows: [["処理済み", "商品2"], ...table.rows] });
+  await user.click(screen.getByText("行を絞り込む"));
+  await user.type(screen.getByRole("textbox", { name: "値" }), "未処理");
+  await user.click(screen.getByRole("button", { name: "絞り込む" }));
+  browser.reply({ kind: "table", table });
+  await user.click(screen.getByRole("button", { name: "行と列を入れ替える" }));
+
+  const header = screen.getByRole("columnheader", { name: "表示行 2" });
+  const opener = within(header).getByRole("button", {
+    name: "参照先の行",
+    description: "表示行 2",
+  });
+  opener.focus();
+  await user.keyboard("[Enter]");
+  expect(workers[1].postMessage).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "findParentRow",
+      bytes: expect.any(ArrayBuffer),
+      tableIndex: 0,
+      rowIndex: 1,
+      keyIndex: 0,
+      filter: { column: 0, type: "text", value: "未処理" },
+    },
+    [expect.any(ArrayBuffer)],
+  );
+  workers[1].reply({
+    kind: "parentRow",
+    result: { kind: "found", table: preview(["商品3の詳細"]) },
+  });
+  const dialog = within(screen.getByRole("dialog", { name: "参照先の行" }));
+  expect(dialog.getByRole("cell", { name: "商品3の詳細" })).toBeDefined();
+  await user.click(dialog.getByRole("button", { name: "子行に戻る" }));
+  expect(document.activeElement).toBe(opener);
+  expect(screen.getByRole("columnheader", { name: "表示行 2" })).toBe(header);
+
+  await user.click(opener);
+  const oldParent = workers[2].pendingReply();
+  rendered.rerender(snapshot({ bytes: new ArrayBuffer(16) }));
+  expect(screen.queryByRole("dialog", { name: "参照先の行" })).toBeNull();
+  opened(workers[3], { ...table, rows: [["処理済み", "更新後の商品"]] });
+  oldParent({
+    kind: "parentRow",
+    result: { kind: "found", table: preview(["古い商品"]) },
+  });
+  expect(screen.queryByRole("dialog", { name: "参照先の行" })).toBeNull();
+  expect(screen.getByRole("cell", { name: "更新後の商品" })).toBeDefined();
+  expect(screen.queryByRole("cell", { name: "古い商品" })).toBeNull();
 });
 
 it("親行の候補を変更すると、遅れて届いた別の外部キーの行を表示しない", async () => {
