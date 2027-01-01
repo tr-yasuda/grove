@@ -2,6 +2,7 @@
 export const MAX_XPATH_DOCUMENT_CHARS = 512 * 1024;
 export const MAX_XPATH_EXPRESSION_CHARS = 4_096;
 export const MAX_XPATH_NAMESPACES_CHARS = 4_096;
+export const XPATH_TIMEOUT_MS = 2_000;
 export const MAX_XPATH_RESULTS = 100;
 
 export type XPathQuery = {

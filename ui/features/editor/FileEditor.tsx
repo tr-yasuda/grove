@@ -136,6 +136,7 @@ import {
   kotlinCodePatternLabel,
 } from "./KotlinCodePatternPanel.tsx";
 import { XPathPanel } from "./XPathPanel.tsx";
+import { useGeneratedXPath } from "./useGeneratedXPath.tsx";
 import { JoinNestedIf } from "./JoinNestedIf.tsx";
 import { GitLineAuthors, gitLineAuthorsTitle } from "./GitLineAuthors.tsx";
 import { XmlRefactoring } from "./XmlRefactoring.tsx";
@@ -1299,6 +1300,12 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const generatedXPath = useGeneratedXPath(
+    props.session,
+    path,
+    lang === "xml" && !waitingForDraft,
+    editing,
+  );
   const canEditMarkdown =
     editable &&
     !busy &&
@@ -1617,6 +1624,9 @@ export function FileEditor(props: FileEditorProps) {
                 JSONPath
               </button>
             )}
+          </FileAction>
+          <FileAction terms="XPath を生成 Generate XPath XML パス コピー">
+            {generatedXPath.action}
           </FileAction>
           <FileAction terms="XPath">
             {lang === "xml" && (
@@ -2654,6 +2664,7 @@ export function FileEditor(props: FileEditorProps) {
           }}
         />
       )}
+      {generatedXPath.panel}
       {xpathOpen && (
         <XPathPanel
           editorRef={editing}

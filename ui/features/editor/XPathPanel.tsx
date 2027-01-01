@@ -4,6 +4,7 @@ import { tr } from "../../shared/ja.ts";
 import { isCompositionKey } from "../settings/keyboard.ts";
 import { editorAction, editorPanel } from "./editorStyles.ts";
 import {
+  XPATH_TIMEOUT_MS,
   MAX_XPATH_DOCUMENT_CHARS,
   MAX_XPATH_EXPRESSION_CHARS,
   MAX_XPATH_NAMESPACES_CHARS,
@@ -13,7 +14,6 @@ import {
 } from "./xpathQuery.ts";
 import XPathWorker from "./xpath.worker.ts?worker";
 
-const XPATH_TIMEOUT_MS = 2_000;
 const fieldClass =
   "min-w-0 rounded border border-grove-line bg-[#121514] px-2 py-1 font-mono text-[#d7dfdb]";
 
