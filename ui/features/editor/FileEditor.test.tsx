@@ -2456,3 +2456,48 @@ it("YAML の長い行で描画されない参照を選ぶと本文に抜粋を�
   expect(screen.getByText(/エディターの表示範囲外の一致/)).toBeTruthy();
   expect(screen.getByText("*shared", { selector: "mark" })).toBeTruthy();
 });
+
+it("ファイル一覧がなくても選択を残したまま貼り付け用の比較欄を開き、閉じると本文に戻る", async () => {
+  renderEditor({ projectFiles: undefined });
+  await screen.findByText("保存済み");
+  type("未保存の変更");
+  const source = pane();
+  const range = new Selection(1, 1, 1, 4);
+  act(() => source.setSelection(range));
+  fireEvent.click(screen.getByRole("button", { name: "このファイルの操作" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "貼り付けたテキストと比較" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "貼り付けたテキストと比較" }),
+  );
+  const input = dialog.getByRole("textbox", { name: "貼り付けるテキスト" });
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "比較したい内容" } });
+  fireEvent.click(dialog.getByRole("button", { name: "比較を閉じる" }));
+  expect(source.getSelection()).toEqual(range);
+  expect(source.getValue()).toBe("未保存の変更" + initial);
+  expect(source.hasTextFocus()).toBe(true);
+});
+
+it("貼り付けとの全文比較で未保存の原稿の BOM を維持する", async () => {
+  renderEditor({ after: "\uFEFFprice\r\n" });
+  await screen.findByText("保存済み");
+  type("new ");
+  fireEvent.click(screen.getByRole("button", { name: "このファイルの操作" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "貼り付けたテキストと比較" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "貼り付けたテキストと比較" }),
+  );
+  fireEvent.change(
+    dialog.getByRole("textbox", { name: "貼り付けるテキスト" }),
+    { target: { value: "price" } },
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "比較" }));
+  expect(dialog.getByText(/編集中の全文.*BOM あり/)).toBeTruthy();
+  expect(
+    editor.getDiffEditors()[0].getModel()?.modified.getValue(undefined, true),
+  ).toBe("\uFEFFnew price\n");
+});

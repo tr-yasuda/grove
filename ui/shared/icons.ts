@@ -22,6 +22,7 @@ export {
   MdChevronRight as ChevronRight,
   MdOutlineArchive as Archive,
   MdOutlineEdit as Pencil,
+  MdContentPaste as ClipboardPaste,
   MdDifference as SquareStack,
   MdCheck as Check,
   MdKeyboardCommandKey as Command,
