@@ -101,6 +101,7 @@ type MonacoEditor = typeof import("monaco-editor/editor/editor.api.js").editor;
 const preparedLanguages = new Map<string, Promise<string>>();
 const previewHtml = "grove-preview-html";
 const previewPhp = "grove-preview-php";
+const phpHeredocLabel = /[A-Za-z_\u0080-\uFFFF][\w\u0080-\uFFFF]*/;
 
 function registerPreviewGrammar(
   languages: typeof MonacoLanguages,
@@ -131,10 +132,38 @@ function registerPreviewGrammar(
       }
       if (id === previewHtml) return { ...language, tokenizer };
 
+      // PHP が生成する type は静的な言語名として消費せず、他の属性と同様に読む。
+      for (const tag of ["script", "style"]) {
+        tokenizer[tag + "AfterTypeEquals"].unshift([
+          /"(?=[^"]*(?:<\?|$))|'(?=[^']*(?:<\?|$))/,
+          { token: "@rematch", switchTo: "@" + tag },
+        ]);
+      }
+
+      tokenizer.phpRoot = [
+        [
+          /[bB]?<<<[ \t]*(["']?)(@phpHeredocLabel)\1$/,
+          { token: "string.heredoc.php", next: "@phpHeredoc.$2" },
+        ],
+        ...tokenizer.phpRoot,
+      ];
+      tokenizer.phpHeredoc = [
+        [
+          /^[ \t]*(@phpHeredocLabel)/,
+          {
+            cases: {
+              "$1==$S2": { token: "string.heredoc.php", next: "@pop" },
+              "@default": "string.heredoc.php",
+            },
+          },
+        ],
+        [/.+/, "string.heredoc.php"],
+      ];
+
       // Monaco 0.58.0 は属性値を一括で読むため、値の途中で PHP に切り替わらない。
       tokenizer.quotedAttribute = [
-        [/"/, "attribute.value", "@doubleQuotedAttribute"],
-        [/'/, "attribute.value", "@singleQuotedAttribute"],
+        [/"/, "attribute.value.start", "@doubleQuotedAttribute"],
+        [/'/, "attribute.value.start", "@singleQuotedAttribute"],
       ];
       for (const [state, quote] of [
         ["doubleQuotedAttribute", '"'],
@@ -145,7 +174,7 @@ function registerPreviewGrammar(
             /<\?/,
             { token: "@rematch", switchTo: `@phpInSimpleState.${state}` },
           ],
-          [new RegExp(quote), "attribute.value", "@pop"],
+          [new RegExp(quote), "attribute.value.end", "@pop"],
           [new RegExp(`[^${quote}<]+`), "attribute.value"],
           [/</, "attribute.value"],
         ];
@@ -164,7 +193,7 @@ function registerPreviewGrammar(
           ),
         ];
       }
-      return { ...language, tokenizer };
+      return { ...language, tokenizer, phpHeredocLabel };
     },
   });
 }
@@ -237,13 +266,16 @@ export async function codeSpans(
 
 // 開始タグのないコード例は PHP として読み、HTML に埋め込まれた開始タグはその位置から読む。
 function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
-  if (text.trimStart().startsWith("<"))
+  const start = text.trimStart();
+  if (start.startsWith("<") && !start.startsWith("<<<"))
     return editor.tokenize(text, previewPhp);
   const fragment = editor.tokenize("<?php\n" + text, previewPhp).slice(1);
   if (!text.includes("<?")) return fragment;
 
   const mixed = editor.tokenize(text, previewPhp);
   let proseContinues = false;
+  let matchingHtmlAttribute = false;
+  let attributeEqualsOutsidePhpString = false;
   for (const [line, html] of mixed.entries()) {
     const php = fragment[line];
     const source = lines[line];
@@ -265,14 +297,33 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
     const last = php.at(-1);
     proseContinues = last?.type === "string.php" && proseQuote(php.length - 1);
     let index = 0;
-    for (const [tag, token] of html.entries()) {
-      if (
-        token.type !== "metatag.php" ||
-        !source.startsWith("<?", token.offset)
-      )
+    for (const token of html) {
+      if (token.type === "attribute.value.end") {
+        matchingHtmlAttribute = false;
         continue;
+      }
+      const opensAttribute = token.type === "attribute.value.start";
+      const assignsAttribute =
+        token.type === "delimiter" && source[token.offset] === "=";
+      const opensPhp =
+        token.type === "metatag.php" && source.startsWith("<?", token.offset);
+      if (!assignsAttribute && !opensAttribute && !opensPhp) continue;
       while (php[index + 1]?.offset <= token.offset) index++;
       const { type, offset } = php[index];
+      if (assignsAttribute) {
+        attributeEqualsOutsidePhpString = type === "delimiter.php";
+        continue;
+      }
+      if (opensAttribute) {
+        // 継続中の PHP 文字列と行頭の属性引用符は同じオフセットになるため、属性の = も照合する。
+        matchingHtmlAttribute =
+          attributeEqualsOutsidePhpString &&
+          type === "string.php" &&
+          offset === token.offset;
+        attributeEqualsOutsidePhpString = false;
+        continue;
+      }
+      if (type === "string.heredoc.php") continue;
       const color = codeColor(type);
       if (color === "comment") {
         const beforeComment = source.slice(0, offset);
@@ -283,17 +334,8 @@ function phpTokens(editor: MonacoEditor, text: string, lines: string[]) {
         )
           continue;
       }
-      if (color === "string") {
-        // 断片として読むと HTML の属性値も PHP の文字列になる。開始位置で区別する。
-        const attribute = html[tag - 1];
-        if (
-          attribute?.type === "attribute.value" &&
-          attribute.offset === offset
-        )
-          return mixed;
-
-        if (!proseQuote(index)) continue;
-      }
+      if (color === "string" && !matchingHtmlAttribute && !proseQuote(index))
+        continue;
       return mixed;
     }
   }

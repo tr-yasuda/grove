@@ -327,9 +327,12 @@ test.each([
   },
 );
 test.each([
+  '<script type="<?= 42 ?>">text</script>',
+  "<style type='text/<?php echo 42; ?>'></style>",
   'Hello <a href="<?php echo 42; ?>">link</a>',
   "<a href='/article/<?= 42 ?>'>link</a>",
   '<?php echo 1; ?> <a title="prefix <?php echo 42; ?> suffix">link</a>',
+  'Hello <a title=\n"before &quot;here&quot;\n\n<?php echo 42; ?>">link</a>',
 ])(
   "HTML 属性の中でも PHP の数値を原稿と同じ位置に表示する %s",
   async (text) => {
@@ -350,6 +353,29 @@ test.each([
     ).toEqual(Array.from(text.matchAll(/echo/g), (match) => match.index));
   },
 );
+
+test.each(["echo <<<END", 'echo <<<"END"', "echo <<<'END'", "<<<END"])(
+  "PHP の複数行文字列は開始タグのような本文も文字列として表示する %s",
+  async (opening) => {
+    const body = "<?php echo 123; ?>";
+    const text = `${opening}\n${body}\nEND;\necho 42;`;
+    const spans = await codeSpans(
+      text,
+      "php",
+      100,
+      new AbortController().signal,
+    );
+    const colorAt = (offset: number) =>
+      spans.find((span) => span.from <= offset && offset < span.to)?.color;
+    const from = text.indexOf(body);
+    for (let offset = from; offset < from + body.length; offset++) {
+      expect(colorAt(offset)).toBe("string");
+    }
+    expect(colorAt(text.lastIndexOf("echo"))).toBe("keyword");
+    expect(colorAt(text.indexOf("42"))).toBe("number");
+  },
+);
+
 test("PHP の文字列に含まれる属性の例を HTML として解析しない", async () => {
   const text = `echo '<a href="<?php echo 42; ?>">';`;
   const spans = await codeSpans(text, "php", 100, new AbortController().signal);
@@ -358,6 +384,25 @@ test("PHP の文字列に含まれる属性の例を HTML として解析しな�
     text.slice(5, -1),
   ]);
 });
+
+test.each(['title="', 'title=\n"'])(
+  "PHP の複数行文字列に含まれる HTML 属性は文字列のまま表示する %s",
+  async (attribute) => {
+    const body = "<?php echo 42; ?>";
+    const text = `echo '<a ${attribute}before &quot;here&quot;\n\n${body}">';`;
+    const spans = await codeSpans(
+      text,
+      "php",
+      100,
+      new AbortController().signal,
+    );
+    const from = text.indexOf(body);
+    expect(
+      spans.find((span) => span.from <= from && span.to >= from + body.length)
+        ?.color,
+    ).toBe("string");
+  },
+);
 
 test.each(['"', "'"])(
   "HTML 属性と PHP 文字列で同じ引用符を使っても色分けする %s",
