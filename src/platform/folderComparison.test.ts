@@ -145,3 +145,26 @@ it("選び直しを途中で取り消したら元の比較の本文を開ける"
     api.readFolderDifference("a", first.revision, first.rows[0].id),
   ).resolves.toMatchObject({ status: "ready", left: "A", right: "B" });
 });
+
+it("正しいUTF-8の置換文字を含む親フォルダーを選択できる", async () => {
+  const parent = join(base, "valid-�-folder");
+  await mkdir(parent);
+  const moved = join(parent, "left");
+  await rename(left, moved);
+  left = moved;
+  expect(
+    (await setup().api.chooseComparisonFolders("a"))?.rows[0]?.status,
+  ).toBe("different");
+});
+
+it.runIf(process.platform === "linux")(
+  "同じ表示名になる不正なバイト列のフォルダーがある場合は選択を拒む",
+  async () => {
+    left = join(base, "�");
+    await mkdir(left);
+    await mkdir(Buffer.concat([Buffer.from(base + "/"), Buffer.of(255)]));
+    await expect(setup().api.chooseComparisonFolders("a")).rejects.toThrow(
+      /選び直し/,
+    );
+  },
+);

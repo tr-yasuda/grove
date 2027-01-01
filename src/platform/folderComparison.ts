@@ -1,5 +1,5 @@
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { opendir, realpath } from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
 import type {
   ComparisonMode,
   FolderApi,
@@ -8,6 +8,25 @@ import { scanFolders } from "../modules/folderComparison/scan.ts";
 import { withWorktreeDirectory } from "../modules/git/worktreeDirectory.ts";
 
 const unavailable = () => Error("比較するフォルダーを選び直してください。");
+
+// OS の選択画面では不正なバイト列と本物の U+FFFD が同じパス文字列になり得る。
+async function checkFolderNames(path: string) {
+  for (
+    let current = path;
+    current !== dirname(current) && current.includes("\uFFFD");
+    current = dirname(current)
+  ) {
+    const name = basename(current);
+    if (!name.includes("\uFFFD")) continue;
+    const exact = Buffer.from(name);
+    const directory = await opendir(dirname(current), { encoding: "latin1" });
+    for await (const entry of directory) {
+      const raw = Buffer.from(entry.name, "latin1");
+      if (!raw.equals(exact) && raw.toString("utf8") === name)
+        throw unavailable();
+    }
+  }
+}
 
 async function root(path: string) {
   const absolute = resolve(path);
@@ -18,8 +37,8 @@ async function root(path: string) {
     process.platform === "darwin" &&
     /^\/(?:tmp|var|etc)(?:\/|$)/u.test(absolute) &&
     canonical === "/private" + absolute;
-  if ((canonical !== absolute && !alias) || path.includes("\uFFFD"))
-    throw unavailable();
+  if (canonical !== absolute && !alias) throw unavailable();
+  await checkFolderNames(canonical);
   const identity = await withWorktreeDirectory(
     canonical,
     ".",
