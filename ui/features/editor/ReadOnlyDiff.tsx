@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { tr } from "../../shared/ja.ts";
 import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { reviewLanguage } from "./languages.ts";
+import { diffStatus } from "./diffStatus.ts";
 import { options } from "./monaco.ts";
 import { checkpointTextFormat } from "./checkpointTextFormat.ts";
 
@@ -12,25 +13,37 @@ const captionClass =
 export function ReadOnlyDiff({
   before,
   after,
+  beforeHasBom = before.startsWith("\uFEFF"),
+  afterHasBom = after.startsWith("\uFEFF"),
   language,
   originalLanguage = language,
   path,
   oldPath,
   originalLabel,
   modifiedLabel,
+  onIncomplete,
 }: {
   before: string;
   after: string;
+  beforeHasBom?: boolean;
+  afterHasBom?: boolean;
   language: string;
   originalLanguage?: string;
   path?: string;
   oldPath?: string;
   originalLabel: string;
   modifiedLabel: string;
+  onIncomplete?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const originalFormat = useMemo(() => formatDescription(before), [before]);
-  const modifiedFormat = useMemo(() => formatDescription(after), [after]);
+  const originalFormat = useMemo(
+    () => formatDescription(before, beforeHasBom),
+    [before, beforeHasBom],
+  );
+  const modifiedFormat = useMemo(
+    () => formatDescription(after, afterHasBom),
+    [after, afterHasBom],
+  );
   useLayoutEffect(() => {
     if (!host.current) return;
     const diff = editor.createDiffEditor(host.current, {
@@ -44,11 +57,19 @@ export function ReadOnlyDiff({
       renderSideBySideInlineBreakpoint: 680,
     });
     const original = editor.createModel(
-      before,
+      modelText(before, beforeHasBom),
       reviewLanguage(originalLanguage),
     );
-    const modified = editor.createModel(after, reviewLanguage(language));
+    const modified = editor.createModel(
+      modelText(after, afterHasBom),
+      reviewLanguage(language),
+    );
     const comparison = diff.createViewModel({ original, modified });
+    const changes =
+      onIncomplete &&
+      diff.onDidUpdateDiff(() => {
+        if (diffStatus(diff) === "incomplete") onIncomplete();
+      });
     diff.setModel(comparison);
     const originalPath = oldPath ?? path;
     const originalHighlight =
@@ -57,6 +78,7 @@ export function ReadOnlyDiff({
     const modifiedHighlight =
       path && attachTextMateHighlighting(diff.getModifiedEditor(), path);
     return () => {
+      changes?.dispose();
       if (originalHighlight) originalHighlight();
       if (modifiedHighlight) modifiedHighlight();
       diff.setModel(null);
@@ -69,12 +91,15 @@ export function ReadOnlyDiff({
   }, [
     before,
     after,
+    beforeHasBom,
+    afterHasBom,
     language,
     originalLanguage,
     path,
     oldPath,
     originalLabel,
     modifiedLabel,
+    onIncomplete,
   ]);
   return (
     <div className="@container flex min-h-0 flex-1 flex-col rounded border border-grove-line">
@@ -94,8 +119,13 @@ export function ReadOnlyDiff({
   );
 }
 
-function formatDescription(text: string) {
-  const { bom, ending } = checkpointTextFormat(text);
+function modelText(text: string, bom: boolean) {
+  // Monaco は先頭の U+FEFF を取り除くため、本文の文字ならその前に BOM を補う。
+  return !bom && text.startsWith("\uFEFF") ? "\uFEFF" + text : text;
+}
+
+function formatDescription(text: string, bom: boolean) {
+  const { ending } = checkpointTextFormat(text);
   const lineEndings =
     ending === "mixed"
       ? tr("改行が混在", "mixed endings")

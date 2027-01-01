@@ -72,10 +72,15 @@ import {
   Pencil,
   Save,
   Search,
+  ClipboardPaste,
   SquareStack,
 } from "../../shared/icons.ts";
 import { tr } from "../../shared/ja.ts";
 import { call } from "../../shared/bridge.ts";
+import {
+  PastedComparison,
+  pastedComparisonTitle,
+} from "./PastedComparison.tsx";
 import { DraftRecovery } from "./DraftRecovery.tsx";
 import { useHttpRequest } from "./HttpRequest.tsx";
 import { useLanguageServer } from "./LanguageServer.tsx";
@@ -331,6 +336,13 @@ export function FileEditor(props: FileEditorProps) {
     source: string;
     line: number;
   }>();
+  const [pastedSource, setPastedSource] = useState<
+    EditorComparisonSource & { selection?: string; multiple: boolean }
+  >();
+  useLayoutEffect(
+    () => () => setPastedSource(undefined),
+    [props.session, path],
+  );
   const [comparisonSource, setComparisonSource] =
     useState<EditorComparisonSource>();
   const [backup, recover] = useState<Draft>();
@@ -1313,6 +1325,47 @@ export function FileEditor(props: FileEditorProps) {
     );
   }, [visibleExcerpt]);
   const waitingForDraft = checkingDraft || !!backup;
+  const comparisonBlocked = waitingForDraft || !!checkingBookmarks;
+  const comparisonSnapshot = useCallback(() => {
+    const pane = editing.current;
+    const model = pane?.getModel();
+    if (!pane || !model) return;
+    return {
+      pane,
+      model,
+      version: model.getVersionId(),
+      text: bufferDirty.current
+        ? model.getValue(undefined, true)
+        : savedText.current,
+    };
+  }, []);
+  const openPastedComparison = useCallback(() => {
+    if (comparisonBlocked) return;
+    const source = comparisonSnapshot();
+    if (!source || source.pane.inComposition) return;
+    const selections = source.pane.getSelections();
+    if (!selections?.length) return;
+    const selection =
+      selections.length === 1 && !selections[0].isEmpty()
+        ? source.model.getValueInRange(selections[0])
+        : undefined;
+    setPastedSource({
+      ...source,
+      selection,
+      multiple: selections.length > 1,
+    });
+  }, [comparisonBlocked, comparisonSnapshot]);
+  useLayoutEffect(() => {
+    if (comparisonBlocked) return;
+    const action = editing.current?.addAction({
+      id: "grove.comparePasted",
+      label: pastedComparisonTitle,
+      contextMenuGroupId: "navigation",
+      run: openPastedComparison,
+    });
+    return () => action?.dispose();
+  }, [path, props.session, comparisonBlocked, openPastedComparison]);
+
   const jsonSchema = useJsonSchema(
     props.session,
     path,
@@ -1805,6 +1858,22 @@ export function FileEditor(props: FileEditorProps) {
               {customMedia.toolbar}
             </>
           )}
+          <FileAction terms="クリップボード 貼り付けたテキストと比較 Clipboard Compare with pasted text">
+            <button
+              className={editorAction}
+              type="button"
+              aria-label={pastedComparisonTitle}
+              aria-haspopup="dialog"
+              title={pastedComparisonTitle}
+              disabled={comparisonBlocked}
+              onClick={openPastedComparison}
+            >
+              <ClipboardPaste size={14} aria-hidden="true" />
+              <span data-file-action-label className="@max-[540px]:sr-only">
+                {pastedComparisonTitle}
+              </span>
+            </button>
+          </FileAction>
           <FileAction terms="別のファイルと比較 Compare with another file">
             {props.projectFiles && (
               <button
@@ -1813,20 +1882,8 @@ export function FileEditor(props: FileEditorProps) {
                 aria-label={compareEditorFileTitle}
                 aria-haspopup="dialog"
                 title={compareEditorFileTitle}
-                disabled={waitingForDraft || !!checkingBookmarks}
-                onClick={() => {
-                  const pane = editing.current;
-                  const model = pane?.getModel();
-                  if (!pane || !model) return;
-                  setComparisonSource({
-                    pane,
-                    model,
-                    version: model.getVersionId(),
-                    text: bufferDirty.current
-                      ? model.getValue(undefined, true)
-                      : savedText.current,
-                  });
-                }}
+                disabled={comparisonBlocked}
+                onClick={() => setComparisonSource(comparisonSnapshot())}
               >
                 <SquareStack size={14} aria-hidden="true" />
                 <span data-file-action-label className="@max-[540px]:sr-only">
@@ -2533,6 +2590,16 @@ export function FileEditor(props: FileEditorProps) {
           {...authorView}
           close={() => {
             flushSync(() => setAuthorView(undefined));
+            editing.current?.focus();
+          }}
+        />
+      )}
+      {pastedSource && (
+        <PastedComparison
+          path={path}
+          source={pastedSource}
+          close={() => {
+            flushSync(() => setPastedSource(undefined));
             editing.current?.focus();
           }}
         />
