@@ -37,7 +37,7 @@ const saved = "package example\n";
 async function fixture(context: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "grove-lsp-"));
   vi.stubEnv("ADE_WORKTREES", join(root, "worktrees"));
-  const service = new Service(join(root, "profile.sqlite"), () => {});
+  const service = new Service(":memory:", () => {});
   context.onTestFinished(async () => {
     await service.shutdown();
     service.store.db.close();
