@@ -578,3 +578,286 @@ test("XML の要素全体と兄弟要素の内容を囲み、差分と保存結�
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test("XML のタグだけを外し、ファイル全体の差分を確認してから保存する", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "grove-xml-unwrap-"));
+  process.env.ADE_WORKTREES = join(scratch, "trees");
+  const repository = join(scratch, "repo");
+  const service = new Service(join(scratch, "sessions.sqlite"), () => {});
+  const requests = editorRequests(service.api);
+  const root = "<group>";
+  const firstGroup =
+    "<group role='outer'>A &amp; <group><![CDATA[<raw>]]></group><!-- keep -->B</group>";
+  const emptyGroup = "<group/>";
+  const otherParent = "<section><group><price/></group></section>";
+  const protectedGroup = "<unsafe xmlns='urn:inner'><item/></unsafe>";
+  const initial = [
+    "\uFEFF" + root,
+    "  " + firstGroup,
+    "  " + emptyGroup,
+    "  " + otherParent,
+    "  " + protectedGroup,
+    "</group>",
+    "",
+  ].join("\r\n");
+  const allUnwrapped = [
+    "\uFEFF" + pending + root,
+    "  A &amp; <![CDATA[<raw>]]><!-- keep -->B",
+    "  ",
+    "  <section><price/></section>",
+    "  " + protectedGroup,
+    "</group>",
+    "",
+  ].join("\r\n");
+  const screenshots = process.env.GROVE_XML_ATTRIBUTES_SCREENSHOTS;
+  try {
+    await mkdir(repository);
+    await writeFile(join(repository, path), initial);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repository });
+    git("init", "-q");
+    git("add", ".");
+    git(...testGitIdentity, "commit", "-qm", "Initial");
+    const browser = await launchChromium();
+    try {
+      for (const locale of ["ja", "en"]) {
+        const label = (ja: string, en: string) => (locale === "ja" ? ja : en);
+        const session = await service.api.create(
+          repository,
+          `Unwrap XML ${locale}`,
+        );
+        const worktreeFile = join(session.cwd, path);
+        const page = await browser.newPage({
+          viewport: { width: locale === "ja" ? 860 : 390, height: 670 },
+        });
+        page.setDefaultTimeout(6_000);
+        await page
+          .context()
+          .grantPermissions(["clipboard-read", "clipboard-write"]);
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.exposeFunction("invoke", requests.invoke);
+        await page.addInitScript(
+          ({ id, path, locale }) => {
+            localStorage.setItem("grove.locale", locale);
+            localStorage.setItem("current", JSON.stringify(id));
+            localStorage.setItem("editing", "true");
+            localStorage.setItem("selected", JSON.stringify(path));
+            Reflect.set(window, "grove", {
+              invoke: Reflect.get(window, "invoke"),
+              on: () => () => {},
+            });
+          },
+          { id: session.id, path, locale },
+        );
+        await page.goto(new URL("../dist/index.html", import.meta.url).href);
+        const editorSelector = '.gc-file-host[aria-busy="false"]';
+        const pane = page.locator(editorSelector);
+        await pane.locator(".view-line").first().click();
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.insertText(pending);
+
+        const title = label("XML タグを外す", "Unwrap XML tag");
+        const dialog = page.getByRole("dialog", { name: title, exact: true });
+        const preview = page.getByRole("dialog", {
+          name: label("タグを外した結果を確認", "Preview unwrapped XML"),
+          exact: true,
+        });
+        const apply = preview.getByRole("button", {
+          name: label("適用", "Apply"),
+          exact: true,
+        });
+        const editorLines = editorSelector + " .view-lines";
+        const modifiedLines =
+          "dialog[open] .monaco-diff-editor .editor.modified .view-lines";
+
+        async function start(line: number, column: number) {
+          await page.keyboard.press("Control+Home");
+          for (let row = 1; row < line; row++)
+            await page.keyboard.press("ArrowDown");
+          for (let offset = 1; offset < column; offset++)
+            await page.keyboard.press("ArrowRight");
+          const actions = page.getByRole("button", {
+            name: label("このファイルの操作", "Actions for this file"),
+            exact: true,
+          });
+          if ((await actions.getAttribute("aria-expanded")) !== "true")
+            await actions.click();
+          await page
+            .getByRole("searchbox", {
+              name: label("ファイルの操作を検索", "Search file actions"),
+            })
+            .fill(label("Unwrap XML tag", "XML タグを外す"));
+          await page
+            .getByRole("button", { name: title, exact: true })
+            .press("Enter");
+        }
+
+        const draft = pending + initial.slice(1);
+        const singleUnwrapped = draft.replace(
+          firstGroup,
+          "A &amp; <group><![CDATA[<raw>]]></group><!-- keep -->B",
+        );
+        async function checkXml(selector: string, expected: string) {
+          // 折り返しで画面外に移った行は Monaco が DOM に残さないため、全選択して本文を照合する。
+          await page
+            .locator(selector + " .view-line")
+            .first()
+            .click();
+          await page.evaluate(() => navigator.clipboard.writeText(""));
+          await page.keyboard.press("Control+a");
+          await page.keyboard.press("Control+c");
+          const actual = await page.evaluate(() =>
+            navigator.clipboard.readText(),
+          );
+          assert.equal(
+            actual.replaceAll("\r\n", "\n"),
+            expected.replaceAll("\r\n", "\n"),
+          );
+          await page.keyboard.press("ArrowLeft");
+        }
+
+        async function openPreview() {
+          await dialog
+            .getByRole("button", {
+              name: label("プレビュー", "Preview"),
+              exact: true,
+            })
+            .click();
+          await preview.locator('[aria-busy="false"]').waitFor();
+        }
+
+        async function waitForEditorFocus() {
+          await page.waitForFunction(
+            () => !!document.activeElement?.closest(".gc-file-host"),
+          );
+        }
+
+        await start(3, 4);
+        const single = dialog.getByRole("radio", {
+          name: label("この要素 (1)", "This element (1)"),
+          exact: true,
+        });
+        const siblings = dialog.getByRole("radio", {
+          name: label("同名の兄弟 (2)", "Same-name siblings (2)"),
+          exact: true,
+        });
+        const file = dialog.getByRole("radio", {
+          name: label(
+            "ファイル内の同名要素 (4)",
+            "Same-name elements in this file (4)",
+          ),
+          exact: true,
+        });
+        await single.waitFor();
+        assert.equal(await single.isChecked(), true);
+        await siblings.waitFor();
+        await file.waitFor();
+        if (screenshots)
+          await page.screenshot({
+            path: `${screenshots}-${locale}-unwrap-form.png`,
+          });
+
+        await openPreview();
+        await checkXml(modifiedLines, singleUnwrapped);
+        await preview
+          .getByRole("button", {
+            name: label("キャンセル", "Cancel"),
+            exact: true,
+          })
+          .click();
+        await waitForEditorFocus();
+        await checkXml(editorLines, draft);
+        assert.equal(await readFile(worktreeFile, "utf8"), initial);
+
+        await start(2, 2);
+        await dialog
+          .getByRole("alert")
+          .filter({
+            hasText: label(
+              "ルート要素は外せません。",
+              "The root element must stay.",
+            ),
+          })
+          .waitFor();
+        assert.equal(await apply.count(), 0);
+        await dialog
+          .getByRole("button", {
+            name: label("エディターに戻る", "Back to editor"),
+            exact: true,
+          })
+          .click();
+        await waitForEditorFocus();
+
+        await start(6, 4);
+        await dialog
+          .getByRole("button", {
+            name: label("プレビュー", "Preview"),
+            exact: true,
+          })
+          .click();
+        await dialog
+          .getByRole("alert")
+          .filter({
+            hasText: new RegExp(label("名前空間", "namespace"), "iu"),
+          })
+          .waitFor();
+        assert.equal(await apply.count(), 0);
+        await page.keyboard.press("Escape");
+        await waitForEditorFocus();
+        assert.equal(await readFile(worktreeFile, "utf8"), initial);
+
+        await start(3, 4);
+        await file.check();
+        const rootNotice = label(
+          "同名のルート要素は残します。",
+          "The root element with this name will be kept.",
+        );
+        await dialog.getByText(rootNotice, { exact: true }).waitFor();
+        await openPreview();
+        await preview.getByText(rootNotice, { exact: true }).waitFor();
+        await preview
+          .getByText(
+            label(
+              "削除する属性・名前空間宣言 1 件・空の要素 1 件",
+              "Attributes and namespace declarations to remove: 1 · Empty elements to remove: 1",
+            ),
+            { exact: true },
+          )
+          .waitFor();
+        assert.equal(await readFile(worktreeFile, "utf8"), initial);
+        if (screenshots)
+          await page.screenshot({
+            path: `${screenshots}-${locale}-unwrap-preview.png`,
+          });
+        await checkXml(modifiedLines, allUnwrapped.slice(1));
+        await apply.click();
+        await preview.waitFor({ state: "hidden" });
+        await waitForEditorFocus();
+        await checkXml(editorLines, allUnwrapped.slice(1));
+        assert.equal(await readFile(worktreeFile, "utf8"), initial);
+
+        await page.keyboard.press("Control+z");
+        await checkXml(editorLines, draft);
+        await page.keyboard.press("Control+y");
+        await checkXml(editorLines, allUnwrapped.slice(1));
+        await page.keyboard.press("Control+s");
+        await page
+          .getByText(label("保存済み", "Saved"), { exact: true })
+          .waitFor();
+        assert.equal(await readFile(worktreeFile, "utf8"), allUnwrapped);
+        assert.equal(await readFile(join(repository, path), "utf8"), initial);
+        assert.equal(git("status", "--porcelain").toString(), "");
+        assert.deepEqual(errors, []);
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await requests.drain();
+    await service.shutdown();
+    service.store.db.close();
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

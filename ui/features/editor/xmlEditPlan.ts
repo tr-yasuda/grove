@@ -3,6 +3,7 @@ import { xmlTagRanges } from "./xmlTagRanges.ts";
 import { prepareXmlAttributeEdit, XMLNS_NAMESPACE } from "./xmlAttributes.ts";
 import { prepareXmlChildInsertion } from "./xmlChild.ts";
 import { prepareXmlWrap } from "./xmlWrap.ts";
+import { planXmlUnwrap } from "./xmlUnwrap.ts";
 import {
   MAX_XML_EDIT_VALUE_CHARS,
   MAX_XML_EDIT_SOURCE_CHARS,
@@ -24,14 +25,11 @@ function sameName(left: Element, right: Element) {
 export function analyzeXmlEdit({
   source,
   cursor,
+  inspectUnwrap,
   edit,
 }: XmlEditRequest): XmlEditResult {
   if (source.length > MAX_XML_EDIT_SOURCE_CHARS) return { kind: "sourceLimit" };
-  if (
-    edit &&
-    edit.operation !== "wrap" &&
-    edit.value.length > MAX_XML_EDIT_VALUE_CHARS
-  )
+  if (edit && "value" in edit && edit.value.length > MAX_XML_EDIT_VALUE_CHARS)
     return { kind: "valueLimit" };
   // slimdom uses XML 1.0 line-end normalization for 1.1 declarations too.
   const version =
@@ -59,20 +57,74 @@ export function analyzeXmlEdit({
   )
     return { kind: "syntax" };
 
-  const anchor = ranges.target && elements[ranges.tags.indexOf(ranges.target)];
-  if (!anchor) return { kind: "cursor" };
+  if (!ranges.target) return { kind: "cursor" };
+  const anchor = elements[ranges.tags.indexOf(ranges.target)];
+  if ((inspectUnwrap || edit?.operation === "unwrap") && !anchor.parentElement)
+    return { kind: "unwrapRoot" };
   const siblings = anchor.parentElement?.children.filter((element) =>
     sameName(element, anchor),
   ) ?? [anchor];
+  const rootExcluded = sameName(elements[0], anchor);
+  const fileTargets =
+    inspectUnwrap || (edit?.operation === "unwrap" && edit.scope === "file")
+      ? elements.filter(
+          (element, index) => index !== 0 && sameName(element, anchor),
+        )
+      : [];
   if (!edit) {
     return {
       kind: "target",
       element: anchor.tagName,
-      attributes: anchor.attributes
-        .filter((attribute) => attribute.namespaceURI !== XMLNS_NAMESPACE)
-        .map(({ name, value }) => ({ name, value })),
+      attributes: inspectUnwrap
+        ? []
+        : anchor.attributes
+            .filter((attribute) => attribute.namespaceURI !== XMLNS_NAMESPACE)
+            .map(({ name, value }) => ({ name, value })),
       hasSiblings: siblings.length > 1,
+      ...(inspectUnwrap
+        ? {
+            unwrap: {
+              siblings: siblings.length,
+              file: fileTargets.length,
+              rootExcluded,
+            },
+          }
+        : {}),
       ...(!anchor.parentElement ? { isRoot: true } : {}),
+    };
+  }
+
+  if (edit.operation === "unwrap") {
+    const targets =
+      edit.scope === "file"
+        ? fileTargets
+        : edit.scope === "siblings"
+          ? siblings
+          : [anchor];
+    const plan = planXmlUnwrap(
+      elements,
+      ranges.tags,
+      new Set(targets),
+      MAX_XML_EDITS,
+    );
+    if (plan.kind === "editLimit") return plan;
+    if (plan.kind === "unwrapContext") {
+      const line = source.slice(0, plan.offset).split(/\r\n|[\r\n]/u).length;
+      return { kind: "unwrapContext", line };
+    }
+    const { edits, attributes, empty } = plan;
+    const replacement = validatedXmlReplacement(source, edits);
+    if (replacement === undefined) return { kind: "output" };
+    return {
+      kind: "preview",
+      replacement,
+      edits,
+      unwrap: {
+        count: targets.length,
+        attributes,
+        empty,
+        rootExcluded: edit.scope === "file" && rootExcluded,
+      },
     };
   }
 
@@ -110,10 +162,20 @@ export function analyzeXmlEdit({
     return { kind: edit.operation === "child" ? "childExists" : "noChange" };
   if (outputLength > MAX_XML_EDIT_SOURCE_CHARS) return { kind: "sourceLimit" };
 
+  const replacement = validatedXmlReplacement(source, edits);
+  if (replacement === undefined) return { kind: "output" };
+  if (edit.operation === "child")
+    return { kind: "preview", replacement, edits, skippedExisting };
+  if (edit.operation === "wrap")
+    return { kind: "preview", replacement, edits, wrappedCount: targets.size };
+  return { kind: "preview", replacement, edits };
+}
+
+function validatedXmlReplacement(source: string, edits: TextEdit[]) {
   let end = 0;
   const parts: string[] = [];
   for (const { from, to, text } of edits) {
-    if (from < end || to < from) return { kind: "output" };
+    if (from < end || to < from) return;
     parts.push(source.slice(end, from), text);
     end = to;
   }
@@ -122,11 +184,7 @@ export function analyzeXmlEdit({
   try {
     parseXmlDocument(replacement);
   } catch {
-    return { kind: "output" };
+    return;
   }
-  if (edit.operation === "child")
-    return { kind: "preview", replacement, edits, skippedExisting };
-  if (edit.operation === "wrap")
-    return { kind: "preview", replacement, edits, wrappedCount: targets.size };
-  return { kind: "preview", replacement, edits };
+  return replacement;
 }
