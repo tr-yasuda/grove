@@ -3,7 +3,7 @@ import { editor, Range } from "monaco-editor/editor/editor.api.js";
 import { expect, it, vi } from "vitest";
 import { deferred } from "../../../test/deferred.ts";
 import { captureLineBookmark } from "./lineBookmarkAnchor.ts";
-import { trackLineBookmarks } from "./lineBookmarkTracker.ts";
+import { trackLineBookmarks, withLineWrapping } from "./lineBookmarkTracker.ts";
 
 it("未保存の編集中に同じ本文が別の行にあっても、登録した行を追跡する", () => {
   const model = editor.createModel("目印\n準備\n目印\n片付け");
@@ -305,6 +305,37 @@ it("保存後の追記をUndoしても、末尾の削除前に戻るまで削除
     expect(tracker.line("last")).toBe(3);
   } finally {
     tracker.dispose();
+    model.dispose();
+  }
+});
+it("空行を囲む前の末尾削除も取り消すと、印は元の空行に残る", async () => {
+  const model = editor.createModel("prefix\n\nsuffix");
+  const marks = trackLineBookmarks(model);
+  try {
+    marks.attach("blank", 2);
+    model.pushEditOperations(
+      null,
+      [{ range: new Range(2, 1, 3, 7), text: "" }],
+      () => null,
+    );
+    model.pushStackElement();
+    withLineWrapping(model, 2, 2, () => {
+      model.pushEditOperations(
+        null,
+        [{ range: new Range(2, 1, 2, 1), text: "```\n\n```" }],
+        () => null,
+      );
+      return true;
+    });
+    model.pushStackElement();
+    expect(marks.line("blank")).toBe(3);
+    await model.undo();
+    expect(marks.line("blank")).toBe(2);
+    await model.undo();
+    expect(model.getValue()).toBe("prefix\n\nsuffix");
+    expect(marks.line("blank")).toBe(2);
+  } finally {
+    marks.dispose();
     model.dispose();
   }
 });
