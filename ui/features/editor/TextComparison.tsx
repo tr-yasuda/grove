@@ -9,12 +9,13 @@ import {
 import { ja, tr } from "../../shared/ja.ts";
 import { Modal } from "../../shared/Modal.tsx";
 import { compareTextsCommand, isCompositionKey } from "../settings/keyboard.ts";
+import { ThreeTextComparison } from "./ThreeTextComparison.tsx";
 import { ReadOnlyDiff } from "./ReadOnlyDiff.tsx";
 import { editorError } from "./editorStyles.ts";
 
 const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 
-const sides = ["left", "right"] as const;
+const sides = ["left", "right", "third"] as const;
 type Side = (typeof sides)[number];
 type ComparisonView = "input" | "diff" | "incomplete";
 type InputStatus = "idle" | "loading" | "file-type" | "file-read" | "too-large";
@@ -38,7 +39,8 @@ function exceedsTextLimit(text: string) {
 }
 
 export function TextComparison({ onClose }: { onClose: () => void }) {
-  const [texts, setTexts] = useState({ left: "", right: "" });
+  const [texts, setTexts] = useState({ left: "", right: "", third: "" });
+  const [three, setThree] = useState(false);
   const [view, setView] = useState<ComparisonView>("input");
   const onIncomplete = useCallback(() => setView("incomplete"), []);
   const lastInput = useRef<Side>("left");
@@ -51,8 +53,12 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<Record<Side, InputStatus>>({
     left: "idle",
     right: "idle",
+    third: "idle",
   });
-  const loading = status.left === "loading" || status.right === "loading";
+  const loading =
+    status.left === "loading" ||
+    status.right === "loading" ||
+    status.third === "loading";
   useLayoutEffect(
     () => () => {
       reads.current = {};
@@ -63,9 +69,9 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
     if (confirmDiscard) return;
     if (view === "input") inputFields.current[lastInput.current]?.focus();
     else back.current?.focus();
-  }, [view, confirmDiscard]);
+  }, [view, confirmDiscard, three]);
 
-  const hasInput = !!texts.left || !!texts.right || loading;
+  const hasInput = !!texts.left || !!texts.right || !!texts.third || loading;
   useLayoutEffect(() => {
     if (!hasInput) return;
     function preventLoss(event: BeforeUnloadEvent) {
@@ -83,8 +89,16 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
 
   function swap() {
     if (composing.current || loading) return;
-    setTexts((previous) => ({ left: previous.right, right: previous.left }));
-    setStatus((previous) => ({ left: previous.right, right: previous.left }));
+    setTexts((previous) => ({
+      ...previous,
+      left: previous.right,
+      right: previous.left,
+    }));
+    setStatus((previous) => ({
+      ...previous,
+      left: previous.right,
+      right: previous.left,
+    }));
   }
 
   function setSideStatus(side: Side, next: InputStatus) {
@@ -102,7 +116,7 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
     setSideStatus(side, "idle");
   }
 
-  async function drop(side: Side, event: DragEvent<HTMLTextAreaElement>) {
+  function drop(side: Side, event: DragEvent<HTMLTextAreaElement>) {
     const data = event.dataTransfer;
     const fileDrop = data.types.includes("Files");
     if (!fileDrop && !data.types.includes("text/plain")) return;
@@ -120,6 +134,11 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
       setSideStatus(side, "file-type");
       return;
     }
+    void readFile(side, file);
+  }
+
+  async function readFile(side: Side, file: File) {
+    delete reads.current[side];
     if (file.size > MAX_TEXT_BYTES) {
       setSideStatus(side, "too-large");
       return;
@@ -168,6 +187,12 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
   const labels = {
     left: tr("左のテキスト", "Left text"),
     right: tr("右のテキスト", "Right text"),
+    third: tr("3件目のテキスト", "Third text"),
+  };
+  const fileLabels = {
+    left: tr("左欄のファイルを選択", "Choose file for left input"),
+    right: tr("右欄のファイルを選択", "Choose file for right input"),
+    third: tr("3件目のファイルを選択", "Choose third file"),
   };
   const title = ja(compareTextsCommand);
 
@@ -176,7 +201,7 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
       <section
         onDragOver={preventDropNavigation}
         onDrop={preventDropNavigation}
-        className={`relative flex max-h-[85vh] w-[min(1100px,94vw)] flex-col gap-2 rounded border border-grove-line bg-grove-panel p-3 ${view === "diff" ? "h-[min(660px,85vh)]" : ""}`}
+        className={`relative flex max-h-[85vh] w-[min(1100px,94vw)] flex-col gap-2 rounded border border-grove-line bg-grove-panel p-3 ${view === "diff" && !three ? "h-[min(660px,85vh)]" : "overflow-auto"}`}
       >
         <header className="flex flex-wrap items-start justify-between gap-2">
           <h2 className="m-0 text-sm font-semibold">{title}</h2>
@@ -187,8 +212,8 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
         {view === "input" && (
           <p className="text-grove-dim">
             {tr(
-              "左右にテキストを貼り付けるか、UTF-8 のファイルをドロップしてください。改行は LF に統一します。",
-              "Paste text or drop a UTF-8 file on either side. Line breaks are normalized to LF.",
+              "各欄にテキストを貼り付けるか、UTF-8 のファイルを選択またはドロップしてください。改行は LF に統一します。",
+              "Paste text, choose a UTF-8 file, or drop one into each field. Line breaks are normalized to LF.",
             )}
           </p>
         )}
@@ -196,78 +221,103 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
           hidden={view !== "input"}
           className={
             view === "input"
-              ? "grid min-h-0 gap-3 overflow-auto sm:grid-cols-2"
+              ? `grid min-h-0 gap-3 overflow-auto ${three ? "md:grid-cols-3" : "sm:grid-cols-2"}`
               : ""
           }
         >
-          {sides.map((side) => (
-            <div key={side} className="grid min-w-0 gap-1">
-              <label htmlFor={`${inputId}-${side}`}>{labels[side]}</label>
-              <textarea
-                id={`${inputId}-${side}`}
-                aria-describedby={
-                  status[side] === "idle"
-                    ? undefined
-                    : `${inputId}-${side}-status`
-                }
-                ref={(field) => {
-                  if (field) inputFields.current[side] = field;
-                }}
-                data-dialog-initial-focus={side === "left" ? true : undefined}
-                className="min-h-20 w-full resize-y rounded border border-grove-line bg-grove-dark p-2 font-mono"
-                rows={8}
-                spellCheck={false}
-                value={texts[side]}
-                onFocus={() => {
-                  lastInput.current = side;
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Escape" &&
-                    (composing.current || isCompositionKey(event.nativeEvent))
-                  ) {
-                    event.preventDefault();
-                    event.stopPropagation();
+          {sides
+            .filter((side) => three || side !== "third")
+            .map((side) => (
+              <div key={side} className="grid min-w-0 gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label htmlFor={`${inputId}-${side}`}>{labels[side]}</label>
+                  <label className="relative cursor-pointer rounded border border-grove-line px-2 py-1 text-xs focus-within:outline-2 focus-within:outline-grove-green">
+                    {tr("ファイルを選択…", "Choose file…")}
+                    <input
+                      type="file"
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      aria-label={fileLabels[side]}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        if (file) void readFile(side, file);
+                        event.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+                <textarea
+                  id={`${inputId}-${side}`}
+                  aria-describedby={
+                    status[side] === "idle"
+                      ? undefined
+                      : `${inputId}-${side}-status`
                   }
-                }}
-                onCompositionStart={() => {
-                  composing.current = true;
-                }}
-                onCompositionEnd={() => {
-                  composing.current = false;
-                }}
-                onChange={(event) =>
-                  updateText(side, event.currentTarget.value)
-                }
-                onDragOver={(event) => {
-                  const { dataTransfer } = event;
-                  if (
-                    dataTransfer.types.includes("Files") ||
-                    dataTransfer.types.includes("text/plain")
-                  ) {
-                    event.preventDefault();
-                    dataTransfer.dropEffect = "copy";
+                  ref={(field) => {
+                    if (field) inputFields.current[side] = field;
+                  }}
+                  data-dialog-initial-focus={side === "left" ? true : undefined}
+                  className="min-h-20 w-full resize-y rounded border border-grove-line bg-grove-dark p-2 font-mono"
+                  rows={8}
+                  spellCheck={false}
+                  value={texts[side]}
+                  onFocus={() => {
+                    lastInput.current = side;
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Escape" &&
+                      (composing.current || isCompositionKey(event.nativeEvent))
+                    ) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }
+                  }}
+                  onCompositionStart={() => {
+                    composing.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composing.current = false;
+                  }}
+                  onChange={(event) =>
+                    updateText(side, event.currentTarget.value)
                   }
-                }}
-                onDrop={(event) => {
-                  void drop(side, event);
-                }}
-              />
-              {status[side] !== "idle" && (
-                <span
-                  id={`${inputId}-${side}-status`}
-                  role={status[side] === "loading" ? "status" : "alert"}
-                  className={
-                    status[side] === "loading" ? "text-grove-dim" : editorError
-                  }
-                >
-                  {statusMessages[status[side]]}
-                </span>
-              )}
-            </div>
-          ))}
+                  onDragOver={(event) => {
+                    const { dataTransfer } = event;
+                    if (
+                      dataTransfer.types.includes("Files") ||
+                      dataTransfer.types.includes("text/plain")
+                    ) {
+                      event.preventDefault();
+                      dataTransfer.dropEffect = "copy";
+                    }
+                  }}
+                  onDrop={(event) => {
+                    void drop(side, event);
+                  }}
+                />
+                {status[side] !== "idle" && (
+                  <span
+                    id={`${inputId}-${side}-status`}
+                    role={status[side] === "loading" ? "status" : "alert"}
+                    className={
+                      status[side] === "loading"
+                        ? "text-grove-dim"
+                        : editorError
+                    }
+                  >
+                    {statusMessages[status[side]]}
+                  </span>
+                )}
+              </div>
+            ))}
         </div>
-        {view === "diff" && (
+        {view === "diff" && three && (
+          <ThreeTextComparison
+            texts={[texts.left, texts.right, texts.third]}
+            labels={[labels.left, labels.right, labels.third]}
+          />
+        )}
+        {view === "diff" && !three && (
           <ReadOnlyDiff
             before={texts.left}
             after={texts.right}
@@ -288,7 +338,24 @@ export function TextComparison({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2">
-          {view !== "incomplete" && (
+          {view === "input" && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                if (composing.current) return;
+                lastInput.current = three ? "left" : "third";
+                setThree(!three);
+              }}
+            >
+              {three
+                ? tr("2件に戻す", "Use two texts")
+                : texts.third
+                  ? tr("3件目を再表示", "Show third text")
+                  : tr("3件目を追加", "Add third text")}
+            </button>
+          )}
+          {view !== "incomplete" && (view === "input" || !three) && (
             <button type="button" disabled={loading} onClick={swap}>
               {tr("左右を入れ替え", "Swap sides")}
             </button>
