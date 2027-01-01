@@ -6,9 +6,7 @@ import { attachTextMateHighlighting } from "./textMate/highlighting.ts";
 import { options } from "./monaco.ts";
 import { formattingEdits } from "./formattingEdits.ts";
 
-// Monaco 0.58 merges 1,000 or more edits into a single replacement during
-// application or undo. That replacement can remove unchanged line bookmarks.
-const MAX_PREVIEW_EDITS = 999;
+import { MAX_TRACKED_EDITS } from "./applyEditorEdits.ts";
 
 type DiffStatus = "pending" | "ready" | "incomplete";
 type DiffState =
@@ -100,7 +98,7 @@ export function EditPreview({
       const mappings = diff.getLineChanges();
       const edits = mappings && formattingEdits(original, modified, mappings);
       if (!edits) setState({ status: "incomplete" });
-      else if (edits.length > MAX_PREVIEW_EDITS)
+      else if (edits.length > MAX_TRACKED_EDITS)
         setState({ status: "tooManyEdits" });
       else {
         const firstChange = mappings?.[0];
