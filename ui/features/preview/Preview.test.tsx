@@ -247,7 +247,7 @@ it("結果を転置してもグラフで選んだ元の行を保ち、対応す�
   await user.click(transpose);
   await user.click(go);
   expect(document.activeElement).toBe(
-    table.getByRole("row", { name: "3 行目" }),
+    first.getByRole("row", { name: "3 行目" }),
   );
 });
 
