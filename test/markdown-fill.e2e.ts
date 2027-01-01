@@ -9,7 +9,7 @@ import { launchChromium } from "./chromium.ts";
 import { testGitIdentity } from "./fixtures/gitIdentity.ts";
 
 const file = "intake.md";
-const original = "# 対象外\n\nalpha bravo charlie delta\n\n- 手順は残す\n";
+const original = "# 対象外\n\nalpha bravo **charlie** delta\n\n- 手順は残す\n";
 const screenshots = process.env.GROVE_FILL_SCREENSHOTS;
 
 void test("カーソル位置の段落だけを折り返して元に戻す", async (context) => {
@@ -97,11 +97,11 @@ void test("カーソル位置の段落だけを折り返して元に戻す", asy
           await widthField.fill("12");
           await dialog
             .locator("pre")
-            .filter({ hasText: "charlie delta" })
+            .filter({ hasText: "**charlie** delta" })
             .waitFor();
           assert.equal(
             await dialog.locator("pre").textContent(),
-            "alpha bravo\ncharlie\ndelta",
+            "alpha bravo\n**charlie**\ndelta",
           );
           if (screenshots)
             await page.screenshot({
@@ -124,7 +124,10 @@ void test("カーソル位置の段落だけを折り返して元に戻す", asy
             );
           };
           await checkText(
-            original.replace("bravo charlie delta", "bravo\ncharlie\ndelta"),
+            original.replace(
+              "bravo **charlie** delta",
+              "bravo\n**charlie**\ndelta",
+            ),
           );
           await page.keyboard.press("Control+z");
           await checkText(original);

@@ -89,3 +89,22 @@ it("本文が YAML の設定欄に変わる改行の結合を拒否する", () =
     "---\n\nA longer\nterm: This is a definition.\n\n---\n\n# Heading";
   expect(() => markdownFillParagraph(source, 3, 80)).toThrow("structure");
 });
+it.each(["**gamma**", "__gamma__", "***word***"])(
+  "本文中の %s の直前では改行し、装飾は分割しない",
+  (word) => {
+    expect(markdownFillParagraph("alpha beta " + word, 1, 10).after).toBe(
+      "alpha beta\n" + word,
+    );
+    expect(markdownFillParagraph("alpha beta\n" + word, 2, 40).after).toBe(
+      "alpha beta " + word,
+    );
+  },
+);
+it.each(["***", "___", "---"])(
+  "水平線になる %s の直前には改行を加えない",
+  (rule) => {
+    expect(markdownFillParagraph("alpha beta " + rule, 1, 10).after).toBe(
+      "alpha\nbeta " + rule,
+    );
+  },
+);

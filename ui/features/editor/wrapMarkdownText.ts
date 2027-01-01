@@ -61,7 +61,8 @@ export function wrapMarkdownText(
       /\S/.test(next) &&
       previous !== "\\" &&
       (!newline || /^[\x21-\x7E]{2}$/.test(previous + next)) &&
-      !markdownLineStart.test(text);
+      ((range?.start === index + 1 && (next === "*" || next === "_")) ||
+        !markdownLineStart.test(text));
     const fixedLineBreak = newline && !canWrap;
     if (!canWrap && !fixedLineBreak) continue;
 
