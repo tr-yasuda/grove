@@ -7,6 +7,21 @@
 .markdown-preview-content pre {
   font-size: calc(1em * 12 / 14);
 }
+.markdown-preview-content pre code::highlight(grove-code-comment) {
+  color: #7d9589;
+}
+.markdown-preview-content pre code::highlight(grove-code-keyword) {
+  color: #c2a6ea;
+}
+.markdown-preview-content pre code::highlight(grove-code-string) {
+  color: #d7bb94;
+}
+.markdown-preview-content pre code::highlight(grove-code-number) {
+  color: #8cccb0;
+}
+.markdown-preview-content pre code::highlight(grove-code-type) {
+  color: #8fb5df;
+}
 .document-preview table {
   border-collapse: collapse;
 }

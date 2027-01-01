@@ -18,6 +18,7 @@ import {
 import { displayFormulas, formulaSlots } from "./markdownFormulas.ts";
 import { MarkdownImageDialog } from "./MarkdownImageDialog.tsx";
 import { markdownImageSlots } from "./markdownImageSlots.ts";
+import { markdownCodeFences, displayCodeColors } from "./markdownCodeFences.ts";
 import { MermaidFence } from "./MermaidFence.tsx";
 import { DEFAULT_MARKDOWN_TEXT_SIZE } from "./MarkdownTextSize.tsx";
 
@@ -160,10 +161,12 @@ function renderMarkdown(
     return html.replace(/^<a /, `<a data-markdown-link="${id}" `);
   };
 
+  const codeFences = markdownCodeFences(marker);
   const renderCode = renderer.code.bind(renderer);
   renderer.code = (token) => {
     const code = renderCode(token);
-    if (!/^mermaid(?:\s|$)/i.test(token.lang?.trim() ?? "")) return code;
+    if (!/^mermaid(?:\s|$)/i.test(token.lang?.trim() ?? ""))
+      return codeFences.tag(code, token.lang ?? "");
     const id = `${marker}-${sources.size}`;
     sources.set(id, token.text);
     return `<div data-mermaid-fence="${id}">${code}</div>\n`;
@@ -227,6 +230,7 @@ function renderMarkdown(
   const blocks = positions.collect(content);
   return {
     fences,
+    codeFences: codeFences.collect(content),
     images,
     blocks,
     formulas: formulas.collect(content),
@@ -268,13 +272,20 @@ export function MarkdownPreview({
         "Markdown を表示できませんでした。",
         "Could not render Markdown.",
       );
-      rendered = { images: [], fences: [], blocks: [], formulas: [] };
+      rendered = {
+        codeFences: [],
+        images: [],
+        fences: [],
+        blocks: [],
+        formulas: [],
+      };
     }
     formulas.current = rendered.formulas;
     setImages(rendered.images);
     setSelected(undefined);
     setFences(rendered.fences);
     onBlocks?.(rendered.blocks);
+    return displayCodeColors(rendered.codeFences);
   }, [text, onBlocks, fileLinks, imageSource]);
   useLayoutEffect(() => {
     if (!stale) return displayFormulas(formulas.current);
