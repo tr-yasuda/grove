@@ -56,9 +56,10 @@ it("成功した試験を最後まで待つ", async () => {
 
 it.skipIf(process.platform === "win32").each([
   ["fail", /失敗しました（1）/],
+  ["same-group", /失敗しました（1）/],
   ["timeout", /以内に終了/],
 ] as const)(
-  "試験が終了処理に到達しない場合も別グループの子を回収して失敗する（%s）",
+  "試験が終了処理に到達しない場合も試験の子を回収して失敗する（%s）",
   async (mode, error) => {
     const dir = await mkdtemp(join(tmpdir(), "grove-journey-timeout-"));
     const script = join(import.meta.dirname, "fixtures/stuckJourney.ts");

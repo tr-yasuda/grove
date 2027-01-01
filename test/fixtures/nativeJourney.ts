@@ -23,6 +23,13 @@ export async function runNativeJourney(
   );
   let failure: string | undefined;
   const groups: number[] = [];
+  function stopGroup(group: number) {
+    try {
+      killTestGroup(group);
+    } catch {
+      failure += " 試験用プロセス群への終了要求に失敗しました。";
+    }
+  }
   function stop(reason: string) {
     if (
       failure ||
@@ -40,13 +47,7 @@ export async function runNativeJourney(
       }
     }
     groups.push(child.pid);
-    for (const group of groups) {
-      try {
-        killTestGroup(group);
-      } catch {
-        failure += " 試験用プロセス群への終了要求に失敗しました。";
-      }
-    }
+    for (const group of groups) stopGroup(group);
   }
   const cancel = () => stop(`${script} が中断されました。`);
   process.once("SIGINT", cancel);
@@ -60,6 +61,14 @@ export async function runNativeJourney(
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
   });
+  if (!failure && code !== 0) {
+    failure = `${script} が失敗しました（${signal ?? code}）。`;
+    // 試験の Node が終了しても、同じプロセスグループの子は実行を続けられる。
+    if (process.platform !== "win32" && child.pid) {
+      groups.push(child.pid);
+      stopGroup(child.pid);
+    }
+  }
   if (failure) {
     if (process.platform !== "win32") {
       const exited = await Promise.all(groups.map(confirmProcessGroupExited));
@@ -70,6 +79,4 @@ export async function runNativeJourney(
     }
     throw Error(failure);
   }
-  if (code !== 0)
-    throw Error(`${script} が失敗しました（${signal ?? code}）。`);
 }
