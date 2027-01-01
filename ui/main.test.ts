@@ -1682,3 +1682,40 @@ it("Spring プロジェクトの初期コミットを作ってセッションの
     "/projects/demo",
   );
 });
+
+it("起動時に読めない要求の次の比較が届くまで新規セッションを開かない", async () => {
+  const next = deferred<unknown>();
+  const queue: unknown[] = [{ kind: "comparison-unavailable" }, next.promise];
+  await start(
+    sessionService([], async (method) =>
+      method === "takeDesktopOpen" ? queue.shift() : undefined,
+    ),
+    { onDesktopOpen: () => () => {} },
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => next.resolve({ kind: "comparison", files: [] }));
+  expect(screen.getByRole("dialog", { name: "テキストを比較" })).toBeDefined();
+});
+
+it("比較を閉じた後に届いた端末の応答で比較を開き直さない", async () => {
+  const next = deferred<unknown>();
+  const queue: unknown[] = [{ kind: "comparison", files: [] }, next.promise];
+  const user = await start(
+    sessionService([], async (method) =>
+      method === "takeDesktopOpen" ? queue.shift() : undefined,
+    ),
+    { onDesktopOpen: () => () => {} },
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  const dialog = screen.getByRole("dialog", { name: "テキストを比較" });
+  await user.click(
+    within(dialog).getByRole("button", { name: "比較を閉じる" }),
+  );
+  expect(dialog.isConnected).toBe(false);
+  await act(async () => next.resolve({ kind: "comparison", files: [] }));
+  expect(screen.queryByRole("dialog", { name: "テキストを比較" })).toBeNull();
+  expect(
+    screen.getAllByText(/画面または編集状態が変わったため/).length,
+  ).toBeGreaterThan(0);
+});

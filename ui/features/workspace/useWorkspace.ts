@@ -970,8 +970,10 @@ export function useWorkspace(independentDialogOpen = false) {
     const request = pendingLocation.current;
     const target = await call("takeDesktopOpen");
     if (signal.aborted) return false;
-    setAwaitingStartupCommand(false);
-    if (!target) return false;
+    if (!target) {
+      setAwaitingStartupCommand(false);
+      return false;
+    }
     setDesktopOpenNotice("");
     let interrupted: string | undefined;
     if (request !== pendingLocation.current) {
@@ -1247,6 +1249,7 @@ export function useWorkspace(independentDialogOpen = false) {
     reportError,
     desktopComparison,
     closeDesktopComparison: () => {
+      pendingLocation.current++;
       comparisonOpen.current = false;
       setDesktopComparison(undefined);
     },
