@@ -10,6 +10,7 @@ export type XmlTagRange = {
   name: string;
   from: number;
   to: number;
+  startTagEnd: number;
   closeFrom: number;
   empty: boolean;
   insertAt: number;
@@ -82,6 +83,7 @@ export function xmlTagRanges(source: string, cursor: number) {
       name: match[1],
       from,
       to: offset,
+      startTagEnd: offset,
       closeFrom: empty ? offset - 2 : offset,
       empty,
       insertAt,

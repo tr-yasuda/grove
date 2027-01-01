@@ -2048,25 +2048,31 @@ export function FileEditor(props: FileEditorProps) {
                   )}
                   {lang === "xml" && (
                     <>
-                      {(["attributes", "child"] as const).map((mode) => (
-                        <FileAction
-                          key={mode}
-                          terms={
-                            mode === "attributes"
-                              ? "XML 属性を編集 Edit XML attributes"
-                              : "XML の子要素を追加 タグ Add XML child element subtag"
-                          }
-                        >
-                          <XmlRefactoring
-                            key={JSON.stringify([props.session, path])}
-                            mode={mode}
-                            path={path}
-                            available={!busy && !mixedOrCr && !waitingForDraft}
-                            diskText={after}
-                            editorRef={editing}
-                          />
-                        </FileAction>
-                      ))}
+                      {(["attributes", "child", "wrap"] as const).map(
+                        (mode) => (
+                          <FileAction
+                            key={mode}
+                            terms={
+                              mode === "attributes"
+                                ? "XML 属性を編集 Edit XML attributes"
+                                : mode === "wrap"
+                                  ? "XML 要素を囲む 親 タグ 内容 Wrap XML element contents"
+                                  : "XML の子要素を追加 タグ Add XML child element subtag"
+                            }
+                          >
+                            <XmlRefactoring
+                              key={JSON.stringify([props.session, path])}
+                              mode={mode}
+                              path={path}
+                              available={
+                                !busy && !mixedOrCr && !waitingForDraft
+                              }
+                              diskText={after}
+                              editorRef={editing}
+                            />
+                          </FileAction>
+                        ),
+                      )}
                     </>
                   )}
                   <FileAction terms="スクラッチで計算 Calculate with scratch">
