@@ -8,12 +8,16 @@ import {
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { MessageChannel, MessagePort } from "node:worker_threads";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "../src/store.ts";
 import type { Note } from "../src/modules/review/comment.ts";
 import { deferred } from "../test/deferred.ts";
 import type { Installed } from "./features/plugins/installation.ts";
 import type { Meta } from "./shared/bridge.ts";
+
+// 初回の依存モジュール変換だけでフックの制限時間を使い切ることがある。
+// 各ケースの起動では、設定を用意してからモジュールを再評価する。
+import "./main.tsx";
 
 vi.mock("react-dom/client", { spy: true });
 // These entry point tests reopen the renderer in one jsdom window.
@@ -35,10 +39,6 @@ vi.mock("./features/search/search.worker.ts?worker", async () => {
       }
     },
   };
-});
-
-beforeAll(async () => {
-  await import("./main.tsx");
 });
 
 beforeEach(() => {
